@@ -240,7 +240,9 @@ fn collected_shared_sections_do_not_block_independent_body_patches() {
         );
         let edited = target.object(&t, "edited.s", &(target.function("foo", 41, None) + &dead));
         let inputs = [&entry as &Path, &edited];
-        let options = ["/opt:ref,noicf"];
+        // Native incremental GC also needs GNU's explicit decorated entry.
+        let entry_name = target.name("entry");
+        let options = ["/opt:ref,noicf", "--incremental", "-e", &entry_name];
         assert_ok(&link_options(&t, &inputs, false, "foo", &options));
         target.object(&t, "edited.s", &(target.function("foo", 42, None) + &dead));
         let output = link_options(&t, &inputs, false, "foo", &options);
