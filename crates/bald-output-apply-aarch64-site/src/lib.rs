@@ -46,6 +46,13 @@ pub fn apply_site<const BE: bool>(
     let place = (job.addr + rela.r_offset) as i64;
     let mut thread_pointer = layout.tp_addr as i64;
     let sym_idx = SymbolId::from_u32(rela.sym()).index();
+    // Debug fields cannot be relaxed into local-exec machine instructions.
+    if layout.lld
+        && obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
+        && matches!(rtype, R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19)
+    {
+        return Err(err("is a GOT relocation in a non-allocated section, which has no GOT entry"));
+    }
     // An undefined weak thread-local nothing bound sits at TP offset 0
     // (S = TP), as GNU ld and lld resolve it: for local-exec, and for the
     // general-dynamic sequences an executable relaxes to it.

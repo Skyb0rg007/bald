@@ -101,7 +101,7 @@ fn elf_got_relocation_in_debug_info_is_rejected() {
     {
         for mode in ["-static", "-shared"] {
             let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-                .args(["--no-fork", "-m", emulation, mode, "-e", "_start", "-o"])
+                .args(["-flavor", "gnu", "--no-fork", "-m", emulation, mode, "-e", "_start", "-o"])
                 .arg(dir.path().join("out"))
                 .arg(fixture(object))
                 .env("BALD_CACHE", "0")
