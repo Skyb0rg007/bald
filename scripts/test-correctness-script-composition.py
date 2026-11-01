@@ -63,16 +63,62 @@ with tempfile.TemporaryDirectory(prefix='bald-script-composition-') as temp:
                 run(root / out)
     # The parser must apply rules discovered after -T, including nested INCLUDEs.
     Path('top.ld').write_text('INCLUDE before.ld\nSECTIONS { INCLUDE body.ld }\nINCLUDE after.ld')
+    Path('before.ld').write_text('before = 1; INCLUDE nested.ld')
+    Path('nested.ld').write_text('nested = 2;')
+    Path('body.ld').write_text('.text 0x600000 : { *(.text) }')
+    Path('after.ld').write_text('after = 3;')
     Path('before-new.ld').write_text('before = 11; INCLUDE nested.ld')
     Path('nested-new.ld').write_text('nested = 22;')
     Path('body-new.ld').write_text('.text 0x700000 : { *(.text) }')
     Path('after-new.ld').write_text('after = 33;')
     rules = [f'{n}.ld={n}-new.ld' for n in ['before', 'body', 'after', 'nested']]
     Path('remaps').write_text('\n'.join(rules))
-    for opts in ([] if reference_only else [[f'--remap-inputs={r}' for r in rules], ['--remap-inputs-file=remaps']]):
-        run(root / 'ld.lld', '-T', 'top.ld', 'elf.o', *opts, '-o', 'mapped')
-        s = symbols('mapped')
-        assert [s[n] for n in ['before', 'nested', 'after', '_start']] == [11, 22, 33, 0x700000]
+    readers = [] if reference_only else [root / 'ld.lld']
+    if os.environ.get('BALD_REFERENCE_LLD'):
+        readers.insert(0, Path(os.environ['BALD_REFERENCE_LLD']).resolve())
+    for opts in [[f'--remap-inputs={r}' for r in rules], ['--remap-inputs-file=remaps']]:
+        for reader in readers:
+            prefix = ['-flavor', 'gnu'] if reader.name == 'rust-lld' else []
+            run(reader, *prefix, '-T', 'top.ld', 'elf.o', *opts, '-o', 'mapped')
+            s = symbols('mapped')
+            assert [s[n] for n in ['before', 'nested', 'after', '_start']] == [11, 22, 33, 0x700000]
+    # Search first, remap the resolved spelling once, and retain logical source
+    # names when an applied root script must be reopened for deferred inputs.
+    Path('lib').mkdir()
+    for name, address in [('root.ld', 0x600000), ('new-root.ld', 0x700000),
+                          ('leaf.ld', 0x600000), ('new-leaf.ld', 0x700000)]:
+        Path('lib', name).write_text(f'SECTIONS {{ .text {address} : {{ *(.text) }} }}')
+    Path('search.ld').write_text('INCLUDE leaf.ld')
+    Path('search-dir.ld').write_text('SEARCH_DIR(lib) INCLUDE leaf.ld')
+    for name, address, obj in [('chain-original.ld', 0x600000, 'missing-old.o'),
+                               ('chain-mid.ld', 0x700000, 'elf.o'),
+                               ('chain-last.ld', 0x800000, 'missing-last.o')]:
+        Path(name).write_text(f'INPUT({obj}) OUTPUT(mapped) SECTIONS {{ .text {address} : {{ *(.text) }} }}')
+    cases = [
+        (['-L', 'lib', '-T', 'root.ld', '--remap-inputs=lib/root.ld=lib/new-root.ld', 'elf.o'], 0x700000),
+        (['-L', 'lib', '-T', 'root.ld', '--remap-inputs=root.ld=lib/new-root.ld', 'elf.o'], 0x600000),
+        (['-L', 'lib', '-T', 'search.ld', '--remap-inputs=lib/leaf.ld=lib/new-leaf.ld', 'elf.o'], 0x700000),
+        (['-L', 'lib', '-T', 'search.ld', '--remap-inputs=leaf.ld=lib/new-leaf.ld', 'elf.o'], 0x600000),
+        (['-T', 'search-dir.ld', '--remap-inputs=lib/leaf.ld=lib/new-leaf.ld', 'elf.o'], 0x700000),
+        (['-L', 'lib', '--default-script=root.ld', '--remap-inputs=lib/root.ld=lib/new-root.ld', 'elf.o'], 0x700000),
+        (['-T', 'chain-original.ld', '--remap-inputs=chain-original.ld=chain-mid.ld',
+          '--remap-inputs=chain-mid.ld=chain-last.ld'], 0x700000),
+    ]
+    Path('missing-include.ld').write_text('INCLUDE missing.ld')
+    failures = [
+        ['-T', 'missing.ld', '--remap-inputs=missing.ld=lib/new-root.ld', 'elf.o'],
+        ['-T', 'missing-include.ld', '--remap-inputs=missing.ld=lib/new-root.ld', 'elf.o'],
+        ['-T', 'lib/root.ld', '--default-script=lib/new-root.ld',
+         '--remap-inputs=lib/new-root.ld=absent.ld', 'elf.o'],
+    ]
+    for reader in readers:
+        prefix = ['-flavor', 'gnu'] if reader.name == 'rust-lld' else []
+        for options, address in cases:
+            run(reader, *prefix, *options, '-o', 'mapped')
+            assert symbols('mapped')['_start'] == address, (str(reader), options)
+        for options in failures:
+            result = subprocess.run(list(map(str, [reader, *prefix, *options, '-o', 'mapped'])), capture_output=True)
+            assert result.returncode != 0, (str(reader), options)
     for target, emulation, base in [('x86_64-w64-windows-gnu', 'i386pep', 0x140000000),
                                      ('i686-w64-windows-gnu', 'i386pe', 0x400000)]:
         Path('pe.s').write_text('.text\n.globl entry\nentry: ret\n.section .aa,"dr"\n.byte 1,2,3,4\n.data\n.byte 8\n')

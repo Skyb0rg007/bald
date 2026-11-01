@@ -70,9 +70,7 @@ pub fn option_files<'a>(
         let name = option.trim_start_matches('-');
         let file_option = matches!(
             name,
-            "T" | "script"
-                | "default-script"
-                | "version-script"
+            "version-script"
                 | "dynamic-list"
                 | "export-dynamic-symbol-list"
                 | "symbol-ordering-file"
@@ -90,13 +88,6 @@ pub fn option_files<'a>(
                 let Some(value) = argv.get(i) else { break };
                 (None, *value)
             }
-        } else if let Some(value) = arg.strip_prefix("-T").filter(|s| {
-            !s.is_empty()
-                && !s.starts_with("text")
-                && !s.starts_with("data")
-                && !s.starts_with("bss")
-        }) {
-            (Some("-T".to_owned()), value)
         } else {
             i += 1 + usize::from(joined.is_none() && takes_operand(arg));
             continue;
@@ -130,8 +121,6 @@ mod tests {
     #[test]
     fn all_driver_files_use_exact_before_glob_and_late_rules() {
         for option in [
-            "-T",
-            "--script",
             "--version-script",
             "--dynamic-list",
             "--export-dynamic-symbol-list",
@@ -158,10 +147,28 @@ mod tests {
         super::option_files(&mut operands, None).unwrap();
         assert_eq!(operands[1], "--script");
         assert_eq!(operands[4], "--script=old");
-        for arg in ["-Told", "--script=old", "--version-script=old"] {
+        for arg in ["--dynamic-list=old", "--version-script=old"] {
             let mut argv = [arg, "--remap-inputs=old=new"];
             super::option_files(&mut argv, None).unwrap();
             assert!(argv[0].ends_with("new"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod parser_rules {
+    #[test]
+    fn script_options_retain_their_spelling_until_the_parser_resolves_them() {
+        for mut argv in [
+            vec!["-T", "old", "--remap-inputs=old=new"],
+            vec!["-Told", "--remap-inputs=old=new"],
+            vec!["--script=old", "--remap-inputs=old=new"],
+            vec!["--default-script=old", "--remap-inputs=old=new"],
+        ] {
+            let original = argv.clone();
+            let remap = super::option_files(&mut argv, None).unwrap().unwrap();
+            assert_eq!(argv, original);
+            assert_eq!(remap(std::path::Path::new("old"), usize::MAX), Some("new".into()));
         }
     }
 }

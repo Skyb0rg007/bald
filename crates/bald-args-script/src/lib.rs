@@ -47,9 +47,11 @@ pub fn check_default_path(
     path: &str,
     dirs: &[PathBuf],
     hash: &mut u64,
+    remap: Option<&bald_args_elf::InputRemap>,
 ) -> Result<()> {
     let found = find_command_file(root, path, dirs, hash);
-    std::fs::read(chroot(root, &found))
+    let mapped = bald_args_script_files::opening::mapped_name(root, &found, remap.map(|r| r.as_ref()))?;
+    std::fs::read(chroot(root, mapped.as_deref().unwrap_or(&found)))
         .map_err(|error| io_context_message(error, format!("cannot find linker script {path}")))?;
     Ok(())
 }
@@ -156,7 +158,6 @@ pub fn apply_linker_script(
     }
     Ok(())
 }
-/// What a `-T` script asks of the input list.
 enum ScriptInputs {
     None,
     WholeScript(String),
@@ -167,7 +168,8 @@ enum ScriptInputs {
 fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Result<ScriptInputs> {
     let root = state.root;
     let found = find_command_file(root, path, state.lib_dirs, state.aux_hash);
-    let path = found.as_str();
+    let mapped = bald_args_script_files::opening::mapped_name(root, &found, state.file_remap.map(|r| r.as_ref()))?;
+    let path = mapped.as_deref().unwrap_or(&found);
     state.aux_files.push(path.into());
     let bytes = std::fs::read(chroot(root, path))
         .map_err(|error| io_context_message(error, format!("cannot read linker script {path}")))?;
@@ -186,21 +188,19 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         if let Some(text) = replay.borrow_mut().next() {
             return Ok(text);
         }
-        let original_name = name;
-        let mapped = state.file_remap.and_then(|remap| remap(name, usize::MAX));
-        let name = mapped.as_deref().unwrap_or(name);
         let direct = name.to_path_buf();
         let found = if chroot(root, &direct).exists() {
-            direct
+            Some(direct)
         } else {
             dirs.iter()
                 .chain(parsed_dirs.borrow().iter())
                 .map(|d| d.join(name))
                 .find(|p| chroot(root, p).exists())
-                .unwrap_or_else(|| PathBuf::from(name))
         };
+        let mapped = found.as_deref().and_then(|p| state.file_remap.and_then(|r| r(p, usize::MAX)));
+        let found = mapped.or(found).unwrap_or_else(|| PathBuf::from(name));
         included_files.borrow_mut().insert(
-            original_name.as_os_str().to_owned(),
+            name.as_os_str().to_owned(),
             std::sync::Arc::from(found.as_path()),
         );
         let bytes = std::fs::read(chroot(root, &found))
@@ -405,11 +405,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         bald_args_startup::declare(state.startup, file)?;
     }
     if state.lld && script.output.is_some() {
-        return Ok(ScriptInputs::WholeScript(path.to_string()));
+        return Ok(ScriptInputs::WholeScript(found));
     }
     let inputs = match (has_sections, script.inputs.is_empty()) {
         (_, true) => ScriptInputs::None,
-        (false, false) => ScriptInputs::WholeScript(path.to_string()),
+        (false, false) => ScriptInputs::WholeScript(found),
         (true, false) => {
             for input in &mut script.inputs {
                 if let Some(name) = &input.include {

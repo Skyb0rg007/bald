@@ -33,6 +33,7 @@ pub fn finish_default(state: &mut ParseState<'_>) -> Result<()> {
                 &path,
                 &state.input.lib_dirs,
                 &mut state.common.aux_hash,
+                state.script.file_remap.as_ref(),
             )?;
         }
         return Ok(());
