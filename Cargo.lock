@@ -4902,6 +4902,7 @@ dependencies = [
  "bald-layout-mbind",
  "bald-layout-merge-types",
  "bald-layout-orphan-diagnostics",
+ "bald-layout-partial-sections",
  "bald-layout-placement",
  "bald-layout-script-flags",
  "bald-layout-script-types",
@@ -5919,6 +5920,15 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-script-sections",
+]
+
+[[package]]
+name = "bald-layout-partial-sections"
+version = "1.0.0"
+dependencies = [
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "rustc-hash",
 ]
 
 [[package]]

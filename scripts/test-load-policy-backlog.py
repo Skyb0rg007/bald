@@ -47,11 +47,11 @@ with tempfile.TemporaryDirectory() as tmp:
     for flag in ('R', 'l', 'e'):
         b = obj('b', '.section .s1,"aw"\n.quad 1\n')
         c = obj('c', '.section .s1,"aw' + flag + '"\n.quad 2\n')
-        for objects in ([b, c], [c, b]):
+        for objects in ([b, c], [c, b], [b, c, b, c], [c, b, c, b]):
             for script in (None, 'SECTIONS { .s1 : { *(.s1) } }'):
                 def sections(tool):
                     return [(s['flags'], s['size']) for s in link(tool, objects, script, ['-r']).sections if s['name'] == '.s1']
-                expected = sections('ld') if script is None else [(3 | ({'R': 0x200000, 'l': 0x10000000, 'e': 0x80000000}[flag] if objects[0] == c else 0), 16)]
+                expected = sections('ld') if script is None else [(3 | ({'R': 0x200000, 'l': 0x10000000, 'e': 0x80000000}[flag] if objects[0] == c else 0), 8 * len(objects))]
                 assert sections(bald) == expected, (flag, script, sections(bald), expected)
     tls = obj('tls', '.globl _start\n_start: ret\n.section .tdata,"awT"\n.quad 1\n.section .tbss,"awT",@nobits\n.zero 32\n.data\n.long 2\n')
     for tbss in ('', '.tbss : { *(.tbss) } :load :tls'):
