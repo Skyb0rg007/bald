@@ -307,6 +307,7 @@ pub enum DefaultPhase {
     After,
 }
 /// One typed input observation before an assignment is processed.
+/// Producers sort observations by kind, assignment, and name.
 #[derive(Clone, Debug)]
 pub struct Defined {
     pub kind: FactKind,
@@ -437,17 +438,25 @@ pub fn input_provided(
     assignment: bald_script_expr::AssignId,
 ) -> bool {
     facts.is_some_and(|facts| {
-        facts.iter().any(|fact| {
-            fact.kind == FactKind::Provide && fact.assignment == Some(assignment) && fact.value
-        })
+        let first = facts.partition_point(|fact| {
+            (fact.kind, fact.assignment) < (FactKind::Provide, Some(assignment))
+        });
+        facts[first..]
+            .iter()
+            .take_while(|fact| {
+                fact.kind == FactKind::Provide && fact.assignment == Some(assignment)
+            })
+            .any(|fact| fact.value)
     })
 }
 /// Whether an activated user PROVIDE supplies the final conditional name.
 pub fn name_provided(facts: Option<&Vec<Defined>>, name: &[u8]) -> bool {
     facts.is_some_and(|facts| {
-        facts
+        let first = facts.partition_point(|fact| fact.kind < FactKind::Provide);
+        facts[first..]
             .iter()
-            .any(|fact| fact.kind == FactKind::Provide && fact.name == name && fact.value)
+            .take_while(|fact| fact.kind == FactKind::Provide)
+            .any(|fact| fact.name == name && fact.value)
     })
 }
 
@@ -457,7 +466,8 @@ pub fn default_provided(
     assignment: bald_script_expr::AssignId,
 ) -> bool {
     facts.is_some_and(|facts| {
-        facts.iter().any(|fact| {
+        let first = facts.partition_point(|fact| !matches!(fact.kind, FactKind::Default { .. }));
+        facts[first..].iter().any(|fact| {
             matches!(
                 fact.kind,
                 FactKind::Default {

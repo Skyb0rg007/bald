@@ -43,9 +43,32 @@ fn capture_provides<'a, 'link: 'a>(
         .copied()
         .filter(|name| provided_names.contains(name))
         .collect();
+    // A default-version definition also defines its unversioned lookup name.
+    // Build this index once, rather than scanning globals per PROVIDE.
+    let versioned = inputs.files.iter().any(|file| file.versioned_globals);
+    let defaults: FxHashSet<_> = globals
+        .iter()
+        .take(if versioned { globals.len() } else { 0 })
+        .filter(|g| g.rank != RANK_UNDEF)
+        .map(|g| g.name)
+        .chain(
+            inputs
+                .just_symbols
+                .0
+                .iter()
+                .map(|symbol| symbol.name.as_slice()),
+        )
+        .filter_map(|name| {
+            name.windows(2)
+                .position(|w| w == b"@@")
+                .map(|at| &name[..at])
+        })
+        .filter(|name| provided_names.contains(name))
+        .collect();
     for &(name, _) in &inputs.script_reads.provides {
         let global = lookup_gidx(shards, keys, name).map(|index| &globals[index.index()]);
-        if global.is_some_and(|global| global.rank != RANK_UNDEF)
+        if defaults.contains(name)
+            || global.is_some_and(|global| global.rank != RANK_UNDEF)
             || inputs
                 .just_symbols
                 .0
@@ -225,6 +248,9 @@ pub fn inject<'link>(
         let mut taken = FxHashSet::default();
         for &(name, provide, _hidden) in inputs.script_symbols {
             if provide {
+                if inputs.lld && !provides.as_ref().is_some_and(|names| names.contains(name)) {
+                    continue;
+                }
                 if lookup_gidx(shards, name_hash_keys, name).is_none()
                     && inputs.dsos.iter().chain(inputs.needed).any(|d| {
                         d.defs.contains_key(name)
@@ -424,7 +450,61 @@ pub fn inject<'link>(
             }
         }
     }
-    let provides = if !inputs.lld || inputs.script_reads.provides.is_empty() {
+    // GNU final passes see library demand too. Retain it separately from
+    // expression-only demand without growing the hot global-symbol record.
+    if !inputs.lld
+        && !inputs.script_reads.provides.is_empty()
+        && (!inputs.dsos.is_empty() || !inputs.needed.is_empty())
+    {
+        let queried: FxHashSet<_> = inputs
+            .script_reads
+            .provides
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| {
+                lookup_gidx(shards, name_hash_keys, name).is_some_and(|index| {
+                    let g = &globals[index.index()];
+                    matches!(g.def, Definition::LinkerDefined)
+                        && !matches!(
+                            g.strong_ref,
+                            Some(
+                                bald_resolve_types::StrongReference::File(_)
+                                    | bald_resolve_types::StrongReference::Forced
+                            )
+                        )
+                })
+            })
+            .collect();
+        let mut remember = |name: &[u8]| {
+            if let Some(index) = lookup_gidx(shards, name_hash_keys, name) {
+                decisions.insert(globals[index.index()].name, true);
+            }
+        };
+        for dso in inputs
+            .dsos
+            .iter()
+            .chain(inputs.needed)
+            .filter(|_| !queried.is_empty())
+        {
+            for &name in queried.iter().filter(|&&name| dso.defs.contains_key(name)) {
+                remember(name);
+            }
+            for reference in &dso.refs {
+                if reference.kind != bald_dynamic::DsoRefKind::Needed
+                    && queried.contains(reference.name)
+                {
+                    remember(reference.name);
+                }
+            }
+        }
+    }
+    let provides = if !inputs.lld {
+        if decisions.is_empty() {
+            ProvideActivation::Resolved
+        } else {
+            ProvideActivation::Overrides(Box::new(decisions))
+        }
+    } else if inputs.script_reads.provides.is_empty() {
         ProvideActivation::Resolved
     } else if provides.is_none() {
         ProvideActivation::Inactive

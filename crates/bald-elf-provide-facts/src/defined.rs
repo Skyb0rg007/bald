@@ -14,7 +14,8 @@ pub fn record(
         .script_sections
         .as_deref()
         .filter(|sections| {
-            sections.check_assignment_arithmetic || bald_script_early::needs_definitions(sections)
+            sections.check_assignment_arithmetic
+                || bald_script_early::needs_definitions(sections)
                 || args.elf.linking.ld_lld
                 || sections.effective_assignments().any(|a| a.provide)
         })
@@ -74,10 +75,34 @@ pub fn record(
             .filter(|a| a.provide)
             .map(|a| a.name.as_bytes())
             .collect();
+        let renames: rustc_hash::FxHashMap<Vec<u8>, Vec<u8>> = args
+            .elf
+            .dynamic
+            .wrap
+            .iter()
+            .flat_map(|name| {
+                [
+                    (
+                        name.as_bytes().to_vec(),
+                        format!("__wrap_{name}").into_bytes(),
+                    ),
+                    (
+                        format!("__real_{name}").into_bytes(),
+                        name.as_bytes().to_vec(),
+                    ),
+                ]
+            })
+            .collect();
         let mut first = rustc_hash::FxHashMap::<Vec<u8>, usize>::default();
-        for (file, &at) in prepared.files.iter().zip(&prepared.file_indices).filter(|_| !queried.is_empty()) {
+        for (file, &at) in prepared
+            .files
+            .iter()
+            .zip(&prepared.file_indices)
+            .filter(|_| !queried.is_empty())
+        {
             for (i, sym) in file.symbols.iter().enumerate().skip(file.first_global) {
-                let name = file.sym_name(sym);
+                let raw = file.sym_name(sym);
+                let name = renames.get(raw).map_or(raw, Vec::as_slice);
                 if file.sym_shndx(i) == 0 && queried.contains(name) {
                     first
                         .entry(name.to_vec())
@@ -90,7 +115,7 @@ pub fn record(
         for (name, boundary, _) in definitions.iter().rev() {
             records.entry(name).or_default().push(*boundary);
         }
-        for a in sections.effective_assignments() {
+        for a in sections.symbol_assignments() {
             let Some(boundary) = records.get_mut(a.name.as_bytes()).and_then(Vec::pop) else {
                 continue;
             };
@@ -99,7 +124,9 @@ pub fn record(
             }
             facts.push(bald_script_early::Defined {
                 kind: bald_script_early::FactKind::Reference,
-                boundary,
+                // Reference facts retain the first object's position even if
+                // it is after the opening walk's script boundary.
+                boundary: first.get(a.name.as_bytes()).copied().unwrap_or(usize::MAX),
                 assignment: Some(a.id),
                 name: a.name.as_bytes().to_vec(),
                 value: first
@@ -140,7 +167,10 @@ pub fn record(
             }
         }
     }
-    for fact in facts.iter_mut().filter(|f| f.kind == bald_script_early::FactKind::Defined) {
+    for fact in facts
+        .iter_mut()
+        .filter(|f| f.kind == bald_script_early::FactKind::Defined)
+    {
         fact.value |= first
             .get(&fact.name)
             .is_some_and(|&at| args.elf.linking.ld_lld || at < fact.boundary);

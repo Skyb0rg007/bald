@@ -780,7 +780,8 @@ impl Sections {
             .is_some_and(|commands| commands.dropped.iter().any(|&dropped| dropped))
     }
     /// Nondot assignments at every level in document order.
-    fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> + Clone {
+    /// All named assignments in statement order, before PROVIDE selection.
+    pub fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> + Clone {
         self.commands
             .iter()
             .flat_map(|cmd| {
