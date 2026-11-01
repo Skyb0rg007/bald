@@ -211,3 +211,28 @@ fn gnu_overlay_uses_previous_region_load_end() {
     assert_eq!(out[3].lma.get(), 0x20010);
     assert_eq!(out[4].lma.get(), 0x20013);
 }
+
+#[test]
+fn gnu_explicit_vma_resets_load_inheritance() {
+    for address in ["ALIGN(16)", "0x20100"] {
+        let out = walk(
+            &format!("MEMORY {{ ROM : ORIGIN = 0x1000, LENGTH = 64K RAM : ORIGIN = 0x20000, LENGTH = 64K }} SECTIONS {{ .data : {{ *(.data) }} > RAM AT> ROM .explicit {address} : {{ *(.explicit) }} > RAM .next : {{ *(.next) }} > RAM }}"),
+            false,
+            &[(b".data", 9, 1, 3), (b".explicit", 8, 1, 3), (b".next", 4, 1, 3)],
+        );
+        assert_eq!(out[1].lma.get(), out[1].addr);
+        assert_eq!(out[2].lma.get(), out[2].addr);
+    }
+}
+
+#[test]
+fn gnu_removed_statement_updates_region_pair() {
+    for trailer in ["", "AT> ROM", "> RAM2 AT> ROM"] {
+        let out = walk(
+            &format!("MEMORY {{ ROM : ORIGIN = 0x1000, LENGTH = 64K RAM : ORIGIN = 0x20000, LENGTH = 64K RAM2 : ORIGIN = 0x30000, LENGTH = 64K }} SECTIONS {{ .data : {{ *(.data) }} > RAM AT> ROM .empty : {{ . += 0; }} {trailer} .next : {{ *(.next) }} > RAM }}"),
+            false,
+            &[(b".data", 8, 1, 3), (b".next", 4, 1, 3)],
+        );
+        assert_eq!(out[1].lma.get(), out[1].addr, "{trailer}");
+    }
+}

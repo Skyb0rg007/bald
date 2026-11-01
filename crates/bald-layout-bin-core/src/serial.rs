@@ -52,6 +52,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let mut riscv_attribute_inputs = Vec::new();
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
+    let mut partial_secs = rustc_hash::FxHashMap::default();
     let mut link_order_secs = rustc_hash::FxHashMap::default();
     let mut link_warnings = Vec::new();
     let mut contribs: Vec<Contrib<'link>> = Vec::new();
@@ -304,6 +305,14 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 match rank.spec().and_then(|spec| bindings.command(spec)) {
                     Some(command) => {
                         outsecs.get_script_sec(name, shdr.sh_flags, shdr.sh_type, command)
+                    }
+                    None if relocatable && !opts.mode.lld() => {
+                        // BFD preserves OS/processor policy independently in unscripted partial outputs.
+                        *partial_secs
+                            .entry((name, shdr.sh_type, shdr.sh_flags & 0xfff0_0002))
+                            .or_insert_with(|| {
+                                outsecs.add_another(name, shdr.sh_flags, shdr.sh_type)
+                            })
                     }
                     None => match &orphan_classes {
                         Some(classes) => classes.section(

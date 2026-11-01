@@ -444,8 +444,9 @@ pub fn layout(
             }
             let section_offset = if declared {
                 // NOBITS does not consume its AT> region, but does consume
-                // space within a declared LOAD before subsequent bytes.
-                if !is_tbss(o) {
+                // space within a declared LOAD before subsequent bytes. TLS NOBITS
+                // shares that cursor but consumes no LOAD memory.
+                {
                     if !policy.script.lld && u128::from(o.lma.get()) < lma_end {
                         address_diagnostics.push((
                             false,
@@ -462,7 +463,8 @@ pub fn layout(
                             )
                         },
                     )?);
-                    lma_end = u128::from(o.lma.get()) + u128::from(o.size);
+                    lma_end =
+                        u128::from(o.lma.get()) + if is_tbss(o) { 0 } else { u128::from(o.size) };
                 }
                 segment.offset + o.lma.get().wrapping_sub(segment.paddr)
             } else {

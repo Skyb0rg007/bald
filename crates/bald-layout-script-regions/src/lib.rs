@@ -753,9 +753,11 @@ pub fn load_region(
             Some(name) => Some(bald_layout_script_state::region_index(
                 script, regions, name,
             )?),
-            None if !in_overlay && output.is_none_or(|o| o.at.is_none()) => previous
-                .filter(|&(region, _)| !script.lld && declared.is_some() && region == declared)
-                .and_then(|(_, load)| load),
+            None if !in_overlay && output.is_none_or(|o| o.at.is_none() && o.addr.is_none()) => {
+                previous
+                    .filter(|&(region, _)| !script.lld && declared.is_some() && region == declared)
+                    .and_then(|(_, load)| load)
+            }
             None => None,
         }
     };

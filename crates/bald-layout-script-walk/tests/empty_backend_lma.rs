@@ -112,10 +112,8 @@ fn empty_backend_history_preserves_the_dot_but_updates_the_prior_load_position()
             .unwrap();
             let address = if fixed.is_empty() { 0x100c } else { 0x4000 };
             assert_eq!(outputs[2].addr, address);
-            assert_eq!(
-                outputs[2].lma.get(),
-                if fixed.is_empty() { address } else { 0x5000 }
-            );
+            // An explicit VMA without AT resets GNU load-address inheritance.
+            assert_eq!(outputs[2].lma.get(), address);
             assert_eq!(outputs[4].addr, address + 1);
             assert_eq!(outputs[4].lma.get(), address + 1);
         }

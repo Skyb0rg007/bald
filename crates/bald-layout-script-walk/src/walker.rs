@@ -823,6 +823,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if inputs.restore_empty_cursor((section, plan), outsec, |id| {
             !self.body_assignments.contains_key(&id)
         }) {
+            if !inputs.lld {
+                self.loads.previous = Some((tracking_region, lma_region));
+            }
             self.dot = address;
             return Ok(());
         }
