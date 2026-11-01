@@ -143,6 +143,9 @@ impl<'view, 'link> BoundarySearch<'view, 'link> {
         Index { parts, maxima }
     }
     pub fn below(&self, limit: u64) -> Option<u64> {
+        // Empty orphan inputs can sit after a script's trailing assignments.
+        // A veneer follows the last payload, ahead of those assignments.
+        let limit = limit.min(self.end.next_multiple_of(4).saturating_add(1));
         let count = self.ends.partition_point(|&end| end < limit);
         let input_end = count.checked_sub(1).map(|i| self.ends[i]);
         if !self.enabled {

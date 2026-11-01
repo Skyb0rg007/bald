@@ -78,7 +78,9 @@ impl VeneerLayout<'_, '_> {
         (self.placements.par_iter().zip(files))
             .filter_map(|(placements, file)| {
                 (placements.iter().enumerate())
-                    .filter(|(_, placement)| placement.out_sec.output_section() == Some(output))
+                    .filter(|(index, placement)| {
+                        placement.out_sec.output_section() == Some(output) && file.section_geometry(*index).0 != 0
+                    })
                     .map(|(index, placement)| placement.offset + file.section_geometry(index).0)
                     .max()
             })
