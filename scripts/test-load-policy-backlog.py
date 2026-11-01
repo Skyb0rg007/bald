@@ -66,4 +66,13 @@ with tempfile.TemporaryDirectory() as tmp:
     for name, permissions in [('.rodata', 4), ('.text', 1), ('.plt', 5)]:
         section = next(s for s in image.sections if s['name'] == name)
         assert any(s['flags'] == permissions and s['vaddr'] <= section['addr'] < s['vaddr'] + s['memsz'] for s in loads), (name, loads)
+    library = obj('library', '.globl foo\n.type foo,%function\nfoo: bx lr\n', True)
+    link(lld, [library], flags=['-shared'])
+    dso = root / 'libfoo.so'
+    dso.write_bytes((root / 'out').read_bytes())
+    caller = obj('caller', '.globl _start\n.section .text.p,"axy"\n_start: bl foo\n.section .rodata,"a"\n.long 1\n.data\n.long 2\n', True)
+    for kind in ([], ['-pie'], ['-shared']):
+        image = link(lld, [caller, dso], flags=[*kind, '--no-rosegment', '--xosegment'])
+        loads = [s for s in image.segments if s['type'] == 1]
+        assert sorted(s['flags'] for s in loads) == [1, 4, 5, 6], loads
     print('all five load-policy regressions passed')
