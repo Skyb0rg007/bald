@@ -9,6 +9,7 @@ pub fn before(
     seed: Option<&Memory>,
     pages: (Option<u64>, Option<u64>),
     load: Option<&bald_script_types::IncludeLoader<'_>>,
+    remap: crate::opening::Remap<'_>,
 ) -> (Option<Memory>, Vec<(PathBuf, Vec<u8>)>) {
     let mut memory = seed.cloned();
     let mut files = Vec::new();
@@ -22,6 +23,7 @@ pub fn before(
             InputKind::ScriptFile(file) => file.path.clone(),
             InputKind::Lib(_) | InputKind::Framework(_) => continue,
         };
+        let path = remap.and_then(|r| r(&path, usize::MAX)).unwrap_or(path);
         let Ok(bytes) = std::fs::read(bald_chroot::resolve(root, &path)) else {
             continue;
         };

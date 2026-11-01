@@ -1,7 +1,7 @@
 //! Remap resolved script paths once, at the parser's file-open boundary.
 use anyhow::Result;
 use std::path::{Path, PathBuf};
-type Remap<'a> = Option<&'a (dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync)>;
+pub type Remap<'a> = Option<&'a (dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync)>;
 
 pub fn mapped_name(root: Option<&Path>, found: &str, remap: Remap<'_>) -> Result<Option<String>> {
     let mapped = remap

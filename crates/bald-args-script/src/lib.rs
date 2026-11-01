@@ -236,7 +236,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             root,
             memory.as_ref(),
             state.pages,
-            Some(&load),
+            Some(&load), state.file_remap.map(|r| r.as_ref()),
         );
         if prior.is_some() {
             memory = prior;

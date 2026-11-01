@@ -104,6 +104,10 @@ with tempfile.TemporaryDirectory(prefix='bald-script-composition-') as temp:
         (['-T', 'chain-original.ld', '--remap-inputs=chain-original.ld=chain-mid.ld',
           '--remap-inputs=chain-mid.ld=chain-last.ld'], 0x700000),
     ]
+    Path('mem-old.ld').write_text('MEMORY { OLD : ORIGIN = 0x600000, LENGTH = 0x10000 }')
+    Path('mem-new.ld').write_text('MEMORY { RAM : ORIGIN = 0x700000, LENGTH = 0x10000 }')
+    Path('mem-use.ld').write_text('SECTIONS { .text ORIGIN(RAM) : { *(.text) } >RAM .tag : { *(.tag) } >RAM }')
+    cases.append((['mem-old.ld', '-T', 'mem-use.ld', '--remap-inputs=mem-old.ld=mem-new.ld', 'elf.o'], 0x700000))
     Path('missing-include.ld').write_text('INCLUDE missing.ld')
     failures = [
         ['-T', 'missing.ld', '--remap-inputs=missing.ld=lib/new-root.ld', 'elf.o'],
