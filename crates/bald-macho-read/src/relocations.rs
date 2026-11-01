@@ -23,7 +23,7 @@ const UNKNOWN: Attributes = attr(-1, false, 15, "unknown");
 // Width masks have one bit per encoded length (1, 2, 4, 8 bytes).
 const ARM_ATTRIBUTES: [Attributes; 16] = [
     attr(0, false, 15, "UNSIGNED"),
-    attr(0, true, 12, "SUBTRACTOR"),
+    attr(0, false, 12, "SUBTRACTOR"),
     attr(1, true, 4, "BRANCH26"),
     attr(1, true, 4, "PAGE21"),
     attr(0, true, 4, "PAGEOFF12"),
@@ -45,7 +45,7 @@ const X86_ATTRIBUTES: [Attributes; 16] = [
     attr(1, false, 4, "BRANCH"),
     attr(1, true, 4, "GOT_LOAD"),
     attr(1, true, 4, "GOT"),
-    attr(0, true, 15, "SUBTRACTOR"),
+    attr(0, false, 15, "SUBTRACTOR"),
     attr(1, false, 4, "SIGNED_1"),
     attr(1, false, 4, "SIGNED_2"),
     attr(1, false, 4, "SIGNED_4"),
