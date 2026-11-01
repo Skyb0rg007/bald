@@ -1,8 +1,8 @@
 //! Cursor queries at default-script assignments, including spliced sections.
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE};
+use crate::{DATA_START_ORDER, default_order, inserted_position};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_script_sections::Sections;
-use crate::{default_order, inserted_position};
 
 pub struct Bounds {
     pub file: u64,
@@ -40,41 +40,194 @@ pub fn evaluate(
     arch: Arch,
     (base, alignment, skew): (u64, u64, bool),
 ) -> Option<Box<Bounds>> {
-    let script = script.filter(|script| !script.lld && !script.owns_addresses()
-        && script.inserts.iter().any(|insert| !insert.section.is_empty()))?;
+    let script = script.filter(|script| {
+        !script.lld
+            && !script.owns_addresses()
+            && script
+                .inserts
+                .iter()
+                .any(|insert| !insert.section.is_empty())
+    })?;
     let rank = |name: &[u8]| u32::from(default_order(name, 0, 0));
-    let events: Vec<_> = order.iter().filter_map(|&id| {
-        let output = &outputs[id];
-        if output.flags & SHF_ALLOC == 0 || output.size == 0
-            || output.flags & SHF_TLS != 0 && output.is_nobits() { return None; }
-        let key = output.script_index().and_then(|command| {
-            inserted_position(script, command, |name| {
-                outputs.iter().find(|s| s.name.as_ref() == name && s.script_index().is_none())
-                    .map(|s| default_order(&s.name, s.flags, s.sh_type))
-            })
-        }).map_or_else(
-            || u32::from(default_order(&output.name, output.flags, output.sh_type)) * 4 + 1,
-            |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 },
-        );
-        Some((key, id, output))
-    }).collect();
-    let cursor = |cutoff: u32| {
-        let previous = events.iter().enumerate().filter(|(_, (key, _, _))| *key < cutoff)
-            .max_by_key(|(index, (key, _, _))| (*key, *index)).map(|(_, (_, id, output))| (*id, *output));
-        let value = previous.map_or(base, |(_, s)| s.addr + s.size);
-        let value = if previous.is_none_or(|(_, s)| s.flags & SHF_WRITE == 0)
-            && cutoff >= rank(b".data") * 4 {
-            value.next_multiple_of(alignment.max(1)) + if skew { value % alignment.max(1) } else { 0 }
-        } else { value };
-        (value, previous.map(|(id, _)| id))
-    };
-    let file_rank = rank(if arch.is_riscv() { b".sdata" } else { b".data1" });
+    let file_rank = rank(if arch.is_riscv() {
+        b".sdata"
+    } else {
+        b".data1"
+    });
     let bss_rank = rank(if arch.is_riscv() { b".sbss" } else { b".bss" });
-    let file = cursor(file_rank * 4 + 3);
-    let bss = cursor(bss_rank * 4 + 1);
-    let sdata = cursor(rank(b".sdata") * 4 + 1);
-    let bss_end = cursor(rank(b".bss") * 4 + 3);
-    let mut image = cursor(rank(b".ldata") * 4 + 4);
-    image.0 = image.0.next_multiple_of(arch.word_size());
-    Some(Box::new(Bounds { file: file.0, bss: bss.0, image: image.0, sdata: sdata.0, bss_end: bss_end.0, owners: [file.1, bss.1, image.1, sdata.1, bss_end.1] }))
+    let cutoffs = [
+        file_rank * 4 + 3,
+        bss_rank * 4 + 1,
+        rank(b".ldata") * 4 + 4,
+        rank(b".sdata") * 4 + 1,
+        rank(b".bss") * 4 + 3,
+    ];
+    let mut previous: [Option<(u32, OutputSectionId)>; 5] = [None; 5];
+    let mut values = [base; 5];
+    let mut next_bss: Option<(u32, u64)> = None;
+    // Compute every statement cursor together. Each output's INSERT ancestry
+    // is resolved once, with no temporary event allocation or repeated scans.
+    for &id in order {
+        let output = &outputs[id];
+        if output.flags & SHF_ALLOC == 0
+            || output.size == 0
+            || output.flags & SHF_TLS != 0 && output.is_nobits()
+        {
+            continue;
+        }
+        let key = output
+            .script_index()
+            .and_then(|command| {
+                inserted_position(script, command, |name| {
+                    outputs
+                        .iter()
+                        .find(|s| s.name.as_ref() == name && s.script_index().is_none())
+                        .map(|s| default_order(&s.name, s.flags, s.sh_type))
+                })
+            })
+            .map_or_else(
+                || u32::from(default_order(&output.name, output.flags, output.sh_type)) * 4 + 1,
+                |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 },
+            );
+        for i in 0..cutoffs.len() {
+            if key < cutoffs[i] && previous[i].is_none_or(|(last, _)| key >= last) {
+                previous[i] = Some((key, id));
+                values[i] = output.addr + output.size;
+            }
+        }
+        if key >= cutoffs[1] && next_bss.is_none_or(|(next, _)| key < next) {
+            next_bss = Some((key, output.align.max(1)));
+        }
+    }
+    for i in 0..cutoffs.len() {
+        if previous[i].is_none_or(|(key, _)| key < u32::from(DATA_START_ORDER) * 4)
+            && cutoffs[i] >= rank(b".data") * 4
+        {
+            let value = values[i];
+            values[i] = value.next_multiple_of(alignment.max(1))
+                + if skew { value % alignment.max(1) } else { 0 };
+        }
+    }
+    values[1] = values[1].next_multiple_of(next_bss.map_or(1, |(_, align)| align));
+    values[2] = values[2].next_multiple_of(arch.word_size());
+    Some(Box::new(Bounds {
+        file: values[0],
+        bss: values[1],
+        image: values[2],
+        sdata: values[3],
+        bss_end: values[4],
+        owners: previous.map(|entry| entry.map(|(_, id)| id)),
+    }))
+}
+
+/// Replay assignments after a group's final location-counter command.
+pub fn replay_assignments(
+    script: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    arch: Arch,
+    command: usize,
+    dot: u64,
+    (page, skew): (u64, bool),
+    values: &mut rustc_hash::FxHashMap<Vec<u8>, u64>,
+) {
+    if script.lld {
+        return;
+    }
+    let Some((_, range)) = script
+        .insert_groups()
+        .find(|(_, range)| range.contains(&command))
+    else {
+        return;
+    };
+    if script.commands()[command + 1..range.end]
+        .iter()
+        .any(|c| matches!(c, bald_script_sections::Command::Output(_)))
+    {
+        return;
+    }
+    let Some((rank, after)) = inserted_position(script, command, |_| None) else {
+        return;
+    };
+    // Replay each default assignment only when it follows the splice. A
+    // surviving output resets the cursor to its end, including its alignment.
+    let start = u32::from(rank) * 4 + if after { 3 } else { 0 };
+    let r = |name: &[u8]| u32::from(default_order(name, 0, 0)) * 4;
+    let file = r(if arch.is_riscv() {
+        b".sdata"
+    } else {
+        b".data1"
+    }) + 3;
+    let bss = r(if arch.is_riscv() {
+        b".sbss".as_slice()
+    } else {
+        b".bss".as_slice()
+    }) + 1;
+    let queries = [
+        (&[b"_edata".as_slice(), b"edata"][..], file, 1),
+        (&[b"__bss_start".as_slice(), b"__bss_start__"][..], bss, 1),
+        (&[b"__SDATA_BEGIN__".as_slice()][..], r(b".sdata") + 1, 1),
+        (
+            &[b"__bss_end__".as_slice(), b"_bss_end__"][..],
+            r(b".bss") + 3,
+            arch.word_size(),
+        ),
+        (
+            &[b"_end".as_slice(), b"end", b"__end__", b"__BSS_END__"][..],
+            r(b".ldata") + 4,
+            arch.word_size(),
+        ),
+    ];
+    let mut cursors = [(start, dot); 5];
+    let mut next_bss: Option<(u32, u64)> = None;
+    for &id in order {
+        let output = &outputs[id];
+        if output.flags & SHF_ALLOC == 0
+            || output.size == 0
+            || output.is_nobits() && output.flags & SHF_TLS != 0
+        {
+            continue;
+        }
+        let key = output
+            .script_index()
+            .and_then(|index| inserted_position(script, index, |_| None))
+            .map_or_else(
+                || u32::from(default_order(&output.name, output.flags, output.sh_type)) * 4 + 1,
+                |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 },
+            );
+        for (cursor, (_, cutoff, _)) in cursors.iter_mut().zip(queries) {
+            if key > start && key < cutoff && key >= cursor.0 {
+                *cursor = (key, output.addr + output.size);
+            }
+        }
+        if key >= bss && next_bss.is_none_or(|(next, _)| key < next) {
+            next_bss = Some((key, output.align.max(1)));
+        }
+    }
+    for (index, ((names, cutoff, align), (key, mut value))) in
+        queries.into_iter().zip(cursors).enumerate()
+    {
+        if start >= cutoff {
+            continue;
+        }
+        if key < u32::from(DATA_START_ORDER) * 4 && cutoff >= r(b".data") {
+            value =
+                value.next_multiple_of(page.max(1)) + if skew { value % page.max(1) } else { 0 };
+        }
+        let align = if index == 1 {
+            next_bss.map_or(1, |(_, align)| align)
+        } else {
+            align
+        };
+        let value = value.next_multiple_of(align);
+        for &name in names {
+            if name[0] == b'_'
+                || !script
+                    .effective_assignments()
+                    .any(|a| a.name.as_bytes() == name)
+            {
+                values.insert(name.to_vec(), value);
+            }
+        }
+    }
 }

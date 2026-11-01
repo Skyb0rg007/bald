@@ -131,7 +131,6 @@ pub fn build_elf_args(
         defsyms_before_script: _,
         bsymbolic,
         undefined,
-        wrap_assignment_names,
         wrap_script_reads,
         require_defined,
         exclude_libs,
@@ -163,6 +162,7 @@ pub fn build_elf_args(
         print_dependencies,
     } = diagnostics;
     let ScriptState {
+        file_remap: _,
         default_script: _,
         explicit_script,
         script_sections,
@@ -334,7 +334,6 @@ pub fn build_elf_args(
             extraction_definitions,
             bsymbolic,
             undefined,
-            wrap_assignment_names,
             wrap_script_reads,
             require_defined,
             exclude_libs,

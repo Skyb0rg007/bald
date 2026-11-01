@@ -26,11 +26,8 @@ pub fn place(
     bald_pe_script_synthetic::place(prepared, objects, opts)?;
     if script.inserts.is_empty() {
         let mut order = Vec::new();
-        for output in script.commands().iter().filter_map(Command::output) {
-            if let Some(&id) = prepared.out_index.get(output.name.as_bytes())
-                && prepared.order.contains(&id)
-                && !order.contains(&id)
-            {
+        for id in prepared.script_outputs.iter().copied().flatten() {
+            if prepared.order.contains(&id) && !order.contains(&id) {
                 order.push(id);
             }
         }
@@ -41,10 +38,10 @@ pub fn place(
         }
         prepared.order = order;
     } else {
+        let ids = &prepared.script_outputs;
         for (insert, range) in script.insert_groups() {
             let group: Vec<_> = range
-                .filter_map(|i| script.commands()[i].output())
-                .filter_map(|o| prepared.out_index.get(o.name.as_bytes()).copied())
+                .filter_map(|i| ids[i])
                 .filter(|id| prepared.order.contains(id))
                 .collect();
             if group.is_empty() {
@@ -87,6 +84,7 @@ pub fn layout<'a>(
         pe_offset,
         reuse,
         &opts.section_starts,
+        &[],
         opts.image_base,
     )?;
     if opts.script_sections.is_none() {
@@ -133,10 +131,16 @@ pub fn layout<'a>(
             changed |= prepared.outsecs[id.index()].size != size;
             prepared.outsecs[id.index()].size = size;
         }
-        let mut starts = program.starts;
-        starts.extend_from_slice(&opts.section_starts);
+        let starts_by_id = program.starts;
         let before: Vec<_> = prepared.outsecs.iter().map(|s| s.rva).collect();
-        result = layout::place_sections_at(prepared, pe_offset, None, &starts, opts.image_base)?;
+        result = layout::place_sections_at(
+            prepared,
+            pe_offset,
+            None,
+            &opts.section_starts,
+            &starts_by_id,
+            opts.image_base,
+        )?;
         if !changed && prepared.outsecs.iter().map(|s| s.rva).eq(before) {
             return Ok(result);
         }

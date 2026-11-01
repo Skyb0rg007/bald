@@ -31,6 +31,7 @@ struct EntryPlan {
 #[derive(Clone, Copy)]
 enum EntryCommand {
     Leading,
+    Cli,
     Dot,
     Output { zero: bool, unobserved: bool },
 }
@@ -55,11 +56,11 @@ impl DefaultCursor {
                                 .all(|c| matches!(c, SecCommand::Input(_))),
                     }
                 }
+                Command::Assign(_) if script.cli_defined.is_command(index) => EntryCommand::Cli,
                 Command::Assign(a) if a.is_dot() => {
                     leading = true;
                     EntryCommand::Dot
                 }
-                Command::Assign(_) if script.cli_defined.is_command(index) => EntryCommand::Leading,
                 Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {
                     leading = true;
                     EntryCommand::Leading
@@ -81,14 +82,16 @@ impl DefaultCursor {
         dots: &mut bald_script_symbol_types::offsets::DotSections,
         pending: &mut bool,
     ) -> Option<u64> {
-        if !*pending {
-            return None;
-        }
         let index = match event {
             bald_layout_script_state::Event::Command(index)
             | bald_layout_script_state::Event::Section(_, Some(index)) => index,
             bald_layout_script_state::Event::Section(..) => return None,
         };
+        if matches!(self.entry.commands[index], EntryCommand::Cli) {
+            dots.previous = None;
+            return (index == 0).then_some(0);
+        }
+        if !*pending { return None; }
         if !self.entry.has_output {
             *pending = false;
             return Some(0);
@@ -105,6 +108,7 @@ impl DefaultCursor {
                 0
             }
             EntryCommand::Leading => self.image.value,
+            EntryCommand::Cli => 0,
         })
     }
 }
@@ -415,60 +419,8 @@ pub fn insert_bounds(
     dot: u64,
     values: &mut rustc_hash::FxHashMap<Vec<u8>, u64>,
 ) {
-    use bald_layout_insert_contract::{default_order, inserted_position};
-    let script = inputs.layout.sections;
-    if inputs.lld {
-        return;
-    }
-    let Some((_, range)) = script
-        .insert_groups()
-        .find(|(_, range)| range.contains(&command))
-    else {
-        return;
-    };
-    if script.commands()[command + 1..range.end]
-        .iter()
-        .any(|c| matches!(c, bald_script_sections::Command::Output(_)))
-    {
-        return;
-    }
-    let Some((rank, after)) = inserted_position(script, command, |_| None) else {
-        return;
-    };
-    let data = default_order(b".data", 0, 0);
-    let bss = default_order(b".bss", 0, 0);
-    let data1 = default_order(b".data1", 0, 0);
-    let (names, limit): (&[&[u8]], u16) =
-        if rank >= data && (rank < data1 || rank == data1 && !after) {
-            (&[b"_edata", b"edata"], default_order(b".data1", 0, 0))
-        } else if rank >= bss && after {
-            let names: &[&[u8]] = if arch.is_riscv() { &[b"_end", b"end", b"__BSS_END__"] }
-                else if arch.is_aarch64() { &[b"_end", b"end", b"__end__"] }
-                else { &[b"_end", b"end"] };
-            (names, default_order(b".lbss", 0, 0))
-        } else {
-            return;
-        };
-    let value = outputs
-        .iter()
-        .filter(|output| {
-            let position = default_order(&output.name, output.flags, output.sh_type);
-            output.script_index().is_none() && position > rank && position <= limit
-        })
-        .map(|output| output.addr + output.size)
-        .fold(dot, u64::max);
-    let value = if rank >= bss {
-        value.next_multiple_of(arch.word_size())
-    } else {
-        value
-    };
-    for &name in names {
-        if name[0] == b'_'
-            || !script
-                .effective_assignments()
-                .any(|assign| assign.name.as_bytes() == name)
-        {
-            values.insert(name.to_vec(), value);
-        }
-    }
+    bald_layout_insert_contract::bounds::replay_assignments(
+        inputs.layout.sections, outputs, inputs.layout.order, arch, command, dot,
+        (inputs.layout.page, !inputs.layout.segments.separate_code), values,
+    );
 }

@@ -805,7 +805,8 @@ pub fn clear_absent_property_storage(
         }
     }
 }
-/// Absorbed nonallocated metadata follows the host's final file placement.
+/// Absorbed backend payloads follow their host's final file placement,
+/// including allocated hosts moved by INSERT.
 #[cold]
 pub fn refresh_metadata_offsets(
     plans: &[bald_layout_script_types::ScriptSecPlan],
@@ -813,9 +814,6 @@ pub fn refresh_metadata_offsets(
 ) {
     for plan in plans {
         let host = plan.out_sec.index();
-        if outsecs[host].flags & bald_elf_types::SHF_ALLOC != 0 {
-            continue;
-        }
         for item in &plan.items {
             let source = match item {
                 bald_layout_script_types::ScriptItem::DynamicRelocations { section, .. } => {

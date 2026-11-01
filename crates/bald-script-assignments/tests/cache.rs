@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 fn assignment(id: u32, generated: bool) -> Assign {
     Assign {
+        wrapped_name: None,
         id: AssignId::from_u32(id),
         name: "__load_start_a".into(),
         expr: Expr::Num(u64::from(id)),

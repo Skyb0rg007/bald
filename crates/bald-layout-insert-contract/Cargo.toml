@@ -7,6 +7,7 @@ include.workspace = true
 description.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
@@ -17,3 +18,8 @@ workspace = true
 
 [dev-dependencies]
 bald-script-decls = { path = "../bald-script-decls" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+
+[[bench]]
+name = "bounds"
+harness = false

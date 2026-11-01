@@ -41,6 +41,7 @@ pub fn snapshot(sections: &Option<Sections>, state: &mut ElfDynamicState) {
                 if freeze {
                     let (name, value) = &state.defsyms[*index];
                     *event = CliScriptEvent::Frozen(Box::new(Assign {
+                        wrapped_name: None,
                         id: AssignId::from_u32(0),
                         name: name.clone().into(),
                         expr: Expr::Num(*value),
@@ -205,7 +206,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     }
     let numbers = std::mem::take(&mut elf.dynamic.defsyms);
     elf.dynamic.defsym_aliases.clear();
-    elf.script.defsyms_only = false;
+    elf.script.defsyms_only = order.original_sections.is_none();
     if let (Some(original), Some(finalized)) =
         (&mut order.original_sections, &elf.script.script_sections)
     {
@@ -339,8 +340,12 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
                 script.position,
             );
         } else if let Some(layout) = &script.sections {
+            if !ordered.lld && layout.insert().is_some_and(|i| i.section.is_empty()) && layout.names().next().is_none() && layout.regions().is_empty() && layout.phdrs().is_empty() {
+                ordered.cli_defined.commands(ordered.commands.len()..ordered.commands.len() + layout.commands().len());
+            }
             ordered.extend(layout.commands(), source == Some(index), 0, script.position);
         } else {
+            if !ordered.lld { ordered.cli_defined.commands(ordered.commands.len()..ordered.commands.len() + script.assignments.len()); }
             if let Some(positions) = &mut ordered.positions {
                 positions.extend(std::iter::repeat_n(
                     script.position,
@@ -414,6 +419,7 @@ impl OrderedCommands {
                     self.cli_defined.insert(name.as_bytes());
                 }
                 self.commands.push(Command::Assign(Assign {
+                    wrapped_name: None,
                     id: AssignId::from_u32(0),
                     name: name.clone().into(),
                     expr: Expr::Num(*value),
@@ -441,6 +447,7 @@ impl OrderedCommands {
                 };
                 let expr = bald_args_defsym_lex::command_line(expr, self.lld);
                 self.commands.push(Command::Assign(Assign {
+                    wrapped_name: None,
                     id: AssignId::from_u32(0),
                     name: name.into(),
                     expr,
@@ -500,6 +507,9 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
         && let Some(insert) = sections.inserts.first_mut()
     {
         insert.start = 0;
+    }
+    if !elf.linking.ld_lld && sections.default_precedes && sections.inserts.iter().all(|i| i.section.is_empty()) {
+        ordered.cli_defined.move_commands_first(&mut ordered.commands);
     }
     let mut next = 0;
     let mut flags = Vec::new();

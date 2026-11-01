@@ -345,7 +345,6 @@ dependencies = [
  "bald-script-name",
  "bald-script-sections",
  "bald-script-types",
- "bald-script-wrap",
  "bald-symbol-pattern",
  "bald-version-script",
 ]
@@ -509,6 +508,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-diagnostics",
+ "bald-args-elf",
  "bald-args-lto",
  "bald-args-native",
  "bald-args-parse-a",
@@ -720,7 +720,6 @@ dependencies = [
  "bald-script-sections",
  "bald-script-text",
  "bald-script-types",
- "bald-script-wrap",
  "bald-version-script",
 ]
 
@@ -2429,6 +2428,7 @@ dependencies = [
  "bald-script-early",
  "bald-script-linker-made",
  "bald-script-sections",
+ "bald-script-wrap",
  "rustc-hash",
 ]
 
@@ -5862,8 +5862,10 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-layout-merge-types",
+ "bald-layout-script-types",
  "bald-script-decls",
  "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -6257,12 +6259,14 @@ name = "bald-layout-script-pass"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-arithmetic",
  "bald-arm-exidx",
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
  "bald-layout-bin-script",
+ "bald-layout-builtin-reuse",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-bounds",
@@ -13614,7 +13618,10 @@ dependencies = [
 name = "bald-pe-write-types"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
+ "bald-arithmetic",
  "bald-bumpalloc",
+ "bald-error",
  "bald-id",
  "bald-input-file-name",
  "bald-native-argv",

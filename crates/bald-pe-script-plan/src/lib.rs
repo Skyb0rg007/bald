@@ -34,11 +34,16 @@ pub fn apply<'a>(
         out.align = 1;
     }
     let mut names = FxHashMap::default();
-    for command in script.commands() {
+    plan.script_outputs = vec![None; script.commands().len()];
+    for (index, command) in script.commands().iter().enumerate() {
         let Command::Output(output) = command else {
             continue;
         };
-        let id = if let Some(&id) = plan.out_index.get(output.name.as_bytes()) {
+        let id = if let Some(&id) = plan
+            .out_index
+            .get(output.name.as_bytes())
+            .filter(|_| script.inserts.is_empty() && !names.contains_key(output.name.as_bytes()))
+        {
             id
         } else {
             let id = OutputSectionId::from_usize_unchecked(plan.outsecs.len());
@@ -52,15 +57,16 @@ pub fn apply<'a>(
                 has_raw: false,
                 initialized_size: None,
             });
-            plan.out_index.insert(output.name.as_bytes(), id);
+            plan.out_index.entry(output.name.as_bytes()).or_insert(id);
             id
         };
-        names.insert(output.name.as_bytes(), id);
+        names.entry(output.name.as_bytes()).or_insert(id);
+        plan.script_outputs[index] = Some(id);
     }
     let mut values = FxHashMap::default();
     values.insert(b"__section_alignment__".as_slice(), section_alignment);
     values.insert(b"__image_base__".as_slice(), image_base);
-    for command in script.commands() {
+    for (index, command) in script.commands().iter().enumerate() {
         match command {
             Command::Assign(a) => {
                 if !a.is_dot()
@@ -90,7 +96,7 @@ pub fn apply<'a>(
                 }
             }
             Command::Output(output) => {
-                let id = names[output.name.as_bytes()];
+                let id = plan.script_outputs[index].unwrap();
                 ensure!(
                     output.overlay.is_none()
                         && output.at.is_none()

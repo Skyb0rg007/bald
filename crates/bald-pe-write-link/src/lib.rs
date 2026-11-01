@@ -247,7 +247,14 @@ fn link_output<'a>(
     if opts.gnu_ld {
         for section in &mut prepared.outsecs {
             let (set, clear) = match section.name.as_slice() {
-                b".text" => (0x60000020, 0x80000000),
+                b".text" => (
+                    0x60000020,
+                    if opts.writable_text || pseudo_relocs.loader() {
+                        0
+                    } else {
+                        0x80000000
+                    },
+                ),
                 b".data" => (0xc0000040, 0),
                 b".bss" => (0xc0000080, 0),
                 b".idata" | b".tls" => (0xc0000040, 0),

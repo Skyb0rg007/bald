@@ -142,6 +142,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                     true
                 } else if pic
                     && (arch.is_aarch64()
+                        || arch.is_riscv()
                         || matches!(
                             arch,
                             bald_elf_types::Arch::X86

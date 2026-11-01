@@ -85,7 +85,7 @@ impl<'a> ExprParser for Parser<'a> {
                 let id = self.st.next_assign_id;
                 self.st.next_assign_id += 1;
                 return Ok(SecCommand::Assign(Assign {
-                    id: AssignId::from_u32(id),
+                    wrapped_name: None, id: AssignId::from_u32(id),
                     name: ".".into(),
                     expr: Expr::Bin(
                         BinOp::Add,
@@ -580,7 +580,7 @@ impl<'a> ExprParser for Parser<'a> {
         let id = self.st.next_assign_id;
         self.st.next_assign_id += 1;
         let assignment = Assign {
-            id: AssignId::from_u32(id),
+            wrapped_name: None, id: AssignId::from_u32(id),
             name,
             expr,
             overlay_boundary: false,

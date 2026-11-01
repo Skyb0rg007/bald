@@ -56,7 +56,8 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
     let mut values = FxHashMap::default();
     values.insert(b"__section_alignment__".as_slice(), p.sect_align);
     values.insert(b"__image_base__".as_slice(), opts.image_base);
-    for command in script.commands() {
+    let ids = p.script_outputs.iter().copied();
+    for (command, id) in script.commands().iter().zip(ids) {
         let Command::Output(output) = command else {
             if let Command::Assign(a) = command
                 && let Ok(v) = bald_script_expr::eval(
@@ -70,7 +71,7 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
         };
         if !output.body.iter().any(|b| matches!(b, SecCommand::Input(spec) if
             tables.iter().enumerate().any(|(ti,(name,..))| matched[ti] && spec.matches("<linker>".into(), name, 0)))) { continue; }
-        let id = p.out_index[output.name.as_bytes()];
+        let id = id.expect("output description");
         let mut old_values = values.clone();
         let old_size = p.outsecs[id.index()].size;
         let mut old_cursor = 0;

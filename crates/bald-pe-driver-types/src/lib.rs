@@ -199,14 +199,16 @@ pub fn with_implicit_assignments(
     let mut script_sections = sections.cloned();
     if !implicit_assignments.is_empty() {
         let script = script_sections.get_or_insert_with(|| {
-            bald_script_sections::Sections::from_parsed(
+            let mut sections = bald_script_sections::Sections::from_parsed(
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
-            )
+            );
+            sections.default_precedes = true;
+            sections
         });
         script.edit_commands(|commands| {
             commands.extend(

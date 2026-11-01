@@ -1,4 +1,5 @@
 //! Shared PE writer output records.
+pub mod bounds;
 mod native;
 pub mod pdb;
 

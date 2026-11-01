@@ -43,7 +43,11 @@ fn lld_always_created_anchors() {
     use bald_elf_types::Arch;
     use bald_layout_insert_contract::{lld_synthetic, lld_synthetic_header};
     for arch in [Arch::X86_64, Arch::Aarch64, Arch::Riscv64] {
-        for name in [b".bss.rel.ro".as_slice(), b".gnu.version", b".gnu.version_r"] {
+        for name in [
+            b".bss.rel.ro".as_slice(),
+            b".gnu.version",
+            b".gnu.version_r",
+        ] {
             assert!(lld_synthetic(arch, name));
         }
     }

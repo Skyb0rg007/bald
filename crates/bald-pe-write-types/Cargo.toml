@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-arithmetic = { path = "../bald-arithmetic" }
 bald-native-argv = { path = "../bald-native-argv" }
 bald-pdb-linker = { path = "../bald-pdb-linker" }
 bald-input-file-name = { path = "../bald-input-file-name" }

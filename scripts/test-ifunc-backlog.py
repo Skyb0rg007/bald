@@ -19,7 +19,7 @@ def run(*args):
 def symbols(path, dynamic=False):
     result = {}
     for line in run('readelf', '--dyn-syms' if dynamic else '-s', '-W', path).splitlines():
-        w = line.split()
+        w = line.replace('<OS specific>: 10', 'IFUNC').split()
         if len(w) >= 8 and w[0].endswith(':') and w[0][:-1].isdigit():
             result[w[7]] = (int(w[1], 16), w[3])
     return result
@@ -143,3 +143,79 @@ with tempfile.TemporaryDirectory() as directory:
         run('gcc', 'runner.c', './canonical.so', '-Wl,-rpath,' + str(root), '-o', 'runner')
         run(root / 'runner')
     print('F2138 native pointer equality')
+
+    # F2210: every PIC data word uses the resolver, including RELRO and locals.
+    for target, width in [('riscv64-linux-gnu', 8), ('riscv32-linux-gnu', 4)]:
+        directive = '.quad' if width == 8 else '.word'
+        for visibility in ['.globl fn', '.globl fn\n.hidden fn', '.local fn']:
+            lib = obj('rv_words', f'.text\n{visibility}\n.type fn,@gnu_indirect_function\nfn: ret\n.data\n.globl ptr\nptr: {directive} fn\n.section .data.rel.ro,"aw"\n.globl cptr\ncptr: {directive} fn\n', target)
+            for flags in [('-pie',), ('-pie', '-z', 'now'), ('-shared', '-Bsymbolic')]:
+                image = link(False, 'rv_words', *flags, lib)
+                relocs = run('readelf', '-rW', image)
+                offsets = {int(w[0], 16) for line in relocs.splitlines()
+                           if 'IRELATIVE' in line and (w := line.split())}
+                for name in ['ptr', 'cptr']:
+                    assert symbols(image)[name][0] in offsets, relocs
+    print('F2210 RISC-V data and RELRO')
+
+    # F2211: decode both AUIPC/LD pairs; each must name a resolver slot.
+    source = '.text\n.option norelax\n.globl fn\n.type fn,@gnu_indirect_function\nfn: ret\n.globl get_fn\nget_fn: auipc a0,%got_pcrel_hi(fn)\nld a0,%pcrel_lo(get_fn)(a0)\nret\n.globl get_alias\nget_alias: auipc a0,%got_pcrel_hi(alias)\nld a0,%pcrel_lo(get_alias)(a0)\nret\n'
+    lib = obj('rv_alias', source, 'riscv64-linux-gnu')
+    for assignment in ['alias = fn;', 'PROVIDE(alias = fn);']:
+        Path('alias.ld').write_text(assignment)
+        for flags in [(), ('-static',)]:
+            image = link(False, 'rv_alias', *flags, lib, 'alias.ld')
+            offsets = {int(w[0], 16) for line in run('readelf', '-rW', image).splitlines()
+                       if 'IRELATIVE' in line and (w := line.split())}
+            for name in ['get_fn', 'get_alias']:
+                code = word(image, name, 8)
+                hi, lo = code & 0xfffff000, (code >> 52) & 4095
+                if hi & (1 << 31): hi -= 1 << 32
+                if lo & 2048: lo -= 4096
+                slot = symbols(image)[name][0] + hi + lo
+                assert slot in offsets, (name, slot, offsets)
+    print('F2211 RISC-V fixed GOT aliases')
+
+    # F2224 and F2231: binding and exported type must match GOT semantics.
+    for target, load, relocation in [
+        ('aarch64-linux-gnu', 'adrp x0,:got:fn\nldr x0,[x0,:got_lo12:fn]', 'R_AARCH64_GLOB_DAT'),
+        ('riscv64-linux-gnu', 'auipc a0,%got_pcrel_hi(fn)\nld a0,%pcrel_lo(get)(a0)', 'R_RISCV_64'),
+    ]:
+        for protected in ['', '.protected fn']:
+            lib = obj('got_metadata', f'.text\n.globl fn,get\n{protected}\n.type fn,@gnu_indirect_function\nfn: ret\nget: {load}\nret\n', target)
+            image = link(False, 'got_metadata.so', '-shared', lib)
+            relocs = run('readelf', '-rW', image)
+            assert any(relocation in line and 'fn' in line for line in relocs.splitlines()), relocs
+            dependency = obj('dependency', '.text\n.globl external\nexternal: ret\n', target)
+            link(False, 'dependency.so', '-shared', dependency)
+            image = link(False, 'got_metadata', '--export-dynamic', '--dynamic-linker=/lib/ld.so', '--no-as-needed', lib, 'dependency.so')
+            assert symbols(image, True).get('fn', (0, 'MISSING'))[1] == 'IFUNC', run('readelf', '-sW', image)
+            assert 'IRELATIVE' in run('readelf', '-rW', image)
+    print('F2224 protected symbolic GOT; F2231 exported resolver metadata')
+
+    # A direct fixed-address AArch64 reference instead establishes a canonical FUNC.
+    lib = obj('canonical_fixed', '.text\n.globl fn,get\n.type fn,@gnu_indirect_function\nfn: ret\nget: adrp x0,:got:fn\nldr x0,[x0,:got_lo12:fn]\nret\n.data\n.globl ptr\nptr: .quad fn\n', 'aarch64-linux-gnu')
+    dependency = obj('dependency', '.text\n.globl external\nexternal: ret\n', 'aarch64-linux-gnu')
+    link(False, 'dependency.so', '-shared', dependency)
+    image = link(False, 'canonical_fixed', '--export-dynamic', '--dynamic-linker=/lib/ld.so', '--no-as-needed', lib, 'dependency.so')
+    assert symbols(image, True)['fn'][1] == 'FUNC'
+    assert word(image, 'ptr', 8) == symbols(image, True)['fn'][0]
+
+    # F2227: fixed i386 GOT words preserve the canonical stub address.
+    for suffix in ['', 'X']:
+        lib = obj('i386_got', f'.text\n.globl fn,_start\n.type fn,@gnu_indirect_function\nfn: ret\n_start: .byte 0x8b,0x83\n.long 0\n.reloc _start+2,R_386_GOT32{suffix},fn\nret\n', 'i386-linux-gnu')
+        image = link(False, 'i386_got', lib)
+        assert 'IRELATIVE' in run('readelf', '-rW', image)
+        data = image.read_bytes()
+        got = []
+        stub = None
+        for line in run('readelf', '-SW', image).splitlines():
+            fields = line.split()
+            if '.iplt' in fields:
+                stub = int(fields[fields.index('PROGBITS')+1], 16)
+            if '.got' in fields and 'PROGBITS' in fields:
+                i = fields.index('PROGBITS')
+                offset, size = (int(x, 16) for x in fields[i+2:i+4])
+                got.extend(int.from_bytes(data[at:at+4], 'little') for at in range(offset, offset+size, 4))
+        assert stub is not None and stub in got, (stub, got)
+    print('F2227 i386 fixed GOT32/GOT32X')

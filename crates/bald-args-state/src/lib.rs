@@ -548,7 +548,6 @@ pub struct ElfDynamicState {
     pub defsyms_before_script: Option<[usize; 3]>,
     pub bsymbolic: Bsymbolic,
     pub undefined: Vec<bald_script_name::Name>,
-    pub wrap_assignment_names: Option<Box<bald_script_wrap::AssignmentNames>>,
     pub wrap_script_reads: Vec<(bald_script_name::Name, Option<bald_script_name::Name>)>,
     pub require_defined: Vec<String>,
     pub exclude_libs: Vec<String>,
@@ -583,6 +582,7 @@ pub struct DiagnosticsState {
 
 #[derive(Default)]
 pub struct ScriptState {
+    pub file_remap: Option<bald_args_elf::InputRemap>,
     pub default_script: Option<String>,
     pub explicit_script: bool,
     pub script_sections: Option<bald_script_sections::Sections>,
@@ -880,7 +880,6 @@ impl Default for ElfDynamicState {
             defsyms_before_script: None,
             bsymbolic: Bsymbolic::Off,
             undefined: Vec::new(),
-            wrap_assignment_names: None,
             wrap_script_reads: Vec::new(),
             require_defined: Vec::new(),
             exclude_libs: Vec::new(),

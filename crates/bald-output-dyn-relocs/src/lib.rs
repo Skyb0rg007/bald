@@ -601,6 +601,7 @@ fn pie_file_relocations<C: Capture>(
                 .tp_words
                 .push((address, value.wrapping_sub(layout.tls_base) as i64));
         } else if (layout.arch.is_aarch64()
+            || layout.arch.is_riscv()
             || matches!(layout.arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1))
             && let Some(ifunc) = bald_reloc::irelative_site(
                 object,

@@ -17,7 +17,7 @@ use bald_script_sections::{Command, SecCommand};
 use rustc_hash::{FxHashMap, FxHashSet};
 pub struct Program<'a> {
     pub assignments: Vec<Assignment<'a>>,
-    pub starts: Vec<(String, u64)>,
+    pub starts: Vec<(OutputSectionId, u64)>,
     pub tables: Vec<(usize, OutputSectionId, u64, u64)>,
     pub offsets: Vec<(usize, usize, u64)>,
     pub sizes: FxHashMap<OutputSectionId, (u64, u64)>,
@@ -99,7 +99,12 @@ pub fn run<'a>(
             tables: Vec::new(),
             sizes: FxHashMap::default(),
         };
-        let mut dot = opts.image_base + headers;
+        let mut dot = if script.default_precedes {
+            0
+        } else {
+            opts.image_base + headers
+        };
+        let mut image_dot = opts.image_base + headers;
         let mut current = None;
         let mut claimed: Vec<Vec<bool>> = objects
             .iter()
@@ -108,19 +113,25 @@ pub fn run<'a>(
         let mut synthetic_claimed = [false; 3];
         let mut cursors = FxHashMap::default();
         for command in crate::statements::ordered(p, script) {
-            let command = match command {
+            let (command_index, command) = match command {
                 Ok(command) => command,
                 Err(id) => {
                     let section = &p.outsecs[id.index()];
                     let address = bald_pe_script_plan::environment::align(
-                        dot,
+                        if script.default_precedes {
+                            image_dot
+                        } else {
+                            dot
+                        },
                         p.sect_align.max(section.align),
                     )?;
-                    program
-                        .starts
-                        .push((String::from_utf8(section.name.clone())?, address));
-                    dot = address + section.size;
-                    current = Some(id);
+                    program.starts.push((id, address));
+                    // Default sections advance the image cursor, not the outer statement list.
+                    image_dot = address + section.size;
+                    if !script.default_precedes {
+                        dot = image_dot;
+                        current = Some(id);
+                    }
                     continue;
                 }
             };
@@ -168,7 +179,7 @@ pub fn run<'a>(
                 }
                 Command::Discard(_) => {}
                 Command::Output(output) => {
-                    let Some(&id) = p.out_index.get(output.name.as_bytes()) else {
+                    let Some(id) = p.script_outputs[command_index] else {
                         continue;
                     };
                     if !p.order.contains(&id) {
@@ -193,12 +204,17 @@ pub fn run<'a>(
                     } else if let Some(value) = value {
                         bald_pe_script_plan::environment::align(value, p.sect_align)?
                     } else {
-                        bald_pe_script_plan::environment::align(dot, p.sect_align.max(alignment))?
+                        bald_pe_script_plan::environment::align(
+                            if script.default_precedes {
+                                dot.max(image_dot)
+                            } else {
+                                dot
+                            },
+                            p.sect_align.max(alignment),
+                        )?
                     };
                     if !repeated {
-                        program
-                            .starts
-                            .push((String::from_utf8(output.name.as_bytes().to_vec())?, address));
+                        program.starts.push((id, address));
                     }
                     let start = opts.image_base + section.rva;
                     let mut cursor = cursors.get(&id).copied().unwrap_or(0);

@@ -316,7 +316,7 @@ pub fn apply_section<'link, const BE: bool>(
             return Ok((layout.got_addr + offset) as i64);
         }
         if matches!(entry, GotEntry::Addr(_))
-            && layout.pie
+            && (layout.pie || !layout.lld)
             && let Some(slot) =
                 bald_output_apply_routing::ifunc_address_slot(obj, resolution, layout, id)?
         {

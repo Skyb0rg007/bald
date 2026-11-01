@@ -3,12 +3,15 @@ use anyhow::Result;
 use bald_args_elf::OptimizationArgs;
 use std::path::Path;
 
-pub fn option_files<'a>(argv: &mut [&'a str], root: Option<&Path>) -> Result<()> {
+pub fn option_files<'a>(
+    argv: &mut [&'a str],
+    root: Option<&Path>,
+) -> Result<Option<bald_args_elf::InputRemap>> {
     if !argv
         .iter()
         .any(|arg| arg.trim_start_matches('-').starts_with("remap-inputs"))
     {
-        return Ok(());
+        return Ok(None);
     }
     let mut remap_rules = Vec::new();
     let mut i = 0;
@@ -49,7 +52,7 @@ pub fn option_files<'a>(argv: &mut [&'a str], root: Option<&Path>) -> Result<()>
         i += 1;
     }
     let Some(remap) = OptimizationArgs::remap_rules(&remap_rules) else {
-        return Ok(());
+        return Ok(None);
     };
     let mut i = 0;
     while i < argv.len() {
@@ -107,7 +110,7 @@ pub fn option_files<'a>(argv: &mut [&'a str], root: Option<&Path>) -> Result<()>
         }
         i += 1;
     }
-    Ok(())
+    Ok(Some(remap))
 }
 
 // Query the same option vocabulary as dispatch, so an operand that looks

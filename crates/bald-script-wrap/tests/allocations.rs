@@ -60,6 +60,7 @@ fn main() {
             };
             base.edit_commands(|commands| {
                 commands.push(Command::Assign(Assign {
+                    wrapped_name: None,
                     id: AssignId::from_u32(i),
                     name: format!("out{i}").into(),
                     expr,

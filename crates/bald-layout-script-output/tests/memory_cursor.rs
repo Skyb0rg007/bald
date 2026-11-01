@@ -38,6 +38,7 @@ fn fixture(lld: bool) -> (Sections, Vec<OutputSection>, Vec<ScriptDataSite>) {
         ..Default::default()
     };
     let raw = Command::Assign(Assign {
+        wrapped_name: None,
         id: AssignId::from_u32(0),
         name: "raw".into(),
         expr: Expr::Dot,

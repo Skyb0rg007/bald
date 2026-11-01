@@ -29,6 +29,7 @@ fn main() {
     let mut script = Sections::default();
     script.edit_commands(|commands| {
         commands.push(Command::Assign(Assign {
+            wrapped_name: None,
             id: AssignId::from_u32(0),
             name: "root".into(),
             expr: Expr::Num(42),

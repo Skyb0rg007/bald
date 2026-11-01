@@ -24,6 +24,7 @@ pub struct MergedSection {
     pub offset: u64,
 }
 pub struct Prepared<'a> {
+    pub script_outputs: Vec<Option<OutputSectionId>>,
     pub deferred_merges: Vec<(&'a [u8], &'a [u8])>,
     pub merged: Vec<Option<MergedSection>>,
     pub original_sizes: Vec<u64>,
@@ -361,6 +362,7 @@ pub fn prepare_timed<'a>(
             .then_some(&unresolved as &dyn Fn(&[u8]) -> bool),
     )?;
     let SectionPlan {
+        script_outputs,
         contribution_order: _,
         comdats,
         outsecs,
@@ -410,6 +412,7 @@ pub fn prepare_timed<'a>(
         order,
     } = synthetics;
     Ok(Prepared {
+        script_outputs,
         deferred_merges,
         merged: Vec::new(),
         original_sizes: Vec::new(),

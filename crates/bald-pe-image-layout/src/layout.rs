@@ -2,13 +2,14 @@ use anyhow::{Context, Result, bail};
 use bald_coff_types::{
     IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_READ,
 };
-use bald_error::implementation::{
-    integer_context as int_context, integer_context_message as int_context_message,
-};
+use bald_error::implementation::integer_context as int_context;
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::build_reloc;
-use bald_pe_write_types::OutputSectionId;
+use bald_pe_write_types::{
+    OutputSectionId,
+    bounds::{checked_align_up, checked_pe_size},
+};
 pub struct ImageLayout {
     pub headers_size: u64,
     pub explicit_reloc: Option<u64>,
@@ -60,43 +61,38 @@ pub struct RelocLayout {
     pub directory: [u64; 2],
     pub image_end: u64,
 }
-fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {
-    if alignment == 0 {
-        bail!("PE alignment must be nonzero");
-    }
-    bald_arithmetic::checked_align_up(value, alignment)
-        .context("PE layout overflows 64 bits while aligning")
-}
-fn checked_pe_size(value: u64, field: &str) -> Result<()> {
-    u32::try_from(value).map_err(|conversion_error| {
-        int_context_message(
-            conversion_error,
-            format!("PE {field} {value:#x} exceeds the 32-bit image format"),
-        )
-    })?;
-    Ok(())
-}
 /// `pe_offset`: where the PE header starts, after the DOS program.
 pub fn place_sections(
     prepared: &mut Prepared<'_>,
     pe_offset: usize,
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<ImageLayout> {
-    place_sections_impl::<false>(prepared, pe_offset, reuse, &[], 0)
+    place_sections_impl::<false>(prepared, pe_offset, reuse, &[], &[], 0)
 }
-
 pub fn place_sections_at(
     prepared: &mut Prepared<'_>,
     pe_offset: usize,
     reuse: Option<&bald_relink_reuse::Session>,
     starts: &[(String, u64)],
+    ids: &[(OutputSectionId, u64)],
     image_base: u64,
 ) -> Result<ImageLayout> {
-    if starts.is_empty() {
+    if starts.is_empty() && ids.is_empty() {
         return place_sections(prepared, pe_offset, reuse);
     }
-    let mut layout = place_sections_impl::<true>(prepared, pe_offset, reuse, starts, image_base)?;
-    if let Some((_, address)) = starts.iter().rev().find(|(name, _)| name == ".reloc") {
+    let mut layout =
+        place_sections_impl::<true>(prepared, pe_offset, reuse, starts, ids, image_base)?;
+    let reloc = starts
+        .iter()
+        .rev()
+        .find(|(name, _)| name == ".reloc")
+        .map(|(_, address)| address)
+        .or_else(|| {
+            ids.iter()
+                .find(|(id, _)| prepared.outsecs[id.index()].name == b".reloc")
+                .map(|(_, address)| address)
+        });
+    if let Some(address) = reloc {
         let rva = address
             .checked_sub(image_base)
             .context("PE section address is below the image base")?;
@@ -119,6 +115,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
     pe_offset: usize,
     reuse: Option<&bald_relink_reuse::Session>,
     starts: &[(String, u64)],
+    ids: &[(bald_pe_write_types::OutputSectionId, u64)],
     image_base: u64,
 ) -> Result<ImageLayout> {
     let nsec_hint = prepared
@@ -135,6 +132,8 @@ fn place_sections_impl<const EXPLICIT: bool>(
         .checked_add(section_headers)
         .context("PE header size overflows u64")?;
     let headers_size = checked_align_up(headers_size, prepared.file_align)?;
+    let mut by_id = if ids.is_empty() { Vec::new() } else { vec![None; prepared.outsecs.len()] };
+    for &(id, address) in ids { by_id[id.index()] = Some(address); }
     let mut rva = checked_align_up(headers_size, prepared.sect_align)?;
     let mut file_offset = headers_size;
     let mut image_end = rva;
@@ -151,7 +150,9 @@ fn place_sections_impl<const EXPLICIT: bool>(
                 .iter()
                 .rev()
                 .find(|(name, _)| name.as_bytes() == section.name)
-                .map(|(_, address)| {
+                .map(|(_, address)| address)
+                .or_else(|| by_id.get(index.index()).and_then(Option::as_ref))
+                .map(|address| {
                     address
                         .checked_sub(image_base)
                         .context("PE section address is below the image base")

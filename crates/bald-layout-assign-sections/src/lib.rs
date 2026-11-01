@@ -561,12 +561,10 @@ pub fn prepare<'link>(
     );
     let (script_plan, script_objsyms) = match replacing_script {
         Some(sc) => {
-            let default_relro = if sc.default_precedes && sc.regions().is_empty() {
-                bald_layout_builtin_reuse::positional_snapshot(
-                    diagnostics,
-                    &mut outsecs,
-                    &order,
+            let default_snapshot = if sc.default_precedes && sc.regions().is_empty() {
+                Some((diagnostics,
                     bald_layout_builtin_reuse::SnapshotOptions {
+                        minimum_headers: 0,
                         lld: opts.lld,
                         arch,
                         base,
@@ -583,8 +581,7 @@ pub fn prepare<'link>(
                         relro: opts.relro,
                         dynamic: dyn_info.is_some(),
                     },
-                )?
-                .relro
+                ))
             } else {
                 None
             };
@@ -593,7 +590,7 @@ pub fn prepare<'link>(
                     check_sections: opts.check_sections,
                     early_defined,
                     reuse,
-                    default_relro,
+                    default_snapshot,
                     lld: opts.lld,
                     sections: sc,
                     order: &order,

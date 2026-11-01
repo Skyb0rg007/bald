@@ -124,9 +124,7 @@ pub fn fed_sections(outsecs: &[OutputSection], placements: &[&mut [Placement]]) 
     fed
 }
 
-/// The output section a linker-made section's bytes go into when a pattern
-/// of the script claims it (`.got` under `.data : { *(.data) *(.got) }`); it
-/// then has no header or place in the order of its own.
+/// Resolve explicit input ownership before implicit same-name hosting.
 pub fn absorbed_into(
     sc: &Sections,
     outsecs: &[OutputSection],
@@ -151,7 +149,11 @@ pub fn absorbed_into(
     if sc.lld && o.name.as_ref() == b".dynbss" && sc.place(sc.linker_file(), &o.name, o.flags).is_none() {
         return outsecs.iter().position(|x| x.name.as_ref() == b".bss" && x.script_index().is_some());
     }
-    match sc.claim_linker_made(&o.name).or_else(|| (sc.lld && sc.insert().is_none()).then(|| sc.place(sc.linker_file(), &o.name, o.flags)).flatten())? {
+    let claim = sc.claim_linker_made(&o.name).or_else(|| sc.lld.then(|| sc.place(sc.linker_file(), &o.name, o.flags)).flatten().filter(|p| sc.insert().is_none() || matches!(p, bald_script_sections::Place::Into { name, .. } if *name == o.name.as_ref())));
+    if sc.lld && claim.is_none() && !sc.default_precedes {
+        return outsecs.iter().position(|x| x.name == o.name && x.script_index().is_some());
+    }
+    match claim? {
         bald_script_sections::Place::Into { rank, .. } => {
             let command = sc.commands().iter().position(|c| matches!(c, Command::Output(o) if o.body.iter().any(|c| matches!(c, bald_script_sections::SecCommand::Input(i) if i.rank == rank))))?;
             outsecs.iter().position(|x| x.script_index() == Some(command))

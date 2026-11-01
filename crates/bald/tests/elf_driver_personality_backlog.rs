@@ -257,3 +257,72 @@ fn unused_wrap_provide_does_not_extract_wrapper_archive_member() {
     let table = readelf_stdout(&["-sW"], &t.path("image"));
     assert!(!table.contains("__wrap_s0"), "{table}");
 }
+
+#[test]
+fn unused_wrap_survives_implicit_script_assignment_renumbering() {
+    let t = TestDir::new();
+    let input = x86_64(&t, "entry.s", ".globl _start\n_start: ret\n");
+    let explicit = t.path("explicit.ld");
+    let implicit = t.path("implicit.ld");
+    std::fs::write(&explicit, "first = 7;").unwrap();
+    std::fs::write(&implicit, "s0 = 42; __wrap_s0 = 9;").unwrap();
+    success(&link(
+        &t,
+        true,
+        &[&input, &implicit],
+        &["--wrap=s0", "-T", explicit.to_str().unwrap()],
+    ));
+    let table = readelf_stdout(&["-sW"], &t.path("image"));
+    for name in ["first", "s0", "__wrap_s0"] {
+        assert!(
+            table
+                .lines()
+                .any(|l| l.split_whitespace().last() == Some(name)),
+            "{table}"
+        );
+    }
+    success(&link(
+        &t,
+        true,
+        &[&input, &implicit],
+        &[
+            "--wrap=s0",
+            "--defsym=s0=first",
+            "-T",
+            explicit.to_str().unwrap(),
+        ],
+    ));
+}
+
+#[test]
+fn active_wrap_preserves_command_definition_order() {
+    let t = TestDir::new();
+    let input = x86_64(
+        &t,
+        "entry.s",
+        ".globl _start\n_start: ret\n.globl s0\ns0: ret\n",
+    );
+    for (definitions, expected) in [
+        (
+            ["--defsym=__wrap_s0=7", "--defsym=s0=42"],
+            "000000000000002a",
+        ),
+        (
+            ["--defsym=s0=42", "--defsym=__wrap_s0=7"],
+            "0000000000000007",
+        ),
+    ] {
+        success(&link(
+            &t,
+            true,
+            &[&input],
+            &["--wrap=s0", definitions[0], definitions[1]],
+        ));
+        let table = readelf_stdout(&["-sW"], &t.path("image"));
+        let row = table
+            .lines()
+            .find(|l| l.split_whitespace().last() == Some("__wrap_s0"))
+            .unwrap();
+        assert!(row.contains(expected), "{table}");
+    }
+}

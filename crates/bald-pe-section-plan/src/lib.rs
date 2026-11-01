@@ -12,6 +12,7 @@ pub enum DefaultMerges {
     MinGw,
 }
 pub struct SectionPlan<'a> {
+    pub script_outputs: Vec<Option<OutputSectionId>>,
     pub contribution_order: Vec<Contribution>,
     pub comdats: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
     pub outsecs: Vec<OutSec>,

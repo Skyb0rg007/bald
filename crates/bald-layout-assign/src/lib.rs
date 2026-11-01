@@ -489,7 +489,7 @@ pub fn assign_addresses<'link>(
             b"end",
             b"_edata",
             b"edata",
-            b"__bss_start",
+            b"__bss_start", b"__data_start", b"__bss_start__", b"__bss_end__", b"_bss_end__", b"__end__", b"__DATA_BEGIN__", b"__SDATA_BEGIN__", b"__BSS_END__",
         ] {
             if !symbols.script_syms.contains_key(name)
                 && let Some(global) = resolution.lookup_idx(name)

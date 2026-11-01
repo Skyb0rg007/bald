@@ -89,6 +89,7 @@ pub fn parse<'a>(
             let id = parser.st.next_assign_id;
             parser.st.next_assign_id += 1;
             out.push(Command::Assign(Assign {
+                wrapped_name: None,
                 id: AssignId::from_u32(id),
                 name: ".".into(),
                 expr,
@@ -157,6 +158,7 @@ pub fn parse<'a>(
             let id = parser.st.next_assign_id;
             parser.st.next_assign_id += 1;
             let assignment = Assign {
+                wrapped_name: None,
                 id: AssignId::from_u32(id),
                 name: format!("{prefix}{ident}").into(),
                 expr,

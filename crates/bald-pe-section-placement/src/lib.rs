@@ -72,6 +72,7 @@ pub fn place<'a>(
     let traditional_import =
         traditional_import(objects, &out_index, &mut outsecs, &mut placements)?;
     let mut plan = SectionPlan {
+        script_outputs: Vec::new(),
         contribution_order: contributions,
         comdats: comdat_info,
         outsecs,
