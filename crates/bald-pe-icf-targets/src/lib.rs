@@ -156,7 +156,7 @@ pub fn resolve<'a>(
 
     for (oi, object_roles) in roles.iter().enumerate() {
         for (si, role) in object_roles.iter().enumerate() {
-            let Some(Comdat::Associative { parent }) = role else {
+            let Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) = role else {
                 continue;
             };
             let parent_id = ids[oi][parent.index()];

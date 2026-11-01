@@ -219,7 +219,10 @@ fn discarded_leader<'a>(roles: &[Option<bald_pe_comdat::Comdat<'a>>], mut si: us
     for _ in 0..roles.len() {
         match roles[si] {
             Some(bald_pe_comdat::Comdat::Leader { key, .. }) => return Some(key),
-            Some(bald_pe_comdat::Comdat::Associative { parent }) => si = parent.index(),
+            Some(
+                bald_pe_comdat::Comdat::Associative { parent }
+                | bald_pe_comdat::Comdat::LocalOnlyAssociative { parent },
+            ) => si = parent.index(),
             _ => return None,
         }
     }

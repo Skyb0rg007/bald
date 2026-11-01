@@ -250,7 +250,7 @@ pub fn retain_reachable_reusing<'a>(
             if !kept[oi][si] {
                 continue;
             }
-            if let Some(Comdat::Associative { parent }) = role {
+            if let Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) = role {
                 next[oi][si] = first[oi][parent.index()];
                 first[oi][parent.index()] = si as u32;
             }

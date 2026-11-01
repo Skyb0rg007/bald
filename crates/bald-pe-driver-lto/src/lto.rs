@@ -33,6 +33,8 @@ pub struct Lto<'ctx, 'link> {
     inputs: FxHashMap<Key, Input<'link>>,
     summaries: FxHashMap<usize, Key>,
     selected: Vec<Key>,
+    /// Native inputs whose definitions participated in the last codegen.
+    selected_native: Vec<usize>,
     thin_datas: FxHashMap<PathBuf, &'link [u8]>,
     /// The link's inputs, whose bitcode decides which libLTO bald picks.
     link_inputs: Vec<&'link [u8]>,
@@ -152,6 +154,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             inputs: FxHashMap::default(),
             summaries: FxHashMap::default(),
             selected: Vec::new(),
+            selected_native: Vec::new(),
             thin_datas: FxHashMap::default(),
             link_inputs: Vec::new(),
             wrap: Wrap::default(),
@@ -343,9 +346,13 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             })
             .map(|o| o.as_ref())
             .collect();
-        if !added {
+        let native_ids = native_objects.iter().map(|object| object.data.as_ptr() as usize).collect::<Vec<_>>();
+        if !added && (self.selected.is_empty() || self.selected_native == native_ids) {
             return Ok(None);
         }
+        // Backend libcalls can extract a native archive member after codegen.
+        // Its COMDATs may displace IR that callers previously inlined.
+        self.selected_native = native_ids;
         if roots.filter.lld && !unresolved.1 {
             bald_pe_lto_policy::undefined(
                 &objects.iter().map(Arc::as_ref).collect::<Vec<_>>(),

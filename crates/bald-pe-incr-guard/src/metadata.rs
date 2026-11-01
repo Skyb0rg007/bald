@@ -28,7 +28,9 @@ pub fn rows(object: &CoffObject<'_>, layout: &Layout, active: u8) -> Result<[Vec
                     return Err("cyclic CFG COMDAT association".into());
                 }
                 match roles[owner] {
-                    Some(Comdat::Associative { parent }) => owner = parent.index(),
+                    Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) => {
+                        owner = parent.index()
+                    }
                     _ => break,
                 }
             }

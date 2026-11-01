@@ -144,7 +144,10 @@ fn shareable(roles: &[Option<bald_pe_comdat::Comdat<'_>>], mut si: usize) -> boo
             Some(bald_pe_comdat::Comdat::Leader { selection, .. }) => {
                 return selection != bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES;
             }
-            Some(bald_pe_comdat::Comdat::Associative { parent }) => si = parent.index(),
+            Some(
+                bald_pe_comdat::Comdat::Associative { parent }
+                | bald_pe_comdat::Comdat::LocalOnlyAssociative { parent },
+            ) => si = parent.index(),
             _ => return false,
         }
     }

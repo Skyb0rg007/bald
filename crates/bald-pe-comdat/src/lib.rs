@@ -23,6 +23,10 @@ pub enum Comdat<'a> {
     LocalOnly {
         key: &'a [u8],
     },
+    /// An associated section of an earlier, displaced winner; retain only local identities.
+    LocalOnlyAssociative {
+        parent: InputSectionId,
+    },
     Leader {
         key: &'a [u8],
         selection: u8,
@@ -39,7 +43,7 @@ impl Comdat<'_> {
     /// Only the COMDAT leader is replaced; other external aliases still name
     /// the earlier contribution and retain ordinary duplicate diagnostics.
     pub fn replaces_name(self, name: &[u8]) -> bool {
-        matches!(self, Self::LocalOnly { key } if key == name)
+        matches!(self, Self::LocalOnly { key } if key == name) || matches!(self, Self::LocalOnlyAssociative { .. })
     }
 }
 
@@ -397,8 +401,18 @@ pub fn select_with_displaced<'a>(
         }
         kept[oi][si] = true;
     }
-    for ((object, roles), selected) in objects.iter().zip(info).zip(&mut kept) {
+    for (oi, ((object, roles), selected)) in objects.iter().zip(info).zip(&mut kept).enumerate() {
         resolve_comdat_associations(object, roles, selected)?;
+        // Preserve local references to displaced contributions without letting
+        // their associative external definitions compete with the new group.
+        let mut local = roles.iter().map(|role| matches!(role, Some(Comdat::LocalOnly { .. }))).collect::<Vec<_>>();
+        resolve_comdat_associations(object, roles, &mut local)?;
+        for (si, (role, local)) in roles.iter_mut().zip(local).enumerate() {
+            if local && let Some(Comdat::Associative { parent }) = *role {
+                *role = Some(Comdat::LocalOnlyAssociative { parent });
+                displaced.push(InputSectionRef::from_indices_unchecked(oi, si));
+            }
+        }
     }
     Ok((kept, displaced))
 }

@@ -199,7 +199,9 @@ fn collect_pdb_module<'a>(
                 bail!("{}: cyclic debug COMDAT association", object.name);
             }
             match comdats[owner] {
-                Some(Comdat::Associative { parent }) => owner = parent.index(),
+                Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) => {
+                    owner = parent.index()
+                }
                 _ => break,
             }
         }

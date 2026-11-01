@@ -44,7 +44,7 @@ pub fn selection(
         }
         keep[si] = match roles[si] {
             Some(Comdat::Discarded) => None,
-            Some(Comdat::Associative { .. }) => continue,
+            Some(Comdat::Associative { .. } | Comdat::LocalOnlyAssociative { .. }) => continue,
             // A COMDAT stays its object's if it was before, under its own
             // name or as a plain definition rustc has since made one.
             Some(Comdat::Leader { key, .. }) => Some(
@@ -58,7 +58,7 @@ pub fn selection(
     for _ in 0..n {
         let mut progress = false;
         for si in 0..n {
-            if let Some(Comdat::Associative { parent }) = roles[si]
+            if let Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) = roles[si]
                 && keep[si].is_none()
                 && !skipped(object, si)
                 && let Some(parent) = keep[parent.index()]

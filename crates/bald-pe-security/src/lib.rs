@@ -101,7 +101,9 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                     for depth in 0..=roles.len() {
                         ensure!(depth < roles.len(), "cyclic CFG COMDAT association");
                         match roles[owner] {
-                            Some(Comdat::Associative { parent }) => owner = parent.index(),
+                            Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) => {
+                                owner = parent.index()
+                            }
                             _ => break,
                         }
                     }

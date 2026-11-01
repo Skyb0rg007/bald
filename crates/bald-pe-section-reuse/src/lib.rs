@@ -87,8 +87,8 @@ pub fn key(
                     key.bytes(name);
                     key.word(u64::from(*selection));
                 }
-                Some(Comdat::Associative { parent }) => {
-                    key.word(3);
+                Some(role @ (Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent })) => {
+                    key.word(if matches!(role, Comdat::LocalOnlyAssociative { .. }) { 6 } else { 3 });
                     key.word(parent.index() as u64);
                 }
                 Some(Comdat::Unique) => key.word(4),

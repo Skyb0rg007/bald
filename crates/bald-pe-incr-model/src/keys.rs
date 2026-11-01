@@ -5,7 +5,7 @@ use rustc_hash::FxHashMap;
 
 /// Plain and discarded contributions are numbered among equal section names.
 pub fn numbered(role: Option<Comdat<'_>>) -> bool {
-    !matches!(role, Some(Comdat::Leader { .. } | Comdat::Associative { .. }))
+    !matches!(role, Some(Comdat::Leader { .. } | Comdat::Associative { .. } | Comdat::LocalOnlyAssociative { .. }))
 }
 fn append_number(key: &mut Vec<u8>, prefix: &[u8], value: usize) {
     let mut buffer = itoa::Buffer::new();
@@ -30,7 +30,7 @@ fn base_key(object: &CoffObject<'_>, role: Option<Comdat<'_>>, si: usize, ordina
             });
             key.extend_from_slice(leader);
         }
-        Some(Comdat::Associative { .. }) => {
+        Some(Comdat::Associative { .. } | Comdat::LocalOnlyAssociative { .. }) => {
             // One leader can own several equally named contributions. Their
             // input order distinguishes siblings, just as for plain sections.
             if ordinal != 0 {
@@ -39,7 +39,7 @@ fn base_key(object: &CoffObject<'_>, role: Option<Comdat<'_>>, si: usize, ordina
         }
         _ => append_number(&mut key, b"\0#", ordinal),
     }
-    if !matches!(role, Some(Comdat::Associative { .. })) {
+    if !matches!(role, Some(Comdat::Associative { .. } | Comdat::LocalOnlyAssociative { .. })) {
         compact(&mut key, name);
     }
     key
@@ -78,7 +78,7 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
         .map(|si| {
             let role = comdats.get(si).copied().flatten();
             let next = match role {
-                Some(Comdat::Associative { parent }) => {
+                Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) => {
                     associative = true;
                     Some(siblings.entry((object.section_name_at(si), parent.index())).or_insert(0))
                 }
@@ -100,7 +100,13 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
     // Compact each level before copying it: deep association trees otherwise
     // retain quadratically many bytes and forward chains lose their roots.
     let mut status: Vec<u8> = (0..keys.len())
-        .map(|si| if matches!(comdats.get(si), Some(Some(Comdat::Associative { .. }))) { 0 } else { 2 })
+        .map(|si| {
+            if matches!(comdats.get(si), Some(Some(Comdat::Associative { .. } | Comdat::LocalOnlyAssociative { .. }))) {
+                0
+            } else {
+                2
+            }
+        })
         .collect();
     let mut pending = Vec::new();
     for start in 0..keys.len() {
@@ -109,7 +115,9 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
             status[current] = 1;
             pending.push(current);
             match comdats.get(current).copied().flatten() {
-                Some(Comdat::Associative { parent }) => current = parent.index(),
+                Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) => {
+                    current = parent.index()
+                }
                 _ => break,
             }
         }
@@ -125,7 +133,9 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
             if status[index] == 2 {
                 continue;
             }
-            if let Some(Some(Comdat::Associative { parent })) = comdats.get(index) {
+            if let Some(Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent })) =
+                comdats.get(index)
+            {
                 let parent = parent.index();
                 if parent == index {
                     // Preserve the bounded malformed self-association case
@@ -152,7 +162,7 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
 /// `ordinal` counts preceding numbered sections with this same input name.
 pub fn section_key(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>], si: usize, ordinal: usize) -> Vec<u8> {
     let role = comdats.get(si).copied().flatten();
-    if !matches!(role, Some(Comdat::Associative { .. })) {
+    if !matches!(role, Some(Comdat::Associative { .. } | Comdat::LocalOnlyAssociative { .. })) {
         return base_key(object, role, si, ordinal);
     }
     let ordinal_of = |index: usize| {
@@ -164,8 +174,8 @@ pub fn section_key(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>], si: 
                 }
                 let other = comdats.get(previous).copied().flatten();
                 match role {
-                    Some(Comdat::Associative { parent }) => {
-                        matches!(other, Some(Comdat::Associative { parent: p }) if p == parent)
+                    Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) => {
+                        matches!(other, Some(Comdat::Associative { parent: p } | Comdat::LocalOnlyAssociative { parent: p }) if p == parent)
                     }
                     _ => numbered(other),
                 }
@@ -180,7 +190,7 @@ pub fn section_key(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>], si: 
             return section_keys(object, comdats).swap_remove(si);
         }
         match comdats.get(current).copied().flatten() {
-            Some(Comdat::Associative { parent }) => current = parent.index(),
+            Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) => current = parent.index(),
             _ => break,
         }
     }
@@ -189,7 +199,9 @@ pub fn section_key(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>], si: 
         let role = comdats.get(index).copied().flatten();
         let ordinal = if index == si && numbered(role) {
             ordinal
-        } else if numbered(role) || matches!(role, Some(Comdat::Associative { .. })) {
+        } else if numbered(role)
+            || matches!(role, Some(Comdat::Associative { .. } | Comdat::LocalOnlyAssociative { .. }))
+        {
             ordinal_of(index)
         } else {
             0
@@ -199,7 +211,7 @@ pub fn section_key(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>], si: 
             key.extend_from_slice(b"\0a\0");
             key.extend_from_slice(&parent);
         }
-        if matches!(role, Some(Comdat::Associative { .. })) {
+        if matches!(role, Some(Comdat::Associative { .. } | Comdat::LocalOnlyAssociative { .. })) {
             compact(&mut key, object.section_name_at(index));
         }
         parent = Some(key);
