@@ -408,6 +408,7 @@ pub fn apply_section<'link, const BE: bool>(
         });
     }
     let mut uleb_set = (usize::MAX, 0);
+    let mut tombstone_uleb = None;
     for rela in relas {
         let rtype = rela.rtype();
         if matches!(rtype, R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_TPREL_ADD) {
@@ -489,10 +490,13 @@ pub fn apply_section<'link, const BE: bool>(
                 dst.len()
             );
         }
+        if rtype == R_RISCV_SUB_ULEB128 && tombstone_uleb.take() == Some(off) { continue; }
+        if rtype == R_RISCV_SET_ULEB128 { tombstone_uleb = None; }
         if let Some(debug) = &debug_tombstones
             && let Some(value) = debug.value(obj, layout, resolution, job, rela.sym() as usize)
             && debug.write(rtype, dst, off, value)?
         {
+            if rtype == R_RISCV_SET_ULEB128 { tombstone_uleb = Some(off); }
             continue;
         }
         let p = (job.addr + mapped) as i64;

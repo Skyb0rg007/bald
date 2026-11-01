@@ -17,9 +17,13 @@ pub fn direct_zero(
         let refs = kinds[id];
         if flags[id.index()] & GF_UNDEFINED_WEAK != 0
             && (if pie {
-                refs.direct() || (settle_data && !refs.got() && !refs.plt_call() && !refs.tls())
+                (refs.0 & bald_layout_dyn_select::RefFlags::WEAK_CODE_ZERO != 0)
+                    || (settle_data
+                        && !refs.direct()
+                        && !refs.got()
+                        && !refs.plt_call() && !refs.tls())
             } else {
-                refs.direct()
+                refs.direct() || refs.0 & bald_layout_dyn_select::RefFlags::WEAK_CODE_ZERO != 0
             })
         {
             flags[id.index()] = GF_UNDEFINED_WEAK;
@@ -72,7 +76,6 @@ pub fn settle(resolution: &mut Resolution<'_>, flags: &[u8]) {
         }
     }
 }
-
 /// GNU chooses as-needed libraries before GC. Settle discarded weak or waived
 /// definitions before parallel readers classify relocations, exactly as if
 /// those libraries had never supplied the name.

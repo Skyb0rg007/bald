@@ -9917,6 +9917,7 @@ name = "bald-output-debug-relocs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-elf-arm",
  "bald-elf-loongarch",
  "bald-elf-ppc32",
@@ -9927,6 +9928,7 @@ dependencies = [
  "bald-input-types",
  "bald-output-apply-routing",
  "bald-output-apply-types",
+ "bald-output-apply-util",
  "bald-resolve-types",
 ]
 

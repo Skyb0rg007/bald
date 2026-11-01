@@ -6,8 +6,9 @@ use bald_input_types::GlobalId;
 use bald_layout_dyn_select::{ImportFlags, RefFlags};
 use bald_layout_types::ImportKind;
 #[inline]
-pub fn bit(kind: ImportKind) -> u8 {
+pub fn bit(kind: ImportKind) -> u16 {
     match kind {
+        ImportKind::WeakCodeZero => RefFlags::WEAK_CODE_ZERO,
         ImportKind::Direct => RefFlags::DIRECT,
         ImportKind::Got => RefFlags::GOT,
         ImportKind::Tls => RefFlags::TLS,
@@ -26,15 +27,15 @@ pub fn dense_imports(
     globals: usize,
 ) -> Option<(ImportFlags, Vec<GlobalId>)> {
     use rayon::prelude::*;
-    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::atomic::{AtomicU16, Ordering};
     const DENSE: usize = 1 << 17;
     let references: usize = per_file.iter().map(|scan| scan.imports.len()).sum();
     if references < DENSE || rayon::current_num_threads() == 1 {
         return None;
     }
-    let kinds: Vec<AtomicU8> = (0..globals)
+    let kinds: Vec<AtomicU16> = (0..globals)
         .into_par_iter()
-        .map(|_| AtomicU8::new(0))
+        .map(|_| AtomicU16::new(0))
         .collect();
     // Chunks of files, in order, list the globals they reference first,
     // while setting each global's kind bits once; a serial pass over those

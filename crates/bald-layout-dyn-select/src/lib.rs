@@ -7,17 +7,18 @@ use bald_resolve_types::Resolution;
 use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Default, Clone, Copy)]
 #[repr(transparent)]
-pub struct RefFlags(pub u8);
+pub struct RefFlags(pub u16);
 impl RefFlags {
-    pub const DIRECT: u8 = 1;
-    pub const GOT: u8 = 2;
-    pub const TLS: u8 = 4;
-    pub const PLT_CALL: u8 = 8;
-    pub const ABS_REF: u8 = 16;
-    pub const SIZE: u8 = 32;
-    pub const TEXT_WORD: u8 = 64;
-    pub const NOTEXT_DIRECT: u8 = 128;
-    pub fn set(&mut self, bit: u8) {
+    pub const WEAK_CODE_ZERO: u16 = 256;
+    pub const DIRECT: u16 = 1;
+    pub const GOT: u16 = 2;
+    pub const TLS: u16 = 4;
+    pub const PLT_CALL: u16 = 8;
+    pub const ABS_REF: u16 = 16;
+    pub const SIZE: u16 = 32;
+    pub const TEXT_WORD: u16 = 64;
+    pub const NOTEXT_DIRECT: u16 = 128;
+    pub fn set(&mut self, bit: u16) {
         self.0 |= bit;
     }
     pub fn direct(self) -> bool {
@@ -42,7 +43,7 @@ impl RefFlags {
         self.0 == Self::SIZE
     }
     /// A table of flags built with atomic bit updates.
-    pub fn from_atomic(flags: Vec<std::sync::atomic::AtomicU8>) -> Vec<Self> {
+    pub fn from_atomic(flags: Vec<std::sync::atomic::AtomicU16>) -> Vec<Self> {
         let mut flags = std::mem::ManuallyDrop::new(flags);
         unsafe {
             Vec::from_raw_parts(

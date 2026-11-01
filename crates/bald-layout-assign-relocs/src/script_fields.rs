@@ -17,7 +17,7 @@ pub fn validate(
 ) -> Result<()> {
     let primary = if matches!(arch, Arch::Aarch64 | Arch::Aarch64Be) {
         R_AARCH64_ABS32
-    } else if matches!(arch, Arch::Riscv64 | Arch::Riscv64Be) {
+    } else if matches!(arch, Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be) {
         R_RISCV_32
     } else if arch == Arch::X86 && !lld {
         bald_elf_types::R_386_16
@@ -36,6 +36,14 @@ pub fn validate(
             }
             for rela in object.relas_for(si)? {
                 let rtype = rela.rtype();
+                let riscv_low12 = matches!(
+                    arch,
+                    Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be
+                ) && !lld
+                    && matches!(
+                        rtype,
+                        bald_elf_types::R_RISCV_LO12_I | bald_elf_types::R_RISCV_LO12_S
+                    );
                 let low12 = arch.is_aarch64()
                     && !lld
                     && matches!(
@@ -48,6 +56,7 @@ pub fn validate(
                             | bald_elf_types::R_AARCH64_LDST128_ABS_LO12_NC
                     );
                 if !low12
+                    && !riscv_low12
                     && rtype != primary
                     && !(arch == Arch::X86 && rtype == bald_elf_types::R_386_8)
                     && !(arch.is_aarch64()
@@ -99,7 +108,7 @@ pub fn validate(
                         } else if arch == Arch::X86 {
                             |rtype| bald_elf_reloc_names::rtype_name(Arch::X86, rtype)
                         } else {
-                            |_| "R_RISCV_32".to_owned()
+                            |rtype| bald_elf_reloc_names::rtype_name(Arch::Riscv64, rtype)
                         },
                         object,
                         rtype,

@@ -199,7 +199,7 @@ impl RelocScan for I386 {
                     && !shared
                     && let Some(g) = s.interposable()
                     && (dynamic_pc32(s.cx.common.resolution, g)
-                        || *writable && s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK != 0) =>
+                        || (!s.cx.common.lld || *writable) && s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK != 0) =>
             {
                 out.loader_word(s, g);
                 // Only unresolved weak words need the direct-zero settlement
@@ -264,7 +264,7 @@ impl RelocScan for I386 {
                     if !s.cx.common.lld
                         && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0
                     {
-                        out.import(global, ImportKind::Direct);
+                        out.import(global, ImportKind::WeakCodeZero);
                     }
                 } else if s.cx.common.pic
                     || *writable

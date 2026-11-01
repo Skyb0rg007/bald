@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-output-apply-util = { path = "../bald-output-apply-util" }
+bald-binary-write = { path = "../bald-binary-write" }
 bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }

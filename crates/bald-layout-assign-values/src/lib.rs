@@ -809,6 +809,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .map(|section| symbol_section(self.prep.sec_shndx[section.index()]))
                         .unwrap_or((SHN_ABS, 0))
                 } else if self.lld
+                    && global.name == b"__global_pointer$"
+                    && !self.symbols.script_syms.contains_key(global.name)
+                {
+                    self.symbols.by_name.get(b".sdata".as_slice())
+                        .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
+                        .filter(|&index| index != 0)
+                        .map_or((1, 0), symbol_section)
+                } else if self.lld
                     && global.name == b"__bss_start"
                     && !self.symbols.script_syms.contains_key(global.name)
                 {

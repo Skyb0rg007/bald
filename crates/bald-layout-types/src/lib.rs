@@ -13,10 +13,8 @@ use bald_layout_placement::{Deletions, Placement, Segment};
 use bald_layout_script_types::EhFrames;
 use bald_layout_script_types::{MemoryRegionUsage, ScriptWrite};
 use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_got_types::{GotOffset, GotTable, GotTarget};
 use std::collections::hash_map::Entry;
-
 bald_id::define_u32_id! {
     /// Slot in the IFUNC canonical-address table (`.iplt`/`.igot`).
     pub struct IpltSlotId;
@@ -210,6 +208,8 @@ const _: [(); std::mem::size_of::<Option<PltSections>>()] = [(); std::mem::size_
 /// How a relocation references an imported symbol.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ImportKind {
+    /// A GNU PIE code reference requires a link-time zero for an undefined weak.
+    WeakCodeZero,
     /// Direct code/data reference in an executable: canonical PLT (functions)
     /// or COPY relocation (data).
     Direct,

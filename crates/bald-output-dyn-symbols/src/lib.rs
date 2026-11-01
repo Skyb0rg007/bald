@@ -451,6 +451,12 @@ pub fn write_symbols<'link>(
                         )
                         .unwrap_or(SHN_ABS)
                     }
+                    None if layout.lld && g.name == b"__global_pointer$"
+                        && resolution.script_symbol(gidx).is_none() =>
+                    {
+                        layout.outsecs.iter().position(|s| s.name.as_ref() == b".sdata")
+                            .map_or(1, |index| sec_shndx[index])
+                    }
                     None if resolution.undefined_assigned.binary_search(&gidx).is_ok() => SHN_UNDEF,
                     // Layout has evaluated import aliases against COPY/PLT storage.
                     // Its owner supersedes the pre-layout expression classification.

@@ -249,12 +249,12 @@ impl RelocScan for X86<'_> {
                 || (!s.shared()
                     && !s.cx.common.lld
                     && section.executable
-                    && matches!(kind, RK_ABSREF | RK_ABSDIRECT)))
+                    && (matches!(kind, RK_ABSREF | RK_ABSDIRECT) || s.rtype() == R_X86_64_PC64)))
                 && s.flags() & GF_UNDEFINED_WEAK != 0
                 && matches!(kind, RK_DIRECT | RK_ABSREF | RK_ABSDIRECT)
             {
                 if !s.cx.common.lld && section.executable {
-                    out.import(global, ImportKind::Direct);
+                    out.import(global, ImportKind::WeakCodeZero);
                 }
                 return Ok(0);
             }
@@ -262,7 +262,7 @@ impl RelocScan for X86<'_> {
                 RK_DIRECT if local_relative(s.flags(), s.rtype()) => {}
                 RK_DIRECT
                     if !s.cx.common.lld
-                        && (s.shared() || loader_weak(s.cx, s.flags()) && section.writable)
+                        && (s.shared() || loader_weak(s.cx, s.flags()))
                         && (s.rtype() == R_X86_64_PC64
                             || section.writable && s.rtype() == R_X86_64_PC32) =>
                 {
@@ -432,7 +432,7 @@ fn record_interposable_import(
         _ if local_relative(s.flags, s.rtype) => {}
         R_X86_64_PC32 | R_X86_64_PC64
             if !s.cx.common.lld
-                && (s.shared() || loader_weak(s.cx, s.flags) && section.writable)
+                && (s.shared() || loader_weak(s.cx, s.flags))
                 && (s.rtype == R_X86_64_PC64 || section.writable) =>
         {
             out.absolute

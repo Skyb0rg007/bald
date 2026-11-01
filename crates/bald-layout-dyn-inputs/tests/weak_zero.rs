@@ -8,7 +8,7 @@ fn pie_code_demands_override_got_but_data_demands_do_not() {
     let ids: Vec<_> = (0..3).map(GlobalId::from_usize_unchecked).collect();
     let kinds = ImportFlags::Sparse(
         [
-            (ids[0], RefFlags(RefFlags::DIRECT | RefFlags::GOT)),
+            (ids[0], RefFlags(RefFlags::WEAK_CODE_ZERO | RefFlags::GOT)),
             (ids[1], RefFlags(RefFlags::ABS_REF | RefFlags::GOT)),
             (ids[2], RefFlags(RefFlags::ABS_REF)),
         ]
@@ -21,4 +21,20 @@ fn pie_code_demands_override_got_but_data_demands_do_not() {
     assert_eq!(imports, vec![ids[1]]);
     assert_eq!(flags[0], GF_UNDEFINED_WEAK);
     assert_eq!(flags[2], GF_UNDEFINED_WEAK);
+}
+
+#[test]
+fn pie_pc_relative_demands_remain_dynamic_with_or_without_got() {
+    for got in [0, RefFlags::GOT] {
+        let id = GlobalId::from_usize_unchecked(0);
+        let kinds = ImportFlags::Sparse(
+            [(id, RefFlags(RefFlags::DIRECT | RefFlags::ABS_REF | got))]
+                .into_iter()
+                .collect(),
+        );
+        let mut flags = vec![GF_UNDEFINED_WEAK | GF_INTERPOSABLE];
+        let mut imports = vec![id];
+        direct_zero(&mut imports, &kinds, &mut flags, true, true);
+        assert_eq!(imports, vec![id]);
+    }
 }

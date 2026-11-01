@@ -369,7 +369,8 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                     check_narrow_field(rtype_name, site, s.flags(), s.cx.common.lld, gnu)?;
                 }
                 let deferred = PIC
-                    && rtype == R_RISCV_32
+                    && (rtype == R_RISCV_32
+                        || !s.cx.common.lld && matches!(rtype, R_RISCV_LO12_I | R_RISCV_LO12_S))
                     && s.gidx().is_some_and(|g| {
                         matches!(
                             s.cx.common.resolution.globals[g.index()].def,
