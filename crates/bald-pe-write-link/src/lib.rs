@@ -222,14 +222,6 @@ fn link_output<'a>(
     phase("pe-sections");
     bald_pe_guid_policy::apply(prepared.debug_plan.as_mut(), opts);
     bald_pe_gnu_symbols::reserve(&mut prepared, objects, opts);
-    // GNU ld's `-N`: a `.text` the program may write.
-    if opts.writable_text {
-        for section in &mut prepared.outsecs {
-            if section.name == b".text" {
-                section.chars |= bald_coff_types::IMAGE_SCN_MEM_WRITE;
-            }
-        }
-    }
     let mut security = security::reserve(objects, &mut prepared, opts)?;
     let record_candidate = prepared.native_candidate(opts, objects);
     let pseudo_relocs = pseudo_reloc::reserve(objects, &mut prepared, opts, record_candidate)?;
@@ -252,6 +244,31 @@ fn link_output<'a>(
         bald_pe_script_synthetic::reserve_reloc(&mut prepared, reloc_size);
     }
     script::place(&mut prepared, objects, opts)?;
+    if opts.gnu_ld {
+        for section in &mut prepared.outsecs {
+            let (set, clear) = match section.name.as_slice() {
+                b".text" => (0x60000020, 0x80000000),
+                b".data" => (0xc0000040, 0),
+                b".bss" => (0xc0000080, 0),
+                b".idata" | b".tls" => (0xc0000040, 0),
+                b".rdata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => {
+                    (0x40000040, 0x80000000)
+                }
+                b".reloc" => (0x42000040, 0x80000000),
+                b".arch" => (0x42400040, 0x80000000),
+                _ => (0, 0),
+            };
+            section.chars = (section.chars | set) & !clear;
+        }
+    }
+    // GNU ld's `-N`: a `.text` the program may write.
+    if opts.writable_text {
+        for section in &mut prepared.outsecs {
+            if section.name == b".text" {
+                section.chars |= bald_coff_types::IMAGE_SCN_MEM_WRITE;
+            }
+        }
+    }
     phase("pe-security-reserve");
     let image_layout = script::layout(
         &mut prepared,

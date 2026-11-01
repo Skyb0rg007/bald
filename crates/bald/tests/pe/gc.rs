@@ -25,7 +25,7 @@ fn assert_only_live_function(dump: &str) {
 }
 
 #[test]
-fn gc_removes_dead_code_data_unwind_and_debug_contributions() {
+fn gnu_gc_removes_dead_code_data_and_debug_but_preserves_unwind() {
     if !tools() || !has("llvm-pdbutil") {
         eprintln!("skipping: LLVM PE/PDB tools unavailable");
         return;
@@ -60,7 +60,7 @@ int mainCRTStartup(void) { return live_function(41); }
     };
     assert_eq!(
         unwind_count(&t.path("gc.exe")),
-        unwind_count(&t.path("lld.exe"))
+        unwind_count(&t.path("all.exe"))
     );
     if cfg!(windows) && Command::new("cl").arg("/?").output().is_ok() {
         let msvc = t.path("msvc.obj");

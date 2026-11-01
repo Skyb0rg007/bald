@@ -534,9 +534,15 @@ pub fn retain_reachable_reusing<'a>(
             }
         }
     }
-    for (kept, live) in kept.iter_mut().zip(live) {
-        for (kept, live) in kept.iter_mut().zip(live) {
-            *kept &= live;
+    for (oi, (kept, live)) in kept.iter_mut().zip(live).enumerate() {
+        for (si, (kept, live)) in kept.iter_mut().zip(live).enumerate() {
+            let exempt = options.gnu_ld && !live && {
+                let name = objects[oi].section_name_at(si);
+                [b".idata".as_slice(), b".pdata", b".xdata", b".rsrc"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+            };
+            *kept &= live || exempt;
         }
     }
     for section in dwarf {

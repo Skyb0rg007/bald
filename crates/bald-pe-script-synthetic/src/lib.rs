@@ -132,7 +132,10 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                             matched[ti] = false;
                             cursor = bald_pe_script_plan::environment::align(cursor, 4)?;
                             let out = &mut p.outsecs[id.index()];
-                            out.chars |= p_chars(kind);
+                            if out.chars & 0x60 == 0 {
+                                out.chars &= !0x80000000;
+                            }
+                            out.chars = (out.chars | p_chars(kind)) & !0x80;
                             out.has_raw = true;
                             out.align = out.align.max(4);
                             if !p.order.contains(&id) {
