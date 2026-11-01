@@ -333,7 +333,11 @@ fn unused_wrap_exports_original_names_from_shared_outputs() {
     let input = x86_64(&t, "entry.s", ".globl other\nother: ret\n");
     let script = t.path("script.ld");
     std::fs::write(&script, "s0 = 42;").unwrap();
-    for definitions in [vec!["--defsym=s0=42"], vec!["-T", script.to_str().unwrap()]] {
+    for definitions in [
+        vec!["--defsym=s0=42"],
+        vec!["--defsym=s0=other"],
+        vec!["-T", script.to_str().unwrap()],
+    ] {
         let mut flags = vec!["-shared", "--wrap=s0"];
         flags.extend(definitions);
         success(&link(&t, true, &[&input], &flags));

@@ -2426,6 +2426,7 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-types",
  "bald-script-early",
+ "bald-script-expr",
  "bald-script-linker-made",
  "bald-script-sections",
  "bald-script-wrap",

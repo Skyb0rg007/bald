@@ -266,6 +266,7 @@ pub fn adjusted(
                 elf.dynamic.defsyms.push((name.clone(), 0));
             }
         }
+        restore_simple_command_definitions(&mut elf);
         wrap_args = Some(elf);
     }
     if !args.elf.linking.ld_lld
@@ -289,4 +290,64 @@ pub fn adjusted(
         }
     }
     wrap_args
+}
+
+// Input expansion and wrapping have settled. Plain command definitions can
+// return to their numeric/alias paths without per-global script lookups.
+fn restore_simple_command_definitions(elf: &mut bald_args_elf::ElfArgs) {
+    use bald_script_expr::Expr;
+    use bald_script_sections::Command;
+    if !elf.script.defsyms_only {
+        return;
+    }
+    let Some(script) = elf.script.script_sections.as_ref() else {
+        return;
+    };
+    let mut aliases = false;
+    for c in script.commands() {
+        let Command::Assign(a) = c else {
+            return;
+        };
+        if a.provide || a.hidden || a.is_dot() || std::str::from_utf8(&a.name).is_err() {
+            return;
+        }
+        let Expr::CommandLine(inner) = &a.expr else {
+            return;
+        };
+        if let Expr::Sym(name) = &**inner {
+            if std::str::from_utf8(name).is_err() {
+                return;
+            }
+            aliases = true;
+        } else if !matches!(**inner, Expr::Num(_)) {
+            return;
+        }
+    }
+    // Mixed repeated assignments may observe an earlier value. Leave their
+    // evaluation order in the command program; repeated constants are safe.
+    if aliases {
+        let mut names = FxHashSet::default();
+        if script.commands().iter().any(|c| match c {
+            Command::Assign(a) => !names.insert(a.name.as_bytes()),
+            Command::Output(_) | Command::Discard(_) | Command::Assert(..) => false,
+        }) {
+            return;
+        }
+    }
+    for c in script.commands() {
+        if let Command::Assign(a) = c
+            && let Expr::CommandLine(inner) = &a.expr
+        {
+            let name = std::str::from_utf8(&a.name).unwrap().into();
+            if let Expr::Num(value) = &**inner {
+                elf.dynamic.defsyms.push((name, *value));
+            } else if let Expr::Sym(target) = &**inner {
+                elf.dynamic
+                    .defsym_aliases
+                    .push((name, std::str::from_utf8(target).unwrap().into()));
+            }
+        }
+    }
+    elf.script.script_sections = None;
+    elf.script.defsyms_only = false;
 }
