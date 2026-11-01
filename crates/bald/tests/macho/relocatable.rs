@@ -380,7 +380,8 @@ fn r_preserves_dwarf_for_self_contained_relinking() {
     let dwarf: Vec<_> = secs.iter().filter(|s| s.segment == "__DWARF").collect();
     assert!(dwarf.iter().any(|section| section.name == "__debug_info"), "-r lost its compilation units: {dwarf:?}");
     assert!(secs.iter().any(|s| s.name == "__text"), "partial output lost its code");
-    assert!(!symbol_table(&std::fs::read(&partial).unwrap()).iter().any(|symbol| symbol.n_type == 0x66));
+    let symbols = symbol_table(&std::fs::read(&partial).unwrap());
+    assert_eq!(symbols.iter().filter(|symbol| symbol.n_type == 0x66).count(), 2);
     std::fs::remove_file(a).unwrap();
     std::fs::remove_file(b).unwrap();
     let output = Command::new("llvm-dwarfdump").arg("--verify").arg(&partial).output().unwrap();

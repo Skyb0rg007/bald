@@ -20,6 +20,9 @@ fn command(t: &TestDir, lld: bool, reference: bool) -> Option<Command> {
         (false, false) => {
             let mut command = Command::new(bald_executable());
             command.env("BALD_CACHE", "off").arg("--no-fork");
+            if !reference_default_execstack(t) {
+                command.args(["-z", "execstack-if-needed"]);
+            }
             command
         }
         (true, false) => {
@@ -183,4 +186,20 @@ fn feature_and_counts_the_reference_population() {
             &["cet.o", "--just-symbols=ibt.o"],
         ],
     );
+}
+
+/// Distributions can configure GNU ld to require an explicit executable note.
+fn reference_default_execstack(t: &TestDir) -> bool {
+    static EXEC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *EXEC.get_or_init(|| {
+        let output = t.path("stack-policy-probe");
+        let status = Command::new(system_ld().unwrap())
+            .current_dir(t.path(""))
+            .args(["cet.o", "bare.o", "-o"])
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{status:?}");
+        observe(&output, false).starts_with("stack RWE")
+    })
 }

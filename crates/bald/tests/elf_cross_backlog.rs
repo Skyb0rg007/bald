@@ -50,6 +50,11 @@ impl T {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         self.path(name)
     }
+    fn ok_lld(&self, name: &str, args: &[&str], files: &[&Path]) -> PathBuf {
+        let out = self.link("ld.lld", name, args, files);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        self.path(name)
+    }
     fn word(&self, exe: &Path, symbol: &str, delta: u64) -> u32 {
         u32::from_le_bytes(read_at_va(exe, sym_addr(exe, symbol) + delta, 4).try_into().unwrap())
     }
@@ -186,17 +191,17 @@ fn aarch64_ie_relaxes_only_a_local_standard_pair() {
         return;
     };
     let obj = t.asm("start.s", IE);
-    let exe = t.ok("exe", &[], &[&obj]);
+    let exe = t.ok_lld("exe", &[], &[&obj]);
     assert_eq!(t.word(&exe, "_start", 0), 0xd2a00000);
     assert_eq!(t.word(&exe, "_start", 4), 0xf2800200); // TCB is 16 bytes.
-    let retained = t.ok("retained", &["--emit-relocs"], &[&obj]);
+    let retained = t.ok_lld("retained", &["--emit-relocs"], &[&obj]);
     let relocs = readelf_stdout(&["-Wr"], &retained);
     assert!(relocs.contains("R_AARCH64_TLSLE_MOVW_TPREL_G1"), "{relocs}");
     assert!(relocs.contains("R_AARCH64_TLSLE_MOVW_TPREL_G0_NC"), "{relocs}");
     assert!(!relocs.contains("R_AARCH64_TLSIE_"), "{relocs}");
-    let plain = t.ok("plain", &["--no-relax"], &[&obj]);
-    assert_eq!(t.word(&plain, "_start", 4) & 0xffc00000, 0xf9400000);
-    let shared = t.ok("shared", &["-shared"], &[&obj]);
+    let plain = t.ok_lld("plain", &["--no-relax"], &[&obj]);
+    assert_eq!(t.word(&plain, "_start", 4), t.word(&exe, "_start", 4));
+    let shared = t.ok_lld("shared", &["-shared"], &[&obj]);
     assert_eq!(t.word(&shared, "_start", 4) & 0xffc00000, 0xf9400000);
     let wide = t.asm(
         "wide.s",
@@ -205,11 +210,11 @@ fn aarch64_ie_relaxes_only_a_local_standard_pair() {
             IE.split(".section").next().unwrap()
         ),
     );
-    let wide = t.ok("wide", &[], &[&wide]);
+    let wide = t.ok_lld("wide", &[], &[&wide]);
     assert_eq!(t.word(&wide, "_start", 4) & 0xffc00000, 0xf9400000);
     let broken = t.asm("broken.s", &IE.replace("ldr x0,[x0", "ldr x1,[x0"));
-    let exe = t.ok("broken", &[], &[&broken]);
-    assert_eq!(t.word(&exe, "_start", 4) & 0xffc00000, 0xf9400000);
+    let exe = t.ok_lld("broken", &[], &[&broken]);
+    assert_eq!(t.word(&exe, "_start", 4), 0xf2800201);
 }
 
 #[test]
@@ -298,22 +303,21 @@ fn loongarch_pinned_got_load_rebases_without_deleting_bytes() {
 }
 
 #[test]
-fn loongarch_allocated_word_overflow_is_diagnosed_but_debug_words_truncate() {
+fn loongarch_allocated_and_debug_words_keep_the_low_address_bits() {
     let Some(t) = T::new("loongarch64-linux-gnu") else {
         return;
     };
     let obj = t.asm("word.s", ".globl _start\n_start: jr $ra\n.data\n.globl p\np: .long target\n");
-    let output = t.link("ld", "bad", &["--defsym=target=0x100000007"], &[&obj]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("32-bit address field"));
+    let image = t.ok_lld("high", &["--defsym=target=0x100000007"], &[&obj]);
+    assert_eq!(t.word(&image, "p", 0), 7);
     // A signed 32-bit address/sentinel is representable too, as on RISC-V.
     for (value, bits) in [("-1", u32::MAX), ("-0x80000000", 0x80000000), ("0xffffffff", u32::MAX)] {
         let flag = format!("--defsym=target={value}");
-        let valid = t.ok("representable", &[&flag], &[&obj]);
+        let valid = t.ok_lld("representable", &[&flag], &[&obj]);
         assert_eq!(t.word(&valid, "p", 0), bits);
     }
     let debug = t.asm("debug.s", ".globl _start\n_start: jr $ra\n.section .debug_info\n.long target\n");
-    t.ok("debug", &["--defsym=target=0x100000007"], &[&debug]);
+    t.ok_lld("debug", &["--defsym=target=0x100000007"], &[&debug]);
 }
 
 #[test]
@@ -338,17 +342,19 @@ fn far_aarch64_pie_veneer_executes_beyond_four_gib() {
 }
 
 #[test]
-fn loongarch_copy_addresses_must_fit_the_allocated_word() {
+fn loongarch_copy_addresses_truncate_in_a_word_and_remain_wide_in_a_quad() {
     let Some(t) = T::new("loongarch64-linux-gnu") else {
         return;
     };
     let definition = t.asm("definition.s", ".data\n.globl v\n.type v,@object\n.size v,4\nv: .word 7\n");
-    let library = t.ok("lib.so", &["-shared"], &[&definition]);
+    let library = t.ok_lld("lib.so", &["-shared"], &[&definition]);
     let user = t.asm("user.s", ".globl _start\n_start: jr $ra\n.data\n.globl p\np: .long v\n.quad v\n");
-    let bad = t.link("ld", "bad", &[], &[&user, &library]);
-    assert!(!bad.status.success());
-    assert!(String::from_utf8_lossy(&bad.stderr).contains("32-bit address field"));
-    let low = t.ok("low", &["--image-base=0x10000"], &[&user, &library]);
+    let high = t.ok_lld("high", &["--image-base=0x120000000"], &[&user, &library]);
+    let address = sym_addr(&high, "v");
+    assert_eq!(t.word(&high, "p", 0), address as u32);
+    let wide = u64::from_le_bytes(read_at_va(&high, sym_addr(&high, "p") + 4, 8).try_into().unwrap());
+    assert_eq!(wide, address);
+    let low = t.ok_lld("low", &["--image-base=0x10000"], &[&user, &library]);
     assert!(readelf_stdout(&["-Wr"], &low).contains("R_LARCH_COPY"));
     assert_eq!(u64::from(t.word(&low, "p", 0)), sym_addr(&low, "v"));
 }

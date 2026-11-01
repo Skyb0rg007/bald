@@ -303,6 +303,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     pub fn tls_vaddr(&self) -> u64 {
         self.prep.tls_vaddr
     }
+    pub fn lld(&self) -> bool {
+        self.prep.lld
+    }
     pub fn layout(&self) -> &'a PreparedLayout<'link> {
         self.layout
     }

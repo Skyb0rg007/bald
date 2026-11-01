@@ -15,9 +15,10 @@ fn compile(dir: &Path, wide: bool, name: &str, source: &str, c: bool) {
         &format!("{name}.o"),
     ]));
 }
-fn link(dir: &Path, fresh: bool, partial: bool) -> String {
+fn link(dir: &Path, wide: bool, fresh: bool, partial: bool) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
     command.current_dir(dir).args(["--wasm", "--threads=1", "--incremental", "--stats", "--no-entry", "--export=run"]);
+    command.args(["-m", if wide { "wasm64" } else { "wasm32" }]);
     if partial {
         command.arg("-r");
     }
@@ -34,8 +35,8 @@ fn data_geometry(wide: bool, partial: bool) {
     compile(dir, wide, "fixed", "extern int values[]; int run(void){return values[0];}", true);
     for size in [2, 32, 64, 2] {
         compile(dir, wide, "edit", &format!("int values[{size}]={{7,9}};"), true);
-        link(dir, false, partial);
-        link(dir, true, partial);
+        link(dir, wide, false, partial);
+        link(dir, wide, true, partial);
         assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
@@ -77,8 +78,8 @@ fn relocated_edges(wide: bool) {
         if step > 0 {
             std::fs::remove_file(dir.join("out")).unwrap();
         }
-        link(dir, false, false);
-        link(dir, true, false);
+        link(dir, wide, false, false);
+        link(dir, wide, true, false);
         assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }

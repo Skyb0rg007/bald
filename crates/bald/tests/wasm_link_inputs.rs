@@ -282,7 +282,7 @@ fn short_version_flags_print_and_link() {
         std::fs::write(dir.join("out.wasm"), b"stale").unwrap();
         let output = bald(dir, &[flag, "m.o", "--no-entry", "--export=m", "-o", "out.wasm"]);
         assert!(output.status.success(), "{flag}: {output:?}");
-        assert!(String::from_utf8_lossy(&output.stdout).contains("bald-wasm"));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("bald LLD"));
         assert!(std::fs::read(dir.join("out.wasm")).unwrap().starts_with(b"\0asm"));
         let alone = bald(dir, &[flag]);
         assert!(alone.status.success(), "{flag}: {alone:?}");

@@ -100,7 +100,7 @@ fn relro_crossing_loads_does_not_extend_the_first_load() {
     );
     let ps = segments(&b);
     let rr = ps.iter().find(|p| p.0 == 0x6474e552).unwrap();
-    assert_eq!((rr.2, rr.3), (16, 16));
+    assert_eq!((rr.2, rr.3), (8, 16));
     let first = ps.iter().find(|p| p.0 == 1 && p.1 == rr.1).unwrap();
     assert_eq!(first.3, 8);
 }

@@ -13,7 +13,7 @@ pub const ARM64: &str = "arm64-apple-macos11";
 /// An ordinary macOS link declares its platform explicitly, as ld64 requires.
 pub fn link_command() -> Command {
     let mut command = Command::new(bald_executable());
-    command.args(["-platform_version", "macos", "11", "11"]);
+    command.args(["-arch", "arm64", "-platform_version", "macos", "11", "11"]);
     command
 }
 
@@ -153,7 +153,21 @@ impl Md {
     /// Link a named output (e.g. a .dylib) with extra flags.
     pub fn link_to(&self, out_name: &str, objs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
         let out_path = self.path(out_name);
-        let out = link_command().arg("-o").arg(&out_path).args(extra).args(objs).output().unwrap();
+        let mut command = Command::new(bald_executable());
+        if !extra.contains(&"-arch") {
+            let x86 = objs
+                .iter()
+                .find_map(|path| {
+                    let bytes = std::fs::read(path).ok()?;
+                    (bytes.get(..4)? == [0xcf, 0xfa, 0xed, 0xfe]).then(|| bytes.get(4..8) == Some(&[7, 0, 0, 1]))
+                })
+                .unwrap_or(false);
+            command.args(["-arch", if x86 { "x86_64" } else { "arm64" }]);
+        }
+        if !extra.iter().any(|arg| *arg == "-platform_version" || arg.ends_with("_version_min")) {
+            command.args(["-platform_version", "macos", "11", "11"]);
+        }
+        let out = command.arg("-o").arg(&out_path).args(extra).args(objs).output().unwrap();
         (out_path, out)
     }
     /// [`Md::link`], asserting that it succeeds.

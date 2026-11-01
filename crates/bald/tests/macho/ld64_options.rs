@@ -145,7 +145,7 @@ fn other_platform_version_min_options_set_the_platform() {
         ),
         (
             &["-tvos_version_min", "14.0", "-sdk_version", "15.1"],
-            "platform tvos sdk 14.0 minos 14.0",
+            "platform tvos sdk 15.1 minos 14.0",
             "arm64-apple-tvos14",
         ),
         (
@@ -955,7 +955,7 @@ fn renames_and_data_const_follow_lld() {
     assert!(segment.iter().all(|name| !name.starts_with("__DATA,")), "{segment:?}");
     assert!(segment.contains(&"__MYDATA,__data".to_string()), "{segment:?}");
     let error = ld64_link_err(&t, &[&lib, &stub], &["-dylib", "-rename_segment", "__TEXT", "__CODE"]);
-    assert!(error.contains("not supported by bald"), "{error}");
+    assert!(error.contains("cannot rename __TEXT"), "{error}");
     assert_eq!(link("c.dylib", &["-data_const"]), base);
     let no_data_const = link("n.dylib", &["-no_data_const"]);
     assert!(no_data_const.contains(&"__DATA,__const".to_string()), "{no_data_const:?}");
@@ -1064,15 +1064,15 @@ fn no_op_options_are_byte_identical_and_unsupported_ones_fail() {
         let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], option);
         assert!(image == base, "{option:?} changed the output");
     }
+    for option in [&["-init_offsets"][..], &["-encryptable"], &["-mcpu", "apple-m1"], &["--cs-profile-path=x"]] {
+        let (_, output) = ld64_link(&t, "arm64", "accepted.out", &[&main, &stub], option);
+        assert_success(&output, &format!("bald {option:?}"));
+    }
     for option in [
         &["-interposable"][..],
-        &["-init_offsets"],
         &["-objc_category_merging"],
-        &["-encryptable"],
         &["--tail-merge-strings"],
         &["--check-category-conflicts"],
-        &["-mcpu", "apple-m1"],
-        &["--cs-profile-path=x"],
         &["--compression-sort=both"],
         &["-save-temps"],
     ] {

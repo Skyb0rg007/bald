@@ -1,5 +1,6 @@
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_tools::{read_at_va, sym_addr};
 use bald_test_support_elf::elf_cache::assert_verdict;
 use bald_test_support_elf::elf_harness::{assert_success, touch_future, write_file};
 use std::path::Path;
@@ -168,9 +169,11 @@ fn changed_compression_inputs_are_reordered_on_warm_relink() {
     t.link_ok(&["--bp-compression-sort=data", "-o", fresh.to_str().unwrap()]);
     assert_eq!(after, std::fs::read(fresh).unwrap());
     for option in ["--reverse-sections", "--shuffle-sections=1"] {
-        let (_, rejected) = t.link(&["--bp-compression-sort=data", option]);
-        assert!(!rejected.status.success());
-        assert!(String::from_utf8_lossy(&rejected.stderr).contains("cannot be combined"));
+        let (image, output) = t.link(&["--bp-compression-sort=data", option]);
+        assert_success(&output);
+        for (index, byte) in [34, 34, 17, 34].into_iter().enumerate() {
+            assert_eq!(read_at_va(&image, sym_addr(&image, &format!("part{index}")), 256), vec![byte; 256]);
+        }
     }
 }
 

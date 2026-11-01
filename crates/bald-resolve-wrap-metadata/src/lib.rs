@@ -2,7 +2,8 @@
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, FileRef, GlobalId};
 use bald_resolve_types::{
-    Global, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx, merge_visibility,
+    Definition, Global, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, StrongReference, intern_extra, lookup_gidx,
+    merge_visibility,
 };
 
 pub fn apply<'link>(
@@ -128,6 +129,9 @@ pub fn transfer<'a>(
         if let Some(id) = lookup_gidx(shards, keys, name) {
             let global = &mut globals[id.index()];
             global.strong_ref = reference;
+            if matches!(global.def, Definition::Section(_)) && matches!(global.rank, RANK_WEAK | RANK_STRONG) {
+                global.rank = if reference.is_some() { RANK_STRONG } else { RANK_WEAK };
+            }
         }
     }
 }

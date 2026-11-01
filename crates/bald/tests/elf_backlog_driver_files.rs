@@ -57,7 +57,7 @@ fn lld_remaps_driver_files_and_brands_freebsd() {
     );
     std::fs::write(t.path("new.ld"), "OUTPUT_FORMAT(elf64-x86-64-freebsd) SECTIONS { .text 0x700000 : { *(.text) } }")
         .unwrap();
-    link(&t, true, &["x.o", "-T", "missing.ld", "--remap-inputs=missing.ld=new.ld"]);
+    link(&t, true, &["missing.o", "-T", "new.ld", "--remap-inputs=missing.o=x.o"]);
     let header = readelf_stdout(&["-h"], &t.path("out"));
     assert!(header.contains("FreeBSD"), "{header}");
     assert!(header.contains("0x700000"), "{header}");

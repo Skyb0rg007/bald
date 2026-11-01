@@ -31,6 +31,8 @@ fn input_data_offset(wide: bool, pointer: bool) {
         let base = format!("--global-base={}", 131072 - step * 16);
         let args = [
             "--wasm",
+            "-m",
+            triple,
             "--stats",
             "--incremental",
             "--no-entry",

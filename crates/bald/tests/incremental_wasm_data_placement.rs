@@ -17,7 +17,7 @@ fn compile(dir: &Path, wide: bool, stem: &str, source: &str) {
         &format!("{stem}.o"),
     ]));
 }
-fn link(dir: &Path, shared: bool, fresh: bool, extra: &[&str]) -> String {
+fn link(dir: &Path, wide: bool, shared: bool, fresh: bool, extra: &[&str]) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
     command
         .current_dir(dir)
@@ -35,6 +35,7 @@ fn link(dir: &Path, shared: bool, fresh: bool, extra: &[&str]) -> String {
         ])
         .args(extra)
         .env("BALD_CACHE", cache(dir, fresh));
+    command.args(["-m", if wide { "wasm64" } else { "wasm32" }]);
     if shared {
         command.args(["--shared-memory", "--max-memory=131072"]);
     }
@@ -47,7 +48,7 @@ fn strings(wide: bool, shared: bool) {
     compile(dir, wide, "fixed", "const char *b(void){return \"ple\";}");
     for text in ["apple", "apric", "apple", "ample"] {
         compile(dir, wide, "edit", &format!("const char *a(void){{return \"{text}\";}}"));
-        link(dir, shared, false, &[]);
+        link(dir, wide, shared, false, &[]);
         if !wide && Command::new("node").arg("--version").output().is_ok() {
             // Verify the unchanged suffix consumer, independently of byte equality.
             let output = Command::new("node").args(["-e", "const fs=require('fs');const e=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[1])),{}).exports;process.stdout.write(Buffer.from(e.memory.buffer,e.b(),3).toString())"])
@@ -55,14 +56,14 @@ fn strings(wide: bool, shared: bool) {
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             assert_eq!(output.stdout, b"ple");
         }
-        link(dir, shared, true, &[]);
+        link(dir, wide, shared, true, &[]);
         assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
-        assert!(link(dir, shared, false, &[]).contains("null-link"));
+        assert!(link(dir, wide, shared, false, &[]).contains("null-link"));
     }
     // A body edit with unchanged pooled bytes still uses the localized patch.
     compile(dir, wide, "edit", "const char *a(void){__asm__(\"nop\");return \"ample\";}");
-    assert!(link(dir, shared, false, &[]).contains("patch-link"));
-    link(dir, shared, true, &[]);
+    assert!(link(dir, wide, shared, false, &[]).contains("patch-link"));
+    link(dir, wide, shared, true, &[]);
     assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
 }
 #[test]
@@ -85,8 +86,8 @@ fn module_name_cache_distinguishes_default_and_explicit_empty_names() {
     compile(dir, false, "edit", "int a(void){return 1;}");
     compile(dir, false, "fixed", "int b(void){return 2;}");
     for flags in [&[][..], &["--soname="][..], &["--soname=out"][..], &[], &["--soname="]] {
-        link(dir, false, false, flags);
-        link(dir, false, true, flags);
+        link(dir, false, false, false, flags);
+        link(dir, false, false, true, flags);
         assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }
@@ -115,16 +116,16 @@ fn bss(wide: bool, shared: bool, extra: &[&str], relocated: bool) {
             "-o",
             "edit.o",
         ]));
-        let log = link(dir, shared, false, extra);
+        let log = link(dir, wide, shared, false, extra);
         if step == 1 || (step > 0 && (!extra.is_empty() || relocated)) {
             assert!(log.contains("patch-link"), "{log}");
         }
-        link(dir, shared, true, extra);
+        link(dir, wide, shared, true, extra);
         assert!(
             std::fs::read(dir.join("out")).unwrap() == std::fs::read(dir.join("scratch/out")).unwrap(),
             "wide={wide}, shared={shared}, value={value}, flags={extra:?}: {log}"
         );
-        assert!(link(dir, shared, false, extra).contains("null-link"));
+        assert!(link(dir, wide, shared, false, extra).contains("null-link"));
     }
 }
 #[test]
@@ -165,8 +166,8 @@ fn imported_bss_initializers_follow_raw_zero_transitions() {
                 "-o",
                 "edit.o",
             ]));
-            let log = link(dir, false, false, &["--import-memory"]);
-            link(dir, false, true, &["--import-memory"]);
+            let log = link(dir, wide, false, false, &["--import-memory"]);
+            link(dir, wide, false, true, &["--import-memory"]);
             assert!(
                 std::fs::read(dir.join("out")).unwrap() == std::fs::read(dir.join("scratch/out")).unwrap(),
                 "wide={wide}, value={value}: {log}"
@@ -174,7 +175,7 @@ fn imported_bss_initializers_follow_raw_zero_transitions() {
             if step == 1 {
                 assert!(log.contains("patch-link:"), "{log}");
             }
-            assert!(link(dir, false, false, &["--import-memory"]).contains("null-link"));
+            assert!(link(dir, wide, false, false, &["--import-memory"]).contains("null-link"));
         }
     }
 }

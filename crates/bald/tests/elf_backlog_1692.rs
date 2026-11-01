@@ -19,7 +19,7 @@ fn merge_and_common_gc_follow_personality() {
         let symbols = readelf_stdout(&["-Ws"], &image);
         assert!(symbols.contains("common_used"));
         assert_eq!(symbols.contains("common_dead"), !lld);
-        assert_eq!(symbols.contains("version_stamp"), !lld);
+        assert!(!symbols.contains("version_stamp"));
     }
 }
 

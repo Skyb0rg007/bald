@@ -13,6 +13,16 @@ use std::{
     time::Duration,
 };
 
+/// Tests of MSVC directives must use the MSVC personality explicitly.
+fn msvc(t: &P, entry: &str, output: &Path) -> Command {
+    let mut command = bald_as_lld_link(t.dir.path());
+    command
+        .args(["--no-fork", "/nodefaultlib", "/subsystem:console"])
+        .arg(format!("/entry:{entry}"))
+        .arg(format!("/out:{}", output.display()));
+    command
+}
+
 /// COFF encodes a tentative definition as an external section-0 symbol whose
 /// value is its size; it must be allocated, not reported undefined.
 #[test]
@@ -299,7 +309,11 @@ int other(void){ return 7; }
 
     let link_pair = |name: &str, inputs: &[&Path]| -> [PathBuf; 2] {
         [
-            t.link_bald(&format!("{name}.exe"), "mainCRTStartup", inputs),
+            {
+                let output = t.path(&format!("{name}.exe"));
+                run(msvc(&t, "mainCRTStartup", &output).args(inputs));
+                output
+            },
             t.link_lld(&format!("{name}_lld.exe"), "mainCRTStartup", inputs),
         ]
     };
@@ -521,7 +535,7 @@ int late(void) { return 42; }
 "#,
     );
     let library = t.llvm_lib("late.lib", &[&member]);
-    let error = run_err(bald("mainCRTStartup", &t.path("late.exe")).args([root, library]));
+    let error = run_err(msvc(&t, "mainCRTStartup", &t.path("late.exe")).args([root, library]));
     assert!(error.contains("conflicting /ALTERNATENAME for `unused`: `first` and `second`"), "{error}");
 }
 
@@ -542,7 +556,7 @@ fn conflicting_alternatenames_are_rejected() {
         "#pragma comment(linker, \"/alternatename:unused_name=two\")\nint two(void){return 2;}\n",
     );
     let inputs = [&root, &first, &second];
-    let error = run_err(bald("mainCRTStartup", &t.path("alternate_conflict.exe")).args(inputs));
+    let error = run_err(msvc(&t, "mainCRTStartup", &t.path("alternate_conflict.exe")).args(inputs));
     assert!(error.contains("conflicting /ALTERNATENAME"), "{error}");
     run_err(lld_link("mainCRTStartup", &t.path("alternate_conflict_lld.exe")).args(inputs));
 }
@@ -687,7 +701,7 @@ fn default_library_directives_are_live_transitive_and_ordered() {
             .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
             .arg(format!("/libpath:{}", t.dir.path().display()));
         if nostdlib {
-            bald.arg("-nostdlib");
+            bald.arg("/nodefaultlib");
         }
         // Unlike `lld_link`, default libraries stay enabled unless requested.
         let mut lld = reference_lld(Flavor::LldLink);
@@ -823,7 +837,8 @@ int mainCRTStartup(void){ ExitAlias(42); return 1; }
 "#,
     );
     let inputs = [root.as_path(), library.as_path()];
-    let bald = t.link_bald("alternate_import.exe", "mainCRTStartup", &inputs);
+    let bald = t.path("alternate_import.exe");
+    run(msvc(&t, "mainCRTStartup", &bald).args(inputs));
     let lld = t.link_lld("alternate_import_lld.exe", "mainCRTStartup", &inputs);
     for image in [&bald, &lld] {
         assert!(

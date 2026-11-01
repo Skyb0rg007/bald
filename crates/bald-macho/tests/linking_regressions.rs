@@ -115,7 +115,7 @@ fn authenticated_pointer_addends_retain_their_literal() {
 }
 
 #[test]
-fn got_references_to_local_absolute_symbols_get_distinct_constant_slots() {
+fn got_references_to_local_absolute_symbols_relax_to_distinct_constant_addresses() {
     if !have_tools() {
         return;
     }
@@ -137,8 +137,8 @@ fn got_references_to_local_absolute_symbols_get_distinct_constant_slots() {
         let pc = sym_addr(&image, &format!("_get{i}"));
         let code = read_at_vmaddr(&bytes, pc, 7).unwrap();
         let disp = i32::from_le_bytes(code[3..7].try_into().unwrap());
-        let slot = (pc + 7).wrapping_add_signed(i64::from(disp));
-        assert_eq!(le64(&read_at_vmaddr(&bytes, slot, 8).expect("GOT load has no slot"), 0), value);
+        assert_eq!(&code[..3], &[0x48, 0x8d, 0x05], "local absolute GOT loads relax to LEA as in ld64.lld");
+        assert_eq!((pc + 7).wrapping_add_signed(i64::from(disp)), value);
     }
     assert!(!objdump(&["--macho", "--rebase"], &image).contains("pointer"));
 }
@@ -329,7 +329,7 @@ fn dead_strip_follows_live_alias_chains_and_drops_unused_undefined_aliases() {
             &["-dylib", "-dead_strip", "-exported_symbol", "_main", "-u", "_dead"],
         );
         assert!(!failure.status.success());
-        assert!(String::from_utf8_lossy(&failure.stderr).contains("_missing"));
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("undefined symbol _dead, referenced from -u"));
         let (_, duplicate) = link(
             &t,
             "duplicate",

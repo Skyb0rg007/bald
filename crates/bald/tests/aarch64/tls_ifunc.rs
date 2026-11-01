@@ -330,21 +330,27 @@ fn ifunc_static_iplt_and_irelative() {
 
     // The .iplt stub at myfn: decode ADRP page + LDR offset, confirm it loads
     // from the .igot slot the IRELATIVE fills.
-    let dis = objdump(&exe, ".iplt");
+    let output = std::process::Command::new("llvm-objdump").args(["-d", "-j", ".iplt"]).arg(&exe).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let dis = String::from_utf8_lossy(&output.stdout);
     let page = dis
         .lines()
-        .find_map(|l| {
-            (l.contains("\tadrp\t") && l.contains("0x"))
-                .then(|| u64::from_str_radix(l.split("0x").nth(1).unwrap().split_whitespace().next().unwrap(), 16).ok())
-                .flatten()
+        .find_map(|line| {
+            let (_, operands) = line.split_once("adrp")?;
+            let address = operands.split(',').nth(1)?.split_whitespace().next()?;
+            u64::from_str_radix(address.trim_start_matches("0x"), 16).ok()
         })
         .expect("adrp in .iplt");
     let ldr_off = dis
         .lines()
-        .find_map(|l| {
-            (l.contains("\tldr\t") && l.contains("#0x"))
-                .then(|| u64::from_str_radix(l.rsplit("#0x").next().unwrap().trim_end_matches(']').trim(), 16).ok())
-                .flatten()
+        .find_map(|line| {
+            let (_, operands) = line.split_once("ldr")?;
+            let immediate = operands.split('#').nth(1)?.split(']').next()?.trim();
+            if let Some(hex) = immediate.strip_prefix("0x") {
+                u64::from_str_radix(hex, 16).ok()
+            } else {
+                immediate.parse().ok()
+            }
         })
         .expect("ldr in .iplt");
     assert_eq!(page + ldr_off, slot_va, "iplt stub loads from a slot other than its IRELATIVE");

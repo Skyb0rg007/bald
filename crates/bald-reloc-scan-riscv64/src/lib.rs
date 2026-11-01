@@ -214,6 +214,12 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
                     {
                         return Err(absolute_pc_error(rtype_name, cx.obj, rtype, rela.sym() as usize));
                     }
+                    if cx
+                        .global(rela.sym() as usize)
+                        .is_some_and(|g| cx.global_flags[g.index()] & GF_UNDEFINED_WEAK != 0)
+                    {
+                        check_direct_binding::<PIC>(cx, rela, self.files)?;
+                    }
                     return Ok(None);
                 }
                 // Specialize PIC once per file so static scans keep their
@@ -488,7 +494,9 @@ fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela, files: &[
         if PIC
             && flags & (GF_INTERPOSABLE | GF_RELAXABLE) == GF_INTERPOSABLE
             && (cx.shared || flags & GF_UNDEFINED_WEAK != 0)
-            && !(gnu_local_direct(cx, rela.rtype()) && flags & GF_DYNAMIC == 0 && !defined_ifunc(cx, rela, files))
+            && !(gnu_local_direct(cx, rela.rtype())
+                && flags & (GF_DYNAMIC | GF_UNDEFINED_WEAK) == 0
+                && !defined_ifunc(cx, rela, files))
             && !gnu_ifunc_direct(cx, rela, files)
         {
             return Err(pic_error(

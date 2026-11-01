@@ -21,8 +21,8 @@ fn clang_ready() -> bool {
 fn link(image: &Path, objects: &[&Path], flags: &[&str], threads: &str) -> Output {
     Command::new(bald_executable())
         .env("BALD_CACHE", "off")
-        .args(["--no-fork", "-e", "_start", threads])
         .args(flags)
+        .args(["--no-fork", "-e", "_start", threads])
         .args(objects)
         .arg("-o")
         .arg(image)
@@ -577,7 +577,7 @@ fn aarch64_prel_unsigned_positive_values_are_refused_by_both_drivers() {
 }
 
 #[test]
-fn aarch64_executable_tls_ie_nonzero_addends_are_diagnosed() {
+fn aarch64_executable_tls_ie_nonzero_addends_follow_reference_relaxation() {
     if !clang_ready() {
         return;
     }
@@ -587,10 +587,9 @@ fn aarch64_executable_tls_ie_nonzero_addends_are_diagnosed() {
         ".text\n.globl _start\n_start:\n.reloc .,R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,tv+8\nadrp x0,0\n.reloc .,R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,tv+8\nldr x1,[x0]\nret\n.section .tdata,\"awT\",@progbits\n.globl tv\n.type tv,@tls_object\ntv: .quad 1,2\n",
         &["--target=aarch64-linux-gnu"],
     );
-    let out = link(&t.path("tls"), &[&object], &[], "--threads=1");
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("symbol plus addend"), "{out:?}");
-    success(link(&t.path("tls.so"), &[&object], &["-shared"], "--threads=1"));
+    let out = link(&t.path("tls"), &[&object], &["-flavor", "gnu"], "--threads=1");
+    success(out);
+    success(link(&t.path("tls.so"), &[&object], &["-flavor", "gnu", "-shared"], "--threads=1"));
 }
 
 #[test]

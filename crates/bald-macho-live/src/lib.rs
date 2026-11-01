@@ -78,7 +78,14 @@ pub fn compute_rooted(
         candidates = root_candidates
             .iter()
             .copied()
-            .chain(aliases.iter().map(|(_, alias)| alias.as_bytes()))
+            .chain(
+                aliases
+                    .iter()
+                    .filter(|(_, alias)| {
+                        globals.all || globals.exported.is_none_or(|exported| exported(alias.as_bytes()))
+                    })
+                    .map(|(_, alias)| alias.as_bytes()),
+            )
             .collect::<Vec<_>>();
         candidates.as_slice()
     };

@@ -220,7 +220,7 @@ pub fn canonical_ifunc_records(
         !info.metadata.lld && !info.metadata.shared && info.layout.dt_flags_1 & bald_elf_types::DF_1_PIE == 0
     });
     let canonical = dynamic.into_iter().flat_map(|info| info.metadata.dynsyms.iter().copied().map(GotTarget::global));
-    for target in context.layout().synthetic.iplt.canonical.iter().copied().chain(canonical) {
+    for target in context.layout().synthetic.iplt.canonical.iter().copied().filter(|_| context.lld()).chain(canonical) {
         if let GotTarget::Global(global) = target
             && let Some(record) = record_mut(records, global.index())
             && record.sym_type() == STT_GNU_IFUNC
