@@ -582,7 +582,7 @@ fn arm64_force_unresolved_branches_and_pages_target_null() {
          add x1, x1, :lo12:missing_page\n ldr x2, [x1, :lo12:missing_page]\n ret\n",
     );
     let exe = t.path("unresolved.exe");
-    run(bald("entry", &exe).arg("/force:unresolved").arg(&object));
+    run(bald_test_support_pe::pe::bald_msvc("entry", &exe).arg("/force:unresolved").arg(&object));
     let (_, text) = pe_section(&exe, b".text");
     let null_thunk = [0xd280_0010u32, 0xf2a0_0010, 0xd61f_0200]; // movz/movk x16, br x16
     for (word, field) in [

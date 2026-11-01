@@ -77,12 +77,10 @@ int mainCRTStartup(void) { return missing(); }
         &["-O0", "-ffunction-sections", "-g", "-gcodeview"],
     );
     let pdb = t.path("roots.pdb");
-    link(
-        &t,
-        "roots.exe",
-        &[&obj],
-        &["--gc-sections", "--export", "renamed=aliased_export", "--pdb", pdb.to_str().unwrap()],
-    );
+    run(bald_test_support_pe::pe::bald_msvc("mainCRTStartup", &t.path("roots.exe"))
+        .args(["/opt:ref", "/export:renamed=aliased_export", "/debug:full"])
+        .arg(format!("/pdb:{}", pdb.display()))
+        .arg(&obj));
     let dump = run(Command::new("llvm-pdbutil").args(["dump", "-publics"]).arg(pdb));
     for name in ["forced", "exported", "aliased_export", "fallback"] {
         assert!(dump.contains(name), "missing {name}: {dump}");

@@ -273,11 +273,8 @@ int entry(void) {
     );
     for merge in [false, true] {
         let image = t.path("lists.exe");
-        let mut command = Command::new(bald_executable());
-        command
-            .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
-            .arg(format!("/out:{}", image.display()))
-            .arg(&object);
+        let mut command = bald_test_support_pe::pe::bald("entry", &image);
+        command.arg(&object);
         if merge {
             command.args(["/merge:.ctors=.rdata", "/merge:.dtors=.rdata"]);
         }

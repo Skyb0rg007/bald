@@ -326,7 +326,8 @@ unsigned long long first_registration = 0x13579bdf2468ace0ULL;
     let library = t.llvm_lib("registrations.lib", &[&first, &second, &unused]);
 
     let inputs = [root.as_path(), library.as_path()];
-    let bald_image = t.link_bald("include.exe", "mainCRTStartup", &inputs);
+    let bald_image = t.path("include.exe");
+    run(bald_test_support_pe::pe::bald_msvc("mainCRTStartup", &bald_image).args(inputs));
     let lld_image = t.link_lld("include_lld.exe", "mainCRTStartup", &inputs);
     for image in [&bald_image, &lld_image] {
         assert!(
@@ -349,7 +350,8 @@ unsigned long long first_registration = 0x13579bdf2468ace0ULL;
 int missing_entry(void){ return 0; }
 "#,
     );
-    let error = run_err(bald("missing_entry", &t.path("include_missing.exe")).arg(&missing));
+    let error =
+        run_err(bald_test_support_pe::pe::bald_msvc("missing_entry", &t.path("include_missing.exe")).arg(&missing));
     assert!(error.contains("undefined symbol `missing_registration` forced by /INCLUDE"), "{error}");
     run_err(lld_link("missing_entry", &t.path("include_missing_lld.exe")).arg(&missing));
 }
@@ -375,7 +377,8 @@ int mainCRTStartup(void){ return 0; }
 "#,
     );
     let inputs = [root.as_path(), library.as_path()];
-    let bald = t.link_bald("forced_import.exe", "mainCRTStartup", &inputs);
+    let bald = t.path("forced_import.exe");
+    run(bald_test_support_pe::pe::bald_msvc("mainCRTStartup", &bald).args(inputs));
     let lld = t.link_lld("forced_import_lld.exe", "mainCRTStartup", &inputs);
     for image in [&bald, &lld] {
         let imports = readobj(&["--coff-imports"], image);

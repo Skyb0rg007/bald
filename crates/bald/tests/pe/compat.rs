@@ -1082,7 +1082,12 @@ int hidden(void){return 11;}
     }
     for text in ["SECTIONS .rdata\n", "SECTIONS .rdata INVALID\n"] {
         std::fs::write(&definition, text).unwrap();
-        let error = run_err(Command::new(bald_executable()).arg(format!("/DEF:{}", definition.display())).arg(&object));
+        let error = run_err(
+            Command::new(bald_executable())
+                .args(["-e", "entry"])
+                .arg(format!("/DEF:{}", definition.display()))
+                .arg(&object),
+        );
         assert!(error.contains("section attribute"), "{error}");
     }
 }

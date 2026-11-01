@@ -99,6 +99,17 @@ pub fn bald(entry: &str, out: &Path) -> Command {
     command
 }
 
+/// A freestanding MSVC invocation with an explicit lld-link personality.
+pub fn bald_msvc(entry: &str, out: &Path) -> Command {
+    let mut command = Command::new(crate::bald_executable());
+    command
+        .args(["-flavor", "link", "--no-fork"])
+        .arg(format!("/entry:{entry}"))
+        .args(["/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", out.display()));
+    command
+}
+
 /// Bald run under the name `lld-link` (a link in `dir`), as MSVC-style
 /// build systems invoke it, ready for flags.
 pub fn bald_as_lld_link(dir: &Path) -> Command {
@@ -528,9 +539,14 @@ pub fn run_arm64_pe_payload(t: &P, exe: &Path, resolve_first_import: bool) -> Op
         let obj = t.path(&format!("arm64_payload_{i}.o"));
         std::fs::write(&bin, &image[raw..raw + raw_size]).unwrap();
         let section = format!(".pe{i}");
-        let flags = if characteristics & 0x2000_0000 != 0 {
+        // Windows' loader can write a read-only IAT while resolving imports.
+        // Give the carrier's patching code the same temporary access.
+        let patch_iat = resolve_first_import && (rva..rva + raw_size as u64).contains(&iat_rva);
+        let flags = if characteristics & 0x2000_0000 != 0 && patch_iat {
+            "alloc,load,code,contents"
+        } else if characteristics & 0x2000_0000 != 0 {
             "alloc,load,readonly,code,contents"
-        } else if characteristics & 0x8000_0000 != 0 {
+        } else if characteristics & 0x8000_0000 != 0 || patch_iat {
             "alloc,load,data,contents"
         } else {
             "alloc,load,readonly,data,contents"
