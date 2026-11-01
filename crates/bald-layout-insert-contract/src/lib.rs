@@ -241,6 +241,9 @@ pub fn lld_synthetic(arch: Arch, anchor: &[u8]) -> bool {
             | b".eh_frame"
             | b".relro_padding"
             | b".bss"
+            | b".bss.rel.ro"
+            | b".gnu.version"
+            | b".gnu.version_r"
     )
 }
 
@@ -499,7 +502,7 @@ pub fn lld_synthetic_header(name: &[u8], now: bool) -> (&[u8], u64, u32) {
     let flags = match name {
         b".comment" | b".symtab" | b".strtab" | b".shstrtab" => 0,
         b".plt" | b".iplt" => SHF_ALLOC | SHF_EXECINSTR,
-        b".got" | b".got.plt" | b".bss" | b".relro_padding" => SHF_ALLOC | SHF_WRITE,
+        b".got" | b".got.plt" | b".bss" | b".bss.rel.ro" | b".relro_padding" => SHF_ALLOC | SHF_WRITE,
         _ => SHF_ALLOC,
     };
     // LLD appends its PLT after input code and its lazy GOT after data.
@@ -513,7 +516,7 @@ pub fn lld_synthetic_header(name: &[u8], now: bool) -> (&[u8], u64, u32) {
     (
         order_name,
         flags,
-        if name == b".bss" {
+        if matches!(name, b".bss" | b".bss.rel.ro") {
             SHT_NOBITS
         } else {
             SHT_PROGBITS
