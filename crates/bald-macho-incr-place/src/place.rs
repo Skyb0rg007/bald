@@ -182,9 +182,9 @@ pub fn prepare(
                 if global_of(name).is_none() && state.import(&text(name)).is_some() {
                     return fail(format!("{} becomes a definition instead of an import", text(name)));
                 }
-                // dyld coalesces this image's references to weak names with
-                // other images' copies: those a patch leaves to a full link.
-                if split.binds_to_weak {
+                // Existing weak names retain their coalescing slots and
+                // exported addresses. A new weak binding needs a full link.
+                if split.binds_to_weak && global_of(name).is_none_or(|g| g.flags & GlobalState::WEAK == 0) {
                     return fail(format!("{} defines weak {}", object.name, text(name)));
                 }
                 weak_copies.entry(name).or_default().push((object_index, symbol_index));

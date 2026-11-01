@@ -43,15 +43,17 @@ pub(crate) fn check(
                 {
                     continue;
                 }
-                let name = mini.object_names.get(InputSymbolId::from_indices_unchecked(oi, r.symbolnum() as usize));
-                let name = mini.names.get(name);
+                let name_id = mini.object_names.get(InputSymbolId::from_indices_unchecked(oi, r.symbolnum() as usize));
+                let name = mini.names.get(name_id);
                 let Some(export_flags) = bald_macho_incr_exports::flags(trie, name)? else {
                     continue;
                 };
-                if matches!(import_ref_kind(mini.arch, r.r_type()), Some(ImportRef::Got))
-                    && existing_got.contains(name)
-                    && bald_macho_incr_exports::flags(old_trie, name)? == Some(export_flags)
-                {
+                let retained = match import_ref_kind(mini.arch, r.r_type()) {
+                    Some(ImportRef::Got) => existing_got.contains(name),
+                    Some(ImportRef::Call) => !flat && mini.imports.weak_stub.contains_key(&name_id),
+                    None => false,
+                };
+                if retained && bald_macho_incr_exports::flags(old_trie, name)? == Some(export_flags) {
                     continue;
                 }
                 if flat {

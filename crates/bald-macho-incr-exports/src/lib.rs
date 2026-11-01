@@ -123,10 +123,13 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
             .filter(|export| touched.contains(export.name))
             .map(|export| Export { name: export.name, ..*export }),
     );
-    if kept.iter().any(|(_, (flags, _))| flags & WEAK_DEFINITION != 0) && !exports.iter().any(|export| export.weak) {
-        return Err("the image loses its last weak export; header flags need a fresh link".into());
-    }
     Ok(Some(bald_macho_dyld::encode_exports(exports)))
+}
+
+/// Whether the encoded exports require MH_WEAK_DEFINES.
+pub fn has_weak(trie: &[u8]) -> Result<bool, String> {
+    let entries = decode(trie).ok_or("the export trie cannot be read")?;
+    Ok(entries.iter().any(|(_, (flags, _))| flags & WEAK_DEFINITION != 0))
 }
 
 /// Flags of a named export, for deciding whether references need dyld lookup.

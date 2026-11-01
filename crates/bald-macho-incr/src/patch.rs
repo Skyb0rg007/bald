@@ -366,6 +366,21 @@ pub fn patch(
             }
         }
     }
+    if header_flags & 0x10000 != 0 {
+        for (name, address) in image.weak_stubs(&file).ok_or("weak call stubs cannot be proved")? {
+            let Some(id) = mini.names.find(&name) else {
+                continue;
+            };
+            if !mini.hidden_weak.contains(&id)
+                && std::str::from_utf8(&name)
+                    .ok()
+                    .and_then(|name| state.global(name))
+                    .is_some_and(|global| global.flags & bald_macho_incr_state::GlobalState::WEAK != 0)
+            {
+                mini.imports.weak_stub.insert(id, address);
+            }
+        }
+    }
     phase("patch-place");
     let borrowed_inputs: Vec<_> = if changes.files.iter().all(|input| input.read_time.is_some()) {
         changes.files.iter().map(|input| input.data).collect()
@@ -530,6 +545,12 @@ pub fn patch(
         return Err("changed exports need a fresh classic weak-bind stream".into());
     }
     crate::coalescing::check(request, &image, &state, &mini, exports.as_deref().unwrap_or(&trie), &trie)?;
+    if let Some(exports) = &exports {
+        let bytes = overlay.read(24, 4).ok_or("the Mach-O header cannot be read")?;
+        let flags = u32::from_le_bytes(bytes.try_into().unwrap());
+        let flags = (flags & !0x8000) | if bald_macho_incr_exports::has_weak(exports)? { 0x8000 } else { 0 };
+        overlay.write(24, &flags.to_le_bytes()).ok_or("weak export header flags cannot be updated")?;
+    }
     let added_optional = bald_macho_incr_imports::policy::rewrite(
         (request.context, &request.dylibs, &flat_providers),
         &image,

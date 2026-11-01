@@ -1001,7 +1001,7 @@ fn incremental_patch_keeps_absolute_symbols_absolute() {
         std::fs::create_dir_all(t.path(dir)).unwrap();
         let cache_path = t.path("cache");
         let result = Command::new(bald_test_support_base::bald_executable())
-            .args(["--incremental", "--no-fork", "--stats", "-dylib"])
+            .args(["--incremental", "--no-fork", "--stats", "-dylib", "-arch", "arm64"])
             .args(["-install_name", "/usr/lib/libabs.dylib"])
             .args(["-platform_version", "macos", "14.0", "14.0", "-o"])
             .arg(&out)
@@ -1331,7 +1331,7 @@ fn incremental_patch_changes_absolute_values_as_a_full_link() {
     let link = |inputs: &[&Path]| {
         let out = t.path("libabs.dylib");
         let result = Command::new(bald_test_support_base::bald_executable())
-            .args(["--incremental", "--no-fork", "--stats", "-dylib"])
+            .args(["--incremental", "--no-fork", "--stats", "-dylib", "-arch", "arm64"])
             .args(["-install_name", "/usr/lib/libabs.dylib"])
             .args(["-platform_version", "macos", "14.0", "14.0", "-o"])
             .arg(&out)
@@ -2518,11 +2518,26 @@ fn incremental_executable_weak_references_check_dependency_identity() {
             let (cached, stats) = link(&object, true);
             let (fresh, _) = link(&object, false);
             let binds_weakly = |path: &Path| le32(&std::fs::read(path).unwrap(), 24) & 0x10000 != 0;
-            assert_eq!(binds_weakly(&fresh), overlap);
-            assert_eq!(binds_weakly(&cached), overlap, "{key}: {stats}");
-            if !overlap {
-                assert!(patched(&stats), "an unrelated weak dylib export should not prevent patching: {stats}");
-            }
+            let reference = p.t.path(&format!("{key}-reference"));
+            let version = if chained { "13" } else { "11" };
+            assert_success(
+                &bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::Ld64Lld)
+                    .args(["-arch", "arm64", "-platform_version", "macos", version, version])
+                    .args([object.as_path(), stub.as_path(), anchor.as_path()])
+                    .arg("-o")
+                    .arg(&reference)
+                    .output()
+                    .unwrap(),
+                "reference executable weak binding",
+            );
+            assert_eq!(binds_weakly(&fresh), binds_weakly(&reference));
+            assert_eq!(binds_weakly(&cached), binds_weakly(&reference), "{key}: {stats}");
+            // Executables coalesce public weak definitions even without a
+            // matching dylib export. Once established, their slots can patch.
+            p.settle();
+            let object = p.object(&name, &source("return anchor+value+1;"));
+            let (_, stats) = link(&object, true);
+            assert!(patched(&stats), "existing coalescing slots should patch: {key}: {stats}");
         }
     }
 }
