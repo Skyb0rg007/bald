@@ -9,6 +9,7 @@ import re
 import statistics
 import subprocess
 import tempfile
+import time
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('baseline', type=Path)
@@ -16,16 +17,21 @@ p.add_argument('candidate', type=Path)
 p.add_argument('report', type=Path)
 p.add_argument('--samples', type=int, default=3)
 p.add_argument('--scale', action='store_true')
+p.add_argument('--wall-samples', type=int, default=0)
 a = p.parse_args()
 binaries = [a.baseline.resolve(), a.candidate.resolve()]
 report = dict(counter='Callgrind Ir', samples=a.samples, profile='release/ThinLTO',
               sha256=[hashlib.sha256(b.read_bytes()).hexdigest() for b in binaries],
               environment={'BALD_CACHE': 'off', 'MIMALLOC_PURGE_DELAY': '0'}, cases={})
 env = dict(os.environ, **report['environment'])
+if a.wall_samples:
+    cpu = min(os.sched_getaffinity(0))
+    os.sched_setaffinity(0, {cpu})
+    report['wall_cpu'] = cpu
 with tempfile.TemporaryDirectory(prefix='bald-composition-perf-') as temp:
     root = Path(temp)
-    def run(args):
-        r = subprocess.run(list(map(str, args)), cwd=root, env=env, capture_output=True, timeout=180)
+    def run(args, environment=env):
+        r = subprocess.run(list(map(str, args)), cwd=root, env=environment, capture_output=True, timeout=180)
         assert r.returncode == 0, (args, r.stderr.decode(errors='replace'))
         return r
     (root / 'e.s').write_text('.text\n.globl entry\nentry: ret\n.data\n.quad 3\n')
@@ -72,6 +78,23 @@ with tempfile.TemporaryDirectory(prefix='bald-composition-perf-') as temp:
         a.report.parent.mkdir(parents=True, exist_ok=True)
         a.report.write_text(json.dumps(report, indent=2) + '\n')
         print(f'{name}: {change:+.3f}%', flush=True)
+        if a.wall_samples:
+            wall_env = dict(env)
+            wall_env.pop('MIMALLOC_PURGE_DELAY', None)
+            elapsed = [[], []]
+            for sample in range(a.wall_samples):
+                for arm in ([0, 1] if sample % 2 == 0 else [1, 0]):
+                    (root / 'out').unlink(missing_ok=True)
+                    start = time.perf_counter_ns()
+                    run([root / str(arm) / driver, '--no-fork', '--threads=1',
+                         *options, '-o', 'out'], wall_env)
+                    elapsed[arm].append(time.perf_counter_ns() - start)
+                    assert (root / 'out').read_bytes() == output, name
+            paired = [y / x for x, y in zip(*elapsed)]
+            report['cases'][name]['default_allocator_wall_ns'] = elapsed
+            report['cases'][name]['wall_paired_median_percent'] = 100 * (statistics.median(paired) - 1)
+            a.report.write_text(json.dumps(report, indent=2) + '\n')
+
     if a.scale:
         report['repeated_pe_sections'] = []
         for count in [0, 32, 128, 512]:
@@ -87,7 +110,12 @@ with tempfile.TemporaryDirectory(prefix='bald-composition-perf-') as temp:
                      '--no-insert-timestamp', '-T', 'repeat.ld', 'p.o', '-o', 'out'])
                 samples.append(int(re.search(r'^summary: (\d+)', counter.read_text(), re.M)[1]))
                 headers = run(['objdump', '-h', root / 'out']).stdout.decode()
-                assert len(re.findall(r'\d+\s+\.tab\s+', headers)) == count
+                rows = re.findall(r'\d+\s+\.tab\s+([0-9a-f]+)\s+[0-9a-f]+\s+[0-9a-f]+\s+([0-9a-f]+)', headers)
+                assert len(rows) == count
+                contents = (root / 'out').read_bytes()
+                for index, (size, offset) in enumerate(rows):
+                    at = int(offset, 16)
+                    assert int(size, 16) == 4 and contents[at:at + 4] == index.to_bytes(4, 'little')
             report['repeated_pe_sections'].append(dict(sections=count, instructions=samples))
             a.report.write_text(json.dumps(report, indent=2) + '\n')
             print(f'repeated PE sections {count}: {statistics.median(samples):.0f} instructions', flush=True)

@@ -52,14 +52,16 @@ with tempfile.TemporaryDirectory(prefix='bald-script-composition-') as temp:
         s = symbols(out)
         assert s['zz'] == s['marker']
     # Exercise the PT_PHDR/header-LOAD contract through the compiler driver too.
-    Path('main.c').write_text('__attribute__((section(".tag"),used)) long tag=7; int main(void){return tag!=7;}')
-    run('gcc', '-fPIE', '-c', 'main.c', '-o', 'main.o')
+    Path('main.c').write_text('__attribute__((section(".tag"),used)) long tag=7; extern char zz[] __attribute__((weak)); int main(void){return tag!=7 || (CHECK_ZZ && (unsigned long)zz!=2);}')
+    run('gcc', '-fPIE', '-DCHECK_ZZ=1', '-c', 'main.c', '-o', 'main-nopie.o')
+    run('gcc', '-fPIE', '-DCHECK_ZZ=0', '-c', 'main.c', '-o', 'main-pie.o')
     for mode in ['-no-pie', '-pie']:
         for order in itertools.permutations(['pm.ld', 'a.ld', '--defsym=zz=2']):
             flags = ['-Wl,' + arg if arg.startswith('--') else arg for arg in order]
             for driver, out in arms(root / 'ld'):
                 prefix = [] if driver == 'ld' else ['-B' + str(root) + '/']
-                run('gcc', *prefix, mode, 'main.o', *flags, '-o', out)
+                run('gcc', *prefix, mode, 'main-nopie.o' if mode == '-no-pie' else 'main-pie.o', *flags, '-o', out)
+                assert symbols(out)['zz'] == 2
                 run(root / out)
     # The parser must apply rules discovered after -T, including nested INCLUDEs.
     Path('top.ld').write_text('INCLUDE before.ld\nSECTIONS { INCLUDE body.ld }\nINCLUDE after.ld')
@@ -138,11 +140,15 @@ with tempfile.TemporaryDirectory(prefix='bald-script-composition-') as temp:
             run(driver, '-m', emulation, '--entry=entry', '-T', 'repeat.ld', 'pe.o', '-o', out)
             s = symbols(out)
             sections = run('objdump', '-h', out)
-            tabs = re.findall(r'\d+\s+\.tab\s+([0-9a-f]+)\s+([0-9a-f]+)', sections)
+            tabs = re.findall(r'\d+\s+\.tab\s+([0-9a-f]+)\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)', sections)
             assert len(tabs) == 2, sections
             assert s['sz'] == int(tabs[0][0], 16)
             assert s['ad'] == int(tabs[0][1], 16)
             assert s['ts'] == int(tabs[1][1], 16) and s['te'] - s['ts'] == 4, s
+            data = Path(out).read_bytes()
+            for row, expected in zip(tabs, [bytes([1, 2, 3, 4]), (0x55).to_bytes(4, 'little')]):
+                offset = int(row[2], 16)
+                assert data[offset:offset + 4] == expected
             for fragment, name, count in [
                 ('SECTIONS { .myd : { LONG(1) } .myd : { LONG(2) } } INSERT AFTER .data;', '.myd', 2),
                 ('SECTIONS { .data : { LONG(5) } } INSERT AFTER .data;', '.data', 2),
