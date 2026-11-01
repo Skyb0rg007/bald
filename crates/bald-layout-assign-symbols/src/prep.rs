@@ -395,9 +395,11 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         }
         let data = by_name.get(b".data".as_slice()).map(|id| &outsecs[*id]);
         let data_begin = data.map_or(bss_start, |section| section.addr);
-        let sdata_begin =
-            sdata.map_or_else(|| data.map_or(bss_start, |section| section.addr + section.size), |section| section.addr);
-        (sdata_begin + 0x800).min((data_begin + 0x800).max(image_end.saturating_sub(0x800)))
+        let sdata_begin = sdata.map_or_else(
+            || data.map_or(bss_start, |section| section.addr.wrapping_add(section.size)),
+            |section| section.addr,
+        );
+        sdata_begin.wrapping_add(0x800).min(data_begin.wrapping_add(0x800).max(image_end.saturating_sub(0x800)))
     });
     let gp_addr = (arch.is_riscv()
         && relax_gp
