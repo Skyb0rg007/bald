@@ -229,6 +229,16 @@ pub fn file_calls(
                 if let Some(ppc32) = layout.ppc32 {
                     for rela in obj.relas_for(shndx)? {
                         let rela = &rela;
+                        if layout.lld
+                            && matches!(
+                                rela.rtype(),
+                                bald_elf_ppc32::R_PPC_REL14
+                                    | bald_elf_ppc32::R_PPC_REL14_BRTAKEN
+                                    | bald_elf_ppc32::R_PPC_REL14_BRNTAKEN
+                            )
+                        {
+                            continue;
+                        }
                         let Some(addend) = bald_reloc_scan_ppc32::calls::branch_addend(rela) else {
                             continue;
                         };

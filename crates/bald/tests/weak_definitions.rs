@@ -64,6 +64,18 @@ impl Fixture {
             .unwrap()
     }
 
+    fn link_lld(&self, name: &str, objects: &[&Path], flags: &[&str]) -> Output {
+        Command::new(bald_executable())
+            .args(["-flavor", "gnu", "--no-fork", "--threads=1"])
+            .env("BALD_CACHE", "0")
+            .args(flags)
+            .args(objects)
+            .arg("-o")
+            .arg(self.path(name))
+            .output()
+            .unwrap()
+    }
+
     fn function(&self, image: &str, name: &str) -> Vec<u8> {
         let path = self.path(image);
         let symbols = readelf_stdout(&["-sW"], &path);
@@ -300,7 +312,7 @@ fn bound_weak_branches_do_not_bypass_range_checks() {
                     if weak { ".weak" } else { ".globl" }
                 ),
             );
-            let out = t.link("exe", &[&object, &provider], &[far]);
+            let out = t.link_lld("exe", &[&object, &provider], &[far]);
             assert!(!out.status.success(), "{target} {relocation} weak={weak}: {out:?}");
             assert!(String::from_utf8_lossy(&out.stderr).contains("range"), "{out:?}");
         }
@@ -326,7 +338,7 @@ fn ppc32_weak_conditional_branches_check_alignment_and_signed_endpoints() {
                 &format!(".text\n.globl _start\n.weak func\n_start:\n.reloc .,{relocation},func\n.long 0x41820001\n"),
             );
             let inputs = if distance < 0 { [&provider, &object] } else { [&object, &provider] };
-            let out = t.link("exe", &inputs.map(PathBuf::as_path), &[]);
+            let out = t.link_lld("exe", &inputs.map(PathBuf::as_path), &[]);
             let fits = (-32768..32768).contains(&distance) && distance % 4 == 0;
             assert_eq!(out.status.success(), fits, "{relocation} distance={distance}: {out:?}");
             if fits {
@@ -440,7 +452,7 @@ fn an_unresolved_weak_branch_does_not_exempt_the_next_bound_symbol() {
         } else {
             "--image-base=0x10000000"
         };
-        let out = t.link("exe", &[&object, &provider], &[far]);
+        let out = t.link_lld("exe", &[&object, &provider], &[far]);
         assert!(!out.status.success(), "{target} {relocation}: {out:?}");
         assert!(String::from_utf8_lossy(&out.stderr).contains("range"), "{out:?}");
     }
@@ -459,7 +471,7 @@ fn an_unresolved_weak_branch_does_not_exempt_a_local_zero_symbol() {
         } else {
             "--image-base=0x10000000"
         };
-        let out = t.link("exe", &[&object], &[far]);
+        let out = t.link_lld("exe", &[&object], &[far]);
         assert!(!out.status.success(), "{target} {relocation}: {out:?}");
         assert!(String::from_utf8_lossy(&out.stderr).contains("range"), "{out:?}");
     }

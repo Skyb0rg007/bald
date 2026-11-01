@@ -38,7 +38,7 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         auto_import,
         ignore_local_imports: _,
         runtime_pseudo_reloc,
-        auto_import_symbols,
+        auto_import_symbols: _,
         incremental,
         incremental_record: _,
         incremental_generation: _,
@@ -161,7 +161,6 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
     fields!(
         auto_import,
         runtime_pseudo_reloc,
-        auto_import_symbols,
         incremental,
         incremental_reserve_scales,
         cet_compat,

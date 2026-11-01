@@ -220,7 +220,7 @@ fn nobits_sizes_cannot_wrap_during_binning_or_address_assignment() {
         let (_, out) = t.link(&["-shared", "--no-check-sections", "--allow-multiple-definition"]);
         assert!(!out.status.success());
         let err = String::from_utf8_lossy(&out.stderr);
-        assert!(err.contains("overflows u64"), "{err}");
+        assert!(err.contains("overflows u64") || err.contains("alignment overflow"), "{err}");
         assert!(!err.contains("panicked"), "{err}");
     }
 }

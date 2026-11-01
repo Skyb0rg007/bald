@@ -69,9 +69,9 @@ fn reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link() {
                         "entry",
                         "--subsystem",
                         "console",
-                        "/nodefaultlib",
-                        "/opt:noref",
-                        "/safeseh:no",
+                        "-nostdlib",
+                        "--no-gc-sections",
+                        "--no-seh",
                     ])
                     .arg(t.path("input.obj"))
                     .arg(t.path("stable.obj"))

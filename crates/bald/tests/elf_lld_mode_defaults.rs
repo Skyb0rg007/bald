@@ -227,7 +227,8 @@ fn lld_waived_undefined_tls_get_addr_is_settled() {
         assert!(text.contains("fffbff55"), "{flags:?}: {text}");
     }
     for flags in [&["-z", "undefs"][..], &["--warn-unresolved-symbols"]] {
-        let out = link(&t, true, &[&object], flags);
+        let far = [flags, &["--image-base=0x120000000"]].concat();
+        let out = link(&t, true, &[&object], &far);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{flags:?}: {stderr}");
         assert!(stderr.contains("R_LARCH_B26"), "{flags:?}: {stderr}");

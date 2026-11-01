@@ -221,7 +221,7 @@ fn lld_executable_weak_reference_covers_a_library_reference() {
     let none = t.obj("n.s", ".text\n.globl _start\n_start: call maybe@PLT\n ret\n", &[]);
     success(&link(&t, true, "m", &["-pie"], &[&weak, &library]));
     let error = failure(&link(&t, false, "m", &["-pie"], &[&weak, &library]));
-    assert!(error.contains("undefined reference to `foo'"), "{error}");
+    assert!(error.contains("undefined reference to `foo`"), "{error}");
     for lld in [false, true] {
         let error = failure(&link(&t, lld, "m", &["-pie"], &[&none, &library]));
         assert!(error.contains("foo"), "lld={lld}: {error}");

@@ -76,7 +76,7 @@ fn relink_rechecks_native_negative_library_probes() {
         archive(dir, b"good/libfoo.a", &[b"good/l.o"]);
         let script = [b"SEARCH_DIR(\"".as_slice(), search, b"\") SEARCH_DIR(\"good\")\n"].concat();
         std::fs::write(dir.join("search.ld"), script).unwrap();
-        let args = ["-static", "-T", "search.ld", "main.o", "-lfoo", "-o"];
+        let args = ["-static", "search.ld", "main.o", "-lfoo", "-o"];
         let cache = dir.join("cache");
         let link = |out: &str, cached: bool| {
             let mut command = bald(dir);

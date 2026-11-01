@@ -190,7 +190,7 @@ fn unrelated_absolute_symbols_do_not_allow_preemptible_pc_relative_references() 
                     let image = t.path("relative.so");
                     let link = |local| {
                         let mut command = Command::new(bald_executable());
-                        command.env("BALD_CACHE", "off").args(["--no-fork", "-shared", threads]);
+                        command.env("BALD_CACHE", "off").args(["-flavor", "gnu", "--no-fork", "-shared", threads]);
                         if local {
                             command.arg("-Bsymbolic");
                         }

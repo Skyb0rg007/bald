@@ -189,7 +189,7 @@ fn script_defined_hooks_receive_their_layout_addresses() {
     let script = t.path("hooks.ld");
     std::fs::write(
         &script,
-        "SECTIONS { . = 0x1000; .init : { *(.init) } .fini : { *(.fini) }\n\
+        "SECTIONS { . = 0x1000; .init : { KEEP(*(.init)) } .fini : { KEEP(*(.fini)) }\n\
          _init = ADDR(.init) + 2; _fini = ADDR(.fini) + 2; }\n",
     )
     .unwrap();

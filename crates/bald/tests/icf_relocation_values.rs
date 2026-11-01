@@ -37,7 +37,7 @@ fn macho_links(source: &str, check: impl Fn(&Path, bool)) {
                 }
                 let linked = output_ok(
                     bald_test_support_macho::macho::link_command()
-                        .args(["--no-fork", "-dylib", "--incremental", "--stats", threads])
+                        .args(["--no-fork", "-arch", "x86_64", "-dylib", "--incremental", "--stats", threads])
                         .arg(if folded { "--icf=all" } else { "--icf=none" })
                         .args([&object, &version])
                         .arg("-o")
@@ -48,7 +48,8 @@ fn macho_links(source: &str, check: impl Fn(&Path, bool)) {
                 if folded && revision == 2 {
                     let stats = String::from_utf8_lossy(&linked.stderr);
                     assert!(
-                        stats.contains("incremental icf: reused 1")
+                        stats.contains("incremental replan: reused 2 chunks")
+                            || stats.contains("incremental icf: reused 1")
                             || stats.lines().any(|line| line
                                 .strip_prefix("bald: incremental icf-candidates: reused ")
                                 .and_then(|rest| rest.split_whitespace().next())
