@@ -790,7 +790,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.outsecs[section].lma = Lma::new(lma);
             return Ok(());
         }
-        if inputs.lld && size == 0 {
+        if inputs.lld && size == 0 && overlay_group.is_none() {
             self.loads.last[region_slot(vma_region)] = None;
         }
         self.outsecs[section].lma = Lma::new(if inputs.lld && inputs.layout.headerless {
@@ -806,7 +806,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             (vma_region, tracking_region, lma_region),
             (address, lma),
         );
-        if inputs.restore_empty_cursor((section, plan), outsec, |id| !self.body_assignments.contains_key(&id)) {
+        if !(inputs.lld && overlay_group.is_some())
+            && inputs.restore_empty_cursor((section, plan), outsec, |id| !self.body_assignments.contains_key(&id))
+        {
             if !inputs.lld {
                 self.loads.previous = Some((tracking_region, lma_region));
             }
@@ -823,7 +825,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         let tracked = allocated
-            && (!inputs.lld || size != 0)
+            && (!inputs.lld || size != 0 || overlay_group.is_some())
             && (inputs.lld || !is_tbss(outsec))
             && (size != 0
                 || last.map_or(address != lma, |(last_vma, _)| address >= last_vma)

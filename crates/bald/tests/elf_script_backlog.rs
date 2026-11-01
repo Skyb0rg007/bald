@@ -434,7 +434,7 @@ fn implicit_startup_precedes_inputs_and_output_selects_the_artifact() {
     link(&[]);
     assert!(t.path("a.out").exists() && !t.path("selected.out").exists());
     std::fs::remove_file(t.path("a.out")).unwrap();
-    link(&["-T"]);
+    link(&["-Ttext=0x401000", "-T"]);
     let image = t.path("selected.out");
     assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
     assert!(
@@ -586,7 +586,12 @@ fn raw_output_leaves_noload_unallocated_and_explicit_oformat_wins() {
     let cursor_script =
         "SECTIONS { .text 0x100 : { *(.text) } .nl (NOLOAD) : { . += 0x40; } end = .; .data : { LONG(end) } }";
     assert_linked(&link(&t, &object, cursor_script, &["--oformat", "binary"]));
-    assert_eq!(&std::fs::read(t.path("image")).unwrap()[..5], &[0xc3, 0x41, 1, 0, 0]);
+    let bytes = std::fs::read(t.path("image")).unwrap();
+    assert_eq!(bytes.len(), 0x47);
+    assert_eq!(bytes[0], 0xc3);
+    assert!(bytes[1..0x41].iter().all(|&byte| byte == 0));
+    assert_eq!(&bytes[0x41..0x45], &[0x41, 1, 0, 0]);
+    assert_eq!(&bytes[0x45..], b"hi");
     let explicit = "SECTIONS { .text 0x100 : { *(.text) } .nl (NOLOAD) : { . += 0x40; } .data ALIGN(16) : { BYTE(7) } /DISCARD/ : { *(.data) } }";
     assert_linked(&link(&t, &object, explicit, &["--oformat", "binary"]));
     let bytes = std::fs::read(t.path("image")).unwrap();

@@ -174,10 +174,12 @@ fn live_relro(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     lld: bool,
+    declared: bool,
 ) -> Option<RelroBounds> {
     let loaded = |at| (pass.segments.iter()).any(|s| (s.vaddr..s.vaddr + s.memsz).contains(&at));
     pass.relro.filter(|b| {
         if !lld
+            && !declared
             && !pass.segments.iter().any(|s| {
                 order.get(s.first).map(|id| &outsecs[*id]).is_some_and(|o| (b.start..b.content_end).contains(&o.addr))
             })
@@ -327,7 +329,7 @@ pub fn assign(
                 && declared.is_none()
                 && !pass.segments.iter().any(|s| s.offset == 0 && s.filesz >= headers_size),
         );
-        let live_relro = live_relro(&pass, outsecs, order, inputs.lld);
+        let live_relro = live_relro(&pass, outsecs, order, inputs.lld, declared.is_some());
         let has_relro = relro_phdr && live_relro.is_some();
         let actual_extras = fixed_extras + attribute_phdrs(outsecs, arch) + u64::from(has_relro);
         let sections: Vec<(u64, u64)> = outsecs.iter().map(|section| (section.addr, section.lma.get())).collect();
