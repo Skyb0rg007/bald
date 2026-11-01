@@ -15,6 +15,7 @@ p.add_argument('baseline', type=Path)
 p.add_argument('candidate', type=Path)
 p.add_argument('report', type=Path)
 p.add_argument('--samples', type=int, default=3)
+p.add_argument('--scale', action='store_true')
 a = p.parse_args()
 binaries = [a.baseline.resolve(), a.candidate.resolve()]
 report = dict(counter='Callgrind Ir', samples=a.samples, profile='release/ThinLTO',
@@ -55,6 +56,7 @@ with tempfile.TemporaryDirectory(prefix='bald-composition-perf-') as temp:
         output = None
         for sample in range(a.samples):
             for arm in ([0, 1] if sample % 2 == 0 else [1, 0]):
+                (root / 'out').unlink(missing_ok=True)
                 counter = root / 'counter'
                 run(['valgrind', '--tool=callgrind', '--collect-jumps=no',
                      '--callgrind-out-file=' + str(counter), root / str(arm) / driver,
@@ -70,4 +72,23 @@ with tempfile.TemporaryDirectory(prefix='bald-composition-perf-') as temp:
         a.report.parent.mkdir(parents=True, exist_ok=True)
         a.report.write_text(json.dumps(report, indent=2) + '\n')
         print(f'{name}: {change:+.3f}%', flush=True)
+    if a.scale:
+        report['repeated_pe_sections'] = []
+        for count in [0, 32, 128, 512]:
+            (root / 'repeat.ld').write_text('SECTIONS { . = 0x140010000; .text : { *(.text) } '
+                + ''.join(f'.tab : {{ LONG({i}) }} ' for i in range(count)) + '}')
+            samples = []
+            for sample in range(a.samples):
+                (root / 'out').unlink(missing_ok=True)
+                counter = root / 'counter'
+                run(['valgrind', '--tool=callgrind', '--collect-jumps=no',
+                     '--callgrind-out-file=' + str(counter), root / '1' / 'ld',
+                     '--no-fork', '--threads=1', '-m', 'i386pep', '-e', 'entry',
+                     '--no-insert-timestamp', '-T', 'repeat.ld', 'p.o', '-o', 'out'])
+                samples.append(int(re.search(r'^summary: (\d+)', counter.read_text(), re.M)[1]))
+                headers = run(['objdump', '-h', root / 'out']).stdout.decode()
+                assert len(re.findall(r'\d+\s+\.tab\s+', headers)) == count
+            report['repeated_pe_sections'].append(dict(sections=count, instructions=samples))
+            a.report.write_text(json.dumps(report, indent=2) + '\n')
+            print(f'repeated PE sections {count}: {statistics.median(samples):.0f} instructions', flush=True)
 assert all(c['passed'] for c in report['cases'].values()), a.report

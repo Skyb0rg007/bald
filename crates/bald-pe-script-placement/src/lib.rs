@@ -24,15 +24,24 @@ pub fn place(
         "PE scripts with ICF need script-aware folding"
     );
     bald_pe_script_synthetic::place(prepared, objects, opts)?;
+    if prepared.script_outputs.iter().all(Option::is_none) {
+        return Ok(());
+    }
+    let mut membership = vec![0u8; prepared.outsecs.len()];
+    for id in &prepared.order {
+        membership[id.index()] = 1;
+    }
     if script.inserts.is_empty() {
         let mut order = Vec::new();
         for id in prepared.script_outputs.iter().copied().flatten() {
-            if prepared.order.contains(&id) && !order.contains(&id) {
+            if membership[id.index()] == 1 {
+                membership[id.index()] = 2;
                 order.push(id);
             }
         }
         for &id in &prepared.order {
-            if !order.contains(&id) {
+            if membership[id.index()] == 1 {
+                membership[id.index()] = 2;
                 order.push(id);
             }
         }
@@ -42,17 +51,20 @@ pub fn place(
         for (insert, range) in script.insert_groups() {
             let group: Vec<_> = range
                 .filter_map(|i| ids[i])
-                .filter(|id| prepared.order.contains(id))
+                .filter(|id| membership[id.index()] == 1)
                 .collect();
             if group.is_empty() {
                 continue;
             }
+            for id in &group {
+                membership[id.index()] = 2;
+            }
             let anchor = prepared.out_index.get(insert.section.as_bytes()).copied();
             ensure!(
-                anchor.is_none_or(|anchor| !group.contains(&anchor)),
+                anchor.is_none_or(|anchor| membership[anchor.index()] != 2),
                 "PE INSERT cannot anchor a section to itself"
             );
-            prepared.order.retain(|id| !group.contains(id));
+            prepared.order.retain(|id| membership[id.index()] != 2);
             let at = if let Some(at) = prepared.order.iter().position(|id| Some(*id) == anchor) {
                 at + usize::from(insert.after)
             } else {
@@ -67,6 +79,9 @@ pub fn place(
                     })
                     .unwrap_or(prepared.order.len())
             };
+            for id in &group {
+                membership[id.index()] = 1;
+            }
             prepared.order.splice(at..at, group);
         }
     }

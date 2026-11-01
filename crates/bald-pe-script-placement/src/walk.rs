@@ -87,6 +87,16 @@ pub fn run<'a>(
     // Without assignments, no script-defined values can change between walks.
     // Validate immediately rather than replaying an identical strict pass.
     let mut settled = script_names.is_empty();
+    let mut live = if p.script_outputs.iter().any(Option::is_some) {
+        vec![false; p.outsecs.len()]
+    } else {
+        Vec::new()
+    };
+    if !live.is_empty() {
+        for id in &p.order {
+            live[id.index()] = true;
+        }
+    }
     for pass in 0..limit {
         let previous = values.clone();
         let mut defined = initial_defined.clone();
@@ -182,7 +192,7 @@ pub fn run<'a>(
                     let Some(id) = p.script_outputs[command_index] else {
                         continue;
                     };
-                    if !p.order.contains(&id) {
+                    if !live[id.index()] {
                         continue;
                     }
                     let section = &p.outsecs[id.index()];

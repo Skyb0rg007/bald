@@ -102,5 +102,10 @@ with tempfile.TemporaryDirectory(prefix='bald-script-composition-') as temp:
                 run(driver, '-m', emulation, '--entry=entry', '-T', 'insert.ld', 'pe.o', '-o', out)
                 headers = run('objdump', '-h', out)
                 assert len(re.findall(r'\d+\s+' + re.escape(name) + r'\s+', headers)) == count, headers
+        if not reference_only:
+            Path('plain-implicit.ld').write_text('qv = .; pv = . + 0x20; av = ALIGN(16);')
+            run(root / 'ld', '-m', emulation, '--entry=entry', 'pe.o', 'plain-implicit.ld', '-o', 'plain.exe')
+            s = symbols('plain.exe')
+            assert [s[n] for n in ['qv', 'pv', 'av']] == [0, 32, 0], s
 
 print('script composition: all reference regressions passed')
