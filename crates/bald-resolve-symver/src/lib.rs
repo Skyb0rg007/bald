@@ -241,9 +241,9 @@ pub fn fold_versions<'link>(
                     }
             })
         } else {
-            explicit.filter(|&index| {
-                matches!(globals[index.index()].def, Definition::Section(_)) && matches!(def, Definition::Section(_))
-            })
+            // LLD keeps a defined foo@V independent from foo@@V. Only an
+            // undefined lookup alias is redirected by the loop below.
+            None
         };
         if let Some(index) = merged_explicit {
             aliases.merge_definition(
