@@ -93,7 +93,10 @@ impl DynamicList {
         }
     }
     pub fn matches(&self, name: &[u8], is_data: bool) -> bool {
-        let default = self.lld.then(|| bald_byte_search::find(b'@', name)).flatten()
+        let default = self
+            .lld
+            .then(|| bald_byte_search::find(b'@', name))
+            .flatten()
             .filter(|&at| name.get(at + 1) == Some(&b'@'));
         (self.all_data && is_data)
             || self.exact.contains(default.map_or(name, |at| &name[..at]))
@@ -527,6 +530,14 @@ impl VersionScript {
         unmatched: bool,
         symver: bool,
     ) -> Option<ExportVersion> {
+        if symver && let Some(at) = bald_byte_search::find(b'@', name) {
+            let version = name[at + 1..].strip_prefix(b"@");
+            let default = version.is_some();
+            let version = version.unwrap_or(&name[at + 1..]);
+            if let Some(classification) = self.classify_versioned(&name[..at], version, default) {
+                return classification;
+            }
+        }
         let demangled = self.demangle(name);
         // Wildcard-only scripts need none of the exact precedence work.
         if self.has_exact {
@@ -564,13 +575,8 @@ impl VersionScript {
                 return (!local).then_some(ExportVersion::Node(node));
             }
         }
-        if symver && let Some(at) = bald_byte_search::find(b'@', name) {
-            let version = name[at + 1..].strip_prefix(b"@");
-            let default = version.is_some();
-            let version = version.unwrap_or(&name[at + 1..]);
-            return self
-                .classify_versioned(&name[..at], version, default)
-                .unwrap_or(Some(ExportVersion::Base));
+        if symver && bald_byte_search::find(b'@', name).is_some() {
+            return Some(ExportVersion::Base);
         }
         // GNU treats bare `*` as a deferred catch-all. Any other matching
         // global wildcard beats any matching local wildcard; if only the two

@@ -108,3 +108,17 @@ fn dynamic_list_patterns_and_cpp_spelling_keep_frontend() {
     .unwrap();
     assert_eq!(script.classify(b"_Z1fDv4_i"), Some(ExportVersion::Node(0)));
 }
+
+#[test]
+fn versioned_definitions_match_own_node_by_base_only() {
+    for lld in [false, true] {
+        for pattern in ["\"api@V\"", "\"api@@V\"", "\"api@*\""] {
+            let script =
+                VersionScript::parse_with(&format!("V {{ global: {pattern}; local: *; }};"), lld)
+                    .unwrap();
+            assert_eq!(script.classify(b"api@V"), None, "{lld} {pattern}");
+        }
+        let script = VersionScript::parse_with("V { global: api; local: *; };", lld).unwrap();
+        assert_eq!(script.classify(b"api@V"), Some(ExportVersion::Node(0)));
+    }
+}
