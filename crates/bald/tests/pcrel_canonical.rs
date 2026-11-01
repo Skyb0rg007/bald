@@ -137,6 +137,11 @@ fn imported_relative_words_publish_a_canonical_address() {
         let object = t.object("client", &format!(".text\n.globl _start\n_start:\n{}", field(target)));
         for mode in ["--no-pie", "-pie"] {
             let out = t.link("exe", &object, &library, &[mode, "--no-dynamic-linker"]);
+            if target == "armv7" && mode == "-pie" {
+                assert!(!out.status.success(), "{out:?}");
+                assert!(String::from_utf8_lossy(&out.stderr).contains("R_ARM_REL32"));
+                continue;
+            }
             if target == "i386" && mode == "-pie" {
                 // A PIE's PLT entry jumps through %ebx: the loader fills
                 // the word instead, a text relocation. GNU ld writes it
@@ -149,7 +154,7 @@ fn imported_relative_words_publish_a_canonical_address() {
                 continue;
             }
             assert!(out.status.success(), "{target} {mode}: {out:?}");
-            if target == "i386" {
+            if matches!(target, "i386" | "armv7") {
                 // GNU ld words a position-dependent PC32 through the plain
                 // PLT entry and publishes no canonical address.
                 assert_eq!(t.published_address("exe"), 0, "{target} {mode}");
@@ -189,9 +194,18 @@ fn protected_relative_addresses_keep_target_policy() {
                 &[mode, "--no-dynamic-linker"]
             };
             let out = t.link("exe", &object, &library, flags);
-            if target == "i386" && mode == "--no-pie" {
-                // GNU ld reaches a protected function through its PLT entry
+            if matches!(target, "i386" | "armv7") && mode == "--no-pie" {
+                // GNU ld reaches these protected functions through their PLT entries
                 // without a canonical address, so nothing is preempted.
+                assert!(out.status.success(), "{target} {mode}: {out:?}");
+                continue;
+            }
+            if target == "armv7" && mode == "-pie" {
+                assert!(!out.status.success(), "{out:?}");
+                assert!(String::from_utf8_lossy(&out.stderr).contains("R_ARM_REL32"));
+                continue;
+            }
+            if matches!(target, "s390x" | "powerpc" | "sparc64") {
                 assert!(out.status.success(), "{target} {mode}: {out:?}");
                 continue;
             }
@@ -265,12 +279,22 @@ fn runtime(target: &'static str, client: &str, qemu: &str, loader: &str, default
         if target == "i386" && mode == "-pie" {
             continue; // Its PIC PLT requires the caller's EBX; canonical addresses are refused.
         }
-        let out = t.link(
-            "exe",
-            &object,
-            &library,
-            &[mode, &format!("--dynamic-linker={loader}"), "-rpath", t.dir.path().to_str().unwrap()],
-        );
+        let flags = [mode, &format!("--dynamic-linker={loader}"), "-rpath", t.dir.path().to_str().unwrap()];
+        let out = if target == "armv7" {
+            // LLD supplies canonical addresses for REL32; GNU ARM uses an
+            // ordinary fixed PLT and refuses this relocation in a PIE.
+            Command::new(bald_executable())
+                .args(["-flavor", "gnu", "--no-fork"])
+                .args(flags)
+                .arg(&object)
+                .arg(&library)
+                .arg("-o")
+                .arg(t.path("exe"))
+                .output()
+                .unwrap()
+        } else {
+            t.link("exe", &object, &library, &flags)
+        };
         assert!(out.status.success(), "{target} {mode}: {out:?}");
         assert_ne!(t.published_address("exe"), 0);
         if !root.join(loader.trim_start_matches('/')).exists() || !available(qemu) {

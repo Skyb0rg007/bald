@@ -22,13 +22,14 @@ use bald_elf_types::{R_ARM_ABS32, SHF_WRITE};
 use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
+use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error, readonly_word_import};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
-/// Scan one file's allocated relocations. `pie` matters only to refuse the
-/// absolute MOVW/MOVT forms, which no dynamic relocation can fix up.
+/// Scan one file's allocated relocations. A PIE refuses absolute MOVW/MOVT
+/// forms and GNU REL32 imports, which no dynamic relocation can fix up.
 pub fn scan_file_arm(
     context: &ScanInputs<'_>,
     pie: bool,
@@ -142,6 +143,15 @@ impl RelocScan for Arm {
             // with the image too: an import reached this way from an
             // executable needs a canonical PLT or a copy, and a shared
             // library cannot reach a preemptible symbol this way at all.
+            R_ARM_REL32 if !s.cx.common.lld => {
+                let imported = s.pc_relative_dso(rtype_name)?;
+                if self.pie && imported.is_some() {
+                    return Err(pic_error(rtype_name, s.cx.obj, rtype, s.si(), "cannot be used in a position-independent output"));
+                }
+                if let Some(global) = imported {
+                    out.import(global, ImportKind::Direct);
+                }
+            }
             R_ARM_REL32
             | R_ARM_MOVW_PREL_NC
             | R_ARM_MOVT_PREL
