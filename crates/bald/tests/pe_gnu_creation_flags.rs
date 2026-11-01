@@ -69,9 +69,15 @@ fn check_creation(target: &str, emulation: &str) {
         (".reloc", ".wsec", 0x42000040),
         (".data", ".rsec", 0xc0000040),
     ] {
+        let entry = if name == ".text" {
+            ""
+        } else {
+            ".text : { *(.text) }"
+        };
+        let text_input = if name == ".text" { "*(.text)" } else { "" };
         std::fs::write(
             t.path("script.ld"),
-            format!("SECTIONS {{ .text : {{ *(.text) }} {name} : {{ *({input}) }} }}"),
+            format!("SECTIONS {{ {entry} {name} : {{ {text_input} *({input}) }} }}"),
         )
         .unwrap();
         let exe = t.path("image.exe");
