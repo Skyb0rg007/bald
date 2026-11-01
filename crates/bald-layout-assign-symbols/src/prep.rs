@@ -90,7 +90,7 @@ impl GlobalPrep {
     pub fn empty_bound_owner(&self, name: &[u8], value: u64) -> Option<OutputSectionId> {
         if let Some(owner) = self.insert_bounds.as_ref().and_then(|bounds| bounds.owner(name)) { return Some(owner); }
         let index = match name {
-            b"_end" | b"end"
+            b"_end" | b"end" | b"__end__" | b"__BSS_END__" | b"__bss_end__" | b"_bss_end__"
                 if value
                     == bald_layout_symbol_range::end_value(
                         self.image_end,
@@ -101,7 +101,7 @@ impl GlobalPrep {
                 0
             }
             b"_edata" | b"edata" if value == self.file_backed_end => 1,
-            b"__bss_start" if value == self.bss_start => 2,
+            b"__bss_start" | b"__data_start" | b"__bss_start__" | b"__DATA_BEGIN__" | b"__SDATA_BEGIN__" if value == self.bss_start => 2,
             _ => return None,
         };
         self.empty_bound_owners[index]

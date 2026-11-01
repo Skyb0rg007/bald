@@ -5861,8 +5861,10 @@ dependencies = [
  "anyhow",
  "bald-elf-types",
  "bald-layout-merge-types",
+ "bald-layout-script-types",
  "bald-script-decls",
  "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]

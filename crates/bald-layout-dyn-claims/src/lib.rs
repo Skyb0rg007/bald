@@ -355,6 +355,14 @@ pub fn combine_orphan_relocations(
         return;
     };
     let dynamic = info.layout.rela_dyn_sec;
+    // A script host can own the payload while retaining the default name.
+    // Such a payload is not an orphan, even if the name-based claim lookup
+    // intentionally leaves the default description available as an anchor.
+    if plans.iter().any(|plan| plan.items.iter().any(|item| match item {
+        ScriptItem::Synthetic { name } => *name == outsecs.secs[plt].name.as_ref(),
+        ScriptItem::DynamicRelocations { section, .. } => *section == plt,
+        _ => false,
+    })) { return; }
     if script.claim_linker_made(&outsecs.secs[plt].name).is_some()
         || outsecs.secs[plt].script_index().is_some()
         || dynamic.is_some_and(|id| {
