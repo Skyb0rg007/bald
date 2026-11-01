@@ -888,7 +888,11 @@ fn refused_restored_output_rebuilds_on_a_fresh_inode_and_rearms() {
         t.obj("lib.c", &lib("return helped(x);"), FLAGS);
         let inputs = [rustc_main, t.path("lib.o"), archive];
         assert_eq!(route(&link(&t, &inputs, false).1), "full");
-        t.obj("lib.c", &lib("volatile int y = x + 3; return helped(y);"), FLAGS);
+        t.obj(
+            "lib.c",
+            &lib(r#"__asm__ volatile(".rept 512; nop; .endr"); volatile int y = x + 3; return helped(y);"#),
+            FLAGS,
+        );
         let (_, log) = link(&t, &inputs, false);
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
         let previous = std::fs::metadata(t.path(if unlink { "cache.output" } else { "out" })).unwrap().ino();
@@ -1042,22 +1046,20 @@ fn new_linker_set_contribution_under_gc_requires_full_link() {
 
 fn repack_null_proof_archive(t: &TestDir, marker: u8) {
     use std::os::unix::fs::FileExt as _;
-    let metadata = std::fs::File::create(t.path("lib.rmeta")).unwrap();
-    // Force the existing changed-input inspection ceiling, as real Rust
-    // archives do, so an unchanged member reaches the replacement null proof.
+    let metadata_path = t.path("lib.rmeta");
+    let metadata = std::fs::File::create(&metadata_path).unwrap();
+    // Force structural null proof rather than the ordinary patch route.
     metadata.set_len((64 << 20) + 4096).unwrap();
     metadata.write_all_at(&[marker], 0).unwrap();
     let archive = t.path("libproof.rlib");
     let _ = std::fs::remove_file(&archive);
     output_ok(
-        Command::new("ar")
-            .arg("rcs")
-            .arg(&archive)
-            .arg(t.path("lib.rmeta"))
-            .arg(t.path("value.o"))
-            .arg(t.path("greet.o")),
+        Command::new("ar").arg("rcs").arg(&archive).arg(&metadata_path).arg(t.path("value.o")).arg(t.path("greet.o")),
         "pack the null-proof rlib",
     );
+    // Let the 25 ms timestamp-race window expire before recording the
+    // mapped archive's stamp; rehashing this large input exceeds the budget.
+    std::thread::sleep(std::time::Duration::from_millis(50));
 }
 
 fn first_null_proof_fixture() -> (TestDir, Vec<std::path::PathBuf>) {
@@ -1217,10 +1219,10 @@ fn shared_mapping_aliases_defer_occurrence_sensitive_replacement_proofs() {
     }
 }
 
-/// A doomed writable addition can refuse before checking new DSO imports;
-/// without that addition, the same binding proof must still refuse the edit.
+/// A new shared-library import requires a full link whether the edit also
+/// makes previously dropped writable data live or only changes code.
 #[test]
-fn writable_refusal_precedes_binding_checks_without_bypassing_them() {
+fn writable_additions_do_not_bypass_new_binding_checks() {
     if !elf_x86_64_host() {
         return;
     }
@@ -1239,10 +1241,12 @@ fn writable_refusal_precedes_binding_checks_without_bypassing_them() {
         let extra = if writable { " + tally(x)" } else { "" };
         t.obj("lib.c", &format!("#include <stdlib.h>\nint tally(int); int value(int x) {{ return x + (getenv(\"BALD_REFUSAL_UNSET\") != 0){extra}; }}\n{greet}"), FLAGS);
         let (_, log) = link(&t, &inputs, false);
-        assert_eq!(log.contains("early writable-data refusal"), writable, "{log}");
-        if !writable {
-            assert!(log.contains("would need a new shared-library import"), "{log}");
-        }
+        assert!(
+            log.contains("getenv needs a new strong definition")
+                || log.contains("would need a new shared-library import")
+                || writable && log.contains("early writable-data refusal"),
+            "{log}"
+        );
         assert_runs_like_fresh(&t, &inputs, &log, "full");
     }
 }

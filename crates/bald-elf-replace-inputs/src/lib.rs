@@ -380,11 +380,24 @@ impl Shelf<'_, '_, '_> {
         let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
             .ok_or("the script input manifest is unreadable")?;
         let mut names = FxHashSet::default();
+        let renamed: FxHashMap<&str, &str> = self
+            .changes
+            .cache
+            .rename
+            .iter()
+            .flat_map(|rename| &rename.renamed)
+            .map(|(cached, now)| (cached.as_str(), now.as_str()))
+            .collect();
+        let gone: FxHashSet<&str> =
+            self.changes.churn.iter().flat_map(|churn| churn.removed.iter().map(String::as_str)).collect();
         for note in notes.into_notes().filter(|n| {
-            n.size != bald_input_cache_notes::directory::SIZE && !self.loaded.index.contains_key(n.path.as_bytes())
+            n.size != bald_input_cache_notes::directory::SIZE
+                && !gone.contains(n.path)
+                && !self.loaded.index.contains_key(n.path.as_bytes())
         }) {
-            let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(note.path))
-                .map_err(|_| "a script dependency is unreadable")?;
+            let path = renamed.get(note.path).copied().unwrap_or(note.path);
+            let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(path))
+                .map_err(|_| format!("script dependency {path} is unreadable"))?;
             // Non-script dependencies (loader configuration, archives, DSOs)
             // cannot introduce PROVIDE bindings. Avoid parsing their syntax.
             if data.starts_with(b"\x7fELF")

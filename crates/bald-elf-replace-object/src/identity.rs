@@ -35,10 +35,13 @@ fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
         }
         if object.elf.sections[source].flags & SHF_EXECINSTR != 0 {
             let bytes = object.elf.bytes(source).ok_or("unreadable code")?;
+            // These are original bytes: TLS calls removed by relaxation
+            // still have source relocations and cannot capture a local PC.
+            let source_relocations = object.relocations_of(source);
             if bald_code_addresses::x86(
                 bytes,
                 true,
-                bald_code_addresses::relocation_sites(relocations.iter().map(|r| r.offset as usize)),
+                bald_code_addresses::relocation_sites(source_relocations.iter().map(|r| r.offset as usize)),
             ) {
                 return Err("a moved entry has an implicit code address".into());
             }
@@ -88,7 +91,15 @@ pub fn protection(object: &Object<'_>, i: usize, base: u64, image: &bald_elf_rep
 
 /// Pinning cannot retain a winner whose resolution strength changed.
 pub fn binding(new: bald_elf_replace_elf::Symbol, old: Option<&bald_elf_replace_elf::Symbol>) -> Result<(), String> {
-    if old.is_some_and(|old| old.binding() != new.binding()) {
+    // GNU localizes strong hidden definitions in the output symbol table.
+    // Their source binding is still global on the next object revision.
+    if old.is_some_and(|old| {
+        old.binding() != new.binding()
+            && !(old.binding() == STB_LOCAL
+                && old.visibility() == 2
+                && new.binding() == bald_elf_types::STB_GLOBAL
+                && new.visibility() == 2)
+    }) {
         return Err("a pinned binding changed".into());
     }
     Ok(())
