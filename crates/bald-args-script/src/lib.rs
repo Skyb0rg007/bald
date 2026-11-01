@@ -583,9 +583,8 @@ pub fn add_defsym_assignments(
         .collect();
     Ok(append_assignments(sections, assigns))
 }
-/// The options once what linker scripts read as inputs asked of the link
-/// is applied, if one asked anything: an ENTRY, an EXTERN, an assignment.
-/// A plain GROUP script, libc.so's, asks nothing and costs no copy.
+/// Apply input scripts' ENTRY, EXTERN and assignment directives to link options.
+/// A plain GROUP script, such as libc.so, costs no copy.
 pub fn implicit_script_args<'view, 'arg>(
     args: &bald_args_elf::LinkArgs<'view, 'arg>,
     scripts: &mut Vec<bald_input_script::ImplicitScript>,
