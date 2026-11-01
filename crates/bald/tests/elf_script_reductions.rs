@@ -300,3 +300,128 @@ fn overlay_group_effects_do_not_depend_on_emitted_members() {
         ],
     );
 }
+
+fn assert_insert_payload(t: &TestDir, name: &str, context: &str) {
+    let mut bytes = Vec::new();
+    let mut alignments = Vec::new();
+    for image in ["reference", "candidate"] {
+        let dump = t.path(&format!("{image}.bin"));
+        let output = Command::new("objcopy")
+            .arg("--dump-section")
+            .arg(format!("{name}={}", dump.display()))
+            .arg(t.path(image))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        bytes.push(std::fs::read(dump).unwrap());
+        let table = Command::new("readelf")
+            .arg("-SW")
+            .arg(t.path(image))
+            .output()
+            .unwrap();
+        let table = String::from_utf8(table.stdout).unwrap();
+        let row = table
+            .lines()
+            .find(|l| l.split_whitespace().any(|v| v == name))
+            .unwrap();
+        alignments.push(row.split_whitespace().last().unwrap().to_owned());
+    }
+    assert_eq!(bytes[0], bytes[1], "{context}");
+    assert_eq!(alignments[0], alignments[1], "{context}");
+}
+
+#[test]
+fn insert_final_expression_environment() {
+    let Some(mut t) = fixture() else {
+        return;
+    };
+    t.obj(
+        "extra.s",
+        ".section .tag,\"aw\"\n.byte 0x42\n.balign 16\n.byte 0x43\n",
+        &[],
+    );
+    t.obj("extra2.s", ".section .tag,\"aw\"\n.byte 0x44\n", &[]);
+    for expression in [
+        "SIZEOF(.data) * 32",
+        "256 / SIZEOF(.data)",
+        "SIZEOF(.data) > 0 ? 32 : 8",
+        "DEFINED(_start) ? 32 : 4",
+        "zz",
+        "(ADDR(.data) & 0) + 32",
+        "(_start & 0) + 32",
+    ] {
+        for replacing in [false, true] {
+            let script = if replacing {
+                format!(
+                    "zz = 32; SECTIONS {{ .text 0x400000 : {{ *(.text) }} .data : {{ *(.data) }} .out : SUBALIGN({expression}) {{ *(.tag) }} }}"
+                )
+            } else {
+                format!(
+                    "zz = 32; SECTIONS {{ .out : SUBALIGN({expression}) {{ *(.tag) }} }} INSERT AFTER .data;"
+                )
+            };
+            for lld in [false, true] {
+                if lld && (expression.contains("SIZEOF") || expression == "(_start & 0) + 32") {
+                    continue;
+                }
+                if let Some((reference, candidate)) =
+                    compare(&t, lld, &script, &["a.o", "extra.o", "extra2.o"])
+                {
+                    assert_ne!(reference, "rejected", "{expression}");
+                    assert_ne!(candidate, "rejected", "{expression}, lld={lld}");
+                    assert_insert_payload(&t, ".out", &format!("{expression} lld={lld}"));
+                }
+            }
+        }
+    }
+    for expression in ["zz", "SIZEOF(.data) * 2", "DEFINED(_start) ? 8 : 16"] {
+        let script = format!(
+            "zz = 16; SECTIONS {{ .out : {{ QUAD(0x1111) . = . + ({expression}); QUAD(0x3333) *(.tag) }} }} INSERT AFTER .data;"
+        );
+        for lld in [false, true] {
+            if let Some((reference, candidate)) =
+                compare(&t, lld, &script, &["a.o", "extra.o", "extra2.o"])
+            {
+                assert_ne!(reference, "rejected", "{expression}");
+                assert_ne!(candidate, "rejected", "{expression}, lld={lld}");
+                assert_insert_payload(&t, ".out", &format!("{expression} lld={lld}"));
+            }
+        }
+    }
+    t.obj("native.s", ".text\n.globl helper\nhelper: .cfi_startproc\nret\n.cfi_endproc\n.section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"hello\"\n", &[]);
+    for name in [".text", ".rodata", ".eh_frame"] {
+        let script = format!("SECTIONS {{ {name} : {{ *(.tag) }} }} INSERT AFTER .bss;");
+        if let Some((reference, candidate)) = compare(
+            &t,
+            false,
+            &script,
+            &["a.o", "extra.o", "extra2.o", "native.o"],
+        ) {
+            assert_ne!(reference, "rejected");
+            assert_ne!(candidate, "rejected", "duplicate {name}");
+            assert_eq!(
+                Command::new(t.path("candidate")).status().unwrap().code(),
+                Some(7)
+            );
+            for image in ["reference", "candidate"] {
+                let table = Command::new("readelf")
+                    .arg("-SW")
+                    .arg(t.path(image))
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    String::from_utf8_lossy(&table.stdout)
+                        .lines()
+                        .filter(|l| l.split_whitespace().any(|v| v == name))
+                        .count(),
+                    2,
+                    "{image} {name}"
+                );
+            }
+        }
+    }
+}

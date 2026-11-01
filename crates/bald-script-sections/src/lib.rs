@@ -869,7 +869,7 @@ impl Sections {
                 Command::Assign(a) => f(&a.expr, &mut out),
                 Command::Assert(e, _) => f(e, &mut out),
                 Command::Output(os) => {
-                    for e in os.addr.iter().chain(&os.align).chain(&os.at) {
+                    for e in os.addr.iter().chain(&os.align).chain(&os.subalign).chain(&os.at) {
                         f(e, &mut out);
                     }
                     for c in &os.body {

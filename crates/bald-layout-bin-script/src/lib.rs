@@ -407,7 +407,7 @@ pub fn apply_script_order(
         .iter()
         .filter_map(|&(name, flags)| match sc.claim_linker_made(name).or_else(|| {
             sc.place(sc.linker_file(), name, flags).filter(|p| {
-                (!lld || sc.insert().is_none())
+                sc.insert().is_none()
                     && matches!(p, bald_script_sections::Place::Into { name: out, .. } if *out == name)
             })
         })? {
@@ -474,7 +474,7 @@ pub fn apply_script_order(
                 .by_name
                 .get(os.name.as_bytes())
                 .copied()
-                .filter(|index| !sc.default_precedes && outsecs.secs[*index].script_index().is_none())
+                .filter(|index| !sc.default_precedes && sc.insert().is_none() && outsecs.secs[*index].script_index().is_none())
         }) {
             Some(i) => i,
             None if empty_sets.contains(os.name.as_bytes()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC, bald_elf_types::SHT_PROGBITS, ci),
@@ -563,25 +563,9 @@ pub fn apply_script_order(
             inherited_flags = output.flags & (SHF_ALLOC | SHF_WRITE);
         }
         // GNU rounds SUBALIGN; LLD requires a power of two.
-        let subalign = match &os.subalign {
-            Some(e) => Some(output_alignment(
-                bald_script_expr::eval(e, &cenv)
-                    .or_else(|error| {
-                        let text = error.to_string();
-                        if !lld
-                            && (text.contains("division by zero")
-                                || text.contains("modulo by zero"))
-                        {
-                            Ok(1)
-                        } else {
-                            Err(error)
-                        }
-                    })
-                    .map_err(|e| anyhow::anyhow!("{}: SUBALIGN: {e}", os.name))?,
-                lld,
-            )?),
-            None => None,
-        };
+        // Only constants are safe before layout knows symbols and output sizes.
+        let subalign = os.subalign.as_ref().filter(|e| bald_script_dot::constant(e)).map(|e| bald_script_expr::eval(e, &cenv)
+            .map_err(anyhow::Error::from).and_then(|v| output_alignment(v, lld))).transpose()?;
         if let Some(align) = subalign {
             outsecs.secs[idx].script_input_policy.cap_subalign(align);
         }

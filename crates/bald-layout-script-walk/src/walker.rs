@@ -452,8 +452,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         {
             align = plan.natural_alignment(inputs.linker_made);
         }
-        if !inputs.lld {
-            if let Some(e) = cmd.and_then(|c| script.commands()[c].output()).and_then(|o| o.subalign.as_ref()) { align = self.plan(section).map_or(1, |p| p.natural_alignment(inputs.linker_made)).max(output_alignment(self.eval(e, self.dot)?, false)?); self.outsecs[section].align = align; }
+        {
+            if let Some(e) = cmd.and_then(|c| script.commands()[c].output()).and_then(|o| o.subalign.as_ref()) { align = bald_layout_script_types::header_align(self.plan(section).map_or(1, |p| p.natural_alignment(inputs.linker_made)), Some(output_alignment(self.subalign(e, self.dot)?, inputs.lld)?), inputs.lld); self.outsecs[section].align = align; }
         }
         let mut declared_align = 1;
         let vma_region;
@@ -588,7 +588,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         };
         let subalign = self.outsecs[section].script_index().and_then(|c| inputs.layout.sections.commands()[c].output()).and_then(|o| o.subalign.as_ref()).map(|e| {
-                self.eval(e, self.outsecs[section].addr).and_then(|v| output_alignment(v, inputs.lld))}).transpose()?;
+                self.subalign(e, self.outsecs[section].addr).and_then(|v| output_alignment(v, inputs.lld))}).transpose()?;
         let adjusted = bald_layout_script_body_index::data::subalignment(plan, subalign); let plan = adjusted.as_ref();
         let section_address = self.outsecs[section].addr; let mut eval_error = None;
         let mut body_symbols = FxHashMap::default();
@@ -896,6 +896,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         provide::restore(saved, &mut self.symbols, &mut self.symbol_sections);
         result
     }
+    fn subalign(&self, expression: &Expr, dot: u64) -> Result<u64> { if self.inputs.lld { bald_layout_script_body_index::subalign::evaluate(expression, &self.inputs.layout, self.outsecs) } else { self.eval(expression, dot) } }
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> { Ok(self.eval_in((expression, None), dot, None, false)?.0) }
     fn eval_in(
         &self,

@@ -140,7 +140,7 @@ pub fn absorbed_into(
     if (sc.lld && !o.backend_metadata.produced()) || fed.get(section).copied().unwrap_or(false) {
         return None;
     }
-    if !sc.lld && !sc.default_precedes && o.backend_metadata.produced()
+    if !sc.lld && !sc.default_precedes && sc.insert().is_none() && o.backend_metadata.produced()
         && o.script_index().is_none()
         && let Some(host) = outsecs
             .iter()

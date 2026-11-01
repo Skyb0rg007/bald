@@ -32,7 +32,7 @@ pub fn attach_eh_frame(
     if eh.size == 0 && !empty_header {
         return (None, None);
     }
-    let sec = outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
+    let sec = outsecs.get_default_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
     let osec = &mut outsecs.secs[sec];
     let payload_alignment = 8;
     osec.size = eh.size;
@@ -40,7 +40,7 @@ pub fn attach_eh_frame(
     if !hdr || (eh.frags.is_empty() && eh.generated.is_none() && !empty_header) {
         return (Some(sec), None);
     }
-    let table = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
+    let table = outsecs.get_default_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
     let osec = &mut outsecs.secs[table];
     let payload_alignment = 4;
     // version/enc bytes (4) + eh_frame_ptr + fde_count (4) + table pairs.

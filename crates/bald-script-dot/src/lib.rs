@@ -10,7 +10,7 @@ pub enum DotStep {
 
 /// Only literal arithmetic and page-size constants can be folded during binning.
 #[expect(clippy::wildcard_enum_match_arm)]
-fn constant(expr: &Expr) -> bool {
+pub fn constant(expr: &Expr) -> bool {
     match expr {
         Expr::Num(_) | Expr::Constant(_) => true,
         Expr::Neg(a)

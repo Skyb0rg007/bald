@@ -625,7 +625,7 @@ pub fn symbols(
     let replayed_sections: FxHashSet<_> = plans
         .iter()
         .filter(|plan| {
-            plan.address_sensitive && (relayout || outsecs[plan.out_sec].flags & SHF_ALLOC == 0)
+            (plan.address_sensitive || inputs.sections.insert().is_some()) && (relayout || outsecs[plan.out_sec].flags & SHF_ALLOC == 0)
         })
         .map(|plan| plan.out_sec)
         .collect();
