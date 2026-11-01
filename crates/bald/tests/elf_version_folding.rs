@@ -186,7 +186,7 @@ fn absolute_defsym_overrides_default_version_export() {
     for binding in ["globl", "weak"] {
         let versioned = t.obj(
             "versioned.s",
-            &format!(".text\n.{binding} impl\n.type impl,@function\nimpl: ret\n.symver impl,foo@@V\n"),
+            &format!(".text\n.{binding} impl\n.type impl,@function\nimpl: ret\n.symver impl,foo@@V\n.section .note.GNU-stack,\"\",@progbits\n"),
             &[],
         );
         let out = link(&t, &[&versioned], &["-shared", &script, "--defsym=foo=123"]);

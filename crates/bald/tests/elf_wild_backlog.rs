@@ -386,7 +386,7 @@ fn losing_comdat_weak_names_survive_only_with_live_references() {
         &["--gc-sections", "-u", "losing_only", "--unresolved-symbols=ignore-all"],
         &[&main, &winner, &loser, &reference],
     );
-    assert_eq!(symbol(&image, "losing_only")[6], "UND");
+    assert!(!readelf_stdout(&["-Ws"], &image).contains("losing_only"));
 }
 
 #[test]

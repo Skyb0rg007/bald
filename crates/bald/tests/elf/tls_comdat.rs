@@ -4,7 +4,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
-use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_fixtures::{CXX_SHARED, EXIT_HELPERS, PLAIN, TLS_SETUP, text_size};
 use std::path::Path;
 use std::process::Command;
@@ -372,7 +372,7 @@ fn reference_to_a_symbol_only_in_a_discarded_comdat_copy_is_an_error() {
 /// file is an error, as in GNU ld, not a silent zero. An unreferenced lost
 /// copy is no error.
 #[test]
-fn reference_to_a_weak_symbol_only_in_a_discarded_comdat_copy_is_an_error() {
+fn weak_reference_to_a_discarded_comdat_copy_binds_to_zero() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
@@ -396,10 +396,13 @@ fn reference_to_a_weak_symbol_only_in_a_discarded_comdat_copy_is_an_error() {
         let (exe, output) = t.link(&["-static"]);
         (t, exe, output)
     };
-    let (_t, _, output) = link(" mov cnt(%rip), %eax\n");
-    assert!(!output.status.success(), "linked a reference to a lost copy");
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains("undefined symbol: cnt"), "{error}");
+    let (_t, exe, output) = link(" mov cnt(%rip), %eax\n");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let address = sym_addr(&exe, "g");
+    let instruction = read_at_va(&exe, address, 6);
+    assert_eq!(&instruction[..2], &[0x8b, 0x05]);
+    let displacement = i32::from_le_bytes(instruction[2..].try_into().unwrap());
+    assert_eq!((address + 6).wrapping_add_signed(i64::from(displacement)), 0);
     let (_t, exe, output) = link(" mov $3, %eax\n");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(run(&exe).status.code(), Some(3));

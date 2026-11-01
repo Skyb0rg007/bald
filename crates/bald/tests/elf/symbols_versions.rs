@@ -706,7 +706,7 @@ fn copy_assignment_at_bulk_boundary() {
         let mut main = String::from(".text\n.globl _start\n_start:\nmov $1,%edi\n");
         // Reference in reverse provider order and check every value.
         for i in 0..count {
-            writeln!(library, ".globl data_{i}, alias_{i}\n.type data_{i},@object\n.type alias_{i},@object\n.size data_{i},4\n.size alias_{i},4\ndata_{i}:\nalias_{i}:\n.long {i}").unwrap();
+            writeln!(library, ".globl data_{i}\n.weak alias_{i}\n.type data_{i},@object\n.type alias_{i},@object\n.size data_{i},4\n.size alias_{i},4\ndata_{i}:\nalias_{i}:\n.long {i}").unwrap();
             let j = count - i - 1;
             writeln!(main, "cmpl ${j}, data_{j}(%rip)\njne .Lfail").unwrap();
         }
@@ -1132,7 +1132,7 @@ fn copy_aliases_stay_with_their_provider_across_many_imports() {
         let mut checks = String::new();
         for i in 0..32 {
             source.push_str(&format!(
-                "int {prefix}{i} = {};\nextern int {prefix}_alias{i} __attribute__((alias(\"{prefix}{i}\")));\n",
+                "int {prefix}{i} = {};\nextern int {prefix}_alias{i} __attribute__((weak,alias(\"{prefix}{i}\")));\n",
                 i + 1,
             ));
             declarations.push_str(&format!("extern int {prefix}{i};\n"));
@@ -2435,7 +2435,11 @@ fn script_group_upgrades_a_common_like_start_group() {
         std::fs::write(t.path("s.ld"), script).unwrap();
         let exe = t.path("out");
         output_ok(
-            Command::new(bald_executable()).current_dir(t.path("")).args(["-static", "-o"]).arg(&exe).args(args),
+            Command::new(bald_executable())
+                .current_dir(t.path(""))
+                .args(["-static", "-Ttext=0x401000", "-Tdata=0x402000", "-Tbss=0x403000", "-e", "_start", "-o"])
+                .arg(&exe)
+                .args(args),
             "bald",
         );
         run(&exe).status.code()
@@ -2480,7 +2484,11 @@ fn common_takes_the_definition_of_an_archive_read_again_after_it() {
     let link = |args: &[&str]| {
         let exe = t.path("out");
         output_ok(
-            Command::new(bald_executable()).current_dir(t.path("")).args(["-static", "-o"]).arg(&exe).args(args),
+            Command::new(bald_executable())
+                .current_dir(t.path(""))
+                .args(["-static", "-Ttext=0x401000", "-Tdata=0x402000", "-Tbss=0x403000", "-e", "_start", "-o"])
+                .arg(&exe)
+                .args(args),
             "bald",
         );
         run(&exe).status.code()
@@ -3566,7 +3574,7 @@ fn as_needed_libraries_answer_a_common_only_with_strong_data() {
         ("libdata.so", ".data\n.globl cvar\n.type cvar,@object\ncvar: .long 7\n", true),
         ("libweak.so", ".data\n.weak cvar\n.type cvar,@object\ncvar: .long 9\n", false),
         ("libfunc.so", ".text\n.globl cvar\n.type cvar,@function\ncvar: ret\n", false),
-        ("libbss.so", ".bss\n.globl cvar\n.type cvar,@object\ncvar: .zero 4\n", false),
+        ("libbss.so", ".bss\n.globl cvar\n.type cvar,@object\n.size cvar,4\ncvar: .zero 4\n", false),
     ] {
         let object = t.obj(&format!("{name}.s"), source, &[]);
         let library = t.path(name);
