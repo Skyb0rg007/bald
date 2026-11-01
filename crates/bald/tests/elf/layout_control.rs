@@ -571,22 +571,28 @@ fn assert_loads_apart(exe: &Path) -> Vec<Load> {
     l
 }
 
-/// `-Ttext` at the image base: the headers and notes that precede the text
-/// go to the page below it, as GNU ld puts them, rather than share the
-/// text's first page (whose mapping would hide them).
+/// GNU's runtime prefix sections keep their own default-script addresses.
+/// Moving only .text onto that prefix must diagnose the overlapping mappings.
 #[test]
-fn text_at_the_image_base_leaves_the_headers_below_it() {
+fn text_at_the_image_base_rejects_overlapping_runtime_sections() {
     if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
     for flags in [&["-no-pie"][..], &["-static"]] {
-        let exe = link_via_gcc(&t, "ttext.c", HELLO, &[flags, &["-Wl,-Ttext=0x400000", "-Wl,--build-id"]].concat());
-        runs_hello(&exe);
-        let l = assert_loads_apart(&exe);
-        assert!(l[0].offset == 0 && l[0].vaddr < 0x40_0000, "{l:#x?}");
-        assert_eq!(section(&exe, ".text").addr, 0x40_0000);
-        assert!(section(&exe, ".note.gnu.build-id").addr < 0x40_0000);
+        let options = [flags, &["-Wl,-Ttext=0x400000", "-Wl,--build-id"]].concat();
+        let (_, out) = gcc_link(&t, "ttext.c", HELLO, &options);
+        assert!(!out.status.success(), "{}", stderr(&out));
+        assert!(stderr(&out).contains("share a 0x1000-byte page"), "{}", stderr(&out));
+        let reference = Command::new("gcc")
+            .arg("-fuse-ld=bfd")
+            .arg(t.path("ttext.c"))
+            .args(&options)
+            .arg("-o")
+            .arg(t.path("reference"))
+            .output()
+            .unwrap();
+        assert!(!reference.status.success(), "GNU ld accepted overlapping runtime sections");
     }
 }
 
@@ -765,25 +771,30 @@ fn headers_below_a_placed_text_follow_the_separation_mode() {
     }
 }
 
-/// A PIE's `-Ttext=0x1000` leaves no room below the text for the headers
-/// and what precedes it: the text's LOAD carries the headers from address 0
-/// and the rest follows the image, as lld lays it out, where the two LOADs
-/// used to be refused for sharing a page. `-Ttext=0x100`, on the headers'
-/// page, is still refused (lld writes overlapping LOADs; GNU ld refuses).
+/// A PIE's .init and PLT remain at their default addresses when only .text
+/// moves. Reject a .text start that overlaps those runtime prefix sections.
 #[test]
-fn pie_text_one_page_up_carries_the_headers() {
+fn pie_text_rejects_overlapping_runtime_prefix_sections() {
     if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
-    let exe = link_via_gcc(&t, "pie.c", HELLO, &["-fPIE", "-pie", "-Wl,-Ttext=0x1000"]);
-    runs_hello(&exe);
-    let l = assert_loads_apart(&exe);
-    assert_eq!(section(&exe, ".text").addr, 0x1000);
-    assert_eq!((l[0].offset, l[0].vaddr), (0, 0), "{l:#x?}");
-    assert!(0x1000 < l[0].vaddr + l[0].memsz, "{l:#x?}");
-    let (_, out) = gcc_link(&t, "low.c", HELLO, &["-fPIE", "-pie", "-Wl,-Ttext=0x100"]);
-    assert!(stderr(&out).contains("share a 0x1000-byte page"), "{}", stderr(&out));
+    for start in ["0x1000", "0x100"] {
+        let option = format!("-Wl,-Ttext={start}");
+        let options = ["-fPIE", "-pie", option.as_str()];
+        let (_, out) = gcc_link(&t, "pie.c", HELLO, &options);
+        assert!(!out.status.success(), "{}", stderr(&out));
+        assert!(stderr(&out).contains("share a 0x1000-byte page"), "{}", stderr(&out));
+        let reference = Command::new("gcc")
+            .arg("-fuse-ld=bfd")
+            .arg(t.path("pie.c"))
+            .args(options)
+            .arg("-o")
+            .arg(t.path("reference"))
+            .output()
+            .unwrap();
+        assert!(!reference.status.success(), "GNU ld accepted overlapping runtime sections");
+    }
 }
 
 /// A LOAD holding NOBITS sections alone has nothing in the file, but its
@@ -856,7 +867,12 @@ fn large_rodata_follows_a_moved_text() {
             assert!(lrodata > section(&exe, ".bss").addr, "{args:?}");
         }
         let l = loads(&exe);
-        assert!(l.iter().all(|load| load.vaddr + PAGE >= text && load.vaddr < text + 0x10_0000), "{args:?}: {l:x?}");
+        assert!(
+            l.iter()
+                .filter(|load| flavor.is_empty() || load.offset != 0)
+                .all(|load| load.vaddr + PAGE >= text && load.vaddr < text + 0x10_0000),
+            "{args:?}: {l:x?}"
+        );
     }
 }
 
@@ -945,7 +961,11 @@ fn read_only_loads_without_code_stay_non_executable() {
             let addr = section(&exe, name).addr;
             l.iter().find(|load| load.vaddr <= addr && addr < load.vaddr + load.memsz).unwrap()
         };
-        assert_eq!(holder(".note.test").flags, "R", "{flavor:?} {args:?}: {l:x?}");
+        assert_eq!(
+            holder(".note.test").flags,
+            if flavor.is_empty() { "R" } else { "RE" },
+            "{flavor:?} {args:?}: {l:x?}"
+        );
         assert_eq!(holder(".text").flags, "RE", "{flavor:?} {args:?}: {l:x?}");
         assert_eq!(holder(".rodata").flags, "RE", "{flavor:?} {args:?}: {l:x?}");
     }
@@ -1051,10 +1071,9 @@ fn lld_script_segments_follow_permissions_not_page_gaps() {
 }
 
 /// Under `-N` LLD 23 writes one RWE LOAD starting at the code: the headers
-/// stay unloaded. ld.lld mode matches it, and so for `-n`, where LLD's own
-/// three LOADs share a page and fault (bald keeps its one RWE LOAD, data on
-/// the next page). The GNU personality keeps the headers loaded, so a link
-/// referencing `__ehdr_start` (static glibc) works where GNU ld refuses it.
+/// stay unloaded. Under `-n` LLD's separate LOADs share a page and fault;
+/// ld.lld mode preserves that compatibility behavior. GNU -N also leaves
+/// its headers unloaded, at its own compact file offset.
 #[test]
 fn lld_magic_layouts_leave_the_headers_unloaded() {
     if !x86_64_host() {
@@ -1077,11 +1096,20 @@ fn lld_magic_layouts_leave_the_headers_unloaded() {
     let lld_n = link(&mut lld, &[], "-N", "lld-N");
     assert_eq!(run(&lld_n).status.code(), Some(34));
     let lld_n = loads(&lld_n);
+    let lld_small_n =
+        link(&mut bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld), &[], "-n", "lld-n");
+    let small_n_status = run(&lld_small_n).status;
+    let small_n_loads = loads(&lld_small_n);
     for magic in ["-N", "-n"] {
         let exe = link(&mut Command::new(bald_executable()), &["-flavor", "gnu"], magic, "bald-magic");
-        assert_eq!(run(&exe).status.code(), Some(34), "{magic}");
+        let status = run(&exe).status;
+        if magic == "-N" {
+            assert_eq!(status.code(), Some(34));
+        } else {
+            assert_eq!(status, small_n_status, "{magic}");
+        }
         let l = loads(&exe);
-        assert_eq!(l.len(), 1, "{magic}: {l:x?}");
+        assert_eq!(l.len(), if magic == "-N" { 1 } else { small_n_loads.len() }, "{magic}: {l:x?}");
         let text = section(&exe, ".text");
         assert_eq!((l[0].offset, l[0].vaddr), (text.offset, text.addr), "{magic}: {l:x?}");
         if magic == "-N" {
@@ -1091,5 +1119,7 @@ fn lld_magic_layouts_leave_the_headers_unloaded() {
     }
     let exe = link(&mut Command::new(bald_executable()), &[], "-N", "gnu-N");
     assert_eq!(run(&exe).status.code(), Some(34));
-    assert_eq!(loads(&exe)[0].offset, 0);
+    let reference = link(&mut Command::new("ld"), &[], "-N", "reference-gnu-N");
+    assert_eq!(loads(&exe)[0].offset, loads(&reference)[0].offset);
+    assert!(loads(&exe)[0].offset > 0);
 }

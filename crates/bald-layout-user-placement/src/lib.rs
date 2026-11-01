@@ -170,10 +170,8 @@ pub fn validate(control: &LayoutControl, script: bool, section_start: bool, one_
     Ok(())
 }
 
-/// Two LOAD segments on one page map over each other: the later mapping
-/// takes the page, and whatever the other put there is gone.
-/// Two LOAD segments on one page map over each other: the later mapping
-/// takes the page, and whatever the other put there is gone.
+/// Shared LOAD pages must preserve both their file mapping and every
+/// permission the earlier payload needs. Later mappings may add permissions.
 pub fn check_pages(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
@@ -189,7 +187,7 @@ pub fn check_pages(
     for &high in rest {
         let low_end = align_up(low.vaddr.saturating_add(low.memsz), page);
         if high.vaddr & !(page - 1) < low_end
-            && (low.flags != high.flags && low.first <= low.last && high.first <= high.last
+            && (low.flags & !high.flags != 0 && low.first <= low.last && high.first <= high.last
                 || low.offset.wrapping_sub(low.vaddr) != high.offset.wrapping_sub(high.vaddr))
         {
             let name = |seg: &Segment| {

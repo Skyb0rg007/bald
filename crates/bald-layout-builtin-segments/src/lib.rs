@@ -312,7 +312,9 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 } else if let Some(offset) = shared_offset {
                     offset
                 } else if magic != Magic::Normal {
-                    *off + (addr.wrapping_sub(*off) & (page - 1))
+                    let alignment =
+                        order[seg.first..=seg.last].iter().map(|id| outsecs[*id].align.max(1)).max().unwrap_or(1);
+                    *off + (addr.wrapping_sub(*off) & (alignment - 1))
                 } else if placed_first && !headerless && in_page >= *off {
                     in_page
                 } else {
