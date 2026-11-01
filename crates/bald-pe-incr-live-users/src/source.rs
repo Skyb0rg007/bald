@@ -147,11 +147,16 @@ pub fn request(state: &State, binding: u128) -> Option<Vec<Input>> {
     if users.rooted && !state.root_covered(binding) {
         return None;
     }
+    // This producer contains only weak aliases. The pseudo-relocation ledger
+    // owns their binding updates; there is no disk-backed consumer to replay.
+    let generated =
+        state.pseudo.is_some() && users.objects.iter().any(|&oi| state.objects[oi as usize].name == "<auto-import>");
     let inputs = users
         .objects
         .into_iter()
+        .filter(|&oi| !generated || state.objects[oi as usize].name != "<auto-import>")
         .filter(|oi| !state.in_patch.contains(&(*oi as usize)))
         .map(|oi| Input::recorded(state, oi))
         .collect::<Option<Vec<_>>>()?;
-    (!inputs.is_empty()).then_some(inputs)
+    (generated || !inputs.is_empty()).then_some(inputs)
 }

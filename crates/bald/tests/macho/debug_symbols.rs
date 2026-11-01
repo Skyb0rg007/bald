@@ -115,8 +115,10 @@ fn the_debug_map_names_static_data() {
     let (_, sections) = macho_sections(&std::fs::read(&partial).unwrap());
     assert!(sections.iter().any(|section| section.segment == "__DWARF"));
     assert!(
-        !symbol_table(&std::fs::read(&partial).unwrap()).iter().any(|symbol| symbol.n_type == 0x66),
-        "a self-contained partial object must not name the original input via N_OSO"
+        symbol_table(&std::fs::read(&partial).unwrap())
+            .iter()
+            .any(|symbol| symbol.n_type == 0x66 && symbol.name == main.to_string_lossy()),
+        "the partial debug map must retain the original object's N_OSO owner"
     );
     let relinked = t.link_to_ok("stsym-relinked.out", &[&partial], &sdk.libs());
     for image in [exe, relinked] {

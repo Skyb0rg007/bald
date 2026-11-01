@@ -232,7 +232,9 @@ fn link_output<'a>(
         opts.force_unresolved,
     );
     let import_addresses = symbols::import_addresses(&prepared);
+    let mut pseudo_owned = None;
     let mut symbols = symbols::resolve_with_synthetics(objects, opts, &prepared, |symbols| {
+        pseudo_owned = pseudo_relocs.ownership(symbols, opts.gnu_symbols);
         bald_pe_gnu_symbols::define_all(symbols, objects, &prepared, &import_addresses, opts);
         script::define(symbols, objects, &prepared, opts, image_layout.headers_size)?;
         security.resolve(objects, &prepared, symbols, &import_addresses)
@@ -240,7 +242,6 @@ fn link_output<'a>(
     let mut warnings = std::mem::take(&mut prepared.warnings);
     warnings.append(&mut symbols.warnings);
     phase("pe-symbol-resolve");
-    let pseudo_owned = pseudo_relocs.ownership(&symbols, opts.gnu_symbols);
     let mut ignored = Vec::new();
     let local_warnings = if opts.ignore_local_imports { &mut ignored } else { &mut warnings };
     local_imports.resolve(objects, &prepared, &mut symbols, local_warnings);

@@ -39,12 +39,12 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         ignore_local_imports: _,
         runtime_pseudo_reloc,
         auto_import_symbols: _,
-        incremental,
+        incremental: _,
         incremental_record: _,
         incremental_generation: _,
-        incremental_inputs,
+        incremental_inputs: _,
         incremental_archives: _,
-        incremental_reserve_scales,
+        incremental_reserve_scales: _,
         cet_compat,
         ex_dll_characteristics,
         fixed,
@@ -161,8 +161,6 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
     fields!(
         auto_import,
         runtime_pseudo_reloc,
-        incremental,
-        incremental_reserve_scales,
         cet_compat,
         ex_dll_characteristics,
         fixed,
@@ -245,11 +243,6 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
     if *dll || !exports.is_empty() || *auto_export_all || *export_all_symbols {
         dll_name.hash(&mut hash);
     }
-    let mut inputs = incremental_inputs.as_ref().map(|set| set.iter().collect::<Vec<_>>());
-    if let Some(inputs) = &mut inputs {
-        inputs.sort_unstable();
-    }
-    inputs.hash(&mut hash);
     let mut eager = auto_export_eager_members.iter().collect::<Vec<_>>();
     eager.sort_unstable();
     eager.hash(&mut hash);

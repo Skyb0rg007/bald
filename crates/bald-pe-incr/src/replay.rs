@@ -33,7 +33,10 @@ pub fn bindings(state: &bald_pe_incr_state::state::State, keys: &[u128]) -> Resu
     let mut inputs = BTreeMap::new();
     for &key in keys {
         if let Some(users) = state.guard.as_ref().and_then(|g| g.pending.get(&key)) {
-            for &oi in users.iter().filter(|&&oi| !state.in_patch.contains(&(oi as usize))) {
+            for &oi in users.iter().filter(|&&oi| {
+                !state.in_patch.contains(&(oi as usize))
+                    && !(state.pseudo.is_some() && state.objects[oi as usize].name == "<auto-import>")
+            }) {
                 let input = Input::recorded(state, oi).ok_or("unresolved metadata user has no recorded owner")?;
                 inputs.insert(input.name.clone(), input);
             }
@@ -45,6 +48,7 @@ pub fn bindings(state: &bald_pe_incr_state::state::State, keys: &[u128]) -> Resu
                 if let bald_pe_incr_roots::Action::BoundarySource { owner, .. }
                 | bald_pe_incr_roots::Action::SectionBoundary { owner, .. } = root.action
                     && !state.in_patch.contains(&(owner as usize))
+                    && !(state.pseudo.is_some() && state.objects[owner as usize].name == "<auto-import>")
                 {
                     let input = Input::recorded(state, owner).ok_or("private boundary has no recorded source")?;
                     inputs.insert(input.name.clone(), input);

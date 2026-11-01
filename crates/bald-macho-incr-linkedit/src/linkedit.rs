@@ -445,14 +445,28 @@ pub fn rebuild(
     let indirect =
         OutputImage::read_at(file, u64::from(dysymtab.indirect_offset), dysymtab.indirect_count as usize * 4)
             .ok_or("the indirect symbol table cannot be read")?;
-    // One naming a defined symbol, whose index moved too, links in full.
+    // Defined GOT entries move with their symbols too. Existing names retain
+    // their string offsets, including names recycled for changed definitions.
+    let defined_indices = std::cell::LazyCell::new(|| {
+        defined
+            .iter()
+            .enumerate()
+            .map(|(index, symbol)| (symbol.n_strx, new_nlocal + index as u32))
+            .collect::<FxHashMap<_, _>>()
+    });
     let mut indirect: Vec<u32> = (indirect.as_chunks::<4>().0.iter())
         .map(|bytes| {
             let entry = u32::from_le_bytes(*bytes);
-            if entry & INDIRECT_FLAGS != 0 { Some(entry) } else { entry.checked_sub(old_undef)?.checked_add(new_undef) }
+            if entry & INDIRECT_FLAGS != 0 {
+                Some(entry)
+            } else if entry >= old_undef {
+                entry.checked_sub(old_undef)?.checked_add(new_undef)
+            } else {
+                defined_indices.get(&symbols.get(entry as usize)?.n_strx).copied()
+            }
         })
         .collect::<Option<_>>()
-        .ok_or("an indirect symbol entry names a defined symbol")?;
+        .ok_or("an indirect symbol entry lost its definition")?;
     // The new stub and GOT entries name their imports.
     let table_of = |name: &str| image.sections.iter().find(|section| section.sectname == name);
     for slot in slots.iter().filter(|slot| slot.local.is_none() && slot.objc.is_none()) {
