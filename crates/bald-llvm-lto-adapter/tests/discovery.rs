@@ -6,6 +6,22 @@ use std::process::Command;
 
 #[test]
 fn capability_checks_reject_stale_and_incompatible_helpers() {
+    // Exercise automatic search even when the validation runner pins a helper.
+    // Isolate the environment in a child instead of mutating the test process.
+    if std::env::var_os("BALD_LTO_ADAPTER").is_some() {
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "capability_checks_reject_stale_and_incompatible_helpers", "--nocapture"])
+            .env_remove("BALD_LTO_ADAPTER")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
     let Some(toolchain) = Toolchain::discover() else {
         return;
     };
