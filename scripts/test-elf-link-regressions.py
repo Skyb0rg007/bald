@@ -139,13 +139,15 @@ class Linking(unittest.TestCase):
 
     def test_arm_prel31_wraps_in_the_32_bit_address_space(self):
         obj = self.obj('.text\n.globl _start\n_start: .word 0\n.reloc _start,R_ARM_PREL31,target\n', 'arm-linux-gnueabi')
-        image = self.link(obj, '-Ttext=0xfffff000', '--defsym=target=0x20')
+        image = self.link(obj, '-Ttext=0xfffff000', '--defsym=target=0x20', '--defsym=wrapped=0x100000020')
         self.assertEqual(image.words()[0], 0x1020)
+        self.assertEqual(image.symbols['wrapped'], 0x20)
 
     def test_ppc32_short_branch_wraps_in_the_32_bit_address_space(self):
         obj = self.obj('.text\n.globl _start\n_start: beq target\n', 'powerpc-linux-gnu')
-        image = self.link(obj, '-Ttext=0xfffff000', '--defsym=target=0x20')
+        image = self.link(obj, '-Ttext=0xfffff000', '--defsym=target=0x20', '--defsym=wrapped=0x100000020')
         self.assertEqual(image.words()[0], 0x41821020)
+        self.assertEqual(image.symbols['wrapped'], 0x20)
 
     def hint(self, wide, absolute, taken, backwards):
         triple = 'powerpc64le-linux-gnu' if wide else 'powerpc-linux-gnu'

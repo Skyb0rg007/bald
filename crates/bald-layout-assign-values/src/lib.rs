@@ -672,7 +672,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let value = stub.map_or(value, |&slot| {
                     self.prep.ifunc_address(slot, self.layout.synthetic.iplt_addr, self.layout.synthetic.igot_addr)
                 });
-                global.value = SymbolValue::resolved(value);
                 let original = self.rejected.get(&GlobalId::from_usize_unchecked(global_index));
                 let (shndx, index) = if ehdr || (!self.lld && global.name == b"_TLS_MODULE_BASE_") {
                     self.layout
@@ -730,6 +729,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 } else {
                     self.script_symbol_shndx(global.name, value)
                 };
+                // Resolve ownership using the full layout address, then publish
+                // linker-defined values in the target's modular address space.
+                let value = if self.prep.arch.is_32bit() { u64::from(value as u32) } else { value };
+                global.value = SymbolValue::resolved(value);
                 let emit = shndx != SHN_UNDEF
                     || original.is_some_and(|o| {
                         (!o.hidden && o.original.is_some() && self.shared)
