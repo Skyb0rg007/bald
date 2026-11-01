@@ -19,6 +19,21 @@ def sections(image):
     return rows
 
 class ResolvedLayout(Audit):
+    def test_assignment_free_scripts_still_validate(self):
+        obj = self.obj('plain', '.text\n.globl start\nstart: ret\n', target='x86_64-w64-windows-gnu')
+        script = self.root / 'plain.x'
+        for expression, assertion, succeeds in [
+            ('start - ADDR(.text)', '1', True),
+            ('missing', '1', False),
+            ('0', '0', False),
+        ]:
+            with self.subTest(expression=expression, assertion=assertion):
+                script.write_text('SECTIONS { .text : { *(.text) } .check : { LONG(' + expression + ') } } ASSERT(' + assertion + ', "rejected");')
+                result, image = self.link('bald', [obj], ['-m', 'i386pep', '-T', script, '-e', 'start'])
+                self.assertEqual(result.returncode == 0, succeeds, result.stderr)
+                if succeeds:
+                    self.assertEqual(sections(image)[b'.check'][2], b'\0' * 4)
+
     def test_resolved_layout(self):
         for target, emulation, base in [('x86_64-w64-windows-gnu', 'i386pep', 0x140000000), ('i686-w64-windows-gnu', 'i386pe', 0x400000)]:
             obj = self.obj('input', '.text\n.globl start\nstart: ret\n.section .foo,"dw"\n.balign 8192\n.long 0x5a5a\n', target=target)

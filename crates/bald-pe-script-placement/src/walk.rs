@@ -84,7 +84,9 @@ pub fn run<'a>(
             .map(|o| o.body.len())
             .sum::<usize>()
         + 2;
-    let mut settled = false;
+    // Without assignments, no script-defined values can change between walks.
+    // Validate immediately rather than replaying an identical strict pass.
+    let mut settled = script_names.is_empty();
     for pass in 0..limit {
         let previous = values.clone();
         let mut defined = initial_defined.clone();

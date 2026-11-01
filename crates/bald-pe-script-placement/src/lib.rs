@@ -150,7 +150,18 @@ pub fn define<'a>(
     opts: &'a PeOptions,
     headers: u64,
 ) -> Result<()> {
-    if opts.script_sections.is_none() {
+    let Some(script) = &opts.script_sections else {
+        return Ok(());
+    };
+    // With no named assignments there is nothing to publish into the symbol
+    // table. The final write walk still validates expressions and assertions.
+    if !script.commands().iter().any(|command| match command {
+        Command::Assign(a) => !a.is_dot(),
+        Command::Output(o) => o.body.iter().any(|body| {
+            matches!(body, bald_script_sections::SecCommand::Assign(a) if !a.is_dot())
+        }),
+        _ => false,
+    }) {
         return Ok(());
     }
     let program = walk::run(prepared, objects, opts, Some(symbols), headers, true)?;
