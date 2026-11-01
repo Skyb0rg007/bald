@@ -580,7 +580,7 @@ pub fn common_alignment(value: &[u8]) -> Option<(&[u8], u64)> {
         let name = &value[..comma];
         let name = name.strip_prefix(b"\"").and_then(|name| name.strip_suffix(b"\"")).unwrap_or(name);
         let log2: u32 = std::str::from_utf8(&value[comma + 1..]).ok()?.parse().ok()?;
-        (!name.is_empty() && log2 < 32).then_some((name, 1u64 << log2))
+        (!name.is_empty() && log2 < 32).then(|| (name, 1u64 << log2))
     })
 }
 
