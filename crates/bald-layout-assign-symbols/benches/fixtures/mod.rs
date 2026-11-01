@@ -30,6 +30,7 @@ pub fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resol
         active_script_provides: Default::default(),
         inherited_version_nodes: None,
         original_script_defs: FxHashMap::default(),
+        discarded_dynamic_sizes: Default::default(),
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,

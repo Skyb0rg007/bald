@@ -399,10 +399,17 @@ pub fn symbol_size(
     }
     match resolution.globals[gidx.index()].def {
         Definition::Section(id) => section_size(files[id.file.index()], id),
-        Definition::Common { size, .. } | Definition::Dynamic { size, .. } => size,
+        Definition::Common { size, .. } => size,
+        Definition::Dynamic { source, size, .. } => {
+            if source.dso().is_some() {
+                size
+            } else {
+                resolution.discarded_dynamic_sizes.get(&gidx).copied().unwrap_or(size)
+            }
+        }
+        Definition::WeakUndef => resolution.discarded_dynamic_sizes.get(&gidx).copied().unwrap_or(0),
         Definition::LinkerDefined
         | Definition::Absolute { .. }
-        | Definition::WeakUndef
         | Definition::DeferredUndef
         | Definition::DiscardedCommon { .. } => 0,
     }

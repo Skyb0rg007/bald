@@ -72,9 +72,7 @@ pub fn settle_dropped<'link>(
     mut options: bald_layout_dyn_select::SelectionOptions<'_>,
     dynamic_weak: Option<bool>,
 ) -> anyhow::Result<()> {
-    // LLD keeps the original provider metadata for static SIZE relocations;
-    // the later effective binding still removes discarded loader references.
-    if options.lld || !dsos.iter().any(|dso| dso.as_needed) {
+    if !dsos.iter().any(|dso| dso.as_needed) {
         return Ok(());
     }
     let waive_regular = options.unresolved.undef_action != bald_args_elf::UndefAction::Fail
@@ -130,6 +128,11 @@ pub fn settle_dropped<'link>(
                 && global.name.contains(&b'@')
             {
                 continue; // A missing version still requires an undefined-version diagnostic.
+            }
+            if options.lld
+                && let Definition::Dynamic { size, .. } = global.def
+            {
+                resolution.discarded_dynamic_sizes.insert(id, size);
             }
             global.def = if options.unresolved.shared && !(weak && dynamic_weak == Some(false)) {
                 Definition::Dynamic {

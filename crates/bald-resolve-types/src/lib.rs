@@ -475,6 +475,8 @@ pub struct Resolution<'link> {
     pub inherited_version_nodes: Option<Box<InheritedVersionNodes>>,
     /// Definitions shadowed by script assignments, for their preceding reads and DEFINED tests.
     pub original_script_defs: FxHashMap<GlobalId, Definition>,
+    /// LLD retains discarded DSO sizes for SIZE relocations after weak addresses settle to zero.
+    pub discarded_dynamic_sizes: FxHashMap<GlobalId, u64>,
     pub undefined_assigned: Vec<GlobalId>,
     /// Explicit output section identities for exported script assignments. Absent on ordinary links.
     pub script_sections: Option<Box<FxHashMap<GlobalId, u32>>>,

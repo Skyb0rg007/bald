@@ -285,6 +285,7 @@ pub fn place_absorbed(
     outsecs: &mut [OutputSection],
     absorbed: impl IntoIterator<Item = (OutputSectionId, usize, u64)>,
 ) {
+    bald_layout_merge_types::place_combined(outsecs);
     for (id, within, offset) in absorbed.into_iter().filter(|&(id, within, _)| id.index() != within) {
         let (addr, lma, file) = {
             let o = &outsecs[within];
@@ -299,7 +300,6 @@ pub fn place_absorbed(
         synthetic.lma = lma + offset;
         synthetic.offset = file + offset;
     }
-    bald_layout_merge_types::place_combined(outsecs);
 }
 #[inline]
 pub fn advance_cursor(
