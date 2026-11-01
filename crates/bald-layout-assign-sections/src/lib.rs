@@ -108,7 +108,7 @@ fn order_sections(
                     bald_layout_builtin_segments::in_relro_for(s, opts.now, true)
                 });
             }
-            if opts.lld && opts.control.xosegment {
+            if opts.lld {
                 bald_layout_builtin_order::sort_execute_only(outsecs, &mut order);
             }
             if opts.lld && opts.headerless {

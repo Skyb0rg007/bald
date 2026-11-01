@@ -17,6 +17,9 @@ pub fn build_load_segments(
     (execute_only, lld, xosegment): (bool, bool, bool),
     (scripted, gnu_insert, scriptless): (bool, Option<&bald_script_sections::Sections>, bool),
 ) -> (Vec<Segment>, bool) {
+    // LLD always honors an input's execute-only guarantee. Its legacy
+    // --[no-]xosegment spelling does not change PURECODE permissions.
+    let xosegment = xosegment || lld;
     let one_segment = magic == bald_args_elf::Magic::OMagic || !lld && magic == bald_args_elf::Magic::NMagic;
     let mut segments: Vec<Segment> = Vec::new();
     let mut after_orphan = false;

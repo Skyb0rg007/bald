@@ -131,7 +131,9 @@ pub fn addresses(bin: &mut Bin<'_>, starts: &[(String, u64)], lld: bool) {
     if lld || starts.is_empty() {
         return;
     }
-    for section in &mut bin.outsecs.secs {
+    // Script descriptions already consumed the override in their own walk;
+    // repeated names must retain each subsequent description's address.
+    for section in bin.outsecs.secs.iter_mut().filter(|section| section.script_index().is_none()) {
         if let Some((_, address)) = starts.iter().find(|(name, _)| name.as_bytes() == section.name.as_ref()) {
             section.addr = *address;
         }

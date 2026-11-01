@@ -297,9 +297,10 @@ done
 echo
 
 echo "== test suite =="
+# Finish every target so one validation run reports the complete failure set.
 # Capture Cargo's status immediately: later commands overwrite PIPESTATUS.
 # Without set -e, a failing pipeline still reaches the skip census below.
-cargo test --profile ci-test --locked -- --nocapture 2>&1 | tee "$LOG" \
+cargo test --profile ci-test --locked --no-fail-fast -- --nocapture 2>&1 | tee "$LOG" \
     | grep -E "^(test result|running [0-9]+ tests|error)"
 suite_rc=${PIPESTATUS[0]}
 

@@ -200,6 +200,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
                 if inputs.lld {
                     self.dot_sections.lld_current = Some(index);
+                } else if inputs.relocatable
+                    && self.outsecs[index].size == 0
+                    && self.outsecs[index].flags & SHF_ALLOC == 0
+                    && command.is_some()
+                {
+                    self.dot_sections.finish_pending(&mut self.symbol_sections);
                 }
                 self.dot_sections.note(
                     index,

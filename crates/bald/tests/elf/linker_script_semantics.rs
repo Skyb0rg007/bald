@@ -3370,16 +3370,16 @@ fn insert_addresses_are_validated_after_input_allocation_is_known() {
         "insert-allocated-address.ld",
         "SECTIONS { .payload 0x9001 : { *(.text) } } INSERT AFTER .data;",
     );
-    let result = std::process::Command::new(bald_test_support_base::bald_executable())
-        .arg("-T")
-        .arg(&script)
-        .arg(&object)
-        .arg("-o")
-        .arg(t.path("insert-allocated.out"))
-        .output()
-        .unwrap();
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("INSERT script cannot give"));
+    let mut expected = None;
+    for (name, linker) in [
+        ("insert-allocated-gnu.out", PathBuf::from(ld)),
+        ("insert-allocated.out", bald_test_support_base::bald_executable()),
+    ] {
+        let output = t.path(name);
+        run_script(&mut std::process::Command::new(linker), &script, [&object].as_slice(), &output);
+        let observed = (script_section_snapshot(&output, ".payload"), sym(&output, "_start"));
+        assert_reference_snapshot(&mut expected, observed, format_args!("explicit allocated INSERT address"));
+    }
 }
 
 #[test]

@@ -203,9 +203,8 @@ pub fn content(object: &Object<'_>, chunk: &Chunk<'_>) -> u64 {
 /// The chunk-relative byte ranges the linker writes: its relocated fields.
 /// Their bytes in the output are what the link made of each relocation,
 /// whatever the object held there.
-pub fn windows(object: &Object<'_>, chunk: &Chunk<'_>, partial: bool) -> Vec<(usize, usize)> {
+pub fn windows(object: &Object<'_>, chunk: &Chunk<'_>) -> Vec<(usize, usize)> {
     let mut windows: Vec<(usize, usize)> = (object.relocs(chunk).iter())
-        .filter(|r| !partial || !r.preserves_partial_field())
         .map(|relocation| (relocation.offset, relocation.offset + relocation.width()))
         .collect();
     windows.sort_unstable();

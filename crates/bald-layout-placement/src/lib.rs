@@ -590,12 +590,11 @@ impl LldSegments {
     /// The rule when run as ld.lld (`lld`), else none; `relro` as
     /// [`Self::relro`].
     pub fn when(lld: bool, rosegment: bool, relro: Option<bool>) -> Option<Self> {
-        lld.then_some(Self { rosegment, relro, xosegment: false })
+        lld.then_some(Self { rosegment, relro, xosegment: true })
     }
 
     /// Control whether execute-only sections require their own LOAD.
-    pub fn with_xosegment(mut self, enabled: bool) -> Self {
-        self.xosegment = enabled;
+    pub fn with_xosegment(self, _enabled: bool) -> Self {
         self
     }
     /// Whether the next permissions require a new LOAD.

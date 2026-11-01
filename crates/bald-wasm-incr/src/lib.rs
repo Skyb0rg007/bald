@@ -297,9 +297,6 @@ fn patch_code(
         .map_err(|e| e.to_string())?;
     for ((relocation, &old), &current) in moved.iter().zip(&recorded.offsets).zip(&current_offsets) {
         patch.fields.insert(output + u64::from(old), (output, u64::from(current)));
-        if patch.opts.relocatable && relocation.preserves_partial_field() {
-            continue;
-        }
         let width = Reloc::width_for(relocation.kind);
         let field = patch.read(output + u64::from(old), width)?;
         body.get_mut(current as usize..current as usize + width)
@@ -332,7 +329,7 @@ fn patch_chunk(
         }
         Place::At(output) => {
             let bytes = chunk.bytes;
-            let ranges = windows(object, chunk, patch.opts.relocatable);
+            let ranges = windows(object, chunk);
             // A newly zero-filled BSS contribution can remove a segment and
             // change the generated initializer and every later passive index.
             // Test the bytes a patch would actually leave, including retained

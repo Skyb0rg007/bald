@@ -128,7 +128,7 @@ fn local_relative_object(dir: &Path, wide: bool) {
 }
 
 #[test]
-fn partial_patches_copy_fields_preserved_by_the_partial_linker() {
+fn partial_patches_retain_resolved_fields_when_input_bytes_change() {
     for (wide, code) in [(false, false), (false, true), (true, false), (true, true)] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();

@@ -239,7 +239,7 @@ fn run_substitutes_bald_for_the_linker_a_driver_executes() {
         let out = bald(t.dir.path(), &["-run", driver, "-Wl,--version", "prog.c"]);
         assert_success(&out);
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(stdout.contains("bald "), "{driver}: {stdout}");
+        assert!(stdout.contains("GNU ld (bald-"), "{driver}: {stdout}");
 
         let exe = format!("prog-{driver}");
         let out = bald(t.dir.path(), &["--run", driver, "-Wl,--perf", "-o", &exe, "prog.c"]);
@@ -702,12 +702,17 @@ fn fork_reports_a_link_process_killed_by_a_signal() {
         let mut command = Command::new(BALD);
         command.env("BALD_CACHE", "0").args(["--fork", "-shared", "-o"]).arg(t.path("big.so")).arg(&obj);
         if let Some(limit) = limit {
-            // SAFETY: setrlimit is async-signal-safe.
+            // SAFETY: setrlimit and signal are async-signal-safe. Restore the
+            // default disposition because test launchers can ignore SIGXFSZ.
             unsafe {
                 use std::os::unix::process::CommandExt as _;
                 command.pre_exec(move || {
                     let limit = libc::rlimit { rlim_cur: limit, rlim_max: limit };
-                    libc::setrlimit(libc::RLIMIT_FSIZE, &limit);
+                    if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0
+                        || libc::signal(libc::SIGXFSZ, libc::SIG_DFL) == libc::SIG_ERR
+                    {
+                        return Err(std::io::Error::last_os_error());
+                    }
                     Ok(())
                 });
             }
