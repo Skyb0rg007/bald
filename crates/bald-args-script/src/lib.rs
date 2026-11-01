@@ -248,6 +248,13 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     *state.aux_hash = include_hash.get();
     let inserting =
         |sections: &bald_script_sections::Sections| sections.insert().is_some_and(|insert| !insert.section.is_empty());
+    if !state.lld
+        && state.sections.as_ref().is_some_and(|old| old.inserts.is_empty() || old.pending_inserts)
+        && script.sections.as_ref().is_some_and(inserting)
+    {
+        let insert = script.sections.as_ref().and_then(|sections| sections.insert()).unwrap();
+        return Err(message(format!("{} not found for insert", insert.section)));
+    }
     let mut text = text;
     let full = script.sections.as_ref().is_some_and(|new| new.inserts.is_empty())
         || state.sections.as_ref().is_some_and(|old| old.inserts.is_empty() || old.pending_inserts);

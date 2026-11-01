@@ -276,10 +276,11 @@ pub fn positions(
         }
     }
     let mut note_group = false;
+    let mut orphan_rodata = false;
     for (oi, o) in orphans {
         let flags = flags_of(o);
         let class = if o.sh_type == SHT_NOTE && flags & LOAD != 0 && !script_names(b".interp") {
-            if script_names(b".rodata") { Class::Rodata } else { Class::Text }
+            if script_names(b".rodata") || orphan_rodata { Class::Rodata } else { Class::Text }
         } else {
             Class::of(o, flags)
         };
@@ -324,6 +325,7 @@ pub fn positions(
             at = insert_after(&list, commands, Some(last), &statement_of);
         }
         list.insert(at, entry);
+        orphan_rodata |= o.name.as_ref() == b".rodata";
         class_last[ci] = Some(entry);
     }
 

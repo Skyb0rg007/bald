@@ -814,9 +814,8 @@ fn linker_script_layout_errors_name_the_script_construct() {
     if !x86_64_host() {
         return;
     }
-    // Refusals that only a real layout can discover: a program header the
-    // script never declared, and an INSERT script trying to place a section
-    // itself.
+    // Refusals that only a real layout can discover: undeclared program
+    // headers and unresolved or mismatched memory-region assignments.
     let mut t = TestDir::new();
     t.compile("e.s", ".text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n", &[]);
     // An undeclared region is only a warning, as in GNU ld 2.44.
@@ -842,7 +841,6 @@ fn linker_script_layout_errors_name_the_script_construct() {
             "no memory region specified for loadable section `.data`",
         ),
         ("SECTIONS { .t : { *(.text) } :nosuchphdr }", "nosuchphdr"),
-        ("SECTIONS { .extra 0x50000 : { *(.text) } } INSERT AFTER .data;", "INSERT"),
     ] {
         let path = write_file(&t, "bad.ld", script);
         let (_, out) = t.link(&["-T", path.to_str().unwrap()]);
@@ -850,6 +848,10 @@ fn linker_script_layout_errors_name_the_script_construct() {
         assert!(!out.status.success(), "`{script}` should be rejected");
         assert!(err.contains(needle), "`{script}`\nwanted `{needle}`, got: {err}");
     }
+    let script = write_file(&t, "placed-insert.ld", "SECTIONS { .extra 0x50000 : { *(.text) } } INSERT AFTER .data;");
+    let image = t.link_ok(&["-T", script.to_str().unwrap()]);
+    assert_eq!(find(&section_table(&image), ".extra").1, 0x50000);
+    assert_eq!(run(&image).status.code(), Some(0));
 }
 
 #[test]
@@ -2027,7 +2029,7 @@ fn linker_script_insert_uses_a_later_scripts_phdrs() {
     let (_, out) = t.link(&["-T", insert]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("needs a PHDRS command"), "{stderr}");
+    assert!(stderr.contains("no memory region specified"), "{stderr}");
 }
 
 /// Every allocated note must be inside a PT_NOTE: at runtime notes are

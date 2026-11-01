@@ -125,25 +125,29 @@ fn plan(
     // Cache generated-input ranks by command, including mixed and renamed hosts.
     let mut generated = vec![None; sc.commands().len()];
     for input in outsecs.iter().filter(|s| s.backend_metadata.produced() && s.size != 0) {
-        if let Some(bald_script_sections::Place::Into { rank: spec, .. }) =
-            sc.claim_linker_made(&input.name).or_else(|| sc.place(sc.linker_file(), &input.name, input.flags))
-        {
-            for (ci, command) in sc.commands().iter().enumerate() {
-                if matches!(command, Command::Output(o) if o.body.iter().any(|c| matches!(c, SecCommand::Input(i) if i.rank == spec)))
-                {
-                    let mut flags = input.flags | by_command[ci].map_or(0, |oi| outsecs[oi].flags);
-                    if let Command::Output(o) = command {
-                        if o.nonalloc {
-                            flags &= !SHF_ALLOC;
-                        }
-                        if o.readonly {
-                            flags &= !SHF_WRITE;
-                        }
-                    }
-                    let value = rank(input, arch, sc, false, flags);
-                    generated[ci] = Some(generated[ci].map_or(value, |old: u32| old.min(value)));
-                    break;
+        let spec = sc.claim_linker_made(&input.name).or_else(|| sc.place(sc.linker_file(), &input.name, input.flags));
+        for (ci, command) in sc.commands().iter().enumerate() {
+            let Command::Output(output) = command else {
+                continue;
+            };
+            let claimed = match spec {
+                Some(bald_script_sections::Place::Into { rank: spec, .. }) => {
+                    output.body.iter().any(|c| matches!(c, SecCommand::Input(i) if i.rank == spec))
                 }
+                Some(bald_script_sections::Place::Discard) => false,
+                None => output.name.as_bytes() == input.name.as_ref() && !sc.dropped(ci),
+            };
+            if claimed {
+                let mut flags = input.flags | by_command[ci].map_or(0, |oi| outsecs[oi].flags);
+                if output.nonalloc {
+                    flags &= !SHF_ALLOC;
+                }
+                if output.readonly {
+                    flags &= !SHF_WRITE;
+                }
+                let value = rank(input, arch, sc, false, flags);
+                generated[ci] = Some(generated[ci].map_or(value, |old: u32| old.min(value)));
+                break;
             }
         }
     }
