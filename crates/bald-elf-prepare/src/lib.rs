@@ -492,10 +492,7 @@ fn resume_output_preparation<'link>(
         {
             return Err(bald_error::unsupported("--xosegment with execute-only inputs is not implemented"));
         }
-        if args.elf.linking.ld_lld
-            && !args.elf.output_kind.is_relocatable()
-            && object.section_features.has_split_stack()
-        {
+        if object.section_features.has_split_stack() {
             return Err(bald_error::unsupported(format!(
                 "{}: split-stack objects are not supported; recompile without -fsplit-stack",
                 object.name
