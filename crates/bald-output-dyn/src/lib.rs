@@ -366,6 +366,7 @@ fn swap_tables(
             if arch.is_arm() { ((arch.got_plt_reserved() + plt_count) * arch.word_size()) as usize } else { b.len() };
         swap_words(&mut b[..size], class.word);
     });
+    bytes(sections.plt.reserved(), &|b| swap_words(b, class.word));
     bytes(sections.rela_plt_sec, &|b| swap_records(b, relocation));
     if sections.android_reloc_count == 0 {
         bytes(sections.rela_dyn_sec, &|b| swap_records(b, relocation));

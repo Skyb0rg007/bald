@@ -253,7 +253,8 @@ def partial_relocations(directory: Path, name: str, partial: Path) -> dict[str, 
             histogram.setdefault(section, {})
             continue
         fields = line.split()
-        if section and len(fields) > 2 and fields[2].startswith("R_"):
+        # GNU preserves inert padding records that other partial writers omit.
+        if section and len(fields) > 2 and fields[2].startswith("R_") and not fields[2].endswith("_NONE"):
             histogram[section][fields[2]] = histogram[section].get(fields[2], 0) + 1
     return histogram
 

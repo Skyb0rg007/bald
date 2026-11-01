@@ -106,6 +106,9 @@ def render_token(token: str, rng: random.Random, style: int | None = None) -> st
             else character
             for character in token
         )
+    if style == 1 and "'" in token:
+        # GNU ld does not accept a backslash-escaped apostrophe inside single quotes.
+        return render_token(token, rng, 2)
     if style == 1:
         contents = "".join(
             "\\" + character if character in "'\\" else character
@@ -133,7 +136,7 @@ def render_token(token: str, rng: random.Random, style: int | None = None) -> st
         )
 
     if style == 5:
-        quote = rng.choice(("'", '"'))
+        quote = '"' if "'" in token else rng.choice(("'", '"'))
         contents = "".join(
             "\\" + character if character in (quote, "\\") else character
             for character in token

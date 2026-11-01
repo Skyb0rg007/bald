@@ -40,9 +40,9 @@ impl Fixture {
 
     fn link(&self, name: &str, inputs: &[&Path], flags: &[&str]) -> Output {
         Command::new(bald_executable())
+            .args(flags)
             .args(["--no-fork", "--threads=1"])
             .env("BALD_CACHE", "0")
-            .args(flags)
             .args(inputs)
             .arg("-o")
             .arg(self.path(name))
@@ -208,14 +208,14 @@ fn got_and_tls_slot_addends_match_reference_in_final_and_partial_links() {
                 );
                 for partial in [false, true] {
                     let input = if partial {
-                        let out = t.link("got-partial.o", &[&object], &["-r"]);
+                        let out = t.link("got-partial.o", &[&object], &["-flavor", "gnu", "-r"]);
                         assert!(out.status.success(), "{out:?}");
                         t.path("got-partial.o")
                     } else {
                         object.clone()
                     };
                     let flags = ["-shared", "--no-relax", "-T", script.to_str().unwrap()];
-                    let out = t.link("got-bald", &[&input], &flags);
+                    let out = t.link("got-bald", &[&input], &[&["-flavor", "gnu"][..], &flags[..]].concat());
                     let reference = reference_lld(Flavor::LdLld)
                         .args(flags)
                         .arg(&input)
@@ -228,15 +228,12 @@ fn got_and_tls_slot_addends_match_reference_in_final_and_partial_links() {
                         2 => addend & 3 == 0,
                         _ => true,
                     };
-                    // GNU ld addresses a kept descriptor without the addend
-                    // (its dynamic R_AARCH64_TLSDESC has none); lld adds it.
-                    let descriptor = relocation.starts_with("TLSDESC");
-                    for (result, valid) in [(&out, valid || descriptor), (&reference, valid)] {
+                    // Both links use LLD's GOT and descriptor addend rules.
+                    for (result, valid) in [(&out, valid), (&reference, valid)] {
                         assert_eq!(result.status.success(), valid, "{relocation} {addend}: {result:?}");
                     }
                     for name in ["got-bald", "got-lld"] {
-                        let gnu = descriptor && name == "got-bald";
-                        if !valid && !gnu {
+                        if !valid {
                             continue;
                         }
                         let image = t.path(name);
@@ -253,7 +250,7 @@ fn got_and_tls_slot_addends_match_reference_in_final_and_partial_links() {
                                     .flatten()
                             })
                             .expect("symbol's dynamic GOT slot")
-                            .wrapping_add_signed(if gnu { 0 } else { addend });
+                            .wrapping_add_signed(addend);
                         let word = u32::from_le_bytes(read_at_va(&image, place, 4).try_into().unwrap());
                         let actual = match kind {
                             0 => {
