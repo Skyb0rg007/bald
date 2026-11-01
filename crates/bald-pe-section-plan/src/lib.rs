@@ -43,47 +43,51 @@ pub struct Discovered<'a> {
     pub contributions: Vec<Contribution>,
 }
 
-pub fn rank(name: &[u8]) -> Option<usize> {
-    const ORDER: &[&[u8]] = &[
-        b".text",
-        b".data",
-        b".rdata",
-        b".pdata",
-        b".xdata",
-        b".bss",
-        b".edata",
-        b".idata",
-        b".CRT",
-        b".tls",
-        b".endjunk",
-        b".rsrc",
-        b".reloc",
-        b".stab",
-        b".stabstr",
-        b".debug_aranges",
-        b".debug_pubnames",
-        b".debug_info",
-        b".debug_abbrev",
-        b".debug_line",
-        b".debug_frame",
-        b".debug_str",
-        b".debug_loc",
-        b".debug_macinfo",
-        b".debug_weaknames",
-        b".debug_funcnames",
-        b".debug_typenames",
-        b".debug_varnames",
-        b".debug_pubtypes",
-        b".debug_ranges",
-        b".debug_types",
-        b".debug_addr",
-        b".debug_line_str",
-        b".debug_loclists",
-        b".debug_macro",
-        b".debug_names",
-        b".debug_rnglists",
-        b".debug_str_offsets",
-        b".debug_sup",
-    ];
-    ORDER.iter().position(|&statement| statement == name)
+/// Complete final-image statement order from GNU binutils 2.42's PE templates.
+/// EXE and DLL use the same descriptions; PE+ additionally has `.xdata`.
+/// Cache the parsed descriptions so INSERT groups only pay a hash lookup.
+pub fn rank(name: &[u8], machine: u16) -> Option<usize> {
+    use std::sync::OnceLock;
+    static PE: OnceLock<FxHashMap<&'static [u8], usize>> = OnceLock::new();
+    static PEP: OnceLock<FxHashMap<&'static [u8], usize>> = OnceLock::new();
+    let (cache, source) = if machine == 0x14c {
+        (&PE, include_str!("pe.sc"))
+    } else {
+        (&PEP, include_str!("pep.sc"))
+    };
+    cache
+        .get_or_init(|| {
+            source
+                .lines()
+                .filter_map(|line| {
+                    let line = line.strip_prefix("  ")?;
+                    if !line.starts_with('.') {
+                        return None;
+                    }
+                    Some(line.split_whitespace().next()?.as_bytes())
+                })
+                .enumerate()
+                .map(|(rank, name)| (name, rank))
+                .collect()
+        })
+        .get(name)
+        .copied()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn all_template_descriptions_are_valid_anchors() {
+        for (machine, source) in [
+            (0x14c, include_str!("pe.sc")),
+            (0x8664, include_str!("pep.sc")),
+        ] {
+            for line in source.lines().filter_map(|line| line.strip_prefix("  .")) {
+                let name = format!(".{}", line.split_whitespace().next().unwrap());
+                assert!(super::rank(name.as_bytes(), machine).is_some(), "{name}");
+            }
+        }
+        assert!(super::rank(b".xdata", 0x14c).is_none());
+        assert!(super::rank(b".xdata", 0x8664).is_some());
+    }
 }

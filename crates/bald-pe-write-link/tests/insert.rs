@@ -535,3 +535,34 @@ fn i386_generated_reloc_and_identifier_bounds() {
         );
     }
 }
+
+#[test]
+fn insert_accepts_empty_default_descriptions_for_both_pe_emulations() {
+    for (triple, machine) in [("x86_64-windows-gnu", 0x8664), ("i686-windows-gnu", 0x14c)] {
+        let bytes = object_for(
+            ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n",
+            triple,
+        );
+        for dll in [false, true] {
+            for anchor in [
+                ".eh_frame",
+                ".debug_gdb_scripts",
+                ".zdebug_info",
+                ".zdebug_gdb_scripts",
+            ] {
+                for side in ["BEFORE", "AFTER"] {
+                    let mut opts = options(&format!(
+                        "SECTIONS {{ .extra : {{ LONG(1) }} }} INSERT {side} {anchor};"
+                    ));
+                    opts.machine = machine;
+                    opts.image_base = 0x400000;
+                    opts.dll = dll;
+                    let image = link(&bytes, &opts)
+                        .unwrap_or_else(|e| panic!("{triple} dll={dll} {side} {anchor}: {e:#}"));
+                    let (_, file, _) = section(&image, b".extra");
+                    assert_eq!(&image[file..file + 4], &[1, 0, 0, 0]);
+                }
+            }
+        }
+    }
+}

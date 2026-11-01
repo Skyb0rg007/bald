@@ -59,13 +59,13 @@ pub fn place(
             let at = if let Some(at) = prepared.order.iter().position(|id| Some(*id) == anchor) {
                 at + usize::from(insert.after)
             } else {
-                let rank = bald_pe_section_plan::rank(insert.section.as_bytes())
+                let rank = bald_pe_section_plan::rank(insert.section.as_bytes(), opts.machine)
                     .context("PE INSERT anchor section does not exist")?;
                 prepared
                     .order
                     .iter()
                     .position(|id| {
-                        bald_pe_section_plan::rank(&prepared.outsecs[id.index()].name)
+                        bald_pe_section_plan::rank(&prepared.outsecs[id.index()].name, opts.machine)
                             .is_some_and(|next| next > rank)
                     })
                     .unwrap_or(prepared.order.len())
@@ -157,9 +157,10 @@ pub fn define<'a>(
     // table. The final write walk still validates expressions and assertions.
     if !script.commands().iter().any(|command| match command {
         Command::Assign(a) => !a.is_dot(),
-        Command::Output(o) => o.body.iter().any(|body| {
-            matches!(body, bald_script_sections::SecCommand::Assign(a) if !a.is_dot())
-        }),
+        Command::Output(o) => o
+            .body
+            .iter()
+            .any(|body| matches!(body, bald_script_sections::SecCommand::Assign(a) if !a.is_dot())),
         _ => false,
     }) {
         return Ok(());
