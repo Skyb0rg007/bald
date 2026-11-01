@@ -251,11 +251,9 @@ fn check_deferred(count: usize) {
                             let records = readelf_stdout(&["-rW"], &image);
                             assert!(
                                 packed_sites.contains(&pointer)
-                                    || records
-                                        .lines()
-                                        .any(|line| line.split_whitespace().next().is_some_and(|offset| {
-                                            u64::from_str_radix(offset, 16).ok() == Some(pointer)
-                                        })),
+                                    || records.lines().any(|line| line.split_whitespace().next().is_some_and(
+                                        |offset| { u64::from_str_radix(offset, 16).ok() == Some(pointer) }
+                                    )),
                                 "{records}"
                             );
                         }

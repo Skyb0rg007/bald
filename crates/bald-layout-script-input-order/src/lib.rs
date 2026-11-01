@@ -422,11 +422,10 @@ fn remember_types(
                 data = true;
                 None
             }
-            ScriptItem::Synthetic { name } => {
-                made.iter()
-                    .find(|input| input.name == *name && input.size != 0)
-                    .map(|input| if data { bald_elf_types::SHT_NULL } else { input.sh_type })
-            }
+            ScriptItem::Synthetic { name } => made
+                .iter()
+                .find(|input| input.name == *name && input.size != 0)
+                .map(|input| if data { bald_elf_types::SHT_NULL } else { input.sh_type }),
             ScriptItem::Commons { size: 1.., .. } => Some(bald_elf_types::SHT_NOBITS),
             ScriptItem::Align(_)
             | ScriptItem::SetDot { .. }
