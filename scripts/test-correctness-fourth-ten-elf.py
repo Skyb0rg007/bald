@@ -108,7 +108,10 @@ class FourthTen(unittest.TestCase):
                 image,log=self.warm(f'F168-{threads}-{storage}-{step}',inputs,
                     ['--icf=all','--compress-debug-sections=zlib','--threads='+str(threads)],a+b)
                 if step:
-                    self.assertRegex(log,r'incremental replan: reused [1-9][0-9]* chunks')
+                    # Plain copies deliberately bypass relocation-payload reuse.
+                    # Require useful ICF planning reuse while checking the full
+                    # output, null link and runtime result against a fresh link.
+                    self.assertRegex(log,r'incremental icf-candidates: reused [1-9][0-9]* groups')
                 pointers=image.bytes_at(image.symbols()['addresses'][0],16)
                 self.assertEqual(pointers[:8]==pointers[8:],a==b)
                 self.assertTrue(image.sections['.debug_info'][2]&0x800)

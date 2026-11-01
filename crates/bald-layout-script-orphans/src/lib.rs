@@ -385,7 +385,7 @@ fn find_by_flags(
         return last(CONTENTS | ALLOC | LOAD | READONLY | TLS);
     }
     if flags & (ALLOC | CONTENTS | LOAD | TLS) == ALLOC {
-        return last(ALLOC);
+        return last(CONTENTS | ALLOC | LOAD | READONLY | CODE | TLS).or_else(|| last(ALLOC));
     }
     if let Some(found) = last(CONTENTS | ALLOC | LOAD | READONLY | CODE | TLS) {
         return Some(found);

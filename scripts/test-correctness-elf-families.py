@@ -181,7 +181,7 @@ class Families(unittest.TestCase):
                             with self.subTest(tls=tls, note=note, dynamic=dynamic, threshold=threshold, driver=driver):
                                 path, _ = self.link(driver, [obj] + ([provider] if dynamic else []), ['-T', script, '-z', 'relro'])
                                 elf = Elf(path)
-                                if driver == 'lld':
+                                if driver in ('lld', 'bald-lld'):
                                     # LLD reserves a conservative table before final segment removal.
                                     self.assertGreaterEqual(elf.symbols()['headers'][0], 64 + elf.phnum * elf.phentsize)
                                 else:

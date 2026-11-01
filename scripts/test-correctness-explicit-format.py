@@ -53,7 +53,11 @@ class Audit(AuditBase):
                     with self.subTest(target=name, wrong=spec, driver=driver):
                         _, r = self.link(driver, [obj], ['-T', script], ok=False)
                         self.assertNotEqual(r.returncode, 0)
-                        self.assertIn('linker script is written for', r.stderr)
+                        # x32 and AArch64 ILP32 are outside the supported ABIs.
+                        if spec in ('elf32-x86-64', 'elf32-littleaarch64', 'elf32-bigaarch64'):
+                            self.assertIn(f'unknown output format `{spec}`', r.stderr)
+                        else:
+                            self.assertIn('linker script is written for', r.stderr)
 
 
     def test_f184_input_evidence_and_conflicts(self):
