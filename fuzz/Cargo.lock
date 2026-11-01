@@ -139,6 +139,9 @@ dependencies = [
  "bald-driver-options",
  "bald-error",
  "bald-native-argv",
+ "bald-script-expr",
+ "bald-script-inserts",
+ "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-targets",
  "bald-script-wrap",
@@ -388,6 +391,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-diagnostics",
+ "bald-args-elf",
  "bald-args-lto",
  "bald-args-native",
  "bald-args-parse-a",
@@ -762,6 +766,7 @@ dependencies = [
  "bald-coff-directives",
  "bald-coff-types",
  "bald-error",
+ "bald-input-origin",
  "memchr",
 ]
 
@@ -1628,6 +1633,7 @@ dependencies = [
  "bald-memory-advice",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-resolve-types",
  "bald-script-targets",
  "bald-script-text",
  "bald-script-types",
@@ -2487,8 +2493,12 @@ name = "bald-output-retain"
 version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-input-cache-format",
  "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-input-load",
  "bald-input-name",
+ "bald-retained-build-id",
  "libc",
  "memmap2",
 ]
@@ -2741,6 +2751,9 @@ dependencies = [
 name = "bald-pe-write-types"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-error",
  "bald-id",
  "bald-input-file-name",
  "bald-native-argv",
@@ -2929,6 +2942,17 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-native-argv",
+ "libc",
+]
+
+[[package]]
+name = "bald-retained-build-id"
+version = "1.0.0"
+dependencies = [
+ "bald-atomic-write",
+ "bald-input-cache-format",
+ "bald-input-name",
+ "bald-output-digest",
  "libc",
 ]
 
