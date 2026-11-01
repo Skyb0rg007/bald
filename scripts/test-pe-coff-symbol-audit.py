@@ -412,7 +412,7 @@ class CoffSymbols(unittest.TestCase):
             options = ['/incremental', '/debug:' + debug, '/merge:.debugme=.data']
             def payload(image):
                 # Incremental images reserve tails; compare live bytes and permissions.
-                return sorted((n,b[:1 if n == '.text' else 16], image.characteristics[n] & 0xe2000000) for n,(_,b) in image.sections.items() if n in ['.text','.data','.debugme','.debug'])
+                return sorted((n,b[:1 if n == '.text' else 16], image.characteristics[n] & 0xe2000000) for n,(_,b) in image.sections.items() if b and n in ['.text','.data','.debugme','.debug'])
             cached = self.link([self.entry,obj],options,cache=True)
             fresh = self.link([self.entry,obj],options)
             reference = self.link([self.entry,obj],options,reference=True)

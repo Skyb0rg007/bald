@@ -28,7 +28,7 @@ class Withdrawn(Audit):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 elf = Elf(image)
                 rodata = elf.section_bytes(elf.sections['.rodata'])
-                self.assertNotIn(b'DEAD-', rodata)
+                self.assertNotIn(b'DEAD-', rodata, (flavor, reference))
                 self.assertNotIn(struct.pack('<Q', 0x123456789abcdef0), rodata)
                 if not reference or flavor == 'ld.lld':
                     for name in ['dead_local', 'dead_global', 'dead_constant']:
@@ -71,7 +71,7 @@ class Withdrawn(Audit):
                     elf = Elf(image)
                     self.assertIn('named', elf.symbols(), (flavor, extra, reference))
                     self.assertEqual(elf.bytes_at(elf.symbols()['named'][0], 11), b'KEEP-NAMED\0')
-                    self.assertNotIn(b'DROP-NAMED', elf.section_bytes(elf.sections['.rodata']))
+                    self.assertNotIn(b'DROP-NAMED', elf.section_bytes(elf.sections['.rodata']), (flavor, reference))
                 self.compare(flavor, [obj], flags)
             script = self.root / 'keep.ld'
             script.write_text('SECTIONS { . = 0x400000; .text : { *(.text) } '

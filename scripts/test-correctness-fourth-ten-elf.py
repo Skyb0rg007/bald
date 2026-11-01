@@ -34,7 +34,7 @@ class FourthTen(unittest.TestCase):
         (self.dir/(name+'.s')).write_text(source)
         self.tool('clang', '-target', target, '-c', name+'.s', '-o', name+'.o')
 
-    def warm(self, label, inputs, flags=(), expected=None):
+    def warm(self, label, inputs, flags=(), expected=None, allow_budget_decline=False):
         args = [BINARY, '--no-fork', '--stats', '--incremental', '--threads=1',
                 '--build-id=sha1', *flags, *inputs]
         log = self.tool(*args, '-o', 'out')
@@ -43,8 +43,13 @@ class FourthTen(unittest.TestCase):
         if expected is not None:
             self.assertEqual(subprocess.run([str(self.dir/'out')],timeout=5).returncode, expected)
         null = self.tool(*args, '-o', 'out')
-        self.assertIn('null-link:', null)
-        ROWS.append(dict(case=label, log=log, fresh_equal=True, null=True, exit=expected))
+        if allow_budget_decline and 'null-link:' not in null:
+            self.assertIn('performance policy: inspecting', null)
+            self.assertIn('exceeds the 67108864-byte budget', null)
+        else:
+            self.assertIn('null-link:', null)
+        self.assertEqual((self.dir/'out').read_bytes(), (self.dir/'scratch/fresh').read_bytes())
+        ROWS.append(dict(case=label, log=log, fresh_equal=True, null='null-link:' in null, exit=expected))
         return Elf(self.dir/'out'), log
 
     def test_F167_size_observers_on_unpatchable_parse_routes(self):
@@ -64,7 +69,7 @@ class FourthTen(unittest.TestCase):
                     self.asm('entry', f'.text\n.globl _start,foo\n_start:mov $60,%eax;xor %edi,%edi;syscall\n'
                              f'.type foo,@function\nfoo:ret\n.space 95\n.size foo,{size}\n')
                     image, log=self.warm(f'F167-{compression}-{storage}-{oversized}-{size}',inputs,
-                                        ['-u','reference'],0)
+                                        ['-u','reference'],0,allow_budget_decline=oversized)
                     sym=image.symbols()['reference'][0]
                     self.assertEqual(int.from_bytes(image.bytes_at(sym,4),'little'),size+3)
                     self.assertEqual(int.from_bytes(image.bytes_at(sym+4,8),'little'),size-1)

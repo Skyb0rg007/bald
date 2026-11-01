@@ -39,8 +39,8 @@ pub fn supported(name: &[u8]) -> bool {
 
 /// The value a full link writes for a reference to a discarded section, as
 /// `bald-output-apply-routing` chooses it.
-pub fn tombstone(section: &[u8], lld: bool) -> u64 {
-    u64::from(section == b".debug_ranges" || lld && section == b".debug_loc")
+pub fn tombstone(section: &[u8], _lld: bool) -> u64 {
+    u64::from(matches!(section, b".debug_ranges" | b".debug_loc"))
 }
 
 /// What a debug relocation's symbol is.

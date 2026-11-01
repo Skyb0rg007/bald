@@ -753,10 +753,10 @@ pub fn plan<'link>(
                     0
                 };
                 if target.is_none() && input_section.sh_flags & SHF_ALLOC == 0 {
-                    let value = u64::from(
-                        matches!(obj.section_name(input_section), b".debug_ranges" | b".zdebug_ranges")
-                            || options.lld && matches!(obj.section_name(input_section), b".debug_loc" | b".zdebug_loc"),
-                    );
+                    let value = u64::from(matches!(
+                        obj.section_name(input_section),
+                        b".debug_ranges" | b".zdebug_ranges" | b".debug_loc" | b".zdebug_loc"
+                    ));
                     tombstones.push((p.out_sec.output_index(), r_offset, rela.rtype(), value));
                 }
                 let (source, rewritten_target) = if options.lld && target.is_none() {

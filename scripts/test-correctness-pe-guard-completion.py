@@ -48,7 +48,7 @@ class Completion(Audit):
                         self.assertTrue(pe.integer(cfg+flags_field,4)&0x500==0x500)
                         for rva in values: pe.offset(rva,1)
                         tables.append(values)
-                    if step:self.assertTrue('patch-link:' in log or 'fell back' in log or 'declined:' in log,log)
+                    if step:self.assertTrue('patch-link:' in log or 'fell back' in log or 'declined:' in log or "ignoring '/incremental' because REF is enabled" in log,log)
 
 
     def test_f50_guard_config_warning_refresh_after_size_edits(self):

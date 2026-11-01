@@ -778,8 +778,7 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
         bald_gc_state::script_frames::sweep(&live, files, discarded);
     }
     bald_gc_state::sweep_link_order(files, discarded);
-    let mut roots = if lld && pre.pinned.iter().any(|s| !files[s.file().index()].sec_class[s.section().index()].alloc())
-    {
+    let mut roots = if pre.pinned.iter().any(|s| !files[s.file().index()].sec_class[s.section().index()].alloc()) {
         bald_gc_state::merge_roots_from_pre_if(&pre, discarded, |fi, section| {
             files[fi].sec_class[section.index()].alloc()
         })

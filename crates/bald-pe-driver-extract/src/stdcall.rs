@@ -188,7 +188,7 @@ impl Fixups {
                 continue;
             };
             let (name, target) =
-                (String::from_utf8_lossy(name).into_owned(), String::from_utf8_lossy(&target).into_owned());
+                (bald_input_file_name::encode(name).into_owned(), bald_input_file_name::encode(&target).into_owned());
             directives.push(format!("/alternatename:{name}={target}"));
             self.made.push((name, target));
         }

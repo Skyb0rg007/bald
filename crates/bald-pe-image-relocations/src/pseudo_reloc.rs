@@ -177,7 +177,7 @@ pub fn reserve<'a>(
         loader.reserve(prepared)?;
         return Ok(table);
     }
-    if table.entries.is_empty() && !opts.gnu_ld && table.record.is_none() {
+    if table.entries.is_empty() && !opts.gnu_ld && !opts.incremental {
         return Ok(table);
     }
     let size = u64::try_from(table.entries.len())?

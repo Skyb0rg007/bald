@@ -153,7 +153,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     resolution: &Resolution<'link>,
     dropped: &(dyn Fn(usize, usize) -> bool + Sync),
     merge_inputs: &[InputSectionId],
-    (script, lld): (Option<&bald_script_sections::Sections>, bool),
+    (script, _lld): (Option<&bald_script_sections::Sections>, bool),
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Option<Vec<bool>>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
@@ -173,10 +173,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 Some(bald_script_sections::Place::Into { keep: true, .. })
             )
         });
-        let whole = (!lld && !dropped(section.file().index(), section.section().index()))
-            || shdr.sh_flags & SHF_ALLOC == 0
-            || shdr.sh_flags & SHF_GNU_RETAIN != 0
-            || keep;
+        let whole = shdr.sh_flags & SHF_ALLOC == 0 || shdr.sh_flags & SHF_GNU_RETAIN != 0 || keep;
         wholly_live_names[pd.sec_ni[si].index()] &= whole;
         whole_inputs[si] = whole;
     }

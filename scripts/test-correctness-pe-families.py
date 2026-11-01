@@ -164,23 +164,24 @@ class Families(unittest.TestCase):
                 {'LINK': '"@' + str(early) + '"', '_LINK_': '"@' + str(late) + '"'},
             ]:
                 with self.subTest(arch=arch, variables=variables):
-                    image = self.link(BALD, [obj], ['/subsystem:windows', '/stack:0x200000'], variables)
-                    data = image.read_bytes()
-                    opt = struct.unpack_from('<I', data, 60)[0] + 24
-                    self.assertEqual(struct.unpack_from('<H', data, opt + 68)[0], 3)
-                    width = 4 if arch == 'i686' else 8
-                    self.assertEqual(int.from_bytes(data[opt + 72:opt + 72 + width], 'little'), 0x300000)
+                    for driver in (LLD, BALD):
+                        image = self.link(driver, [obj], ['/subsystem:windows', '/stack:0x200000'], variables)
+                        data = image.read_bytes()
+                        opt = struct.unpack_from('<I', data, 60)[0] + 24
+                        self.assertEqual(struct.unpack_from('<H', data, opt + 68)[0], 2)
+                        width = 4 if arch == 'i686' else 8
+                        self.assertEqual(int.from_bytes(data[opt + 72:opt + 72 + width], 'little'), 0x200000)
 
-    def test_f253_nested_environment_output_path_is_last(self):
+    def test_f253_command_line_output_follows_nested_environment(self):
         obj = self.assemble('x86_64', '.text\n.globl entry\nentry:ret\n')
         (self.root / 'inner.rsp').write_text('/out:"late output.dll" /subsystem:console')
         (self.root / 'outer.rsp').write_text('@inner.rsp')
         self.run_tool([BALD, '-flavor', 'link', '/dll', '/noentry', obj,
                        '/out:command-line.dll', '/subsystem:windows'],
                       env={'LINK': '/out:"early output.dll"', '_LINK_': '@outer.rsp'})
-        self.assertTrue((self.root / 'late output.dll').is_file())
+        self.assertFalse((self.root / 'late output.dll').exists())
         self.assertFalse((self.root / 'early output.dll').exists())
-        self.assertFalse((self.root / 'command-line.dll').exists())
+        self.assertTrue((self.root / 'command-line.dll').is_file())
 
     def test_f253_pe_environment_channels_do_not_change_gnu_links(self):
         source = self.root / 'elf.s'

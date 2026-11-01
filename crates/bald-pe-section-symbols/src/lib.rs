@@ -10,11 +10,9 @@ fn group(name: &[u8]) -> &[u8] {
 
 #[cold]
 pub fn resolve(name: &[u8], objects: &[CoffObject<'_>], p: &Prepared<'_>) -> Option<Def> {
-    let declared = name;
     let name = group(name);
-    // Empty declarations participate at their suffix's sorted position, with
-    // no alignment or storage of their own. The next contribution supplies
-    // that address; a declaration after the last one names the group's end.
+    // Undefined section-class declarations name the group, independently of
+    // their suffix. Defined zero-sized symbols retain ordinary placement rules.
     let contributions: Vec<_> = objects
         .iter()
         .enumerate()
@@ -32,15 +30,8 @@ pub fn resolve(name: &[u8], objects: &[CoffObject<'_>], p: &Prepared<'_>) -> Opt
         .collect();
     contributions
         .iter()
-        .filter(|(name, ..)| *name >= declared)
-        .min_by_key(|(name, start, ..)| (*name, *start))
+        .min_by_key(|(_, start, ..)| *start)
         .map(|(_, start, _, out)| Def::synthetic(*start, *out))
-        .or_else(|| {
-            contributions
-                .iter()
-                .max_by_key(|(_, start, size, _)| *start + u64::from(*size))
-                .map(|(_, start, size, out)| Def::synthetic(*start + u64::from(*size), *out))
-        })
         .or_else(|| {
             let &out = p.out_index.get(name)?;
             let section = &p.outsecs[out.index()];

@@ -56,7 +56,7 @@ class AutoImport(Audit):
             prefix = '_' if arch == 'i686' else ''
             word = '.long' if arch == 'i686' else '.quad'
             obj = self.obj('unsupported', f'.text\n.globl {prefix}entry\n{prefix}entry:ret\n.data\n{word} {prefix}first\n', arch+'-windows-msvc')
-            flags = ['/entry:entry', '/subsystem:console', '/lldmingw', '--disable-runtime-pseudo-reloc']
+            flags = ['/entry:entry', '/subsystem:console', '/lldmingw', '/runtime-pseudo-reloc:no']
             result, _ = self.link('lld-link', [obj, *libraries], flags)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b'requires runtime pseudo-relocations', result.stderr)
@@ -109,7 +109,7 @@ class AutoImport(Audit):
                         self.assertEqual(pe.integer(data+4*width, 4), (addresses[('alpha.dll', 'first')]-(pe.base+data+4*width)) % (1 << 32))
                 # The runtime is mandatory; disabled auto-import must leave unresolved names.
                 obj = self.obj('runtime', source.replace(f'.globl {entry}, {runtime}', f'.globl {entry}').replace(f'{runtime}:ret\n', ''), arch+'-windows-msvc')
-                for extra, diagnostic in [([], b'_pei386_runtime_relocator'), (['--disable-auto-import'], b'first')]:
+                for extra, diagnostic in [([], b'_pei386_runtime_relocator'), (['/auto-import:no'], b'first')]:
                     result, _ = self.link('lld-link', [obj, *libraries], [*flags, *extra])
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(diagnostic, result.stderr)

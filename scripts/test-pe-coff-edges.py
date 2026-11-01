@@ -185,7 +185,7 @@ class Edges(unittest.TestCase):
 
     def test_merged_constructor_list_keeps_terminator(self):
         obj = self.entry(extra='.data\n.quad __CTOR_LIST__\n.section .ctors,"dw"\n.quad entry\n')
-        image = self.link('ctor', [obj], '/merge:.ctors=.text')
+        image = self.link('ctor', [obj], '/lldmingw', '/merge:.ctors=.text')
         rva = int.from_bytes(image.section(b'.data')[:8], 'little') - image.base
         self.assertEqual(image.bytes(rva, 8), b'\xff' * 8)
         self.assertEqual(image.bytes(rva + 16, 8), bytes(8))
