@@ -71,6 +71,7 @@ pub fn order_against_script(
         let slot = kind as usize;
         removed[slot].insert(index);
         let assign = Assign {
+            wrapped_name: None,
             id: AssignId::from_u32(0),
             name: name.clone().into(),
             expr,
@@ -232,6 +233,7 @@ pub fn implicit_constant(
             defsyms.push((name, value));
         }
         Err(error) => native.push(Assign {
+            wrapped_name: None,
             id: assign.id,
             name: error.into_bytes().into(),
             expr: Expr::Num(value),
@@ -324,6 +326,7 @@ mod tests {
     fn defsym_only_scripts_keep_running_before_the_layout() {
         let mut sections = None;
         let assign = bald_script_expr::Assign {
+            wrapped_name: None,
             id: bald_script_expr::AssignId::from_u32(0),
             name: "x".into(),
             expr: Expr::Num(1),

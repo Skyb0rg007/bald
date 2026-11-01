@@ -20,6 +20,7 @@ fn script(regions: Vec<MemoryRegion>, commands: Vec<Command>) -> Sections {
 }
 fn assignment(name: &str, expression: Expr, id: u32) -> Command {
     Command::Assign(Assign {
+        wrapped_name: None,
         id: AssignId::from_u32(id),
         name: name.into(),
         expr: expression,

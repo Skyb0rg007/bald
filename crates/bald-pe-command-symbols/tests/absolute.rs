@@ -7,6 +7,7 @@ fn assignments(values: Vec<(&str, Expr)>) -> Sections {
             .into_iter()
             .map(|(name, expr)| {
                 Command::Assign(Assign {
+                    wrapped_name: None,
                     id: AssignId::from_u32(0),
                     name: name.into(),
                     expr,

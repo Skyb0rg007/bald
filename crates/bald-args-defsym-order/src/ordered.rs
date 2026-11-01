@@ -52,6 +52,7 @@ pub fn ordered_defsym_assignments(
             }
         };
         assigns.push(Assign {
+            wrapped_name: None,
             id: AssignId::from_u32(0),
             name: name.clone().into(),
             expr,

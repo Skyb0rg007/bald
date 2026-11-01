@@ -345,7 +345,6 @@ dependencies = [
  "bald-script-name",
  "bald-script-sections",
  "bald-script-types",
- "bald-script-wrap",
  "bald-symbol-pattern",
  "bald-version-script",
 ]
@@ -720,7 +719,6 @@ dependencies = [
  "bald-script-sections",
  "bald-script-text",
  "bald-script-types",
- "bald-script-wrap",
  "bald-version-script",
 ]
 
@@ -2428,6 +2426,7 @@ dependencies = [
  "bald-script-early",
  "bald-script-linker-made",
  "bald-script-sections",
+ "bald-script-wrap",
  "rustc-hash",
 ]
 

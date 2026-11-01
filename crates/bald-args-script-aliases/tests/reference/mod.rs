@@ -48,6 +48,7 @@ pub fn implicit_assignments(
                 if needed.insert(index) {
                     let (name, target) = &aliases[index];
                     assigns.push(Assign {
+                        wrapped_name: None,
                         id: AssignId::from_u32(0),
                         name: name.clone().into(),
                         expr: Expr::Sym(target.clone().into()),

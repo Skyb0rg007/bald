@@ -107,11 +107,11 @@ pub fn rename_assignments(
         sections.edit_commands(|commands| {
             for command in commands {
                 match command {
-                    Command::Assign(a) => rename_name(&wrapped, &mut a.name),
+                    Command::Assign(a) => rename_assignment(&wrapped, a),
                     Command::Output(o) => {
                         for command in &mut o.body {
                             if let SecCommand::Assign(a) = command {
-                                rename_name(&wrapped, &mut a.name);
+                                rename_assignment(&wrapped, a);
                             }
                         }
                     }
@@ -128,7 +128,7 @@ pub fn rename_implicit_assignments(script: &mut ImplicitScript, wrap: &[String])
     }
     let wrapped = wrap.iter().map(String::as_str).collect();
     for a in &mut script.assignments {
-        rename_name(&wrapped, &mut a.name);
+        rename_assignment(&wrapped, a);
     }
     rename_assignments(script.sections.as_mut(), &mut [], wrap);
 }
@@ -142,6 +142,21 @@ fn rename(wrapped: &FxHashSet<&str>, name: &mut String) {
     {
         name.drain(.."__real_".len());
     }
+}
+
+fn rename_assignment(wrapped: &FxHashSet<&str>, a: &mut bald_script_expr::Assign) {
+    let Ok(name) = std::str::from_utf8(&a.name) else {
+        return;
+    };
+    let (mapped, real) = if wrapped.contains(name) {
+        (format!("__wrap_{name}").into(), false)
+    } else if let Some(original) = name.strip_prefix("__real_").filter(|n| wrapped.contains(n)) {
+        (original.into(), true)
+    } else {
+        return;
+    };
+    let original = std::mem::replace(&mut a.name, mapped);
+    a.wrapped_name = Some(Box::new((original, real)));
 }
 
 fn rename_name(wrapped: &FxHashSet<&str>, name: &mut bald_script_name::Name) {
@@ -303,155 +318,74 @@ pub fn rename_implicit_for(script: &mut ImplicitScript, wrap: &[String], lld: bo
     rename_implicit(script, wrap);
 }
 
-// Preserve provenance: a literal __wrap_X assignment must not be unwrapped.
-#[derive(Clone)]
-pub struct AssignmentNames {
-    assignments: Vec<(bald_script_expr::AssignId, bald_script_name::Name, String)>,
-    values: Vec<(usize, String, String)>,
-    aliases: Vec<(usize, String, String)>,
-}
-impl AssignmentNames {
-    pub fn capture_implicit(
-        snapshot: &mut Option<Box<Self>>,
-        script: &ImplicitScript,
-        wrap: &[String],
-    ) {
-        let Some(mut next) = Self::capture(script.sections.as_ref(), &[], &[], wrap) else {
-            return;
-        };
-        for a in &script.assignments {
-            if let Ok(name) = std::str::from_utf8(&a.name)
-                && let Some(w) = wrap.iter().find(|w| {
-                    name == w.as_str() || name.strip_prefix("__real_") == Some(w.as_str())
-                })
-            {
-                next.assignments.push((a.id, a.name.clone(), w.clone()));
-            }
-        }
-        if let Some(snapshot) = snapshot {
-            snapshot.assignments.extend(next.assignments);
-        } else {
-            *snapshot = Some(next);
-        }
+/// Restore only mapped assignment names whose wrap was absent from the input table.
+pub fn restore_assignments(sections: Option<&mut std::sync::Arc<Sections>>, active: &[String]) {
+    let Some(sections) = sections else {
+        return;
+    };
+    let active: FxHashSet<_> = active.iter().map(|s| s.as_bytes()).collect();
+    let needed = |a: &bald_script_expr::Assign| {
+        a.wrapped_name.as_ref().is_some_and(|original| {
+            let cause = if original.1 {
+                &original.0["__real_".len()..]
+            } else {
+                original.0.as_bytes()
+            };
+            !active.contains(cause)
+        })
+    };
+    // Most unused wraps have no assigned name. Preserve the shared script
+    // rather than cloning its expression trees just to discover that fact.
+    if !sections.commands().iter().any(|c| match c {
+        Command::Assign(a) => needed(a),
+        Command::Output(o) => o.body.iter().filter_map(SecCommand::assign).any(needed),
+        Command::Discard(_) | Command::Assert(..) => false,
+    }) {
+        return;
     }
-
-    pub fn capture(
-        sections: Option<&Sections>,
-        values: &[(String, u64)],
-        aliases: &[(String, String)],
-        wrap: &[String],
-    ) -> Option<Box<Self>> {
-        if wrap.is_empty() {
-            return None;
-        }
-        let cause = |name: &str| {
-            wrap.iter()
-                .find(|w| name == w.as_str() || name.strip_prefix("__real_") == Some(w.as_str()))
-                .cloned()
+    std::sync::Arc::make_mut(sections).edit_commands(|commands| {
+        let restore = |a: &mut bald_script_expr::Assign| {
+            if needed(a) {
+                a.name = a.wrapped_name.take().unwrap().0;
+            }
         };
-        let assignments = sections
-            .into_iter()
-            .flat_map(|s| s.commands())
-            .flat_map(|c| {
-                let mut result = Vec::new();
-                match c {
-                    Command::Assign(a) => result.push(a),
-                    Command::Output(o) => {
-                        result.extend(o.body.iter().filter_map(SecCommand::assign))
-                    }
-                    _ => {}
-                }
-                result
-            })
-            .filter_map(|a| {
-                cause(std::str::from_utf8(&a.name).ok()?).map(|w| (a.id, a.name.clone(), w))
-            })
-            .collect();
-        Some(Box::new(Self {
-            assignments,
-            values: values
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (n, _))| cause(n).map(|w| (i, n.clone(), w)))
-                .collect(),
-            aliases: aliases
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (n, _))| cause(n).map(|w| (i, n.clone(), w)))
-                .collect(),
-        }))
-    }
-    pub fn restore(
-        &self,
-        sections: Option<&mut Sections>,
-        values: &mut [(String, u64)],
-        aliases: &mut [(String, String)],
-        active: &[String],
-    ) {
-        for (i, n, w) in &self.values {
-            if !active.contains(w) {
-                values[*i].0.clone_from(n);
-            }
-        }
-        for (i, n, w) in &self.aliases {
-            if !active.contains(w) {
-                aliases[*i].0.clone_from(n);
-            }
-        }
-        let originals: rustc_hash::FxHashMap<_, _> = self
-            .assignments
-            .iter()
-            .filter(|(_, _, w)| !active.contains(w))
-            .map(|(id, n, _)| (*id, n))
-            .collect();
-        if originals.is_empty() {
-            return;
-        }
-        if let Some(sections) = sections {
-            sections.edit_commands(|commands| {
-                let restore = |a: &mut bald_script_expr::Assign| {
-                    if let Some(n) = originals.get(&a.id) {
-                        a.name.clone_from(n);
-                    }
-                };
-                for c in commands {
-                    match c {
-                        Command::Assign(a) => restore(a),
-                        Command::Output(o) => {
-                            for c in &mut o.body {
-                                if let SecCommand::Assign(a) = c {
-                                    restore(a);
-                                }
-                            }
+        for c in commands {
+            match c {
+                Command::Assign(a) => restore(a),
+                Command::Output(o) => {
+                    for c in &mut o.body {
+                        if let SecCommand::Assign(a) = c {
+                            restore(a);
                         }
-                        _ => {}
                     }
                 }
-            });
+                Command::Discard(_) | Command::Assert(..) => {}
+            }
         }
-    }
+    });
 }
 
 #[cfg(test)]
 mod provenance_tests {
-    use super::{AssignmentNames, rename_assignments, rename_value_names};
+    use super::{rename_assignments, restore_assignments};
+    use bald_script_sections::Command;
     #[test]
     fn dropped_wrap_restores_only_renamed_definitions() {
         let mut sections = bald_script::parse(
             "foo = 1; __wrap_foo = 2; PROVIDE(bar = 3); SECTIONS { .t : { __real_foo = .; foo = .; } }"
         ).unwrap().sections.unwrap();
-        let mut values = vec![("foo".into(), 7), ("__wrap_foo".into(), 8)];
-        let mut aliases = vec![("bar".into(), "other".into())];
+        let mut aliases = Vec::new();
         let wrap = vec!["foo".into(), "bar".into()];
-        let names = AssignmentNames::capture(Some(&sections), &values, &aliases, &wrap).unwrap();
         rename_assignments(Some(&mut sections), &mut aliases, &wrap);
-        rename_value_names(&mut values, &wrap);
-        names.restore(
-            Some(&mut sections),
-            &mut values,
-            &mut aliases,
-            &["bar".into()],
-        );
+        sections.edit_commands(|commands| {
+            for c in commands {
+                if let Command::Assign(a) = c {
+                    a.id = bald_script_expr::AssignId::from_u32(123);
+                }
+            }
+        });
+        let mut sections = std::sync::Arc::new(sections);
+        restore_assignments(Some(&mut sections), &["bar".into()]);
         let names: Vec<_> = sections
             .symbols()
             .into_iter()
@@ -467,8 +401,5 @@ mod provenance_tests {
                 b"foo".to_vec()
             ]
         );
-        assert_eq!(values[0].0, "foo");
-        assert_eq!(values[1].0, "__wrap_foo");
-        assert_eq!(aliases[0].0, "__wrap_bar");
     }
 }

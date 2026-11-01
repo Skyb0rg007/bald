@@ -150,11 +150,9 @@ impl Expr {
             )
         })
     }
-
     pub fn marks_relro_end(&self) -> bool {
         self.any(&|e| matches!(e, Expr::DataSegmentRelroEnd(..)))
     }
-
     #[expect(clippy::wildcard_enum_match_arm)]
     pub fn is_place_relative(&self) -> bool {
         match self {
@@ -251,6 +249,8 @@ bald_id::define_u32_id! {
 
 #[derive(Debug, Clone)]
 pub struct Assign {
+    /// Original assigned name and real-alias tag, retained through script ID remapping.
+    pub wrapped_name: Option<Box<(bald_script_name::Name, bool)>>,
     /// Document-order key for the body-dot values recorded by binning.
     pub id: AssignId,
     /// The assigned name; `.` means the location counter.

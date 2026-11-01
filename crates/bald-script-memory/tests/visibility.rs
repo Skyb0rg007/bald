@@ -22,6 +22,7 @@ fn sections(lld: bool, at: usize, origin: Expr, commands: Vec<Command>) -> Secti
 }
 fn assignment(provide: bool) -> Command {
     Command::Assign(Assign {
+        wrapped_name: None,
         id: AssignId::from_u32(0),
         name: "foo".into(),
         expr: Expr::Addr(".text".into()),

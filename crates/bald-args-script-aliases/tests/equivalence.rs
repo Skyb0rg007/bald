@@ -6,6 +6,7 @@ fn script(assigned: &[&str], reads: &[&str]) -> Sections {
     for (i, name) in assigned.iter().enumerate() {
         s.edit_commands(|commands| {
             commands.push(Command::Assign(Assign {
+                wrapped_name: None,
                 id: AssignId::from_u32(i as u32),
                 name: (*name).into(),
                 expr: Expr::Num(42),

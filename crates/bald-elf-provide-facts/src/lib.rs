@@ -216,14 +216,9 @@ pub fn adjusted(
                     || dso.refs.iter().any(|r| r.name == name.as_bytes())
             })
         });
-        if let Some(names) = &elf.dynamic.wrap_assignment_names {
-            names.restore(
-                elf.script
-                    .script_sections
-                    .as_mut()
-                    .map(std::sync::Arc::make_mut),
-                &mut elf.dynamic.defsyms,
-                &mut elf.dynamic.defsym_aliases,
+        if elf.dynamic.wrap.len() != args.elf.dynamic.wrap.len() {
+            bald_script_wrap::restore_assignments(
+                elf.script.script_sections.as_mut(),
                 &elf.dynamic.wrap,
             );
         }

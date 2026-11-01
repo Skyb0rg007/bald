@@ -24,6 +24,7 @@ fn early_guard_sees_later_cli_declaration_but_not_later_script_assignment() {
     for cli in [false, true] {
         let assignment = |id, name: &str, expr| {
             Command::Assign(Assign {
+                wrapped_name: None,
                 id: AssignId::from_u32(id),
                 name: name.into(),
                 expr,

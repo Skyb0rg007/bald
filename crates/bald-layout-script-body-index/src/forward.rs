@@ -181,6 +181,7 @@ mod tests {
                     .enumerate()
                     .map(|(id, (name, expr))| {
                         Command::Assign(Assign {
+                            wrapped_name: None,
                             id: AssignId::from_u32(id as u32),
                             name: name.into(),
                             expr,
@@ -217,6 +218,7 @@ mod tests {
             .enumerate()
             .map(|(id, (name, expr))| {
                 Command::Assign(Assign {
+                    wrapped_name: None,
                     id: AssignId::from_u32(id as u32),
                     name: name.into(),
                     expr,

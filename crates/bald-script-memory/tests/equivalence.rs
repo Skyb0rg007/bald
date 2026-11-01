@@ -153,6 +153,7 @@ fn generated_region_graphs_match_values_callbacks_and_errors() {
             .collect();
         let aliases = vec![("alias".into(), names[next() % names.len()].into())];
         let assignments = vec![Command::Assign(Assign {
+            wrapped_name: None,
             id: AssignId::from_u32(0),
             name: "assigned".into(),
             expr: pair(names[next() % 6]),
@@ -203,6 +204,7 @@ fn check_dependency_depth_boundary() {
                 .rev()
                 .map(|i| {
                     Command::Assign(Assign {
+                        wrapped_name: None,
                         id: AssignId::from_u32(i),
                         name: format!("s{i}").into(),
                         expr: if i + 1 < count {

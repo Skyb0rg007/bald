@@ -43,6 +43,7 @@ fn main() {
     let mut original = Sections::default();
     for i in 0..count {
         let assign = Assign {
+            wrapped_name: None,
             id: AssignId::from_u32(i as u32),
             name: format!("out{i}").into(),
             expr: expression(shape),

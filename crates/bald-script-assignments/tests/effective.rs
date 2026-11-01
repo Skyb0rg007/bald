@@ -3,6 +3,7 @@ use bald_script_expr::{Assign, AssignId, Expr};
 
 fn entry(id: u32, overlay_boundary: bool, provide: bool) -> Assign {
     Assign {
+        wrapped_name: None,
         id: AssignId::from_u32(id),
         name: "boundary".into(),
         expr: Expr::Num(u64::from(id)),
@@ -78,8 +79,8 @@ fn ordinary_assignments_keep_existing_semantics() {
 
 #[test]
 #[cfg(target_pointer_width = "64")]
-fn provenance_uses_existing_assignment_padding() {
-    assert_eq!(std::mem::size_of::<Assign>(), 72);
+fn assignment_layout_remains_compact() {
+    assert_eq!(std::mem::size_of::<Assign>(), 80);
     assert_eq!(std::mem::align_of::<Assign>(), 8);
 }
 

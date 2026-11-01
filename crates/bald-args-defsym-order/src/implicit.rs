@@ -41,6 +41,7 @@ pub fn snapshot(sections: &Option<Sections>, state: &mut ElfDynamicState) {
                 if freeze {
                     let (name, value) = &state.defsyms[*index];
                     *event = CliScriptEvent::Frozen(Box::new(Assign {
+                        wrapped_name: None,
                         id: AssignId::from_u32(0),
                         name: name.clone().into(),
                         expr: Expr::Num(*value),
@@ -414,6 +415,7 @@ impl OrderedCommands {
                     self.cli_defined.insert(name.as_bytes());
                 }
                 self.commands.push(Command::Assign(Assign {
+                    wrapped_name: None,
                     id: AssignId::from_u32(0),
                     name: name.clone().into(),
                     expr: Expr::Num(*value),
@@ -441,6 +443,7 @@ impl OrderedCommands {
                 };
                 let expr = bald_args_defsym_lex::command_line(expr, self.lld);
                 self.commands.push(Command::Assign(Assign {
+                    wrapped_name: None,
                     id: AssignId::from_u32(0),
                     name: name.into(),
                     expr,

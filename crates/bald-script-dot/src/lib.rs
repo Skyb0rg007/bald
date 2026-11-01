@@ -60,6 +60,7 @@ mod tests {
             common_page_size: 0x1000,
         };
         let assignment = Assign {
+            wrapped_name: None,
             id: AssignId::from_u32(0),
             name: ".".into(),
             expr,

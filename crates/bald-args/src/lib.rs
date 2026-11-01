@@ -218,6 +218,14 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.common.relocatable,
         state.common.lld,
     )? || ordered_defsyms_only;
+    if state.common.lld {
+        state.script.defsyms_only |= promote_wrapped_definitions(
+            &mut state.script.script_sections,
+            &mut dynamic.defsyms,
+            &mut dynamic.defsym_aliases,
+            &dynamic.wrap,
+        );
+    }
     let mut sections = state.script.script_sections.as_mut();
     if let Some(script) = sections.as_deref_mut() {
         script.lld = state.common.lld;
@@ -228,12 +236,6 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             &dynamic.defsym_aliases,
             &dynamic.wrap,
             &mut dynamic.wrap_script_reads,
-        );
-        dynamic.wrap_assignment_names = bald_script_wrap::AssignmentNames::capture(
-            sections.as_deref(),
-            &dynamic.defsyms,
-            &dynamic.defsym_aliases,
-            &dynamic.wrap,
         );
         bald_script_wrap::rename_value_names(&mut dynamic.defsyms, &dynamic.wrap);
         bald_script_wrap::rename_assignments(
@@ -701,4 +703,56 @@ fn finish_information(state: &mut ParseState<'_>, pe_gnu: bool) -> Option<String
         }
     }
     None
+}
+
+// Wrapped command definitions use the same persistent provenance as scripts.
+fn promote_wrapped_definitions(
+    sections: &mut Option<bald_script_sections::Sections>,
+    values: &mut Vec<(String, u64)>,
+    aliases: &mut Vec<(String, String)>,
+    wrap: &[String],
+) -> bool {
+    if wrap.is_empty() || (values.is_empty() && aliases.is_empty()) {
+        return false;
+    }
+    let wrapped: std::collections::HashSet<_> = wrap.iter().map(String::as_str).collect();
+    let affected = |name: &str| {
+        wrapped.contains(name)
+            || name
+                .strip_prefix("__wrap_")
+                .is_some_and(|n| wrapped.contains(n))
+            || name
+                .strip_prefix("__real_")
+                .is_some_and(|n| wrapped.contains(n))
+    };
+    let mut assignments = Vec::new();
+    let mut append = |name: String, expr| {
+        assignments.push(bald_script_expr::Assign {
+            wrapped_name: None,
+            id: bald_script_expr::AssignId::from_u32(0),
+            name: name.into(),
+            expr: bald_script_expr::Expr::CommandLine(Box::new(expr)),
+            provide: false,
+            hidden: false,
+            overlay_boundary: false,
+        });
+    };
+    values.retain_mut(|(name, value)| {
+        if !affected(name) {
+            return true;
+        }
+        append(std::mem::take(name), bald_script_expr::Expr::Num(*value));
+        false
+    });
+    aliases.retain_mut(|(name, target)| {
+        if !affected(name) {
+            return true;
+        }
+        append(
+            std::mem::take(name),
+            bald_script_expr::Expr::Sym(std::mem::take(target).into()),
+        );
+        false
+    });
+    bald_args_defsym_order::append_assignments(sections, assignments)
 }
