@@ -347,8 +347,7 @@ pub fn insert_bounds(
         outputs,
         inputs.layout.order,
         arch,
-        command,
-        dot,
+        (command, dot),
         (inputs.layout.page, !inputs.layout.segments.separate_code),
         values,
     );

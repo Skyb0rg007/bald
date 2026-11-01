@@ -223,7 +223,23 @@ pub fn discarded_field(
             259 | 262 => 2,
             _ => 4,
         },
-        _ => return Ok(false),
+        Arch::Riscv64
+        | Arch::Riscv32
+        | Arch::Sh4
+        | Arch::Arm
+        | Arch::S390x
+        | Arch::LoongArch64
+        | Arch::LoongArch32
+        | Arch::Ppc64
+        | Arch::Ppc64V1
+        | Arch::Sparc64
+        | Arch::M68k
+        | Arch::ArmBe
+        | Arch::Riscv64Be
+        | Arch::Riscv32Be
+        | Arch::Sh4Be
+        | Arch::Ppc32
+        | Arch::Ppc64Be => return Ok(false),
     };
     let field = dst.get_mut(off..off + width).ok_or_else(|| anyhow::anyhow!("discarded relocation outside section"))?;
     if arch.big_endian() {

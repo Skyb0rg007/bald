@@ -139,11 +139,13 @@ pub fn needs_lma(output: &bald_script_sections::OutputSection) -> bool {
         let expression = match c {
             bald_script_sections::SecCommand::Assign(a) => &a.expr,
             bald_script_sections::SecCommand::Data(d) => &d.expr,
-            _ => return false,
+            bald_script_sections::SecCommand::Input(_) | bald_script_sections::SecCommand::Fill(_) => return false,
         };
         expression.any(&|e| matches!(e, Expr::LoadAddr(name) if name == &output.name))
     })
 }
+pub type SegmentBounds = (Option<(u64, u64)>, Option<(u64, u64, u64)>);
+
 /// Evaluation effects shared by every environment in one script pass.
 #[derive(Default)]
 pub struct EvaluationEffects {
@@ -154,7 +156,7 @@ pub struct EvaluationEffects {
 }
 
 impl EvaluationEffects {
-    pub fn segment_bounds(&self) -> (Option<(u64, u64)>, Option<(u64, u64, u64)>) {
+    pub fn segment_bounds(&self) -> SegmentBounds {
         (self.data_segment.get(), self.relro_end.get())
     }
 }

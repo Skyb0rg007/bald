@@ -349,7 +349,7 @@ impl<'link, T: ExtractionInput<'link>> ExtractionInput<'link> for LiveInput<'_, 
             ExtractionView::Summary { name, data, syms, meta, .. } => {
                 ExtractionView::Summary { name, data, syms, meta, lazy: false }
             }
-            other => other,
+            other @ (ExtractionView::Object(_) | ExtractionView::Dso(_)) => other,
         }
     }
 }

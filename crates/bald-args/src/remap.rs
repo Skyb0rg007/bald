@@ -3,7 +3,7 @@ use anyhow::Result;
 use bald_args_elf::OptimizationArgs;
 use std::path::Path;
 
-pub fn option_files<'a>(argv: &mut [&'a str], root: Option<&Path>) -> Result<Option<bald_args_elf::InputRemap>> {
+pub fn option_files(argv: &mut [&str], root: Option<&Path>) -> Result<Option<bald_args_elf::InputRemap>> {
     if !argv.iter().any(|arg| arg.trim_start_matches('-').starts_with("remap-inputs")) {
         return Ok(None);
     }

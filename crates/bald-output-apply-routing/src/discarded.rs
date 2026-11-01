@@ -106,6 +106,21 @@ pub fn check(
     }
     Ok(crate::opd_tombstone(obj, section) || !layout.lld && (ignored || recovered && symbol < obj.first_global))
 }
+/// After absolute/DTPREL tombstone stores, LLD evaluates other fields with S=0.
+#[cold]
+pub fn nonalloc_value(
+    job: &Job,
+    obj: &ObjectFile<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    symbol: usize,
+    offset: u64,
+    addend: i64,
+) -> Result<u64> {
+    if layout.lld && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC == 0 {
+        return Ok(crate::kept_twin(obj, layout, job, symbol).unwrap_or(0).wrapping_add_signed(addend));
+    }
+    value(job, obj, layout, symbol, offset, addend)
+}
 #[cfg(test)]
 mod tests {
     use super::named_tombstone;
@@ -123,19 +138,4 @@ mod tests {
         assert_eq!(named_tombstone(b".zdebug_ranges", &rules, true), Some(42));
         assert_eq!(named_tombstone(b".foo", &rules, true), None);
     }
-}
-/// After absolute/DTPREL tombstone stores, LLD evaluates other fields with S=0.
-#[cold]
-pub fn nonalloc_value(
-    job: &Job,
-    obj: &ObjectFile<'_>,
-    layout: &RelocationLayout<'_, '_>,
-    symbol: usize,
-    offset: u64,
-    addend: i64,
-) -> Result<u64> {
-    if layout.lld && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC == 0 {
-        return Ok(crate::kept_twin(obj, layout, job, symbol).unwrap_or(0).wrapping_add_signed(addend));
-    }
-    value(job, obj, layout, symbol, offset, addend)
 }

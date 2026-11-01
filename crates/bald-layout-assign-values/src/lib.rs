@@ -215,15 +215,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             return Ok(value);
         }
         if let Some((section, end)) = bald_elf_reserved_symbols::gnu_bound(name) {
-            let value = match self.init_array_bounds(section) {
-                (start, stop) => {
-                    if end {
-                        stop
-                    } else {
-                        start
-                    }
-                }
-            };
+            let (start, stop) = self.init_array_bounds(section);
+            let value = if end { stop } else { start };
             return Ok(if end && section == b".bss" {
                 value.next_multiple_of(self.prep.arch.word_size())
             } else {

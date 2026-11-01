@@ -533,8 +533,7 @@ pub fn finish(
     outsecs: &mut [OutputSection],
     regions: &[bald_script_symbol_types::snapshots::Region],
     assigned_regions: &[Option<usize>],
-    relro: RelroInput,
-    headers_used: bool,
+    (relro, headers_used): (RelroInput, bool),
     symbols: bald_layout_script_state::ScriptSymbols<'_>,
     arch: bald_elf_types::Arch,
 ) -> Result<Laid> {

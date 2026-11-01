@@ -159,6 +159,25 @@ pub fn sort_lld(
     }
 }
 
+/// Place read-only bytes with the headers before an execute-only LOAD.
+pub fn sort_execute_only(sections: &[OutputSection], order: &mut [OutputSectionId]) {
+    if !order.iter().any(|&id| sections[id].perm_for(true) == bald_elf_types::PF_X) {
+        return;
+    }
+    order.sort_by_key(|&id| {
+        let flags = sections[id].flags;
+        if flags & SHF_ALLOC == 0 {
+            3
+        } else if flags & SHF_WRITE != 0 {
+            2
+        } else if flags & SHF_EXECINSTR != 0 {
+            1
+        } else {
+            0
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::unwind_place;
@@ -179,23 +198,4 @@ mod tests {
         assert!(unwind_place(b".eh_frame_hdr", true) < unwind_place(b".eh_frame", true));
         assert_eq!(unwind_place(b".rodata", false), None);
     }
-}
-
-/// Place read-only bytes with the headers before an execute-only LOAD.
-pub fn sort_execute_only(sections: &[OutputSection], order: &mut [OutputSectionId]) {
-    if !order.iter().any(|&id| sections[id].perm_for(true) == bald_elf_types::PF_X) {
-        return;
-    }
-    order.sort_by_key(|&id| {
-        let flags = sections[id].flags;
-        if flags & SHF_ALLOC == 0 {
-            3
-        } else if flags & SHF_WRITE != 0 {
-            2
-        } else if flags & SHF_EXECINSTR != 0 {
-            1
-        } else {
-            0
-        }
-    });
 }

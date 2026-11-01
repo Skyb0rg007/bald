@@ -35,8 +35,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let script = opts.script;
     let orphan_classes = script.map(|sc| bald_layout_script_flags::orphans::Classes::new(sc, files, discarded));
     let naming = opts.naming();
-    let mut outsecs = OutSecs::default();
-    outsecs.append_descriptions = opts.script.is_some_and(|s| (s.default_precedes || s.insert().is_some()) && !s.lld);
+    let mut outsecs = OutSecs {
+        append_descriptions: opts.script.is_some_and(|s| (s.default_precedes || s.insert().is_some()) && !s.lld),
+        ..Default::default()
+    };
     let mut mbind = bald_layout_mbind::Groups::default();
     let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
     let mut merge_inputs = Vec::new();

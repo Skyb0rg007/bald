@@ -61,7 +61,9 @@ pub fn header_loads(
         let next = sec.perm_for(true);
         let description = sec.script_index().and_then(|i| match &script.commands()[i] {
             bald_script_sections::Command::Output(o) => Some(o),
-            _ => None,
+            bald_script_sections::Command::Assign(_)
+            | bald_script_sections::Command::Discard(_)
+            | bald_script_sections::Command::Assert(..) => None,
         });
         let regions = description.map(|o| (o.region.as_deref(), o.lma_region.as_deref())).unwrap_or_default();
         let changed =

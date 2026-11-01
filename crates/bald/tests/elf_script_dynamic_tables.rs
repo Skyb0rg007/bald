@@ -63,7 +63,7 @@ fn scripted_dynamic_table_spans() {
         let secs = sections(&bytes);
         let dynamic = secs.iter().find(|s| kind(s) == 6).unwrap();
         let entries = body(&bytes, dynamic);
-        let tag = |tag| entries.chunks_exact(16).find(|e| word(e, 0) == tag).map(|e| word(e, 8)).unwrap();
+        let tag = |tag| entries.as_chunks::<16>().0.iter().find(|e| word(*e, 0) == tag).map(|e| word(e, 8)).unwrap();
         assert_eq!(tag(2), 24); // One PLT record, regardless of foreign inputs.
         let addr = tag(23);
         let host = secs

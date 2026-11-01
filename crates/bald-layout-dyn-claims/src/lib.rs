@@ -284,7 +284,17 @@ pub fn combine_orphan_relocations(
         plan.items.iter().any(|item| match item {
             ScriptItem::Synthetic { name } => *name == outsecs.secs[plt].name.as_ref(),
             ScriptItem::DynamicRelocations { section, .. } => *section == plt,
-            _ => false,
+            ScriptItem::ClassSlot { .. }
+            | ScriptItem::Input { .. }
+            | ScriptItem::Align(_)
+            | ScriptItem::SetDot { .. }
+            | ScriptItem::Advance(_)
+            | ScriptItem::Data { .. }
+            | ScriptItem::Symbol { .. }
+            | ScriptItem::Fill { .. }
+            | ScriptItem::Commons { .. }
+            | ScriptItem::RelocationSlot { .. }
+            | ScriptItem::Merged { .. } => false,
         })
     }) {
         return;
@@ -312,7 +322,17 @@ pub fn combine_orphan_relocations(
             if plan.items.iter().any(|item| match item {
                 ScriptItem::Synthetic { name } => *name == section.name.as_ref(),
                 ScriptItem::DynamicRelocations { section, .. } => *section == id,
-                _ => false,
+                ScriptItem::ClassSlot { .. }
+                | ScriptItem::Input { .. }
+                | ScriptItem::Align(_)
+                | ScriptItem::SetDot { .. }
+                | ScriptItem::Advance(_)
+                | ScriptItem::Data { .. }
+                | ScriptItem::Symbol { .. }
+                | ScriptItem::Fill { .. }
+                | ScriptItem::Commons { .. }
+                | ScriptItem::RelocationSlot { .. }
+                | ScriptItem::Merged { .. } => false,
             }) {
                 continue;
             }

@@ -417,7 +417,7 @@ pub fn finish_link_expanded<'link>(
         }
         let mut bin = bald_layout_bin::bin_sections(
             bald_layout_bin::BinInputs {
-                storage: storage,
+                storage,
                 output_transaction,
                 diagnostics,
                 cache: input_context.cache_recorder(),
@@ -618,7 +618,7 @@ pub fn finish_link_expanded<'link>(
         diagnostics,
         input_context.cache_recorder(),
         bald_layout::LayoutInputs {
-            storage: storage,
+            storage,
             output_transaction,
             files: &files,
             dsos: &dsos,
@@ -757,7 +757,7 @@ pub fn finish_link_expanded<'link>(
                 },
                 apply_dynamic_relocs: bald_elf_link_options::apply_dynamic_relocs(args, arch),
                 output_transaction,
-                storage: storage,
+                storage,
                 cache: input_context.cache_recorder(),
                 path: &args.common.output,
                 files: &files,

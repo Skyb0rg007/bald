@@ -321,8 +321,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let load = bald_layout_script_regions::absent_load(
                     output,
                     &self.regions,
-                    at,
-                    align,
+                    (at, align),
                     inputs.layout.sections,
                     &mut self.loads,
                     region,
@@ -920,8 +919,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.outsecs,
             &self.regions,
             &self.loads.assigned,
-            self.effects.segment_bounds(),
-            self.effects.headers_used.get(),
+            (self.effects.segment_bounds(), self.effects.headers_used.get()),
             bald_layout_script_state::ScriptSymbols { values: &self.symbols, sections: &self.symbol_sections },
             arch,
         )?;

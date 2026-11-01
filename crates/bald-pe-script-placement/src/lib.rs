@@ -149,7 +149,7 @@ pub fn define<'a>(
         Command::Output(o) => {
             o.body.iter().any(|body| matches!(body, bald_script_sections::SecCommand::Assign(a) if !a.is_dot()))
         }
-        _ => false,
+        Command::Discard(_) | Command::Assert(..) => false,
     }) {
         return Ok(());
     }

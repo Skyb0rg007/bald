@@ -107,8 +107,7 @@ pub fn replay_assignments(
     outputs: &[OutputSection],
     order: &[OutputSectionId],
     arch: Arch,
-    command: usize,
-    dot: u64,
+    (command, dot): (usize, u64),
     (page, skew): (u64, bool),
     values: &mut rustc_hash::FxHashMap<Vec<u8>, u64>,
 ) {

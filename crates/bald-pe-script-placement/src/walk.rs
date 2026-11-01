@@ -323,10 +323,8 @@ pub fn run<'a>(
                                 ranges.sort_unstable();
                                 end = cursor;
                                 for (off, finish) in ranges {
-                                    if off > end {
-                                        if strict {
-                                            padding(&mut program, id, end, off, &fill);
-                                        }
+                                    if off > end && strict {
+                                        padding(&mut program, id, end, off, &fill);
                                     }
                                     end = end.max(finish);
                                 }

@@ -599,8 +599,7 @@ pub fn absent_region(
 pub fn absent_load(
     output: &bald_script_sections::OutputSection,
     regions: &[Region],
-    at: Option<u64>,
-    align: u64,
+    (at, align): (Option<u64>, u64),
     script: &bald_script_sections::Sections,
     loads: &mut bald_script_symbol_types::snapshots::LoadTracking,
     region: Option<usize>,

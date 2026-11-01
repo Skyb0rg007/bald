@@ -14,7 +14,7 @@ fn gnu_positional_sections_preserve_defaults_with_defsyms() {
         let script = write_file(
             &t,
             "p.ld",
-            &format!("SECTIONS {{ {section} : {{ *(.tag) }} }} chosen = DEFINED(option) ? 3 : 1;"),
+            format!("SECTIONS {{ {section} : {{ *(.tag) }} }} chosen = DEFINED(option) ? 3 : 1;"),
         );
         for before in [false, true] {
             let image = t.path("image");
@@ -76,7 +76,7 @@ fn gnu_appended_default_names_preserve_runtime_data_and_constructors() {
     let mut t = TestDir::new();
     let obj = t.compile("runtime.c", "extern char _end[], _edata[]; long data = 11; __attribute__((section(\".tag\"),used)) long tag = 7; int constructed; __attribute__((constructor)) static void init(void) { constructed = 1; } int main(void) { return data != 11 || tag != 7 || !constructed || _edata > _end; }", &[]);
     for section in [".data", ".rodata", ".init_array"] {
-        let script = write_file(&t, "runtime.ld", &format!("SECTIONS {{ {section} : {{ *(.tag) }} }}"));
+        let script = write_file(&t, "runtime.ld", format!("SECTIONS {{ {section} : {{ *(.tag) }} }}"));
         for mode in ["-no-pie", "-pie"] {
             let image = t.path("runtime");
             assert_success(&driver(&t, "gcc").arg(mode).arg(&obj).arg(&script).arg("-o").arg(&image).output().unwrap());

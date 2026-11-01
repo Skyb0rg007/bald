@@ -381,7 +381,7 @@ impl Shelf<'_, '_, '_> {
             .ok_or("the script input manifest is unreadable")?;
         let mut names = FxHashSet::default();
         for note in notes.into_notes().filter(|n| {
-            n.size != bald_input_cache_notes::directory::SIZE && self.loaded.index.get(n.path.as_bytes()).is_none()
+            n.size != bald_input_cache_notes::directory::SIZE && !self.loaded.index.contains_key(n.path.as_bytes())
         }) {
             let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(note.path))
                 .map_err(|_| "a script dependency is unreadable")?;

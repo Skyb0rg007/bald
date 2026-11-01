@@ -126,6 +126,6 @@ fn script_repacking_keeps_zero_size_file_sorted_inputs() {
     let exe = t.path("order.exe");
     run(bald("entry", &exe).arg(&full).arg(&empty).arg("-T").arg(&script));
     let (rva, data) = pe_section(&exe, b".data");
-    assert_eq!(u64::from_le_bytes(data[..8].try_into().unwrap()), 0x140000000 + u64::from(rva) + 8);
+    assert_eq!(u64::from_le_bytes(data[..8].try_into().unwrap()), 0x140000000 + rva + 8);
     assert_eq!(data[8], 0x42);
 }

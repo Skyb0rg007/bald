@@ -190,6 +190,30 @@ pub fn assignment_boundaries(p: &mut Parser<'_>) -> bool {
     token.is_empty() || matches!(token, b"=" | b"+=" | b"-=" | b"*=" | b"/=" | b"^=")
 }
 
+/// LLD reads assignments before command keywords, using complete name tokens.
+pub fn assignment_name(p: &mut Parser<'_>) -> Result<Option<Name>> {
+    if !p.st.lld {
+        return Ok(None);
+    }
+    let save = p.pos;
+    if let Some(name) = p.optional_statement_name()?
+        && name != "ASSERT"
+        && assignment_boundaries(p)
+    {
+        p.skip_ws();
+        let rest = &p.src[p.pos..];
+        if rest.starts_with(b"=") && !rest.starts_with(b"==")
+            || [b"+=".as_slice(), b"-=", b"*=", b"/=", b"%=", b"&=", b"|=", b"^=", b"<<=", b">>="]
+                .iter()
+                .any(|op| rest.starts_with(op))
+        {
+            return Ok(Some(name));
+        }
+    }
+    p.pos = save;
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::filename_token;
@@ -249,27 +273,4 @@ mod tests {
             assert!(p.eof());
         }
     }
-}
-
-/// LLD reads assignments before command keywords, using complete name tokens.
-pub fn assignment_name(p: &mut Parser<'_>) -> Result<Option<Name>> {
-    if !p.st.lld {
-        return Ok(None);
-    }
-    let save = p.pos;
-    if let Some(name) = p.optional_statement_name()? {
-        if name != "ASSERT" && assignment_boundaries(p) {
-            p.skip_ws();
-            let rest = &p.src[p.pos..];
-            if rest.starts_with(b"=") && !rest.starts_with(b"==")
-                || [b"+=".as_slice(), b"-=", b"*=", b"/=", b"%=", b"&=", b"|=", b"^=", b"<<=", b">>="]
-                    .iter()
-                    .any(|op| rest.starts_with(op))
-            {
-                return Ok(Some(name));
-            }
-        }
-    }
-    p.pos = save;
-    Ok(None)
 }

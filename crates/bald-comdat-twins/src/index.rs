@@ -105,7 +105,7 @@ impl<'link> TwinIndex<'link> {
     fn names(&self, file: usize, section: usize) -> &[(&'link [u8], u8, u8)] {
         let map = self.symbol_names[file].get_or_init(|| {
             let object = self.files[file];
-            let mut map: FxHashMap<usize, Vec<(&'link [u8], u8, u8)>> = FxHashMap::default();
+            let mut map: SymbolNames<'link> = FxHashMap::default();
             for (index, symbol) in object.symbols.iter().enumerate() {
                 if symbol.sym_type() != bald_elf_types::STT_SECTION
                     && let Some(section) = object.sym_real_section(index)
