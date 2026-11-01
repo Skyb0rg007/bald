@@ -1,0 +1,16 @@
+[package]
+name = "bald-elf-extraction-dependencies"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

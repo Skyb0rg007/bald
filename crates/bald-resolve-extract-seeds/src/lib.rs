@@ -1,15 +1,12 @@
 //! The extraction seeds each eager input contributes: the definitions that
 //! settle archive names before the drain, the references that queue
 //! lookups, and the definitions that follow an archive's provider.
-
 pub mod activation;
 pub mod shadows;
-
 use bald_resolve_extract_shadows::common_names::Names;
 use bald_resolve_lazy_providers::MemberIndex;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-
 use bald_dynamic::{DsoRef, DsoRefKind};
 use bald_elf_abi::Sym;
 use bald_elf_types::STB_WEAK;
@@ -17,11 +14,9 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_extract_queue::{COMMON_DEF, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
-
 use bald_resolve_extract_demand::DemandScan;
 use bald_resolve_lazy_table::{EntryRef, LazyMatch, LazyTable, raise_definition_state};
 use bald_resolve_types::{name_confirm, name_hash};
-
 #[derive(Clone, Copy)]
 pub struct DefinitionSeed<'table> {
     symbol: u32,
@@ -207,6 +202,11 @@ where
                     } in strong
                     {
                         if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
+                            if !lld && dso.extraction_resolved.contains(name)
+                                && lazy.order().backward(target.as_match(lazy).member.index(), file_index)
+                            {
+                                continue;
+                            }
                             seed.queue.push(dso_reference(lazy, target, file_index));
                             if lld {
                                 seed.ordered_dso.push(

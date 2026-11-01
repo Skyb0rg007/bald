@@ -62,3 +62,43 @@ pub fn archive_demands<'link>(
         }
     }
 }
+
+/// Original object definitions participate before late script assignments.
+pub fn script_definitions<'a, 'link>(
+    resolution: &'a Resolution<'link>,
+    positions: &'a [usize],
+) -> impl Iterator<Item = (usize, &'link [u8])> + 'a {
+    resolution
+        .original_script_defs
+        .iter()
+        .filter_map(|(&id, definition)| {
+            let bald_resolve_types::Definition::Section(definition) = definition else {
+                return None;
+            };
+            Some((
+                positions.get(definition.file.index()).copied().unwrap_or(0),
+                resolution.globals[id.index()].name,
+            ))
+        })
+}
+
+/// GNU wrapping can redirect an undefined reference onto a DSO's own export.
+pub fn self_demand(dso: &bald_dynamic::SharedObject<'_>) -> bool {
+    dso.refs.iter().any(|reference| {
+        reference.kind == bald_dynamic::DsoRefKind::Strong
+            && dso.definition(reference.name).is_some()
+    })
+}
+
+pub fn script_events<'a, 'link>(
+    resolution: &'a Resolution<'link>,
+    positions: &'a [usize],
+) -> impl Iterator<Item = (usize, bald_layout_dyn_demand::RegularEvent<'link>)> + 'a {
+    use bald_layout_dyn_demand::RegularEvent;
+    script_definitions(resolution, positions)
+        .map(|(at, name)| (at, RegularEvent::Definition(name)))
+        .chain(
+            script_demands(resolution, positions)
+                .map(|(at, name)| (at, RegularEvent::Demand(name, false))),
+        )
+}

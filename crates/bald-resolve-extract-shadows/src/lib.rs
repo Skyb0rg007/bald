@@ -185,7 +185,7 @@ impl DsoShadows {
             .into_iter()
             .flat_map(|provider| &provider.libraries)
             .copied()
-            .filter(|&definer| definer > file && read_first(order, definer, entry, file))
+            .filter(|&definer| read_first(order, definer, entry, file))
             .collect()
     }
 

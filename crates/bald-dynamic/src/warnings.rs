@@ -2,14 +2,12 @@ use anyhow::Result;
 use bald_elf_abi::{Ehdr, Shdr};
 use bald_elf_types::SHT_NOBITS;
 use bald_input_storage::LinkStorage;
-
 #[derive(Clone, Copy)]
 pub(super) struct Sections<'link> {
     pub osabi: u8,
     pub headers: &'link [Shdr],
     pub warnings: &'link [(&'link [u8], &'link [u8])],
 }
-
 /// Keep optional diagnostics outside the hot DSO record, with its existing
 /// headers. Libraries without warning names need no per-section name scan.
 pub(super) fn sections<'link>(

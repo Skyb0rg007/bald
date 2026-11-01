@@ -1812,6 +1812,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-extraction-dependencies"
+version = "1.0.0"
+dependencies = [
+ "bald-input-types",
+ "bald-layout-dyn-common",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-finish"
 version = "1.0.0"
 dependencies = [
@@ -2366,6 +2375,7 @@ dependencies = [
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-expression-demand",
+ "bald-elf-extraction-dependencies",
  "bald-elf-needed",
  "bald-elf-provide-facts",
  "bald-elf-reports",

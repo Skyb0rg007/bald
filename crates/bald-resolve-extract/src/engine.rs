@@ -768,6 +768,7 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
         for (index, entry) in library.seed.queue.iter().enumerate() {
             if held::keeps(lazy, entry, &commons)
                 && !shadows.hides(entry, library.library, worklist.lazy.order())
+                && shadows.conditional_for(entry, library.library, order).is_empty()
             {
                 worklist.queue.push(*entry);
                 if want_why {

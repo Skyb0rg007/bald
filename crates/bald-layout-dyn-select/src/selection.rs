@@ -71,13 +71,12 @@ pub fn select_needed<'link>(
     }
     bald_dso_selection_policy::forced::archive_demands(dsos, resolution, options.order, &mut state);
     if !options.lld {
-        schedule.events.extend(
-            bald_dso_selection_policy::forced::script_demands(
+        schedule
+            .events
+            .extend(bald_dso_selection_policy::forced::script_events(
                 resolution,
                 options.order.file_positions,
-            )
-            .map(|(at, name)| (at, RegularEvent::Demand(name, false))),
-        );
+            ));
     }
     schedule.events.sort_unstable_by_key(|event| event.0);
     walk_occurrences(
@@ -452,6 +451,7 @@ fn walk_occurrences<'link>(
                     .any(|(name, demand)| dso.definition(name).is_some_and(|s| answers(demand, s)))
             };
             let demanded_directly = demanded_directly
+                || (!lld && dso.as_needed && bald_dso_selection_policy::forced::self_demand(dso))
                 || defaults.iter().any(|name| {
                     state.unresolved.get(name).is_some_and(|demand| {
                         dso.definition(name)

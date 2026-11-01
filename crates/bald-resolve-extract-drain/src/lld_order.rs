@@ -1,13 +1,12 @@
 //! Archive extraction in LLD input order.
+use crate::serial_step;
 use anyhow::Result;
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols};
+use bald_resolve_extract_queue::ReadDefinition;
 use bald_resolve_extract_queue::{Cause, QueueEntry};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_waiting::Waiting;
 use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
-use crate::serial_step;
-use bald_resolve_extract_queue::ReadDefinition;
-
 /// Drain the queue from `head` depth first, each reference when lld reads
 /// it. `causes` name every reference's referrer.
 #[inline(never)]
@@ -119,6 +118,7 @@ where
             let entry = queue[position].entry;
             let dso = reference_order.get(file.index(), entry.state(lazy)) != 0;
             if dso
+                && file.index() < lazy.order().archive_start(queue[position].target())
                 && eager_strong
                     .get(&(std::ptr::from_ref(entry.state(lazy)) as usize))
                     .is_none_or(|at| *at > now)

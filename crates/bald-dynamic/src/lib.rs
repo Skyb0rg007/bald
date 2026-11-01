@@ -103,6 +103,8 @@ pub struct SharedObject<'link> {
     /// `--no-allow-shlib-undefined` reports. Each with the version it asks
     /// for (`.gnu.version_r`), if any, and the library that version names.
     pub strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)>,
+    /// Undefined names resolved by the GNU DT_NEEDED closure during extraction.
+    pub extraction_resolved: rustc_hash::FxHashSet<&'link [u8]>,
     /// This library's own DT_NEEDED entries and DT_RUNPATH (else DT_RPATH)
     /// directories, used to follow its dependency chain.
     pub needed: Vec<&'link [u8]>,
@@ -634,6 +636,7 @@ impl<'link> SharedObject<'link> {
             aarch64_features: aarch64_features(data, sections, ehdr),
             sections: warnings::sections(storage, data, sections, ehdr, lld)?,
             defs,
+            extraction_resolved: Default::default(),
             strong_undefs,
             needed,
             audit,

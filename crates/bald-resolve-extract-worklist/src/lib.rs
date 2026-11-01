@@ -294,7 +294,9 @@ pub fn queue_file_seeds<'link, 'table>(
         let mut entries = Vec::new();
         let mut file_causes = Vec::new();
         for (symbol_index, entry) in file.queue.iter().enumerate() {
-            let keep = keeps_seed(lazy, entry) && !shadows.hides(entry, file_index, order);
+            let keep = keeps_seed(lazy, entry) && !shadows.hides(entry, file_index, order)
+                && !(file.dso && !order.is_lld()
+                    && !shadows.conditional_for(entry, file_index, order).is_empty());
             if keep {
                 entries.push(*entry);
                 if want_why {

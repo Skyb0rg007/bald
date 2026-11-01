@@ -37,22 +37,11 @@ impl<'link, 'table> References<'link, 'table> {
             return None;
         }
         for (source, seed) in seeds.iter().enumerate().filter(|(_, seed)| seed.dso) {
-            let ExtractionView::Dso(dso) = files[source].extraction_view() else {
+            let ExtractionView::Dso(_dso) = files[source].extraction_view() else {
                 continue;
             };
-            // A live DSO's strong reference otherwise keeps its later provider.
-            // Only DT_NEEDED exclusions can leave this shadow inactive.
-            if dso.needed.is_empty() {
-                continue;
-            }
             for (index, &entry) in seed.queue.iter().enumerate() {
                 let providers = shadows.conditional_for(&entry, source, lazy.order());
-                if !providers.iter().any(|&provider| {
-                    matches!(files[provider].extraction_view(),
-                    ExtractionView::Dso(other) if dso.needed.contains(&other.soname.as_slice()))
-                }) {
-                    continue;
-                }
                 if providers.is_empty() {
                     continue;
                 }

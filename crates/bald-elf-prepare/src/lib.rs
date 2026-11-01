@@ -143,6 +143,7 @@ pub fn prepare_link_expanded<'link>(
         .collect();
     let mut needed = bald_elf_needed::load(input_context, args, &line)?;
     drop(line);
+    if !needed.line.is_empty() { bald_elf_extraction_dependencies::annotate(&mut raw, &needed); }
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
     if args.elf.linking.fat_lto_objects {
@@ -334,6 +335,8 @@ pub fn prepare_link_expanded<'link>(
                         })
                         .collect();
                     needed = bald_elf_needed::load(input_context, args, &line)?;
+                    drop(line);
+                    if !needed.line.is_empty() { bald_elf_extraction_dependencies::annotate(&mut raw, &needed); }
                     continue;
                 }
             }

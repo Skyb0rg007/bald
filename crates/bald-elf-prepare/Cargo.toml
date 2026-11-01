@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-extraction-dependencies = { path = "../bald-elf-extraction-dependencies" }
 bald-symbol-insertion = { path = "../bald-symbol-insertion" }
 bald-elf-common-policy = { path = "../bald-elf-common-policy" }
 bald-link-lto-generated = { path = "../bald-link-lto-generated" }
