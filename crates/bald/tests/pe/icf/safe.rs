@@ -77,11 +77,18 @@ fn safe_icf_propagates_external_significance_and_aliases() {
         ("weak", ".weak alias\n.set alias, a\n.data\n.quad alias\n.addrsig\n.addrsig_sym alias\n"),
         (
             "alternate",
-            ".section .drectve,\"yn\"\n.ascii \" /alternatename:alias=next /alternatename:next=a\"\n.data\n.quad alias\n.addrsig\n.addrsig_sym alias\n",
+            ".section .drectve,\"yn\"\n.ascii \" /alternatename:alias=a\"\n.data\n.quad alias\n.addrsig\n.addrsig_sym alias\n",
         ),
     ] {
         let reference = t.cc(&format!("{kind}.s"), source);
-        link(&t, "app.exe", &[&entry, &code, &reference], &["--icf=safe"], &["mainCRTStartup"]);
+        if kind == "alternate" {
+            // GNU/BFD does not consume MSVC /alternatename directives.
+            run(bald_test_support_pe::pe::bald_msvc("mainCRTStartup", &t.path("app.exe"))
+                .args(["/opt:safeicf", "/export:mainCRTStartup"])
+                .args([&entry, &code, &reference]));
+        } else {
+            link(&t, "app.exe", &[&entry, &code, &reference], &["--icf=safe"], &["mainCRTStartup"]);
+        }
         let actual = targets(&t.path("app.exe"), names.len());
         assert_ne!(actual[0], actual[1], "{kind}: {actual:?}");
         assert_eq!(actual[1], actual[2], "{kind}: {actual:?}");
@@ -119,7 +126,11 @@ fn safe_icf_rejects_malformed_address_significance_without_replacing_output() {
     for data in ["128", "255,255,255,255,255,255,255,255,255,255", "127"] {
         let code = t.cc("bad.s", &(functions(&["a", "b"]) + &format!(".section .llvm_addrsig,\"yn\"\n.byte {data}\n")));
         std::fs::write(t.path("app.exe"), b"previous output").unwrap();
-        let error = run_err(bald("mainCRTStartup", &t.path("app.exe")).arg("--icf=safe").args([&entry, &code]));
+        let error = run_err(
+            bald_test_support_pe::pe::bald_msvc("mainCRTStartup", &t.path("app.exe"))
+                .arg("/opt:safeicf")
+                .args([&entry, &code]),
+        );
         assert!(error.contains(".llvm_addrsig"), "{error}");
         assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), b"previous output");
     }
@@ -151,7 +162,7 @@ fn safe_icf_uses_clang_metadata_and_rebuilds_after_address_significance_changes(
             "/subsystem:console",
             "/export:mainCRTStartup",
             "/debug:full",
-            "/incremental",
+            "--incremental",
             "/opt:ref,safeicf",
             "--stats",
         ])

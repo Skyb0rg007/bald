@@ -165,8 +165,8 @@ fn icf_external_definitions_preserve_absolute_values_and_section_offsets() {
     objects.push(t.cc("common.s", ".comm data, 8, 2\n"));
     objects.push(t.cc("definitions.s", &definitions));
     let objects: Vec<_> = objects.iter().map(|p| p.as_path()).collect();
-    let mut images = Vec::new();
     for optimization in ["/OPT:NOREF,ICF", "/OPT:REF,ICF"] {
+        let mut images = Vec::new();
         for threads in ["1", "4", "default"] {
             let thread_flag = format!("--threads={threads}");
             let mut options = vec![optimization];
@@ -187,9 +187,9 @@ fn icf_external_definitions_preserve_absolute_values_and_section_offsets() {
             }
             images.push(std::fs::read(&image).unwrap());
         }
-    }
-    for image in &images[1..] {
-        assert_eq!(&images[0], image);
+        for image in &images[1..] {
+            assert_eq!(&images[0], image);
+        }
     }
 }
 
