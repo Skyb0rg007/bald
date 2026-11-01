@@ -705,6 +705,7 @@ mod member_decisions {
                 // the layout's convergence transaction; ASSERT fails here.
                 Hook::EffectCheckpoint
                 | Hook::NoteRelroEnd
+                | Hook::NoteHeadersRead
                 | Hook::NoteDataSegment
                 | Hook::NoteAssert => false,
             };
