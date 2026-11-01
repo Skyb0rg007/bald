@@ -134,7 +134,7 @@ int main(void) {{ pthread_t t; void *result;
                 for driver in self.drivers:
                     for order in [objects,objects[::-1]]:
                         out,r = self.link(driver,order,['-r'],ok=False)
-                        if merge and 'w' in (first+second) and driver == 'lld':
+                        if merge and 'w' in (first+second) and driver in ('lld','bald-lld'):
                             self.assertNotEqual(r.returncode,0)
                             self.assertIn('writable SHF_MERGE',r.stderr)
                             continue

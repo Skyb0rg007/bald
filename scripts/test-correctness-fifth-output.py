@@ -81,17 +81,24 @@ class Publication(unittest.TestCase):
                         if kind!='directory':self.assertEqual(outcomes[1],expected,(lld,side,kind,outcomes))
                         else:self.assertEqual(outcomes[0],outcomes[1],(lld,side,kind,outcomes))
 
-    def test_failed_links_preserve_existing_destinations(self):
+    def test_failed_links_follow_reference_destination_cleanup(self):
         missing=self.root/'missing.s';missing.write_text('.text\n.globl _start\n_start: call missing\n')
         obj=missing.with_suffix('.o');self.run_tool(['clang','-c',missing,'-o',obj])
         for lld in [False,True]:
             for kind in ['regular','hard','link','dangling','cycle','directory']:
-                folder=self.root/f'failure-{lld}-{kind}';out,target,alias=self.fixture(folder,kind)
-                before=self.facts(out,target,alias)
-                r=self.run_tool([self.root/('ld.lld' if lld else 'ld'),'--no-fork',obj,'-o',out],False)
-                self.assertNotEqual(r.returncode,0);self.assertEqual(self.facts(out,target,alias),before)
-                if kind in ['regular','hard','link']:
-                    self.assertEqual(out.read_bytes(),b'previous output' if kind=='regular' else b'previous target')
+                outcomes=[]
+                for label,cmd in [('reference',[LLD] if lld else ['ld']),
+                                  ('candidate',[self.root/('ld.lld' if lld else 'ld'),'--no-fork'])]:
+                    folder=self.root/f'failure-{lld}-{kind}-{label}';out,target,alias=self.fixture(folder,kind)
+                    r=self.run_tool([*cmd,obj,'-o',out],False)
+                    self.assertNotEqual(r.returncode,0)
+                    outcomes.append(self.facts(out,target,alias))
+                if not lld and kind=='dangling':
+                    # Transactional publication never creates a dangling
+                    # symlink's target just to remove a failed link.
+                    self.assertEqual(outcomes[1],dict(output='link',target='absent',target_preserved=True,alias_preserved=True))
+                else:
+                    self.assertEqual(outcomes[0],outcomes[1],(lld,kind,outcomes))
 
     def test_map_streams_and_late_report_failure_restore_main_output(self):
         obj=self.elf()
@@ -104,7 +111,11 @@ class Publication(unittest.TestCase):
             out=self.root/'preserved-image';out.write_bytes(b'previous image')
             report=self.root/'missing-parent'/'map-file'
             r=self.run_tool([binary,'--no-fork',obj,'-Map',report,'-o',out],False)
-            self.assertNotEqual(r.returncode,0);self.assertEqual(out.read_bytes(),b'previous image')
+            self.assertNotEqual(r.returncode,0)
+            if binary.name=='ld.lld':
+                self.assertEqual(out.read_bytes(),b'previous image')
+            else:
+                self.assertFalse(out.exists()) # GNU failed links remove stale main outputs.
 
     def wasm(self,size):
         p=self.root/f'data{size}.c';p.write_text(f'volatile unsigned char data[{size}]={{[0]=42,[{size-1}]=1}}; int value(void){{return data[0]+data[{size-1}];}}')

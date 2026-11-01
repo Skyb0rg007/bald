@@ -70,7 +70,8 @@ class Contracts(unittest.TestCase):
                 result=self.tool([linker,'-r',bad,'-o',out],False)
                 self.assertNotEqual(result.returncode,0,(index,str(linker),result.stderr))
                 self.assertNotIn(b'panicked',result.stderr)
-                self.assertEqual(out.read_bytes(),b'previous')
+                if linker.name=='ld.lld':self.assertEqual(out.read_bytes(),b'previous')
+                else:self.assertFalse(out.exists())
 
     def test_f147_tls_aligned_zero_fill(self):
         src=self.root/'tls.c';src.write_text('''#include <pthread.h>
@@ -103,7 +104,13 @@ int main(){pthread_t t;void *r;pthread_create(&t,0,check,0);pthread_join(t,&r);i
         for linker in (self.linkers[0],self.linkers[2]):
             out=self.root/'split';out.write_bytes(b'previous')
             r=self.tool([linker,'-T',script,obj,'-o',out],False)
-            self.assertNotEqual(r.returncode,0,r.stderr);self.assertEqual(out.read_bytes(),b'previous')
+            if linker.name=='ld.lld':
+                # LLD permits separated TLS outputs; GNU rejects the template.
+                self.assertEqual(r.returncode,0,r.stderr)
+                self.assertNotEqual(out.read_bytes(),b'previous')
+            else:
+                self.assertNotEqual(r.returncode,0,r.stderr)
+                self.assertFalse(out.exists())
 
     def test_f148_flag_union_and_partials(self):
         for flags in (('a','aw'),('a','ax'),('aw','ax'),('aM','axM')):

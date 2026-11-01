@@ -87,7 +87,10 @@ class Wrap(unittest.TestCase):
             before=(self.root/'image').read_bytes()
             failed=self.run_tool([*self.commands[candidate],*flags,alias_entry,real,'-o',self.root/'image'],True,False)
             self.assertNotEqual(failed.returncode,0)
-            self.assertEqual((self.root/'image').read_bytes(),before)
+            if lld:
+                self.assertEqual((self.root/'image').read_bytes(),before)
+            else:
+                self.assertFalse((self.root/'image').exists()) # GNU removes stale output on failure.
             restored,_=self.link(candidate,[alias_entry,wrapper,real],flags,True)
             fresh,_=self.link(candidate,[alias_entry,wrapper,real],flags)
             self.assertEqual(restored,fresh)

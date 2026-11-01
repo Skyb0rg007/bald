@@ -102,6 +102,9 @@ fn bindings<'a, 'link, T: ExtractionInput<'link>>(
                 }
                 for reference in &library.refs {
                     if let Some(binding) = result.get_mut(reference.name) {
+                        // The first shared mention fixes LLD's original binding,
+                        // including an undefined weak symbol before a definition.
+                        binding.dso.get_or_insert(reference.kind == bald_dynamic::DsoRefKind::Strong);
                         binding.dso_strong |= reference.kind == bald_dynamic::DsoRefKind::Strong;
                         binding.dso_weak |= reference.kind == bald_dynamic::DsoRefKind::Weak;
                     }
@@ -166,6 +169,9 @@ fn binding<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8]) -> (Optio
             ExtractionView::Dso(library) => {
                 if let Some(symbol) = library.definition(name) {
                     dso.get_or_insert(!symbol.weak);
+                }
+                if let Some(reference) = library.refs.iter().find(|r| r.name == name) {
+                    dso.get_or_insert(reference.kind == bald_dynamic::DsoRefKind::Strong);
                 }
                 dso_weak |= library.refs.iter().any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Weak);
                 dso_strong |= library.refs.iter().any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Strong);
