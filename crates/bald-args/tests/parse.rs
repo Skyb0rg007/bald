@@ -1305,7 +1305,8 @@ fn lld_search_paths_expand_only_equals_sysroot_marker() {
 fn gnu_package_metadata_decodes_named_escapes_and_preserves_unknown_ones() {
     let escaped =
         r#"--package-metadata=%[lbrace]%[quot]key%[quot]:%[quot]%[space]%[rbrace]%GG%[unknown]%%[quot]%[rbrace]"#;
-    let args = ok(&[escaped, "a.o"]);
+    let input = [escaped, "a.o"];
+    let args = ok(&input);
     assert_eq!(args.elf.layout.package_metadata.as_deref(), Some(r#"{"key":" }%GG%[unknown]%"}"#));
 }
 
@@ -1326,6 +1327,14 @@ fn memory_seal_options_use_the_last_explicit_request() {
 #[test]
 fn lld_does_not_request_gnu_memory_sealing() {
     for keyword in ["memory-seal", "nomemory-seal"] {
-        assert_eq!(ok(&["-flavor", "gnu", "-z", keyword, "a.o"]).elf.linking.z_flags.memory_seal, None);
+        let ControlFlow::Continue(args) = bald_args::parse_with_diagnostics_and_program(
+            &Default::default(),
+            ["-z", keyword, "a.o"].into_iter(),
+            Some(std::ffi::OsStr::new("ld.lld")),
+        )
+        .unwrap() else {
+            panic!("unexpected information request")
+        };
+        assert_eq!(args.elf.linking.z_flags.memory_seal, None);
     }
 }
