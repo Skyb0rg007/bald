@@ -170,7 +170,8 @@ impl<'a> BindingPolicy<'a> {
             return true;
         }
         // A --defsym alias of a weak body binds as GLOBAL.
-        if matches!(self.bsymbolic, Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions)
+        if !self.dynamic_list_symbolic
+            && matches!(self.bsymbolic, Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions)
             && symbol.is_some_and(|symbol| global.defined_info(symbol.st_info) >> 4 == STB_WEAK)
         {
             return true;
