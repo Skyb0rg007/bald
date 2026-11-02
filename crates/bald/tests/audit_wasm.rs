@@ -72,7 +72,7 @@ fn read_name(bytes: &[u8], at: &mut usize) -> String {
 }
 
 /// The `producers` section as (field, [tool names in order]).
-fn producers(module: &[u8]) -> Vec<(String, Vec<String>)> {
+fn producers(module: &[u8]) -> Vec<(String, Vec<(String, String)>)> {
     let mut at = 8;
     while at < module.len() {
         let id = module[at];
@@ -87,8 +87,8 @@ fn producers(module: &[u8]) -> Vec<(String, Vec<String>)> {
                     let field = read_name(module, &mut p);
                     let mut tools = Vec::new();
                     for _ in 0..read_leb(module, &mut p) {
-                        tools.push(read_name(module, &mut p));
-                        read_name(module, &mut p);
+                        let tool = read_name(module, &mut p);
+                        tools.push((tool, read_name(module, &mut p)));
                     }
                     fields.push((field, tools));
                 }
@@ -119,17 +119,30 @@ fn producers_metadata_keeps_input_order() {
     let dir = temp.path();
     assemble_with_producers(dir, "first", "Rust", "rustc", "1.99.0");
     assemble_with_producers(dir, "second", "C11", "clang", "18.1");
-    let output = Command::new(bald_executable())
-        .current_dir(dir)
-        .env("BALD_CACHE", "0")
-        .args(["--wasm", "--no-entry", "first.o", "second.o", "-o", "out.wasm"])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let module = std::fs::read(dir.join("out.wasm")).unwrap();
-    let expected = vec![
-        ("language".to_owned(), vec!["Rust".to_owned(), "C11".to_owned()]),
-        ("processed-by".to_owned(), vec!["rustc".to_owned(), "clang".to_owned()]),
-    ];
-    assert_eq!(producers(&module), expected);
+    assemble_with_producers(dir, "third", "Rust", "rustc", "2.0");
+    for (inputs, values) in [
+        (["first.o", "second.o", "third.o"], [("Rust", "rustc", "1.99.0"), ("C11", "clang", "18.1")]),
+        (["second.o", "third.o", "first.o"], [("C11", "clang", "18.1"), ("Rust", "rustc", "2.0")]),
+    ] {
+        let output = Command::new(bald_executable())
+            .current_dir(dir)
+            .env("BALD_CACHE", "0")
+            .args(["--wasm", "--no-entry", "-o", "out.wasm"])
+            .args(inputs)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let module = std::fs::read(dir.join("out.wasm")).unwrap();
+        let expected = vec![
+            (
+                "language".to_owned(),
+                values.iter().map(|(language, _, _)| (language.to_string(), String::new())).collect(),
+            ),
+            (
+                "processed-by".to_owned(),
+                values.iter().map(|(_, tool, version)| (tool.to_string(), version.to_string())).collect(),
+            ),
+        ];
+        assert_eq!(producers(&module), expected);
+    }
 }

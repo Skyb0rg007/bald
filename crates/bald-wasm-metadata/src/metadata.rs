@@ -12,20 +12,29 @@ pub fn append(
 ) {
     let mut p = vec![];
     if opts.keep_metadata("producers") {
-        // Inputs outlive serialization, including repeated field/tool keys.
-        let mut producers = BTreeMap::<&str, BTreeMap<&str, &str>>::new();
+        // Borrow input strings and keep each field's first-seen tool order.
+        // Membership stays hashed so merging many distinct tools is linear.
+        let mut producers = BTreeMap::<&str, (hashbrown::HashSet<&str>, Vec<(&str, &str)>)>::new();
         for (object, _) in
             objects.iter().zip(active).filter(|(object, active)| **active && !object.producers.is_empty())
         {
             for (field, tool, version) in &object.producers {
-                producers.entry(field).or_default().entry(tool).or_insert(version);
+                let (seen, ordered) = producers.entry(field).or_default();
+                // Most objects repeat a single producer in each field.
+                // Comparing that first key avoids hashing the common case.
+                if ordered.first().is_some_and(|(first, _)| *first == tool.as_str()) {
+                    continue;
+                }
+                if seen.insert(tool) {
+                    ordered.push((tool, version));
+                }
             }
         }
         if !producers.is_empty() {
             p.clear();
             name(&mut p, "producers");
             uint(&mut p, producers.len() as u32);
-            for (field, tools) in producers {
+            for (field, (_, tools)) in producers {
                 name(&mut p, field);
                 uint(&mut p, tools.len() as u32);
                 for (tool, version) in tools {
