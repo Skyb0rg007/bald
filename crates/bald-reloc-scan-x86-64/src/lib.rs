@@ -196,7 +196,9 @@ impl RelocScan for X86<'_> {
                 && s.flags() & GF_UNDEFINED_WEAK != 0
                 && matches!(kind, RK_DIRECT | RK_ABSREF | RK_ABSDIRECT)
             {
-                if !s.cx.common.lld && section.executable {
+                if s.cx.common.lld {
+                    out.relaxed_imports.push(global);
+                } else if section.executable {
                     out.import(global, ImportKind::WeakCodeZero);
                 }
                 return Ok(0);
@@ -251,7 +253,12 @@ impl RelocScan for X86<'_> {
                 RK_PLTCALL => out.import(global, ImportKind::PltCall),
                 // Undefined weak SIZE fields are link-time zero, including GNU PIE.
                 RK_SIZE
-                    if s.flags() & GF_UNDEFINED_WEAK != 0 && (!s.cx.common.pic || !s.cx.common.lld && !s.shared()) => {}
+                    if s.flags() & GF_UNDEFINED_WEAK != 0 && (!s.cx.common.pic || !s.cx.common.lld && !s.shared()) =>
+                {
+                    if s.cx.common.lld {
+                        out.relaxed_imports.push(global);
+                    }
+                }
                 // LLD read-only SIZE fields require a copy or canonical PLT.
                 RK_SIZE if s.cx.common.lld && !s.shared() && !section.writable && s.flags() & GF_DYNAMIC != 0 => {
                     out.import(global, ImportKind::Size);

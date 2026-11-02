@@ -298,7 +298,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 && placed_addr.is_some_and(|addr| placed.iter().flatten().all(|&other| other >= addr));
             // Explicit unpaged starts leave headers unmapped and file bytes compact.
             let unpaged = placed_first && !headerless && magic != Magic::Normal;
-            let lld_carrier = address_first && visit == 0 && !headers_apart && !headerless;
+            let lld_carrier = address_first && visit == 0 && !headers_apart && !headerless && !compact;
             if let Some(addr) = placed_addr {
                 let in_page = addr & (page - 1);
                 *off = if lld_carrier {

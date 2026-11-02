@@ -113,3 +113,39 @@ fn lld_gc_drops_weak_references_made_only_by_discarded_sections() {
         );
     }
 }
+
+#[test]
+fn lld_gc_preserves_live_weak_imports_and_non_gc_declarations() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skipping: llvm-mc/llvm-readelf not found");
+        return;
+    }
+    let t = TestDir::new();
+    let provider = mc(&t, "provider", ".text\n.globl provided\nprovided: ret\n");
+    let provider = link(&t, None, "provider.so", &["-shared".as_ref(), provider.as_os_str()]);
+    let reference = reference_lld_path(Flavor::LdLld);
+    for (name, code) in [("absolute", "mov $live_weak, %eax"), ("call", "call live_weak@PLT")] {
+        let obj = mc(
+            &t,
+            name,
+            &format!(
+                ".section .text.live,\"ax\",@progbits\n.globl live\nlive: {code}\nret\n\
+                 .section .text.dead,\"ax\",@progbits\n.globl dead\ndead: call dead_weak@PLT\nret\n\
+                 .weak live_weak, dead_weak\n"
+            ),
+        );
+        for gc in [false, true] {
+            for linker in [Some(reference.as_path()).filter(|path| path.exists()), None] {
+                let mut args: Vec<&std::ffi::OsStr> =
+                    vec!["-e".as_ref(), "live".as_ref(), obj.as_os_str(), provider.as_os_str()];
+                if gc {
+                    args.push("--gc-sections".as_ref());
+                }
+                let image = link(&t, linker, &format!("{name}-{gc}-{}", linker.is_some()), &args);
+                let symbols = dynamic_symbols(&image);
+                assert!(symbols.contains("live_weak"), "{name} gc={gc}: {symbols}");
+                assert_eq!(symbols.contains("dead_weak"), !gc, "{name} gc={gc}: {symbols}");
+            }
+        }
+    }
+}

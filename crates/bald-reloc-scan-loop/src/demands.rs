@@ -197,6 +197,12 @@ impl Demands {
         if let Some(g) = site.dso() {
             self.import(g, ImportKind::Direct);
             self.import(g, ImportKind::AbsRef);
+        } else if site.cx.common.lld
+            && let Some(global) = site.interposable()
+            && site.flags() & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
+        {
+            // LLD keeps a live declaration even when its absolute field is zero.
+            self.relaxed_imports.push(global);
         }
         Ok(())
     }
