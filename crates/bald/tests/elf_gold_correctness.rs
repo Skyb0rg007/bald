@@ -46,8 +46,12 @@ fn gdb_index_preserves_lookup_when_only_some_units_have_pubnames() {
     }
 }
 
+/// GNU ld links `-fsplit-stack` objects without rewriting callers of
+/// non-split code, and partial links keep the split-stack notes. The GNU
+/// personality follows it (so gccgo and `-fsplit-stack` builds link); final
+/// ld.lld-mode links refuse these objects, selected archive members included.
 #[test]
-fn split_stack_objects_are_rejected_only_when_selected() {
+fn split_stack_objects_link_in_gnu_mode_and_are_rejected_by_lld_final_links() {
     if !elf_x86_64_host() {
         return;
     }
@@ -68,26 +72,80 @@ fn split_stack_objects_are_rejected_only_when_selected() {
                              .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    for flags in [vec![], vec!["-shared"], vec!["-r"]] {
-        for input in [&split, &archive] {
-            let image = t.path("rejected");
-            let output = Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
-                .args(&flags)
-                .arg(&ordinary)
-                .args(["-u", "split_function"])
-                .arg(input)
-                .arg("-o")
-                .arg(&image)
-                .output()
-                .unwrap();
-            assert!(!output.status.success());
-            assert!(String::from_utf8_lossy(&output.stderr).contains("error[unsupported-feature]"));
-            assert!(String::from_utf8_lossy(&output.stderr).contains("split-stack objects are not supported"));
-            assert!(!image.exists(), "unsupported link published an output");
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    for (linker, lld_mode) in [(bald_executable(), false), (lld, true)] {
+        for flags in [vec![], vec!["-shared"], vec!["-r"]] {
+            for input in [&split, &archive] {
+                let image = t.path("split-out");
+                let _ = std::fs::remove_file(&image);
+                let output = Command::new(&linker)
+                    .env("BALD_CACHE", "off")
+                    .args(&flags)
+                    .arg(&ordinary)
+                    .args(["-u", "split_function"])
+                    .arg(input)
+                    .arg("-o")
+                    .arg(&image)
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if lld_mode && !flags.contains(&"-r") {
+                    assert!(!output.status.success(), "ld.lld {flags:?} accepted split-stack input");
+                    assert!(stderr.contains("error[unsupported-feature]"), "{stderr}");
+                    assert!(stderr.contains("split-stack objects are not supported"), "{stderr}");
+                    assert!(!image.exists(), "unsupported link published an output");
+                } else {
+                    assert!(output.status.success(), "lld={lld_mode} {flags:?}: {stderr}");
+                    if flags.contains(&"-r") {
+                        let sections = readelf_stdout(&["-SW"], &image);
+                        assert!(sections.contains(" .note.GNU-split-stack "), "{sections}");
+                    }
+                }
+            }
         }
     }
     // Unused members must not make an otherwise ordinary link fail.
     t.objects.push(archive);
     t.link_ok(&[]);
+}
+
+/// A gcc `-fsplit-stack` program (deep recursion that needs the stack to
+/// grow in segments) links in the GNU personality and runs, as with GNU ld.
+#[test]
+fn gcc_split_stack_program_runs_when_linked_by_the_gnu_personality() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let probe = Command::new("gcc").args(["-fsplit-stack", "-x", "c", "-c", "-o", "/dev/null", "-"]).output();
+    if !probe.is_ok_and(|output| output.status.success()) {
+        eprintln!("skipping: gcc -fsplit-stack unavailable");
+        return;
+    }
+    let t = TestDir::new();
+    let source = t.path("deep.c");
+    std::fs::write(
+        &source,
+        "#include <stdio.h>\n\
+         static int deep(int n) { volatile char pad[256]; pad[0] = (char)n; \
+         return n == 0 ? pad[0] : deep(n - 1) + 1; }\n\
+         int main(void) { printf(\"%d\\n\", deep(100000)); return 0; }\n",
+    )
+    .unwrap();
+    let bin = t.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(bald_executable(), bin.join("ld")).unwrap();
+    let exe = t.path("deep");
+    output_ok(
+        Command::new("gcc")
+            .env("BALD_CACHE", "off")
+            .arg(format!("-B{}/", bin.display()))
+            .args(["-O0", "-fsplit-stack"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&exe),
+        "link a gcc -fsplit-stack program with bald",
+    );
+    let run = output_ok(&mut Command::new(&exe), "run the split-stack program");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "100000\n");
 }

@@ -481,10 +481,13 @@ fn resume_output_preparation<'link>(
     {
         registers::validate(&prepared.files, args)?;
     }
-    // Split-stack callers of ordinary functions need prologue/call rewriting.
-    // Accepting their marker without implementing that can link successfully
-    // and then overrun a small stack segment. Check selected archive members
-    // too, including -r so a partial link cannot erase the requirement.
+    // Split-stack callers of ordinary functions need prologue/call rewriting
+    // to be fully safe. GNU ld links these objects without that rewriting
+    // (calls into non-split code near a segment boundary can overrun), and
+    // the GNU personality follows it so gccgo and -fsplit-stack builds link.
+    // Partial links keep the notes for the final link. Final ld.lld-mode
+    // links still refuse them, selected archive members included.
+    let refuse_split_stack = args.elf.linking.ld_lld && !args.elf.output_kind.is_relocatable();
     for object in &prepared.files {
         if args.elf.layout.xosegment
             && !args.elf.output_kind.is_relocatable()
@@ -493,7 +496,7 @@ fn resume_output_preparation<'link>(
         {
             return Err(bald_error::unsupported("--xosegment with execute-only inputs is not implemented"));
         }
-        if object.section_features.has_split_stack() {
+        if refuse_split_stack && object.section_features.has_split_stack() {
             return Err(bald_error::unsupported(format!(
                 "{}: split-stack objects are not supported; recompile without -fsplit-stack",
                 object.name
