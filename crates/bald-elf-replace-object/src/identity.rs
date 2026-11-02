@@ -20,6 +20,11 @@ impl Proof {
 fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
     let mut entries = FxHashSet::default();
     for source in 0..object.elf.sections.len() {
+        // Runtime consumers constrain preserved entry identity. Debug and
+        // unwind descriptions are rebuilt by their own planners.
+        if object.ignored_by_patch(source) {
+            continue;
+        }
         let relocations = object.applied_relocations_of(source);
         for r in &relocations {
             if let Some(s) = object.symbols.get(r.sym as usize)

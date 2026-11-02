@@ -224,7 +224,8 @@ mod tests {
                         u64::MAX - 1,
                         u64::MAX,
                     ] {
-                        assert_eq!(search.below(limit), layout.boundary_below(output, limit, end));
+                        let reachable = limit.min(end.next_multiple_of(4).saturating_add(1));
+                        assert_eq!(search.below(limit), layout.boundary_below(output, reachable, end));
                     }
                     assert!(search.chunks.get().is_some());
                 }
@@ -268,7 +269,7 @@ mod tests {
                 let search = BoundarySearch::new(layout, output, 1 << 30, 1 << 27);
                 for limit in [0, 1, 2, (1 << 25) - 1, 1 << 25, (1 << 25) + 1, 1 << 29, (2 << 30) - 1, 2 << 30, u64::MAX]
                 {
-                    assert_eq!(search.below(limit), layout.boundary_below(output, limit, 1 << 30));
+                    assert_eq!(search.below(limit), layout.boundary_below(output, limit.min((1 << 30) + 1), 1 << 30));
                 }
                 assert!(search.chunks.get().is_some());
             });
@@ -288,12 +289,28 @@ mod tests {
         assert!(large.chunks.get().is_none());
         for limit in [0, 1, 2, 3, 4, 1 << 25, (1 << 25) + 1, 1 << 27, (1 << 30) + 1] {
             assert_eq!(large.below(limit), layout.boundary_below(output, limit, 1 << 30));
-            assert_eq!(small.below(limit), layout.boundary_below(output, limit, 2));
+            assert_eq!(small.below(limit), layout.boundary_below(output, limit.min(5), 2));
         }
         assert!(large.chunks.get().is_some());
         assert!(small.chunks.get().is_none());
         assert_eq!(huge.below(u64::MAX), layout.boundary_below(output, u64::MAX, 2 << 30));
         assert!(huge.chunks.get().is_none());
+    }
+
+    #[test]
+    fn trailing_empty_inputs_do_not_offer_boundaries_past_the_payload() {
+        let output = OutputSectionId::from_u32(0);
+        let mut data =
+            [Placement { out_sec: output.into(), offset: 0 }, Placement { out_sec: output.into(), offset: 1 << 28 }];
+        let placements = [data.as_mut_slice()];
+        let layout = view(&placements);
+        for enabled in [false, true] {
+            let search =
+                BoundarySearch { enabled, ..BoundarySearch::new(layout, output, 6, 1) }.with_ends([6, 1 << 28]);
+            assert_eq!(search.below(8), Some(0));
+            assert_eq!(search.below(9), Some(8));
+            assert_eq!(search.below(u64::MAX), Some(8));
+        }
     }
 }
 

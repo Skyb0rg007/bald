@@ -1,6 +1,6 @@
 //! Re-placing a contribution must preserve bindings and image permissions.
 use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::{P, assert_ok, pe_section_bytes, stderr, tools};
+use bald_test_support_pe::pe::{P, assert_ok, pe_section, pe_section_bytes, read_at_rva, stderr, tools};
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -104,7 +104,41 @@ fn common_symbol_growth_refreshes_storage() {
         );
         for size in [4, 8192, 4, 8192] {
             let defs = compile(&t, arm, "defs.s", &format!(".comm value,{size},2\n"));
-            equal(&t, &[&entry, &defs]);
+            let objects = [&*entry, &*defs];
+            let out = link(&t, &objects, false);
+            link(&t, &objects, true);
+            // Growing COMMONs can move into an owned reserve rather than
+            // reproducing cold layout. Check each consumer and its complete
+            // zero-filled allocation, including after shrinking again.
+            let state = std::fs::read(t.path("cache.pe-incr")).unwrap();
+            let state = bald_pe_incr_state::state::State::decode(&state).unwrap();
+            for fresh in [false, true] {
+                let image = t.path(if fresh { "fresh/app.exe" } else { "app.exe" });
+                let (text, code) = pe_section(&image, b".text");
+                let target = if arm {
+                    let page = u32::from_le_bytes(code[..4].try_into().unwrap());
+                    let add = u32::from_le_bytes(code[4..8].try_into().unwrap());
+                    assert_eq!(page & 0x9f00001f, 0x90000000);
+                    assert_eq!(add & 0xffc003ff, 0x91000000);
+                    let immediate = ((page >> 29) & 3) | ((page >> 3) & 0x1ffffc);
+                    let displacement = i64::from((immediate << 11) as i32 >> 11) << 12;
+                    (text & !4095).wrapping_add_signed(displacement) + u64::from((add >> 10) & 4095)
+                } else {
+                    assert_eq!(&code[..3], &[0x48, 0x8d, 0x05]);
+                    (text + 7).wrapping_add_signed(i32::from_le_bytes(code[3..7].try_into().unwrap()).into())
+                };
+                assert!(target >= pe_section(&image, b".data").0);
+                assert_eq!(read_at_rva(&image, target, size), vec![0; size]);
+                if !fresh {
+                    let Some(bald_pe_incr_model::Resolved::Defined { rva, .. }) = state.resolve(b"value") else {
+                        panic!("COMMON storage missing: {}", stderr(&out));
+                    };
+                    assert_eq!(target, rva, "stale COMMON consumer: {}", stderr(&out));
+                }
+            }
+            let before = std::fs::read(t.path("app.exe")).unwrap();
+            assert!(stderr(&link(&t, &objects, false)).contains("null-link"));
+            assert_eq!(std::fs::read(t.path("app.exe")).unwrap(), before);
         }
     }
 }
