@@ -75,6 +75,9 @@ pub fn allocate(
                     if mini.arch == bald_macho_core::Arch::X86_64
                         && r_type == bald_macho_types::X86_64_RELOC_GOT_LOAD
                         && !mini.weak_defs.contains(&name)
+                        && !symbol.is_absolute()
+                        && (symbol.is_defined_sect()
+                            || !matches!(mini.globals.get(&name), Some(bald_macho_core::Def::Absolute { .. })))
                     {
                         continue;
                     }

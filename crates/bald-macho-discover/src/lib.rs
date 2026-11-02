@@ -374,6 +374,8 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     if arch == Arch::X86_64
                         && r.r_type() == bald_macho_types::X86_64_RELOC_GOT_LOAD
                         && !weak_defs.contains(&name)
+                        && !sym.is_absolute()
+                        && (sym.is_defined_sect() || !matches!(globals.get(&name), Some(Def::Absolute { .. })))
                     {
                         continue;
                     }
