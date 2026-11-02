@@ -53,10 +53,12 @@ fn ibt_outputs_get_landing_pads_in_the_plt_and_still_bind_lazily() {
         let output = run(&program);
         assert_eq!(output.status.code(), Some(42), "{pie} {bind}");
         assert!(notes(&program).contains("IBT"));
-        let plt = objdump_section(&program, ".plt");
-        let pads = plt.matches("endbr64").count();
-        let entries = plt.matches("jmp    *").count();
-        assert!(pads >= 3 && pads == entries, "{plt}");
+        let bound = objdump_section(&program, ".plt.sec");
+        let lazy = objdump_section(&program, ".plt");
+        let pads = bound.matches("endbr64").count();
+        let entries = bound.matches("jmp    *").count();
+        assert!(pads >= 3 && pads == entries, "{bound}");
+        assert_eq!(lazy.matches("endbr64").count(), entries, "{lazy}");
     }
 }
 

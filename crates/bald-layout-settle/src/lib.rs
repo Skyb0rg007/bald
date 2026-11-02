@@ -79,10 +79,18 @@ pub fn settle<'link>(
         let eh_fits = count.is_none_or(|n| n == layout.synthetic.eh.fde_count);
         let plt_unwind = if let (Some(plan), Some(section)) = (&layout.synthetic.eh.generated, layout.synthetic.eh_sec)
         {
-            plan.hints(
-                layout.sections.outsecs[section].addr + layout.synthetic.eh.base,
-                layout.sections.outsecs[plan.section].addr,
-            )
+            let mut current = Some(plan.as_ref());
+            let mut result = hints.plt_unwind;
+            while let Some(plan) = current {
+                let next = plan.hints(
+                    layout.sections.outsecs[section].addr + layout.synthetic.eh.base,
+                    layout.sections.outsecs[plan.section].addr,
+                );
+                result.wide |= next.wide;
+                result.bias |= next.bias;
+                current = plan.next.as_deref();
+            }
+            result
         } else {
             hints.plt_unwind
         };
@@ -133,10 +141,12 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
     if !fits(eh_addr.wrapping_sub(4)) {
         return Ok(true);
     }
-    if let Some(plan) = &eh.generated
-        && (!fits(outsecs[plan.section].addr) || !fits(eh_addr + plan.fde_offset()))
-    {
-        return Ok(true);
+    let mut current = eh.generated.as_deref();
+    while let Some(plan) = current {
+        if !fits(outsecs[plan.section].addr) || !fits(eh_addr + plan.fde_offset()) {
+            return Ok(true);
+        }
+        current = plan.next.as_deref();
     }
     let mut sorted = None;
     for frag in &eh.frags {

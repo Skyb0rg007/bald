@@ -147,10 +147,12 @@ pub const PLT_ENTRY_SIZE: u64 = 16;
 /// from publishing PLT code without its loader slots or relocation records.
 #[derive(Clone, Copy, Debug)]
 pub struct PltSections {
+    /// Separate x86 IBT lazy resolver section; callable entries are in `.plt.sec`.
+    pub lazy: Option<OutputSectionId>,
     pub code: OutputSectionId,
     pub got: OutputSectionId,
     pub relocations: OutputSectionId,
-    /// PLT0's size: an x86-64 IBT PLT grows it to 32 bytes.
+    /// Bytes before callable entries; zero for the separate x86 IBT `.plt.sec`.
     pub header_size: u64,
     /// One entry's size: 16, but 20 on SH-4 and 24 for AArch64 `bti`/PAC.
     pub entry_size: u64,

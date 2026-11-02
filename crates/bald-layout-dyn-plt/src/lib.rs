@@ -83,6 +83,14 @@ pub fn configure_plt_relocations(
     } else {
         (b".plt".as_slice(), b".got.plt".as_slice())
     };
+    let split_ibt = x86 && ibt;
+    let lazy = split_ibt.then(|| {
+        let id = outsecs.get_payload_sec(b".plt", plt_flags, SHT_PROGBITS);
+        outsecs.secs[id].size = 16 + plt_count * 16;
+        outsecs.secs[id].set_generated_alignment(16);
+        id
+    });
+    let code_name = if split_ibt { b".plt.sec".as_slice() } else { code_name };
     let plt = outsecs.get_payload_sec(code_name, plt_flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[plt];
     section.flags |= plt_flags;
@@ -94,7 +102,7 @@ pub fn configure_plt_relocations(
         bald_x86_retpoline::plt_geometry(arch == Arch::X86_64, protection.bind_now);
     let header_size = match arch {
         _ if retpoline => retpoline_header,
-        Arch::X86_64 if ibt => 32,
+        _ if split_ibt => 0,
         Arch::Arm | Arch::ArmBe if protection.arm_thumb => 32,
         // ppc64's header carries a lazy-binding stub per entry, and its call
         // stubs are repeated for Power10 callers after the ordinary ones.
@@ -108,8 +116,8 @@ pub fn configure_plt_relocations(
     let aarch64 = arch.is_aarch64();
     let entry_size = if retpoline {
         retpoline_entry
-    } else if arch == Arch::X86 && ibt {
-        32
+    } else if split_ibt {
+        16
     } else if aarch64 && (protection.pads || protection.pac) {
         24
     } else if arch.is_arm() && protection.arm_long && !protection.arm_thumb {
@@ -128,6 +136,7 @@ pub fn configure_plt_relocations(
         return PltLayout {
             relocations: Some(rela_plt),
             sections: Some(PltSections {
+                lazy: None,
                 code: plt,
                 got: plt,
                 relocations: rela_plt,
@@ -159,6 +168,7 @@ pub fn configure_plt_relocations(
     PltLayout {
         relocations: Some(rela_plt),
         sections: Some(PltSections {
+            lazy,
             code: plt,
             got: got_plt,
             relocations: rela_plt,

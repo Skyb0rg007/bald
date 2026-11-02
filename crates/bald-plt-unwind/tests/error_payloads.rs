@@ -30,6 +30,7 @@ fn section(name: &[u8], size: u64) -> OutputSection {
 
 fn plt() -> PltSections {
     PltSections {
+        lazy: None,
         code: OutputSectionId::from_u32(0),
         got: OutputSectionId::from_u32(0),
         relocations: OutputSectionId::from_u32(0),

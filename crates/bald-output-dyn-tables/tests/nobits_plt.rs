@@ -97,6 +97,7 @@ fn each_omitted_stream_preserves_all_backed_streams_on_every_architecture() {
                 section(b".dynamic", 3072, 0x50000, 32),
             ];
             let descriptions = PltSections {
+                lazy: None,
                 thumb: false,
                 code: OutputSectionId::from_u32(0),
                 got: OutputSectionId::from_u32(if arch == Arch::Sparc64 { 0 } else { 1 }),

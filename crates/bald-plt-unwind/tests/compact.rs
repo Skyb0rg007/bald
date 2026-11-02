@@ -59,6 +59,7 @@ fn section(name: &[u8], addr: u64, size: u64) -> OutputSection {
 }
 fn plt() -> PltSections {
     PltSections {
+        lazy: None,
         code: OutputSectionId::from_u32(0),
         got: OutputSectionId::from_u32(0),
         relocations: OutputSectionId::from_u32(0),
@@ -159,4 +160,27 @@ fn biased_plt_keeps_the_correct_expression_even_if_later_layout_aligns_it() {
     let mut rows = Vec::new();
     bald_plt_unwind::write(&mut image, &biased, &output, &sections, &mut rows).unwrap();
     assert_eq!(image[plan.offset as usize + usize::from(plan.bias.unwrap().index)], 0x3f);
+}
+
+#[test]
+fn split_ibt_covers_both_bound_and_lazy_streams() {
+    let sections = [section(b".plt.sec", 0x1000, 32), section(b".plt", 0x1100, 48)];
+    let mut eh = EhFrames { input: bald_eh_frame_policy::Input::Gnu, size: 4, ..Default::default() };
+    let split = PltSections { lazy: Some(OutputSectionId::from_u32(1)), header_size: 0, ibt: true, ..plt() };
+    bald_plt_unwind::attach(&mut eh, split, &sections, (Arch::X86_64, &[], Hints::NONE)).unwrap();
+    assert_eq!(eh.fde_count, 2);
+    let bound = eh.generated.as_ref().unwrap();
+    let lazy = bound.next.as_ref().unwrap();
+    assert_eq!((bound.section.index(), bound.span), (0, 32));
+    assert_eq!((lazy.section.index(), lazy.span), (1, 48));
+    assert!(lazy.next.is_none());
+    // Bound stubs use the CIE's unchanged stack; the resolver program tracks its push.
+    assert!(bound.bytes[bound.pc_offset() + 9..usize::from(bound.len)].iter().all(|b| *b == 0));
+    assert_eq!(lazy.mask, 15);
+    let frame = section(b".eh_frame", 0x2000, eh.size);
+    let mut image = vec![0; eh.size as usize];
+    let mut rows = Vec::new();
+    bald_plt_unwind::write(&mut image, &eh, &frame, &sections, &mut rows).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.iter().map(|row| row.0).collect::<Vec<_>>(), [0x1000, 0x1100]);
 }

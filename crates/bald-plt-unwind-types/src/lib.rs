@@ -18,6 +18,7 @@ pub struct Bias {
 
 #[derive(Clone)]
 pub struct Plan {
+    pub next: Option<Box<Plan>>,
     pub offset: u64,
     pub section: OutputSectionId,
     pub span: u64,

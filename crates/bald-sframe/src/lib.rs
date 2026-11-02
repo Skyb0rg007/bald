@@ -78,6 +78,20 @@ impl Plan {
         (HEADER + (self.fdes.len() + self.synthetic.len()) * FDE) as u64 + self.fre_bytes
     }
 
+    /// Describe the lazy half of a split IBT PLT. Its resolver pushes the
+    /// relocation index after ENDBR, while PLT0 pushes the link map.
+    pub fn add_x86_64_ibt_lazy(&mut self, section: OutputSectionId, size: u64) {
+        const HEADER: &[u8] = &[0, CFA_SP, 16, 6, CFA_SP, 24];
+        const ENTRY: &[u8] = &[0, CFA_SP, 8, 9, CFA_SP, 16];
+        let Ok(entries) = u32::try_from(size.saturating_sub(16)) else { return };
+        for (offset, size, info, rep, fres) in [(0, 16, 0, 0, HEADER), (16, entries, FDE_PCMASK, 16, ENTRY)] {
+            if size != 0 {
+                self.fre_bytes += fres.len() as u64;
+                self.synthetic.push(Synthetic { section, offset, size, info, rep, fres });
+            }
+        }
+    }
+
     /// Describe an x86-64 `.plt` of `size` bytes, its header `header` bytes
     /// and its entries `entry` bytes, as GNU ld does: one FDE for the
     /// header, entered with the lazy entry's push done, and one whose FREs

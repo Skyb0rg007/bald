@@ -33,6 +33,19 @@ pub fn attach(
     sections: &[OutputSection],
     (arch, files, hints): (Arch, &[FileRef<'_>], Hints),
 ) -> Result<()> {
+    if let Some(lazy) = plt.lazy {
+        let resolver = PltSections { code: lazy, header_size: 16, entry_size: 16, ..plt };
+        attach_one(eh, resolver, sections, (arch, files, hints))?;
+    }
+    attach_one(eh, plt, sections, (arch, files, hints))
+}
+
+fn attach_one(
+    eh: &mut EhFrames,
+    plt: PltSections,
+    sections: &[OutputSection],
+    (arch, files, hints): (Arch, &[FileRef<'_>], Hints),
+) -> Result<()> {
     // Retpolines are an LLD extension. GNU ld has no such generated CFI.
     if eh.input != bald_eh_frame_policy::Input::Gnu || plt.retpoline || !matches!(arch, Arch::X86 | Arch::X86_64) {
         return Ok(());
@@ -46,6 +59,7 @@ pub fn attach(
     let word = if x64 { 8 } else { 4 };
     let (sp, ip) = if x64 { (7, 16) } else { (4, 8) };
     let mut plan = Box::new(Plan {
+        next: None,
         offset: eh.size.saturating_sub(4),
         section: plt.code,
         span,
@@ -129,14 +143,22 @@ pub fn attach(
         at += bytes.len();
         start
     };
-    if x64 && plt.ibt {
+    if plt.lazy.is_some() && plt.header_size == 0 {
+        // Bound .plt.sec stubs never change the stack: the CIE is sufficient.
+    } else if x64 && plt.ibt && plt.lazy.is_none() {
         // ENDBR; push r11; push link-map; jmp resolver. Bound entries push nothing.
         emit(&[0x46, 0x0e, 16, 0x46, 0x0e, 24, 0x54, 0x0e, 8]);
     } else {
         // PLT0 receives the lazy index; its push adds one further machine word.
         emit(&[0x0e, 2 * word, 0x46, 0x0e, 3 * word, 0x4a]);
-        let mask = if plt.ibt { 31 } else { 15 };
-        let pushed = if plt.ibt { 19 } else { 11 };
+        let mask = if plt.ibt && plt.lazy.is_none() { 31 } else { 15 };
+        let pushed = if plt.lazy.is_some() {
+            9
+        } else if plt.ibt {
+            19
+        } else {
+            11
+        };
         let expression = [
             0x70 + sp,
             word,
@@ -172,6 +194,7 @@ pub fn attach(
         .and_then(|n| n.checked_add(4))
         .ok_or_else(|| missing("generated PLT unwind size overflows"))?;
     eh.fde_count = eh.fde_count.checked_add(1).ok_or_else(|| missing("generated PLT FDE count overflows"))?;
+    plan.next = eh.generated.take();
     eh.generated = Some(plan);
     Ok(())
 }
@@ -185,9 +208,22 @@ pub fn write(
     sections: &[OutputSection],
     fdes: &mut Vec<(u64, u64)>,
 ) -> Result<()> {
-    let Some(plan) = &eh.generated else {
-        return Ok(());
-    };
+    let mut current = eh.generated.as_deref();
+    while let Some(plan) = current {
+        write_plan(out, eh, section, sections, fdes, plan)?;
+        current = plan.next.as_deref();
+    }
+    Ok(())
+}
+
+fn write_plan(
+    out: &mut [u8],
+    eh: &EhFrames,
+    section: &OutputSection,
+    sections: &[OutputSection],
+    fdes: &mut Vec<(u64, u64)>,
+    plan: &Plan,
+) -> Result<()> {
     let offset = eh.base.checked_add(plan.offset).ok_or_else(|| missing("PLT unwind offset overflows"))?;
     let file = section.offset.checked_add(offset).ok_or_else(|| missing("PLT unwind file offset overflows"))?;
     let at = usize::try_from(file).map_err(|error| integer(error, "PLT unwind file offset exceeds usize"))?;

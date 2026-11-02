@@ -124,9 +124,9 @@ fn the_plt_has_fdes_like_gnu_ld_gives_it() {
     for (name, object, flags, header, header_fres) in [
         ("lazy", &plain, &["-Wl,-z,lazy"][..], 16, 2),
         ("now", &plain, &["-Wl,-z,now"], 16, 2),
-        ("ibtplt", &plain, &["-Wl,-z,ibtplt"], 32, 3),
+        ("ibtplt", &plain, &["-Wl,-z,ibtplt"], 16, 2),
         // Distribution startup objects need not all carry IBT properties.
-        ("ibt", &ibt, &["-Wl,-z,ibt"], 32, 3),
+        ("ibt", &ibt, &["-Wl,-z,ibt"], 16, 2),
     ] {
         let (exe, _) = link(&t, name, &[object], flags);
         let sections = readelf_stdout(&["-SW"], &exe);
@@ -135,12 +135,19 @@ fn the_plt_has_fdes_like_gnu_ld_gives_it() {
         let plt = u64::from_str_radix(cols[2], 16).unwrap();
         let size = u32::from_str_radix(cols[4], 16).unwrap();
         assert_eq!(fde_at(&exe, plt), Some((header, header_fres, 0, 0)), "{name}: the PLT header");
-        let entry_fres = if header == 32 { 1 } else { 2 };
+        let entry_fres = 2;
         assert_eq!(
             fde_at(&exe, plt + u64::from(header)),
             Some((size - header, entry_fres, 0x10, 16)),
             "{name}: the PLT entries"
         );
+        if name.starts_with("ibt") {
+            let bound = sections.lines().find(|line| line.contains(" .plt.sec ")).unwrap();
+            let cols: Vec<&str> = bound.split_once(']').unwrap().1.split_whitespace().collect();
+            let address = u64::from_str_radix(cols[2], 16).unwrap();
+            let size = u32::from_str_radix(cols[4], 16).unwrap();
+            assert_eq!(fde_at(&exe, address), Some((size, 1, 0x10, 16)), "{name}: bound IBT entries");
+        }
         let (_, starts) = fde_starts(&exe);
         assert!(starts.is_sorted(), "{name}: {starts:x?}");
     }

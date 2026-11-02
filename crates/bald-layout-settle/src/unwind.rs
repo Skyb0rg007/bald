@@ -50,14 +50,18 @@ pub(super) fn needed(layout: &Layout<'_>) -> bool {
             first = Some((low, high));
         }
     }
-    if let Some(plan) = &eh.generated {
+    let mut current = eh.generated.as_deref();
+    while let Some(plan) = current {
         let pc = layout.sections.outsecs[plan.section].addr;
         if let Some(old) = first {
             if intervals.is_empty() {
                 intervals.push(old);
             }
             intervals.push((pc, pc));
+        } else {
+            first = Some((pc, pc));
         }
+        current = plan.next.as_deref();
     }
     intervals.sort_unstable();
     let mut high = None;

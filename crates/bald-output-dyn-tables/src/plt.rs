@@ -1,4 +1,5 @@
 mod nobits;
+mod split_ibt;
 use anyhow::Result;
 use bald_binary_write::{write_u32_le as write32, write_u64_le as write64};
 use bald_elf_types::Arch;
@@ -48,6 +49,16 @@ pub fn write(out: &mut [u8], arch: Arch, outsecs: &[OutputSection], pic: bool, l
     let plt = &outsecs[sections.code];
     let got_plt = &outsecs[sections.got];
     let rela_plt = &outsecs[sections.relocations];
+    if let Some(lazy) = sections.lazy {
+        return split_ibt::write(
+            out,
+            arch,
+            [plt, &outsecs[lazy], got_plt, rela_plt],
+            pic,
+            layout,
+            outsecs[layout.dynamic_sec].addr,
+        );
+    }
     let streams = [plt, got_plt, rela_plt];
     let emission = Emission { arch, pic, layout, sections, dynamic_addr: outsecs[layout.dynamic_sec].addr };
     if streams.iter().any(|section| section.is_nobits()) {

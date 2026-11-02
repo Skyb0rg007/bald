@@ -597,8 +597,10 @@ pub fn fde_locations<'link>(
     for (pc, record) in written.fdes {
         visit(pc, record)?;
     }
-    if let Some(plan) = &layout.eh.generated {
+    let mut current = layout.eh.generated.as_deref();
+    while let Some(plan) = current {
         visit(layout.outsecs[plan.section].addr, osec.addr + layout.eh.base + plan.fde_offset())?;
+        current = plan.next.as_deref();
     }
     Ok(())
 }

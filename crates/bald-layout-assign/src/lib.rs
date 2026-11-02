@@ -1,4 +1,3 @@
-mod plt_symbols;
 mod registers;
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
@@ -577,16 +576,6 @@ pub fn assign_addresses<'link>(
         number_locals(storage, &mut local_chunks);
     }
     let mut global_syms = global_syms;
-    if prep.emit_symtab
-        && !options.discard_locals
-        && options.retain_symbols.is_none()
-        && !options.finish.lld
-        && options.sections.arch == bald_elf_types::Arch::X86_64
-        && let Some(labels) = plt_symbols::labels(storage, resolution, &layout, &prep.sec_shndx)
-    {
-        local_chunks.push(labels);
-        local_idxs.push(&[]);
-    }
     if prep.emit_symtab && options.sections.arch == bald_elf_types::Arch::Sparc64 {
         registers::append(files, &mut global_syms, &mut global_origins, prep.record_origins)?;
     }

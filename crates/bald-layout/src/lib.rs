@@ -720,6 +720,9 @@ fn prepare<'link>(
     if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
         && options.scan.arch == bald_elf_types::Arch::X86_64
     {
+        if let Some(lazy) = plt.lazy {
+            (sframe.value).add_x86_64_ibt_lazy(lazy, bin.outsecs.secs[lazy].size);
+        }
         let size = bin.outsecs.secs[plt.code].size;
         (sframe.value).add_x86_64_plt(plt.code, size, plt.header_size, plt.entry_size, plt.ibt);
         bin.outsecs.secs[sframe.section].size = sframe.value.size();
