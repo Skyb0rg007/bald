@@ -61,33 +61,38 @@ fn lto_plugin_claim_and_codegen_share_one_isolated_session() {
     }
     assert!(!generated.exists(), "worker cleanup did not run");
     assert_eq!(run(&exe).status.code(), Some(42));
-    let second_ir = t.path("second.bc");
-    std::fs::write(&second_ir, b"BC\xc0\xde").unwrap();
-    for fail_second in [false, true] {
-        std::fs::copy(&native, &generated).unwrap();
-        let mut command = Command::new(bald_executable());
-        command
-            .args(["--no-fork", "--threads=4", "--entry=_start", "--plugin"])
-            .arg(&plugin)
-            .args([&ir, &second_ir])
-            .arg("-o")
-            .arg(&exe)
-            .env("BALD_TEST_PLUGIN_NATIVE", &generated);
-        if fail_second {
-            command.env("BALD_TEST_PLUGIN_FAIL_SECOND", "1");
+    if Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
+        // Real symbol tables bypass opaque reconstruction and exercise batching.
+        let first_ir = compile_with(&t, "clang", &["-O1", "-flto"], "first-ir.c", "void _start(void) {}");
+        let second_ir = compile_with(&t, "clang", &["-O1", "-flto"], "second-ir.c", "int unused(void) { return 0; }");
+        for fail_second in [false, true] {
+            std::fs::copy(&native, &generated).unwrap();
+            let mut command = Command::new(bald_executable());
+            command
+                .args(["--no-fork", "--threads=4", "--entry=_start", "--plugin"])
+                .arg(&plugin)
+                .args([&first_ir, &second_ir])
+                .arg("-o")
+                .arg(&exe)
+                .env("BALD_TEST_PLUGIN_NATIVE", &generated);
+            if fail_second {
+                command.env("BALD_TEST_PLUGIN_FAIL_SECOND", "1");
+            }
+            let output = command.output().unwrap();
+            if fail_second {
+                assert!(!output.status.success());
+            } else {
+                assert_success(&output);
+                assert_eq!(run(&exe).status.code(), Some(42));
+            }
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            for (event, count) in [("load ", 1), ("claim ", 2), ("cleanup ", 1)] {
+                assert_eq!(stdout.lines().filter(|line| line.starts_with(event)).count(), count, "{stdout}");
+            }
+            assert!(!generated.exists(), "batch failure did not clean generated files");
         }
-        let output = command.output().unwrap();
-        if fail_second {
-            assert!(!output.status.success());
-        } else {
-            assert_success(&output);
-            assert_eq!(run(&exe).status.code(), Some(42));
-        }
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        for (event, count) in [("load ", 1), ("claim ", 2), ("cleanup ", 1)] {
-            assert_eq!(stdout.lines().filter(|line| line.starts_with(event)).count(), count, "{stdout}");
-        }
-        assert!(!generated.exists(), "batch failure did not clean generated files");
+    } else {
+        eprintln!("skipping: Clang unavailable for batched plugin claims");
     }
     // The prestarted session is consumed by a plugin that declines the input;
     // the second plugin must then use the late exec path with independent state.
