@@ -1302,7 +1302,6 @@ dependencies = [
 name = "bald-eh-frame"
 version = "1.0.0"
 dependencies = [
- "bald-elf-types",
  "anyhow",
  "bald-args-diagnostics",
  "bald-binary-read",
@@ -1311,6 +1310,7 @@ dependencies = [
  "bald-eh-frame-policy",
  "bald-eh-frame-read",
  "bald-elf-abi",
+ "bald-elf-types",
  "bald-error",
  "bald-got-types",
  "bald-input-types",
