@@ -147,9 +147,13 @@ def main():
     composition = root / 'composition.ld'
     composition.write_text('SECTIONS { . = 0x400000; .text : { *(.text) }\n'
                            f'INCLUDE {child_script}\n}}\n')
+    gnu_exports = root / 'exports.ld'
+    gnu_exports.write_text('AUDIT_1 { global: foo*; local: *; };\n')
     cases = {
         'elf': ('bald', [elf]),
         'elf-memory': ('bald', ['-T', str(script), elf]),
+        'gnu-shared-gc': ('bald', ['-shared', '--gc-sections', '--version-script',
+                                  str(gnu_exports), provider]),
         'macho-got': ('ld64.lld', ['-dylib', '-arch', 'x86_64', '-platform_version',
                                  'macos', '11', '11', '-no_uuid', '-install_name', 'audit.dylib', macho]),
         'pe-cfg': ('lld-link', ['/dll', '/noentry', '/nodefaultlib', '/guard:cf', pe,
