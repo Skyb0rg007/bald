@@ -434,7 +434,21 @@ pub fn prepare<'link>(
         }
     }
     if let Some(dynamic) = &dyn_info {
-        let section = |name: &[u8]| by_name.get(name).copied();
+        let readonly_storage = (opts.script.is_some() && dynamic.metadata.copies.iter().any(|copy| copy.readonly))
+            .then(|| {
+                outsecs
+                    .iter()
+                    .position(|section| section.name.as_ref() == b".data.rel.ro" && section.backend_metadata.produced())
+                    .map(OutputSectionId::from_usize_unchecked)
+            })
+            .flatten();
+        let section = |name: &[u8]| {
+            if name == b".data.rel.ro" {
+                readonly_storage.or_else(|| by_name.get(name).copied())
+            } else {
+                by_name.get(name).copied()
+            }
+        };
         bald_layout_script_imports::add(opts.script, resolution, dynamic, section, &mut script_objsyms);
     }
     let completed = dyn_info

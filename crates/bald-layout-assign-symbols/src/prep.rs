@@ -406,9 +406,17 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     .then_some(gp_anchor);
     // Convert COPY offsets to absolute .bss addresses.
     if let Some(d) = dyn_info.as_mut() {
+        let readonly_storage = (script.is_some() && d.metadata.copies.iter().any(|copy| copy.readonly)).then(|| {
+            outsecs
+                .iter()
+                .find(|section| section.name.as_ref() == b".data.rel.ro" && section.backend_metadata.produced())
+                .or_else(|| by_name.get(b".data.rel.ro".as_slice()).map(|id| &outsecs[*id]))
+                .map_or(0, |section| section.addr)
+        });
         for copy in &mut d.metadata.copies {
             copy.address += if copy.readonly {
-                by_name.get(b".data.rel.ro".as_slice()).map_or(0, |s| outsecs[*s].addr)
+                readonly_storage
+                    .unwrap_or_else(|| by_name.get(b".data.rel.ro".as_slice()).map_or(0, |s| outsecs[*s].addr))
             } else {
                 by_name
                     .get(b".dynbss".as_slice())

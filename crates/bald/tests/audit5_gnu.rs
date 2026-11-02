@@ -239,3 +239,64 @@ fn gnu_script_keeps_read_only_copy_relocations_in_relro() {
          PT_GNU_RELRO [{start:#x}, {end:#x}); GNU ld 2.44 places it inside"
     );
 }
+
+/// Generated read-only storage must share a selector with ordinary inputs,
+/// including when the script gives their output a different name. Its COPY
+/// address must follow the generated block's actual position, not the host's
+/// start or the default orphan address.
+#[test]
+fn gnu_script_places_read_only_copies_with_regular_inputs_and_renamed_hosts() {
+    if !x86_64_tools() {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::write(t.path("lib.c"), "const int table[4] = {1, 2, 3, 4};\n").unwrap();
+    std::fs::write(
+        t.path("main.c"),
+        "#include <stdio.h>\nextern const int table[4];\n\
+         int anchor __attribute__((section(\".data.rel.ro\"))) = 42;\n\
+         int main(void) { printf(\"%d %d\\n\", table[2], anchor); return 0; }\n",
+    )
+    .unwrap();
+    gcc_ok(&t, &["-shared", "-fPIC", "lib.c", "-o", "libt.so"]);
+    let rpath = format!("-Wl,-rpath,{}", t.path("").display());
+    for host in [".data.rel.ro", ".copied", "orphan"] {
+        let mut script = RELRO_SCRIPT.replace(
+            ".data.rel.ro : { *(.data.rel.ro.local*) *(.data.rel.ro .data.rel.ro.*) }",
+            &format!("{host} : {{ LONG(0x12345678) *(.data.rel.ro.local*) *(.data.rel.ro .data.rel.ro.*) }}"),
+        );
+        if host == "orphan" {
+            script = script
+                .replace("orphan : { LONG(0x12345678) *(.data.rel.ro.local*) *(.data.rel.ro .data.rel.ro.*) }", "")
+                .replace(".data : { *(.data .data.*) }", ".data : { *(.data) }");
+        }
+        std::fs::write(t.path("relro.lds"), script).unwrap();
+        gcc_ok(&t, &["-O2", "-no-pie", "-fno-pic", "main.c", "-L.", "-lt", &rpath, "-Wl,-T,relro.lds", "-o", "main"]);
+        let reference = Command::new("gcc")
+            .current_dir(t.path(""))
+            .args(["-O2", "-no-pie", "-fno-pic", "main.c", "-L.", "-lt", &rpath, "-Wl,-T,relro.lds", "-o", "reference"])
+            .output()
+            .expect("run GNU reference gcc");
+        assert!(reference.status.success(), "{}", String::from_utf8_lossy(&reference.stderr));
+        let reference_run = Command::new(t.path("reference")).output().expect("run reference program");
+        assert_eq!(String::from_utf8_lossy(&reference_run.stdout), "3 42\n");
+        let image = t.path("main");
+        let run = Command::new(&image).output().expect("run program");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "3 42\n", "{host}: {:?}", run.status);
+        if host == "orphan" {
+            continue;
+        }
+        let (relocs, _) = readelf(&["-rW"], &image);
+        let copy = relocs.lines().find(|line| line.contains("R_X86_64_COPY") && line.contains("table")).unwrap();
+        let copy_at = hex(copy.split_whitespace().next().unwrap());
+        let (start, end) = relro(&image);
+        assert!((start..end).contains(&copy_at), "{host}: COPY {copy_at:#x} outside RELRO {start:#x}..{end:#x}");
+        assert!(copy_at >= section_addr(&image, host) + 4, "COPY overlaps the scripted LONG");
+        let (reference_relocs, _) = readelf(&["-rW"], &t.path("reference"));
+        let reference_copy =
+            reference_relocs.lines().find(|line| line.contains("R_X86_64_COPY") && line.contains("table")).unwrap();
+        let reference_at = hex(reference_copy.split_whitespace().next().unwrap());
+        let (reference_start, reference_end) = relro(&t.path("reference"));
+        assert!((reference_start..reference_end).contains(&reference_at));
+    }
+}

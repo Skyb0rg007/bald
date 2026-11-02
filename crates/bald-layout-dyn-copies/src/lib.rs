@@ -166,13 +166,19 @@ pub fn allocate(
         } else {
             (if scripted_bss { b".dynbss" } else { b".bss" }, SHT_NOBITS)
         };
-        let id = outsecs.get_sec(name, SHF_ALLOC | SHF_WRITE, ty);
+        let id = if scripted_bss && slot.readonly {
+            // Keep COPY storage distinct from regular inputs and script data,
+            // so replay places the generated block once at its pattern.
+            outsecs.get_payload_sec(name, SHF_ALLOC | SHF_WRITE, ty)
+        } else {
+            outsecs.get_sec(name, SHF_ALLOC | SHF_WRITE, ty)
+        };
         let section = &mut outsecs.secs[id];
         section.align = section.align.max(slot.alignment);
         section.size = align_up(section.size, slot.alignment);
         addresses.push(section.size);
         section.size += slot.size;
-        if scripted_bss && !slot.readonly {
+        if scripted_bss {
             section.set_generated_alignment(section.align);
         }
         match slot.largest {

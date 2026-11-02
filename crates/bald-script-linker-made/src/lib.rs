@@ -49,6 +49,9 @@ linker_made! {
     (b".eh_frame_hdr", SHF_ALLOC),
     (b".eh_frame", SHF_ALLOC),
     (b".dynbss", SHF_ALLOC | SHF_WRITE),
+    // Read-only COPY storage is a backend input even with no regular
+    // .data.rel.ro contributions; script patterns must retain its host.
+    (b".data.rel.ro", SHF_ALLOC | SHF_WRITE),
     (b".dynamic", SHF_ALLOC | SHF_WRITE),
     (b".got", SHF_ALLOC | SHF_WRITE),
     (b".got.plt", SHF_ALLOC | SHF_WRITE),
