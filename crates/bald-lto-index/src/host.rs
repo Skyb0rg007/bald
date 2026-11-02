@@ -34,6 +34,23 @@ impl<'a> Host<'a> {
             anyhow::bail!("isolated GNU LTO plugins require Unix")
         }
     }
+    pub fn is_isolated(&self) -> bool {
+        #[cfg(unix)]
+        {
+            matches!(&self.0, Kind::Isolated(_))
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+    pub fn claim_many(&mut self, inputs: &[(&str, &'a [u8])]) -> Result<Vec<Option<usize>>> {
+        match &mut self.0 {
+            Kind::Local(plugin) => inputs.iter().map(|(name, data)| plugin.claim(name, data)).collect(),
+            #[cfg(unix)]
+            Kind::Isolated(plugin) => plugin.claim_many(inputs),
+        }
+    }
     pub fn claim(&mut self, name: &str, data: &'a [u8]) -> Result<Option<usize>> {
         match &mut self.0 {
             Kind::Local(plugin) => plugin.claim(name, data),

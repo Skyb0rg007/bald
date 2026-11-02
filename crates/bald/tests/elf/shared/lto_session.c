@@ -10,12 +10,14 @@ struct sym { char *name, *version; unsigned char def, type, kind, unused;
 struct tv { int tag; union { int val; const char *string; void *ptr; } u; };
 static int (*add)(void *, int, const struct sym *);
 static int (*addfile)(const char *);
-static int decline;
+static int decline, claims;
 static void log_event(const char *event) { printf("%s %ld\n",event,(long)getpid()); fflush(stdout); }
 static int claim(const struct file *f, int *claimed) {
   struct sym s={.name="_start",.def=0};
   log_event("claim"); *claimed=!decline;
   if(decline) return 0;
+  s.name=claims++ ? "unused" : "_start";
+  if(claims==2 && getenv("BALD_TEST_PLUGIN_FAIL_SECOND")) return 3;
   if(getenv("BALD_TEST_PLUGIN_FAIL_CLAIM")) return 3;
   return add(f->handle,1,&s);
 }

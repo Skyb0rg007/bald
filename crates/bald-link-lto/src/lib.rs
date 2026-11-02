@@ -169,6 +169,16 @@ struct ClaimedInputs<'link, 'names> {
     comdats: Option<Selection>,
     temporary_directory: Option<tempfile::TempDir>,
 }
+fn next_claim_name<'link>(
+    unit: &bald_input_types::LtoUnit<'link>,
+    names: &mut FxHashMap<std::borrow::Cow<'link, str>, usize>,
+    lld: bool,
+) -> String {
+    let base = module_name(unit.name, unit.archive_name_len, unit.archive_offset, lld);
+    let seen = names.entry(base.clone()).or_default();
+    *seen += 1;
+    if *seen == 1 { base.into_owned() } else { format!("{base}#{seen}") }
+}
 fn claim_inputs<'link: 'names, 'names>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
@@ -252,26 +262,42 @@ fn claim_inputs<'link: 'names, 'names>(
     }
     let mut claim_names: FxHashMap<std::borrow::Cow<'_, str>, usize> = FxHashMap::default();
     let index_order = selection.and_then(|selection| selection.index_order.as_deref());
-    for (index, unit) in bald_link_lto_generated::index_order::inputs(raw, index_order) {
+    let batch = plugins.len() == 1 && reconstructed.is_none() && plugins[0].plugin.is_isolated();
+    let mut prepared = std::collections::VecDeque::new();
+    let mut inputs = bald_link_lto_generated::index_order::inputs(raw, index_order);
+    while let Some((index, unit)) = inputs.next() {
         let place = Place { index, extracted: selection.map_or(0, |selection| selection.extracted[index]) };
         match unit {
             RawInput::Lto(unit) => {
-                let base_name = module_name(
-                    unit.name,
-                    unit.archive_name_len,
-                    unit.archive_offset,
-                    symbol_options.extraction.ld_lld,
-                );
-                let seen = claim_names.entry(base_name.clone()).or_default();
-                *seen += 1;
-                let claim_name = if *seen == 1 { base_name.into_owned() } else { format!("{base_name}#{seen}") };
+                if batch && prepared.is_empty() {
+                    let following = inputs.lto_prefix();
+                    if !following.is_empty() {
+                        let names: Vec<_> = std::iter::once(unit)
+                            .chain(following)
+                            .map(|unit| {
+                                (next_claim_name(unit, &mut claim_names, symbol_options.extraction.ld_lld), unit.data)
+                            })
+                            .collect();
+                        let views: Vec<_> = names.iter().map(|(name, data)| (name.as_str(), *data)).collect();
+                        let handles = plugins[0].plugin.claim_many(&views)?;
+                        prepared.extend(names.into_iter().zip(handles).map(|((name, _), handle)| (name, handle)));
+                    }
+                }
+                let (claim_name, preclaimed) = match prepared.pop_front() {
+                    Some((name, handle)) => (name, Some(handle)),
+                    None => (next_claim_name(unit, &mut claim_names, symbol_options.extraction.ld_lld), None),
+                };
                 let mut claim = reconstructed.as_mut().and_then(|claims| claims.take(unit, plugins));
                 for (owner, setup) in plugins.iter_mut().enumerate() {
                     if claim.is_some() {
                         break;
                     }
                     let name = if setup.gcc { extract(unit.name, unit.data, index)? } else { claim_name.clone() };
-                    if let Some(handle) = setup.plugin.claim(&name, unit.data)? {
+                    let handle = match preclaimed {
+                        Some(handle) => handle,
+                        None => setup.plugin.claim(&name, unit.data)?,
+                    };
+                    if let Some(handle) = handle {
                         if let Some(index) = &mut setup.index {
                             index.inputs.push((handle, name, unit.data));
                         }

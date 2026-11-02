@@ -1,5 +1,5 @@
 //! Public ThinLTO input order follows loading, independently of resolution positions.
-use bald_input_types::RawInput;
+use bald_input_types::{LtoUnit, RawInput};
 use bald_resolve_scan_order::ScanOrder;
 
 pub fn ranks(
@@ -30,7 +30,7 @@ pub fn ranks(
 }
 
 pub enum Inputs<'link> {
-    Physical(std::iter::Enumerate<std::vec::IntoIter<RawInput<'link>>>),
+    Physical { position: usize, inputs: std::vec::IntoIter<RawInput<'link>> },
     Indexed(std::vec::IntoIter<(usize, RawInput<'link>)>),
 }
 impl<'link> Iterator for Inputs<'link> {
@@ -38,19 +38,55 @@ impl<'link> Iterator for Inputs<'link> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         match self {
-            Self::Physical(inputs) => inputs.next(),
+            Self::Physical { position, inputs } => {
+                let unit = inputs.next()?;
+                let index = *position;
+                *position += 1;
+                Some((index, unit))
+            }
             Self::Indexed(inputs) => inputs.next(),
         }
     }
 }
 pub fn inputs<'link>(raw: Vec<RawInput<'link>>, ranks: Option<&[usize]>) -> Inputs<'link> {
-    let inputs = raw.into_iter().enumerate();
     match ranks {
-        None => Inputs::Physical(inputs),
+        None => Inputs::Physical { position: 0, inputs: raw.into_iter() },
         Some(ranks) => {
-            let mut inputs: Vec<_> = inputs.collect();
+            let mut inputs: Vec<_> = raw.into_iter().enumerate().collect();
             inputs.sort_by_key(|&(index, _)| ranks[index]);
             Inputs::Indexed(inputs.into_iter())
         }
+    }
+}
+
+impl<'link> Inputs<'link> {
+    /// Borrow the next contiguous IR run without copying or consuming inputs.
+    pub fn lto_prefix(&self) -> Vec<&'link LtoUnit<'link>> {
+        let mut units = Vec::new();
+        let mut push = |input: &RawInput<'link>| {
+            if let RawInput::Lto(unit) = input {
+                units.push(*unit);
+                true
+            } else {
+                false
+            }
+        };
+        match self {
+            Self::Physical { inputs, .. } => {
+                for input in inputs.as_slice() {
+                    if !push(input) {
+                        break;
+                    }
+                }
+            }
+            Self::Indexed(inputs) => {
+                for (_, input) in inputs.as_slice() {
+                    if !push(input) {
+                        break;
+                    }
+                }
+            }
+        }
+        units
     }
 }

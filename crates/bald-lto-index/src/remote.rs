@@ -64,12 +64,22 @@ impl Remote {
         Ok(remote)
     }
     pub fn claim(&mut self, name: &str, data: &[u8]) -> Result<Option<usize>> {
+        Ok(self.claim_many(&[(name, data)])?[0])
+    }
+    pub fn claim_many(&mut self, inputs: &[(&str, &[u8])]) -> Result<Vec<Option<usize>>> {
         let io = self.channel.as_mut().context("isolated LTO session is closed")?;
         number(&mut io.output, CLAIM)?;
-        bytes(&mut io.output, name.as_bytes())?;
-        bytes(&mut io.output, data)?;
+        number(&mut io.output, inputs.len())?;
+        for (name, data) in inputs {
+            bytes(&mut io.output, name.as_bytes())?;
+            bytes(&mut io.output, data)?;
+        }
         io.output.flush()?;
         response(&mut io.input)?;
+        (0..inputs.len()).map(|_| self.read_claim()).collect()
+    }
+    fn read_claim(&mut self) -> Result<Option<usize>> {
+        let io = self.channel.as_mut().context("isolated LTO session is closed")?;
         self.offers += 1;
         let handle = read_number(&mut io.input)?;
         if handle == 0 {
@@ -169,30 +179,36 @@ pub fn serve_file(channel: File) -> Result<()> {
         loop {
             match read_number(&mut input)? {
                 CLAIM => {
-                    let name = read_string(&mut input)?;
-                    // The dedicated worker owns one link. Retain all views until
-                    // process exit because the plugin can reread them at codegen.
-                    let data = Box::leak(read_bytes(&mut input)?.into_boxed_slice());
-                    let handle = plugin.claim(&name, data)?;
-                    number(&mut output, 0)?;
-                    number(&mut output, handle.map_or(0, |h| h + 1))?;
-                    if let Some(handle) = handle {
-                        let symbols = plugin.take_symbols(handle);
-                        number(&mut output, symbols.len())?;
-                        for symbol in symbols {
-                            bytes(&mut output, &symbol.name)?;
-                            number(&mut output, usize::from(symbol.kind))?;
-                            number(&mut output, usize::from(symbol.visibility))?;
-                            wide(&mut output, symbol.size)?;
-                            number(&mut output, usize::from(symbol.has_comdat))?;
-                        }
-                        let keys = plugin.comdat_keys(handle);
-                        number(&mut output, keys.len())?;
-                        for (index, key) in keys {
-                            number(&mut output, *index)?;
-                            bytes(&mut output, key)?;
+                    // Drain requests before replying: a full response socket
+                    // must never block the peer while it is still sending IR.
+                    let mut replies = Vec::new();
+                    for _ in 0..count(&mut input)? {
+                        let name = read_string(&mut input)?;
+                        // The dedicated worker owns one link. Retain all views until
+                        // process exit because the plugin can reread them at codegen.
+                        let data = Box::leak(read_bytes(&mut input)?.into_boxed_slice());
+                        let handle = plugin.claim(&name, data)?;
+                        number(&mut replies, handle.map_or(0, |h| h + 1))?;
+                        if let Some(handle) = handle {
+                            let symbols = plugin.take_symbols(handle);
+                            number(&mut replies, symbols.len())?;
+                            for symbol in symbols {
+                                bytes(&mut replies, &symbol.name)?;
+                                number(&mut replies, usize::from(symbol.kind))?;
+                                number(&mut replies, usize::from(symbol.visibility))?;
+                                wide(&mut replies, symbol.size)?;
+                                number(&mut replies, usize::from(symbol.has_comdat))?;
+                            }
+                            let keys = plugin.comdat_keys(handle);
+                            number(&mut replies, keys.len())?;
+                            for (index, key) in keys {
+                                number(&mut replies, *index)?;
+                                bytes(&mut replies, key)?;
+                            }
                         }
                     }
+                    number(&mut output, 0)?;
+                    output.write_all(&replies)?;
                 }
                 FINISH => {
                     let resolutions = (0..count(&mut input)?)
