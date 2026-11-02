@@ -739,6 +739,12 @@ pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
         EM_X86_64, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTOFF64, R_X86_64_PC8,
         R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
     };
+    if machine == bald_elf_types::EM_RISCV {
+        // A fixed-address LUI materializes the canonical stub, not the
+        // resolver result; its GOT reference must retain a separate slot.
+        const R_RISCV_RVC_LUI: u32 = 46;
+        return matches!(kind, bald_elf_types::R_RISCV_HI20 | R_RISCV_RVC_LUI);
+    }
     if machine == bald_elf_types::EM_386 {
         return matches!(
             kind,
