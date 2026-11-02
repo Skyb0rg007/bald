@@ -32,7 +32,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             emit_global_relocs,
             function_count,
             mut code_offsets,
-            code_offset,
+            mut code_offset,
             custom_strings,
             custom_offsets,
             custom_sizes: _,
@@ -74,7 +74,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         resolution_cache,
         retained_dwarf: _,
         runtime_exports,
-        signature_stubs: _,
+        signature_stubs,
         stack_top,
         strings,
         symbols,
@@ -108,11 +108,21 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             .collect();
         ensure!(missing.is_empty(), "{}", missing.join("\n"));
     }
+    let signature_prefix = if signature_stubs.is_empty() {
+        0
+    } else {
+        let chunks: hashbrown::HashSet<_> = signature_stubs
+            .iter()
+            .map(|&(oi, si)| (oi, objects[oi].symbols[si].index as usize - objects[oi].imports.len()))
+            .collect();
+        functions.iter().take_while(|r| chunks.contains(*r)).count()
+    };
     bald_wasm_used_types::retain(bald_wasm_used_types::Uses {
         opts,
         objects,
         active: &active,
         functions: &functions,
+        signature_prefix,
         live_tags: &live_tags,
         live_globals: &live_globals,
         global_imports: &mut global_imports,
@@ -141,6 +151,11 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             synthetic_global_ids.iter().map(|(name, &id)| (name.clone(), global_imports.len() as u64 + u64::from(id))),
         )
         .collect();
+    let (memory_base, table_base) = if opts.pic() {
+        (synthetic_global_indices["__memory_base"] as u32, synthetic_global_indices["__table_base"] as u32)
+    } else {
+        (0, 1)
+    };
     let call_imports = if opts.shared {
         bald_wasm_import_names::weak_call_indices(opts, objects, &symbols, &imports)
     } else {
@@ -295,12 +310,15 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             if patcher.is_stub(values[&r]) {
                 (None, 0)
             } else {
-                (Some(1), *table_ids.for_symbol(Some(r), values[&r]).expect("missing function table index"))
+                (Some(table_base), *table_ids.for_symbol(Some(r), values[&r]).expect("missing function table index"))
             }
         } else {
             // Undefined data not imported (hidden weak) is at address zero,
             // not relative to __memory_base.
-            (((!symbol.absolute() && !symbol.undefined()) || r.0 == synthetic_object).then_some(0), values[&r])
+            (
+                ((!symbol.absolute() && !symbol.undefined()) || r.0 == synthetic_object).then_some(memory_base),
+                values[&r],
+            )
         };
         let mut offset = value.wrapping_add(addend as u64);
         if symbol.kind == 1 && !symbol.undefined() && !symbol.common() && !symbol.absolute() {
@@ -443,19 +461,12 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         uint(&mut p, output_data_count);
         section(&mut output, 12, &p);
     }
-    // Size the small synthesized suffix before reserving the native body
-    // span. Its errors are reported only after native emission, which has
-    // first-error precedence.
+    // Linker functions precede native code; command wrappers follow it.
+    // Build their small prefix before reserving the native body span.
     // Constructors run in priority order, input order within one.
     constructors.sort_by_key(|(priority, _)| *priority);
     let code_tail = (|| -> Result<Vec<u8>> {
         let mut tail = Vec::new();
-        for _ in &weak_functions {
-            blob(&mut tail, TRAP_BODY);
-        }
-        if tls_id.is_some() {
-            blob(&mut tail, &bald_wasm_runtime::runtime::init_tls(&segments, &tls, memory64));
-        }
         if emit_ctors {
             let mut body = vec![0];
             for &(_, r) in &constructors {
@@ -468,13 +479,22 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             body.push(0x0b);
             blob(&mut tail, &body);
         }
-        for (_, body) in wrappers {
-            blob(&mut tail, &body);
+        if tls_id.is_some() {
+            blob(&mut tail, &bald_wasm_runtime::runtime::init_tls(&segments, &tls, memory64));
+        }
+        for _ in &weak_functions {
+            blob(&mut tail, TRAP_BODY);
         }
         if opts.shared_memory && emit_memory_init {
             blob(
                 &mut tail,
-                &bald_wasm_runtime::runtime::init_memory(&segments, init_flag, &tls, memory64, opts.pic().then_some(0)),
+                &bald_wasm_runtime::runtime::init_memory(
+                    &segments,
+                    init_flag,
+                    &tls,
+                    memory64,
+                    opts.pic().then_some(memory_base),
+                ),
             );
         }
         if opts.cooperative_threading && emit_memory_init {
@@ -485,16 +505,20 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     &tls,
                     initialize_imported_bss,
                     memory64,
-                    opts.pic().then_some(0),
+                    opts.pic().then_some(memory_base),
                 ),
             );
         } else if initialize_imported_bss && !opts.shared_memory {
-            blob(&mut tail, &bald_wasm_runtime::runtime::init_bss(&segments, memory64, opts.pic().then_some(0)));
+            blob(
+                &mut tail,
+                &bald_wasm_runtime::runtime::init_bss(&segments, memory64, opts.pic().then_some(memory_base)),
+            );
         }
         if opts.pic() {
             // Without shared memory the TLS block is ordinary module data:
             // __tls_base and TLS GOT entries are __memory_base-relative.
-            let tls_base = bald_wasm_shared::shared::Address { global: Some(0), offset: tls_base, got: false };
+            let tls_base =
+                bald_wasm_shared::shared::Address { global: Some(memory_base), offset: tls_base, got: false };
             let initializers: Vec<_> = (startup_tls_base.then_some((tls.global, tls_base)))
                 .into_iter()
                 .chain(
@@ -523,10 +547,16 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 }
             }
             if emit_data_relocs {
-                blob(&mut tail, &bald_wasm_shared::shared::apply_relocations(&[], &stores, Some(0), memory64));
+                blob(
+                    &mut tail,
+                    &bald_wasm_shared::shared::apply_relocations(&[], &stores, Some(memory_base), memory64),
+                );
             }
             if emit_global_relocs {
-                blob(&mut tail, &bald_wasm_shared::shared::apply_relocations(&initializers, &[], Some(0), memory64));
+                blob(
+                    &mut tail,
+                    &bald_wasm_shared::shared::apply_relocations(&initializers, &[], Some(memory_base), memory64),
+                );
                 // As in wasm-ld, __wasm_start applies the global relocations,
                 // then initializes memory.
                 if emit_memory_init {
@@ -561,7 +591,16 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         }
         Ok(tail)
     })();
+    let code_prefix = code_tail?;
+    let prefix_len = u32::try_from(code_prefix.len()).context("code section overflow")?;
+    code_offsets.shift(prefix_len)?;
+    code_offset = code_offset.checked_add(prefix_len).context("code section overflow")?;
+    let mut code_tail = Vec::new();
+    for (_, body) in wrappers {
+        blob(&mut code_tail, &body);
+    }
     bald_wasm_image_code::emit(bald_wasm_image_code::Input {
+        code_prefix: &code_prefix,
         code_offset,
         function_count,
         functions: &functions,
@@ -573,7 +612,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         patcher: &patcher,
         output: &mut output,
         p: &mut p,
-        code_tail,
+        code_tail: Ok(code_tail),
         compressed_bodies: &compressed_bodies,
         output_data_count,
         output_segments: &output_segments,
@@ -621,7 +660,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 let start = segment.runtime.address as usize;
                 merged[start..start + segment.bytes.len()].copy_from_slice(&segment.bytes);
             }
-            p.extend([0, 0x23, 0, 0x0b]);
+            p.extend([0, 0x23]);
+            uint(&mut p, memory_base);
+            p.push(0x0b);
             blob(&mut p, &merged);
         }
         for segment in (output_segments.iter()).filter(|s| pic_templates && s.runtime.tls) {

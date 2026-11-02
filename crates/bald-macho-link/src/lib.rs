@@ -22,7 +22,7 @@ use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout_reusin
 use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use bald_macho_prepare::{PrepareOptions, Prepared, prepare};
 
-use bald_macho_core::MachoOpts;
+use bald_macho_core::{Arch, MachoOpts};
 
 use bald_macho_link_image::addresses::{AddressImage, AddressImports, AddressOptions, AddressRequest, AddressSymbols};
 use bald_macho_link_image::image::{BuiltImage, ImageLink, ImageOptions, ImageRequest, ImageSynthetics};
@@ -242,6 +242,14 @@ pub fn link<'link>(
         flat_ok,
         weak_defs: &weak_defs,
     });
+    if opts.header.objc_stubs_small
+        && arch == Arch::Arm64
+        && !objc_stub_names.is_empty()
+        && let Some(dispatcher) = objc_msg_send.filter(|name| !globals.contains_key(name))
+        && !stub_names.contains(&dispatcher)
+    {
+        stub_names.push(dispatcher);
+    }
     init_offsets.finish_discovery(&mut objects);
     for name in opts.undefined {
         if let Some(id) = names.find(name.as_bytes()) {

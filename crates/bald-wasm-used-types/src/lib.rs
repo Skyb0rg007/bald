@@ -10,6 +10,7 @@ pub struct Uses<'r, 'a> {
     pub objects: &'r [Object<'a>],
     pub active: &'r [bool],
     pub functions: &'r [(usize, usize)],
+    pub signature_prefix: usize,
     pub live_tags: &'r std::collections::BTreeSet<(usize, usize)>,
     pub live_globals: &'r [(usize, usize)],
     pub global_imports: &'r mut [Import<'a>],
@@ -42,6 +43,7 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
         objects,
         active,
         functions,
+        signature_prefix,
         live_tags,
         live_globals,
         global_imports,
@@ -74,7 +76,7 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
     // Each input's live functions, found by bisection: `functions` is
     // sorted, and a walk would cost more than the rest of this pass.
     let mut groups = Vec::new();
-    let mut start = 0;
+    let mut start = signature_prefix;
     while let Some(&(oi, _)) = functions.get(start) {
         let end = start + functions[start..].partition_point(|f| f.0 == oi);
         groups.push((oi, &functions[start..end]));
@@ -140,11 +142,11 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
     for stub in stubs.iter() {
         add(&mut new, &mut order, stub.ty);
     }
-    for &(ty, _) in wrappers.iter() {
-        add(&mut new, &mut order, ty);
-    }
     if void_later {
         add(&mut new, &mut order, *void_type);
+    }
+    for &(oi, ci) in &functions[..signature_prefix] {
+        add(&mut new, &mut order, type_maps[oi][objects[oi].functions[ci] as usize]);
     }
     for &(oi, group) in &groups {
         let (row, types) = (&type_maps[oi], &objects[oi].functions);
@@ -155,6 +157,9 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
         for &(_, ci) in group {
             add(&mut new, &mut order, row[types[ci] as usize]);
         }
+    }
+    for &(ty, _) in wrappers.iter() {
+        add(&mut new, &mut order, ty);
     }
     for &(oi, ti) in live_tags {
         add(&mut new, &mut order, type_maps[oi][objects[oi].tags[ti] as usize]);

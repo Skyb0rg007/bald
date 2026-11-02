@@ -142,6 +142,13 @@ pub fn collect_with_policy<'link>(
     {
         eh.size = 4;
     }
+    eh.input_type = if policy.lld {
+        bald_elf_types::SHT_PROGBITS
+    } else {
+        sections
+            .first()
+            .map_or(bald_elf_types::SHT_PROGBITS, |s| files[s.file().index()].sections[s.section().index()].sh_type)
+    };
     eh.unsorted = unsorted;
     eh.input = bald_eh_frame_policy::input(usize::from(input & 2 != 0), policy.lld);
     if input & 8 != 0 {

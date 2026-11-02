@@ -178,7 +178,16 @@ pub fn build_requirements<'link>(
         .dynsyms
         .par_iter()
         .map(|&global_index| {
-            provider_version(global_index).ok_or_else(|| inputs.definitions.version(inputs.export_node, global_index))
+            provider_version(global_index).ok_or_else(|| {
+                if inputs.lld
+                    && dynamic_metadata(global_index, resolution, effective)
+                        .is_some_and(|metadata| metadata.source.dso().is_none())
+                {
+                    VER_NDX_LOCAL
+                } else {
+                    inputs.definitions.version(inputs.export_node, global_index)
+                }
+            })
         })
         .collect();
     let mut unique_requirements: FxHashSet<(DsoId, &'link [u8])> =

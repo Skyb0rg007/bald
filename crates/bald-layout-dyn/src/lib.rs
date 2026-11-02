@@ -53,6 +53,7 @@ impl DynShape {
             dyn_info: self.dyn_info.clone(),
             ifunc_sections: self.ifunc_sections,
             eh: EhFrames {
+                input_type: self.eh.input_type,
                 frags,
                 size: self.eh.size,
                 fde_count: self.eh.fde_count,

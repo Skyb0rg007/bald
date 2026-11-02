@@ -158,6 +158,8 @@ pub fn collect(
     if !iplt.canonical.is_empty() {
         bald_layout_ifunc_aliases::canonicalize(resolution, &mut iplt, &mut global_flags);
     }
+    let tls_offset_words = scan_options.prepare.lld_exports
+        && outsecs.secs.iter().any(|section| section.flags & bald_elf_types::SHF_TLS != 0);
     for (file, mut scan) in per_file_got.into_iter().enumerate() {
         got.no_relaxable_addresses &= !scan.relaxable_got;
         crate::eligibility::retain_local_targets(
@@ -193,6 +195,21 @@ pub fn collect(
                 .push((bald_input_types::FileId::from_usize_unchecked(file), authenticated));
         }
         relaxed_imports.extend(scan.relaxed_imports);
+        if tls_offset_words && !scan.absolute_sites.is_empty() {
+            let object = files[file];
+            scan.absolute_sites.retain(|site| {
+                let symbol =
+                    object.relas_for(site.section().index()).unwrap().at(site.relocation().index()).sym() as usize;
+                let tls = if symbol < object.first_global {
+                    object.symbols[symbol].sym_type() == bald_elf_types::STT_TLS
+                } else {
+                    let global = resolution.file_globals[file][symbol - object.first_global];
+                    matches!(resolution.globals[global.index()].def, Definition::Section(origin)
+                        if files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_TLS)
+                };
+                !tls
+            });
+        }
         abs64_sites.push(scan.absolute_sites);
         notoc_plt |= scan.notoc_plt;
         toc_base |= scan.toc_base;
@@ -247,6 +264,18 @@ pub fn collect(
             .filter(|gidx| !import_flags.contains_key(gidx))
             .collect(),
     };
+    if scan_options.prepare.lld_exports {
+        // LLD publishes regular undefined declarations even when their only
+        // relocations were settled statically (including weak absolute uses).
+        let mut seen: rustc_hash::FxHashSet<_> = naked_dynamic_imports.iter().copied().collect();
+        naked_dynamic_imports.extend(resolution.undefined.iter().copied().filter(|id| {
+            matches!(
+                resolution.globals[id.index()].def,
+                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
+            ) && !import_flags.contains_key(id)
+                && seen.insert(*id)
+        }));
+    }
     if scan_options.prepare.gc_sections && !scan_options.prepare.lld_exports {
         let mut seen: rustc_hash::FxHashSet<_> = naked_dynamic_imports.iter().copied().collect();
         naked_dynamic_imports.extend(resolution.strong_dynamic_references.iter().copied().filter(|id| {

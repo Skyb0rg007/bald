@@ -13,6 +13,7 @@ type Outcome<'a> = (Result<bool, String>, Vec<&'a str>, Vec<String>);
 fn current_model<'a>(name: &str, arg: &str, operands: &[&'a str]) -> Option<Outcome<'a>> {
     let unchanged_operands = |handled| (Ok(handled), operands.to_vec(), Vec::new());
     match name {
+        "-objc_stubs_small" => Some(unchanged_operands(arg == name)),
         "-encryptable" if arg == name => Some(unchanged_operands(true)),
         "-encryptable" if arg == "--encryptable" => Some(unchanged_operands(false)),
         "--slop_scale" if arg == "--slop_scale=value" => Some((

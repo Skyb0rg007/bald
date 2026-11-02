@@ -243,7 +243,7 @@ pub fn prepare_timed<'a>(
         &mut sections,
         one_hop,
         opts.exports.stdcall,
-        (!opts.gnu_ld && opts.duplicate_weak.is_none(), opts.mingw_driver, opts.exports.filter.i386),
+        (!opts.gnu_ld && opts.duplicate_weak.is_none(), opts.mingw_driver, opts.exports.filter.i386, opts.gnu_ld),
     )?;
     if let Some(warn) = opts.duplicate_weak {
         sections.warnings.extend(symbols::check_duplicate_weak(objects, &symbols, warn)?);

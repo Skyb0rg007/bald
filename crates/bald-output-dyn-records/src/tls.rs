@@ -86,12 +86,12 @@ pub fn write(
                             r_addend: 0,
                         },
                     )?;
-                } else if dynamic.loader {
+                } else if dynamic.loader && (layout.shared || !layout.arch.is_riscv()) {
                     // Only the module ID needs the loader; its offset is fixed.
                     layout.put(out, offset, Rela { r_offset: address, r_info: dtpmod, r_addend: 0 })?;
                 }
             }
-            GotEntry::TlsLdIndex if !dynamic.loader => {}
+            GotEntry::TlsLdIndex if !dynamic.loader || layout.arch.is_riscv() && !layout.shared => {}
             GotEntry::TlsLdIndex => layout.put(
                 out,
                 offset,

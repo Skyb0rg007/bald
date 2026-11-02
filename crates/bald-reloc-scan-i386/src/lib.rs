@@ -130,6 +130,17 @@ impl RelocScan for I386 {
     #[inline(always)]
     fn scan(&mut self, rtype: u32, s: &Site<'_>, writable: &mut bool, out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
+        if rtype == R_386_PC32
+            && !shared
+            && !s.cx.common.lld
+            && s.flags() & GF_UNDEFINED_WEAK != 0
+            && s.cx.obj.sections[s.shndx].sh_flags & SHF_EXECINSTR != 0
+        {
+            if let Some(global) = s.gidx() {
+                out.import(global, ImportKind::WeakCodeZero);
+            }
+            return Ok(0);
+        }
         match rtype {
             R_386_NONE | R_386_GOTPC => {}
             // An offset in this module's TLS block: none for another

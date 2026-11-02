@@ -56,46 +56,45 @@ impl Call<'_, '_> {
         if !plan.restore_r2 {
             return Ok(());
         }
-        let next = (off + 8 <= dst.len()).then(|| read32::<A>(dst, off + 4));
-        match next {
-            // The `nop` compilers leave, and the `cror`s older ones did.
-            Some(NOP | CROR_15 | CROR_31) => write32::<A>(dst, off + 4, A::RESTORE_R2),
-            Some(next) if next == A::RESTORE_R2 => {}
-            // Older GCCs call a function recursively without a `nop` even when
-            // it is preemptible. Prove the site belongs to that function.
-            _ if recursive() => {}
-            _ => {
-                return Err(err("is a call that lacks a `nop` after it, so can't restore the TOC \
-                 pointer (r2) the call's stub saves"));
-            }
-        }
+        restore_r2::<A>(dst, off, recursive, err)?;
         Ok(())
     }
 }
 
-/// The missing-restore exception applies only to a recursive call, not to
-/// every call whose callee happens to live in this input file.
-pub fn recursive_call(
+/// Restore the caller's TOC after either an unconditional or conditional PLT call.
+pub fn restore_r2<A: Abi>(
+    dst: &mut [u8],
+    off: usize,
+    same_file: impl Fn() -> bool,
+    err: impl Fn(&str) -> anyhow::Error,
+) -> Result<()> {
+    let next = (off + 8 <= dst.len()).then(|| read32::<A>(dst, off + 4));
+    match next {
+        // The `nop` compilers leave, and the `cror`s older ones did.
+        Some(NOP | CROR_15 | CROR_31) => write32::<A>(dst, off + 4, A::RESTORE_R2),
+        Some(next) if next == A::RESTORE_R2 => {}
+        // Older GCCs omit the nop for calls within the same input file.
+        _ if same_file() => {}
+        _ => {
+            return Err(err("is a call that lacks a `nop` after it, so can't restore the TOC \
+         pointer (r2) the call's stub saves"));
+        }
+    }
+    Ok(())
+}
+
+/// LLD permits missing restores when the resolved callee belongs to this file,
+/// including old compiler output and functions without size metadata.
+pub fn same_file_call(
     obj: &ObjectFile<'_>,
     resolution: &bald_resolve_types::Resolution<'_>,
     job: &Job,
     sym: usize,
-    offset: u64,
 ) -> bool {
-    let index = if sym < obj.first_global {
-        sym
-    } else {
-        let global = resolution.file_globals[job.section.file().index()][sym - obj.first_global];
-        let bald_resolve_types::Definition::Section(target) = resolution.globals[global.index()].def else {
-            return false;
-        };
-        if target.file != job.section.file() {
-            return false;
-        }
-        target.sym.index()
-    };
-    let symbol = &obj.symbols[index];
-    symbol.sym_type() == bald_elf_types::STT_FUNC
-        && obj.sym_real_section(index) == Some(job.section.section())
-        && offset.wrapping_sub(symbol.st_value) < symbol.st_size
+    if sym < obj.first_global {
+        return !obj.symbols[sym].is_undef();
+    }
+    let global = resolution.file_globals[job.section.file().index()][sym - obj.first_global];
+    matches!(resolution.globals[global.index()].def,
+        bald_resolve_types::Definition::Section(target) if target.file == job.section.file())
 }

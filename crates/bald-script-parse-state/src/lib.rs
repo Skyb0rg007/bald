@@ -186,7 +186,7 @@ impl Acc {
                 .commands
                 .iter()
                 .any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan));
-            let inserts = if self.saw_sections || memory_only || overwrite_only {
+            let inserts = if self.saw_sections || memory_only || overwrite_only || !self.inserts.is_empty() {
                 self.inserts
             } else {
                 vec![Insert { start: 0, after: true, section: Default::default(), end: self.commands.len() }]

@@ -291,7 +291,7 @@ pub fn apply_section<'link>(
             }
             R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN => {
                 let target = calls.callee(file.index(), obj, rela, sym, s as u64);
-                let mut distance = target.map_or(s, |target| target as i64) + a - p;
+                let mut distance = target.map_or(0, |target| target as i64 + a - p);
                 if target.is_some()
                     && !fits16(i64::from(distance as i32))
                     && let Some(thunk) = (layout.veneer_route).get_at(p as u64, || (job.output.start() + off) as u64)

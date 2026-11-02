@@ -60,10 +60,6 @@ impl<'a> Tables<'a> {
             symbols.insert(s.name, index);
             out.values.insert(r, index);
         }
-        if let Some((false, ty)) = indirect {
-            out.indirect = Some(out.imports.len() as u32);
-            out.definitions.push(ty);
-        }
         let mut definitions = HashMap::new();
         for &r in refs {
             let o = &objects[r.0];
@@ -84,6 +80,31 @@ impl<'a> Tables<'a> {
                     index
                 });
                 out.values.insert(r, index);
+            }
+        }
+        if let Some((false, ty)) = indirect {
+            // Legacy MVP objects pin the function table to index zero.
+            // Explicit table symbols permit input tables to come first.
+            let legacy = !out.definitions.is_empty()
+                && objects
+                    .iter()
+                    .any(|o| o.tables.iter().any(|t| t.name == INDIRECT) && !o.symbols.iter().any(|s| s.kind == 5));
+            let index = out.imports.len() as u32;
+            if legacy {
+                for value in out.values.values_mut().filter(|value| **value >= index) {
+                    *value += 1;
+                }
+                out.indirect = Some(index);
+                out.definitions.insert(0, ty);
+            } else {
+                out.indirect = Some(index + out.definitions.len() as u32);
+                out.definitions.push(ty);
+            }
+            for &r in refs {
+                let s = &objects[r.0].symbols[r.1];
+                if s.kind == 5 && s.name == INDIRECT {
+                    out.values.insert(r, out.indirect.unwrap());
+                }
             }
         }
         Ok(out)

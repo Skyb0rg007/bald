@@ -211,6 +211,8 @@ pub struct DylibUse {
 /// Header flags and optional load commands chosen on the command line.
 #[derive(Clone, Default, Debug)]
 pub struct HeaderOptions {
+    /// Arm64 12-byte selector stubs which branch to the dispatcher.
+    pub objc_stubs_small: bool,
     pub encryptable: bool,
     pub platform_variant: Option<(u32, u32, u32)>,
     pub keep_icf_stabs: bool,
@@ -907,4 +909,19 @@ pub fn checked_align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
 #[inline]
 pub fn is_temporary_name(name: &[u8]) -> bool {
     name.is_empty() || name.starts_with(b"L") || name.starts_with(b"l")
+}
+
+/// The compact arm64 selector stub: load x1, then tail-branch to msgSend.
+pub fn write_objc_stub_small(out: &mut [u8], field: usize, pc: u64, selref: u64, dispatcher: u64) -> Result<()> {
+    let page = (selref & !0xfff).wrapping_sub(pc & !0xfff) as i64 >> 12;
+    anyhow::ensure!((-0x10_0000..0x10_0000).contains(&page), "Objective-C selector reference out of ADRP range");
+    let branch = dispatcher.wrapping_sub(pc + 8) as i64;
+    anyhow::ensure!(
+        branch % 4 == 0 && (-0x800_0000..0x800_0000).contains(&branch),
+        "Objective-C dispatcher out of branch range"
+    );
+    write32(out, field, bald_aarch64_encoding::patch_adr(0x9000_0001, page));
+    write32(out, field + 4, bald_aarch64_encoding::patch_field(0xf940_0021, 10, 12, ((selref & 0xfff) >> 3) as u32));
+    write32(out, field + 8, 0x1400_0000 | ((branch >> 2) as u32 & 0x3ff_ffff));
+    Ok(())
 }

@@ -4,8 +4,7 @@ use bald_wasm_dwarf::dwarf;
 use bald_wasm_object::object::{Import, Object, Symbol};
 use bald_wasm_partial_types::{Plan, Resolution};
 use bald_wasm_values::values::IndexedValues;
-use hashbrown::HashMap;
-use std::collections::BTreeSet;
+use hashbrown::{HashMap, HashSet};
 
 fn global_type(object: &Object, symbol: &Symbol) -> u32 {
     if symbol.undefined() {
@@ -74,7 +73,8 @@ pub fn plan<'view, 'a>(
         ),
     };
     let resolve = |r: Ref| resolution.resolve(objects, r);
-    let mut refs = BTreeSet::new();
+    let mut refs = Vec::new();
+    let mut seen = HashSet::new();
     let mut extra_flags = HashMap::<Ref, u32>::new();
     for &(oi, object) in &live {
         for (si, s) in object.symbols.iter().enumerate() {
@@ -113,7 +113,9 @@ pub fn plan<'view, 'a>(
                 _ => true,
             };
             ensure!(compatible, "symbol type mismatch for {}", s.name);
-            refs.insert(r);
+            if seen.insert(r) {
+                refs.push(r);
+            }
             // Visibility belongs to the selected definition. Hidden losing
             // copies and declarations must not hide a public winner. Explicit
             // import names propagate only while the selected symbol is undefined.
@@ -121,6 +123,9 @@ pub fn plan<'view, 'a>(
                 | if other.undefined() { s.flags & 0x40 } else { 0 };
         }
     }
+    // The symbol table records globals when first named, followed by each
+    // input's locals. All symbol-indexed metadata uses the resulting map.
+    refs.sort_by_key(|r| objects[r.0].symbols[r.1].local());
     let refs: Vec<_> = refs
         .into_iter()
         .filter(|&(oi, si)| {

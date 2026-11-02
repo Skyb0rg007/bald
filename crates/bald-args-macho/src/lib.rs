@@ -18,6 +18,7 @@ pub struct MachoArgs {
     /// ld64's `-static`, wherever it appears: a static executable.
     pub static_executable: bool,
     pub objc_load: bool,
+    pub objc_stubs_small: bool,
     pub undefined_dynamic: bool,
     /// `suppress` and `warning` require a flat namespace; the last
     /// `-undefined` option decides, independently of namespace order.
@@ -214,6 +215,7 @@ impl Default for MachoArgs {
             bundle: false,
             static_executable: false,
             objc_load: false,
+            objc_stubs_small: false,
             undefined_dynamic: false,
             undefined_flat_only: None,
             flat_namespace: false,

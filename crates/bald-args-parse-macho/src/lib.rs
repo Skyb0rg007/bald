@@ -81,6 +81,8 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         "-E" | "--export-dynamic" | "-export-dynamic" => state.elf_link.export_dynamic = true,
         "--no-export-dynamic" => state.elf_link.export_dynamic = false,
         "-syslibroot" => state.macho.syslibroot.push(PathBuf::from(next("-syslibroot")?)),
+        "-objc_stubs_small" => state.macho.objc_stubs_small = true,
+        "-objc_stubs_fast" => state.macho.objc_stubs_small = false,
         "-dead_strip" => state.macho.dead_strip = true,
         "-demangle" => state.macho.demangle = true,
         "-keep_private_externs" => state.macho.keep_private_externs = true,

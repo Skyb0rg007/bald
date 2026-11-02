@@ -212,7 +212,7 @@ pub fn positions(
                         0
                     },
                 sh_type: None,
-                inputs: true,
+                inputs: name != b".interp",
             });
         }
         let named = if name == b".sdata" {
@@ -276,11 +276,11 @@ pub fn positions(
         }
     }
     let mut note_group = false;
-    let mut orphan_rodata = false;
+    let has_orphan_rodata = orphans.iter().any(|(_, output)| output.name.as_ref() == b".rodata");
     for (oi, o) in orphans {
         let flags = flags_of(o);
         let class = if o.sh_type == SHT_NOTE && flags & LOAD != 0 && !script_names(b".interp") {
-            if script_names(b".rodata") || orphan_rodata { Class::Rodata } else { Class::Text }
+            if script_names(b".rodata") || has_orphan_rodata { Class::Rodata } else { Class::Text }
         } else {
             Class::of(o, flags)
         };
@@ -290,7 +290,7 @@ pub fn positions(
             let empty_hold = (class == Class::Bss).then(|| {
                 list.iter().copied().rev().find(|entry| {
                     let Entry::Command(index) = *entry else { return false; };
-                    matches!(&commands[index], Command::Output(os) if matches!(os.name.as_bytes(), b".rodata" | b".sdata"))
+                    matches!(&commands[index], Command::Output(os) if matches!(os.name.as_bytes(), b".rodata" | b".sdata" | b".text" | b".interp"))
                         && statement_of(*entry).is_some_and(|s| !s.inputs && s.sh_type.is_none())
                 })
             }).flatten();
@@ -313,11 +313,22 @@ pub fn positions(
             }
         }
         let mut at = insert_after(&list, commands, after, &statement_of);
+        // The named rodata hold precedes notes already orphaned into its
+        // class, independently of which input object supplied them first.
+        if o.name.as_ref() == b".rodata"
+            && !script_names(b".interp")
+            && let Some(first_note) = list
+                .iter()
+                .position(|entry| matches!(entry, Entry::Orphan(index) if outsecs[*index].sh_type == SHT_NOTE))
+        {
+            at = at.min(first_note);
+        }
         // GNU records this cursor only after placing a note among existing
         // notes. A later non-note skips every remaining note, even across a
         // script separator, if its insertion cursor points into that group.
         let is_note = |entry| statement_of(entry).is_some_and(|s| s.sh_type == Some(SHT_NOTE) && s.flags & LOAD != 0);
         if note_group
+            && o.name.as_ref() != b".rodata"
             && o.sh_type != SHT_NOTE
             && list.get(at).is_some_and(|&entry| is_note(entry))
             && let Some(&last) = list.iter().skip(at).rfind(|&&entry| is_note(entry))
@@ -325,7 +336,6 @@ pub fn positions(
             at = insert_after(&list, commands, Some(last), &statement_of);
         }
         list.insert(at, entry);
-        orphan_rodata |= o.name.as_ref() == b".rodata";
         class_last[ci] = Some(entry);
     }
 

@@ -342,3 +342,68 @@ fn sysv_imported_ifunc_observes_initialized_export() {
     );
     output(&mut Command::new(exe));
 }
+
+#[test]
+fn lld_selected_archive_members_insert_undefined_names_at_load_time() {
+    use bald_test_support_lld::{Flavor, reference_lld};
+    let dir = tempfile::tempdir().unwrap();
+    let linker = dir.path().join("ld.lld");
+    bald_test_support_base::fs::make_file_link(Path::new(env!("CARGO_BIN_EXE_bald")), &linker).unwrap();
+    for target in ["x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu"] {
+        let first = object(
+            dir.path(),
+            target,
+            "first",
+            "int external_first(void); int spare(void){return 0;} int first(void){return external_first();}",
+        );
+        let second = object(
+            dir.path(),
+            target,
+            "second",
+            "int external_second(void); int second(void){return external_second();}",
+        );
+        let root = object(
+            dir.path(),
+            target,
+            "root",
+            "int first(void); int second(void); int api(void){return first()+second();}",
+        );
+        let provider = object(
+            dir.path(),
+            target,
+            "provider",
+            "int external_first(void){return 1;} int external_second(void){return 2;}",
+        );
+        let library = dir.path().join("provider.so");
+        output(reference_lld(Flavor::LdLld).arg("-shared").arg(&provider).arg("-o").arg(&library));
+        let archive = dir.path().join("selected.a");
+        let _ = std::fs::remove_file(&archive);
+        output(Command::new("ar").arg("rcs").arg(&archive).args([&first, &second]));
+        for backward in [false, true] {
+            let mut tables = Vec::new();
+            for reference in [true, false] {
+                let image = dir.path().join(if reference { "reference.so" } else { "candidate.so" });
+                let mut cmd = if reference { reference_lld(Flavor::LdLld) } else { Command::new(&linker) };
+                if !reference {
+                    cmd.arg("--no-fork");
+                }
+                cmd.args(["-shared", "--hash-style=sysv", "-o"]).arg(&image);
+                if backward {
+                    cmd.arg(&archive).arg(&root);
+                } else {
+                    cmd.arg(&root).arg(&archive);
+                }
+                output(cmd.arg(&library));
+                let symbols = output(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(&image));
+                tables.push(
+                    symbols
+                        .lines()
+                        .filter(|line| line.contains("GLOBAL"))
+                        .map(|line| line.split_whitespace().last().unwrap().to_owned())
+                        .collect::<Vec<_>>(),
+                );
+            }
+            assert_eq!(tables[1], tables[0], "{target}, backward={backward}");
+        }
+    }
+}

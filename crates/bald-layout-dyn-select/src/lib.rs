@@ -129,7 +129,7 @@ pub fn select_dynamic_inputs<'link>(
     let mut loader_scope = bald_layout_dyn_loader::loader_scope(
         dsos,
         resolution,
-        options.unresolved.shared,
+        options.unresolved.shared || options.lld,
         naked_dynamic_imports,
         &used_dsos,
         &dso_identities,

@@ -390,7 +390,10 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                     if memory64 && !table64 {
                         table_base32.context("wasm64 table32 PIC element segment requires __table_base32")? as u32
                     } else {
-                        1
+                        global_imports
+                            .iter()
+                            .position(|i| i.module == "env" && i.name == "__table_base")
+                            .context("PIC element segment requires __table_base")? as u32
                     },
                 );
                 p.push(0x0b);

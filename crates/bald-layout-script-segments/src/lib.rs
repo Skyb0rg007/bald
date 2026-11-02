@@ -93,7 +93,7 @@ pub fn layout(
         .iter()
         .enumerate()
         .map(|(position, o)| (position, o.index()))
-        .filter(|&(_, s)| outsecs[s].flags & SHF_ALLOC != 0 && outsecs[s].size != 0)
+        .filter(|&(_, s)| outsecs[s].flags & SHF_ALLOC != 0 && (outsecs[s].size != 0 || policy.script.lld))
         .collect();
     let to_end = |o: &OutputSection| o.is_nobits() && o.flags & SHF_TLS == 0;
     let load_size = |o: &OutputSection| if o.is_nobits() { 0 } else { o.size };
@@ -110,6 +110,7 @@ pub fn layout(
     let mut last: Option<(u64, u64, u64, bool)> = None; // (lma, vma, size, loaded)
     let lld_relro = policy.rules.lld.and_then(|lld| lld.relro);
     let mut relro = relro::Run::default();
+    let got_host = lld_relro.and_then(|_| relro::got_host(outsecs));
     let mut padding = policy.relro_padding.filter(|&(from, to)| from < to);
     let mut last_region = None;
     let mut last_lma_region = None;
@@ -117,6 +118,14 @@ pub fn layout(
         |address: u64| (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length);
     for &(position, s) in &sections {
         let o = &outsecs[s];
+        if o.size == 0 {
+            // LLD opens a LOAD on a permission change even for an empty
+            // description, then removes its empty LOAD after grouping.
+            if policy.rules.lld.is_some_and(|lld| lld.breaks(lead_perm, o.perm_for(true))) {
+                last = None;
+            }
+            continue;
+        }
         // TLS NOBITS occupies the thread block, not the process image. It
         // neither starts a LOAD nor changes the previous file-backed end.
         if is_tbss(o) {
@@ -152,7 +161,7 @@ pub fn layout(
             padding = None;
         }
         let relro_end = match lld_relro {
-            Some(now) => relro.step(o, now),
+            Some(now) => relro.step(o, now, got_host == Some(s)),
             None => false,
         };
         let new_segment = match last {

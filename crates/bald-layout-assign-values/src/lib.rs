@@ -214,6 +214,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         if let Some(value) = self.prep.insert_bounds.as_ref().and_then(|bounds| bounds.value(name)) {
             return Ok(value);
         }
+        if matches!(name, b"__end__" | b"__BSS_END__") {
+            return Ok(bald_layout_symbol_range::end_value(
+                self.prep.image_end,
+                self.prep.arch.word_size(),
+                self.prep.gnu_end,
+            ));
+        }
+        if name == b"__SDATA_BEGIN__" && !self.symbols.by_name.contains_key(b".sdata".as_slice()) {
+            return Ok(self.prep.file_backed_end);
+        }
         if let Some((section, end)) = bald_elf_reserved_symbols::gnu_bound(name) {
             let (start, stop) = self.init_array_bounds(section);
             let value = if end { stop } else { start };

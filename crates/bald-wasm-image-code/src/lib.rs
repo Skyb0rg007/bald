@@ -13,6 +13,7 @@ pub struct Input<'ctx, 'a> {
     pub patcher: &'ctx bald_wasm_patch::Patcher<'ctx, 'a>,
     pub output: &'ctx mut Vec<u8>,
     pub p: &'ctx mut Vec<u8>,
+    pub code_prefix: &'ctx [u8],
     pub code_tail: Result<Vec<u8>>,
     pub compressed_bodies: &'ctx [Vec<u8>],
     pub output_data_count: u32,
@@ -31,6 +32,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
         patcher,
         output,
         p,
+        code_prefix,
         code_tail,
         compressed_bodies,
         output_data_count,
@@ -91,6 +93,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
         (&mut *p, 0)
     };
     uint(code_out, function_count);
+    code_out.extend_from_slice(code_prefix);
     if opts.compress_relocations {
         for bytes in compressed_bodies {
             blob(code_out, bytes);

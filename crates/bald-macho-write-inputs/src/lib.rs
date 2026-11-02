@@ -19,6 +19,10 @@ pub struct SymtabInputs<'a> {
     pub import_syms: &'a [NameId],
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     /// Imports whose references are all weak carry N_WEAK_REF, as in ld64.
+    /// Imports resolved to weak definitions in their provider.
+    pub weak_def_imports: &'a FxHashSet<NameId>,
+    /// Synthesized private selector stub definitions.
+    pub objc_stubs: &'a FxHashMap<NameId, u64>,
     pub weak_imports: &'a FxHashSet<NameId>,
     pub globals: &'a FxHashMap<NameId, Def>,
     /// Weak names resolution found hidden; see `symbols::Plan::hidden_weak`.

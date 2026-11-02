@@ -214,12 +214,6 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
                     {
                         return Err(absolute_pc_error(rtype_name, cx.obj, rtype, rela.sym() as usize));
                     }
-                    if cx
-                        .global(rela.sym() as usize)
-                        .is_some_and(|g| cx.global_flags[g.index()] & GF_UNDEFINED_WEAK != 0)
-                    {
-                        check_direct_binding::<PIC>(cx, rela, self.files)?;
-                    }
                     return Ok(None);
                 }
                 // Specialize PIC once per file so static scans keep their
@@ -356,8 +350,14 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
             R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16
             | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16
             | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128
-                if alloc && s.interposable().is_some() =>
+                if alloc && s.interposable().is_some() || !s.cx.common.lld && s.cx.has_ifuncs =>
             {
+                if !s.cx.common.lld
+                    && (defined_ifunc(s.cx, s.rela, self.files)
+                        || s.si() < s.cx.obj.first_global && s.cx.obj.symbols[s.si()].sym_type() == STT_GNU_IFUNC)
+                {
+                    return Err(ifunc_error(s, "isn't supported"));
+                }
                 if !PIC && IMPORTS && !(s.cx.common.lld && matches!(rtype, R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128)) {
                     out.import_if(dso, ImportKind::Direct);
                     out.import_if(dso, ImportKind::AbsRef);

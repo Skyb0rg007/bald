@@ -142,6 +142,14 @@ pub(super) fn build_copy_aliases<'link>(
             }
         }
     }
+    if policy.lld && pending.len() > 1 {
+        pending.sort_by_key(|(name, copy_index, ..)| {
+            let dso = dynamic_metadata(copies[*copy_index].global, resolution, effective)
+                .and_then(|metadata| metadata.source.dso())
+                .unwrap();
+            (dso.index(), dsos[dso.index()].definition_index(dsos[dso.index()].defs[name]))
+        });
+    }
     crate::base::validate_dynstr_growth(
         tables.dynstr.len(),
         pending.iter().map(|(name, ..)| name.len()),

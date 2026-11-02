@@ -361,7 +361,12 @@ impl TryFrom<&Sym> for Sym32 {
     fn try_from(s: &Sym) -> Result<Sym32, Self::Error> {
         Ok(Sym32 {
             st_name: s.st_name,
-            st_value: elf32_u32(s.st_value, "symbol value")?,
+            // TLS values are offsets and may be negative before the TLS segment.
+            st_value: if s.st_info & 0xf == 6 && (-(i64::from(u32::MAX))..0).contains(&(s.st_value as i64)) {
+                s.st_value as u32
+            } else {
+                elf32_u32(s.st_value, "symbol value")?
+            },
             st_size: elf32_u32(s.st_size, "symbol size")?,
             st_info: s.st_info,
             st_other: s.st_other,
@@ -468,6 +473,18 @@ mod tests {
 
         let dynamic = Dyn { d_tag: i64::from(i32::MAX) + 1, d_val: 0 };
         assert_eq!(Dyn32::try_from(&dynamic).unwrap_err(), Elf32RangeError::new("dynamic tag"));
+    }
+
+    #[test]
+    fn elf32_tls_symbols_keep_wrapped_negative_offsets() {
+        let mut symbol = Sym::zeroed();
+        symbol.st_info = 6;
+        symbol.st_value = (-0x1018i64) as u64;
+        let encoded = Sym32::try_from(&symbol).unwrap();
+        let value = encoded.st_value;
+        assert_eq!(value, 0xffff_efe8);
+        symbol.st_info = 2;
+        assert_eq!(Sym32::try_from(&symbol).unwrap_err(), Elf32RangeError::new("symbol value"));
     }
 
     #[test]

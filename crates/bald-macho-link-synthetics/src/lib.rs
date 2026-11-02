@@ -206,6 +206,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             .context("Mach-O Objective-C method-name section exceeds usize")
     })?;
     let (objc_stub_size, objc_stub_align) = match arch {
+        Arch::Arm64 if header.objc_stubs_small => (12, 2),
         Arch::Arm64 => (OBJC_STUB_SIZE, 5),
         Arch::X86_64 => (OBJC_STUB_SIZE_X86_64, 0),
     };

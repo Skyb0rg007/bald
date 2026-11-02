@@ -153,6 +153,13 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         script: PreparedScript { type_choices: _, script_writes, mut script_phdrs, script_regions, assertion_failure },
     } = prepared;
     let FinishOptions { arch, entry, entry_warning, thumb_entry, pie, shared, .. } = opts;
+    if arch.is_arm()
+        && metadata.arm_attributes.is_some_and(|a| a.thumb_only && matches!(a.cpu_arch, 11 | 12 | 16))
+        && (ifunc_sections.is_some() || dyn_info.as_ref().is_some_and(|d| d.layout.plt.entries().is_some()))
+    {
+        anyhow::bail!("Thumb-1-only PLT generation is not supported for this ARM target");
+    }
+
     let pic = pie || shared;
     let symtab = SymtabPlan { local_chunks, global_syms, local_globals, local_idxs, global_origins };
 

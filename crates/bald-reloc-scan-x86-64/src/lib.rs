@@ -24,8 +24,8 @@ use bald_reloc_scan::x86_errors::{
 };
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult, X86ScanOptions,
-    absolute_global, absolute_pc_error, gotpcrel_relaxable, gottpoff_relaxable, ifunc_target, nocopy_object_word,
-    pic_error, target_of, tlsdesc_relaxable, tlsgd_form, tlsld_form,
+    absolute_global, absolute_pc_error, dynamic_pc32, gotpcrel_relaxable, gottpoff_relaxable, ifunc_target,
+    nocopy_object_word, pic_error, target_of, tlsdesc_relaxable, tlsgd_form, tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, RelocScan, Site, scan_sections};
@@ -205,7 +205,11 @@ impl RelocScan for X86<'_> {
                 RK_DIRECT if local_relative(s.flags(), s.rtype()) => {}
                 RK_DIRECT
                     if !s.cx.common.lld
-                        && (s.shared() || loader_weak(s.cx, s.flags()))
+                        && (s.shared()
+                            || loader_weak(s.cx, s.flags())
+                            || section.writable
+                                && s.flags() & GF_DYNAMIC != 0
+                                && !dynamic_pc32(s.cx.common.resolution, global))
                         && (s.rtype() == R_X86_64_PC64 || section.writable && s.rtype() == R_X86_64_PC32) =>
                 {
                     loader_site(out, s.shndx, s.index, global, ImportKind::AbsRef);

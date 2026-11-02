@@ -57,3 +57,59 @@ fn default_aliases_and_generated_exports_keep_native_patch_proofs() {
         }
     }
 }
+
+#[test]
+fn gnu_readonly_runtime_tables_keep_native_patches_and_callback_bounds() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let fixed = t.assemble(
+        "fixed",
+        "x86_64-w64-windows-gnu",
+        ".text\n.globl entry\nentry: retq\n.section .rdata,\"dr\"\n.quad 0x5a5a5a5a5a5a5a5a\n",
+    );
+    for (step, count) in [1usize, 1, 2, 2, 1].into_iter().enumerate() {
+        let changed = t.assemble(
+            "changed",
+            "x86_64-w64-windows-gnu",
+            &format!(".data\n.long {step}\n.section .CRT$XCU,\"dr\"\n{}", ".quad entry\n".repeat(count)),
+        );
+        for fresh in [false, true] {
+            let image = t.path(if fresh { "fresh.exe" } else { "app.exe" });
+            let output = Command::new(bald_executable())
+                .args(["--no-fork", "--threads=1", "--stats", "--incremental", "-m", "i386pep", "-e", "entry", "-o"])
+                .arg(&image)
+                .arg(&fixed)
+                .arg(&changed)
+                .env("BALD_CACHE", if fresh { "0".into() } else { t.path("cache").into_os_string() })
+                .output()
+                .unwrap();
+            assert_ok(&output);
+            if !fresh && matches!(step, 1 | 3) {
+                assert!(stderr(&output).contains("patch-link:"), "{}", stderr(&output));
+            }
+            if !fresh && matches!(step, 2 | 4) {
+                assert!(stderr(&output).contains("GNU CRT geometry changed"), "{}", stderr(&output));
+            }
+            let symbols = bald_test_support_pe::pe::run(Command::new("llvm-nm").arg(&image));
+            let address = |name: &str| {
+                symbols
+                    .lines()
+                    .find_map(|line| {
+                        line.strip_suffix(&format!(" {name}"))
+                            .and_then(|row| u64::from_str_radix(row.split_whitespace().next()?, 16).ok())
+                    })
+                    .unwrap()
+            };
+            let start = address("___crt_xc_start__");
+            let end = address("___crt_xc_end__");
+            assert_eq!(end - start, (count * 8) as u64, "{symbols}");
+            let base = bald_test_support_pe::pe::hex(&bald_test_support_pe::pe::header_field(&image, "ImageBase"));
+            let bytes = read_at_rva(&image, start - base, count * 8);
+            for word in bytes.chunks_exact(8) {
+                assert_eq!(u64::from_le_bytes(word.try_into().unwrap()), address("entry"));
+            }
+        }
+    }
+}

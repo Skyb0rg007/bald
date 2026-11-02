@@ -53,6 +53,7 @@ pub fn header_loads(
     let mut flags = bald_elf_types::PF_R;
     let mut previous = None;
     let mut relro = crate::relro::Run::default();
+    let got_host = lld.relro.and_then(|_| crate::relro::got_host(outputs));
     for &id in order {
         let sec = &outputs[id];
         if sec.flags & SHF_ALLOC == 0 || sec.is_nobits() && sec.flags & bald_elf_types::SHF_TLS != 0 {
@@ -68,7 +69,7 @@ pub fn header_loads(
         let regions = description.map(|o| (o.region.as_deref(), o.lma_region.as_deref())).unwrap_or_default();
         let changed =
             previous.is_some_and(|p| p != regions) || previous.is_some() && description.is_some_and(|o| o.at.is_some());
-        let relro_end = lld.relro.is_some_and(|now| relro.step(sec, now));
+        let relro_end = lld.relro.is_some_and(|now| relro.step(sec, now, got_host == Some(id.index())));
         if lld.breaks(flags, next) || changed || relro_end {
             count += 1;
             flags = next;

@@ -73,7 +73,7 @@ pub fn select_needed<'link>(
     walk_occurrences((files, dsos), resolution, (options.order, options.lld), &identities, &mut state, &mut schedule);
     finish_regular_events(dsos, resolution, &mut state, &mut schedule);
     state.forgive_dso_demands(naked_dynamic_imports.iter().map(|id| resolution.globals[id.index()].name));
-    check_unresolved(dsos, options.unresolved, &state)?;
+    check_unresolved(dsos, options.unresolved, options.lld, &state)?;
     check_required(dsos, resolution, options.require_defined, &state.used_dsos)?;
     Ok(crate::NeededSelection {
         used_dsos: state.used_dsos,
@@ -579,7 +579,16 @@ fn finish_regular_events<'link>(
     apply_regular_before(InputBoundary::End, dsos, state, schedule);
     apply_definitions_before(InputBoundary::End, dsos, resolution, state, schedule);
 }
-fn check_unresolved(dsos: &[SharedObject], policy: UnresolvedPolicy, state: &DemandState) -> Result<()> {
+fn check_unresolved(dsos: &[SharedObject], policy: UnresolvedPolicy, lld: bool, state: &DemandState) -> Result<()> {
+    if !lld && !policy.shared {
+        if let Some((name, _)) = state
+            .unresolved
+            .iter()
+            .find(|(name, demand)| demand.regular && defined_by(dsos, &state.available_dsos, name))
+        {
+            bail!("undefined reference to symbol `{}`: DSO missing from command line", String::from_utf8_lossy(name));
+        }
+    }
     let report_regular = policy.no_undefined
         || match policy.unresolved {
             Unresolved::Default => !policy.shared,

@@ -251,6 +251,7 @@ fn link_inner(
                     .chain(macho_args.aliases.iter().map(|(real, _)| real.as_str()))
                     .collect();
                 let patched = if incremental
+                    && !macho_args.objc_stubs_small
                     && macho_args.byte_policies_fit_snapshot()
                     && map_file.is_none()
                     && macho_args.commons == bald_args_macho::Commons::IgnoreDylibs
@@ -460,7 +461,8 @@ fn link_inner(
     // An incremental layout gives every function room to grow and has no
     // branch islands: code it would spread past an arm64 branch's reach, or
     // an image past the size the writer takes, is laid out as a plain link.
-    let incremental = incremental && {
+    // Compact selector stubs have no retained-patch representation yet.
+    let incremental = incremental && !macho_args.objc_stubs_small && {
         let fits = incremental_fits(&objects, target_cputype == bald_macho_types::CPU_TYPE_ARM64);
         if !fits && stats {
             eprintln!("bald: the image is too large to keep incremental room; linked without it");
@@ -571,6 +573,9 @@ fn link_inner(
         || macho_args.oso_prefix.is_some()
         || !macho_args.why_live.is_empty();
     let order_file = bald_macho_driver_ld64::order_file(macho_args, target_cputype);
+    if macho_args.objc_stubs_small && target_cputype == bald_macho_types::CPU_TYPE_X86_64 {
+        diagnostics.warn(format_args!("-objc_stubs_small is not supported on x86_64; using fast stubs"));
+    }
     let mut options = MachoOpts {
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),
         #[cfg(unix)]
@@ -614,6 +619,7 @@ fn link_inner(
         init,
         emit_map: map_file.is_some(),
         header: HeaderOptions {
+            objc_stubs_small: macho_args.objc_stubs_small,
             encryptable: macho_args.encryptable.unwrap_or(matches!(macho_args.platform_version.0, 2 | 3 | 4 | 11)),
             platform_variant: macho_args.platform_variant,
             keep_icf_stabs: macho_args.keep_icf_stabs,

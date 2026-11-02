@@ -217,11 +217,11 @@ impl<'a, 'link> Calls<'a, 'link> {
     }
 
     /// A conditional branch also enters a function at its local entry (or
-    /// at the code named by an ELFv1 descriptor). A call requiring TOC
-    /// interworking cannot be encoded as an unassisted conditional branch.
+    /// at the code named by an ELFv1 descriptor). PLT calls use their stub
+    /// and restore r2 after the branch; forced TOC interworking needs a thunk.
     #[inline(always)]
     pub fn local_branch(&self, file: usize, obj: &ObjectFile, rela: &Rela, sym: usize, value: u64) -> Result<u64> {
-        let value = self.code_address(file, obj, sym, rela.r_addend)?.unwrap_or(value) & !3;
+        let value = self.code_address(file, obj, sym, rela.r_addend)?.unwrap_or(value);
         let symbol = &obj.symbols[sym];
         let flags = self.flags(file, obj, sym);
         let global = sym >= obj.first_global;
@@ -245,10 +245,7 @@ impl<'a, 'link> Calls<'a, 'link> {
                 return Ok(value.wrapping_add(local));
             }
         }
-        // A preemptible function this file defines is reached through its
-        // PLT stub with nothing to restore r2, as a recursive call may be.
-        let here = flags & GF_INTERPOSABLE != 0 && !symbol.is_undef();
-        self.conditional_interworking(file, obj, rela, (sym, here), value)
+        self.conditional_interworking(file, obj, rela, sym, value)
     }
 
     fn conditional_interworking(
@@ -256,16 +253,13 @@ impl<'a, 'link> Calls<'a, 'link> {
         file: usize,
         obj: &ObjectFile,
         rela: &Rela,
-        (sym, here): (usize, bool),
+        sym: usize,
         value: u64,
     ) -> Result<u64> {
         let plan = self
             .plan(file, obj, rela, sym, value)
             .ok_or_else(|| bald_error::unsupported("ppc64 conditional branch has a reserved local entry"))?;
-        let defined_elsewhere = sym >= obj.first_global
-            && matches!(self.resolution.globals[self.resolution.file_globals[file][sym - obj.first_global].index()].def,
-                Definition::Section(target) if target.file.index() != file);
-        if plan.forced.is_some() || plan.restore_r2 && !here && (!obj.symbols[sym].is_undef() || defined_elsewhere) {
+        if plan.forced.is_some() {
             bail!("{}: ppc64 conditional branch requires a TOC interworking stub", obj.name);
         }
         Ok(plan.target)
@@ -309,6 +303,12 @@ impl<'a, 'link> Calls<'a, 'link> {
                         continue;
                     };
                     let target = self.local_branch(file, obj, &rela, sym, value.wrapping_add_signed(rela.r_addend))?;
+                    if target & 3 != 0 {
+                        bail!("{}: ppc64 branch target {target:#x} is not 4-byte aligned", obj.name);
+                    }
+                    if target == 0 && obj.symbols[sym].is_undef() {
+                        continue;
+                    }
                     push(rela.r_offset, target, false, true);
                 }
                 R_PPC64_REL24 | R_PPC64_REL24_NOTOC if relaxed_call != Some(rela.r_offset) => {

@@ -125,12 +125,11 @@ pub fn dtp_base(layout: &RelocationLayout<'_, '_>, flags: u8, base: i64, bias: i
 /// (`getSymVA`) takes a TLS symbol's value as its offset in the TLS
 /// segment, which clang's DWARF locations (`DW_OP_const8u` with an
 /// absolute relocation, then `DW_OP_GNU_push_tls_address`) rely on; GNU ld
-/// writes the address. lld does so in every section, but bald follows it
-/// in non-allocated ones only: an allocated reference would also have to
-/// lose the dynamic relocation planned for it.
+/// writes the address. Allocated TLS-offset words likewise do not slide
+/// with the image and are excluded from the dynamic relocation plan.
 #[inline]
-pub fn tls_base(layout: &RelocationLayout<'_, '_>, unallocated: bool, flags: u8) -> u64 {
-    if unallocated && layout.lld && flags & (TLS | DISCARDED) == TLS { layout.tls_vaddr } else { 0 }
+pub fn tls_base(layout: &RelocationLayout<'_, '_>, _unallocated: bool, flags: u8) -> u64 {
+    if layout.lld && flags & (TLS | DISCARDED) == TLS { layout.tls_vaddr } else { 0 }
 }
 
 /// Whether `rtype` is one of the absolute address relocations of the

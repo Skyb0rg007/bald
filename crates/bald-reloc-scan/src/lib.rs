@@ -749,6 +749,20 @@ pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
                 | bald_elf_types::R_386_PC8
         );
     }
+    if machine == bald_elf_types::EM_RISCV {
+        const R_RISCV_RVC_LUI: u32 = 46;
+        return matches!(
+            kind,
+            bald_elf_types::R_RISCV_HI20
+                | R_RISCV_RVC_LUI
+                | bald_elf_types::R_RISCV_LO12_I
+                | bald_elf_types::R_RISCV_LO12_S
+                | bald_elf_types::R_RISCV_PCREL_HI20
+                | bald_elf_types::R_RISCV_32_PCREL
+                | bald_elf_types::R_RISCV_32
+                | bald_elf_types::R_RISCV_64
+        );
+    }
     if machine == bald_elf_types::EM_AARCH64 {
         // Direct ABS/PREL, ADR, MOVW and low-address fields; CALL26/JUMP26
         // alone keep the resolver's IFUNC symbol.

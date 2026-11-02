@@ -6,7 +6,6 @@ pub fn unsupported(name: &str) -> Option<(&'static str, &'static str)> {
         "interposable" => ("-interposable", "calls between an image's own globals are not routed through stubs"),
         "objc_category_merging" => ("-objc_category_merging", "Objective-C categories are not merged"),
         "objc_relative_method_lists" => ("-objc_relative_method_lists", "method lists are not rewritten as relative"),
-        "objc_stubs_small" => ("-objc_stubs_small", "Objective-C stubs are the fast form only"),
         "check-category-conflicts" => {
             ("--check-category-conflicts", "Objective-C categories are not checked against classes")
         }
@@ -85,7 +84,6 @@ pub fn already(arg: &str) -> bool {
         "-reproducible"
             | "-no_objc_category_merging"
             | "-no_objc_relative_method_lists"
-            | "-objc_stubs_fast"
             | "-no_dtrace_dof"
             | "--no-tail-merge-strings"
             | "--no-warn-thin-archive-missing-members"

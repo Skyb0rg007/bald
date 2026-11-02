@@ -248,12 +248,12 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     put(output, output_offset() + word, value);
                 }
                 // Static executables are module 1, even when GD slots remain.
-                if layout.no_loader {
+                if layout.no_loader || layout.arch.is_riscv() && !layout.shared && !loader_bound(target) {
                     put(output, output_offset(), 1);
                 }
             }
             GotEntry::TlsLdIndex => {
-                if layout.no_loader {
+                if layout.no_loader || layout.arch.is_riscv() && !layout.shared {
                     put(output, output_offset(), 1);
                 }
             }

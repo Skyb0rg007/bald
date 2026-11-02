@@ -175,3 +175,50 @@ fn executable_exports_default_version_referenced_by_dso_with_missing_needed() {
     // GNU ld: the executable's foo@@V2 (2) and foo@V1 (1) both interpose.
     assert_eq!(String::from_utf8_lossy(&run.stdout), "201\n");
 }
+
+/// Check the canonical address contract without requiring a RISC-V runtime.
+#[test]
+fn riscv64_nonpie_canonical_ifunc_has_a_distinct_address_got_word() {
+    if !bald_test_support_base::elf_tools::available("llvm-mc") {
+        eprintln!("skipping: llvm-mc not available");
+        return;
+    }
+    let t = TestDir::new();
+    let source = t.path("canonical.s");
+    std::fs::write(&source,
+        ".text\n.globl _start, f\n.type f,@gnu_indirect_function\nf: ret\n_start:\n lui a0,%hi(f)\n addi a0,a0,%lo(f)\n .Lgot:\n auipc a1,%got_pcrel_hi(f)\n ld a1,%pcrel_lo(.Lgot)(a1)\n ret\n").unwrap();
+    let object = t.path("canonical.o");
+    output_ok(
+        Command::new("llvm-mc")
+            .args(["-triple=riscv64-linux-gnu", "-filetype=obj"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&object),
+        "assemble canonical IFUNC",
+    );
+    let image = t.path("canonical");
+    output_ok(
+        Command::new(bald_executable()).env("BALD_CACHE", "0").args(["-static", "-o"]).arg(&image).arg(&object),
+        "link canonical IFUNC",
+    );
+    let headers = bald_test_support_base::elf_tools::readelf_stdout(&["-SW"], &image);
+    let iplt = headers
+        .lines()
+        .filter_map(|line| line.split_once(']'))
+        .map(|(_, rest)| rest.split_whitespace().collect::<Vec<_>>())
+        .find(|fields| fields.first() == Some(&".iplt"))
+        .and_then(|fields| u64::from_str_radix(fields[2], 16).ok())
+        .expect("IPLT section");
+    let got = bald_test_support_base::elf_tools::readelf_stdout(&["-x", ".got"], &image);
+    let bytes: Vec<u8> = got
+        .lines()
+        .filter(|line| line.trim_start().starts_with("0x"))
+        .flat_map(|line| line.split_whitespace().skip(1).take(4))
+        .filter(|word| word.len() == 8 && word.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .flat_map(|word| (0..4).map(move |at| u8::from_str_radix(&word[2 * at..2 * at + 2], 16).unwrap()))
+        .collect();
+    assert!(
+        bytes.chunks_exact(8).any(|word| u64::from_le_bytes(word.try_into().unwrap()) == iplt),
+        "GOT must contain the IPLT address, independently of the resolver-result slot: {got}"
+    );
+}

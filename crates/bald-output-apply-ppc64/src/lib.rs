@@ -325,19 +325,29 @@ fn apply_in<'link, A: Abi>(
             R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
                 let target =
                     s.calls.local_branch(job.section.file().index(), obj, rela, sym, s.value_of(rela, sym)? as u64)?;
-                let v = s.layout.veneer_route.get_at(p as u64, || (s.job.output.start() + off) as u64).unwrap_or(target)
-                    as i64;
-                let v = v.wrapping_sub(p);
+                let v = if target == 0 && obj.symbols[sym].is_undef() {
+                    0
+                } else {
+                    let destination = s
+                        .layout
+                        .veneer_route
+                        .get_at(p as u64, || (s.job.output.start() + off) as u64)
+                        .unwrap_or(target);
+                    (destination as i64).wrapping_sub(p)
+                };
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
-                    return Err(s.err(rtype, sym, "branch is out of range"));
+                    return Err(s.err(rtype, sym, "branch is out of range or improperly aligned"));
                 }
                 if let Some(plan) =
                     s.calls.plan(job.section.file().index(), obj, rela, sym, s.value_of(rela, sym)? as u64)
                     && plan.restore_r2
-                    && off + 8 <= dst.len()
-                    && bald_elf_ppc64::field::read32::<A>(dst, off + 4) == bald_elf_ppc64::NOP
                 {
-                    write32::<A>(dst, off + 4, A::RESTORE_R2);
+                    bald_output_apply_routing::ppc64::restore_r2::<A>(
+                        dst,
+                        off,
+                        || bald_output_apply_routing::ppc64::same_file_call(obj, s.resolution, job, sym),
+                        |message| s.err(rtype, sym, message),
+                    )?;
                 }
                 branch14::<A>(dst, off, v, (rtype != R_PPC64_REL14).then_some(rtype == R_PPC64_REL14_BRTAKEN));
             }
@@ -591,7 +601,7 @@ fn apply_call<A: Abi>(s: &Section<'_, '_>, dst: &mut [u8], rela: &Rela, sym: usi
         rela,
         sym,
         (s.value_of(rela, sym)?, p),
-        || bald_output_apply_routing::ppc64::recursive_call(s.obj, s.resolution, s.job, sym, rela.r_offset),
+        || bald_output_apply_routing::ppc64::same_file_call(s.obj, s.resolution, s.job, sym),
         |message| s.err(rela.rtype(), sym, message),
     )
 }

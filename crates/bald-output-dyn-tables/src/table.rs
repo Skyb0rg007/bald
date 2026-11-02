@@ -209,7 +209,7 @@ pub fn write(
         let entry_size = arch.reloc_entry_size();
         push(&mut entries, tag, relocation_address);
         push(&mut entries, size_tag, layout.packed_size.unwrap_or(relocation_size));
-        if layout.packed_size.is_none() {
+        if layout.packed_size.is_none() || layout.names.lld {
             push(&mut entries, entry_tag, entry_size);
         }
     }

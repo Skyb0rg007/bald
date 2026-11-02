@@ -4,7 +4,8 @@ use bald_pe_incr_model::Resolved;
 use bald_pe_incr_state::state::State;
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_ok, has, pe_data_directory, read_at_rva, read_u32, readobj, stderr, tools,
+    P, assert_exit_in_prefix, assert_ok, has, header_field, hex, pe_data_directory, read_at_rva, read_u32, readobj,
+    run, stderr, tools,
 };
 use std::{
     fs,
@@ -464,8 +465,21 @@ fn gnu_style_members_with_constructors_link_in_full_when_unneeded() {
     assert_full(&link(&inputs), "unneeded member", "no longer");
     // Only c.o's constructor is left.
     let sections = readobj(&["--sections"], &t.path("app.exe"));
-    let ctors = sections.split("Name: .ctors").nth(1).unwrap_or_default();
-    assert!(ctors.contains("VirtualSize: 0x8\n"), "{sections}");
+    assert!(!sections.contains("Name: .ctors"), "{sections}");
+    let image = t.path("app.exe");
+    let symbols = run(Command::new("llvm-nm").arg(&image));
+    let address = symbols
+        .lines()
+        .find_map(|line| {
+            line.strip_suffix(" __CTOR_LIST__")
+                .and_then(|row| u64::from_str_radix(row.split_whitespace().next()?, 16).ok())
+        })
+        .expect("GNU constructor list");
+    let list = read_at_rva(&image, address - hex(&header_field(&image, "ImageBase")), 24);
+    let words: Vec<_> = list.chunks_exact(8).map(|word| u64::from_le_bytes(word.try_into().unwrap())).collect();
+    assert_eq!(words[0], u64::MAX);
+    assert_ne!(words[1], 0);
+    assert_eq!(words[2], 0, "only c.o's constructor remains");
 }
 
 /// In a GNU-style link a strong reference pulls an archive member past a

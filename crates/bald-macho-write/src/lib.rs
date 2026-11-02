@@ -37,7 +37,7 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
         .map(|index| output_section_number(input, OutputSectionId::from_usize_unchecked(index)))
         .transpose()?
         .unwrap_or(0);
-    let header_is_local = !is_exported(input, header_name);
+    let header_is_local = header_name != b"__mh_execute_header" || !is_exported(input, header_name);
 
     // Local and defined symbols' events are gathered while the debug map's
     // are placed: they read only the inputs, and placing is mostly serial.
@@ -74,6 +74,24 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
     if let Some(events) = local_events {
         builder.emit(input.names, events)?;
     }
+    // Selector stubs are linker-defined private symbols, independent of the
+    // undefined selector names in the input objects.
+    let mut objc: Vec<_> = input.objc_stubs.iter().collect();
+    objc.sort_unstable_by_key(|(_, address)| **address);
+    for (&name, &address) in objc {
+        let section = input
+            .out_secs
+            .iter()
+            .position(|s| address >= s.addr && address - s.addr < s.size)
+            .context("Objective-C stub has no output section")?;
+        builder.nlists.push(Nlist64 {
+            n_strx: intern(&mut builder.strtab, &mut builder.interned, &input.names[name])?,
+            n_type: N_SECT,
+            n_sect: output_section_number(input, OutputSectionId::from_usize_unchecked(section))?,
+            n_desc: 0,
+            n_value: address,
+        });
+    }
     if header_is_local {
         builder.write_header_symbol(header_name, text_section, input.base, false)?;
     }
@@ -90,8 +108,13 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
     let defined_end =
         u32::try_from(builder.nlists.len()).map_err(|e| int_context(e, "too many defined Mach-O symbols"))?;
     let ndef = defined_end.checked_sub(nlocal).context("Mach-O defined-symbol range precedes locals")?;
-    let import_index =
-        builder.write_imports(input.import_syms, input.import_ordinal, input.weak_imports, input.names)?;
+    let import_index = builder.write_imports(
+        input.import_syms,
+        input.import_ordinal,
+        input.weak_imports,
+        input.weak_def_imports,
+        input.names,
+    )?;
 
     Ok(BuiltSymtab { nlists: builder.nlists, strtab: builder.strtab, import_index, nlocal, ndef })
 }
@@ -287,6 +310,7 @@ impl<'data> SymtabBuilder<'data> {
         imports: &[NameId],
         import_ordinals: &FxHashMap<NameId, DylibOrdinal>,
         weak_imports: &FxHashSet<NameId>,
+        weak_def_imports: &FxHashSet<NameId>,
         names: &NameTable,
     ) -> Result<FxHashMap<NameId, OutputSymbolId>> {
         let mut import_index = FxHashMap::default();
@@ -317,7 +341,9 @@ impl<'data> SymtabBuilder<'data> {
                 n_strx,
                 n_type: N_UNDF | N_EXT,
                 n_sect: 0,
-                n_desc: (ordinal << 8) | if weak_imports.contains(&name) { N_WEAK_REF } else { 0 },
+                n_desc: (ordinal << 8)
+                    | if weak_imports.contains(&name) { N_WEAK_REF } else { 0 }
+                    | if weak_def_imports.contains(&name) { 0x80 } else { 0 },
                 n_value: 0,
             });
         }

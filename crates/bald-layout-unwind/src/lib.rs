@@ -30,7 +30,9 @@ pub fn attach_eh_frame(
     if eh.size == 0 && !empty_header {
         return (None, None);
     }
-    let sec = outsecs.get_default_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
+    let sh_type = if eh.input_type == 0 { SHT_PROGBITS } else { eh.input_type };
+    let sec = outsecs.get_default_sec(b".eh_frame", SHF_ALLOC, sh_type);
+    outsecs.secs[sec].sh_type = sh_type;
     let osec = &mut outsecs.secs[sec];
     let payload_alignment = 8;
     osec.size = eh.size;

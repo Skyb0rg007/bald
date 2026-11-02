@@ -42,6 +42,8 @@ pub struct HeaderInputs<'a> {
 
 #[derive(Clone, Copy)]
 pub struct HeaderOptions {
+    /// GNU ld 2.44 header versions and aggregate section-size policy.
+    pub gnu_ld: bool,
     pub coff: CoffOptions,
     pub optional: OptionalHeaderOptions,
 }
@@ -84,6 +86,7 @@ pub struct OptionalHeaderOptions {
 impl Default for HeaderOptions {
     fn default() -> Self {
         Self {
+            gnu_ld: false,
             coff: CoffOptions {
                 timestamp: 0,
                 machine: bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
@@ -235,22 +238,33 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         })?;
         let aligned_size = checked_align_up(os.raw_size(), file_align, "section")?;
         let total = if os.chars & IMAGE_SCN_CNT_CODE != 0 {
-            if base_of_code == 0 {
-                base_of_code = os.rva;
+            if opts.gnu_ld || os.name == b".text" {
+                if base_of_code == 0 {
+                    base_of_code = os.rva;
+                }
+                Some(&mut size_code)
+            } else {
+                None
             }
-            &mut size_code
         } else if os.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
-            &mut size_uninit
+            Some(&mut size_uninit)
+        } else if opts.gnu_ld
+            && (os.name.starts_with(b".debug") || os.name.starts_with(b".zdebug") || os.name.starts_with(b".stab"))
+        {
+            None
         } else {
-            &mut size_init
+            Some(&mut size_init)
         };
         let aggregate_size = if os.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
             checked_align_up(os.size, file_align, "section")?
         } else {
             aligned_size
         };
-        *total =
-            total.checked_add(aggregate_size).ok_or_else(|| invariant("PE aggregate section size overflows u64"))?;
+        if let Some(total) = total {
+            *total = total
+                .checked_add(aggregate_size)
+                .ok_or_else(|| invariant("PE aggregate section size overflows u64"))?;
+        }
         encoded_sections.push(EncodedSection {
             output_index: index,
             virtual_size: u32_field(os.size, "section virtual size")?,
@@ -308,8 +322,8 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
 
     // Optional header (PE32+, or PE32).
     put16(file, opt, if pe32 { 0x10b } else { 0x20b });
-    file[opt + 2] = 14; // MajorLinkerVersion
-    file[opt + 3] = 0;
+    file[opt + 2] = if opts.gnu_ld { 2 } else { 14 }; // MajorLinkerVersion
+    file[opt + 3] = if opts.gnu_ld { 44 } else { 0 }; // MinorLinkerVersion
     put32(file, opt + 4, encoded_size_code);
     put32(file, opt + 8, encoded_size_init);
     put32(file, opt + 12, encoded_size_uninit);
@@ -433,6 +447,7 @@ fn recorded_pe_offset(file: &[u8]) -> usize {
 /// The PE header options `opts` set; `no_seh` adds NO_SEH.
 pub fn header_options(opts: &bald_pe_write_plan::PeOptions, no_seh: bool) -> HeaderOptions {
     HeaderOptions {
+        gnu_ld: opts.gnu_ld,
         coff: CoffOptions {
             timestamp: opts.timestamp,
             machine: opts.machine,

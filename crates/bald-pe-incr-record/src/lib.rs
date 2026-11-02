@@ -729,13 +729,25 @@ pub fn add_pdb_states(state: &mut State, pdb_states: &[Vec<u8>]) {
 
 /// Admit generated directories tracked by image coordinates, and ordered
 /// namespaces renamed into empty storage. Input-owned directories stay guarded.
-pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>]) -> bool {
+pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_tables: bool) -> bool {
     let mut targets = std::collections::BTreeSet::new();
     for (source, merged) in prepared.merged.iter().enumerate() {
         let Some(merged) = merged else {
             continue;
         };
         let name = prepared.outsecs[source].name.as_slice();
+        // GNU's default runtime lists retain fixed geometry through the input
+        // invariant checks; their sentinels remain outside input-owned slots.
+        // GNU CRT shape changes require script-symbol replay; the ordered
+        // proof rejects those edits while retaining ordinary body patches.
+        if gnu_tables
+            && prepared.outsecs[merged.target.index()].name == b".rdata"
+            && (name == b".CRT"
+                || prepared.ctor_list_out.is_some_and(|id| id.index() == source)
+                || prepared.dtor_list_out.is_some_and(|id| id.index() == source))
+        {
+            continue;
+        }
         // Image-coordinate proofs cover generated tables without input storage.
         if matches!(name, b".idata" | b".didat" | b".edata")
             && objects.iter().all(|object| {

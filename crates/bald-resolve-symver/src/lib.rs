@@ -25,7 +25,7 @@ pub struct SymverInputs<'a, 'link> {
     /// `-z muldefs`: two strong `foo`s keep the first instead of erroring.
     pub allow_multiple_definitions: bool,
     pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
-    /// lld treats explicit and default definitions of one version independently.
+    /// Apply LLD's duplicate-definition diagnostics and default spelling policy.
     pub lld_duplicates: bool,
     /// `--defsym alias=target` pairs: an alias names its own definition,
     /// which no `alias@@V` stands for.
@@ -209,6 +209,9 @@ pub fn fold_versions<'link>(
             if plain.is_none() {
                 intern_alias(shards, name_hash_keys, &name[..at], canonical);
             }
+            if explicit.is_none() {
+                intern_alias(shards, name_hash_keys, &versioned, canonical);
+            }
             for index in [plain, explicit].into_iter().flatten() {
                 aliases.insert(index, canonical, globals, files);
                 let global = &mut globals[index.index()];
@@ -241,9 +244,14 @@ pub fn fold_versions<'link>(
                     }
             })
         } else {
-            // LLD keeps a defined foo@V independent from foo@@V. Only an
-            // undefined lookup alias is redirected by the loop below.
-            None
+            // Explicit and default spellings of the same version share one
+            // definition. Strength chooses its body; the default spelling
+            // remains the canonical dynamic name.
+            explicit.filter(|&index| {
+                globals[index.index()].rank != RANK_UNDEF
+                    && matches!(globals[index.index()].def, Definition::Section(_))
+                    && matches!(def, Definition::Section(_))
+            })
         };
         if let Some(index) = merged_explicit {
             aliases.merge_definition(
@@ -293,7 +301,7 @@ pub fn fold_versions<'link>(
             let found = if alias.len() == at { plain } else { explicit };
             // No object names plain foo, but a shared library may: let foo
             // find foo@@V, as in GNU ld and lld.
-            if found.is_none() && alias.len() == at {
+            if found.is_none() {
                 intern_alias(shards, name_hash_keys, alias, canonical);
             }
             if let Some(index) = found {

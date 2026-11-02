@@ -173,14 +173,20 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 self.handle_command(index, arch)
             }
             Event::Section(index, command) => {
+                if let Some(command) = command {
+                    self.dot = insert_entry(inputs, self.outsecs, command, self.dot)?;
+                }
                 let ignored = self.ignored_dot.take();
                 if let Some(dot) = self.rejected_resume.take() {
                     self.dot = dot;
                 }
-                if let Some(resume) = self.section_resume.take()
-                    && !command.is_some_and(|c| matches!(&script.commands()[c], Command::Output(o) if o.addr.is_some()))
-                {
-                    self.dot = resume;
+                if let Some(resume) = self.section_resume.take() {
+                    if !command.is_some_and(|c| matches!(&script.commands()[c], Command::Output(o) if o.addr.is_some()))
+                    {
+                        self.dot = resume;
+                    } else if self.outsecs[index].flags & SHF_ALLOC == 0 {
+                        self.section_resume = Some(resume);
+                    }
                 }
                 let before = self.dot;
                 if !inputs.assign_addresses && self.outsecs[index].flags & SHF_ALLOC != 0 {
@@ -196,7 +202,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if inputs.lld && (resumes || is_tbss(&self.outsecs[index])) {
                     self.dot = before;
                 } else if resumes {
-                    self.section_resume = Some(self.ignored_dot.unwrap_or(before));
+                    self.section_resume.get_or_insert(self.ignored_dot.unwrap_or(before));
                 }
                 if inputs.lld {
                     self.dot_sections.lld_current = Some(index);
@@ -789,9 +795,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if provisional {
             self.outsecs[section].lma = Lma::new(lma);
             return Ok(());
-        }
-        if inputs.lld && size == 0 && overlay_group.is_none() {
-            self.loads.last[region_slot(vma_region)] = None;
         }
         self.outsecs[section].lma = Lma::new(if inputs.lld && inputs.layout.headerless {
             address

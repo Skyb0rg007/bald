@@ -27,7 +27,12 @@ pub fn build_load_segments(
         let mut segment_perm = PF_R;
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
-            if outsecs[i].flags & SHF_ALLOC == 0 {
+            if outsecs[i].flags & SHF_ALLOC == 0
+                || !lld
+                    && scriptless
+                    && outsecs[i].size == 0
+                    && section_start.iter().any(|(name, _)| name.as_bytes() == outsecs[i].name.as_ref())
+            {
                 continue;
             }
             // Without a read-only segment, read-only sections share code's LOAD; one that merges with no code stays R (GNU ld, lld).

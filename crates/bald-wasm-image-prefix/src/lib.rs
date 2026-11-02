@@ -270,26 +270,26 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     // startup code, not installed as a start section that could run it twice.
     p.clear();
     uint(&mut p, function_count);
-    for &(i, ci) in functions {
-        uint(&mut p, type_maps[i][objects[i].functions[ci] as usize]);
-    }
-    for &bald_wasm_object::object::Stub { ty, .. } in weak_functions {
-        uint(&mut p, ty);
+    if emit_ctors {
+        uint(&mut p, void_type);
     }
     if let Some(tls_type) = tls_type {
         uint(&mut p, tls_type);
     }
-    if emit_ctors {
+    for &bald_wasm_object::object::Stub { ty, .. } in weak_functions {
+        uint(&mut p, ty);
+    }
+    for _ in 0..(u32::from(emit_memory_init)
+        + u32::from(emit_data_relocs)
+        + u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init)))
+    {
         uint(&mut p, void_type);
+    }
+    for &(i, ci) in functions {
+        uint(&mut p, type_maps[i][objects[i].functions[ci] as usize]);
     }
     for (ty, _) in wrappers {
         uint(&mut p, *ty);
-    }
-    for _ in 0..(u32::from(emit_memory_init) + u32::from(emit_data_relocs)) {
-        uint(&mut p, void_type);
-    }
-    for _ in 0..u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init)) {
-        uint(&mut p, void_type);
     }
     if function_count != 0 {
         section(&mut output, 3, &p);

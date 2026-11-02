@@ -629,7 +629,7 @@ fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() 
     };
     assert_eq!(output("bald.exe"), output("ld.exe"));
     // The symbol table names the constructor list the program uses (the
-    // linker's, in `.ctors`), not libgcc's placeholder it replaced.
+    // linker's, in read-only `.rdata`), not libgcc's placeholder it replaced.
     let image = t.path("bald.exe");
     let names = run(Command::new("x86_64-w64-mingw32-nm").arg(&image));
     let list = names
@@ -638,14 +638,15 @@ fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() 
         .and_then(|line| u64::from_str_radix(line.split_whitespace().next()?, 16).ok())
         .unwrap();
     let headers = run(Command::new("x86_64-w64-mingw32-objdump").arg("-h").arg(&image));
-    let ctors = headers
+    let (start, size) = headers
         .lines()
         .find_map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            (fields.get(1) == Some(&".ctors")).then(|| u64::from_str_radix(fields[3], 16).ok())?
+            (fields.get(1) == Some(&".rdata"))
+                .then(|| Some((u64::from_str_radix(fields[3], 16).ok()?, u64::from_str_radix(fields[2], 16).ok()?)))?
         })
         .unwrap();
-    assert_eq!(list, ctors);
+    assert!(start <= list && list < start + size, "constructor list must lie in .rdata");
     assert_eq!(names.matches(" __CTOR_LIST__\n").count(), 1);
 }
 

@@ -146,8 +146,16 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         &addresses.imports,
         &out_secs,
     );
-    let mut local_got_rebases =
-        write_objc(&mut output, synthetic, objc_stub_names, objc_msg_send, names, &addresses.imports, &out_secs)?;
+    let mut local_got_rebases = write_objc(
+        &mut output,
+        synthetic,
+        objc_stub_names,
+        objc_msg_send,
+        names,
+        &addresses.imports,
+        &out_secs,
+        &linked,
+    )?;
     write_local_got(
         &mut output,
         synthetic.got,
@@ -291,6 +299,7 @@ fn write_objc(
     name_table: &NameTable,
     imports: &Imports,
     out_secs: &[OutSec],
+    linked: &LinkView<'_>,
 ) -> Result<Vec<u64>> {
     if names.is_empty() {
         return Ok(Vec::new());
@@ -331,6 +340,14 @@ fn write_objc(
                 selref_address,
                 msg_send_got,
             );
+        } else if synthetic.objc_stub_size == 12 {
+            let dispatcher = imports
+                .stub
+                .get(&objc_msg_send)
+                .copied()
+                .or_else(|| linked.globals.get(&objc_msg_send).map(|&def| linked.address(def)))
+                .context("compact Objective-C stub has no dispatcher")?;
+            bald_macho_core::write_objc_stub_small(output, stub_field, stub_address, selref_address, dispatcher)?;
         } else {
             write_objc_stub(output, stub_field, stub_address, selref_address, msg_send_got);
         }

@@ -46,7 +46,7 @@ pub fn plan<'a>(
     sections: &mut SectionPlan<'a>,
     one_hop: Option<OneHop<'_>>,
     stdcall: bald_pe_write_types::StdcallExports,
-    (prefer_nonzero_weak, mingw_driver, leading_underscore): (bool, bool, bool),
+    (prefer_nonzero_weak, mingw_driver, leading_underscore, gnu_ld): (bool, bool, bool, bool),
 ) -> Result<SymbolPlan<'a>> {
     let bald_pe_symbol_declarations::Definitions {
         mut defined,
@@ -104,18 +104,19 @@ pub fn plan<'a>(
     // MinGW's lists are linker-defined, ahead of libgcc's .bss fallbacks.
     // MSVC links retain explicit definitions; GNU scripts supply the lists.
     let linker_lists = stdcall.msvc && stdcall.mingw;
+    let gnu_default = gnu_ld && script.is_none_or(|script| !script.inserts.is_empty());
     let ctor_needed = !script.is_some_and(|s| {
         s.commands().iter().filter_map(bald_script_sections::Command::output).any(|o| {
             o.body.iter().any(|b| matches!(b, bald_script_sections::SecCommand::Assign(a) if a.name.as_bytes()==ctor))
         })
     }) && (!stdcall.msvc || stdcall.mingw)
-        && (references_ctor_list || linker_lists && defined.contains_key(ctor));
+        && (references_ctor_list || gnu_default || linker_lists && defined.contains_key(ctor));
     let dtor_needed = !script.is_some_and(|s| {
         s.commands().iter().filter_map(bald_script_sections::Command::output).any(|o| {
             o.body.iter().any(|b| matches!(b, bald_script_sections::SecCommand::Assign(a) if a.name.as_bytes()==dtor))
         })
     }) && (!stdcall.msvc || stdcall.mingw)
-        && (references_dtor_list || linker_lists && defined.contains_key(dtor));
+        && (references_dtor_list || gnu_default || linker_lists && defined.contains_key(dtor));
     let ctor_list_out = (ctor_needed
         && (linker_lists || !stdcall.msvc || !(defined.contains_key(ctor) || absolute_names.contains(ctor))))
     .then(|| synthesize_runtime_list(sections, &mut defined, b".ctors", ctor, width))

@@ -177,8 +177,19 @@ pub fn define<'a>(
     }
     // `.CRT`'s groups in script order; an empty group's markers stand
     // where the previous group ended.
-    if let Some(crt) = named(prepared, b".CRT") {
-        let mut at = prepared.outsecs[crt.index()].rva;
+    if let Some(crt) = named(prepared, b".CRT").or_else(|| named(prepared, b".rdata")) {
+        let mut at = prepared
+            .out_index
+            .get(b".CRT".as_slice())
+            .map(|id| prepared.outsecs[id.index()].rva)
+            .or_else(|| {
+                prepared.dtor_list_out.map(|id| {
+                    let section = &prepared.outsecs[id.index()];
+                    section.rva + section.size
+                })
+            })
+            .unwrap_or(prepared.outsecs[crt.index()].rva);
+        let has_crt = prepared.out_index.contains_key(b".CRT".as_slice());
         for (group, start, end) in [
             (b".CRT$XC".as_slice(), b"___crt_xc_start__".as_slice(), Some(b"___crt_xc_end__".as_slice())),
             (b".CRT$XI", b"___crt_xi_start__", Some(b"___crt_xi_end__")),
@@ -187,15 +198,17 @@ pub fn define<'a>(
             (b".CRT$XT", b"___crt_xt_start__", Some(b"___crt_xt_end__")),
         ] {
             let mut range: Option<(u64, u64)> = None;
-            for (oi, object) in objects.iter().enumerate() {
-                for (si, section) in object.sections.iter().enumerate() {
-                    let placement = prepared.placements[oi][si];
-                    if placement.dropped || placement.out != crt || !object.section_name_at(si).starts_with(group) {
-                        continue;
+            if has_crt {
+                for (oi, object) in objects.iter().enumerate() {
+                    for (si, section) in object.sections.iter().enumerate() {
+                        let placement = prepared.placements[oi][si];
+                        if placement.dropped || placement.out != crt || !object.section_name_at(si).starts_with(group) {
+                            continue;
+                        }
+                        let rva = prepared.outsecs[crt.index()].rva + placement.off;
+                        let size = u64::from(section.size_of_raw_data);
+                        range = Some(range.map_or((rva, rva + size), |(lo, hi)| (lo.min(rva), hi.max(rva + size))));
                     }
-                    let rva = prepared.outsecs[crt.index()].rva + placement.off;
-                    let size = u64::from(section.size_of_raw_data);
-                    range = Some(range.map_or((rva, rva + size), |(lo, hi)| (lo.min(rva), hi.max(rva + size))));
                 }
             }
             let (lo, hi) = range.unwrap_or((at, at));
@@ -213,7 +226,6 @@ pub fn define<'a>(
     ) {
         defined.push((b"__rt_psrelocs_start", start.rva, start.out));
         defined.push((b"__rt_psrelocs_end", end.rva, end.out));
-        symbols.absolutes.entry(b"__rt_psrelocs_size").or_insert(end.rva.saturating_sub(start.rva));
     }
     for (name, rva, out) in defined {
         if !symbols.absolutes.contains_key(name) {

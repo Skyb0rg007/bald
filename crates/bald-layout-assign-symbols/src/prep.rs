@@ -317,11 +317,12 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         if let Some((position, after)) = inserted_at(section) {
             position < bss_statement || position == bss_statement && !after
         } else {
-            (ordinary(section) || section.flags & SHF_EXECINSTR != 0) && bss.is_none_or(|bss| section.rank < bss.rank)
+            (ordinary(section) || section.flags & SHF_EXECINSTR != 0)
+                && bss.map_or_else(|| statement(section) < bss_statement, |bss| section.rank < bss.rank)
         }
     };
     let empty_bss = bss.is_some_and(|bss| bss.size == 0) || bss.is_none() && empty_data && !lld;
-    let end_at_bss = empty_bss && (bss.is_none() || image.last().is_none_or(|section| before_bss(&section)));
+    let end_at_bss = empty_bss && image.last().is_none_or(|section| before_bss(&section));
     if end_at_bss {
         image_end = bss_start;
     }
@@ -395,10 +396,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         }
         let data = by_name.get(b".data".as_slice()).map(|id| &outsecs[*id]);
         let data_begin = data.map_or(bss_start, |section| section.addr);
-        let sdata_begin = sdata.map_or_else(
-            || data.map_or(bss_start, |section| section.addr.wrapping_add(section.size)),
-            |section| section.addr,
-        );
+        let sdata_begin = sdata.map_or(file_backed_end, |section| section.addr);
         sdata_begin.wrapping_add(0x800).min(data_begin.wrapping_add(0x800).max(image_end.saturating_sub(0x800)))
     });
     let gp_addr = (arch.is_riscv()

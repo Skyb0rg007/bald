@@ -103,7 +103,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         ref active,
         ref commons,
         ref constructors,
-        ctors_id,
+        mut ctors_id,
         ref data,
         ref defs,
         dtors,
@@ -111,7 +111,8 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         ref element_ids,
         ref exports,
         ref features,
-        ref functions,
+        ref mut functions,
+        ref mut function_ids,
         ref global_imports,
         ref live_globals,
         ref libraries,
@@ -125,7 +126,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         ref synthetic_globals,
         table64,
         ref mut timer,
-        tls_id,
+        mut tls_id,
         tls_type,
         void_type,
         ref runtime_exports,
@@ -133,7 +134,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         ref mut values,
         want_ctors,
         ref weak_functions,
-        weak_start,
+        mut weak_start,
         ..
     } = input;
     let resolve = |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(objects, defs, r));
@@ -171,6 +172,75 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 }
             })
         });
+    let emit_global_relocs = opts.pic()
+        && (opts.startup_tls_base(synthetic_globals)
+            || functions
+                .iter()
+                .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
+                .chain(data.iter().map(|&(oi, di)| (oi, &objects[oi].data[di])))
+                .any(|(oi, chunk)| {
+                    objects[oi].relocs(chunk).iter().any(|r| {
+                        if !matches!(r.kind, 7 | 13) {
+                            return false;
+                        }
+                        let target = resolve((oi, r.index()));
+                        matches!(objects[target.0].symbols[target.1].kind, 0 | 1) && !dynamic_got.contains_key(&target)
+                    })
+                }));
+    let prefix_count = u32::from(emit_ctors)
+        + u32::from(tls_id.is_some())
+        + weak_functions.len() as u32
+        + u32::from(emit_memory_init)
+        + u32::from(emit_data_relocs)
+        + u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init));
+    if !signature_stubs.is_empty() {
+        let synthetic: HashSet<_> = signature_stubs
+            .iter()
+            .map(|&(oi, si)| (oi, objects[oi].symbols[si].index as usize - objects[oi].imports.len()))
+            .collect();
+        functions.sort_by_key(|r| !synthetic.contains(r));
+    }
+    let imported = input.imports.len() as u32;
+    let old_weak_start = weak_start;
+    let old_tls_id = tls_id;
+    let old_ctors_id = ctors_id;
+    ctors_id = imported;
+    tls_id = tls_id.map(|_| imported + u32::from(emit_ctors));
+    weak_start = imported + u32::from(emit_ctors) + u32::from(tls_id.is_some());
+    if prefix_count != 0 || !signature_stubs.is_empty() {
+        for (index, &(oi, ci)) in functions.iter().enumerate() {
+            function_ids[oi][ci] = Some(imported + prefix_count + index as u32);
+        }
+        for &r in symbols {
+            let symbol = &objects[r.0].symbols[r.1];
+            if symbol.kind != 0 {
+                continue;
+            }
+            let Some(&old) = values.get(&r) else {
+                continue;
+            };
+            let new = if !symbol.undefined() {
+                function_ids[r.0][symbol.index as usize - objects[r.0].imports.len()].map(u64::from)
+            } else if old == u64::from(old_ctors_id) && symbol.name == "__wasm_call_ctors" {
+                Some(u64::from(ctors_id))
+            } else if old_tls_id.is_some_and(|id| old == u64::from(id)) && symbol.name == "__wasm_init_tls" {
+                tls_id.map(u64::from)
+            } else if (u64::from(old_weak_start)..u64::from(old_weak_start) + weak_functions.len() as u64)
+                .contains(&old)
+            {
+                Some(old - u64::from(old_weak_start) + u64::from(weak_start))
+            } else {
+                None
+            };
+            if let Some(new) = new {
+                values.insert(r, new);
+            }
+        }
+    }
+    let init_memory_id = weak_start + weak_functions.len() as u32;
+    let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
+    let global_relocs_id = data_relocs_id + u32::from(emit_data_relocs);
+    let wrapper_start = imported + prefix_count + functions.len() as u32;
     let mut wrappers = Vec::new();
     let mut wrapper_ids = HashMap::new();
     if !want_ctors && (!constructors.is_empty() || dtors.is_some()) {
@@ -197,16 +267,13 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 uint(&mut body, values[&dtor].try_into()?);
             }
             body.push(0x0b);
-            wrapper_ids.insert(r, ctors_id + u32::from(emit_ctors) + wrappers.len() as u32);
+            wrapper_ids.insert(r, wrapper_start + wrappers.len() as u32);
             wrappers.push((ty, body));
         }
     }
     let command = !want_ctors && (!constructors.is_empty() || dtors.is_some());
     let synthetic_tls = command && tls_id.is_some() && runtime_exports.contains("__wasm_init_tls");
     let synthetic_data = command && emit_data_relocs;
-    let init_memory_id =
-        ctors_id + u32::from(emit_ctors) + wrappers.len() as u32 + u32::from(synthetic_tls) + u32::from(synthetic_data);
-    let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
     let mut synthetic_wrapper_ids = HashMap::new();
     for (name, target, ty, params) in [
         ("__wasm_init_tls", tls_id.filter(|_| synthetic_tls), tls_type, 1),
@@ -226,11 +293,10 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 uint(&mut body, values[&dtor].try_into()?);
             }
             body.push(0x0b);
-            synthetic_wrapper_ids.insert(name, ctors_id + u32::from(emit_ctors) + wrappers.len() as u32);
+            synthetic_wrapper_ids.insert(name, wrapper_start + wrappers.len() as u32);
             wrappers.push((ty, body));
         }
     }
-    let global_relocs_id = data_relocs_id + u32::from(emit_data_relocs);
     // As in wasm-ld, table slots and GOT entries follow the first reference,
     // walking each object's functions and then its data segments.
     let mut table_data: Vec<_> =
@@ -386,7 +452,10 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         values.insert(r, u64::from(index));
     }
     let table_ids = crate::values::TableIndices::new(&table_functions, opts.table_base).with_symbols(imported_slots);
-    let emit_global_relocs = opts.pic() && (local_got_count != 0 || opts.startup_tls_base(synthetic_globals));
+    debug_assert_eq!(
+        emit_global_relocs,
+        opts.pic() && (local_got_count != 0 || opts.startup_tls_base(synthetic_globals))
+    );
     // __wasm_start, after __wasm_apply_global_relocs, calls it and
     // __wasm_init_memory when there are both.
     let function_count = u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init))
@@ -461,6 +530,9 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             *size = size.checked_add(custom.chunk.bytes.len().try_into()?).context("custom section overflow")?;
         }
     }
+    input.ctors_id = ctors_id;
+    input.tls_id = tls_id;
+    input.weak_start = weak_start;
     Ok((
         input,
         Layout {

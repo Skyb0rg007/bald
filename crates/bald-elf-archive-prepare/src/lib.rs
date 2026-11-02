@@ -413,7 +413,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     let mut loaded_at: Vec<usize> = Vec::new();
     // A monotone forward closure already has population order. Only actual
     // reordering or backward loads need archive identities and placement keys.
-    if !load_at.is_empty() || !order.is_sorted() {
+    if options.roots.ld_lld && !order.is_empty() || !load_at.is_empty() || !order.is_sorted() {
         loaded_at.reserve(live.len());
         let mut previous = None;
         for (input, unit) in population.units().iter().enumerate() {
@@ -466,6 +466,16 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     let mut undefined = if options.roots.ld_lld { options.roots.undefined.to_vec() } else { undefined };
     undefined.extend(script_undefined.into_iter().flatten());
     Ok(PreparedLink {
+        lld_member_names: if options.roots.ld_lld {
+            files
+                .iter()
+                .zip(&file_indices)
+                .filter(|&(_, &input)| extracted[input] != 0)
+                .map(|(&file, &input)| (loaded_at[input], file))
+                .collect()
+        } else {
+            Vec::new()
+        },
         lld_symbol_names: Vec::new(),
         lto_undefined: Vec::new(),
         lazy_definitions: Vec::new(),

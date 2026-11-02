@@ -115,12 +115,13 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             }
             let literal_functions = if let Some(pool) = archive_pool.as_deref().filter(|pool| {
                 functions.len() >= 4096
+                    && functions.is_sorted()
                     && pool.current_num_threads() > 1
                     && functions.first().zip(functions.last()).is_some_and(|(a, b)| a.0 != b.0)
             }) {
                 crate::function_names::collect(
                     &mut names,
-                    imports.len(),
+                    function_ids[functions[0].0][functions[0].1].expect("missing function index") as usize,
                     objects,
                     &function_ids,
                     &functions,

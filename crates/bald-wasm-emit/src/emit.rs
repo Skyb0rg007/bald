@@ -14,7 +14,7 @@ use hashbrown::HashMap;
 use std::collections::BTreeMap;
 
 /// Fill the already planned native-function portion of CODE. The count prefix
-/// is in `output`; synthetic bodies are appended by the caller afterwards.
+/// and synthetic function prefix are already in `output`.
 /// Jobs own disjoint, consecutive output spans, with at most four jobs per
 /// existing worker. No per-function staging buffer or unbounded result queue.
 pub fn code_bodies(
@@ -209,6 +209,13 @@ impl Final<'_, '_> {
         for (oi, object) in (self.objects.iter().enumerate()).filter(|&(oi, _)| self.active[oi] && !linker(oi)) {
             for (si, s) in object.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
                 first_seen.entry(wrap::output_name(self.opts, s.name)).or_insert((oi, si));
+            }
+            // Legacy objects synthesize the ABI table while being read,
+            // before symbols from the next input are inserted.
+            if object.tables.iter().any(|t| t.name == "__indirect_function_table")
+                && !object.symbols.iter().any(|s| s.kind == 5)
+            {
+                first_seen.entry("__indirect_function_table").or_insert((oi, object.symbols.len()));
             }
         }
         const TABLE: &str = "__indirect_function_table";

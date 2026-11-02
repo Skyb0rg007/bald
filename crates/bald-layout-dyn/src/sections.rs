@@ -75,10 +75,15 @@ pub(super) fn configure_dynamic_sections(
     let symbols = configure_symbol_tables(&metadata, outsecs, nsym, opts);
     let versions = configure_version_sections(&metadata, outsecs, nsym, word);
     let loader = interp.is_some() || opts.shared;
-    let tls_reloc_count = bald_layout_dyn_got::count_tls_relocations(got, opts.shared, loader, |target| {
-        matches!(target, GotTarget::Global(gidx)
+    let tls_reloc_count = bald_layout_dyn_got::count_tls_relocations(
+        got,
+        opts.shared,
+        loader && (opts.shared || !opts.arch.is_riscv()),
+        |target| {
+            matches!(target, GotTarget::Global(gidx)
             if plan.global_flags[gidx.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
-    });
+        },
+    );
     let packable = plan.counts.relative - plan.counts.relative_unpackable;
     let use_relr = plan.relr_ok && packable > 0;
     let relr_relative = if use_relr { packable } else { 0 };

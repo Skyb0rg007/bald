@@ -112,6 +112,16 @@ pub fn classify(
             if unbound_weak && global.name.contains(&b'@') {
                 bail!("undefined symbol: {} (no needed library provides it)", String::from_utf8_lossy(global.name));
             }
+            if !policy.lld
+                && !policy.shared
+                && matches!(global.def, Definition::WeakUndef)
+                && global.strong_ref.is_some()
+            {
+                return Ok(Outcome::Import {
+                    got: flags.got(),
+                    slot: if flags.plt_call() { Slot::Plt { canonical: false } } else { Slot::None },
+                });
+            }
             if matches!(global.def, Definition::WeakUndef)
                 && (global.strong_ref.is_none() || policy.lld || !matches!(policy.arch, Arch::X86 | Arch::X86_64))
                 || (unbound_weak && !policy.shared)

@@ -188,10 +188,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         // With cooperative threading the stack pointer is the immutable value
         // each thread starts from.
         for (name, mutable) in [
+            (opts.stack_pointer_name(), !opts.cooperative_threading),
             ("__memory_base", false),
             ("__table_base", false),
             ("__table_base32", false),
-            (opts.stack_pointer_name(), !opts.cooperative_threading),
         ] {
             if name == "__table_base32" && !(memory64 && !table64) {
                 continue;
@@ -633,12 +633,16 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     }
     aliases.publish(&resolution_cache);
     if opts.pic() {
-        let mut imported_addresses = BTreeSet::new();
-        for (oi, chunk) in live_code
+        let mut imported_addresses = Vec::new();
+        let mut seen_addresses = HashSet::new();
+        let mut chunks: Vec<_> = live_code
             .iter()
-            .map(|(oi, ci)| (oi, &objects[oi].code[ci]))
-            .chain(live_data.iter().map(|(oi, di)| (oi, &objects[oi].data[di])))
-        {
+            .map(|(oi, ci)| (oi, false, ci))
+            .chain(live_data.iter().map(|(oi, di)| (oi, true, di)))
+            .collect();
+        chunks.sort_unstable();
+        for (oi, is_data, index) in chunks {
+            let chunk = if is_data { &objects[oi].data[index] } else { &objects[oi].code[index] };
             for rel in objects[oi].relocs(chunk) {
                 if !matches!(rel.kind, 2 | 5 | 7 | 13 | 16 | 19) {
                     continue;
@@ -660,12 +664,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     && !s.absolute()
                     && ((s.undefined() && !synthetic() && !hidden_undefined.contains(&r))
                         || (opts.shared && !opts.symbolic && !s.local() && s.flags & 4 == 0))
-                    && !dynamic_got.contains_key(&r)
+                    && seen_addresses.insert(r)
                 {
-                    imported_addresses.insert(r);
+                    imported_addresses.push(r);
                 }
             }
         }
+        let mut got_order = Vec::new();
         for r in imported_addresses {
             let s = &objects[r.0].symbols[r.1];
             if !s.undefined() {
@@ -682,6 +687,46 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 global_imports.len() as u32 - 1
             });
             dynamic_got.insert(r, index);
+            got_order.push(index);
+        }
+        // Undefined data entries were discovered with symbols, before the
+        // relocation walk. Place all GOT imports in first-reference order.
+        if !got_order.is_empty() {
+            let mut order: Vec<_> = (0..global_imports.len() as u32)
+                .filter(|&i| !global_imports[i as usize].module.starts_with("GOT."))
+                .collect();
+            let mut seen = vec![false; global_imports.len()];
+            for i in &order {
+                seen[*i as usize] = true;
+            }
+            for i in got_order {
+                if !seen[i as usize] {
+                    seen[i as usize] = true;
+                    order.push(i);
+                }
+            }
+            for (i, present) in seen.iter().enumerate() {
+                if !present {
+                    order.push(i as u32);
+                }
+            }
+            if !order.iter().enumerate().all(|(i, &old)| i == old as usize) {
+                let mut map = vec![0; order.len()];
+                for (new, &old) in order.iter().enumerate() {
+                    map[old as usize] = new as u32;
+                }
+                global_imports = order.iter().map(|&i| global_imports[i as usize].clone()).collect();
+                for index in dynamic_got.values_mut() {
+                    *index = map[*index as usize];
+                }
+                for &r in &symbols {
+                    if objects[r.0].symbols[r.1].kind == 2
+                        && let Some(&old) = values.get(&r)
+                    {
+                        values.insert(r, u64::from(map[old as usize]));
+                    }
+                }
+            }
         }
     }
     // Static import-dynamic output uses the loader's table indices in code
@@ -806,7 +851,25 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             synthetic_globals.push((name.to_owned(), mutable));
         }
     }
-    for (r, index) in synthetic_refs {
+    // Synthetic globals follow creation order, regardless of the first
+    // input reference. The tiny list is usually already ordered.
+    let rank = |name: &str| match name {
+        "__stack_pointer" | "__init_stack_pointer" => 0,
+        "__tls_base" | "__init_tls_base" if opts.multithreaded() => 1,
+        "__tls_size" => 2,
+        "__tls_align" => 3,
+        "__memory_base" => 4,
+        "__table_base" => 5,
+        _ => 6,
+    };
+    if !synthetic_globals.is_sorted_by_key(|(name, _)| rank(name)) {
+        synthetic_globals.sort_by_key(|(name, _)| rank(name));
+        for (index, (name, _)) in synthetic_globals.iter().enumerate() {
+            *synthetic_global_ids.get_mut(name).unwrap() = index as u32;
+        }
+    }
+    for (r, _) in synthetic_refs {
+        let index = synthetic_global_ids[objects[r.0].symbols[r.1].name];
         values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
     let weak_functions = if weak_functions.is_empty() {

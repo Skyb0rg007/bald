@@ -281,6 +281,8 @@ pub fn rebuild(
         import_syms: &[],
         import_ordinal: &mini.import_ordinal,
         weak_imports: &mini.weak_imports,
+        weak_def_imports: &FxHashSet::default(),
+        objc_stubs: &FxHashMap::default(),
         globals: &mini.globals,
         hidden_weak: &mini.hidden_weak,
         header_symbol: options.header_symbol,
@@ -350,6 +352,20 @@ pub fn rebuild(
                 target.push(symbol);
             }
         }
+    }
+    for added in slots.iter().filter_map(|slot| slot.objc.as_ref()) {
+        let section = image
+            .sections
+            .iter()
+            .find(|section| added.stub >= section.addr && added.stub - section.addr < section.size)
+            .ok_or("new Objective-C stub has no section")?;
+        new_locals.push(Nlist64 {
+            n_strx: intern(added.name.clone()),
+            n_type: N_SECT,
+            n_sect: section.number,
+            n_desc: 0,
+            n_value: added.stub,
+        });
     }
     let exported_index = options.exported.map(bald_symbol_pattern::bytes::PatternSet::new);
     let unexported_index = options.unexported.map(bald_symbol_pattern::bytes::PatternSet::new);

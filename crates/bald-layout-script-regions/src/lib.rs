@@ -391,7 +391,7 @@ pub fn insert_entry(
     let Some((insert, range)) = script.insert_groups().find(|(_, range)| range.start == command) else {
         return Ok(dot);
     };
-    if insert.after && !matches!(insert.section.as_bytes(), b".rodata" | b".eh_frame") {
+    if insert.after && !matches!(insert.section.as_bytes(), b".rodata" | b".eh_frame" | b".data.rel.ro") {
         return Ok(dot);
     }
     let order = inputs.layout.order;
@@ -413,7 +413,9 @@ pub fn insert_entry(
             inputs.layout.segments.separate_code
                 && previous.is_some_and(|s| s.flags & bald_elf_types::SHF_EXECINSTR != 0)
         }
-        b".data" => previous.is_none_or(|s| s.flags & bald_elf_types::SHF_WRITE == 0),
+        b".preinit_array" | b".init_array" | b".fini_array" | b".data.rel.ro" | b".data" => {
+            previous.is_none_or(|s| s.flags & bald_elf_types::SHF_WRITE == 0)
+        }
         _ => false,
     };
     if !transition {

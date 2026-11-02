@@ -71,6 +71,8 @@ pub struct EmitSymbols<'a> {
     pub stub_names: &'a [NameId],
     pub got_names: &'a [NameId],
     /// Imports bound weakly; their undefined symbols carry N_WEAK_REF.
+    pub weak_def_imports: &'a FxHashSet<NameId>,
+    pub objc_stubs: &'a FxHashMap<NameId, u64>,
     pub weak_imports: &'a FxHashSet<NameId>,
     pub tlvp_section: Option<OutputSectionId>,
     pub stubs_section: Option<OutputSectionId>,
@@ -302,6 +304,8 @@ fn emit_parts(
                 stub_names,
                 got_names,
                 weak_imports,
+                weak_def_imports,
+                objc_stubs,
                 tlvp_section,
                 stubs_section,
                 got_section,
@@ -383,6 +387,8 @@ fn emit_parts(
             import_syms: &import_symbols,
             import_ordinal: &import_ordinals,
             weak_imports,
+            weak_def_imports,
+            objc_stubs,
             globals,
             hidden_weak,
             header_symbol: mode.header_symbol(),
@@ -537,7 +543,7 @@ fn emit_parts(
                 install_name: &install_name,
                 dylib_uses,
                 weak_defines,
-                binds_to_weak,
+                binds_to_weak: binds_to_weak || weak_defines,
                 dylib_names: dylibs.iter().map(|dylib| dylib.install_name.clone()).collect(),
                 dylib_versions: dylibs
                     .iter()

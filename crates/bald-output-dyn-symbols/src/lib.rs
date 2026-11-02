@@ -260,11 +260,11 @@ pub fn write_symbols<'link>(
                     && (layout.arch == Arch::Ppc64V1
                         || (!layout.lld || !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
                             && (layout.pic
-                                || !layout.lld
-                                    && (layout.arch.is_aarch64() || layout.arch.is_riscv())
+                                || (layout.arch.is_aarch64() || layout.arch.is_riscv())
                                     && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
                             && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
-                                || !layout.lld && (layout.arch.is_aarch64() || layout.arch.is_riscv())));
+                                || layout.arch.is_aarch64()
+                                || layout.arch.is_riscv()));
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {
                     resolver
                 } else if sym.sym_type() == STT_TLS && sym.is_abs() {

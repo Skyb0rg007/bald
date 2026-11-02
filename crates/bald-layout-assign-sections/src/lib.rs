@@ -354,15 +354,11 @@ pub fn prepare<'link>(
         let made = bald_layout_bin_script::linker_made(&outsecs);
         script::prepare_note_types(opts.script, &script_plans, &mut outsecs, &made);
     }
-    let input_types = if opts.script.is_some()
-        && !opts.lld
-        && let Some(frag) = eh.frags.first()
-    {
-        let input = frag.section;
+    let input_types = if opts.script.is_some() && !opts.lld {
         bald_layout_script_order::unwind::input_types(
             &script_plans,
             &bald_layout_bin_script::linker_made(&outsecs),
-            files[input.file().index()].sections[input.section().index()].sh_type,
+            eh.input_type,
         )
     } else {
         Vec::new()

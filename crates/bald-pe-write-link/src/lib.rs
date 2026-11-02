@@ -188,6 +188,13 @@ fn link_output<'a>(
     {
         bald_pe_incr_reserve::reserve(objects, &mut prepared, slotted, &opts.incremental_reserve_scales);
     }
+    // GNU 2.44 puts these tables after the pseudo-relocation range in .rdata.
+    // Late merges preserve reserved list sentinels and their symbol coordinates.
+    if opts.gnu_ld && opts.script_sections.as_ref().is_none_or(|script| !script.inserts.is_empty()) {
+        for name in [b".ctors".as_slice(), b".dtors", b".CRT"] {
+            prepared.deferred_merges.push((name, b".rdata"));
+        }
+    }
     bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
     let scripted_reloc = bald_pe_script_synthetic::reloc_needed(opts);
     if scripted_reloc {
@@ -271,7 +278,7 @@ fn link_output<'a>(
     // A patch that defines an executable's missing entry would leave the entry point at its fallback: record no re-placing state, so the
     // relink is in full. A DLL's entry is optional (none under /NOENTRY); a patch that defines a missing one links in full (`missing_entry`).
     let record = record_candidate
-        && (prepared.merged.is_empty() || bald_pe_incr_record::ordered_renames(&prepared, objects))
+        && (prepared.merged.is_empty() || bald_pe_incr_record::ordered_renames(&prepared, objects, opts.gnu_ld))
         && (entry_definition.is_some() || opts.dll);
     let interiors = record.then(|| bald_pe_incr_refs::InteriorTargets::new(objects.len()));
     let data_crcs = bald_pe_write_prepare::data_crcs::DataCrcs::for_debug(&prepared, objects);

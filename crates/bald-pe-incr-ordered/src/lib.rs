@@ -56,6 +56,15 @@ pub fn affected(state: &mut State, objects: &[(usize, CoffObject<'_>)]) -> Resul
             }
         }
     }
+    // GNU's CRT markers are linker-script symbols whose users may be in cold
+    // objects. Body edits retain their coordinates; changing table geometry
+    // needs the full script-symbol replay before those users can be rebound.
+    if active & (1 << CALLBACKS) != 0
+        && state.symtab_policy.first().copied().unwrap_or(0) & 8 != 0
+        && state.merges.iter().any(|(name, out)| name == b".CRT" && state.outputs[*out as usize].name == b".rdata")
+    {
+        return Err("GNU CRT geometry changed its linker-script bounds".into());
+    }
     let cold_ordered = objects
         .iter()
         .any(|(oi, _)| state.objects[*oi].detail.is_none() && groups.owner(*oi as u32).flatten().is_some());

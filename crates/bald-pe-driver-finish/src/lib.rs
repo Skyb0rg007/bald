@@ -373,7 +373,7 @@ pub fn finish<'link>(
         separate_debug_directory: pe_args.no_dbg_dir_merge,
         build_id: pe_args.build_id || (!pe_args.lld_link && gnu_build_id.is_some()),
         build_id_guid: gnu_build_id.flatten().filter(|_| !pe_args.lld_link && !ld_lld),
-        gnu_debug_directory: !pe_args.lld_link && !ld_lld,
+        gnu_debug_directory: !pe_args.lld_link || pe_args.lld_mingw,
         debug_record: (ld_lld && (!strip_all && !strip_debug || pe_args.pdb.is_some() || gnu_build_id.is_some()))
             || (pe_args.lld_link && pe_args.debug_directory),
         require_entry: (pe_args.lld_link || ld_lld) && !pe_args.no_entry,

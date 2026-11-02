@@ -513,6 +513,8 @@ pub enum FragKind {
 }
 #[derive(Clone, Default)]
 pub struct EhFrames {
+    /// ELF type of the first input, retained by GNU output.
+    pub input_type: u32,
     pub frags: Vec<Frag>,
     pub size: u64,
     pub fde_count: usize,

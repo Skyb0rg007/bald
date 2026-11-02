@@ -217,6 +217,7 @@ pub fn merge_objc_image_info(objects: &mut [MachoObject], warn: &mut impl FnMut(
     let flags = properties | swift.map_or(0, |(version, _)| version << 8);
     for (position, &(object_index, section_index)) in records.iter().enumerate() {
         let section = &mut objects[object_index].sections[section_index];
+        section.flags = 0;
         if position == 0 {
             let mut record = vec![0; 8];
             record[4..].copy_from_slice(&flags.to_le_bytes());

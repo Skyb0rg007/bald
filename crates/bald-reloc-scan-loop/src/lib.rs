@@ -584,7 +584,12 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                         && let Some(t) = ifunc_target(cx.obj, cx.global_flags, site.gidx(), site.target())
                     {
                         out.ifunc_targets.push(t);
-                        if alloc && bald_reloc_scan::canonical_ifunc_address(cx.obj.e_machine, rela.rtype()) {
+                        if alloc
+                            && bald_reloc_scan::canonical_ifunc_address(cx.obj.e_machine, rela.rtype())
+                            && (cx.common.lld
+                                || cx.obj.e_machine != bald_elf_types::EM_RISCV
+                                || matches!(rela.rtype(), bald_elf_types::R_RISCV_HI20 | 46))
+                        {
                             out.canonical_ifuncs.get_or_insert_with(Default::default).push(t);
                         }
                     }

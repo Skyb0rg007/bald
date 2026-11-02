@@ -54,8 +54,15 @@ pub fn ensure(
     out.file_off = at;
     image.write(header.at + 16, &(size as u32).to_le_bytes())?;
     image.write(header.at + 20, &(at as u32).to_le_bytes())?;
-    if out.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 {
-        let at = headers.optional + if out.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0 { 4 } else { 8 };
+    let gnu = image.read(headers.optional + 2, 2).is_some_and(|version| version.as_ref() == [2, 44]);
+    let code = out.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0;
+    let counted = if code {
+        gnu || out.name == b".text"
+    } else {
+        !gnu || !(out.name.starts_with(b".debug") || out.name.starts_with(b".zdebug") || out.name.starts_with(b".stab"))
+    };
+    if counted && out.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 {
+        let at = headers.optional + if code { 4 } else { 8 };
         let before = image.read_u32(at).ok_or("aggregate initialized size is unreadable")?;
         let after = u64::from(before)
             .checked_add(size - u64::from(header.raw_size))

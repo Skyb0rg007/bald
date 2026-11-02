@@ -11,9 +11,10 @@ use bald_layout_merge_types::OutputSection;
 use bald_layout_script_state::RelroBounds;
 
 /// lld's `isRelroSection` for an output section of the image.
-pub fn lld_relro(o: &OutputSection, now: bool) -> bool {
+pub fn lld_relro(o: &OutputSection, now: bool, got: bool) -> bool {
     o.flags & SHF_WRITE != 0
-        && (in_relro_for(o, now, true)
+        && (got
+            || in_relro_for(o, now, true)
             || matches!(o.sh_type, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY)
             || matches!(o.name.as_ref(), b".ctors" | b".dtors" | b".jcr" | b".eh_frame"))
 }
@@ -30,11 +31,11 @@ impl Run {
     /// RELRO sections. lld skips `.tbss` (no LOAD holds it). RELRO sections
     /// after that get a PT_GNU_RELRO each from lld 23, of which the loader
     /// honours one; bald protects the first run alone.
-    pub fn step(&mut self, o: &OutputSection, now: bool) -> bool {
+    pub fn step(&mut self, o: &OutputSection, now: bool, got: bool) -> bool {
         if o.flags & SHF_TLS != 0 && o.is_nobits() || self.ended {
             return false;
         }
-        if !lld_relro(o, now) {
+        if !lld_relro(o, now, got) {
             self.ended = self.span.is_some();
             return self.ended;
         }
@@ -66,4 +67,13 @@ impl Run {
     pub fn bounds(self) -> Option<RelroBounds> {
         self.span
     }
+}
+
+/// The GOT retains its producer identity when a script renames its host.
+pub fn got_host(outputs: &[OutputSection]) -> Option<usize> {
+    outputs
+        .iter()
+        .enumerate()
+        .find(|(_, o)| o.name.as_ref() == b".got" && o.backend_metadata.produced() && o.size != 0)
+        .map(|(index, o)| o.combined_host().map_or(index, |id| id.index()))
 }

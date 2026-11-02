@@ -281,7 +281,7 @@ fn apply_relocations_loop<
     } else {
         None
     };
-    let tls_offsets = LLD_DEBUG && unallocated && layout.lld;
+    let tls_offsets = LLD_DEBUG && layout.lld && layout.tls_vaddr != 0;
     let debug_tombstones = if LLD_DEBUG { bald_output_debug_relocs::Tombstones::new(obj, layout, job) } else { None };
     let dtp_relocs = tls::DtpRelocations::new(layout.arch);
     let mut twins = bald_output_apply_routing::KeptTwinCache::new(obj, layout, job);
@@ -399,7 +399,10 @@ fn apply_relocations_loop<
                 continue;
             }
         }
-        if tls_offsets && tls::absolute(layout.arch, rtype) {
+        if tls_offsets
+            && symbol_flags[sym_idx] & bald_input_types::symbol_flags::TLS != 0
+            && tls::absolute(layout.arch, rtype)
+        {
             value = value.wrapping_sub(tls::tls_base(layout, true, symbol_flags[sym_idx]));
         }
         let mut s = value as i64;
