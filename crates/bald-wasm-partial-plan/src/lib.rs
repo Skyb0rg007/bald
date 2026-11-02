@@ -125,7 +125,18 @@ pub fn plan<'view, 'a>(
     }
     // The symbol table records globals when first named, followed by each
     // input's locals. All symbol-indexed metadata uses the resulting map.
-    refs.sort_by_key(|r| objects[r.0].symbols[r.1].local());
+    if objects.iter().any(|o| !o.symbol_ranks.is_empty()) {
+        // Replay assigns the same insertion rank to every occurrence of a
+        // global name, including its selected definition. Lazy archive
+        // offers insert that name before the member is extracted.
+        refs.sort_by_cached_key(|r| {
+            let object = &objects[r.0];
+            let local = object.symbols[r.1].local();
+            (local, if local { (0, 0) } else { object.symbol_rank(r.0, r.1) })
+        });
+    } else {
+        refs.sort_by_key(|r| objects[r.0].symbols[r.1].local());
+    }
     let refs: Vec<_> = refs
         .into_iter()
         .filter(|&(oi, si)| {

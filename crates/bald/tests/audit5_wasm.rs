@@ -182,6 +182,32 @@ fn linking_symbols(module: &[u8]) -> Vec<String> {
     Vec::new()
 }
 
+/// Segment names retained for a subsequent link (linking subsection 5).
+fn linking_segment_names(module: &[u8]) -> Vec<String> {
+    let payload = section(module, 0, "linking");
+    let mut at = 0;
+    leb(&payload, &mut at);
+    while at < payload.len() {
+        let id = payload[at];
+        at += 1;
+        let size = leb(&payload, &mut at) as usize;
+        let end = at + size;
+        if id == 5 {
+            let count = leb(&payload, &mut at);
+            return (0..count)
+                .map(|_| {
+                    let segment = name(&payload, &mut at);
+                    leb(&payload, &mut at);
+                    leb(&payload, &mut at);
+                    segment
+                })
+                .collect();
+        }
+        at = end;
+    }
+    Vec::new()
+}
+
 /// The data-segment names (name subsection 9), in index order.
 fn data_segment_names(module: &[u8]) -> Vec<String> {
     let payload = section(module, 0, "name");
@@ -251,6 +277,32 @@ fn exported_table_follows_legacy_object_symbols() {
     assert_eq!(exports(&bald), expected, "--export-all");
 }
 
+#[test]
+fn exported_legacy_table_keeps_archive_replay_position() {
+    let Some(temp) = setup() else { return };
+    let dir = temp.path();
+    let main = compile(
+        dir,
+        "main",
+        "int add(int a) { return a + 1; } int (*op)(int) = add; int run(void) { return op(1); }",
+        &["-O1"],
+    );
+    let crt = compile(
+        dir,
+        "crt",
+        "int run(void); __attribute__((export_name(\"_start\"))) void _start(void) { run(); }",
+        &["-O1"],
+    );
+    let libmain = archive(dir, "libmain.a", std::slice::from_ref(&main));
+    let libcrt = archive(dir, "libcrt.a", std::slice::from_ref(&crt));
+    for inputs in [[main, libcrt], [libmain, crt]] {
+        for flag in ["--export-table", "--export-all"] {
+            let (reference, bald) = link_both(dir, &[flag], &inputs);
+            assert_eq!(exports(&bald), exports(&reference), "{flag}: {inputs:?}");
+        }
+    }
+}
+
 /// Severity: wrong-output. Input: compiler-generated.
 /// wasm-ld 23 reads an archive member by member, adding each member's
 /// definitions as lazy symbols when the archive is read; a member extracted
@@ -296,7 +348,13 @@ fn relocatable_symbol_table_keeps_archive_read_order() {
 
 /// `m.o` and the archive `[s.o, mm.o, pp.o]` of the archive-order tests.
 fn lazy_archive_inputs(dir: &Path) -> (PathBuf, PathBuf) {
-    let s = compile(dir, "s", "int slen(const char *s) { int n = 0; while (s[n]) n++; return n; }\n", &["-O1"]);
+    // Keep this freestanding fixture's loop from becoming an external strlen call.
+    let s = compile(
+        dir,
+        "s",
+        "int slen(const char *s) { int n = 0; while (s[n]) n++; return n; }\n",
+        &["-O1", "-fno-builtin"],
+    );
     let mm = compile(
         dir,
         "mm",
@@ -370,5 +428,33 @@ fn pic_single_data_segment_keeps_its_name() {
         let expected = data_segment_names(&reference);
         assert_eq!(expected, [".rodata"], "{args:?}");
         assert_eq!(data_segment_names(&bald), expected, "{args:?}");
+    }
+}
+
+/// A sole stored segment keeps its name in retained relocation metadata too;
+/// adding initialized writable data still combines the active segments.
+#[test]
+fn pic_data_segment_names_follow_stored_segments() {
+    let Some(temp) = setup() else { return };
+    let dir = temp.path();
+    for (label, source, expected_name) in [
+        ("readonly", "const char *greet(void) { return \"hello\"; }", ".rodata"),
+        ("mixed", "int count = 1; const char *greet(void) { ++count; return \"hello\"; }", ".data"),
+    ] {
+        let object = compile(dir, label, source, &["-O1", "-fPIC"]);
+        for retain in [false, true] {
+            let mut args = vec!["-pie", "--no-entry", "--export=greet"];
+            if retain {
+                args.push("--emit-relocs");
+            }
+            let (reference, bald) = link_both(dir, &args, std::slice::from_ref(&object));
+            let expected = data_segment_names(&reference);
+            assert_eq!(expected, [expected_name], "{label}, {args:?}");
+            assert_eq!(data_segment_names(&bald), expected, "{label}, {args:?}");
+            if retain {
+                assert_eq!(linking_segment_names(&reference), expected, "{label}, {args:?}");
+                assert_eq!(linking_segment_names(&bald), expected, "{label}, {args:?}");
+            }
+        }
     }
 }

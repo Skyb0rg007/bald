@@ -239,7 +239,8 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     data_end != 0
                 };
                 if combined {
-                    data_names[passive_data.len()] = Some(".data".into());
+                    data_names[passive_data.len()] =
+                        Some(crate::segments::combined_name(&output_segments, templates).into());
                 }
                 for segment in output_segments.iter().filter(|s| templates && s.runtime.tls) {
                     if let Some(index) = segment.runtime.index {

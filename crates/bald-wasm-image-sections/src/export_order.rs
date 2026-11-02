@@ -1,6 +1,6 @@
 //! wasm-ld lists exports in its symbol table's order: the memory, then the
 //! linker's early synthetics, every name in the order the inputs first
-//! mention it, the indirect function table, the optional linker symbols, and
+//! mention it (including a legacy input's implicit table), the optional linker symbols, and
 //! the functions and data the writer makes last.
 use bald_wasm_object::object::Object;
 use bald_wasm_options::Options;
@@ -66,6 +66,20 @@ impl<'a> ExportOrder<'a> {
                 } else {
                     entry.or_insert((oi, si));
                 }
+            }
+            // Reading a legacy object creates the ABI table after that
+            // object's symbols, before the next input is read. Modern
+            // objects already carry the table symbol at its real position.
+            if (opts.export_table || opts.export_all)
+                && (replayed || !first_seen.contains_key("__indirect_function_table"))
+                && object.tables.iter().any(|table| table.name == "__indirect_function_table")
+                && !object.symbols.iter().any(|symbol| symbol.kind == 5)
+            {
+                let rank = if replayed { object.implicit_table_rank(oi) } else { (oi, object.symbols.len()) };
+                first_seen
+                    .entry("__indirect_function_table")
+                    .and_modify(|old| *old = std::cmp::min(*old, rank))
+                    .or_insert(rank);
             }
         }
         Self { early, first_seen }

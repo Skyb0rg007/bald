@@ -26,6 +26,17 @@ pub struct Output<'a> {
     pub bytes: Cow<'a, [u8]>,
 }
 
+/// PIC combines stored active output segments under `.data` only when there
+/// are several. Omitted BSS and separate cooperative TLS templates do not
+/// contribute to the combined segment's name.
+pub fn combined_name<'a>(segments: &'a [Output<'_>], separate_tls: bool) -> &'a str {
+    let mut stored = segments.iter().filter(|s| s.runtime.index.is_some() && !(separate_tls && s.runtime.tls));
+    match (stored.next(), stored.next()) {
+        (Some(segment), None) => &segment.name,
+        _ => ".data",
+    }
+}
+
 /// Emit ordinary active/passive segments straight into the final module. Only
 /// the small headers are visited twice; payloads are copied once, without a
 /// section-sized staging allocation. `None` denotes a passive segment.

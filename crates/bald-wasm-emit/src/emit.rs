@@ -208,20 +208,40 @@ impl Final<'_, '_> {
         let linker = |oi: usize| self.objects[oi].name.starts_with("<linker-");
         for (oi, object) in (self.objects.iter().enumerate()).filter(|&(oi, _)| self.active[oi] && !linker(oi)) {
             for (si, s) in object.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
-                first_seen.entry(wrap::output_name(self.opts, s.name)).or_insert((oi, si));
+                let rank = object.symbol_rank(oi, si);
+                first_seen
+                    .entry(wrap::output_name(self.opts, s.name))
+                    .and_modify(|old| *old = std::cmp::min(*old, rank))
+                    .or_insert(rank);
             }
             // Legacy objects synthesize the ABI table while being read,
             // before symbols from the next input are inserted.
             if object.tables.iter().any(|t| t.name == "__indirect_function_table")
                 && !object.symbols.iter().any(|s| s.kind == 5)
             {
-                first_seen.entry("__indirect_function_table").or_insert((oi, object.symbols.len()));
+                first_seen.entry("__indirect_function_table").or_insert_with(|| object.implicit_table_rank(oi));
             }
         }
         const TABLE: &str = "__indirect_function_table";
+        // These symbols are inserted before reading any input, even when
+        // the first reference occurs late in an object or archive member.
+        let early = [
+            Some("__wasm_call_ctors"),
+            (!self.opts.pic()).then_some(self.opts.stack_pointer_name()),
+            self.opts.multithreaded().then_some(self.opts.tls_base_name()),
+            self.opts.multithreaded().then_some("__tls_size"),
+            self.opts.multithreaded().then_some("__tls_align"),
+            self.opts.multithreaded().then_some("__wasm_init_tls"),
+        ];
         let rank = |r: &Ref| {
             let s = &self.objects[r.0].symbols[r.1];
-            first_seen.get(wrap::output_name(self.opts, s.name)).copied().unwrap_or(*r)
+            let name = wrap::output_name(self.opts, s.name);
+            if let Some(i) = early.iter().position(|early| *early == Some(name)) {
+                (0, i, 0)
+            } else {
+                let (oi, si) = first_seen.get(name).copied().unwrap_or_else(|| self.objects[r.0].symbol_rank(r.0, r.1));
+                (1, oi, si)
+            }
         };
         // As in wasm-ld, the linker's own symbols are listed when an input
         // refers to them.
@@ -244,7 +264,8 @@ impl Final<'_, '_> {
         if table.is_some() {
             globals.push(None);
         }
-        let table_rank = first_seen.get(TABLE).copied().unwrap_or((usize::MAX, 0));
+        let (oi, si) = first_seen.get(TABLE).copied().unwrap_or((usize::MAX, 0));
+        let table_rank = (1, oi, si);
         // Ranking resolves input names; compute it once per retained global.
         globals.sort_by_cached_key(|r| r.map_or(table_rank, |r| rank(&r)));
         let ordered = globals
@@ -407,7 +428,7 @@ impl Final<'_, '_> {
         if combined && data_offsets.len() > self.passive_data.len() {
             // The one segment at __memory_base is as aligned as its data;
             // cooperative threading's TLS templates follow it.
-            name(&mut info, ".data");
+            name(&mut info, segments::combined_name(self.segments, self.opts.cooperative_threading));
             uint(&mut info, alignments[self.passive_data.len()]);
             uint(&mut info, 0);
             for segment in (self.segments.iter()).filter(|s| self.opts.cooperative_threading && s.runtime.tls) {

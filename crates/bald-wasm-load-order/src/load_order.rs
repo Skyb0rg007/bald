@@ -121,6 +121,8 @@ pub type Library = ((usize, usize, usize), Vec<usize>);
 pub struct Order {
     #[serde(default)]
     pub symbol_ranks: Vec<usize>,
+    #[serde(default)]
+    pub object_end_ranks: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trace: Vec<Trace>,
     /// Lazy offers (None) and extractions (Some triggering name) in replay order.
@@ -225,6 +227,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
                     self.order.trace.push(Trace::End(*file));
                 }
                 if *file < objects {
+                    self.order.object_end_ranks[*file] = self.next_symbol_rank;
                     self.order.list.push(*file);
                     self.open[*file] = false;
                 }
@@ -337,6 +340,7 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
         next_symbol_rank: 0,
         order: Order {
             symbol_ranks: vec![usize::MAX; input.names],
+            object_end_ranks: vec![usize::MAX; objects],
             trace: Vec::new(),
             extractions: Vec::new(),
             parse: Vec::with_capacity(objects),
@@ -552,6 +556,9 @@ mod tests {
         let order = order(&input);
         assert_eq!(order.parse, [0, 3, 2, 1]);
         assert_eq!(order.list, [0, 2, 3, 1]);
+        // An implicit table inserted after an object's parse belongs at
+        // this cursor, before the next name, even across nested extraction.
+        assert_eq!(order.object_end_ranks, [2, 4, 3, 3]);
     }
 
     #[test]
