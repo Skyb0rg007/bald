@@ -1,5 +1,7 @@
 //! Discovery of Mach-O imports and synthetic indirection slots.
 
+pub mod far_got;
+
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};

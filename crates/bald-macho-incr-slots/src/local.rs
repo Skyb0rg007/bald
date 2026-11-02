@@ -35,6 +35,7 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
                 }
                 if mini.arch == Arch::X86_64
                     && r.r_type() == bald_macho_types::X86_64_RELOC_GOT_LOAD
+                    && can_relax(mini, oi, ai, *r)
                     && !symbol.is_absolute()
                 {
                     continue;
@@ -103,4 +104,24 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
         });
     }
     Ok(result)
+}
+
+/// A patch may move a formerly near definition outside the instruction's reach.
+pub(super) fn can_relax(mini: &Mini, oi: usize, ai: usize, r: bald_macho_types::RelocationInfo) -> bool {
+    let object = &mini.objects[oi];
+    let symbol = &object.symbols[r.symbolnum() as usize];
+    let id = InputSymbolId::from_indices_unchecked(oi, r.symbolnum() as usize);
+    let name = mini.object_names.get(id);
+    let own = symbol.is_defined_sect().then(|| Def::Section {
+        obj: id.object(),
+        sect: object.sym_sect[r.symbolnum() as usize],
+        value: symbol.n_value,
+    });
+    let resolved = mini.globals.get(&name).copied();
+    let definition = if symbol.is_weak_def() { resolved.or(own) } else { own.or(resolved) };
+    let Some(definition) = definition else { return false };
+    let target = bald_macho_reloc_target::final_addr(&mini.out_secs, &mini.placements, &mini.objects, definition);
+    let Some(place) = mini.placements.get(bald_macho_ids::AtomId::from_indices_unchecked(oi, ai)) else { return false };
+    let next = mini.out_secs[place.out_sec.index()].addr + place.offset + r.r_address as u64 + 4;
+    i32::try_from(i128::from(target) - i128::from(next)).is_ok()
 }

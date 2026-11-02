@@ -180,15 +180,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if let Some(dot) = self.rejected_resume.take() {
                     self.dot = dot;
                 }
-                if let Some(resume) = self.section_resume.take() {
-                    if !command.is_some_and(|c| matches!(&script.commands()[c], Command::Output(o) if o.addr.is_some()))
-                    {
-                        self.dot = resume;
-                    } else if self.outsecs[index].flags & SHF_ALLOC == 0 {
-                        self.section_resume = Some(resume);
-                    }
+                if !command.is_some_and(|c| matches!(&script.commands()[c], Command::Output(o) if o.addr.is_some()))
+                    && let Some(resume) = self.section_resume.take()
+                {
+                    self.dot = resume;
                 }
-                let before = self.dot;
+                let before = self.section_resume.unwrap_or(self.dot);
                 if !inputs.assign_addresses && self.outsecs[index].flags & SHF_ALLOC != 0 {
                     self.read_placed_section(index)?;
                 } else {

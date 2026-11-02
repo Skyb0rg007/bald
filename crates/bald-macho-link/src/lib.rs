@@ -218,9 +218,9 @@ pub fn link<'link>(
         objc_msg_send,
         mut got_names,
         mut import_all,
-        local_got_names,
-        local_got_def,
-        local_got_owner,
+        mut local_got_names,
+        mut local_got_def,
+        mut local_got_owner,
         pers_names,
         pers_idx,
         cu_entry_count,
@@ -325,7 +325,7 @@ pub fn link<'link>(
     if opts.flat_namespace {
         bald_macho_dylib_plan::flatten(&mut import_ordinal);
     }
-    let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
+    let mut synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
         sectcreate: opts.sectcreate,
         out_secs: &mut out_secs,
         names: &names,
@@ -356,6 +356,8 @@ pub fn link<'link>(
     } else {
         bald_macho_thunks::BranchThunks::default()
     };
+    let mut original_sizes = (arch == bald_macho_core::Arch::X86_64 && opts.header.incremental)
+        .then(|| out_secs.iter().map(|s| s.size).collect::<Vec<_>>());
     let ImageLayout {
         text_out,
         data_out,
@@ -370,34 +372,70 @@ pub fn link<'link>(
         data_fileoff,
         data_segs,
         linkedit_fileoff,
-    } = layout_image(
-        LayoutRequest {
-            output,
-            options: LayoutOptions {
-                sectalign: opts.sectalign,
-                install_name: opts.install_name,
-                chained_fixups: opts.chained_fixups,
-                init_routine: opts.init.is_some(),
-                rpaths: opts.rpaths,
-                headerpad: opts.headerpad,
-                headerpad_max: opts.headerpad_max,
-                segprot: opts.segprot,
-                header: &opts.header,
-                segments: &section_boundaries.segment_names(),
-                bounded: &(section_boundaries.section_ids().into_iter())
-                    .chain(synthetic.sectcreate.iter().map(|&(section, _)| section))
-                    .collect::<Vec<_>>(),
-                platform_version: opts.platform_version,
+    } = loop {
+        let image = layout_image(
+            LayoutRequest {
+                output,
+                options: LayoutOptions {
+                    sectalign: opts.sectalign,
+                    install_name: opts.install_name,
+                    chained_fixups: opts.chained_fixups,
+                    init_routine: opts.init.is_some(),
+                    rpaths: opts.rpaths,
+                    headerpad: opts.headerpad,
+                    headerpad_max: opts.headerpad_max,
+                    segprot: opts.segprot,
+                    header: &opts.header,
+                    segments: &section_boundaries.segment_names(),
+                    bounded: &(section_boundaries.section_ids().into_iter())
+                        .chain(synthetic.sectcreate.iter().map(|&(section, _)| section))
+                        .collect::<Vec<_>>(),
+                    platform_version: opts.platform_version,
+                },
+                objects: &objects,
+                dylibs: &dylibs,
+                out_secs: &mut out_secs,
+                arch,
+                page,
+                mode,
             },
-            objects: &objects,
-            dylibs: &dylibs,
-            out_secs: &mut out_secs,
-            arch,
-            page,
-            mode,
-        },
-        opts.replan.as_deref(),
-    )?;
+            opts.replan.as_deref(),
+        )?;
+        if arch != bald_macho_core::Arch::X86_64
+            || bald_macho_discover::far_got::extend(
+                &out_secs,
+                &placements,
+                &objects,
+                &object_names,
+                &globals,
+                &synthetic,
+                bald_macho_discover::far_got::Slots {
+                    imports: &got_names,
+                    names: &mut local_got_names,
+                    defs: &mut local_got_def,
+                    owners: &mut local_got_owner,
+                },
+            ) == 0
+        {
+            break image;
+        }
+        // Replan until GOT growth creates no further out-of-range loads.
+        // Restore input sizes so incremental reserves are applied just once.
+        if let Some(sizes) = &original_sizes {
+            for (section, size) in out_secs.iter_mut().zip(sizes) {
+                section.size = *size;
+            }
+        }
+        bald_macho_link_synthetics::grow_got(
+            &mut out_secs,
+            &mut synthetic.got,
+            got_names.len() + local_got_names.len(),
+            &opts.header,
+        )?;
+        if let Some(sizes) = &mut original_sizes {
+            *sizes = out_secs.iter().map(|s| s.size).collect();
+        }
+    };
     // __PAGEZERO and __TEXT, then the data segments, for segment$ bounds.
     let mut segments: Vec<(&str, u64, u64)> = vec![("__TEXT", base, text_vmsize)];
     if !dylib && base > 0 {
