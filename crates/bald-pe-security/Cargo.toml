@@ -19,6 +19,7 @@ bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 anyhow.workspace = true
 rayon.workspace = true
+rustc-hash.workspace = true
 
 [lints]
 workspace = true

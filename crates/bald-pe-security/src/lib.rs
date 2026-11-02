@@ -9,6 +9,7 @@ use bald_pe_write_plan::{Def, NO_RVA, PeOptions};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 #[derive(Clone)]
 enum Target {
@@ -217,6 +218,13 @@ impl Security {
                 });
             }
         }
+        // Index local weak fallbacks once; many exported weak functions must
+        // not turn CFG resolution into a scan of every alias per target.
+        let local_weak: FxHashMap<_, _> = if self.tables.iter().any(|table| !table.entries.is_empty()) {
+            prepared.local_weak.iter().enumerate().map(|(index, alias)| (alias.name, index)).collect()
+        } else {
+            FxHashMap::default()
+        };
         for (kind, table) in self.tables.iter_mut().enumerate() {
             // The generator already reserved this maximum table extent.
             // Reuse the same bound for transient rows, without repeated copies.
@@ -236,10 +244,12 @@ impl Security {
                                 .then_some(symbols.local_rvas[*oi][id.index()])
                         } else {
                             let typed = kind == 0 && !*explicit;
-                            named(name, kind, typed, objects, prepared, symbols, imports)
+                            named(name, kind, typed, objects, prepared, (symbols, &local_weak), imports)
                         }
                     }
-                    Target::Named(name) => named(name, kind, kind == 0, objects, prepared, symbols, imports),
+                    Target::Named(name) => {
+                        named(name, kind, kind == 0, objects, prepared, (symbols, &local_weak), imports)
+                    }
                     Target::Delay(_, offset) => prepared
                         .delay_layout
                         .map(|layout| prepared.outsecs[layout.text.index()].rva + layout.text_off + offset),
@@ -410,26 +420,58 @@ fn named(
     typed: bool,
     objects: &[CoffObject<'_>],
     prepared: &Prepared<'_>,
-    symbols: &Symbols<'_>,
+    (symbols, local_weak): (&Symbols<'_>, &FxHashMap<&[u8], usize>),
     imports: &ImportAddresses,
 ) -> Option<u64> {
-    if let Some(def) = symbols.definitions.get(name) {
-        let function = || {
-            def.source().is_some_and(|(object, symbol)| {
-                (objects.get(object)).is_some_and(|object| {
-                    (object.symbols.get(symbol)).is_some_and(|symbol| symbol.sym_type & 0x30 == 0x20)
+    // CFG is resolved before the general alias publication pass, because its
+    // table/count symbols must themselves be available to aliases. Follow only
+    // missing names here, preserving the direct-definition fast path.
+    let mut name = name;
+    for _ in 0..=prepared.coff_weak_by_source.len() + prepared.alternate_by_source.len() {
+        let definition = symbols.definitions.get(name).copied().or_else(|| {
+            if symbols.absolutes.contains_key(name) {
+                return None;
+            }
+            let alias = &prepared.local_weak[*local_weak.get(name)?];
+            let symbol = &objects[alias.object].symbols[alias.target.index()];
+            if symbol.section_number <= 0 || symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
+                return None;
+            }
+            let rva = symbols.local_rvas[alias.object][alias.target.index()];
+            let placement = prepared.placements[alias.object][symbol.section_number as usize - 1];
+            (rva != NO_RVA).then(|| Def::from_input(rva, placement.out, alias.object, alias.target.index()))
+        });
+        if let Some(def) = definition {
+            let function = || {
+                def.source().is_some_and(|(object, symbol)| {
+                    (objects.get(object)).is_some_and(|object| {
+                        (object.symbols.get(symbol)).is_some_and(|symbol| symbol.sym_type & 0x30 == 0x20)
+                    })
                 })
-            })
+            };
+            return (kind != 0
+                || prepared.outsecs[def.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0 && (!typed || function()))
+            .then_some(def.rva);
+        }
+        if symbols.absolutes.contains_key(name) {
+            return None;
+        }
+        if let Some(&fallback) = prepared.coff_weak_by_source.get(name) {
+            name = fallback;
+            continue;
+        }
+        let imported = if kind == 1 {
+            name.strip_prefix(b"__imp_").and_then(|name| imports.slots.get(name)).copied()
+        } else {
+            imports.thunks.get(name).copied()
         };
-        return (kind != 0
-            || prepared.outsecs[def.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0 && (!typed || function()))
-        .then_some(def.rva);
+        if imported.is_some() {
+            return imported;
+        }
+        let &fallback = prepared.alternate_by_source.get(name)?;
+        name = fallback;
     }
-    if kind == 1 {
-        imports.slots.get(name.strip_prefix(b"__imp_")?).copied()
-    } else {
-        imports.thunks.get(name).copied()
-    }
+    None
 }
 
 impl Security {
