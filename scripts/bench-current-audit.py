@@ -61,6 +61,8 @@ def main():
     parser.add_argument('--baseline-original', type=pathlib.Path,
                         help='Original unstripped binary; require identical SHF_ALLOC sections')
     parser.add_argument('--candidate-original', type=pathlib.Path)
+    parser.add_argument('--profile-label', default='ci-test, default features (optimized, Rust ThinLTO disabled)',
+                        help='Build profile description recorded with the measurements')
     parser.add_argument('--case', action='append', help='Run only a named control (repeatable)')
     parser.add_argument('--allow-output-change', action='append', default=[],
                         help='Named control with an intentional semantic change; hashes remain recorded')
@@ -163,6 +165,9 @@ def main():
         'wasm-shared-pic': ('wasm-ld', ['--experimental-pic', '--shared',
                                       '--unresolved-symbols=import-dynamic', wasm_pic]),
         'wasm-large': ('wasm-ld', ['--no-entry', '--no-gc-sections', '--export-all', wasm_large]),
+        'wasm-emit-relocs-large': ('wasm-ld', ['--no-entry', '--no-gc-sections',
+                                             '--emit-relocs', wasm_large]),
+        'wasm-partial-large': ('wasm-ld', ['-r', wasm_large]),
         'wasm-shared-pic-large': ('wasm-ld', ['--experimental-pic', '--shared',
                                             '--unresolved-symbols=import-dynamic', wasm_pic_large]),
         'lld-ordinary': ('ld.lld', [elf]),
@@ -191,7 +196,7 @@ def main():
     report = {
         'source_baseline': args.baseline_revision,
         'source_candidate': args.candidate_revision,
-        'profile': 'ci-test, default features (optimized, Rust ThinLTO disabled)',
+        'profile': args.profile_label,
         'pairs': 3, 'instruction_budget_percent_strict': 1,
         'threads': 1, 'cache': 'disabled except explicitly seeded incremental controls', 'fork': False,
         'compiler': run(['clang', '--version']).stdout.decode().splitlines()[0],
