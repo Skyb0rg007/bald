@@ -248,14 +248,13 @@ fn data_segment_names(module: &[u8]) -> Vec<String> {
 fn exported_table_follows_legacy_object_symbols() {
     let Some(temp) = setup() else { return };
     let dir = temp.path();
-    let main = compile(
+    let main = compile_legacy(
         dir,
         "main",
         "int add(int a, int b) { return a + b; }\n\
          int mul(int a, int b) { return a * b; }\n\
          int (*ops[])(int, int) = {add, mul};\n\
          int run(int i) { return ops[i & 1](3, 4); }\n",
-        &["-O1"],
     );
     let crt1 = compile(
         dir,
@@ -277,15 +276,30 @@ fn exported_table_follows_legacy_object_symbols() {
     assert_eq!(exports(&bald), expected, "--export-all");
 }
 
+fn compile_legacy(dir: &Path, name: &str, source: &str) -> PathBuf {
+    let mut object = compile(dir, name, source, &["-O1", "-mno-reference-types"]);
+    let has_table = |path: &Path| {
+        linking_symbols(&std::fs::read(path).unwrap())
+            .iter()
+            .any(|symbol| symbol == "?5" || symbol == "__indirect_function_table")
+    };
+    // Recent Clang emits a table symbol even without reference-types when
+    // it pads call_indirect's table operand for a table-number relocation.
+    if has_table(&object) {
+        object = compile(dir, name, source, &["-O1", "-mno-reference-types", "-mno-call-indirect-overlong"]);
+    }
+    assert!(!has_table(&object), "legacy fixture must have an implicit ABI table");
+    object
+}
+
 #[test]
 fn exported_legacy_table_keeps_archive_replay_position() {
     let Some(temp) = setup() else { return };
     let dir = temp.path();
-    let main = compile(
+    let main = compile_legacy(
         dir,
         "main",
         "int add(int a) { return a + 1; } int (*op)(int) = add; int run(void) { return op(1); }",
-        &["-O1"],
     );
     let crt = compile(
         dir,
