@@ -73,51 +73,81 @@ pub fn load<'link>(
             .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
             .map(|name| name.as_bytes()),
     );
-    run_lto(input_context, &mut state, &request, &roots, phase, &mut |state| {
-        let before = (
-            state.objects.len(),
-            state.dylibs.len(),
-            state.archive_members.len(),
-            state.bitcode.len(),
-            state.bitcode_members.len(),
-        );
-        missing_autolinks.extend(add_autolinked_libraries(
-            input_context,
-            state,
-            &request,
-            &paths,
-            target,
-            diagnostics,
-        )?);
-        Ok(before
-            != (
+    run_lto(
+        input_context,
+        &mut state,
+        &request,
+        &roots,
+        phase,
+        &mut |state, extra_roots| {
+            if state.dylibs.is_empty() {
+                return Ok(FxHashMap::default());
+            }
+            let preceding = vec![state.dylibs.len(); state.archive_members.len().max(1)];
+            let exporters =
+                dylib_first_exporters(input_context, state, &request, (&preceding, target_cputype), extra_roots)?;
+            Ok(exporters
+                .into_iter()
+                .filter_map(|(name, dylib)| {
+                    state
+                        .input_order
+                        .as_ref()?
+                        .get(&(state.dylibs[dylib].3.as_ptr() as usize))
+                        .map(|&(position, _)| (name, position))
+                })
+                .collect())
+        },
+        &mut |state| {
+            let before = (
                 state.objects.len(),
                 state.dylibs.len(),
                 state.archive_members.len(),
                 state.bitcode.len(),
                 state.bitcode_members.len(),
-            ))
-    })?;
-    // LTO selection takes members out; its links are left unshadowed.
-    let preceding = preceding.filter(|p| p.len() == state.archive_members.len());
-    let first_exporters = match &preceding {
-        Some(preceding) => dylib_first_exporters(input_context, &state, &request, (preceding, target_cputype))?,
-        None => FxHashMap::default(),
-    };
-    // A member is not loaded for a name a dylib before its archive exports.
-    let shadowed = |member: usize, name: &[u8]| {
-        let before = preceding.as_ref().and_then(|p| p.get(member)).copied();
-        (first_exporters.get(name)).is_some_and(|&dylib| before.is_some_and(|n| dylib < n))
-    };
-    extract_archive_members_cached(
-        input_context.cache_read(),
-        &mut state.objects,
-        state.archive_members,
-        request.why_load,
-        request.options.demangle,
-        &roots,
-        preceding.is_some().then_some(&shadowed),
+            );
+            missing_autolinks.extend(add_autolinked_libraries(
+                input_context,
+                state,
+                &request,
+                &paths,
+                target,
+                diagnostics,
+            )?);
+            Ok(before
+                != (
+                    state.objects.len(),
+                    state.dylibs.len(),
+                    state.archive_members.len(),
+                    state.bitcode.len(),
+                    state.bitcode_members.len(),
+                ))
+        },
     )?;
+    // LTO already resolves the joint native/IR closure with original input
+    // positions. Only native-only links need the cached native extractor.
+    if state.input_order.is_none() {
+        let preceding = preceding.filter(|p| p.len() == state.archive_members.len());
+        let first_exporters = match &preceding {
+            Some(preceding) => {
+                dylib_first_exporters(input_context, &state, &request, (preceding, target_cputype), &[])?
+            }
+            None => FxHashMap::default(),
+        };
+        // A member is not loaded for a name a dylib before its archive exports.
+        let shadowed = |member: usize, name: &[u8]| {
+            let before = preceding.as_ref().and_then(|p| p.get(member)).copied();
+            (first_exporters.get(name)).is_some_and(|&dylib| before.is_some_and(|n| dylib < n))
+        };
+        extract_archive_members_cached(
+            input_context.cache_read(),
+            &mut state.objects,
+            state.archive_members,
+            request.why_load,
+            request.options.demangle,
+            &roots,
+            preceding.is_some().then_some(&shadowed),
+        )?;
+    }
     phase("extract");
     drop_foreign_objects(&mut state.objects, arch, target_cputype, &mut foreign_objects);
 
@@ -188,14 +218,17 @@ fn dylib_first_exporters<'link>(
     state: &LoadedState<'link>,
     request: &LoadRequest<'_, '_>,
     (preceding, target_cputype): (&[usize], i32),
+    extra_roots: &[&[u8]],
 ) -> Result<FxHashMap<Vec<u8>, usize>> {
     let inputs = &state.dylibs[..preceding.iter().copied().max().unwrap_or(0)];
     let symbols: Vec<_> = (state.archive_members.iter().zip(preceding))
         .filter(|&(_, &dylibs)| dylibs != 0)
         .map(|(member, _)| member.symbols())
         .collect();
-    let roots: Vec<&[u8]> =
-        (symbols.iter()).flat_map(|symbols| symbols.defined.iter().map(|name| name.bytes)).collect();
+    let roots: Vec<&[u8]> = (symbols.iter())
+        .flat_map(|symbols| symbols.defined.iter().map(|name| name.bytes))
+        .chain(extra_roots.iter().copied())
+        .collect();
     let options = request.options;
     let parsed = bald_macho_driver_dylibs::parse(bald_macho_driver_dylibs::DylibRequest {
         input_context,
@@ -480,7 +513,7 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
                     note(member_data(member));
                 }
             }
-            LoadedInput::Dylib(..) => {}
+            LoadedInput::Dylib(_, _, _, data) => note(data),
         }
     }
     match input {

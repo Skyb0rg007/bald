@@ -6,12 +6,14 @@ use anyhow::{Context, Result};
 use bald_input_load::{InputContext, mmap_input};
 use bald_llvm_lto::native::{NativeInput, NativeLink};
 use bald_llvm_lto::{ModuleSymbolKind, Session};
-use bald_macho_driver_archive::extract_archive_members_cached;
 use bald_macho_driver_paths::default_lto_library;
 use bald_macho_input as macho_input;
 use bald_macho_load_types::{LoadRequest, LoadedState};
 use bald_macho_names::{NameId, NameTable};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+
+type DylibExports<'link, 'a> = dyn FnMut(&LoadedState<'link>, &[&[u8]]) -> Result<FxHashMap<Vec<u8>, usize>> + 'a;
 
 pub fn run_lto<'link>(
     input_context: &InputContext<'link>,
@@ -19,6 +21,7 @@ pub fn run_lto<'link>(
     request: &LoadRequest<'_, '_>,
     roots: &[&[u8]],
     phase: &mut dyn FnMut(&str),
+    dylib_exports: &mut DylibExports<'link, '_>,
     autolink: &mut dyn FnMut(&mut LoadedState<'link>) -> Result<bool>,
 ) -> Result<()> {
     if state.bitcode.is_empty() && state.bitcode_members.is_empty() {
@@ -72,8 +75,9 @@ pub fn run_lto<'link>(
     // No native-input state or ordinary non-ObjC link needs category metadata.
     let mut objc_members: Option<Box<FxHashMap<(usize, usize), bool>>> =
         request.options.objc_load.then(Default::default);
+    let mut native_visible = FxHashSet::default();
     loop {
-        select_bitcode_archive_members(state, roots, &lto, objc_members.as_deref_mut())?;
+        select_bitcode_archive_members(state, roots, &lto, objc_members.as_deref_mut(), request, dylib_exports)?;
         if let Some(error) = &unsupported_apple
             && state.bitcode.iter().any(|input| bald_llvm_irsymtab::apple_producer(input.bytes()))
         {
@@ -101,26 +105,14 @@ pub fn run_lto<'link>(
         }
         let native_count = state.objects.len();
         if state.bitcode.is_empty() {
-            state.archive_members = extract_archive_members_cached(
-                input_context.cache_read(),
-                &mut state.objects,
-                std::mem::take(&mut state.archive_members),
-                request.why_load,
-                request.options.demangle,
-                roots,
-                None,
-            )?;
-            if state.objects.len() == native_count {
-                return Ok(());
-            }
-            continue;
+            return Ok(());
         }
         if index_only && let Some(order) = &state.input_order {
             state
                 .bitcode
                 .sort_by_key(|input| order.get(&(input.bytes().as_ptr() as usize)).map(|&(position, _)| position));
         }
-        weak::select(state, &lto)?;
+        native_visible.extend(weak::select(state, &lto)?);
         let hidden = hidden_definitions(state, &lto)?;
         let bitcode_count = state.bitcode.len();
         let tuning = settings.adapter.save_temps.then(|| bald_llvm_lto_types::Tuning {
@@ -172,7 +164,8 @@ pub fn run_lto<'link>(
             for module in &state.bitcode {
                 for (name, flags) in &module.metadata(&lto)?.symbols {
                     if flags & 0x700 == 0x300 {
-                        let may_hide = matches!(flags & 0x3800, 0x800 | 0x1000 | 0x2800);
+                        let may_hide = !native_visible.contains(name.as_slice())
+                            && matches!(flags & 0x3800, 0x800 | 0x1000 | 0x2800);
                         auto_hidden.entry(name.as_slice()).and_modify(|hidden| *hidden &= may_hide).or_insert(may_hide);
                     }
                     if (request.options.flat_namespace || matches!(flags & 0x700, 0x200 | 0x300))
@@ -232,9 +225,13 @@ pub fn run_lto<'link>(
                 // the ordinary resolver intersects it with every native copy.
                 if symbol.is_ext()
                     && symbol.is_weak_def()
-                    && auto_hidden.get(object.sym_name(symbol)).copied() == Some(true)
+                    && let Some(&may_hide) = auto_hidden.get(object.sym_name(symbol))
                 {
-                    object.symbols[index].n_desc |= bald_macho_types::N_WEAK_REF;
+                    if may_hide {
+                        object.symbols[index].n_desc |= bald_macho_types::N_WEAK_REF;
+                    } else {
+                        object.symbols[index].n_desc &= !bald_macho_types::N_WEAK_REF;
+                    }
                 }
                 let symbol = &object.symbols[index];
                 if symbol.is_ext()
@@ -247,34 +244,9 @@ pub fn run_lto<'link>(
             state.objects.push(object);
         }
         let generated_end = state.objects.len();
-        // Optimization may have internalized an IR definition before a newly
-        // pulled native member references it. It still satisfies that name:
-        // preserve the IR provider while extracting the native closure, then
-        // recompile below with the new native references kept visible.
-        let bitcode_definitions: FxHashSet<&[u8]> = if state.archive_members.is_empty() {
-            FxHashSet::default()
-        } else {
-            let mut definitions = FxHashSet::default();
-            for module in &state.bitcode {
-                for (name, flags) in &module.metadata(&lto)?.symbols {
-                    if !matches!(flags & 0x700, 0x400 | 0x500) {
-                        definitions.insert(name.as_slice());
-                    }
-                }
-            }
-            definitions
-        };
-        let bitcode_provider = |_: usize, name: &[u8]| bitcode_definitions.contains(name);
-        state.archive_members = extract_archive_members_cached(
-            input_context.cache_read(),
-            &mut state.objects,
-            std::mem::take(&mut state.archive_members),
-            request.why_load,
-            request.options.demangle,
-            roots,
-            Some(&bitcode_provider),
-        )?;
-        select_bitcode_archive_members(state, roots, &lto, objc_members.as_deref_mut())?;
+        // The mixed native/IR provider table also supplies definitions LLVM
+        // internalized, so newly generated references retain archive precedence.
+        select_bitcode_archive_members(state, roots, &lto, objc_members.as_deref_mut(), request, dylib_exports)?;
         if state.objects.len() == generated_end && state.bitcode.len() == bitcode_count {
             break;
         }
@@ -287,13 +259,15 @@ pub fn run_lto<'link>(
     Ok(())
 }
 
-fn select_bitcode_archive_members(
-    state: &mut LoadedState<'_>,
+fn select_bitcode_archive_members<'link>(
+    state: &mut LoadedState<'link>,
     roots: &[&[u8]],
     lto: &Session,
     objc: Option<&mut FxHashMap<(usize, usize), bool>>,
+    request: &LoadRequest<'_, '_>,
+    dylib_exports: &mut DylibExports<'link, '_>,
 ) -> Result<()> {
-    if state.bitcode_members.is_empty() {
+    if state.bitcode_members.is_empty() && state.archive_members.is_empty() {
         return Ok(());
     }
     let mut names = NameTable::default();
@@ -333,15 +307,70 @@ fn select_bitcode_archive_members(
         }
     }
 
-    let symbols: Vec<LtoModuleSymbols> = state
+    let mut symbols: Vec<LtoModuleSymbols> = state
         .bitcode_members
         .iter()
         .map(|(_, module)| intern_lto_module_symbols(&mut names, lto, module))
         .collect::<Result<_>>()?;
+    let bitcode_count = symbols.len();
+    for member in &state.archive_members {
+        let native = member.symbols();
+        symbols.push(LtoModuleSymbols {
+            defined: native
+                .defined
+                .iter()
+                .map(|name| intern_lto_name(&mut names, name.bytes))
+                .collect::<Result<_>>()?,
+            undefined: native
+                .undefined
+                .iter()
+                .map(|name| intern_lto_name(&mut names, name.bytes))
+                .collect::<Result<_>>()?,
+        });
+    }
+    // Resolve all lazy providers together. Separate native and IR scans lose
+    // command-line precedence when one archive references the other's names.
+    let exports = if state.dylibs.is_empty() {
+        FxHashMap::default()
+    } else {
+        dylib_exports(state, &symbols.iter().flat_map(|s| s.defined.iter().map(|&n| names.get(n))).collect::<Vec<_>>())?
+    };
+    let position = |data: &[u8]| {
+        state
+            .input_order
+            .as_ref()
+            .and_then(|order| order.get(&(data.as_ptr() as usize)))
+            .copied()
+            .unwrap_or((usize::MAX, 0))
+    };
+    let positions: Vec<_> = state
+        .bitcode_members
+        .iter()
+        .map(|(_, module)| position(module.bytes()))
+        .chain(state.archive_members.iter().map(|member| {
+            position(match member {
+                bald_macho_load_types::ArchiveMember::Lazy { data, .. } => data,
+                bald_macho_load_types::ArchiveMember::Parsed(object) => object.data,
+            })
+        }))
+        .collect();
+    let mut providers = FxHashMap::default();
+    for (index, symbols) in symbols.iter().enumerate() {
+        for &name in &symbols.defined {
+            if exports.get(names.get(name)).is_some_and(|&dylib| dylib < positions[index].0) {
+                continue;
+            }
+            let entry = providers.entry(name).or_insert(index);
+            if positions[index] < positions[*entry] {
+                *entry = index;
+            }
+        }
+    }
     let force_objc = objc.is_some();
     let forced = if let Some(cache) = objc {
         symbols
             .iter()
+            .take(bitcode_count)
             .zip(&state.bitcode_members)
             .map(|(symbols, (_, module))| {
                 let bytes = module.bytes();
@@ -362,18 +391,42 @@ fn select_bitcode_archive_members(
     } else {
         Vec::new()
     };
+    let forced = if force_objc { [forced, vec![false; symbols.len() - bitcode_count]].concat() } else { forced };
     let selected = if force_objc {
-        select_lto_members::<true, _>(&symbols, &forced, &mut live)
+        select_lto_members::<true, _>(&symbols, &forced, &providers, &mut live)
     } else {
-        select_lto_members::<false, _>(&symbols, &forced, &mut live)
+        select_lto_members::<false, _>(&symbols, &forced, &providers, &mut live)
     };
-    for ((name, input), selected) in std::mem::take(&mut state.bitcode_members).into_iter().zip(selected) {
+    for ((name, input), &selected) in std::mem::take(&mut state.bitcode_members).into_iter().zip(&selected) {
         if selected {
             state.bitcode.push(input);
         } else {
             state.bitcode_members.push((name, input));
         }
     }
+    let mut native = Vec::new();
+    for (index, (member, &selected)) in
+        std::mem::take(&mut state.archive_members).into_iter().zip(&selected[bitcode_count..]).enumerate()
+    {
+        if selected {
+            if request.why_load
+                && let Some(&reason) =
+                    symbols[index + bitcode_count].defined.iter().find(|name| live.references().contains(*name))
+            {
+                println!(
+                    "'{}' caused load of {}",
+                    bald_macho_names::diagnostic_symbol(&names[reason], request.options.demangle),
+                    member.name()
+                );
+            }
+            native.push(member);
+        } else {
+            state.archive_members.push(member);
+        }
+    }
+    state.objects.extend(
+        native.into_par_iter().map(bald_macho_load_types::ArchiveMember::materialize).collect::<Result<Vec<_>>>()?,
+    );
     Ok(())
 }
 
@@ -382,6 +435,7 @@ fn select_bitcode_archive_members(
 fn select_lto_members<const OBJC: bool, S: std::hash::BuildHasher + Default>(
     symbols: &[LtoModuleSymbols],
     forced: &[bool],
+    providers: &FxHashMap<NameId, usize>,
     live: &mut bald_archive_providers::SymbolState<NameId, S>,
 ) -> Vec<bool> {
     let mut selected = vec![false; symbols.len()];
@@ -390,7 +444,11 @@ fn select_lto_members<const OBJC: bool, S: std::hash::BuildHasher + Default>(
         for (index, symbols) in symbols.iter().enumerate() {
             if selected[index]
                 || !(OBJC && forced[index])
-                    && !symbols.defined.iter().any(|name| live.references().contains(name) && !live.is_defined(name))
+                    && !symbols.defined.iter().any(|name| {
+                        providers.get(name) == Some(&index)
+                            && live.references().contains(name)
+                            && !live.is_defined(name)
+                    })
             {
                 continue;
             }
