@@ -301,19 +301,19 @@ echo "== test suite =="
 # Capture Cargo's status immediately: later commands overwrite PIPESTATUS.
 # Without set -e, a failing pipeline still reaches the skip census below.
 cargo test --profile ci-test --locked --no-fail-fast -- --nocapture 2>&1 | tee "$LOG" \
-    | grep -E "^(test result|running [0-9]+ tests|error)"
+    | grep -aE "^(test result|running [0-9]+ tests|error)"
 suite_rc=${PIPESTATUS[0]}
 
 echo
 echo "== skip census =="
-skips=$(grep -c "skipping:" "$LOG" || true)
+skips=$(grep -ac "skipping:" "$LOG" || true)
 echo "test bodies that skip-passed: $skips"
-grep "skipping:" "$LOG" | sed 's/.*skipping/skipping/' | sort | uniq -c | sort -rn | sed 's/^/  /'
+grep -a "skipping:" "$LOG" | sed 's/.*skipping/skipping/' | sort | uniq -c | sort -rn | sed 's/^/  /'
 
 if [ "$suite_rc" -ne 0 ]; then
     echo
     echo "SUITE FAILED (exit $suite_rc)"
-    grep -E "^test .* FAILED|panicked at" "$LOG" | head -20
+    grep -aE "^test .* FAILED|^error: test failed|^error: [0-9]+ targets" "$LOG"
     exit "$suite_rc"
 fi
 

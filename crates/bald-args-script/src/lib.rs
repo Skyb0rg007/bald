@@ -248,13 +248,6 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     *state.aux_hash = include_hash.get();
     let inserting =
         |sections: &bald_script_sections::Sections| sections.insert().is_some_and(|insert| !insert.section.is_empty());
-    if !state.lld
-        && state.sections.as_ref().is_some_and(|old| old.inserts.is_empty() || old.pending_inserts)
-        && script.sections.as_ref().is_some_and(inserting)
-    {
-        let insert = script.sections.as_ref().and_then(|sections| sections.insert()).unwrap();
-        return Err(message(format!("{} not found for insert", insert.section)));
-    }
     let mut text = text;
     let full = script.sections.as_ref().is_some_and(|new| new.inserts.is_empty())
         || state.sections.as_ref().is_some_and(|old| old.inserts.is_empty() || old.pending_inserts);
@@ -276,25 +269,14 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             bald_script_parse::Context::deferred(Some(parsed_dirs.clone()), replay_memory.as_ref(), None),
         )
         .map_err(|error| boundary_context_message(error, format!("failed to parse linker script {path}")))?;
-        let prefix = state
-            .sections
-            .as_ref()
-            .map(|old| {
-                if old.inserts.is_empty() {
-                    old.commands().len()
-                } else {
-                    old.inserts.first().map_or(0, |insert| insert.start)
-                }
-            })
-            .unwrap_or(0);
         script.sections = joined.sections;
         if full
             && !state.lld
             && let Some(sections) = script.sections.as_mut()
         {
-            if let Some(first) = sections.inserts.first_mut() {
-                first.start = prefix;
-            }
+            // GNU's first INSERT owns every preceding SECTIONS command,
+            // including replacing fragments. Resolve the complete ranges
+            // only after later fragments can supply forward anchors.
             sections.pending_inserts = true;
         }
         *state.sections = None;
@@ -697,6 +679,13 @@ pub fn apply_implicit_scripts(
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     bald_args_defsym_order::implicit::finish(elf, ordered);
+    if let Some(layout) = elf.script.script_sections.as_mut().map(std::sync::Arc::make_mut)
+        && layout.pending_inserts
+    {
+        // Argument-order replay must finish before these ranges move.
+        bald_script_inserts::apply(layout)?;
+        layout.pending_inserts = false;
+    }
     if let (Some(bindings), Some(sections)) = (literal_bindings, &mut elf.script.script_sections) {
         bald_input_script::registration::bind_sections(std::sync::Arc::make_mut(sections), &bindings);
     }
@@ -733,7 +722,11 @@ fn replace_layout(
                 previous.inserts.retain(|insert| !insert.section.is_empty());
             }
             let full = previous.insert().is_none() || layout.insert().is_none();
+            let gnu_prefix = !elf.linking.ld_lld && previous.inserts.is_empty();
             layout = bald_script_append::append(previous, layout);
+            if gnu_prefix && let Some(first) = layout.inserts.first_mut() {
+                first.start = 0;
+            }
             if full {
                 layout.pending_inserts = true;
             }

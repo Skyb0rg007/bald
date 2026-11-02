@@ -2,6 +2,7 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::sym_addr_opt;
+use bald_test_support_elf::elf_script::system_ld;
 use std::process::Command;
 
 #[test]
@@ -404,7 +405,8 @@ fn gnu_insert_can_anchor_to_a_later_fragment() {
     let mut t = TestDir::new();
     let object = t.obj(
         "later.s",
-        ".globl _start\n.text\n_start: ret\n.section .foo,\"aw\"\n.quad 7\n.section .bar,\"a\"\n.byte 3\n",
+        ".globl _start,foo,bar,datum\n.text\n_start: ret\n.data\ndatum: .quad 11\n\
+         .section .foo,\"aw\"\nfoo: .quad 7\n.section .bar,\"a\"\nbar: .byte 3\n",
         &[],
     );
     let base = t.path("base.ld");
@@ -413,17 +415,39 @@ fn gnu_insert_can_anchor_to_a_later_fragment() {
     std::fs::write(&base, "SECTIONS { . = 0x100000; .text : { *(.text) } .data : { *(.data) } }").unwrap();
     std::fs::write(&first, "SECTIONS { .bar : { *(.bar) } } INSERT AFTER .foo;").unwrap();
     std::fs::write(&later, "SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;").unwrap();
-    for positional in [false, true] {
-        let image = t.path("image");
-        let mut c = Command::new(bald_executable());
-        c.arg("-T").arg(&base);
-        for script in [&first, &later] {
-            if !positional {
-                c.arg("-T");
+    for linker in std::iter::once(bald_executable()).chain(system_ld().map(std::path::PathBuf::from)) {
+        for positional in [false, true] {
+            for (scripts, failure, bar) in [
+                (vec![&base, &first, &later], None, 0x100011),
+                (vec![&first, &later, &base], None, 0),
+                (vec![&base, &later], Some(".text not found for insert"), 0),
+                (vec![&base, &first], Some(".foo not found for insert"), 0),
+                (vec![&base, &later, &first], Some(".text not found for insert"), 0),
+            ] {
+                if positional && scripts[0] != &base {
+                    continue; // A positional full script retains the built-in layout.
+                }
+                let image = t.path("image");
+                let mut c = Command::new(&linker);
+                for (index, script) in scripts.iter().enumerate() {
+                    if index == 0 || !positional {
+                        c.arg("-T");
+                    }
+                    c.arg(script);
+                }
+                let output = c.arg(&object).arg("-o").arg(&image).output().unwrap();
+                if let Some(failure) = failure {
+                    assert!(!output.status.success(), "{linker:?} {scripts:?}");
+                    assert!(String::from_utf8_lossy(&output.stderr).contains(failure), "{output:?}");
+                } else {
+                    assert!(output.status.success(), "{linker:?} {scripts:?}: {output:?}");
+                    for (name, address) in [("_start", 0x100000), ("foo", 0x100001), ("datum", 0x100009), ("bar", bar)]
+                    {
+                        assert_eq!(sym_addr_opt(&image, name), Some(address), "{linker:?} {scripts:?} {positional}");
+                    }
+                }
             }
-            c.arg(script);
         }
-        output_ok(c.arg(&object).arg("-o").arg(&image), "forward INSERT anchor");
     }
 }
 
