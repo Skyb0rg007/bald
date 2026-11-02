@@ -33,11 +33,23 @@ pub(super) fn members(
     let exported: HashSet<&[u8]> = exports.iter().filter(|s| !s.private).map(|s| s.name.as_slice()).collect();
     // Hints index the DLL's sorted name table, rather than its ordinal table.
     // PRIVATE exports remain in that table; NONAME exports do not.
-    let mut named: Vec<_> = exports.iter().filter(|s| !s.noname).map(|s| s.name.as_slice()).collect();
-    named.sort_unstable();
+    // The linker's export plan is already in name-table order. Count that
+    // stream once; preserve unsorted/duplicate-name helper inputs too.
+    let sorted = exports.is_sorted_by(|a, b| a.name < b.name);
+    let mut named = Vec::new();
+    if !sorted {
+        named.extend(exports.iter().filter(|s| !s.noname).map(|s| s.name.as_slice()));
+        named.sort_unstable();
+    }
+    let mut next_named = 0usize;
     let stem = dll.rfind_byte(b'.').map_or(dll, |at| &dll[..at]);
     let descriptor = crate::descriptor::descriptor_name(stem, true);
-    for export in exports.iter().filter(|s| !s.private) {
+    for export in exports {
+        let table_index = next_named;
+        next_named += usize::from(!export.noname);
+        if export.private {
+            continue;
+        }
         let (name, kind) = bald_pe_implib_names::import_symbol(
             if leading_underscore { IMAGE_FILE_MACHINE_I386 } else { machine },
             export,
@@ -64,7 +76,13 @@ pub(super) fn members(
         } else {
             vec![(0, 1, rva)]
         };
-        let name_index = if export.noname { 0 } else { named.partition_point(|name| *name < export.name.as_slice()) };
+        let name_index = if export.noname {
+            0
+        } else if sorted {
+            table_index
+        } else {
+            named.partition_point(|name| *name < export.name.as_slice())
+        };
         let mut hint = u16::try_from(name_index)?.to_le_bytes().to_vec();
         hint.extend_from_slice(import);
         hint.push(0);

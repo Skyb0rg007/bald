@@ -26,24 +26,24 @@ fn gnu_hints_index_named_exports_including_private_but_excluding_noname() {
     let mut ordinal = symbol("b", 17);
     ordinal.noname = true;
     let named = symbol("c", 40);
-    let bytes =
-        gnu_import_library(IMAGE_FILE_MACHINE_AMD64, b"hints.dll", &[named, ordinal, private], GnuExtras::default())
-            .unwrap();
-    let archive = Archive::parse(&bytes).unwrap();
-    let mut hints = BTreeMap::new();
-    for (_, member) in &archive.members {
-        let Member::Coff(object) = member else { continue };
-        let count = u16::from_le_bytes(object[2..4].try_into().unwrap()) as usize;
-        for header in object[20..20 + count * 40].chunks_exact(40) {
-            if &header[..8] != b".idata$6" {
-                continue;
+    for exports in [vec![named.clone(), ordinal.clone(), private.clone()], vec![private, ordinal, named]] {
+        let bytes = gnu_import_library(IMAGE_FILE_MACHINE_AMD64, b"hints.dll", &exports, GnuExtras::default()).unwrap();
+        let archive = Archive::parse(&bytes).unwrap();
+        let mut hints = BTreeMap::new();
+        for (_, member) in &archive.members {
+            let Member::Coff(object) = member else { continue };
+            let count = u16::from_le_bytes(object[2..4].try_into().unwrap()) as usize;
+            for header in object[20..20 + count * 40].chunks_exact(40) {
+                if &header[..8] != b".idata$6" {
+                    continue;
+                }
+                let offset = u32::from_le_bytes(header[20..24].try_into().unwrap()) as usize;
+                let hint = u16::from_le_bytes(object[offset..offset + 2].try_into().unwrap());
+                let name = &object[offset + 2..];
+                let name = &name[..name.iter().position(|&byte| byte == 0).unwrap()];
+                hints.insert(name.to_vec(), hint);
             }
-            let offset = u32::from_le_bytes(header[20..24].try_into().unwrap()) as usize;
-            let hint = u16::from_le_bytes(object[offset..offset + 2].try_into().unwrap());
-            let name = &object[offset + 2..];
-            let name = &name[..name.iter().position(|&byte| byte == 0).unwrap()];
-            hints.insert(name.to_vec(), hint);
         }
+        assert_eq!(hints, BTreeMap::from([(b"b".to_vec(), 0), (b"c".to_vec(), 1)]));
     }
-    assert_eq!(hints, BTreeMap::from([(b"b".to_vec(), 0), (b"c".to_vec(), 1)]));
 }

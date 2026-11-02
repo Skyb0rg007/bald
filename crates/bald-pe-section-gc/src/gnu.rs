@@ -6,6 +6,10 @@ pub(super) fn keep(name: &[u8], replacement: bool) -> bool {
     if name.starts_with(b".text") {
         return false;
     }
+    // Per-function unwind fragments dominate the built-in KEEP roots.
+    if name.starts_with(b".pdata") || name.starts_with(b".xdata") {
+        return true;
+    }
     matches!(
         name,
         b".init"
@@ -28,8 +32,6 @@ pub(super) fn keep(name: &[u8], replacement: bool) -> bool {
     ) || name.starts_with(b".ctors.")
         || name.starts_with(b".dtors.")
         || name.starts_with(b".eh_frame")
-        || name.starts_with(b".pdata")
-        || name.starts_with(b".xdata")
         || name.starts_with(b".CRT$")
         || name.starts_with(b".tls$")
         || name.starts_with(b".rsrc$")

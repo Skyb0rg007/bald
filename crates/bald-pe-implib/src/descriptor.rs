@@ -155,58 +155,59 @@ pub(crate) fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'
     let safe_seh = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     let symbol_count = symbols.len() + usize::from(safe_seh);
     let mut out = Vec::with_capacity(offset + 18 * symbol_count + 64);
-    out.extend_from_slice(&machine.to_le_bytes());
-    out.extend_from_slice(&u16::try_from(sections.len())?.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&u32_of(offset)?.to_le_bytes());
-    out.extend_from_slice(&u32_of(symbol_count)?.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
+    // Append complete fixed-size COFF records so each record pays one
+    // capacity check rather than one for every integer field.
+    let mut header = [0; 20];
+    header[..2].copy_from_slice(&machine.to_le_bytes());
+    header[2..4].copy_from_slice(&u16::try_from(sections.len())?.to_le_bytes());
+    header[8..12].copy_from_slice(&u32_of(offset)?.to_le_bytes());
+    header[12..16].copy_from_slice(&u32_of(symbol_count)?.to_le_bytes());
     // LARGE_ADDRESS_AWARE for 64-bit machines, 32BIT_MACHINE otherwise.
-    out.extend_from_slice(&(if wide { 0x20u16 } else { 0x100 }).to_le_bytes());
+    header[18..20].copy_from_slice(&(if wide { 0x20u16 } else { 0x100 }).to_le_bytes());
+    out.extend_from_slice(&header);
     for (section, &(data, relocations)) in sections.iter().zip(&placed) {
-        out.extend_from_slice(section.name);
-        out.extend_from_slice(&[0; 8]);
-        out.extend_from_slice(&u32_of(section.data.len())?.to_le_bytes());
-        out.extend_from_slice(&u32_of(data)?.to_le_bytes());
+        let mut header = [0; 40];
+        header[..8].copy_from_slice(section.name);
+        header[16..20].copy_from_slice(&u32_of(section.data.len())?.to_le_bytes());
+        header[20..24].copy_from_slice(&u32_of(data)?.to_le_bytes());
         let relocations = if section.relocations.is_empty() { 0 } else { relocations };
-        out.extend_from_slice(&u32_of(relocations)?.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&u16::try_from(section.relocations.len())?.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&section.characteristics.to_le_bytes());
+        header[24..28].copy_from_slice(&u32_of(relocations)?.to_le_bytes());
+        header[32..34].copy_from_slice(&u16::try_from(section.relocations.len())?.to_le_bytes());
+        header[36..40].copy_from_slice(&section.characteristics.to_le_bytes());
+        out.extend_from_slice(&header);
     }
     for section in sections {
         out.extend_from_slice(&section.data);
         for &(at, symbol, kind) in &section.relocations {
-            out.extend_from_slice(&at.to_le_bytes());
-            out.extend_from_slice(&symbol.to_le_bytes());
-            out.extend_from_slice(&kind.to_le_bytes());
+            let mut record = [0; 10];
+            record[..4].copy_from_slice(&at.to_le_bytes());
+            record[4..8].copy_from_slice(&symbol.to_le_bytes());
+            record[8..10].copy_from_slice(&kind.to_le_bytes());
+            out.extend_from_slice(&record);
         }
     }
     let mut strings = Vec::new();
     for &(name, section, class) in symbols {
+        let mut record = [0; 18];
         if name.len() <= 8 {
-            let mut short = [0; 8];
-            short[..name.len()].copy_from_slice(name);
-            out.extend_from_slice(&short);
+            record[..name.len()].copy_from_slice(name);
         } else {
-            out.extend_from_slice(&0u32.to_le_bytes());
-            out.extend_from_slice(&u32_of(4 + strings.len())?.to_le_bytes());
+            record[4..8].copy_from_slice(&u32_of(4 + strings.len())?.to_le_bytes());
             strings.extend_from_slice(name);
             strings.push(0);
         }
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&section.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&[class, 0]);
+        record[12..14].copy_from_slice(&section.to_le_bytes());
+        record[16] = class;
+        out.extend_from_slice(&record);
     }
     if safe_seh {
         // Descriptors and import jumps cannot register exception handlers.
-        out.extend_from_slice(b"@feat.00");
-        out.extend_from_slice(&1u32.to_le_bytes());
-        out.extend_from_slice(&(-1i16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&[3, 0]); // static absolute symbol
+        let mut record = [0; 18];
+        record[..8].copy_from_slice(b"@feat.00");
+        record[8..12].copy_from_slice(&1u32.to_le_bytes());
+        record[12..14].copy_from_slice(&(-1i16).to_le_bytes());
+        record[16] = 3; // static absolute symbol
+        out.extend_from_slice(&record);
     }
     out.extend_from_slice(&u32_of(4 + strings.len())?.to_le_bytes());
     out.extend_from_slice(&strings);
