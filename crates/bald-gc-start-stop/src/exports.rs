@@ -1,5 +1,5 @@
 //! Explicit dynamic-reference and export-list GC roots.
-use bald_elf_types::{SHF_ALLOC, STT_OBJECT};
+use bald_elf_types::STT_OBJECT;
 use bald_input_types::{FileRef, GlobalId, InputSectionId};
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
@@ -23,7 +23,7 @@ pub fn dynamic_list_roots(
     resolution.globals.par_iter().filter_map(|g| export_root(files, g, Some((list, lld)))).collect()
 }
 
-/// The allocated section of a default/protected definition, if `list` (when
+/// The defining section of a default/protected definition, if `list` (when
 /// given) names it.
 fn export_root(
     files: &[FileRef],
@@ -44,7 +44,8 @@ fn export_root(
         }
     }
     let si = obj.sym_real_section(r.sym.index())?;
-    (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0).then_some(InputSectionId::new(r.file, si))
+    obj.sections.get(si.index())?;
+    Some(InputSectionId::new(r.file, si))
 }
 
 /// Exported default/protected definitions are shared-library roots, even without
@@ -71,7 +72,8 @@ pub fn exported_section_roots(
                 return None;
             }
             let si = obj.sym_real_section(r.sym.index())?;
-            (obj.sections.get(si.index())?.sh_flags & SHF_ALLOC != 0).then_some(InputSectionId::new(r.file, si))
+            obj.sections.get(si.index())?;
+            Some(InputSectionId::new(r.file, si))
         })
         .collect()
 }
