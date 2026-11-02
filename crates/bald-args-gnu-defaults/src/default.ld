@@ -3,7 +3,12 @@ SECTIONS
 {
   . = SEGMENT_START("text-segment", @BASE@) + SIZEOF_HEADERS;
   .interp : { *(.interp) }
-  .note : { *(.note.*) }
+  /* Notes retain their names and alignment; other notes remain orphans. */
+  .note.gnu.property : { *(.note.gnu.property) }
+  .note.gnu.build-id : { *(.note.gnu.build-id) }
+  .note.ABI-tag : { *(.note.ABI-tag) }
+  .note.package : { *(.note.package) }
+  .note.android.memtag : { *(.note.android.memtag) }
   .hash : { *(.hash) }
   .gnu.hash : { *(.gnu.hash) }
   .dynsym : { *(.dynsym) }
@@ -15,7 +20,9 @@ SECTIONS
   .rel.dyn : { *(.rel.*) }
   . = ALIGN(CONSTANT(MAXPAGESIZE));
   .init : { KEEP(*(.init)) }
-  .plt : { *(.plt .iplt .plt.*) }
+  .plt : { *(.plt .iplt) }
+  .plt.got : { *(.plt.got) }
+  .plt.sec : { *(.plt.sec) }
   .text : { *(.text .text.* .gnu.linkonce.t.*) }
   .fini : { KEEP(*(.fini)) }
   PROVIDE(__etext = .); PROVIDE(_etext = .); PROVIDE(etext = .);
