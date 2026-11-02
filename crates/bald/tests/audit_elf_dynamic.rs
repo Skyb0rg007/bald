@@ -143,7 +143,7 @@ fn executable_exports_default_version_referenced_by_dso_with_missing_needed() {
         "#include <stdio.h>\nint c1(void) { return 1; } int c2(void) { return 2; }\n\
          __asm__(\".symver c1, foo@V1\\n.symver c2, foo@@V2\");\n\
          int acall(void); int main(void) { printf(\"%d\\n\", acall()); return 0; }\n",
-        &["-fPIE"],
+        &["-fPIE", "-ffunction-sections"],
     );
     let sv = format!("-Wl,--version-script={}", t.path("sv").display());
     output_ok(
@@ -159,19 +159,25 @@ fn executable_exports_default_version_referenced_by_dso_with_missing_needed() {
         "liba.so",
     );
     // libb.so is not on the search path when the executable is linked.
+    // GC and ICF can populate the shared export lookup cache before emission.
     let bdir = bald_as_ld(&t);
-    output_ok(
-        Command::new("cc")
+    let libs = format!("{}:{}", t.path("").display(), t.path("hid").display());
+    for (mode, option) in [("plain", None), ("gc", Some("-Wl,--gc-sections")), ("icf", Some("-Wl,--icf=safe"))] {
+        let exe = t.path(&format!("m-{mode}"));
+        let mut command = Command::new("cc");
+        command
             .env("BALD_CACHE", "0")
             .arg(format!("-B{}", bdir.display()))
             .args(["-pie", "-o"])
-            .arg(t.path("m"))
+            .arg(&exe)
             .arg(&m)
-            .arg(t.path("liba.so")),
-        "bald exe",
-    );
-    let libs = format!("{}:{}", t.path("").display(), t.path("hid").display());
-    let run = output_ok(Command::new(t.path("m")).env("LD_LIBRARY_PATH", libs), "run m");
-    // GNU ld: the executable's foo@@V2 (2) and foo@V1 (1) both interpose.
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "201\n");
+            .arg(t.path("liba.so"));
+        if let Some(option) = option {
+            command.arg(option);
+        }
+        output_ok(&mut command, "bald exe");
+        let run = output_ok(Command::new(&exe).env("LD_LIBRARY_PATH", &libs), "run m");
+        // GNU ld: the executable's foo@@V2 (2) and foo@V1 (1) both interpose.
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "201\n", "{mode}");
+    }
 }
