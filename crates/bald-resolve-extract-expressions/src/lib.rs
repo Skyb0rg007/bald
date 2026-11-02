@@ -138,7 +138,10 @@ pub fn seed<'link, 'table>(
     seeds: &mut [bald_resolve_extract_seeds::FileSeed<'link, 'table>],
     reads: &[Read],
     want_why: bool,
-) {
+) -> Vec<usize> {
+    // Each reporting name is a distinct retained allocation. Its identity
+    // follows the exact seed through queue filtering and extraction replay.
+    let mut expression_names = Vec::new();
     for read in reads {
         if read.scan_position >= seeds.len() && !lazy.order().is_lld() {
             continue;
@@ -154,9 +157,13 @@ pub fn seed<'link, 'table>(
         queued.blocked |= lazy.order().backward(queued.target(), read.scan_position);
         seed.queue.push(queued);
         if want_why {
-            seed.names.push(storage.retain(read.name.clone().into_bytes()));
+            let name = storage.retain(read.name.clone().into_bytes());
+            expression_names.push(name.as_ptr() as usize);
+            seed.names.push(name);
         }
     }
+    expression_names.sort_unstable();
+    expression_names
 }
 
 /// Preserve the ordinary single-pass route when no conditional RHS can be read.

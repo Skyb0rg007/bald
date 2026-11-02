@@ -204,8 +204,9 @@ pub fn collect(
                     object.symbols[symbol].sym_type() == bald_elf_types::STT_TLS
                 } else {
                     let global = resolution.file_globals[file][symbol - object.first_global];
-                    matches!(resolution.globals[global.index()].def, Definition::Section(origin)
-                        if files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_TLS)
+                    global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE == 0
+                        && matches!(resolution.globals[global.index()].def, Definition::Section(origin)
+                            if files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_TLS)
                 };
                 !tls
             });

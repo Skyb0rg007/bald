@@ -551,6 +551,13 @@ pub fn patch(
         let flags = (flags & !0x8000) | if bald_macho_incr_exports::has_weak(exports)? { 0x8000 } else { 0 };
         overlay.write(24, &flags.to_le_bytes()).ok_or("weak export header flags cannot be updated")?;
     }
+    // Exporting a weak definition also means the image binds to weak symbols,
+    // even when no relocation happens to reference that definition.
+    let flags = overlay.read(24, 4).ok_or("the Mach-O header cannot be read")?;
+    let flags = u32::from_le_bytes(flags.try_into().unwrap());
+    if flags & 0x8000 != 0 {
+        overlay.write(24, &(flags | 0x1_0000).to_le_bytes()).ok_or("weak export header flags cannot be updated")?;
+    }
     let added_optional = bald_macho_incr_imports::policy::rewrite(
         (request.context, &request.dylibs, &flat_providers),
         &image,
@@ -573,6 +580,7 @@ pub fn patch(
         &slots,
         exports.as_deref(),
         &strengths,
+        &weak_imports,
     )?;
     phase("patch-linkedit");
     let signature = bald_macho_incr_sign::sign(&file, &image, &mut overlay, &tail)?;

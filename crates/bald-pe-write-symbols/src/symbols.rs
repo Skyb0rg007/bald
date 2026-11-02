@@ -394,7 +394,7 @@ fn synthesize_runtime_list<'a>(
         sections,
         section_name,
         IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
-        8,
+        width,
         true,
     );
     // Referencing GNU's list symbol requests a single sentinel-terminated

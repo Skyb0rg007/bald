@@ -261,6 +261,38 @@ pub fn place(
     {
         return Err(format!("{} changes discarded COMDAT definitions", object.name).into());
     }
+    if state.symtab_policy.first().copied().unwrap_or(0) & 8 != 0 {
+        // GNU's script bounds cover the exact CRT input extent. Preserve native
+        // body edits, but replay the script if entries appear, disappear or resize.
+        for (si, header) in object.sections.iter().enumerate() {
+            if keep[si] != Some(true) || !object.section_name_at(si).starts_with(b".CRT$") {
+                continue;
+            }
+            let len = if header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
+                header.size_of_raw_data.max(header.virtual_size)
+            } else {
+                header.size_of_raw_data
+            };
+            if old.get(keys[si].as_slice()).is_none_or(|slot| slot.capacity != u64::from(len)) {
+                return Err("GNU CRT geometry changed its linker-script bounds".into());
+            }
+        }
+        let runtime_row = |key: &[u8], slot: &SectionState| {
+            key.starts_with(b".CRT$")
+                || key.len() == 19 && key[0] == 0 && key[2] == 1 && state.outputs[slot.out as usize].name == b".rdata"
+        };
+        if old.iter().any(|(key, slot)| runtime_row(key, slot)) {
+            let kept: rustc_hash::FxHashSet<_> = keys
+                .iter()
+                .enumerate()
+                .filter(|(si, _)| keep[*si] == Some(true))
+                .map(|(_, key)| key.as_slice())
+                .collect();
+            if old.iter().any(|(key, slot)| runtime_row(key, slot) && !kept.contains(*key)) {
+                return Err("GNU CRT geometry changed its linker-script bounds".into());
+            }
+        }
+    }
     let jump_len = state.jump_len();
     let spare = state.spare_initializers();
     let mut spare_used = state.spare_used;

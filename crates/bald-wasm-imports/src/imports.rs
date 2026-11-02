@@ -862,14 +862,15 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         "__table_base" => 5,
         _ => 6,
     };
-    if !synthetic_globals.is_sorted_by_key(|(name, _)| rank(name)) {
+    let reordered_globals = !synthetic_globals.is_sorted_by_key(|(name, _)| rank(name));
+    if reordered_globals {
         synthetic_globals.sort_by_key(|(name, _)| rank(name));
         for (index, (name, _)) in synthetic_globals.iter().enumerate() {
             *synthetic_global_ids.get_mut(name).unwrap() = index as u32;
         }
     }
-    for (r, _) in synthetic_refs {
-        let index = synthetic_global_ids[objects[r.0].symbols[r.1].name];
+    for (r, index) in synthetic_refs {
+        let index = if reordered_globals { synthetic_global_ids[objects[r.0].symbols[r.1].name] } else { index };
         values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
     let weak_functions = if weak_functions.is_empty() {

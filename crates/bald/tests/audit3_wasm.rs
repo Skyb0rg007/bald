@@ -573,3 +573,28 @@ fn relocatable_symbol_table_lists_globals_then_locals() {
     assert_eq!(expected.iter().rev().take(2).collect::<Vec<_>>(), ["local_two", "helper"], "{expected:?}");
     assert_eq!(named(&bald), expected);
 }
+
+/// Synthetic traps retain creation order when signature recovery and weak
+/// references coexist with the always-retained no-GC constructor dispatcher.
+#[test]
+fn constructor_signature_and_weak_stubs_share_synthetic_creation_order() {
+    let Some(temp) = setup() else { return };
+    let dir = temp.path();
+    let caller = assemble(
+        dir,
+        "mixed-caller",
+        ".functype target (i32) -> (i32)\n.functype maybe () -> ()\n.weak maybe\n.globl caller\ncaller:\n .functype caller () -> (i32)\n call maybe\n i32.const 1\n call target\n end_function\n",
+    );
+    let target = assemble(
+        dir,
+        "mixed-target",
+        ".globl target\ntarget:\n .functype target (i64, i64) -> (i64)\n local.get 0\n end_function\n",
+    );
+    for extra in [vec![], vec!["--compress-relocations", "--strip-debug"]] {
+        let mut flags = vec!["--no-entry", "--export=caller", "--no-gc-sections"];
+        flags.extend(extra);
+        let (reference, bald) = link_both(dir, &flags, &[caller.clone(), target.clone()]);
+        assert_eq!(names(&bald, 1), names(&reference, 1));
+        assert_eq!(section(&bald, 1, ""), section(&reference, 1, ""), "type section");
+    }
+}

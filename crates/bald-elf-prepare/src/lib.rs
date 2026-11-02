@@ -386,7 +386,6 @@ pub fn prepare_link_expanded<'link>(
             lld: args.elf.linking.ld_lld,
             entry: extract_only.first().filter(|_| entry_root).map(|name| name.as_bytes()),
             undefined_glob: &args.elf.dynamic.undefined_glob,
-            expressions: Some(&expression_plan),
             backrefs: diagnostics.backrefs_exclude().map(|_| diagnostics),
         },
     };

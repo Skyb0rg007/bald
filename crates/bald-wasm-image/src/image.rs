@@ -231,6 +231,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     }
     timer.phase("wasm-compress");
     let (mut output, mut p) = bald_wasm_image_prefix::emit(bald_wasm_image_prefix::Prefix {
+        signature_prefix,
         opts,
         objects,
         data: &data,
@@ -465,7 +466,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // Build their small prefix before reserving the native body span.
     // Constructors run in priority order, input order within one.
     constructors.sort_by_key(|(priority, _)| *priority);
-    let code_tail = (|| -> Result<Vec<u8>> {
+    let code_tail = (|| -> Result<(Vec<u8>, usize)> {
         let mut tail = Vec::new();
         if emit_ctors {
             let mut body = vec![0];
@@ -482,6 +483,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         if tls_id.is_some() {
             blob(&mut tail, &bald_wasm_runtime::runtime::init_tls(&segments, &tls, memory64));
         }
+        let middle_start = tail.len();
         for _ in &weak_functions {
             blob(&mut tail, TRAP_BODY);
         }
@@ -589,11 +591,13 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             }
             blob(&mut tail, &bald_wasm_shared::shared::apply_relocations(&[], &stores, None, memory64));
         }
-        Ok(tail)
+        Ok((tail, middle_start))
     })();
-    let code_prefix = code_tail?;
-    let prefix_len = u32::try_from(code_prefix.len()).context("code section overflow")?;
-    code_offsets.shift(prefix_len)?;
+    let (mut code_prefix, middle_start) = code_tail?;
+    let code_middle = code_prefix.split_off(middle_start);
+    let prefix_len = u32::try_from(code_prefix.len() + code_middle.len()).context("code section overflow")?;
+    code_offsets.shift(&functions[..signature_prefix], code_prefix.len().try_into()?)?;
+    code_offsets.shift(&functions[signature_prefix..], prefix_len)?;
     code_offset = code_offset.checked_add(prefix_len).context("code section overflow")?;
     let mut code_tail = Vec::new();
     for (_, body) in wrappers {
@@ -601,6 +605,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     }
     bald_wasm_image_code::emit(bald_wasm_image_code::Input {
         code_prefix: &code_prefix,
+        code_middle: &code_middle,
+        signature_prefix,
         code_offset,
         function_count,
         functions: &functions,

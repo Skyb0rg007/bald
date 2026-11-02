@@ -340,16 +340,35 @@ fn lld_protected_ifunc_reached_only_through_got_stays_ifunc_export() {
          __attribute__((visibility(\"protected\"))) int s0(void) __attribute__((ifunc(\"res\")));\n",
     );
     w.write("l2.c", "extern int s0(void);\nvoid *addr(void) { return (void *)&s0; }\n");
+    w.write("empty.c", "int another(void) { return 0; }\n");
     for triple in ["aarch64-linux-gnu", "riscv64-linux-gnu"] {
         let target = format!("--target={triple}");
         let (o1, o2) = (format!("l1-{triple}.o"), format!("l2-{triple}.o"));
         w.ok("clang", &[&target, "-O1", "-fPIC", "-c", "l1.c", "-o", &o1]);
         w.ok("clang", &[&target, "-O1", "-fPIC", "-c", "l2.c", "-o", &o2]);
-        for linker in BOTH {
-            let out = format!("p-{triple}-{linker:?}.so");
-            w.ld_ok(linker, &["-shared", &o1, &o2, "-o", &out]);
-            let s0 = w.dynsyms(&out).into_iter().find(|(_, _, name)| name == "s0").expect("s0 exported");
-            assert_eq!(s0.0, "IFUNC", "{triple} {linker:?}: s0 export:\n{}", w.readelf(&["--dyn-syms", "-r"], &out));
+        let empty = format!("empty-{triple}.o");
+        let library = format!("libempty-{triple}.so");
+        w.ok("clang", &[&target, "-O1", "-fPIC", "-c", "empty.c", "-o", &empty]);
+        w.ld_ok(Linker::Reference, &["-shared", &empty, "-o", &library]);
+        for shared in [true, false] {
+            for linker in BOTH {
+                let out = format!("p-{triple}-{shared}-{linker:?}.so");
+                let mut args = if shared {
+                    vec!["-shared"]
+                } else {
+                    vec!["--export-dynamic", "--dynamic-linker=/unused", "-e", "addr", &library]
+                };
+                args.extend([o1.as_str(), o2.as_str(), "-o", out.as_str()]);
+                w.ld_ok(linker, &args);
+                let s0 = w.dynsyms(&out).into_iter().find(|(_, _, name)| name == "s0").expect("s0 exported");
+                assert_eq!(
+                    s0.0,
+                    "IFUNC",
+                    "{triple} {shared} {linker:?}: s0 export:\n{}",
+                    w.readelf(&["--dyn-syms", "-r"], &out)
+                );
+                assert!(w.readelf(&["-r"], &out).contains("IRELATIVE"), "GOT must use resolver result");
+            }
         }
     }
 }
@@ -516,5 +535,43 @@ fn lld_copy_relocation_aliases_keep_shared_library_order() {
         let out = format!("al-{linker:?}");
         w.ld_ok(linker, &[&main, "libal.so", "-o", &out]);
         assert_eq!(w.dynsym_names(&out), ["v", "za", "ab", "mm"], "{linker:?}");
+    }
+}
+
+#[test]
+fn lld_why_extract_keeps_expression_provenance_with_trailing_and_real_references() {
+    let Some(w) = Work::new(&["llvm-mc", "llvm-ar"]) else {
+        return;
+    };
+    let main = w.assemble("x86_64-linux-gnu", "provenance_main", ".globl _start\n_start: ret\n");
+    let member = w.assemble("x86_64-linux-gnu", "provenance_member", ".globl a4\na4: ret\n");
+    let trailing = w.assemble("x86_64-linux-gnu", "provenance_tail", ".data\n.quad 0\n");
+    let regular = w.assemble("x86_64-linux-gnu", "provenance_ref", ".data\n.quad a4\n");
+    w.ok("llvm-ar", &["rc", "provenance.a", &member]);
+    for linker in BOTH {
+        for ordinary_reference in [false, true] {
+            for trailing_file in [false, true] {
+                let report = format!("provenance-{linker:?}-{ordinary_reference}-{trailing_file}.txt");
+                let flag = format!("--why-extract={report}");
+                let image = format!("provenance-{linker:?}-{ordinary_reference}-{trailing_file}");
+                let mut args = vec![main.as_str()];
+                if ordinary_reference {
+                    args.push(&regular);
+                }
+                args.push("provenance.a");
+                if trailing_file {
+                    args.push(&trailing);
+                }
+                args.extend(["--defsym=zz=a4", &flag, "-o", &image]);
+                w.ld_ok(linker, &args);
+                let text = std::fs::read_to_string(w.path(&report)).unwrap();
+                let reference = if ordinary_reference { regular.as_str() } else { "<internal>" };
+                assert_eq!(
+                    text,
+                    format!("reference\textracted\tsymbol\n{reference}\tprovenance.a({member})\ta4\n"),
+                    "{linker:?}, ordinary_reference={ordinary_reference}, trailing_file={trailing_file}"
+                );
+            }
+        }
     }
 }

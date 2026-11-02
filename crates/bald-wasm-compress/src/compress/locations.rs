@@ -22,26 +22,16 @@ impl View<'_> {
     }
 }
 impl Locations {
-    pub fn shift(&mut self, delta: u32) -> anyhow::Result<()> {
+    pub fn shift(&mut self, keys: &[Ref], delta: u32) -> anyhow::Result<()> {
         if delta == 0 {
             return Ok(());
         }
-        match self {
-            Self::Simple(starts) => {
-                for row in starts.iter_mut() {
-                    for start in row.iter_mut().filter(|start| **start != 0) {
-                        *start = start.checked_add(delta).ok_or_else(|| anyhow::anyhow!("code section overflow"))?;
-                    }
-                }
-            }
-            Self::Adjusted(entries) => {
-                for row in entries.iter_mut() {
-                    for entry in row.iter_mut().flatten() {
-                        entry.start =
-                            entry.start.checked_add(delta).ok_or_else(|| anyhow::anyhow!("code section overflow"))?;
-                    }
-                }
-            }
+        for &(oi, ci) in keys {
+            let start = match self {
+                Self::Simple(starts) => &mut starts[oi][ci],
+                Self::Adjusted(entries) => &mut entries[oi][ci].as_mut().expect("missing code layout").start,
+            };
+            *start = start.checked_add(delta).ok_or_else(|| anyhow::anyhow!("code section overflow"))?;
         }
         Ok(())
     }

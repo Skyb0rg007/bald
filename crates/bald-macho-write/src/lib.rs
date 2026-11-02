@@ -78,19 +78,24 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
     // undefined selector names in the input objects.
     let mut objc: Vec<_> = input.objc_stubs.iter().collect();
     objc.sort_unstable_by_key(|(_, address)| **address);
-    for (&name, &address) in objc {
+    if let Some(&(_, &first)) = objc.first() {
+        // All selector stubs share their synthesized output section. Find its
+        // number once, rather than scanning all sections for every selector.
         let section = input
             .out_secs
             .iter()
-            .position(|s| address >= s.addr && address - s.addr < s.size)
+            .position(|s| first >= s.addr && first - s.addr < s.size)
             .context("Objective-C stub has no output section")?;
-        builder.nlists.push(Nlist64 {
-            n_strx: intern(&mut builder.strtab, &mut builder.interned, &input.names[name])?,
-            n_type: N_SECT,
-            n_sect: output_section_number(input, OutputSectionId::from_usize_unchecked(section))?,
-            n_desc: 0,
-            n_value: address,
-        });
+        let number = output_section_number(input, OutputSectionId::from_usize_unchecked(section))?;
+        for (&name, &address) in objc {
+            builder.nlists.push(Nlist64 {
+                n_strx: intern(&mut builder.strtab, &mut builder.interned, &input.names[name])?,
+                n_type: N_SECT,
+                n_sect: number,
+                n_desc: 0,
+                n_value: address,
+            });
+        }
     }
     if header_is_local {
         builder.write_header_symbol(header_name, text_section, input.base, false)?;

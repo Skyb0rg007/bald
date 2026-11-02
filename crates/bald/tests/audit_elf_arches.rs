@@ -83,7 +83,7 @@ fn armv6m_plt_and_iplt_entries_use_only_thumb1_instructions() {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
-    for triple in ["thumbv6m-none-eabi", "thumbv8m.base-none-eabi"] {
+    for triple in ["thumbv6m-none-eabi", "thumbv8m.base-none-eabi", "thumbv7m-none-eabi"] {
         let cases: [(&str, &str, &[&str], &[&str]); 2] = [
             ("plt", "extern int ext(int);\nint f(int x) { return ext(x) + 1; }\n", &["-fPIC"], &["-shared"]),
             (
@@ -100,7 +100,11 @@ fn armv6m_plt_and_iplt_entries_use_only_thumb1_instructions() {
         ];
         for (section, source, cflags, ldflags) in cases {
             let obj = if section == "iplt" {
-                let arch = if triple == "thumbv6m-none-eabi" { "armv6-m" } else { "armv8-m.base" };
+                let arch = match triple {
+                    "thumbv6m-none-eabi" => "armv6-m",
+                    "thumbv8m.base-none-eabi" => "armv8-m.base",
+                    _ => "armv7-m",
+                };
                 assemble(dir.path(), triple, "iplt.s", &format!(".arch {arch}\n{source}"))
             } else {
                 clang(dir.path(), triple, "plt.c", source, cflags)
@@ -108,6 +112,12 @@ fn armv6m_plt_and_iplt_entries_use_only_thumb1_instructions() {
             let out_path = dir.path().join(format!("{section}.out"));
             let out = bald(ldflags, &[&obj], &out_path);
             if !out.status.success() {
+                assert_ne!(
+                    triple,
+                    "thumbv7m-none-eabi",
+                    "Thumb-2 PLT/IPLT must remain supported: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
                 assert!(
                     String::from_utf8_lossy(&out.stderr).contains("Thumb-1"),
                     "unexpected refusal: {}",

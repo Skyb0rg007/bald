@@ -178,6 +178,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 .iter()
                 .map(|&(oi, ci)| (oi, &objects[oi].code[ci]))
                 .chain(data.iter().map(|&(oi, di)| (oi, &objects[oi].data[di])))
+                .chain(live_globals.iter().map(|&(oi, gi)| (oi, &objects[oi].defined_globals[gi])))
                 .any(|(oi, chunk)| {
                     objects[oi].relocs(chunk).iter().any(|r| {
                         if !matches!(r.kind, 7 | 13) {
@@ -193,12 +194,14 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         + u32::from(emit_memory_init)
         + u32::from(emit_data_relocs)
         + u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init));
+    let mut signature_prefix = 0;
     if !signature_stubs.is_empty() {
         let synthetic: HashSet<_> = signature_stubs
             .iter()
             .map(|&(oi, si)| (oi, objects[oi].symbols[si].index as usize - objects[oi].imports.len()))
             .collect();
         functions.sort_by_key(|r| !synthetic.contains(r));
+        signature_prefix = functions.iter().take_while(|r| synthetic.contains(*r)).count();
     }
     let imported = input.imports.len() as u32;
     let old_weak_start = weak_start;
@@ -206,10 +209,15 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let old_ctors_id = ctors_id;
     ctors_id = imported;
     tls_id = tls_id.map(|_| imported + u32::from(emit_ctors));
-    weak_start = imported + u32::from(emit_ctors) + u32::from(tls_id.is_some());
+    let signature_start = imported + u32::from(emit_ctors) + u32::from(tls_id.is_some());
+    weak_start = signature_start + signature_prefix as u32;
     if prefix_count != 0 || !signature_stubs.is_empty() {
         for (index, &(oi, ci)) in functions.iter().enumerate() {
-            function_ids[oi][ci] = Some(imported + prefix_count + index as u32);
+            function_ids[oi][ci] = Some(if index < signature_prefix {
+                signature_start + index as u32
+            } else {
+                imported + prefix_count + index as u32
+            });
         }
         for &r in symbols {
             let symbol = &objects[r.0].symbols[r.1];

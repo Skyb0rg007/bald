@@ -230,8 +230,6 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                             globals: context.link.globals,
                             import_ordinals: context.dynamic.import_ordinal,
                             weak_imports: context.dynamic.weak_imports,
-                            weak_def_imports: &imported_weak_defs,
-                            objc_stubs: &fixups.imports.objc_stub,
                             imported_weak_defs: &imported_weak_defs,
                             weak_defs: context.dynamic.weak_defs,
                             strong_overrides: &strong_overrides,

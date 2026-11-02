@@ -137,7 +137,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     );
     let (ordinary_reads, late_reads) = bald_resolve_extract_types::expressions::split_reads(expressions);
     let reads = bald_resolve_script_opening::Reads::new(files, &ordinary_reads, ld_lld);
-    if expressions.is_some() {
+    let expression_names = if expressions.is_some() {
         bald_resolve_extract_expressions::seed(
             storage,
             name_hash_keys,
@@ -145,8 +145,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             &mut file_seeds,
             &reads.ordinary,
             why.is_some(),
-        );
-    }
+        )
+    } else {
+        Vec::new()
+    };
     if lto.count != 0 {
         let seed = &mut file_seeds[lto.start];
         for name in lto.undefined {
@@ -308,7 +310,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         if load_order {
             chosen.lld_frontiers = Some((0..files.len()).collect());
         }
-        return extract(&link, &lazy, eager_inputs(files), &mut chosen, why);
+        selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
     if !ld_lld && !chosen.in_order() && (chosen.contested() || !selected.order.is_sorted()) {
         lazy.reset_states();
@@ -369,6 +371,17 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             chosen = ordered_gnu();
             selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
             activation_scan = None;
+        }
+    }
+    if !expression_names.is_empty()
+        && let Some(records) = why
+    {
+        // Referrers still carry their scan positions while the queue drains;
+        // only the reporting records turn expression roots into <internal>.
+        for record in &mut records[recorded..] {
+            if expression_names.binary_search(&(record.symbol.as_ptr() as usize)).is_ok() {
+                record.referrer = WhyReferrer::CommandLine;
+            }
         }
     }
     Ok(selected)

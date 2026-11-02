@@ -291,6 +291,7 @@ fn write_stubs(
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 fn write_objc(
     output: &mut [u8],
     synthetic: &SyntheticSections,

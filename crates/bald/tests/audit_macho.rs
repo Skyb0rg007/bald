@@ -149,10 +149,62 @@ fn arm64_small_selector_stub_loads_the_selector_and_branches_to_dispatcher() {
             let stub = read_at_vmaddr(&bytes, stubs.address, 12).unwrap();
             assert_eq!(le32(&stub, 0) & 0x9f00_001f, 0x9000_0001, "ADRP x1");
             assert_eq!(le32(&stub, 4) & 0xffc0_03ff, 0xf940_0021, "LDR x1, [x1]");
+            let adrp = le32(&stub, 0);
+            let pages = i64::from(((adrp >> 5) & 0x7ffff) << 2 | ((adrp >> 29) & 3));
+            let page_delta = (pages << 43) >> 31;
+            let selector = (stubs.address & !0xfff).wrapping_add_signed(page_delta)
+                + u64::from((le32(&stub, 4) >> 10) & 0xfff) * 8;
+            assert_eq!(selector, section(&bytes, "__objc_selrefs").unwrap().address);
             let branch = le32(&stub, 8);
             assert_eq!(branch & 0xfc00_0000, 0x1400_0000, "B dispatcher");
             let delta = ((branch << 6) as i32 >> 4) as i64;
             assert_eq!((stubs.address + 8).wrapping_add_signed(delta), sym_addr(&exe, "_objc_msgSend"));
+        }
+    }
+}
+
+#[test]
+fn retained_weak_exports_keep_both_weak_header_flags_without_references() {
+    if !have_tools() {
+        eprintln!("skipping: Mach-O toolchain unavailable");
+        return;
+    }
+    use bald_test_support_incremental::{compile_asm, fixture, link};
+    for arch in ["arm64", "x86_64"] {
+        for fixups in ["-fixup_chains", "-no_fixup_chains"] {
+            let tmp = fixture();
+            let dir = tmp.path();
+            let triple = format!("{arch}-apple-macos13");
+            compile_asm(dir, &triple, "weak", ".text\n.globl _weak\n.weak_definition _weak\n_weak: ret\n");
+            let args = [
+                "--no-fork",
+                "--stats",
+                "--incremental",
+                "-dylib",
+                "-arch",
+                arch,
+                "-platform_version",
+                "macos",
+                "13",
+                "13",
+                "-no_uuid",
+                "-no_adhoc_codesign",
+                fixups,
+                "weak.o",
+                "edit.o",
+            ];
+            for value in [0, 1] {
+                compile_asm(dir, &triple, "edit", &format!(".data\n.globl _value\n_value: .quad {value}\n"));
+                let log = link(dir, &args, false);
+                if value == 1 {
+                    assert!(log.contains("patch-link:"), "{arch} {fixups}: {log}");
+                }
+                link(dir, &args, true);
+                for output in ["out", "scratch/out"] {
+                    let bytes = std::fs::read(dir.join(output)).unwrap();
+                    assert_eq!(le32(&bytes, 24) & 0x1_8000, 0x1_8000, "{arch} {fixups} {output} edit={value}");
+                }
+            }
         }
     }
 }

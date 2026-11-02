@@ -49,12 +49,16 @@ pub fn apply_site<const BE: bool>(
     // Debug fields cannot be relaxed into local-exec machine instructions.
     if layout.lld
         && obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
-        && matches!(rtype,
-            R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19
-            | R_AARCH64_TLSGD_ADR_PREL21..=R_AARCH64_TLSGD_MOVW_G0_NC
-            | rare::R_AARCH64_TLSDESC_LD_PREL19..=R_AARCH64_TLSDESC_CALL
-            | R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15
-            | R_AARCH64_GOT_LD_PREL19 | R_AARCH64_GOTPCREL32)
+        && matches!(
+            rtype,
+            R_AARCH64_TLSGD_ADR_PREL21
+                ..=R_AARCH64_TLSLD_LDST128_DTPREL_LO12_NC
+                    | R_AARCH64_ADR_GOT_PAGE
+                    | R_AARCH64_LD64_GOT_LO12_NC
+                    | R_AARCH64_LD64_GOTPAGE_LO15
+                    | R_AARCH64_GOT_LD_PREL19
+                    | R_AARCH64_GOTPCREL32
+        )
     {
         return Err(err("is a GOT relocation in a non-allocated section, which has no GOT entry"));
     }
@@ -125,7 +129,7 @@ pub fn apply_site<const BE: bool>(
             let offset = layout.got.get(&GotEntry::Addr(target));
             match offset {
                 Some(offset) => Some(layout.got_addr + offset),
-                None if layout.pie || !layout.lld => {
+                None if layout.pie || !layout.lld || !layout.iplt.keys.is_empty() => {
                     bald_output_apply_routing::ifunc_address_slot(obj, resolution, layout, target_id)?
                 }
                 None => None,

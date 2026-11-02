@@ -224,6 +224,9 @@ pub fn apply_section<'link, const BE: bool>(
         {
             let g = resolution.file_globals[job.section.file().index()][i];
             if layout.global_flags[g.index()] & bald_reloc_scan::GF_DYNAMIC != 0
+                || layout.global_flags[g.index()]
+                    & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_UNDEFINED_WEAK)
+                    == (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_UNDEFINED_WEAK)
                 || layout
                     .dynamic
                     .as_ref()
@@ -273,7 +276,6 @@ pub fn apply_section<'link, const BE: bool>(
             return Ok((layout.got_addr + offset) as i64);
         }
         if matches!(entry, GotEntry::Addr(_))
-            && (layout.pie || !layout.lld)
             && let Some(slot) = bald_output_apply_routing::ifunc_address_slot(obj, resolution, layout, id)?
         {
             return Ok(slot as i64);

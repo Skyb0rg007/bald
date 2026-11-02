@@ -224,7 +224,7 @@ pub fn positions(
                 .find(|(anchor, _)| *anchor == name)
                 .map_or(0, |(_, flags)| flags)
         };
-        let unplaced = Statement { flags: named & !CONTENTS, sh_type: None, inputs: false };
+        let unplaced = Statement { flags: named, sh_type: None, inputs: false };
         let Some(oi) = command_sections.get(command).copied().flatten() else {
             if let Some(made) = outsecs.iter().find(|o| o.name.as_ref() == name && o.backend_metadata.produced()) {
                 return Some(Statement { flags: flags_of(made), sh_type: Some(made.sh_type), inputs: true });

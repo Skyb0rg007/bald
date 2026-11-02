@@ -245,7 +245,11 @@ pub fn link<'link>(
     if opts.header.objc_stubs_small
         && arch == Arch::Arm64
         && !objc_stub_names.is_empty()
-        && let Some(dispatcher) = objc_msg_send.filter(|name| !globals.contains_key(name))
+        && let Some(dispatcher) = objc_msg_send.filter(|name| {
+            !globals.contains_key(name)
+                || weak_defs.contains(name)
+                || matches!(globals.get(name), Some(bald_macho_core::Def::Absolute { .. }))
+        })
         && !stub_names.contains(&dispatcher)
     {
         stub_names.push(dispatcher);

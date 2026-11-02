@@ -104,7 +104,8 @@ fn gnu_readonly_runtime_tables_keep_native_patches_and_callback_bounds() {
             };
             let start = address("___crt_xc_start__");
             let end = address("___crt_xc_end__");
-            assert_eq!(end - start, (count * 8) as u64, "{symbols}");
+            // Incremental links also reserve 32 null initializer entries.
+            assert_eq!(end - start, ((count + 32) * 8) as u64, "{symbols}");
             let base = bald_test_support_pe::pe::hex(&bald_test_support_pe::pe::header_field(&image, "ImageBase"));
             let bytes = read_at_rva(&image, start - base, count * 8);
             for word in bytes.chunks_exact(8) {

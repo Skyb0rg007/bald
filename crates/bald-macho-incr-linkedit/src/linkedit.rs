@@ -122,6 +122,7 @@ pub fn rebuild(
     slots: &[NewSlots],
     new_exports: Option<&[u8]>,
     strengths: &FxHashMap<String, bool>,
+    weak_def_imports: &FxHashSet<Vec<u8>>,
 ) -> Result<Tail, String> {
     let base = image.base();
     let symtab = image.symtab;
@@ -353,19 +354,24 @@ pub fn rebuild(
             }
         }
     }
-    for added in slots.iter().filter_map(|slot| slot.objc.as_ref()) {
-        let section = image
+    let mut selectors = slots.iter().filter_map(|slot| slot.objc.as_ref());
+    if let Some(first) = selectors.next() {
+        // Incremental selector stubs all allocate from __TEXT,__text reserve.
+        let number = image
             .sections
             .iter()
-            .find(|section| added.stub >= section.addr && added.stub - section.addr < section.size)
-            .ok_or("new Objective-C stub has no section")?;
-        new_locals.push(Nlist64 {
-            n_strx: intern(added.name.clone()),
-            n_type: N_SECT,
-            n_sect: section.number,
-            n_desc: 0,
-            n_value: added.stub,
-        });
+            .find(|section| first.stub >= section.addr && first.stub - section.addr < section.size)
+            .ok_or("new Objective-C stub has no section")?
+            .number;
+        for added in std::iter::once(first).chain(selectors) {
+            new_locals.push(Nlist64 {
+                n_strx: intern(added.name.clone()),
+                n_type: N_SECT,
+                n_sect: number,
+                n_desc: 0,
+                n_value: added.stub,
+            });
+        }
     }
     let exported_index = options.exported.map(bald_symbol_pattern::bytes::PatternSet::new);
     let unexported_index = options.unexported.map(bald_symbol_pattern::bytes::PatternSet::new);
@@ -434,12 +440,15 @@ pub fn rebuild(
             -1 => 0xff,
             _ => 0xfe,
         };
+        let weak_definition = weak_def_imports.contains(&name);
         undefined_index.insert(name.clone(), undefined.len() as u32);
         undefined.push(Nlist64 {
             n_strx: intern(name),
             n_type: bald_macho_types::N_EXT,
             n_sect: 0,
-            n_desc: (ordinal << 8) | if weak { bald_macho_types::N_WEAK_REF } else { 0 },
+            n_desc: (ordinal << 8)
+                | if weak { bald_macho_types::N_WEAK_REF } else { 0 }
+                | if weak_definition { 0x80 } else { 0 },
             n_value: 0,
         });
     }

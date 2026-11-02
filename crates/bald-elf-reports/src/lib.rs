@@ -122,7 +122,6 @@ pub struct ExtractionReports<'a> {
     /// An entry root not also explicitly forced undefined.
     pub entry: Option<&'a [u8]>,
     pub undefined_glob: &'a [String],
-    pub expressions: Option<&'a bald_resolve_extract_types::expressions::Plan>,
     /// `--warn-backrefs` is in force.
     pub backrefs: Option<&'a bald_args_diagnostics::Diagnostics>,
 }
@@ -226,14 +225,6 @@ pub fn write_extraction_reports<'a>(
                     out.write_all(b"--undefined-glob")?
                 }
                 WhyReferrer::CommandLine => out.write_all(b"<internal>")?,
-                WhyReferrer::File(file)
-                    if file == record.member
-                        && reports.expressions.is_some_and(|plan| {
-                            plan.reads.iter().any(|read| read.name.as_bytes() == record.symbol)
-                        }) =>
-                {
-                    out.write_all(b"<internal>")?
-                }
                 WhyReferrer::File(file) => out.write_all(&name_of(file).display_bytes())?,
             }
             out.write_all(b"\t")?;

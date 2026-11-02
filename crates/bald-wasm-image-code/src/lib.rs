@@ -14,6 +14,8 @@ pub struct Input<'ctx, 'a> {
     pub output: &'ctx mut Vec<u8>,
     pub p: &'ctx mut Vec<u8>,
     pub code_prefix: &'ctx [u8],
+    pub code_middle: &'ctx [u8],
+    pub signature_prefix: usize,
     pub code_tail: Result<Vec<u8>>,
     pub compressed_bodies: &'ctx [Vec<u8>],
     pub output_data_count: u32,
@@ -33,6 +35,8 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
         output,
         p,
         code_prefix,
+        code_middle,
+        signature_prefix,
         code_tail,
         compressed_bodies,
         output_data_count,
@@ -95,62 +99,92 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
     uint(code_out, function_count);
     code_out.extend_from_slice(code_prefix);
     if opts.compress_relocations {
-        for bytes in compressed_bodies {
+        for bytes in &compressed_bodies[..signature_prefix] {
+            blob(code_out, bytes);
+        }
+        code_out.extend_from_slice(code_middle);
+        for bytes in &compressed_bodies[signature_prefix..] {
             blob(code_out, bytes);
         }
     } else {
-        bald_wasm_emit::emit::code_bodies(
-            code_out,
-            functions,
-            code_base + code_offset as usize,
-            |(oi, ci)| {
-                let location = code_offsets.get((oi, ci)).context("missing code layout")?;
-                let len = objects[oi].code[ci].bytes.len();
-                let start = code_base + location.start as usize;
-                if opts.incremental && padded[oi] {
-                    let slot = bald_wasm_incr_fingerprint::slot(len as u64);
-                    return Ok(start..start + usize::try_from(slot)?);
-                }
-                Ok(start..code_base + usize::try_from(location.address(len as i64)?)?)
-            },
-            |(oi, ci), output| {
-                let object = &objects[oi];
-                let chunk = &object.code[ci];
-                if object.code_data_refs.get(ci).is_none_or(Vec::is_empty)
-                    && object.code_element_refs.get(ci).is_none_or(Vec::is_empty)
-                {
-                    let len = chunk.bytes.len();
-                    ensure!(output.len() >= len, "code size changed after layout");
-                    let (body, padding) = output.split_at_mut(len);
-                    body.copy_from_slice(chunk.bytes);
-                    patcher.in_place(oi, chunk, None, None, code_offsets, body)?;
-                    // A padded body's end moves past nops filling its slot.
-                    if !padding.is_empty() {
-                        ensure!(body.last() == Some(&0x0b), "function body does not end");
-                        body[len - 1] = 0x01;
-                        padding.fill(0x01);
-                        padding[padding.len() - 1] = 0x0b;
+        for (part, (group, end)) in [
+            (
+                &functions[..signature_prefix],
+                functions
+                    .get(signature_prefix.wrapping_sub(1))
+                    .and_then(|&r| code_offsets.get(r).map(|location| (r, location)))
+                    .map(|(r, location)| {
+                        let len = objects[r.0].code[r.1].bytes.len();
+                        if opts.incremental && padded[r.0] {
+                            Ok(u64::from(location.start) + bald_wasm_incr_fingerprint::slot(len as u64))
+                        } else {
+                            location.address(len as i64)
+                        }
+                    })
+                    .transpose()?
+                    .map_or(code_out.len(), |end| code_base + end as usize),
+            ),
+            (&functions[signature_prefix..], code_base + code_offset as usize),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if part == 1 {
+                code_out.extend_from_slice(code_middle);
+            }
+            bald_wasm_emit::emit::code_bodies(
+                code_out,
+                group,
+                end,
+                |(oi, ci)| {
+                    let location = code_offsets.get((oi, ci)).context("missing code layout")?;
+                    let len = objects[oi].code[ci].bytes.len();
+                    let start = code_base + location.start as usize;
+                    if opts.incremental && padded[oi] {
+                        let slot = bald_wasm_incr_fingerprint::slot(len as u64);
+                        return Ok(start..start + usize::try_from(slot)?);
                     }
-                    Ok(())
-                } else {
-                    // Rewriting segment or element indices may change their
-                    // LEB widths, so these bodies cannot be patched in place.
-                    let bytes = patcher.patch(oi, chunk, None, None, code_offsets)?;
-                    let (bytes, _) = bald_wasm_segments::segments::rewrite_code(
-                        object,
-                        ci,
-                        &bytes,
-                        |di| passive_ids[&(oi, di)],
-                        |ei| element_ids[&(oi, ei)],
-                        false,
-                    )?;
-                    ensure!(output.len() == bytes.len(), "rewritten code size changed after layout");
-                    output.copy_from_slice(&bytes);
-                    Ok(())
-                }
-            },
-            archive_pool.as_deref(),
-        )?;
+                    Ok(start..code_base + usize::try_from(location.address(len as i64)?)?)
+                },
+                |(oi, ci), output| {
+                    let object = &objects[oi];
+                    let chunk = &object.code[ci];
+                    if object.code_data_refs.get(ci).is_none_or(Vec::is_empty)
+                        && object.code_element_refs.get(ci).is_none_or(Vec::is_empty)
+                    {
+                        let len = chunk.bytes.len();
+                        ensure!(output.len() >= len, "code size changed after layout");
+                        let (body, padding) = output.split_at_mut(len);
+                        body.copy_from_slice(chunk.bytes);
+                        patcher.in_place(oi, chunk, None, None, code_offsets, body)?;
+                        // A padded body's end moves past nops filling its slot.
+                        if !padding.is_empty() {
+                            ensure!(body.last() == Some(&0x0b), "function body does not end");
+                            body[len - 1] = 0x01;
+                            padding.fill(0x01);
+                            padding[padding.len() - 1] = 0x0b;
+                        }
+                        Ok(())
+                    } else {
+                        // Rewriting segment or element indices may change their
+                        // LEB widths, so these bodies cannot be patched in place.
+                        let bytes = patcher.patch(oi, chunk, None, None, code_offsets)?;
+                        let (bytes, _) = bald_wasm_segments::segments::rewrite_code(
+                            object,
+                            ci,
+                            &bytes,
+                            |di| passive_ids[&(oi, di)],
+                            |ei| element_ids[&(oi, ei)],
+                            false,
+                        )?;
+                        ensure!(output.len() == bytes.len(), "rewritten code size changed after layout");
+                        output.copy_from_slice(&bytes);
+                        Ok(())
+                    }
+                },
+                archive_pool.as_deref(),
+            )?;
+        }
     }
     code_out.extend(code_tail?);
     if direct_size.is_none() {

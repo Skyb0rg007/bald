@@ -1937,6 +1937,11 @@ its address.
   directly. Unlike ld64 the thunks get no symbols. Such an image is never
   patched or relinked incrementally: each relink is a full link (see
   [macho-incremental.md](macho-incremental.md)).
+- Objective-C selector stubs carry local symbols. `-objc_stubs_small` uses
+  12-byte arm64 selector stubs that load the selector and branch to the
+  dispatcher; x86-64 warns and retains its fast form. The last of
+  `-objc_stubs_small` and `-objc_stubs_fast` selects the policy. Compact
+  selector stubs currently use full relinks rather than retained patches.
 - `-dead_strip` keeps an `S_ATTR_LIVE_SUPPORT` atom only when it refers to
   something live, and then keeps what it refers to, as ld64 does.
 - LTO: see [LLVM LTO (Mach-O and PE)](#llvm-lto-mach-o-and-pe).

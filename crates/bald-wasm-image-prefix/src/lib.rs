@@ -40,6 +40,7 @@ pub struct Prefix<'ctx, 'a> {
     pub memory64: bool,
     pub initial: u64,
     pub function_count: u32,
+    pub signature_prefix: usize,
     pub functions: &'ctx [(usize, usize)],
     pub type_maps: &'ctx [Vec<u32>],
     pub weak_functions: &'ctx [bald_wasm_object::object::Stub],
@@ -75,6 +76,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
         initial,
         function_count,
         functions,
+        signature_prefix,
         type_maps,
         weak_functions,
         tls_type,
@@ -276,6 +278,9 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     if let Some(tls_type) = tls_type {
         uint(&mut p, tls_type);
     }
+    for &(i, ci) in &functions[..signature_prefix] {
+        uint(&mut p, type_maps[i][objects[i].functions[ci] as usize]);
+    }
     for &bald_wasm_object::object::Stub { ty, .. } in weak_functions {
         uint(&mut p, ty);
     }
@@ -285,7 +290,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     {
         uint(&mut p, void_type);
     }
-    for &(i, ci) in functions {
+    for &(i, ci) in &functions[signature_prefix..] {
         uint(&mut p, type_maps[i][objects[i].functions[ci] as usize]);
     }
     for (ty, _) in wrappers {

@@ -10,9 +10,12 @@ type Outcome<'a> = (Result<bool, String>, Vec<&'a str>, Vec<String>);
 // spellings have separate primary-linker tests in test-correctness-f578-macho.py.
 // Whole-driver spelling validation runs before this module: joined booleans
 // rejected there are not CLI acceptance promises of this internal model.
-fn current_model<'a>(name: &str, arg: &str, operands: &[&'a str]) -> Option<Outcome<'a>> {
+fn current_model<'a>(name: &str, arg: &str, operands: &[&'a str], lld: bool) -> Option<Outcome<'a>> {
     let unchanged_operands = |handled| (Ok(handled), operands.to_vec(), Vec::new());
     match name {
+        "-objc_stubs_small" if lld && arg.starts_with("-objc_stubs_small=") => {
+            Some((Err(format!("unknown flag: {arg}")), operands.to_vec(), Vec::new()))
+        }
         "-objc_stubs_small" => Some(unchanged_operands(arg == name)),
         "-encryptable" if arg == name => Some(unchanged_operands(true)),
         "-encryptable" if arg == "--encryptable" => Some(unchanged_operands(false)),
@@ -70,7 +73,7 @@ fn frozen_macho_membership_messages_and_operand_consumption_agree() {
                         };
                         (result.map_err(|error| error.to_string()), argv.collect::<Vec<_>>(), state.macho.warnings)
                     };
-                    let expected = current_model(name, &arg, operands).unwrap_or_else(|| run(true));
+                    let expected = current_model(name, &arg, operands, lld).unwrap_or_else(|| run(true));
                     assert_eq!(run(false), expected, "{arg:?}, ld64={lld}, {operands:?}");
                 }
             }
@@ -179,5 +182,29 @@ fn current_llvm_policies_preserve_values_and_operand_consumption() {
             );
             assert_eq!(operands.next(), Some("sentinel"));
         }
+    }
+}
+
+#[test]
+fn selector_stub_options_preserve_operands_and_last_value() {
+    for (flags, small) in [
+        (&["-objc_stubs_small"][..], true),
+        (&["-objc_stubs_fast", "-objc_stubs_small"][..], true),
+        (&["-objc_stubs_small", "-objc_stubs_fast"][..], false),
+    ] {
+        let mut state = ParseState::default();
+        for flag in flags {
+            let mut operands = ["sentinel"].into_iter();
+            assert!(
+                bald_args_parse_macho::handle(
+                    flag,
+                    &mut operands,
+                    State { common: &mut state.common, elf_link: &mut state.elf_link, macho: &mut state.macho },
+                )
+                .unwrap()
+            );
+            assert_eq!(operands.next(), Some("sentinel"));
+        }
+        assert_eq!(state.macho.objc_stubs_small, small);
     }
 }

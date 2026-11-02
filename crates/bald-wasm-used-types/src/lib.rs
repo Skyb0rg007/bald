@@ -139,14 +139,14 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
     if tls {
         add(&mut new, &mut order, *tls_type);
     }
+    for &(oi, ci) in &functions[..signature_prefix] {
+        add(&mut new, &mut order, type_maps[oi][objects[oi].functions[ci] as usize]);
+    }
     for stub in stubs.iter() {
         add(&mut new, &mut order, stub.ty);
     }
     if void_later {
         add(&mut new, &mut order, *void_type);
-    }
-    for &(oi, ci) in &functions[..signature_prefix] {
-        add(&mut new, &mut order, type_maps[oi][objects[oi].functions[ci] as usize]);
     }
     for &(oi, group) in &groups {
         let (row, types) = (&type_maps[oi], &objects[oi].functions);

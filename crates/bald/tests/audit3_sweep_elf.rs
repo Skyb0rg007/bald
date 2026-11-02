@@ -146,7 +146,7 @@ fn x86_64_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic() {
 /// `crates/bald-reloc-scan-riscv64/src/lib.rs` (`check_direct_binding`).
 #[test]
 fn riscv64_gnu_pie_jal_to_loader_bound_weak_uses_its_plt_entry() {
-    let Some(t) = Dir::new(&["clang"]) else {
+    let Some(t) = Dir::new(&["clang", "llvm-readelf", "llvm-objdump"]) else {
         return;
     };
     let main = t.asm("riscv64-linux-gnu", "main", ".text\n.globl _start\n_start: call w\n jal w\n.weak w\n");
@@ -161,6 +161,32 @@ fn riscv64_gnu_pie_jal_to_loader_bound_weak_uses_its_plt_entry() {
         "exe",
     ]);
     ok(&out, "GNU ld 2.44 links the jal through the PLT entry the call creates");
+    let sections = t.tool("llvm-readelf", &["-SW"], "exe");
+    let plt = sections
+        .lines()
+        .filter_map(|line| line.split_once(']'))
+        .map(|(_, rest)| rest.split_whitespace().collect::<Vec<_>>())
+        .find(|fields| fields.first() == Some(&".plt"))
+        .expect("PLT section");
+    let begin = u64::from_str_radix(plt[2], 16).unwrap();
+    let end = begin + u64::from_str_radix(plt[4], 16).unwrap();
+    let dump = t.tool("llvm-objdump", &["-d", "--no-show-raw-insn", "--section=.text"], "exe");
+    let jumps: Vec<u64> = dump
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_once(':')?.1.split_whitespace().collect();
+            if fields.first() != Some(&"jal") {
+                return None;
+            }
+            fields.iter().find_map(|operand| {
+                operand.strip_prefix("0x").and_then(|value| u64::from_str_radix(value.trim_end_matches(','), 16).ok())
+            })
+        })
+        .collect();
+    assert!(
+        !jumps.is_empty() && jumps.iter().all(|target| (begin..end).contains(target)),
+        "both calls must reach the PLT, rather than address zero: {dump}"
+    );
 }
 
 /// Severity: rejection.
@@ -179,7 +205,14 @@ fn aarch64_lld_got_and_tls_relocations_in_debug_sections_are_refused() {
     let Some(t) = Dir::new(&["clang"]) else {
         return;
     };
-    for rtype in ["R_AARCH64_TLSDESC_ADR_PAGE21", "R_AARCH64_TLSGD_ADR_PAGE21", "R_AARCH64_ADR_GOT_PAGE"] {
+    for rtype in [
+        "R_AARCH64_TLSDESC_ADR_PAGE21",
+        "R_AARCH64_TLSGD_ADR_PAGE21",
+        "R_AARCH64_ADR_GOT_PAGE",
+        "R_AARCH64_TLSLD_ADR_PAGE21",
+        "R_AARCH64_TLSLE_ADD_TPREL_HI12",
+        "R_AARCH64_TLSLD_MOVW_DTPREL_G2",
+    ] {
         let object = t.asm(
             "aarch64-linux-gnu",
             "debug",
