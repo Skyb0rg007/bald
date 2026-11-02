@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-assembly = { path = "../bald-lto-assembly" }
+bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 bald-input-rank = { path = "../bald-input-rank" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-archive = { path = "../bald-input-archive" }

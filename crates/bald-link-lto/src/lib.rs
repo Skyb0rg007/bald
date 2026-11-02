@@ -650,6 +650,18 @@ pub fn run<'link: 'options, 'options>(
         {
             std::process::exit(0);
         }
+        if options.plugin.lld
+            && options.plugin.save_temps
+            && !setup.gcc
+            && let Some(plan) = &setup.index
+        {
+            bald_link_lto_plugin::saved::native_objects(
+                plan,
+                options.plugin.output,
+                options.plugin.arguments,
+                &output.objects,
+            )?;
+        }
         if setup.gcc {
             gcc_objects.extend(output.objects.iter().cloned());
         }
