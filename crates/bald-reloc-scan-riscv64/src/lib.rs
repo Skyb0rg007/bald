@@ -369,7 +369,13 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
             // import's address: publish a canonical PLT for a function,
             // or a copy for data. Branches only need a callable PLT entry.
             R_RISCV_PCREL_HI20 | R_RISCV_32_PCREL if alloc && (IMPORTS || self.ifunc(s)) => {
-                let target = if gnu_ifunc_direct(s.cx, s.rela, self.files) { s.interposable() } else { dso };
+                let target = if gnu_ifunc_direct(s.cx, s.rela, self.files) {
+                    // Protected IFUNCs use their local resolver stub, while
+                    // absolute data words retain the symbol's loader binding.
+                    s.interposable().filter(|_| s.flags() & GF_RELAXABLE == 0)
+                } else {
+                    dso
+                };
                 out.import_if(target, ImportKind::PltCall);
                 if !gnu_ifunc_direct(s.cx, s.rela, self.files) {
                     out.import_if(target, ImportKind::Direct);
