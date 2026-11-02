@@ -1324,3 +1324,83 @@ fn batched_ordinary_merges_preserve_thousands_of_relocated_subsections() {
     }
     assert_eq!(contents[0], contents[1]);
 }
+
+/// `/GUARD:CF` must list a valid call target even when the image names it
+/// through a weak external or an `/ALTERNATENAME` alias. lld-link resolves
+/// both to the defining function; omitting them makes CFG-enforced indirect
+/// calls through the export fail fast at run time.
+#[test]
+fn cfg_table_includes_weak_and_alternatename_export_targets() {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let code = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "cfg-weak.c",
+        "int __attribute__((weak)) wk(int x) { return x + 9; }\nint impl(int x) { return x + 5; }\n",
+        &["-Xclang", "-cfguard"],
+    );
+    let config = t.cc(
+        "cfg-weak-config.s",
+        r#"
+.data
+.p2align 3
+.globl __guard_check_icall_fptr
+__guard_check_icall_fptr: .quad 0
+.globl __guard_dispatch_icall_fptr
+__guard_dispatch_icall_fptr: .quad 0
+.section .rdata,"dr"
+.p2align 3
+.globl _load_config_used
+_load_config_used:
+.long 192
+.zero 108
+.quad __guard_check_icall_fptr
+.quad __guard_dispatch_icall_fptr
+.quad __guard_fids_table
+.quad __guard_fids_count
+.long __guard_flags
+.zero 12
+.quad __guard_iat_table
+.quad __guard_iat_count
+.quad __guard_longjmp_table
+.quad __guard_longjmp_count
+"#,
+    );
+    let output = t.path("cfg-weak.dll");
+    run(Command::new(bald_executable())
+        .env("BALD_CACHE", "0")
+        .args([
+            "/DLL",
+            "/NOENTRY",
+            "/NODEFAULTLIB",
+            "/GUARD:CF",
+            "/EXPORT:wk",
+            "/EXPORT:api",
+            "/ALTERNATENAME:api=impl",
+        ])
+        .arg(format!("/OUT:{}", output.display()))
+        .arg(&code)
+        .arg(&config));
+    let exports = readobj(&["--coff-exports"], &output);
+    let export_rva = |name: &str| {
+        let block = exports.split(&format!("Name: {name}\n")).nth(1).unwrap_or_else(|| panic!("{exports}"));
+        let rva = block.split("RVA: 0x").nth(1).unwrap().split_whitespace().next().unwrap();
+        u32::from_str_radix(rva, 16).unwrap()
+    };
+    let directory = pe_data_directory(&output, 10);
+    let config = read_at_rva(&output, u64::from(directory.0), 192);
+    let count = read_u64(&config, 136) as usize;
+    let fids: Vec<u32> = if count == 0 {
+        Vec::new()
+    } else {
+        let table = read_at_rva(&output, read_u64(&config, 128) - 0x180000000, count * 4);
+        (0..count).map(|i| read_u32(&table, i * 4)).collect()
+    };
+    for name in ["wk", "api"] {
+        let rva = export_rva(name);
+        assert!(fids.contains(&rva), "export {name} at RVA {rva:#x} missing from GuardCFFunctionTable {fids:x?}");
+    }
+}
