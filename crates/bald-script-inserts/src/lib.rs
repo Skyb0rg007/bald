@@ -7,6 +7,10 @@ pub fn apply(sections: &mut Sections) -> Result<()> {
     if sections.inserts.is_empty() {
         return Ok(());
     }
+    // PROVIDE selection follows the source program, before INSERT moves
+    // statements to their execution positions.
+    let mut provides: Vec<_> = sections.effective_assignments().filter(|a| a.provide).map(|a| a.id).collect();
+    provides.sort_unstable();
     let inserts = std::mem::take(&mut sections.inserts);
     let mut commands: Vec<_> = sections.edit_commands(std::mem::take).into_iter().map(Some).collect();
     let mut order: Vec<_> = (0..commands.len()).collect();
@@ -18,7 +22,16 @@ pub fn apply(sections: &mut Sections) -> Result<()> {
         let at = insert_position(&base, insert)?;
         order.splice(at..at, group);
     }
-    sections.replace_commands(order.into_iter().map(|index| commands[index].take().unwrap()).collect());
+    let mut reordered: Vec<_> = order.into_iter().map(|index| commands[index].take().unwrap()).collect();
+    let active =
+        |assignment: &bald_script_expr::Assign| !assignment.provide || provides.binary_search(&assignment.id).is_ok();
+    reordered.retain(|command| !matches!(command, Command::Assign(a) if !active(a)));
+    for command in &mut reordered {
+        if let Command::Output(output) = command {
+            output.body.retain(|item| !matches!(item, SecCommand::Assign(a) if !active(a)));
+        }
+    }
+    sections.replace_commands(reordered);
     Ok(())
 }
 /// Where GNU ld puts an INSERT's commands: after the named description, or

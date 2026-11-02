@@ -46,6 +46,14 @@ impl<'link> Plan<'link> {
         let only = options.iter().any(|s| s == "thinlto-index-only" || s.starts_with("thinlto-index-only="));
         let llvm = !only && options.iter().any(|s| s == "bald-lld-emit-llvm");
         let assembly = llvm || !only && options.iter().any(|s| s == "bald-lld-emit-asm");
+        // LLVMgold ends its host process when publishing these direct outputs.
+        // They cannot use the ordinary session's finish-response protocol.
+        if !assembly && options.iter().any(|s| matches!(s.as_str(), "emit-asm" | "emit-llvm")) {
+            options.retain(|s| {
+                !s.starts_with("bald-thinlto-") && !matches!(s.as_str(), "bald-lld-emit-asm" | "bald-lld-emit-llvm")
+            });
+            return None;
+        }
         let list = options.iter().rev().find_map(|s| s.strip_prefix("thinlto-index-only=").map(PathBuf::from));
         let native = options
             .iter()

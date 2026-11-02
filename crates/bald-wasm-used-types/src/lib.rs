@@ -82,19 +82,12 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
         groups.push((oi, &functions[start..end]));
         start = end;
     }
-    let mut used = Vec::new();
     for &(oi, group) in &groups {
-        used.clear();
         objects[oi].type_relocs(|ci, index| {
             if group.binary_search(&(oi, ci)).is_ok() {
-                used.push(index as usize);
+                add(&mut new, &mut order, type_maps[oi][index as usize]);
             }
         });
-        used.sort_unstable();
-        used.dedup();
-        for &index in &used {
-            add(&mut new, &mut order, type_maps[oi][index]);
-        }
     }
     // Retained custom metadata can name otherwise unused types too. Its
     // relocation must never receive the sentinel for a collected type.

@@ -53,7 +53,7 @@ pub fn header_loads(
     let mut flags = bald_elf_types::PF_R;
     let mut previous = None;
     let mut relro = crate::relro::Run::default();
-    let got_host = lld.relro.and_then(|_| crate::relro::got_host(outputs));
+    let got_host = lld.relro.and_then(|_| crate::relro::got_host(outputs, script));
     for &id in order {
         let sec = &outputs[id];
         if sec.flags & SHF_ALLOC == 0 || sec.is_nobits() && sec.flags & bald_elf_types::SHF_TLS != 0 {

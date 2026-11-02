@@ -100,6 +100,9 @@ fn script_symbols_observed(
         if !matches!(resolution.globals[global.index()].def, Definition::LinkerDefined) {
             continue;
         }
+        if name == b"_DYNAMIC" {
+            resolution.globals[global.index()].visibility = 2;
+        }
         let section = if ld_lld {
             match lld_base(expr, name, resolution, files) {
                 Base::Relative(global) => ScriptSection::RelativeTo(global),

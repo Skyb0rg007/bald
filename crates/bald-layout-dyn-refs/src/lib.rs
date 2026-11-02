@@ -42,6 +42,22 @@ pub fn check_excluded_references(
     if opts.shared {
         return Ok(());
     }
+    if !needed.libraries.is_empty() {
+        for &id in &resolution.undefined {
+            let global = &resolution.globals[id.index()];
+            if matches!(global.def, Definition::WeakUndef)
+                && global.strong_ref.is_some()
+                && !dsos.iter().any(|library| !library.indirect && library.definition(global.name).is_some())
+                && kept.iter().any(|library| library.definition(global.name).is_some())
+                && (!opts.gc_sections || live_reference(files, placements, resolution, id)?)
+            {
+                anyhow::bail!(
+                    "undefined reference to symbol `{}`: DSO missing from command line",
+                    String::from_utf8_lossy(global.name)
+                );
+            }
+        }
+    }
     let compatible = std::cell::OnceCell::new();
     let defined_by_library = |name: &[u8]| {
         (dsos.iter().chain(&needed.libraries)).any(|other| other.defs.contains_key(name))
@@ -128,6 +144,33 @@ pub fn check_excluded_references(
         }
     }
     Ok(())
+}
+
+/// Only surviving references diagnose indirect providers when GC is active.
+#[cold]
+fn live_reference(
+    files: &[FileRef],
+    placements: &[&mut [Placement]],
+    resolution: &Resolution<'_>,
+    target: bald_input_types::GlobalId,
+) -> Result<bool> {
+    for (file, object) in files.iter().enumerate() {
+        for (section, placement) in placements[file].iter().enumerate() {
+            if placement.out_sec == DROPPED {
+                continue;
+            }
+            let relocations = object.relas_for(section)?;
+            for index in 0..relocations.len() {
+                let symbol = relocations.at(index).sym() as usize;
+                if symbol >= object.first_global
+                    && resolution.file_globals[file].get(symbol - object.first_global) == Some(&target)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Whether the version script makes a default-visibility definition local.

@@ -211,7 +211,8 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     tls_id = tls_id.map(|_| imported + u32::from(emit_ctors));
     let signature_start = imported + u32::from(emit_ctors) + u32::from(tls_id.is_some());
     weak_start = signature_start + signature_prefix as u32;
-    if prefix_count != 0 || !signature_stubs.is_empty() {
+    let reserved_prefix = u32::from(!opts.gc && !opts.relocatable);
+    if prefix_count != reserved_prefix || !signature_stubs.is_empty() {
         for (index, &(oi, ci)) in functions.iter().enumerate() {
             function_ids[oi][ci] = Some(if index < signature_prefix {
                 signature_start + index as u32

@@ -70,10 +70,20 @@ impl Run {
 }
 
 /// The GOT retains its producer identity when a script renames its host.
-pub fn got_host(outputs: &[OutputSection]) -> Option<usize> {
+pub fn got_host(outputs: &[OutputSection], script: &bald_script_sections::Sections) -> Option<usize> {
     outputs
         .iter()
         .enumerate()
         .find(|(_, o)| o.name.as_ref() == b".got" && o.backend_metadata.produced() && o.size != 0)
-        .map(|(index, o)| o.combined_host().map_or(index, |id| id.index()))
+        .map(|(index, o)| {
+            o.combined_host()
+                .map(|id| id.index())
+                .or_else(|| {
+                    let bald_script_sections::Place::Into { name, .. } = script.claim_linker_made(b".got")? else {
+                        return None;
+                    };
+                    outputs.iter().position(|host| host.name.as_ref() == name && host.script_index().is_some())
+                })
+                .unwrap_or(index)
+        })
 }

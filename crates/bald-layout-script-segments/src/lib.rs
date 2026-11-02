@@ -110,7 +110,7 @@ pub fn layout(
     let mut last: Option<(u64, u64, u64, bool)> = None; // (lma, vma, size, loaded)
     let lld_relro = policy.rules.lld.and_then(|lld| lld.relro);
     let mut relro = relro::Run::default();
-    let got_host = lld_relro.and_then(|_| relro::got_host(outsecs));
+    let got_host = lld_relro.and_then(|_| relro::got_host(outsecs, policy.script));
     let mut padding = policy.relro_padding.filter(|&(from, to)| from < to);
     let mut last_region = None;
     let mut last_lma_region = None;
@@ -181,14 +181,10 @@ pub fn layout(
                     let paged = rules.paging == Paging::Demand;
                     let shared = (end.wrapping_sub(1) & !(page - 1)) == (o.lma.get() & !(page - 1));
                     if paged && shared {
-                        // Two file pages cannot map onto one memory page. (lld
-                        // gives other permissions a LOAD of their own even
-                        // here, which glibc's loader refuses and the kernel
-                        // maps with the later LOAD's permissions: code then
-                        // data faults.) lld's LOAD past the RELRO sections
-                        // stays when it keeps their permissions: it maps the
-                        // shared page alike.
-                        relro_end && !(rules.lld).is_some_and(|l| l.breaks(lead_perm, o.perm_for(true)))
+                        // LLD retains permission boundaries even on one page;
+                        // firmware loaders consume these regions directly.
+                        // GNU coalesces the shared page into one LOAD.
+                        relro_end || rules.lld.is_some_and(|l| l.breaks(lead_perm, o.perm_for(true)))
                     } else {
                         // A whole page skipped (not by lld, whose LOAD
                         // spans the gap), or loaded bytes after NOBITS ones;

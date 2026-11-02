@@ -1,6 +1,6 @@
 use bald_args_elf::Bsymbolic;
 use bald_args_elf::ElfArgs;
-use bald_elf_types::{EM_AARCH64, EM_RISCV, STB_GNU_UNIQUE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
+use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
@@ -105,9 +105,7 @@ impl<'a> BindingPolicy<'a> {
                 .then(|| resolution.script_symbol(id).map(|symbol| symbol.sym_type))
                 .flatten()
         });
-        let protected_address = matches!(sym_type, Some(STT_FUNC | STT_OBJECT))
-            || sym_type == Some(STT_GNU_IFUNC)
-                && files.first().is_some_and(|file| matches!(file.e_machine, EM_AARCH64 | EM_RISCV));
+        let protected_address = matches!(sym_type, Some(STT_FUNC | STT_OBJECT | STT_GNU_IFUNC));
         if !self.lld
             && global.visibility() == 3
             && protected_address

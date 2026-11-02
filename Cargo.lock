@@ -15717,6 +15717,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]

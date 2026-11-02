@@ -78,9 +78,15 @@ struct RelrPolicy {
 }
 impl RelrPolicy {
     /// Opt-in RELR; GLIBC_ABI_DT_RELR needs another version to already require this libc.
-    fn determine(dsos: &[bald_dynamic::SharedObject], pack_relative_relocs: bool, pic: bool, size_hint: u64) -> Self {
+    fn determine(
+        dsos: &[bald_dynamic::SharedObject],
+        pack_relative_relocs: bool,
+        pic: bool,
+        lld: bool,
+        size_hint: u64,
+    ) -> Self {
         let enabled = pack_relative_relocs && pic;
-        let provider = enabled
+        let provider = (pack_relative_relocs && (pic || lld))
             .then(|| dsos.iter().position(|dso| dso.provides_relr_ver))
             .flatten()
             .map(DsoId::from_usize_unchecked);
@@ -132,7 +138,7 @@ pub fn build_dynamic_shape(
     deletions: &Deletions,
 ) -> Result<DynShape> {
     let pic = opts.output.pie || opts.output.shared;
-    let relr = RelrPolicy::determine(dsos, opts.pack_relative_relocs, pic, relr_size_hint);
+    let relr = RelrPolicy::determine(dsos, opts.pack_relative_relocs, pic, opts.output.lld, relr_size_hint);
     let DynamicInputs {
         direct_sites,
         mut exports,

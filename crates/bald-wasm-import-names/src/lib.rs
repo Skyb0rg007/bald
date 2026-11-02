@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Check the kind and import spelling of unresolved symbols, and function ABIs.
+pub mod function_order;
 use anyhow::{Result, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_definitions::definitions::Definitions;

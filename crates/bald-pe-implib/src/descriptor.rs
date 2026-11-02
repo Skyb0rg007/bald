@@ -56,29 +56,58 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
         relocations: Vec::new(),
         characteristics: if wide { ALIGN_8 } else { ALIGN_4 } | DATA,
     };
-    let head = object(
-        machine,
-        &[
-            Section {
-                name: b".idata$2",
-                data: vec![0; 20],
-                relocations: vec![(12, 2, rva), (0, 3, rva), (16, 4, rva)],
-                characteristics: ALIGN_4 | DATA,
-            },
-            Section { name: b".idata$6", data: name, relocations: Vec::new(), characteristics: ALIGN_2 | DATA },
-            anchor(b".idata$4"),
-            anchor(b".idata$5"),
-        ],
-        &[
-            (&descriptor, 1, IMAGE_SYM_CLASS_EXTERNAL),
-            (b".idata$2", 1, IMAGE_SYM_CLASS_SECTION),
-            (b".idata$6", 2, IMAGE_SYM_CLASS_STATIC),
-            (b".idata$4", 3, IMAGE_SYM_CLASS_STATIC),
-            (b".idata$5", 4, IMAGE_SYM_CLASS_STATIC),
-            (&null_descriptor, 0, IMAGE_SYM_CLASS_EXTERNAL),
-            (&null_thunk, 0, IMAGE_SYM_CLASS_EXTERNAL),
-        ],
-    )?;
+    let head = if gnu {
+        object(
+            machine,
+            &[
+                Section {
+                    name: b".idata$2",
+                    data: vec![0; 20],
+                    relocations: vec![(12, 2, rva), (0, 3, rva), (16, 4, rva)],
+                    characteristics: ALIGN_4 | DATA,
+                },
+                anchor(b".idata$4"),
+                anchor(b".idata$5"),
+            ],
+            &[
+                (&descriptor, 1, IMAGE_SYM_CLASS_EXTERNAL),
+                (b".idata$2", 1, IMAGE_SYM_CLASS_SECTION),
+                (&null_thunk, 0, IMAGE_SYM_CLASS_EXTERNAL),
+                (b".idata$4", 2, IMAGE_SYM_CLASS_STATIC),
+                (b".idata$5", 3, IMAGE_SYM_CLASS_STATIC),
+                (&null_descriptor, 0, IMAGE_SYM_CLASS_EXTERNAL),
+            ],
+        )?
+    } else {
+        object(
+            machine,
+            &[
+                Section {
+                    name: b".idata$2",
+                    data: vec![0; 20],
+                    relocations: vec![(12, 2, rva), (0, 3, rva), (16, 4, rva)],
+                    characteristics: ALIGN_4 | DATA,
+                },
+                Section {
+                    name: b".idata$6",
+                    data: std::mem::take(&mut name),
+                    relocations: Vec::new(),
+                    characteristics: ALIGN_2 | DATA,
+                },
+                anchor(b".idata$4"),
+                anchor(b".idata$5"),
+            ],
+            &[
+                (&descriptor, 1, IMAGE_SYM_CLASS_EXTERNAL),
+                (b".idata$2", 1, IMAGE_SYM_CLASS_SECTION),
+                (b".idata$6", 2, IMAGE_SYM_CLASS_STATIC),
+                (b".idata$4", 3, IMAGE_SYM_CLASS_STATIC),
+                (b".idata$5", 4, IMAGE_SYM_CLASS_STATIC),
+                (&null_descriptor, 0, IMAGE_SYM_CLASS_EXTERNAL),
+                (&null_thunk, 0, IMAGE_SYM_CLASS_EXTERNAL),
+            ],
+        )?
+    };
     let terminator = object(
         machine,
         &[Section { name: b".idata$3", data: vec![0; 20], relocations: Vec::new(), characteristics: ALIGN_4 | DATA }],
@@ -90,8 +119,19 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
         relocations: Vec::new(),
         characteristics: if wide { ALIGN_8 } else { ALIGN_4 } | DATA,
     };
-    let thunk =
-        object(machine, &[slot(b".idata$5"), slot(b".idata$4")], &[(&null_thunk, 1, IMAGE_SYM_CLASS_EXTERNAL)])?;
+    let thunk = if gnu {
+        object(
+            machine,
+            &[
+                slot(b".idata$5"),
+                slot(b".idata$4"),
+                Section { name: b".idata$7", data: name, relocations: Vec::new(), characteristics: ALIGN_2 | DATA },
+            ],
+            &[(&null_thunk, 3, IMAGE_SYM_CLASS_EXTERNAL)],
+        )?
+    } else {
+        object(machine, &[slot(b".idata$5"), slot(b".idata$4")], &[(&null_thunk, 1, IMAGE_SYM_CLASS_EXTERNAL)])?
+    };
     Ok(vec![(head, descriptor), (terminator, null_descriptor), (thunk, null_thunk)])
 }
 

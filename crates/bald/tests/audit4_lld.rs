@@ -140,3 +140,46 @@ fn lld_full_lto_emit_asm_and_emit_llvm_links_succeed() {
         assert!(w.path(produced).is_file(), "bald ld.lld {flag} did not write {produced}");
     }
 }
+
+/// Exercise both descriptor call relocations without a cross GCC or runtime.
+#[test]
+fn lld_arm_tls_descriptor_calls_are_refused_in_arm_and_thumb_objects() {
+    let Some(w) = Work::new(&["llvm-mc", "llvm-readelf"]) else { return };
+    let gnu = w.bald_bin.join("ld");
+    std::os::unix::fs::symlink(bald_executable(), &gnu).expect("GNU personality symlink");
+    for (state, mode, instruction, relocation, number) in [
+        ("arm", ".arm", ".inst 0xebfffffe", "R_ARM_TLS_CALL", 91),
+        ("thumb", ".thumb\n.thumb_func", ".short 0xf7ff, 0xfffe", "R_ARM_THM_TLS_CALL", 93),
+    ] {
+        let source = format!(
+            ".syntax unified\n.arch armv7-a\n.text\n.globl f\n.type f,%function\n{mode}\nf:\n\
+             .Lcall: {instruction}\n.reloc .Lcall, {relocation}, variable\nbx lr\n\
+             .p2align 2\n.Ldesc: .word 0\n.reloc .Ldesc, R_ARM_TLS_GOTDESC, variable\n\
+             .section .tdata,\"awT\",%progbits\n.globl variable\n.type variable,%tls_object\nvariable: .word 1\n"
+        );
+        w.write("desc.s", &source);
+        w.ok("llvm-mc", &["-triple=armv7-linux-gnueabihf", "-filetype=obj", "desc.s", "-o", "desc.o"]);
+        let reference = w.run(&reference_lld_path(Flavor::LdLld), &["-shared", "desc.o", "-o", "reference.so"]);
+        assert!(!reference.status.success(), "LLD accepted {state} {relocation}");
+        assert!(
+            String::from_utf8_lossy(&reference.stderr).contains(&format!("unknown relocation ({number})")),
+            "unexpected LLD refusal: {}",
+            String::from_utf8_lossy(&reference.stderr)
+        );
+        let linked = w.run(&w.bald_lld(), &["-shared", "desc.o", "-o", "candidate.so"]);
+        assert!(!linked.status.success(), "LLD personality accepted {state} {relocation}");
+        assert!(
+            String::from_utf8_lossy(&linked.stderr).contains(relocation),
+            "unexpected refusal: {}",
+            String::from_utf8_lossy(&linked.stderr)
+        );
+        let linked = w.run(&gnu, &["-shared", "desc.o", "-o", "gnu.so"]);
+        assert!(
+            linked.status.success(),
+            "GNU personality rejected {state}: {}",
+            String::from_utf8_lossy(&linked.stderr)
+        );
+        let relocations = w.ok("llvm-readelf", &["-r", "gnu.so"]);
+        assert!(String::from_utf8_lossy(&relocations.stdout).contains("R_ARM_TLS_DESC"));
+    }
+}

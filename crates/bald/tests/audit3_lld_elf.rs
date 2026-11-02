@@ -279,15 +279,22 @@ fn lld_riscv64_pic_data_word_names_canonical_ifunc_plt_entry() {
     w.write(
         "l.c",
         "static int impl(void) { return 18; }\n\
-         static void *res(void) { return (void *)impl; }\n\
-         __attribute__((visibility(\"protected\"))) int pf(void) __attribute__((ifunc(\"res\")));\n\
-         void *tab[] = { (void *)&pf };\n\
-         void *code_addr(void) { return (void *)&pf; }\n",
+        static void *res(void) { return (void *)impl; }\n\
+        __attribute__((visibility(\"protected\"))) int pf(void) __attribute__((ifunc(\"res\")));\n",
+    );
+    // Keep address references in another translation unit: clang may fold
+    // same-TU IFUNC addresses to the resolver's known implementation.
+    w.write(
+        "references.c",
+        "extern int pf(void);\n\
+        void *tab[] = { (void *)&pf };\n\
+        void *code_addr(void) { void *p; __asm__(\"lla %0, pf\" : \"=r\"(p)); return p; }\n",
     );
     w.ok("clang", &["--target=riscv64-linux-gnu", "-O1", "-fPIC", "-c", "l.c", "-o", "l.o"]);
+    w.ok("clang", &["--target=riscv64-linux-gnu", "-O1", "-fPIC", "-c", "references.c", "-o", "references.o"]);
     for linker in BOTH {
         let out = format!("l-{linker:?}.so");
-        w.ld_ok(linker, &["-shared", "l.o", "-o", &out]);
+        w.ld_ok(linker, &["-shared", "l.o", "references.o", "-o", &out]);
         let sections = w.readelf(&["-S"], &out);
         let section_addr = |name: &str| {
             sections

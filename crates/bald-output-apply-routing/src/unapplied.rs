@@ -120,6 +120,8 @@ fn clear<const SPARC: bool, const M68K: bool>(
             8
         } else if layout.arch == Arch::X86_64 && matches!(rela.rtype(), R_X86_64_32 | R_X86_64_SIZE32)
             || layout.arch.is_loongarch() && rela.rtype() == bald_elf_loongarch::R_LARCH_TLS_DTPREL32
+            || layout.arch.is_ppc64() && rela.rtype() == bald_elf_ppc64::R_PPC64_REL32
+            || layout.arch == Arch::S390x && rela.rtype() == bald_elf_s390x::R_390_PC32
         {
             4
         } else {

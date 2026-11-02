@@ -149,7 +149,7 @@ fn gnu_import_library_is_identified_by_dlltool() {
     let object = t.assemble(
         "d",
         "x86_64-w64-mingw32",
-        "\t.text\n\t.globl f1\nf1:\n\tretq\n\t.data\n\t.globl dvar\ndvar:\n\t.long 4\n",
+        "\t.text\n\t.def f1; .scl 2; .type 32; .endef\n\t.globl f1\nf1:\n\tretq\n\t.data\n\t.globl dvar\ndvar:\n\t.long 4\n",
     );
     let implib = t.path("libd1x.dll.a");
     run(bald_as(&t, "x86_64-w64-mingw32-ld")
@@ -165,6 +165,27 @@ fn gnu_import_library_is_identified_by_dlltool() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    // Function metadata above matches compiler-generated COFF; GNU auto-export
+    // classifies untyped assembly globals as DATA. Exercise a real call thunk.
+    // The identified library must also drive both linkers' real import tables.
+    let consumer = t.assemble(
+        "consumer",
+        "x86_64-w64-mingw32",
+        ".text\n.globl entry\nentry:\ncallq f1\nmovq __imp_dvar(%rip), %rax\nretq\n",
+    );
+    for reference in [false, true] {
+        let image = t.path(if reference { "reference-client.exe" } else { "bald-client.exe" });
+        let mut linker = if reference {
+            Command::new(reference_lld_path(Flavor::LdLld))
+        } else {
+            bald_as(&t, "x86_64-w64-mingw32-ld")
+        };
+        run(linker.args(["-m", "i386pep", "-e", "entry", "-o"]).arg(&image).arg(&consumer).arg(&implib));
+        let imports = readobj(&["--coff-imports"], &image);
+        for expected in ["Name: d1x.dll", "Symbol: f1 ", "Symbol: dvar "] {
+            assert!(imports.contains(expected), "{imports}");
+        }
+    }
 }
 
 /// DLL names of an image's import descriptors, in directory order.
@@ -206,22 +227,36 @@ fn mingw_import_descriptors_follow_archive_name_order() {
         run(Command::new("x86_64-w64-mingw32-dlltool").arg("-d").arg(&def).arg("-l").arg(&made));
         made
     };
-    let zeta = implib("zeta", "zeta_v", "libaaa.dll.a");
-    let zz = t.path("libzz.dll.a");
-    std::fs::rename(&zeta, &zz).unwrap();
-    let alpha = implib("alpha", "alpha_v", "libalpha.dll.a");
-    let object = t.assemble(
-        "start",
-        "x86_64-w64-mingw32",
-        "\t.text\n\t.globl start\nstart:\n\tcallq zeta_v\n\tcallq alpha_v\n\tretq\n",
-    );
-    let link = |command: &mut Command, out: &str| {
-        let image = t.path(out);
-        run(command.args(["-m", "i386pep", "-e", "start", "-o"]).arg(&image).arg(&object).arg(&zz).arg(&alpha));
-        imported_dlls(&image)
-    };
-    let reference = link(&mut Command::new(reference_lld_path(Flavor::LdLld)), "lld.exe");
-    assert_eq!(reference, ["alpha.dll", "zeta.dll"], "LLD 23 sorts by archive name");
-    assert_eq!(link(&mut bald_as(&t, "x86_64-w64-mingw32-ld"), "gnu.exe"), reference, "GNU personality");
-    assert_eq!(link(&mut bald_as(&t, "ld.lld"), "bald-lld.exe"), reference, "ld.lld personality");
+    for count in [1usize, 40] {
+        let names = |stem: &str| {
+            (0..count).map(|i| if i == 0 { stem.to_string() } else { format!("{stem}_{i}") }).collect::<Vec<_>>()
+        };
+        let alpha_names = names("alpha_v");
+        let zeta_names = names("zeta_v");
+        let zeta = implib("zeta", &zeta_names.join("\n"), "libaaa.dll.a");
+        let zz = t.path("libzz.dll.a");
+        std::fs::rename(&zeta, &zz).unwrap();
+        let alpha = implib("alpha", &alpha_names.join("\n"), "libalpha.dll.a");
+        let object = t.assemble(
+            "start",
+            "x86_64-w64-mingw32",
+            &format!(
+                ".text\n.globl start\nstart:\n{}retq\n",
+                zeta_names.iter().chain(&alpha_names).map(|name| format!("callq {name}\n")).collect::<String>()
+            ),
+        );
+        let link = |command: &mut Command, out: &str| {
+            let image = t.path(out);
+            run(command.args(["-m", "i386pep", "-e", "start", "-o"]).arg(&image).arg(&object).arg(&zz).arg(&alpha));
+            let imports = readobj(&["--coff-imports"], &image);
+            for name in alpha_names.iter().chain(&zeta_names) {
+                assert!(imports.contains(&format!("Symbol: {name} ")), "{imports}");
+            }
+            imported_dlls(&image)
+        };
+        let reference = link(&mut Command::new(reference_lld_path(Flavor::LdLld)), "lld.exe");
+        assert_eq!(reference, ["alpha.dll", "zeta.dll"], "LLD 23 sorts by archive name");
+        assert_eq!(link(&mut bald_as(&t, "x86_64-w64-mingw32-ld"), "gnu.exe"), reference, "GNU personality");
+        assert_eq!(link(&mut bald_as(&t, "ld.lld"), "bald-lld.exe"), reference, "ld.lld personality");
+    }
 }

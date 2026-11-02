@@ -763,9 +763,13 @@ their own sections below.
   lacking it unless `-z cet-report` reports it, `-z ibtplt` requests the pads only,
   `-z x86-64-baseline|v2|v3|v4` add ISA-needed bits, and
   `-z cet-report=warning|error` names inputs lacking IBT or SHSTK.
+  GNU x86-64 IBT outputs also carry local `name@plt` symbols for binutils
+  and debugger lookup, subject to symbol stripping and retention options.
   `-z rewrite-endbr` (x86-64 and aarch64) turns `endbr64`/`bti c` into NOP at
   the head of global functions only called directly (not address-taken,
   exported, loader-entered or veneer-entered).
+- In GNU mode, `-z memory-seal` adds `GNU_PROPERTY_MEMORY_SEAL` to
+  `.note.gnu.property`; `-z nomemory-seal` cancels it. The last option wins.
 - `-z retpolineplt` (lld's Spectre v2 mitigation, x86-64 and i386; ignored
   elsewhere, as in lld) writes lld's retpoline PLT byte for byte (checked
   against 18.1.3 and 23.1.1): x86-64's 48-byte header and 32-byte lazy entries (`mov slot(%rip),%r11; call
@@ -1125,10 +1129,10 @@ their own sections below.
   (whose own `-n` LOADs share pages and fault). GNU-style links load the
   headers: GNU ld leaves them out too, but then refuses a link that
   references `__ehdr_start`, as static glibc does.
-- `--no-rosegment` merges read-only data into the executable segment; a
-  LOAD with no code in it (the headers and notes ahead of a moved text)
-  stays read-only, as in GNU ld and lld. In ld.lld mode the headers
-  otherwise ride in the R+X LOAD, as lld maps them with its first segment.
+- In ld.lld mode, `--no-rosegment` merges read-only data into the executable
+  segment; a LOAD with no code stays read-only. GNU ld 2.44's
+  `--no-rosegment` retains its default read-only segments under
+  `-z separate-code`; `-z noseparate-code` merges read-only data with code.
 - `-z nosectionheader` omits section headers.
 - `--spare-program-headers=N` reserves PT_NULL entries.
 - `--unique=PATTERN` gives each matching input section its own output
@@ -1247,6 +1251,7 @@ their own sections below.
 - `--zero-to-bss` and `--no-apply-dynamic-relocs` disable the incremental
   patch path.
 - `--package-metadata=JSON` writes a validated JSON `.note.package`. In GNU mode,
+  `%XX` and named driver-safe escapes are decoded before JSON validation;
   bare `--package-metadata` clears the request without consuming an input.
 - `--retain-symbols-file` keeps only listed symbols in `.symtab`, preserving
   dynamic exports in both GNU ld and LLD 23 modes.

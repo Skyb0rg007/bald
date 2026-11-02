@@ -115,8 +115,16 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
                 .get(sym_idx)
                 .is_some_and(|sym| !sym.is_undef() && !sym.is_abs() && sym.sym_type() != STT_GNU_IFUNC),
         };
-    let loader_pc64 = rtype == bald_elf_s390x::R_390_PC64
-        && (layout.shared || layout.pie)
+    let writable_import_pc = !layout.lld
+        && !layout.shared
+        && obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_WRITE != 0
+        && global.is_some_and(|id| {
+            matches!(resolution.globals[id.index()].def,
+            Definition::Dynamic { source, .. } if source.dso().is_some())
+                && !bald_reloc_scan::dynamic_pc32(resolution, id)
+        });
+    let loader_pc = matches!(rtype, bald_elf_s390x::R_390_PC32 | bald_elf_s390x::R_390_PC64)
+        && (rtype == bald_elf_s390x::R_390_PC64 && (layout.shared || layout.pie) || writable_import_pc)
         && interposable
         && global.is_none_or(|g| layout.global_flags[g.index()] & bald_reloc_scan::GF_RELAXABLE == 0);
     apply(
@@ -124,8 +132,8 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
         ApplyInput {
             offset,
             rtype,
-            symbol: if loader_pc64 { place } else { s },
-            addend: if loader_pc64 { 0 } else { addend },
+            symbol: if loader_pc { place } else { s },
+            addend: if loader_pc { 0 } else { addend },
             place,
             thread_pointer: if layout.lld
                 && s == 0

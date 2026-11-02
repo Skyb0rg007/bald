@@ -154,6 +154,7 @@ pub fn run_lto<'link>(
             }
             Err(error) => return Err(error),
         };
+        let mut auto_hidden: FxHashMap<&[u8], bool> = FxHashMap::default();
         let objects = {
             let mut native = std::collections::BTreeSet::new();
             for object in &state.objects {
@@ -170,6 +171,10 @@ pub fn run_lto<'link>(
             let mut interposable = Vec::new();
             for module in &state.bitcode {
                 for (name, flags) in &module.metadata(&lto)?.symbols {
+                    if flags & 0x700 == 0x300 {
+                        let may_hide = matches!(flags & 0x3800, 0x800 | 0x1000 | 0x2800);
+                        auto_hidden.entry(name.as_slice()).and_modify(|hidden| *hidden &= may_hide).or_insert(may_hide);
+                    }
                     if (request.options.flat_namespace || matches!(flags & 0x700, 0x200 | 0x300))
                         && !matches!(flags & 0x3800, 0x800 | 0x1000)
                         && visible_names.contains(name.as_slice())
@@ -222,6 +227,16 @@ pub fn run_lto<'link>(
             let mut object = macho_input::parse_bytes(name, generated).map_err(bald_error::Error::into_anyhow)?;
             for index in 0..object.symbols.len() {
                 let symbol = &object.symbols[index];
+                // Native visibility requirements can make LLVM drop the original
+                // canBeOmittedFromSymbolTable marker. Restore it on weak output;
+                // the ordinary resolver intersects it with every native copy.
+                if symbol.is_ext()
+                    && symbol.is_weak_def()
+                    && auto_hidden.get(object.sym_name(symbol)).copied() == Some(true)
+                {
+                    object.symbols[index].n_desc |= bald_macho_types::N_WEAK_REF;
+                }
+                let symbol = &object.symbols[index];
                 if symbol.is_ext()
                     && (symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute())
                     && hidden.contains(object.sym_name(symbol))
@@ -232,6 +247,24 @@ pub fn run_lto<'link>(
             state.objects.push(object);
         }
         let generated_end = state.objects.len();
+        // Optimization may have internalized an IR definition before a newly
+        // pulled native member references it. It still satisfies that name:
+        // preserve the IR provider while extracting the native closure, then
+        // recompile below with the new native references kept visible.
+        let bitcode_definitions: FxHashSet<&[u8]> = if state.archive_members.is_empty() {
+            FxHashSet::default()
+        } else {
+            let mut definitions = FxHashSet::default();
+            for module in &state.bitcode {
+                for (name, flags) in &module.metadata(&lto)?.symbols {
+                    if !matches!(flags & 0x700, 0x400 | 0x500) {
+                        definitions.insert(name.as_slice());
+                    }
+                }
+            }
+            definitions
+        };
+        let bitcode_provider = |_: usize, name: &[u8]| bitcode_definitions.contains(name);
         state.archive_members = extract_archive_members_cached(
             input_context.cache_read(),
             &mut state.objects,
@@ -239,7 +272,7 @@ pub fn run_lto<'link>(
             request.why_load,
             request.options.demangle,
             roots,
-            None,
+            Some(&bitcode_provider),
         )?;
         select_bitcode_archive_members(state, roots, &lto, objc_members.as_deref_mut())?;
         if state.objects.len() == generated_end && state.bitcode.len() == bitcode_count {

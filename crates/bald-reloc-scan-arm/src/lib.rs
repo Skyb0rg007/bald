@@ -209,6 +209,11 @@ impl RelocScan for Arm {
                     return Err(pic_error(rtype_name, s.cx.obj, rtype, s.si(), what));
                 }
             }
+            R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL if s.cx.common.lld => {
+                return Err(bald_error::unsupported(format!(
+                    "{}: {} is not supported by the LLD personality", s.cx.obj.name, rtype_name(rtype)
+                )));
+            }
             R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL | R_ARM_BASE_PREL => {}
             other => {
                 return Err(bald_error::unsupported(format!(

@@ -1,5 +1,6 @@
 //! Preserve parse-time names before extraction and wrapping rewrite file maps.
 use bald_input_types::{FileRef, LazySym, RawInput};
+use rustc_hash::{FxHashMap, FxHashSet};
 const DEFINED: u8 = 0;
 const LAZY: u8 = 1;
 const STRONG_UNDEF: u8 = 2;
@@ -17,7 +18,7 @@ fn kind(undefined: bool, weak: bool) -> u8 {
 pub type Name<'a> = (usize, &'a [u8], u8);
 pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'a>]) -> Vec<Name<'a>> {
     let mut names = Vec::new();
-    let mut archives = std::collections::HashSet::new();
+    let mut archives = FxHashSet::default();
     for (position, unit) in raw.iter().enumerate() {
         match unit {
             RawInput::Object(file) => names.extend(
@@ -83,11 +84,23 @@ pub fn selected<'n, 'a>(
     if members.is_empty() {
         return SelectedNames { names: names.iter(), expanded: None };
     }
+    // A member with just its one defining global adds no names when it is
+    // loaded: the lazy event that can select it already inserted that name.
+    // Check the actual event rather than assuming any archive-map order.
+    if let [(at, file)] = members
+        && let [symbol] = &file.symbols[file.first_global..]
+        && !symbol.is_undef()
+    {
+        let defined = file.sym_name(symbol);
+        if names.iter().any(|&(position, name, kind)| kind == LAZY && position <= *at && name == defined) {
+            return SelectedNames { names: names.iter(), expanded: None };
+        }
+    }
     let mut replay = Replay {
         members,
-        definitions: std::collections::HashMap::new(),
+        definitions: FxHashMap::default(),
         demanded: roots.collect(),
-        available: std::collections::HashSet::new(),
+        available: FxHashSet::default(),
         emitted: vec![false; members.len()],
         result: Vec::with_capacity(names.len()),
         pending: Vec::new(),
@@ -118,9 +131,9 @@ pub fn selected<'n, 'a>(
 }
 struct Replay<'m, 'a> {
     members: &'m [(usize, FileRef<'a>)],
-    definitions: std::collections::HashMap<&'a [u8], usize>,
-    demanded: std::collections::HashSet<&'a [u8]>,
-    available: std::collections::HashSet<&'a [u8]>,
+    definitions: FxHashMap<&'a [u8], usize>,
+    demanded: FxHashSet<&'a [u8]>,
+    available: FxHashSet<&'a [u8]>,
     emitted: Vec<bool>,
     result: Vec<&'a [u8]>,
     pending: Vec<(&'a [u8], u8)>,

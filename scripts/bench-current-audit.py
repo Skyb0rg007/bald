@@ -131,6 +131,13 @@ def main():
                for i in range(64)]
     archive = root / 'libmembers.a'
     run(['llvm-ar', 'rcs', archive, *members])
+    wasm_archive_entry = obj('wasm-archive-entry',
+                             'extern int f0(int); int run(int x) { return f0(x); }\n',
+                             'wasm32-unknown-unknown', 'c', ('-O1',))
+    wasm_members = [obj(f'wasm-member{i}', f'int f{i}(int x) {{ return x + {i}; }}\n',
+                        'wasm32-unknown-unknown', 'c', ('-O1',)) for i in range(64)]
+    wasm_archive = root / 'libwasm-members.a'
+    run(['llvm-ar', 'rcs', wasm_archive, *wasm_members])
     script = root / 'memory.ld'
     script.write_text('MEMORY { ROM (rx) : ORIGIN = 0x10000, LENGTH = 0x1000\n'
                       'RAM (rwx) : ORIGIN = 0x20000, LENGTH = 0x1000 }\n'
@@ -163,6 +170,8 @@ def main():
         'riscv-call': ('bald', [riscv]),
         'archive-lazy': ('ld.lld', [archive_entry, str(archive)]),
         'archive-regular': ('ld.lld', [archive_entry, *members]),
+        'wasm-archive-lazy': ('wasm-ld', ['--no-entry', '--export=run',
+                                        wasm_archive_entry, str(wasm_archive)]),
     }
     cases['macho-null'] = ('ld64.lld', ['--incremental', '--stats', *cases['macho-got'][1]])
     cases['pe-null'] = ('lld-link', ['/incremental', '--stats', *cases['pe'][1]])
@@ -235,11 +244,17 @@ def main():
                 process_options = ['--threads=1'] if driver_name == 'wasm-ld' else ['--no-fork', '--threads=1']
                 command = [driver, *process_options, *options, *output_args]
                 if incremental and arm not in seeded:
-                    seed = run(command)
+                    # Seed under the same instrumented process: the cache key
+                    # includes executable identity, which differs under Valgrind.
+                    seed_profile = root / f'{case}-seed-{arm}.cg'
+                    seed = run([valgrind, '--tool=callgrind',
+                                f'--callgrind-out-file={seed_profile}', *command])
                     (root / f'{case}-seed-{arm}.log').write_bytes(seed.stdout + seed.stderr)
                     seeded.add(arm)
                 result = run([valgrind, '--tool=callgrind', f'--callgrind-out-file={profile}', *command])
                 (root / f'{case}-{pair}-{arm}.log').write_bytes(result.stdout + result.stderr)
+                if incremental and b'null-link:' not in result.stdout + result.stderr:
+                    raise RuntimeError(f'{case}/{arm}/{pair}: expected a verified warm null link')
                 count = int(re.search(r'^summary: (\d+)', profile.read_text(), re.M)[1])
                 if count <= 0:
                     raise RuntimeError(f'nonpositive instruction count: {profile}')
@@ -258,6 +273,7 @@ def main():
             'instructions': counts, 'output_sha256': hashes, 'outputs_equal': equal,
             'outputs_stable_per_arm': stable, 'intentional_output_change': semantic_change,
             'incremental': incremental,
+            'null_link_verified_each_sample': incremental,
             'paired_median_percent': delta,
             'pass': instruction_pass and stable and (equal or semantic_change),
         }

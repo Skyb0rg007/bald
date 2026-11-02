@@ -5,6 +5,8 @@
 #include "llvm/TargetParser/Triple.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/IR/ModuleSummaryIndex.h"
+#include "llvm/IR/LegacyPassManager.h"
+#include "llvm/Transforms/ObjCARC.h"
 #include <map>
 #include "llvm/IR/DiagnosticPrinter.h"
 #include "llvm/LTO/LTO.h"
@@ -92,6 +94,12 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
   config.AlwaysEmitRegularLTOObj = !request.native_object.empty();
   config.Options.FunctionSections = true;
   config.Options.DataSections = true;
+  // ld64's final ARC contraction is required even when optimization leaves
+  // clang.arc.noop.use markers behind. Instruction selection cannot lower them.
+  if (!inputs.files.empty() && Triple(inputs.files.front()->getTargetTriple()).isOSBinFormatMachO())
+    config.PreCodeGenPassesHook = [](legacy::PassManager &passes) {
+      passes.add(createObjCARCContractPass());
+    };
   std::mutex diagnostics;
   config.DiagHandler = [&](const DiagnosticInfo &d) {
     std::lock_guard<std::mutex> lock(diagnostics);

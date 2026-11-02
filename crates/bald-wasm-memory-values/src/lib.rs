@@ -5,7 +5,8 @@ use bald_wasm_values::values::IndexedValues;
 
 pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>> {
     let LaidOut { mut memory, init_tls, opts, objects, section_bounds, data_start, stack_bottom, heap_base } = laid_out;
-    let weak_start = memory.imports.len() as u32 + memory.functions.len() as u32;
+    let reserved_ctors = !opts.gc && !opts.relocatable;
+    let weak_start = memory.imports.len() as u32 + u32::from(reserved_ctors) + memory.functions.len() as u32;
     for (i, stub) in memory.weak_functions.iter().enumerate() {
         memory.values.insert(stub.symbol, u64::from(weak_start + i as u32));
     }
@@ -30,7 +31,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
     }
     let tls_start = weak_start + memory.weak_functions.len() as u32;
     let tls_id = init_tls.then_some(tls_start);
-    let ctors_id = tls_start + u32::from(init_tls);
+    let ctors_id = if reserved_ctors { memory.imports.len() as u32 } else { tls_start + u32::from(init_tls) };
     let linker_value = |name: &str| match name {
         "__heap_base" => Some(heap_base),
         "__heap_end" => Some(memory.initial.wrapping_mul(opts.page_size) & memory.address_limit),

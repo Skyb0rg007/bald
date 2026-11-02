@@ -119,6 +119,8 @@ pub type Library = ((usize, usize, usize), Vec<usize>);
 /// object list order, which lays out the output.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Order {
+    #[serde(default)]
+    pub symbol_ranks: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trace: Vec<Trace>,
     /// Lazy offers (None) and extractions (Some triggering name) in replay order.
@@ -177,10 +179,18 @@ struct Replay<'x, const TRACE: bool> {
     first_file: Vec<u32>,
     /// Names in Order::contested.
     contested: Vec<bool>,
+    next_symbol_rank: usize,
     order: Order,
 }
 
 impl<const TRACE: bool> Replay<'_, TRACE> {
+    fn note_symbol(&mut self, id: usize) {
+        if self.order.symbol_ranks[id] == usize::MAX {
+            self.order.symbol_ranks[id] = self.next_symbol_rank;
+            self.next_symbol_rank += 1;
+        }
+    }
+
     /// Parse an object; a selected member's even when it is not active.
     fn begin(&mut self, object: usize, member: bool) {
         if (member || self.input.active[object]) && !self.placed[object] {
@@ -226,6 +236,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
             if TRACE {
                 self.order.trace.push(Trace::Symbols(file, index as usize + 1));
             }
+            self.note_symbol(id as usize);
             if definition {
                 let id = id as usize;
                 if weak && self.state[id] == DEFINED && self.first_file[id] == u32::MAX {
@@ -246,7 +257,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
                         self.order.contested.push((id, first));
                     }
                 }
-            } else {
+            } else if !weak {
                 self.reference(id as usize);
             }
         }
@@ -288,12 +299,17 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
 
     fn offer(&mut self, member: usize) {
         self.offered = member + 1;
-        if self.pending[member]
-            && let Some(&id) = (self.input.definitions[member].iter()).find(|&&id| self.state[id] == UNDEFINED)
-        {
-            self.extract(member, id);
-            self.drain();
-        } else {
+        let trigger = self.pending[member]
+            .then(|| self.input.definitions[member].iter().position(|&id| self.state[id] == UNDEFINED))
+            .flatten();
+        for (index, &id) in self.input.definitions[member].iter().enumerate() {
+            self.note_symbol(id);
+            if trigger == Some(index) {
+                self.extract(member, id);
+                self.drain();
+            }
+        }
+        if trigger.is_none() {
             self.order.extractions.push((member, None));
             if TRACE {
                 self.order.trace.push(Trace::Lazy(member));
@@ -318,7 +334,9 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
         open: vec![false; objects],
         first_file: vec![u32::MAX; input.names],
         contested: vec![false; input.names],
+        next_symbol_rank: 0,
         order: Order {
+            symbol_ranks: vec![usize::MAX; input.names],
             trace: Vec::new(),
             extractions: Vec::new(),
             parse: Vec::with_capacity(objects),
@@ -426,7 +444,7 @@ fn unreached(input: &Input<'_>, extracted: &[bool], state: &[u8]) -> Vec<usize> 
                 None => input.symbols.get(file),
                 Some(bitcode) => input.bitcode.get(bitcode),
             };
-            for symbol in symbols.iter().filter(|s| !s.definition) {
+            for symbol in symbols.iter().filter(|s| !s.definition && !s.weak) {
                 let id = symbol.id as usize;
                 if !waiting.contains_key(&id) {
                 } else if member == usize::MAX {

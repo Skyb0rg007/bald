@@ -260,6 +260,30 @@ pub fn order(
         }
     }
 
+    // GNU SORT(*) and LLD MinGW order archive-qualified imports by archive
+    // first. Cache the complete key once so comparison and radix paths agree.
+    for (index, group) in import_group.iter_mut().enumerate() {
+        let Some(group) = group else {
+            continue;
+        };
+        let object = &objects[index];
+        object.origin.source(&object.name).with_native_parts(|archive, member| {
+            let Some(member) = member else {
+                return;
+            };
+            let mut qualified = Vec::with_capacity(archive.len() + group.len() + member.len() + 3);
+            qualified.extend_from_slice(archive);
+            qualified.push(0);
+            qualified.extend_from_slice(group);
+            qualified.push(0);
+            qualified.push(import_role[index]);
+            if import_role[index] == 1 {
+                qualified.extend_from_slice(member);
+            }
+            *group = qualified;
+        });
+    }
+
     phase("pe-section-import-groups");
     // A `$` suffix controls contribution order even when the objects arrived
     // in the opposite command-line order. Use a stable sort so every block of

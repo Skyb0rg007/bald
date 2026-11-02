@@ -77,6 +77,15 @@ impl RelocScan for S390x {
         let shared = s.shared();
         let pic = shared || self.pie;
         match rtype {
+            R_390_PC32 | R_390_PC64
+                if !pic
+                    && !s.cx.common.lld
+                    && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_WRITE != 0
+                    && let Some(global) = s.dso()
+                    && !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, global) =>
+            {
+                out.loader_word(s, global);
+            }
             R_390_64 => out.absolute_word_or_canonical(s),
             R_390_8 | R_390_12 | R_390_16 | R_390_20 | R_390_32 => {
                 out.absolute_field(s, pic, rtype_name)?;

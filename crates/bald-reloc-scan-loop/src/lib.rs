@@ -571,8 +571,9 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
         let site = Site { cx, shndx, relas, index, rela, alloc };
         if IFUNCS
             && arch.collect_ifunc(class)
-            && !(cx.obj.e_machine == bald_elf_types::EM_X86_64
-                && rela.rtype() == bald_elf_types::R_X86_64_64
+            && !((matches!(cx.obj.e_machine, bald_elf_types::EM_X86_64 | bald_elf_types::EM_ARM)
+                || cx.obj.e_machine == bald_elf_types::EM_PPC64 && cx.obj.e_flags & 3 == 2)
+                && arch.absolute(class)
                 && site.gidx().is_some_and(|id| {
                     cx.global_flags[id.index()] & (bald_reloc_scan::GF_IFUNC | GF_INTERPOSABLE)
                         == (bald_reloc_scan::GF_IFUNC | GF_INTERPOSABLE)

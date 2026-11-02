@@ -473,6 +473,15 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         let shared = s.shared();
         let interposable = s.interposable().is_some();
         match rtype {
+            R_PPC64_REL32 | R_PPC64_REL64
+                if !shared
+                    && !s.cx.common.lld
+                    && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0
+                    && let Some(global) = s.dso()
+                    && !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, global) =>
+            {
+                out.loader_word(s, global);
+            }
             // A word the loader may bind: an import, a preemptible export,
             // or a weak reference left to it (crtstuff's `_ITM_*` hooks),
             // as on every other target.

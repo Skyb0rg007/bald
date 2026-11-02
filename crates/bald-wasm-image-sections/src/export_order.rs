@@ -53,12 +53,19 @@ impl<'a> ExportOrder<'a> {
         if !needs_input_order {
             return Self { early, first_seen };
         }
+        let replayed = objects.iter().any(|object| !object.symbol_ranks.is_empty());
         for (oi, object) in objects.iter().enumerate() {
             if !active[oi] || object.name.starts_with("<linker-") {
                 continue;
             }
             for (si, s) in object.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
-                first_seen.entry(bald_wasm_wrap::wrap::output_name(opts, s.name)).or_insert((oi, si));
+                let entry = first_seen.entry(bald_wasm_wrap::wrap::output_name(opts, s.name));
+                if replayed {
+                    let rank = object.symbol_rank(oi, si);
+                    entry.and_modify(|old| *old = std::cmp::min(*old, rank)).or_insert(rank);
+                } else {
+                    entry.or_insert((oi, si));
+                }
             }
         }
         Self { early, first_seen }

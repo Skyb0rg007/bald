@@ -268,14 +268,22 @@ pub fn collect(
     if scan_options.prepare.lld_exports {
         // LLD publishes regular undefined declarations even when their only
         // relocations were settled statically (including weak absolute uses).
-        let mut seen: rustc_hash::FxHashSet<_> = naked_dynamic_imports.iter().copied().collect();
-        naked_dynamic_imports.extend(resolution.undefined.iter().copied().filter(|id| {
-            matches!(
-                resolution.globals[id.index()].def,
-                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
-            ) && !import_flags.contains_key(id)
-                && seen.insert(*id)
-        }));
+        // Strong declarations are already in strong_dynamic_references above.
+        let mut weak = resolution
+            .undefined
+            .iter()
+            .copied()
+            .filter(|id| {
+                matches!(
+                    resolution.globals[id.index()].def,
+                    Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { weak: true, .. }
+                )
+            })
+            .peekable();
+        if weak.peek().is_some() {
+            let mut seen: rustc_hash::FxHashSet<_> = naked_dynamic_imports.iter().copied().collect();
+            naked_dynamic_imports.extend(weak.filter(|id| !import_flags.contains_key(id) && seen.insert(*id)));
+        }
     }
     if scan_options.prepare.gc_sections && !scan_options.prepare.lld_exports {
         let mut seen: rustc_hash::FxHashSet<_> = naked_dynamic_imports.iter().copied().collect();

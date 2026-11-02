@@ -46,6 +46,7 @@ pub struct BinFinishOptions<'a> {
     pub memtag: bald_args_elf_formats::Memtag,
     pub cet: bald_args_elf::CetOptions,
     pub property_stack_size: u64,
+    pub memory_seal: Option<bool>,
     pub x86: bool,
     pub aarch64: bool,
     pub just_symbols: &'a [String],
@@ -443,6 +444,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         opts.cet,
         bald_gnu_properties::Target::new(opts.x86, opts.aarch64, opts.lld),
     )?;
+    if !opts.lld
+        && let Some(seal) = opts.memory_seal
+    {
+        bald_layout_bin_attrs::memory_seal(&mut gnu_properties, seal);
+    }
     if !opts.lld && opts.property_stack_size != 0 {
         bald_layout_bin_attrs::stack_size(
             &mut gnu_properties,

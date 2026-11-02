@@ -29,7 +29,10 @@ const TAG_ABI_PCS_WCHAR_T: u64 = 18;
 const TAG_ABI_FP_NUMBER_MODEL: u64 = 23;
 const TAG_ABI_ALIGN_PRESERVED: u64 = 25;
 const TAG_ABI_ENUM_SIZE: u64 = 26;
+const TAG_ABI_HARDFP_USE: u64 = 27;
 const TAG_ABI_VFP_ARGS: u64 = 28;
+const TAG_ABI_OPTIMIZATION_GOALS: u64 = 30;
+const TAG_ABI_FP_OPTIMIZATION_GOALS: u64 = 31;
 const TAG_NODEFAULTS: u64 = 64;
 const TAG_ALSO_COMPATIBLE_WITH: u64 = 65;
 const TAG_CONFORMANCE: u64 = 67;
@@ -180,6 +183,19 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
              hard-float and soft-float code cannot be linked together"
             )));
         };
+    // GNU handles HardFP_use together with FP_arch: zero means the full
+    // architecture when FP hardware is declared, but no FP requirement otherwise.
+    let (out_fp, in_fp) = (int(out, TAG_FP_ARCH), int(&input, TAG_FP_ARCH));
+    let (out_use, in_use) = (int(out, TAG_ABI_HARDFP_USE), int(&input, TAG_ABI_HARDFP_USE));
+    let hardfp = if first_input {
+        if in_fp == 0 && in_use == 3 { 0 } else { in_use }
+    } else if out_fp == 0 {
+        in_use
+    } else if in_fp == 0 || out_use == in_use {
+        out_use
+    } else {
+        0
+    };
     // The CPU names follow the architecture: the input's (or none) when the
     // merge took its architecture, none when it took a third.
     if !first && arch != was {
@@ -207,7 +223,8 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
                     out.insert(tag, value);
                 }
             }
-            (TAG_CPU_ARCH | TAG_CPU_ARCH_PROFILE | TAG_ABI_PCS_R9_USE, _) => {}
+            (TAG_CPU_ARCH | TAG_CPU_ARCH_PROFILE | TAG_ABI_PCS_R9_USE | TAG_ABI_HARDFP_USE, _) => {}
+            (TAG_ABI_OPTIMIZATION_GOALS | TAG_ABI_FP_OPTIMIZATION_GOALS, _) if !first_input => {}
             (TAG_ALSO_COMPATIBLE_WITH, _) if !first => {}
             (TAG_FP_ARCH, Value::Int(v)) => {
                 out.insert(tag, Value::Int(merge_fp_arch(int(out, tag), v)));
@@ -254,6 +271,11 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
         } else {
             out.insert(tag, Value::Int(v));
         }
+    }
+    if hardfp == 0 {
+        out.remove(&TAG_ABI_HARDFP_USE);
+    } else {
+        out.insert(TAG_ABI_HARDFP_USE, Value::Int(hardfp));
     }
     let known = !first_input;
     for (tag, v) in [(TAG_ABI_VFP_ARGS, vfp_args)].into_iter().chain(smallest) {
@@ -495,6 +517,29 @@ mod tests {
             merge(&mut out, parsed, &format!("in{index}"), index == 0)?;
         }
         Ok(out)
+    }
+
+    #[test]
+    fn fp_use_and_optimization_follow_gnu_attribute_history() {
+        let fp = TAG_FP_ARCH;
+        let hard = TAG_ABI_HARDFP_USE;
+        for (left, right, expected) in [
+            (vec![(fp, 4), (hard, 1)], vec![(fp, 4), (hard, 1)], 1),
+            (vec![(fp, 4), (hard, 1)], vec![(fp, 4), (hard, 3)], 0),
+            (vec![(fp, 4), (hard, 1)], vec![(hard, 3)], 1),
+            (vec![], vec![(fp, 4), (hard, 1)], 1),
+            (vec![(hard, 3)], vec![(fp, 4)], 0),
+        ] {
+            let out = merged(&[&left, &right]).unwrap();
+            assert_eq!(int(&out, hard), expected, "{left:?} + {right:?}");
+        }
+        for tag in [TAG_ABI_OPTIMIZATION_GOALS, TAG_ABI_FP_OPTIMIZATION_GOALS] {
+            for (first, second, expected) in
+                [(vec![], vec![(tag, 2)], 0), (vec![(tag, 1)], vec![(tag, 2)], 1), (vec![(tag, 2)], vec![], 2)]
+            {
+                assert_eq!(int(&merged(&[&first, &second]).unwrap(), tag), expected);
+            }
+        }
     }
 
     #[test]

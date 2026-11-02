@@ -161,8 +161,8 @@ pub fn build_requirements<'link>(
         .map(|version| version.filter(|(dso, _)| inputs.lld || !dsos[dso.index()].indirect))
         .collect();
     // The version a dynamic symbol's providing DSO defines it under.
-    let provider_version = |global_index: GlobalId| {
-        let metadata = dynamic_metadata(global_index, resolution, effective)?;
+    let provider_version = |global_index: GlobalId, metadata: Option<EffectiveDynamic>| {
+        let metadata = metadata?;
         let dso = metadata.source.dso()?;
         if !inputs.lld && dsos[dso.index()].indirect {
             return None;
@@ -178,11 +178,9 @@ pub fn build_requirements<'link>(
         .dynsyms
         .par_iter()
         .map(|&global_index| {
-            provider_version(global_index).ok_or_else(|| {
-                if inputs.lld
-                    && dynamic_metadata(global_index, resolution, effective)
-                        .is_some_and(|metadata| metadata.source.dso().is_none())
-                {
+            let metadata = dynamic_metadata(global_index, resolution, effective);
+            provider_version(global_index, metadata).ok_or_else(|| {
+                if inputs.lld && metadata.is_some_and(|metadata| metadata.source.dso().is_none()) {
                     VER_NDX_LOCAL
                 } else {
                     inputs.definitions.version(inputs.export_node, global_index)

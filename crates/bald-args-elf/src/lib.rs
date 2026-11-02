@@ -922,6 +922,8 @@ pub struct SymbolPolicy {
 /// Additional `-z` requests.
 #[derive(Clone, Default)]
 pub struct ZFlags {
+    /// GNU_PROPERTY_MEMORY_SEAL, with last-option-wins overrides.
+    pub memory_seal: Option<bool>,
     pub no_combreloc: bool,
     pub common_page_size: Option<u64>,
     /// Reject links that require a COPY relocation.

@@ -200,6 +200,8 @@ pub struct Object<'a> {
     pub data_names: Vec<&'a str>,
     pub data_strings: Vec<bool>,
     pub symbols: Vec<Symbol<'a>>,
+    /// Global insertion ranks from archive/bitcode replay; empty for native-only links.
+    pub symbol_ranks: Vec<usize>,
     pub constructors: Vec<(u32, usize)>,
     pub comdats: Vec<Comdat<'a>>,
     pub rejected_comdats: hashbrown::HashSet<String>,
@@ -210,6 +212,13 @@ pub struct Object<'a> {
     pub debug_names: crate::debug_names::DebugNames<'a>,
 }
 impl<'a> Object<'a> {
+    pub fn symbol_rank(&self, object: usize, symbol: usize) -> (usize, usize) {
+        match self.symbol_ranks.get(symbol).copied() {
+            Some(rank) if rank != usize::MAX => (0, rank),
+            _ => (object + 1, symbol),
+        }
+    }
+
     #[inline]
     pub fn relocs(&self, chunk: &Chunk<'_>) -> Relocs<'_> {
         self.relocations.slice(chunk.relocs.clone())

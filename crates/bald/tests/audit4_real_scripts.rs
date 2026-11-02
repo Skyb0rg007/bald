@@ -52,7 +52,7 @@ fn loads(image: &Path) -> Vec<(String, Vec<String>)> {
         .filter(|line| line.trim_start().starts_with("LOAD"))
         .map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            fields[7..fields.len() - 1].join(" ")
+            fields[6..fields.len() - 1].join(" ")
         })
         .collect();
     let mapping: Vec<Vec<String>> = text

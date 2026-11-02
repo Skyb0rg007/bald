@@ -67,8 +67,8 @@ fn x86_64_got_load_to_far_target_keeps_the_got_slot() {
 }
 
 /// The caller remains unchanged while an edited zero-fill input moves its
-/// target out of, then back into, rel32 reach. Retained links must choose the
-/// same instruction and slot contents as a fresh link at every step.
+/// target out of, then back into, rel32 reach. Cached full links must choose
+/// the same instruction and slot contents as a fresh link at every step.
 #[test]
 fn x86_64_got_load_rechecks_reach_after_incremental_layout_changes() {
     if !have_tools() {
@@ -100,7 +100,7 @@ fn x86_64_got_load_rechecks_reach_after_incremental_layout_changes() {
         "main.o",
         "far.o",
     ];
-    for size in [0x1000, 0x9000_0000, 0x1000] {
+    for size in [0x1000_u64, 0x9000_0000, 0x1000] {
         compile_asm(dir, triple, "pad", &format!(".globl _pad\n.zerofill __DATA,__bss,_pad,{size},4\n"));
         link(dir, &args, false);
         fresh_equal(dir, &args);
@@ -138,7 +138,7 @@ fn arm64_small_selector_stub_loads_the_selector_and_branches_to_dispatcher() {
     for (options, width) in
         [(&["-objc_stubs_fast", "-objc_stubs_small"][..], 12), (&["-objc_stubs_small", "-objc_stubs_fast"][..], 32)]
     {
-        let mut args = vec!["-static", "-e", "_main"];
+        let mut args = vec!["-dylib"];
         args.extend_from_slice(options);
         let (exe, result) = t.link(&[&obj], &args);
         assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
@@ -187,8 +187,6 @@ fn retained_weak_exports_keep_both_weak_header_flags_without_references() {
                 "macos",
                 "13",
                 "13",
-                "-no_uuid",
-                "-no_adhoc_codesign",
                 fixups,
                 "weak.o",
                 "edit.o",

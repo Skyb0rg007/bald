@@ -80,6 +80,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         }
     };
     match kw {
+        "memory-seal" | "nomemory-seal" if !lld => z.flags.memory_seal = Some(kw == "memory-seal"),
         // The last of these and `-z nognustack` wins, as in ld.lld.
         "execstack" | "noexecstack" => {
             z.execstack = Some(kw == "execstack");
@@ -333,6 +334,8 @@ pub fn lld_ignores_z(kw: &str) -> bool {
     matches!(
         kw,
         "execstack-if-needed"
+            | "memory-seal"
+            | "nomemory-seal"
             | "unique-symbol"
             | "nounique-symbol"
             | "unique"

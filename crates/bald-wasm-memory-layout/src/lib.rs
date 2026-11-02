@@ -38,8 +38,11 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     bald_wasm_global_order::order(objects, &mut live_globals, resolve)?;
     let functions = live_code.into_sorted_positions();
     let mut function_ids = RaggedTable::filled(objects.iter().map(|object| object.code.len()), None);
+    // No-GC output always retains the constructor dispatcher. Reserve its
+    // prefix now so ordinary links do not need a second symbol-value walk.
+    let function_start = imports.len() as u32 + u32::from(!opts.gc && !opts.relocatable);
     for (index, &(oi, ci)) in functions.iter().enumerate() {
-        function_ids[oi][ci] = Some(imports.len() as u32 + index as u32);
+        function_ids[oi][ci] = Some(function_start + index as u32);
     }
     let mut data: Vec<_> = live_data.into_sorted_positions();
     data.retain(|&(oi, di)| !objects[oi].runtime_data(di));

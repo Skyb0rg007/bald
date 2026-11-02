@@ -178,7 +178,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             // Resolve their definitions directly instead of interning every symbol
             // into a second table used solely to discover additional inputs. Stub
             // dependencies and LTO still need the normal closure below.
-            if lazy.is_empty() && !lto.dirty && stubs.is_empty() {
+            if lazy.is_empty() && lto.input_count() == 0 && !lto.dirty && stubs.is_empty() {
                 while wraps.next(opts, |name| {
                     wrap::in_objects(&objects, &active, name) || shared_definitions.contains_key(name)
                 }) {}
@@ -198,6 +198,10 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     ctors_used |= !s.local() && s.name == "__wasm_call_ctors";
                     if s.undefined() && s.weak() && stubs.contains_key(s.name) {
                         weak_stubs.insert(names.intern(s.name));
+                    }
+                    if s.undefined() && s.weak() {
+                        let id = names.intern(s.name);
+                        symbol_ids.push(i, load_order::Symbol::new(id, si, false).with_weak(true));
                     }
                     if s.undefined() && !s.weak() {
                         let id = names.intern(s.name);
@@ -661,10 +665,8 @@ fn replay(sources: &Sources<'_, '_>, generated: &[usize], mut spelled: Option<&m
     for (file, symbols) in lto.input_symbols().enumerate() {
         bitcode.start(file);
         for (index, (name, flags)) in symbols.iter().enumerate() {
-            if flags & 0x700 == 0x500 {
-                continue;
-            }
-            let definition = flags & 0x700 != 0x400;
+            let weak_reference = flags & 0x700 == 0x500;
+            let definition = !matches!(flags & 0x700, 0x400 | 0x500);
             let id = match std::str::from_utf8(name).ok().and_then(|name| names.find(name)) {
                 Some(id) => id,
                 None if definition && let Some(spelled) = spelled.as_deref_mut() => {
@@ -676,7 +678,7 @@ fn replay(sources: &Sources<'_, '_>, generated: &[usize], mut spelled: Option<&m
                 }
                 None => continue,
             };
-            bitcode.push(file, load_order::Symbol::new(id, index, definition));
+            bitcode.push(file, load_order::Symbol::new(id, index, definition).with_weak(weak_reference));
         }
     }
     // A library defines, at its position, the names no earlier one does.
@@ -787,6 +789,17 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
     if !order.unselected.is_empty() {
         *unselected = order.unselected;
         return None;
+    }
+    // Symbol insertion order differs from object layout order: lazy offers
+    // and bitcode metadata have already inserted names before their bodies.
+    for object in objects.iter_mut() {
+        object.symbol_ranks = object
+            .symbols
+            .iter()
+            .map(|symbol| {
+                names.find(symbol.name).and_then(|id| order.symbol_ranks.get(id).copied()).unwrap_or(usize::MAX)
+            })
+            .collect();
     }
     for object in objects.iter_mut() {
         object.shared_weak.clear();

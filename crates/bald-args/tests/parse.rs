@@ -1300,3 +1300,32 @@ fn lld_search_paths_expand_only_equals_sysroot_marker() {
     assert!(!dirs.is_empty());
     assert!(dirs.chunks(3).all(|chunk| chunk == expected));
 }
+
+#[test]
+fn gnu_package_metadata_decodes_named_escapes_and_preserves_unknown_ones() {
+    let escaped =
+        r#"--package-metadata=%[lbrace]%[quot]key%[quot]:%[quot]%[space]%[rbrace]%GG%[unknown]%%[quot]%[rbrace]"#;
+    let args = ok(&[escaped, "a.o"]);
+    assert_eq!(args.elf.layout.package_metadata.as_deref(), Some(r#"{"key":" }%GG%[unknown]%"}"#));
+}
+
+#[test]
+fn memory_seal_options_use_the_last_explicit_request() {
+    for (options, expected) in [
+        (&["-z", "memory-seal"][..], Some(true)),
+        (&["-z", "memory-seal", "-z", "nomemory-seal"][..], Some(false)),
+        (&["-z", "nomemory-seal", "-z", "memory-seal"][..], Some(true)),
+        (&[][..], None),
+    ] {
+        let mut options = options.to_vec();
+        options.push("a.o");
+        assert_eq!(ok(&options).elf.linking.z_flags.memory_seal, expected);
+    }
+}
+
+#[test]
+fn lld_does_not_request_gnu_memory_sealing() {
+    for keyword in ["memory-seal", "nomemory-seal"] {
+        assert_eq!(ok(&["-flavor", "gnu", "-z", keyword, "a.o"]).elf.linking.z_flags.memory_seal, None);
+    }
+}

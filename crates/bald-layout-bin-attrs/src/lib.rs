@@ -532,6 +532,15 @@ pub fn is_or_and_property(pr_type: u32) -> bool {
     pr_type == GNU_PROPERTY_X86_AND_LO || (GNU_PROPERTY_X86_OR_AND_LO..=GNU_PROPERTY_X86_OR_AND_HI).contains(&pr_type)
 }
 /// GNU ld raises the stack property when it already has a property note.
+/// GNU memory sealing is a zero-payload property, sorted before target features.
+pub fn memory_seal(properties: &mut Vec<bald_layout_records::GnuProperty>, seal: bool) {
+    properties.retain(|property| property.kind != 3);
+    if seal {
+        let at = properties.partition_point(|property| property.kind < 3);
+        properties.insert(at, bald_layout_records::GnuProperty { kind: 3, value: 0, upper: 0, size: 0, tail: 0 });
+    }
+}
+
 pub fn stack_size(properties: &mut Vec<bald_layout_records::GnuProperty>, size: u64, elf32: bool, input_note: bool) {
     if size == 0 || properties.is_empty() && !input_note {
         return;

@@ -32,7 +32,9 @@ pub fn scan_ranks(inputs: &[Input<'_>], base: u32) -> Vec<u32> {
 /// The base for inputs read after `preceding` (a plugin's or `.deplibs`
 /// libraries): past every command-line rank and every one of theirs.
 pub fn rank_after(preceding: &[RawInput<'_>]) -> u32 {
-    preceding.iter().map(unit_rank).fold(1 << 31, u32::max)
+    // MAX - 1 is the synthetic PPC64 save/restore member's trailing rank,
+    // which stays after libraries added later rather than consuming scan space.
+    preceding.iter().map(unit_rank).filter(|&rank| rank != u32::MAX - 1).fold(1 << 31, u32::max)
 }
 
 /// A unit's rank, as `Origin::rank`.
@@ -138,6 +140,34 @@ pub fn rescan_after_plugin(kept: &[RawInput<'_>], generated_at: usize, claimed_m
 #[cfg(test)]
 mod tests {
     use super::Renumber;
+
+    #[test]
+    fn synthetic_trailing_members_leave_room_for_later_libraries() {
+        let synthetic = bald_input_types::MemberUnit {
+            grouped: false.into(),
+            has_deplibs: false,
+            name: "synthetic",
+            archive_name_len: 0,
+            rank: u32::MAX - 1,
+            read_until: 0.into(),
+            data: &[],
+            syms: &[],
+            meta: &[],
+        };
+        let ordinary = bald_input_types::MemberUnit {
+            grouped: false.into(),
+            has_deplibs: false,
+            name: "ordinary",
+            archive_name_len: 1,
+            rank: (1 << 31) + 2048,
+            read_until: 0.into(),
+            data: &[],
+            syms: &[],
+            meta: &[],
+        };
+        let units = [bald_input_types::RawInput::Member(&synthetic), bald_input_types::RawInput::Member(&ordinary)];
+        assert_eq!(super::rank_after(&units), ordinary.rank);
+    }
 
     #[test]
     fn prepared_deferred_entries_retain_exact_original_rank_history() {

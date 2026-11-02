@@ -223,7 +223,16 @@ fn gnu_ibt_plt_stubs_are_recognised_by_binutils() {
     let t = TestDir::new();
     let source = "#include <stdio.h>\n#include <stdlib.h>\n\
         int main(int c, char **v) { char *p = malloc(c + 8); p[0] = 0; puts(v[0]); free(p); return 0; }\n";
-    let image = gcc_link_ok(&t, "gcc", "ibtplt", source, &["-fcf-protection=full"]);
+    // Keep all three intended imports: GCC otherwise eliminates the allocation
+    // and free as an unused builtin pair at -O2. Explicitly request IBT too:
+    // host startup objects may lack the property and clear its AND merge.
+    let image = gcc_link_ok(
+        &t,
+        "gcc",
+        "ibtplt",
+        source,
+        &["-fcf-protection=full", "-fno-builtin-malloc", "-fno-builtin-free", "-Wl,-z,ibt"],
+    );
     let notes = readelf(&["-n"], &image);
     assert!(notes.contains("IBT"), "output is not IBT-marked:\n{notes}");
     let out = Command::new("objdump").arg("-d").arg(&image).output().unwrap();

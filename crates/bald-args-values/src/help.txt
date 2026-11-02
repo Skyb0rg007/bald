@@ -32,6 +32,7 @@ OPTIONS:
     --file-alignment/--section-alignment <n>  Set PE layout alignment
     --pdb <file>    Write a PE CodeView record and matching source-level PDB
     --out-implib <file>  Write a PE import library for DLL exports
+    --enable-auto-import, --disable-auto-import  Control MinGW data auto-import
     --output-def <file>  Write a module-definition file for DLL exports
     --export <spec>      Export a PE symbol (also accepts /EXPORT:<spec>)
     /DEF:<file>          Read exports from a PE module-definition file

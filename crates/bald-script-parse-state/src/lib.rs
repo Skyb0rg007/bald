@@ -191,6 +191,10 @@ impl Acc {
             } else {
                 vec![Insert { start: 0, after: true, section: Default::default(), end: self.commands.len() }]
             };
+            let gnu_replacing = !st.lld
+                && inserts.last().is_some_and(|insert| {
+                    self.commands[insert.end..].iter().any(|command| matches!(command, Command::Output(_)))
+                });
             let mut sections = Sections::from_parsed(
                 self.commands,
                 st.spec_flags,
@@ -206,7 +210,7 @@ impl Acc {
             if seed_unchanged {
                 sections.seed_assignments(st.overlay_selection);
             }
-            if st.lld && self.replacing_sections {
+            if st.lld && self.replacing_sections || gnu_replacing {
                 if st.defer_inserts {
                     sections.pending_inserts = true;
                 } else {

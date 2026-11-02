@@ -471,7 +471,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         magic: args.elf.layout.magic,
         // GNU ld's `-z noseparate-code` maps read-only data with the code,
         // whatever `--rosegment` says; lld keeps its R segment.
-        rosegment: args.elf.layout.rosegment
+        rosegment: (!args.elf.linking.ld_lld || args.elf.layout.rosegment)
             && (args.elf.linking.ld_lld
                 || args.elf.layout.control.builtin_separate_code(arch, args.elf.optimization.execute_only)
                     != SeparateCode::Off),
@@ -485,6 +485,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         memtag: args.elf.optimization.memtag,
         cet: args.elf.linking.z_flags.cet,
         property_stack_size: args.elf.linking.z_flags.stack_size.unwrap_or(0),
+        memory_seal: args.elf.linking.z_flags.memory_seal,
         execute_only: args.elf.optimization.execute_only,
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
         dead_reloc: &args.elf.linking.z_flags.dead_reloc,

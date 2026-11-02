@@ -890,8 +890,23 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             weak_functions,
         )
     };
+    let imports_before_weak = imports.len();
     if opts.shared {
         bald_wasm_import_names::weak_calls(opts, &objects, &symbols, called_directly(), &type_maps, &mut imports)?;
+    }
+    if imports.len() > 1
+        && (imports.len() != imports_before_weak || objects.iter().any(|object| !object.symbol_ranks.is_empty()))
+        && let Some(map) =
+            bald_wasm_import_names::function_order::reorder(opts, &objects, &active, &import_names, &mut imports)
+    {
+        for &r in &symbols {
+            if objects[r.0].symbols[r.1].kind == 0
+                && let Some(&value) = values.get(&r)
+                && let Some(&index) = map.get(value as usize)
+            {
+                values.insert(r, u64::from(index));
+            }
+        }
     }
     timer.phase("wasm-imports");
     Ok(Imports {

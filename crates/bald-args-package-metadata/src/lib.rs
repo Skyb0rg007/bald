@@ -25,6 +25,22 @@ pub fn parse_package_metadata(
         percent_bytes(text, |_| {})?;
         return Ok(Some(text.to_string()));
     }
+    let decoded;
+    let text = if text.as_bytes().contains(&b'%') {
+        let mut bytes = Vec::with_capacity(text.len());
+        gnu_percent_bytes(text, |byte| bytes.push(byte));
+        if let Some(end) = bytes.iter().position(|byte| *byte == 0) {
+            bytes.truncate(end);
+        }
+        let Ok(value) = String::from_utf8(bytes) else {
+            diagnostics.warn(format_args!("--package-metadata is not valid UTF-8; ignoring"));
+            return Ok(None);
+        };
+        decoded = value;
+        decoded.as_str()
+    } else {
+        text
+    };
     if check_package_metadata(text).is_err() {
         diagnostics.warn(format_args!("--package-metadata is not valid JSON; ignoring"));
         return Ok(None);
@@ -215,4 +231,35 @@ fn percent_bytes(text: &str, mut emit: impl FnMut(u8)) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn gnu_percent_bytes(text: &str, mut emit: impl FnMut(u8)) {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        let mut byte = bytes[at];
+        if byte == b'%' {
+            let hex = |index| bytes.get(index).and_then(|byte| (*byte as char).to_digit(16));
+            if let Some((hi, lo)) = hex(at + 1).zip(hex(at + 2)) {
+                byte = (hi * 16 + lo) as u8;
+                at += 2;
+            } else {
+                for (name, decoded) in [
+                    (b"%[comma]".as_slice(), b','),
+                    (b"%[lbrace]", b'{'),
+                    (b"%[rbrace]", b'}'),
+                    (b"%[quot]", b'"'),
+                    (b"%[space]", b' '),
+                ] {
+                    if bytes[at..].starts_with(name) {
+                        byte = decoded;
+                        at += name.len() - 1;
+                        break;
+                    }
+                }
+            }
+        }
+        emit(byte);
+        at += 1;
+    }
 }

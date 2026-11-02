@@ -967,7 +967,8 @@ fn read_only_loads_without_code_stay_non_executable() {
             "{flavor:?} {args:?}: {l:x?}"
         );
         assert_eq!(holder(".text").flags, "RE", "{flavor:?} {args:?}: {l:x?}");
-        assert_eq!(holder(".rodata").flags, "RE", "{flavor:?} {args:?}: {l:x?}");
+        let rodata_flags = if flavor.is_empty() && args.contains(&"--no-rosegment") { "R" } else { "RE" };
+        assert_eq!(holder(".rodata").flags, rodata_flags, "{flavor:?} {args:?}: {l:x?}");
     }
 }
 

@@ -330,11 +330,15 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     put32(file, opt + 16, encoded_entry_rva);
     put32(file, opt + 20, encoded_base_of_code);
     if pe32 {
-        // BaseOfData: the first section that is not code.
-        let base_of_data = encoded_sections
-            .iter()
-            .find(|encoded| section_flags(&outsecs[encoded.output_index.index()]) & 0x20 == 0)
-            .map_or(0, |encoded| encoded.rva);
+        // BFD names .data specifically; LLD leaves this PE32 field zero.
+        let base_of_data = if opts.gnu_ld {
+            encoded_sections
+                .iter()
+                .find(|encoded| outsecs[encoded.output_index.index()].name == b".data")
+                .map_or(0, |encoded| encoded.rva)
+        } else {
+            0
+        };
         let image_base =
             u32::try_from(opts.optional.image_base).map_err(|_| invariant("a 32-bit image's base exceeds u32"))?;
         put32(file, opt + 24, base_of_data);
