@@ -83,37 +83,49 @@ fn armv6m_plt_and_iplt_entries_use_only_thumb1_instructions() {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
-    let triple = "thumbv6m-none-eabi";
-    let cases: [(&str, &str, &[&str], &[&str]); 2] = [
-        ("plt", "extern int ext(int);\nint f(int x) { return ext(x) + 1; }\n", &["-fPIC"], &["-shared"]),
-        (
-            "iplt",
-            "static int impl(int x) { return x + 1; }\n\
-             static int (*resolve(void))(int) { return impl; }\n\
-             int ifn(int x) __attribute__((ifunc(\"resolve\")));\n\
-             int _start(void) { return ifn(3); }\n",
-            &[],
-            &["-static", "-e", "_start"],
-        ),
-    ];
-    for (section, source, cflags, ldflags) in cases {
-        let obj = clang(dir.path(), triple, &format!("{section}.c"), source, cflags);
-        let out_path = dir.path().join(format!("{section}.out"));
-        let out = bald(ldflags, &[&obj], &out_path);
-        if !out.status.success() {
-            // Refusing the link, as GNU ld does, is acceptable.
-            continue;
+    for triple in ["thumbv6m-none-eabi", "thumbv8m.base-none-eabi"] {
+        let cases: [(&str, &str, &[&str], &[&str]); 2] = [
+            ("plt", "extern int ext(int);\nint f(int x) { return ext(x) + 1; }\n", &["-fPIC"], &["-shared"]),
+            (
+                "iplt",
+                ".syntax unified\n.thumb\n.text\n.globl _start,ifn,resolve\n\
+                 .type impl,%function\n.thumb_func\nimpl: adds r0, #1\n bx lr\n\
+                 .type resolve,%function\n.thumb_func\nresolve: ldr r0, 1f\n bx lr\n\
+                 .p2align 2\n1: .word impl\n\
+                 .type ifn,%gnu_indirect_function\n.set ifn,resolve\n\
+                 .type _start,%function\n.thumb_func\n_start: bl ifn\n bx lr\n",
+                &[],
+                &["-static", "-e", "_start"],
+            ),
+        ];
+        for (section, source, cflags, ldflags) in cases {
+            let obj = if section == "iplt" {
+                let arch = if triple == "thumbv6m-none-eabi" { "armv6-m" } else { "armv8-m.base" };
+                assemble(dir.path(), triple, "iplt.s", &format!(".arch {arch}\n{source}"))
+            } else {
+                clang(dir.path(), triple, "plt.c", source, cflags)
+            };
+            let out_path = dir.path().join(format!("{section}.out"));
+            let out = bald(ldflags, &[&obj], &out_path);
+            if !out.status.success() {
+                assert!(
+                    String::from_utf8_lossy(&out.stderr).contains("Thumb-1"),
+                    "unexpected refusal: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                continue;
+            }
+            let section_name = format!(".{section}");
+            let insns = disassemble(&out_path, triple, &section_name);
+            assert!(!insns.is_empty(), "{section_name}: no instructions found");
+            let bad: Vec<&String> = insns.iter().filter(|line| line.contains("<unknown>")).collect();
+            assert!(
+                bad.is_empty(),
+                "{section_name} of an ARMv6-M {} holds instructions ARMv6-M does not have:\n{}",
+                if section == "plt" { "shared library" } else { "static executable" },
+                bad.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n")
+            );
         }
-        let section_name = format!(".{section}");
-        let insns = disassemble(&out_path, triple, &section_name);
-        assert!(!insns.is_empty(), "{section_name}: no instructions found");
-        let bad: Vec<&String> = insns.iter().filter(|line| line.contains("<unknown>")).collect();
-        assert!(
-            bad.is_empty(),
-            "{section_name} of an ARMv6-M {} holds instructions ARMv6-M does not have:\n{}",
-            if section == "plt" { "shared library" } else { "static executable" },
-            bad.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n")
-        );
     }
 }
 
@@ -150,26 +162,30 @@ fn ppc64_conditional_branch_to_misaligned_target_is_refused() {
     let dir = tempfile::tempdir().expect("temp dir");
     let lld = dir.path().join("ld.lld");
     std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).expect("symlink ld.lld");
-    for (triple, insn) in [
-        ("powerpc64le-linux-gnu", "beq 0, T"),
-        ("powerpc64-linux-gnu", "beq 0, T"),
-        ("powerpc64le-linux-gnu", "beq+ 0, T"),
-        ("powerpc64le-linux-gnu", "b T"),
-    ] {
-        let obj = assemble(dir.path(), triple, "branch.s", &format!(".text\n{insn}\n"));
-        let out_path = dir.path().join("branch.out");
-        let out = Command::new(&lld)
-            .env("BALD_CACHE", "0")
-            .args(["-e", "0", "-Ttext=0x10010000", "--defsym=T=0x10010102"])
-            .arg(&obj)
-            .arg("-o")
-            .arg(&out_path)
-            .output()
-            .expect("run bald as ld.lld");
-        assert!(
-            !out.status.success(),
-            "{triple} `{insn}` to 0x10010102 linked; the branch cannot reach a target that is not \
+    for target in ["0x10010102", "0x10020102"] {
+        for (triple, insn) in [
+            ("powerpc64le-linux-gnu", "beq 0, T"),
+            ("powerpc64-linux-gnu", "beq 0, T"),
+            ("powerpc64le-linux-gnu", "beq+ 0, T"),
+            ("powerpc64-linux-gnu", "beq- 0, T"),
+            ("powerpc64le-linux-gnu", "b T"),
+        ] {
+            let obj = assemble(dir.path(), triple, "branch.s", &format!(".text\n{insn}\n"));
+            let out_path = dir.path().join("branch.out");
+            let definition = format!("--defsym=T={target}");
+            let out = Command::new(&lld)
+                .env("BALD_CACHE", "0")
+                .args(["-e", "0", "-Ttext=0x10010000", &definition])
+                .arg(&obj)
+                .arg("-o")
+                .arg(&out_path)
+                .output()
+                .expect("run bald as ld.lld");
+            assert!(
+                !out.status.success(),
+                "{triple} `{insn}` to {target} linked; the branch cannot reach a target that is not \
              4-byte aligned"
-        );
+            );
+        }
     }
 }

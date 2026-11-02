@@ -221,7 +221,10 @@ impl<'a, 'link> Calls<'a, 'link> {
     /// interworking cannot be encoded as an unassisted conditional branch.
     #[inline(always)]
     pub fn local_branch(&self, file: usize, obj: &ObjectFile, rela: &Rela, sym: usize, value: u64) -> Result<u64> {
-        let value = self.code_address(file, obj, sym, rela.r_addend)?.unwrap_or(value) & !3;
+        let value = self.code_address(file, obj, sym, rela.r_addend)?.unwrap_or(value);
+        if value & 3 != 0 {
+            anyhow::bail!("{}: ppc64 branch target {value:#x} is not 4-byte aligned", obj.name);
+        }
         let symbol = &obj.symbols[sym];
         let flags = self.flags(file, obj, sym);
         let global = sym >= obj.first_global;

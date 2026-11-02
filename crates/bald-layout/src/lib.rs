@@ -679,6 +679,13 @@ fn prepare<'link>(
         )
     };
     let mut shape = shape?;
+    if dynamic_options.output.arm_thumb
+        && bin.metadata.arm_attributes.is_some_and(|a| !bald_elf_arm::branch::has_thumb2(a.cpu_arch))
+        && (!shape.iplt.keys.is_empty()
+            || shape.dyn_info.as_ref().is_some_and(|info| info.layout.plt.entries().is_some()))
+    {
+        return Err(bald_error::unsupported("Thumb-1 PLT/IPLT generation is not supported"));
+    }
     if shape.dyn_info.as_ref().is_some_and(|info| info.layout.input_relocations.is_some()) {
         bald_layout_dyn_claims::refresh(&bin.script_plans, &mut bin.outsecs, &mut bin.placements)?;
     }
