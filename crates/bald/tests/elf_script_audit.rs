@@ -85,7 +85,8 @@ fn orphan_init_array_merges_into_data_only_script_section() {
     for (name, size) in [(".init_array", "000010"), (".fini_array", "000010")] {
         let rows: Vec<_> = sections.lines().filter(|line| line.split_whitespace().any(|word| word == name)).collect();
         assert_eq!(rows.len(), 1, "expected one {name} output section:\n{sections}");
-        assert_eq!(rows[0].split_whitespace().nth(5), Some(size), "{name} must hold both entries:\n{sections}");
+        let fields = rows[0].split_once(']').unwrap().1;
+        assert_eq!(fields.split_whitespace().nth(4), Some(size), "{name} must hold both entries:\n{sections}");
     }
     let dump = readelf_stdout(&["-x", ".init_array"], &image);
     assert!(dump.contains("99000000 00000000 11110000 00000000"), "{dump}");
