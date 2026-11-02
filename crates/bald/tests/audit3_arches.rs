@@ -73,7 +73,7 @@ fn function(path: &Path, symbol: &str) -> Vec<(u64, String)> {
 
 /// The branch target written as the last hexadecimal operand.
 fn branch_target(insn: &str) -> Option<u64> {
-    let operand = insn.split([' ', ',']).filter(|word| word.starts_with("0x")).last()?;
+    let operand = insn.split([' ', ',']).rfind(|word| word.starts_with("0x"))?;
     u64::from_str_radix(&operand[2..], 16).ok()
 }
 
