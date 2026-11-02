@@ -92,9 +92,13 @@ impl<'a, 'link> Classes<'a, 'link> {
                 return first_type.map(|_| (allocated, false, 0));
             }
             if !output.nonalloc {
-                return first_type
-                    .map(|kind| (allocated, loaded, kind))
-                    .or_else(|| data.then_some((true, true, bald_elf_types::SHT_PROGBITS)));
+                return first_type.map(|kind| (allocated, loaded, kind)).or_else(|| {
+                    data.then_some((
+                        true,
+                        true,
+                        bald_gnu_section_policy::array_type(output.name.as_bytes(), bald_elf_types::SHT_PROGBITS),
+                    ))
+                });
             }
             if let Some(kind) = first_type {
                 Some((false, loaded, if allocated { 0 } else { kind }))

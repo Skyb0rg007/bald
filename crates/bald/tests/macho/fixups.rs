@@ -1216,3 +1216,45 @@ fn classic_weak_locations_rebase_their_default_definitions() {
         }
     }
 }
+
+/// An x86_64 `X86_64_RELOC_GOT_LOAD` against an absolute symbol must keep its
+/// GOT load. Relaxing `movq _abs@GOTPCREL(%rip)` to `leaq _abs(%rip)` makes the
+/// value RIP-relative, so it moves with the image slide (and in a dylib can
+/// even fail as out of range). The arm64 path already keeps the GOT slot.
+#[test]
+fn x86_64_got_load_of_absolute_symbol_is_not_relaxed() {
+    if !have_tools() {
+        eprintln!("skipping: Mach-O cross toolchain unavailable");
+        return;
+    }
+    for (binding, separate) in [(".globl _abs_sym", false), ("", false), (".globl _abs_sym", true)] {
+        let t = Md::new();
+        let definition = format!("{binding}\n_abs_sym = 0x321\n");
+        let mut source = String::from(
+            ".section __TEXT,__text,regular,pure_instructions\n.globl _get\n_get:\n\
+             movq _abs_sym@GOTPCREL(%rip), %rax\nretq\n.subsections_via_symbols\n",
+        );
+        if !separate {
+            source.push_str(&definition);
+        }
+        let mut objects = vec![t.cc_for("x86_64-apple-macos11", "abs.s", &source)];
+        if separate {
+            objects.push(t.cc_for("x86_64-apple-macos11", "def.s", &definition));
+        }
+        let refs: Vec<_> = objects.iter().map(|p| p.as_path()).collect();
+        let image = t.link_ok(&refs, &["-dylib"]);
+        let d = std::fs::read(&image).unwrap();
+        let get = sym_addr(&image, "_get");
+        let text = section(&d, "__text").expect("no __text");
+        let at = text.file_offset as usize + (get - text.address) as usize;
+        assert_eq!(&d[at..at + 2], &[0x48, 0x8b], "GOT load relaxed to a slide-relative leaq:\n{}", objdump_d(&image));
+        let slot = get + 7 + u64::from(le32(&d, at + 3));
+        let got = macho_sections(&d)
+            .1
+            .into_iter()
+            .find(|s| s.address <= slot && slot < s.address + s.size)
+            .expect("no GOT slot");
+        let value = le64(&d, got.file_offset as usize + (slot - got.address) as usize);
+        assert_eq!(value, 0x321, "absolute GOT slot must hold the raw value:\n{}", objdump_d(&image));
+    }
+}

@@ -13345,6 +13345,7 @@ dependencies = [
  "bald-pe-write-prepare",
  "bald-pe-write-types",
  "bald-rayon",
+ "rustc-hash",
 ]
 
 [[package]]

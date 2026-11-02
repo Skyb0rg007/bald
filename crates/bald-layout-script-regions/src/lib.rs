@@ -564,7 +564,7 @@ pub fn advance_load_region(
     if let Some(index) = lma_region
         && size != 0
         && (allocated || lld || output.is_some_and(|o| o.align_with_input))
-        && (lld || contains_address(&regions[index], lma))
+        && (lld || output.is_some_and(|o| o.lma_region.is_some()) || contains_address(&regions[index], lma))
         && (!outsec.is_nobits() || lld || output.is_some_and(|o| o.align_with_input))
     {
         let shared = lld && lma_region == vma_region;
