@@ -17,6 +17,7 @@ pub struct Demands {
     pub imports: Vec<(GlobalId, ImportKind)>,
     pub absolute: Vec<SectionRelocationId>,
     pub has_auth_data: bool,
+    pub has_pc_relative_imports: bool,
     /// ppc64: a Power10 call goes through the PLT (`ScanResult::notoc_plt`).
     pub notoc_plt: bool,
     /// ppc64: a TOC-relative reference (`ScanResult::toc_base`).
@@ -41,6 +42,7 @@ impl Demands {
             imports: Vec::new(),
             absolute: Vec::new(),
             has_auth_data: false,
+            has_pc_relative_imports: false,
             notoc_plt: false,
             toc_base: false,
             relaxed_imports: Vec::new(),
@@ -62,6 +64,7 @@ impl Demands {
         self.imports.extend(other.imports);
         self.absolute.extend(other.absolute);
         self.has_auth_data |= other.has_auth_data;
+        self.has_pc_relative_imports |= other.has_pc_relative_imports;
         self.notoc_plt |= other.notoc_plt;
         self.toc_base |= other.toc_base;
         self.relaxed_imports.extend(other.relaxed_imports);
@@ -77,6 +80,7 @@ impl Demands {
             imports: self.imports,
             absolute_sites: self.absolute,
             has_auth_data: self.has_auth_data,
+            has_pc_relative_imports: self.has_pc_relative_imports,
             notoc_plt: self.notoc_plt,
             toc_base: self.toc_base,
             relaxed_imports: self.relaxed_imports,

@@ -155,6 +155,7 @@ pub fn build_dynamic_shape(
         naked_dynamic_imports,
         mut abs64_sites,
         auth_data_sites,
+        has_pc_relative_imports,
         notoc_plt,
         toc_base,
     } = inputs::collect(files, dsos, access.get(), outsecs, (placements, folds), opts.scan, pre)?;
@@ -290,7 +291,7 @@ pub fn build_dynamic_shape(
     finalize_global_flags(files, access.get(), base_relative_dynamic, dynamic.preemptible(), &mut global_flags);
     if !opts.output.lld
         && dynamic.metadata().is_some_and(|m| !m.copies.is_empty() || m.canonical_plts.iter().next().is_some())
-        && (opts.output.arch == bald_elf_types::Arch::X86_64 || import_order.iter().any(|g| import_flags[g].size()))
+        && (has_pc_relative_imports || import_order.iter().any(|g| import_flags[g].size()))
     {
         bald_layout_dyn_inputs::sizes::local_definitions(
             opts.output.arch,

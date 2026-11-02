@@ -33,6 +33,8 @@ pub struct ScanResult {
     pub absolute_sites: Vec<SectionRelocationId>,
     /// This file has authenticated AArch64 data words in `absolute_sites`.
     pub has_auth_data: bool,
+    /// GNU x86 PC-relative loader words may settle locally after COPY selection.
+    pub has_pc_relative_imports: bool,
     /// ppc64: a Power10 call (`R_PPC64_REL24_NOTOC`) goes through the PLT.
     /// Such a call enters with no TOC pointer in r2, so the loader must not
     /// bind it to a local entry point (`DT_PPC64_OPT`'s multi-TOC bit).

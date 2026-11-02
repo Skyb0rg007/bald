@@ -214,6 +214,7 @@ impl RelocScan for X86<'_> {
                                 && !dynamic_pc32(s.cx.common.resolution, global))
                         && (s.rtype() == R_X86_64_PC64 || section.writable && s.rtype() == R_X86_64_PC32) =>
                 {
+                    out.has_pc_relative_imports = true;
                     loader_site(out, s.shndx, s.index, global, ImportKind::AbsRef);
                 }
                 RK_DIRECT
@@ -354,9 +355,14 @@ fn record_interposable_import(
         _ if local_relative(s.flags, s.rtype) => {}
         R_X86_64_PC32 | R_X86_64_PC64
             if !s.cx.common.lld
-                && (s.shared() || loader_weak(s.cx, s.flags))
+                && (s.shared()
+                    || loader_weak(s.cx, s.flags)
+                    || section.writable
+                        && s.flags & GF_DYNAMIC != 0
+                        && !dynamic_pc32(s.cx.common.resolution, global))
                 && (s.rtype == R_X86_64_PC64 || section.writable) =>
         {
+            out.has_pc_relative_imports = true;
             out.absolute.push(site.expect("PC32 relocation has an input location"));
             out.import(global, ImportKind::AbsRef);
         }

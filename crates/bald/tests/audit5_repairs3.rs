@@ -232,22 +232,40 @@ fn x86_64_gnu_writable_pc_relative_word_to_copy_relocated_object_binds_to_the_co
     let lib_obj =
         mc(&t, "x86_64-linux-gnu", "lib", ".globl obj\n.data\n.type obj,@object\n.size obj,8\nobj: .quad 5\n");
     let lib = link(&t, None, "libobj.so", &["-shared"], &[&lib_obj]);
-    let main = mc(
-        &t,
-        "x86_64-linux-gnu",
-        "main",
-        ".globl _start\n.text\n_start: mov obj(%rip), %eax\n ret\n.data\n.long obj - .\n.quad obj - .\n",
-    );
     let mut bad = Vec::new();
-    for mode in ["-no-pie", "-pie"] {
-        let args = [mode, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"];
-        let image = link(&t, None, "copy.out", &args, &[&main, &lib]);
-        let relocs = dyn_relocs(&image);
-        if relocs != [("R_X86_64_COPY".to_owned(), "obj".to_owned())] {
-            bad.push(format!("{mode}: {relocs:?}"));
+    // An absolute global selects the full PIE scanner. Both scanner paths
+    // must leave writable-only imports dynamic and settle them when code
+    // also requires a COPY, for both PC32 and PC64 fields.
+    for absolute in [false, true] {
+        for copy in [false, true] {
+            let body = if copy { "mov obj(%rip), %eax\n ret" } else { "ret" };
+            let marker = if absolute { ".globl absolute_marker\nabsolute_marker = 7\n" } else { "" };
+            let main = mc(
+                &t,
+                "x86_64-linux-gnu",
+                "main",
+                &format!("{marker}.globl _start\n.text\n_start: {body}\n.data\n.long obj - .\n.quad obj - .\n"),
+            );
+            for mode in ["-no-pie", "-pie"] {
+                let args = [mode, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"];
+                let image = link(&t, None, "copy.out", &args, &[&main, &lib]);
+                let relocs = dyn_relocs(&image);
+                let expected: Vec<_> =
+                    if copy { ["R_X86_64_COPY"].as_slice() } else { ["R_X86_64_PC32", "R_X86_64_PC64"].as_slice() }
+                        .iter()
+                        .map(|kind| ((*kind).to_owned(), "obj".to_owned()))
+                        .collect();
+                if relocs != expected {
+                    bad.push(format!("{mode}, absolute={absolute}, copy={copy}: {relocs:?}"));
+                }
+            }
         }
     }
-    assert!(bad.is_empty(), "GNU ld 2.44 writes only R_X86_64_COPY obj:\n{}", bad.join("\n"));
+    assert!(
+        bad.is_empty(),
+        "GNU ld 2.44 binds writable PC-relative words dynamically unless code requires COPY:\n{}",
+        bad.join("\n")
+    );
 }
 
 /// Severity: wrong-output. Input: compiler-generated.
