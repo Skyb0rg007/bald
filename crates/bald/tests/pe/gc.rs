@@ -155,18 +155,37 @@ fn gc_does_not_follow_relocations_in_dead_functions() {
         return;
     }
     let t = P::new();
-    let obj = t.cc_flags(
-        "x86_64-pc-windows-msvc",
-        "dead.c",
-        r"
+    let source = r"
 int unavailable(void);
 int unused_function(void) { return unavailable(); }
 int mainCRTStartup(void) { return 42; }
-",
-        &["-O0", "-ffunction-sections"],
+";
+    let obj = t.cc_flags("x86_64-pc-windows-msvc", "dead.c", source, &["-O0", "-ffunction-sections"]);
+    let no_unwind = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "dead-no-unwind.c",
+        source,
+        &["-O0", "-ffunction-sections", "-fno-asynchronous-unwind-tables"],
     );
-    link(&t, "dead.exe", &[&obj], &["--gc-sections"]);
-    let error = run_err(bald("mainCRTStartup", &t.path("all.exe")).arg("--no-gc-sections").arg(&obj));
+    link(&t, "dead.exe", &[&no_unwind], &["--gc-sections"]);
+    // GNU's default KEEP(.pdata*) roots this compiler-generated function,
+    // so its unavailable dependency is live even with --gc-sections.
+    let error = run_err(bald("mainCRTStartup", &t.path("gnu-gc.exe")).arg("--gc-sections").arg(&obj));
+    assert!(error.contains("unavailable"));
+    if has("x86_64-w64-mingw32-ld") {
+        let error = run_err(
+            Command::new("x86_64-w64-mingw32-ld")
+                .args(["--gc-sections", "-e", "mainCRTStartup", "-o"])
+                .arg(t.path("gnu.exe"))
+                .arg(&obj),
+        );
+        assert!(error.contains("unavailable"));
+        run(Command::new("x86_64-w64-mingw32-ld")
+            .args(["--gc-sections", "-e", "mainCRTStartup", "-o"])
+            .arg(t.path("gnu-no-unwind.exe"))
+            .arg(&no_unwind));
+    }
+    let error = run_err(bald("mainCRTStartup", &t.path("all.exe")).arg("--no-gc-sections").arg(&no_unwind));
     assert!(error.contains("unavailable"));
 }
 
