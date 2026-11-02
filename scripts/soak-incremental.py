@@ -3,8 +3,9 @@
 
 Random edit cycles over several target types. After every relink through
 the cache, the SAME inputs are linked from scratch (BALD_CACHE=0) and the
-outputs byte-compared. Any mismatch is a soundness bug; the inputs are
-preserved as a repro. Verdicts (null/patch/full) are tallied so we can see
+outputs byte-compared for byte-preserving routes. Driver links can re-place
+functions into owned reserves, so their execution is compared instead. Any
+mismatch preserves the inputs as a repro. Verdicts are tallied so we can see
 the fast paths actually firing.
 """
 import os, random, subprocess, sys, shutil, tempfile
@@ -36,6 +37,8 @@ def run(cmd, cwd, env=None):
     return subprocess.run(cmd, cwd=cwd, env=e, capture_output=True, text=True)
 
 def verdict(stderr):
+    if "bald: replace-link" in stderr:
+        return "replace"
     if "bald: null-link" in stderr:
         return "null"
     if "bald: patch-link" in stderr:
@@ -44,12 +47,13 @@ def verdict(stderr):
 
 class Target:
     """One linked artifact plus its regeneration rules."""
+    oracle = "byte-identical"
     def __init__(self, name, cycles):
         self.name, self.cycles = name, cycles
         self.dir = os.path.join(ROOT, name)
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir)
-        self.tally = {"null": 0, "patch": 0, "full": 0}
+        self.tally = {"null": 0, "patch": 0, "replace": 0, "full": 0}
 
     def cc(self, fname, src, flags):
         with open(os.path.join(self.dir, fname), "w") as f:
@@ -73,6 +77,18 @@ class Target:
         b = open(os.path.join(self.dir, "scratch.bin"), "rb").read()
         if a != b:
             print(f"MISMATCH in {self.name} — repro preserved in {self.dir}")
+            sys.exit(1)
+
+    def check_execution(self, out, scratch_cmd):
+        r = run(scratch_cmd, self.dir, env={"BALD_CACHE": "0"})
+        assert r.returncode == 0, r.stderr
+        actual = run(["./" + out], self.dir)
+        expected = run(["./scratch.bin"], self.dir)
+        def result(p):
+            return p.returncode, p.stdout, p.stderr
+        if result(actual) != result(expected):
+            print(f"MISMATCH in {self.name} — repro preserved in {self.dir}")
+            print(f"cached: {result(actual)!r}; scratch: {result(expected)!r}")
             sys.exit(1)
 
 class StaticExe(Target):
@@ -174,6 +190,7 @@ class SharedLib(Target):
 
 class DriverPie(Target):
     """gcc-driver dynamic PIE: crt files, libc, un-exported globals."""
+    oracle = "execution-equivalent"
     FLAGS = ["-O1", "-ffunction-sections"]
 
     def prep(self):
@@ -200,10 +217,11 @@ class DriverPie(Target):
         assert run(["./out"], self.dir).returncode == 0
         scr = ["gcc", "-B./ld", "-Wl,--incremental", "f0.o", "main.o",
                "-o", "scratch.bin"]
-        self.check_identity("out", scr)
+        self.check_execution("out", scr)
 
 class CppThrow(Target):
     """g++ static with exceptions: throw through edited middle frames."""
+    oracle = "execution-equivalent"
     FLAGS = ["-O1", "-ffunction-sections"]
 
     def prep(self):
@@ -242,7 +260,7 @@ class CppThrow(Target):
         assert rr.returncode == 42, f"exception not caught: {rr.returncode}"
         scr = ["g++", "-B./ld", "-static", "-Wl,--incremental", "t.o", "main.o",
                "-o", "scratch.bin"]
-        self.check_identity("out", scr)
+        self.check_execution("out", scr)
 
 
 class GcStaticExe(StaticExe):
@@ -368,5 +386,5 @@ for t in targets:
     t.prep()
     for c in range(t.cycles):
         t.cycle()
-    print(f"{t.name}: {t.cycles} cycles, verdicts {t.tally} — all byte-identical")
+    print(f"{t.name}: {t.cycles} cycles, verdicts {t.tally} — all {t.oracle}")
 print("SOAK CLEAN")
