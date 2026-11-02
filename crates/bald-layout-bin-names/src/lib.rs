@@ -176,7 +176,7 @@ impl OrphanNaming {
             shared: false,
             relocatable: false,
             merge_sections: true,
-            replacing_script: script.is_some_and(|sc| sc.insert().is_none()),
+            replacing_script: script.is_some_and(|sc| !sc.default_precedes && sc.insert().is_none()),
         }
     }
 }

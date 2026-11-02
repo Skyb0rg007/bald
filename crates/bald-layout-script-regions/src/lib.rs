@@ -391,7 +391,24 @@ pub fn insert_entry(
     let Some((insert, range)) = script.insert_groups().find(|(_, range)| range.start == command) else {
         return Ok(dot);
     };
-    if insert.after && !matches!(insert.section.as_bytes(), b".rodata" | b".eh_frame") {
+    let data_anchor = matches!(
+        insert.section.as_bytes(),
+        b".tdata"
+            | b".tbss"
+            | b".preinit_array"
+            | b".init_array"
+            | b".fini_array"
+            | b".ctors"
+            | b".dtors"
+            | b".jcr"
+            | b".data.rel.ro"
+            | b".dynamic"
+            | b".got"
+            | b".got.plt"
+            | b".data"
+            | b".data1"
+    );
+    if insert.after && !data_anchor && !matches!(insert.section.as_bytes(), b".rodata" | b".eh_frame") {
         return Ok(dot);
     }
     let order = inputs.layout.order;
@@ -413,16 +430,14 @@ pub fn insert_entry(
             inputs.layout.segments.separate_code
                 && previous.is_some_and(|s| s.flags & bald_elf_types::SHF_EXECINSTR != 0)
         }
-        b".data" => previous.is_none_or(|s| s.flags & bald_elf_types::SHF_WRITE == 0),
+        _ if data_anchor => previous.is_none_or(|s| s.flags & bald_elf_types::SHF_WRITE == 0),
         _ => false,
     };
     if !transition {
         return Ok(dot);
     }
     let page = inputs.layout.page;
-    let offset = if insert.section.as_bytes() == b".data"
-        && previous.is_some_and(|s| s.flags & bald_elf_types::SHF_EXECINSTR == 0)
-    {
+    let offset = if data_anchor && previous.is_some_and(|s| s.flags & bald_elf_types::SHF_EXECINSTR == 0) {
         address & (page - 1)
     } else {
         0
