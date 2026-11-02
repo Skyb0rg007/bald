@@ -1,0 +1,275 @@
+#![cfg(target_os = "linux")]
+//! Linker-script layouts (round 3) where bald's GNU or ld.lld personality
+//! diverges from GNU ld 2.44 or LLD 23.
+use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
+use bald_test_support_base::elf_tools::{available, readelf_stdout, sym_addr};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Link `objects` with `script` using bald under `personality` (`ld` or
+/// `ld.lld`), returning the output path.
+fn link(t: &TestDir, personality: &str, script: &str, objects: &[&Path], args: &[&str]) -> PathBuf {
+    let linker = t.path(personality);
+    if !linker.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    }
+    let script_path = t.path("script.ld");
+    std::fs::write(&script_path, script).unwrap();
+    let image = t.path("image");
+    let _ = std::fs::remove_file(&image);
+    output_ok(
+        Command::new(&linker)
+            .env("BALD_CACHE", "0")
+            .args(args)
+            .arg("-T")
+            .arg(&script_path)
+            .args(objects)
+            .arg("-o")
+            .arg(&image),
+        personality,
+    );
+    image
+}
+
+/// `(type, address, size)` of output section `name`.
+fn section(image: &Path, name: &str) -> (String, u64, u64) {
+    let table = readelf_stdout(&["-SW"], image);
+    let row = table
+        .lines()
+        .filter_map(|line| line.split_once(']').map(|(_, rest)| rest))
+        .find(|rest| rest.split_whitespace().next() == Some(name))
+        .unwrap_or_else(|| panic!("no {name}:\n{table}"));
+    let fields: Vec<&str> = row.split_whitespace().collect();
+    let hex = |text: &str| u64::from_str_radix(text, 16).unwrap();
+    (fields[1].to_string(), hex(fields[2]), hex(fields[4]))
+}
+
+/// `(vaddr, paddr, filesz, memsz)` of every program header of type `kind`.
+fn phdrs(image: &Path, kind: &str) -> Vec<(u64, u64, u64, u64)> {
+    let hex = |text: &str| u64::from_str_radix(text.trim_start_matches("0x"), 16).unwrap();
+    readelf_stdout(&["-lW"], image)
+        .lines()
+        .map(str::split_whitespace)
+        .map(Iterator::collect::<Vec<_>>)
+        .filter(|fields| fields.first() == Some(&kind))
+        .map(|fields| (hex(fields[2]), hex(fields[3]), hex(fields[4]), hex(fields[5])))
+        .collect()
+}
+
+const NOTE: &str = ".section .note.ABI-tag,\"a\",@note\n.balign 4\n.long 4,16,1\n.asciz \"GNU\"\n.long 0,3,2,0\n";
+
+/// Severity: wrong-output.
+/// GNU ld places orphans as `ldelf_place_orphan` does: with a script that
+/// names only `.text`/`.data`/`.bss`, an orphan `.rodata` goes right after
+/// `.text`, ahead of an orphan `SHT_NOTE` section that an earlier input
+/// file (crt1.o's `.note.ABI-tag`, here a separate object linked first)
+/// already put there: GNU ld 2.44 lays out `.text .rodata .note.ABI-tag
+/// .data` on x86-64, i386, AArch64 and RISC-V. bald classifies the note as
+/// a code orphan unless a `.rodata` orphan was placed *before* it, so it
+/// writes `.text .note.ABI-tag .rodata .data`: every read-only datum (and
+/// the note) moves. Incomplete repair of ac6f233ae ("Preserve generated
+/// orphan ranks and GNU script insertion order"), which covered only a
+/// `.rodata` orphan seen before the note.
+#[test]
+fn gnu_orphan_rodata_goes_ahead_of_an_earlier_orphan_note() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let note = t.obj("note.s", NOTE, &[]);
+    let main = t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start: lea msg(%rip), %rdi\n mov $60, %eax\n syscall\n\
+         .section .rodata,\"a\"\nmsg: .asciz \"hi\"\n.data\n.long 3\n",
+        &[],
+    );
+    let script = "SECTIONS { . = 0x10000; .text : { *(.text) } .data : { *(.data) } .bss : { *(.bss) } }\n";
+    let image = link(&t, "ld", script, &[&note, &main], &[]);
+    let sections = readelf_stdout(&["-SW"], &image);
+    // GNU ld 2.44: .text 0x10000, .rodata 0x1000e, .note.ABI-tag 0x10014.
+    assert_eq!(section(&image, ".rodata").1, 0x1000e, "{sections}");
+    assert_eq!(section(&image, ".note.ABI-tag").1, 0x10014, "{sections}");
+    assert_eq!(sym_addr(&image, "msg"), 0x1000e);
+}
+
+/// Severity: wrong-output.
+/// GNU ld gives a script output section the ELF type of its first input
+/// (F1119's rule), and `.eh_frame` is no exception: an `SHT_X86_64_UNWIND`
+/// `.eh_frame` input (what clang emits on x86-64) yields an
+/// `SHT_X86_64_UNWIND` output `.eh_frame`, whether a description
+/// (`.eh_frame : { *(.eh_frame) }`) or orphan placement puts it there.
+/// bald rebuilds `.eh_frame` and always types it `SHT_PROGBITS`, so section
+/// headers differ from GNU ld 2.44's for every clang-built program linked
+/// in the GNU personality. (LLD writes PROGBITS, as bald does under
+/// ld.lld.) Incomplete repair of F1119.
+#[test]
+fn gnu_script_eh_frame_keeps_its_unwind_section_type() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object =
+        t.obj("unwind.s", ".text\n.globl _start\n_start: ret\n.section .eh_frame,\"a\",@unwind\n.long 0\n", &[]);
+    for script in [
+        "SECTIONS { . = 0x10000; .text : { *(.text) } .eh_frame : { *(.eh_frame) } .data : { *(.data) } }\n",
+        "SECTIONS { . = 0x10000; .text : { *(.text) } .data : { *(.data) } .bss : { *(.bss) } }\n",
+    ] {
+        let image = link(&t, "ld", script, &[&object], &[]);
+        assert_eq!(section(&image, ".eh_frame").0, "X86_64_UNWIND", "{script}");
+    }
+}
+
+/// Severity: wrong-output.
+/// LLD's `isRelroSection` puts an output section in PT_GNU_RELRO when it
+/// holds the synthetic GOT (`sec == in.got->getParent()`), whatever the
+/// script names it: with `.mygot : { *(.got) }` (or a `.relro : {
+/// *(.data.rel.ro) *(.got) }` that gathers it) LLD 23 starts PT_GNU_RELRO
+/// at that section, in `-pie` and `-shared` output alike. Run as `ld.lld`,
+/// bald decides RELRO by output-section name only, so the renamed GOT stays
+/// writable after relocation: ld.so never write-protects the GOT, the very
+/// table RELRO exists to protect.
+#[test]
+fn lld_relro_covers_a_renamed_got() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "got.s",
+        ".text\n.globl _start\n_start: movq ext@GOTPCREL(%rip), %rax\n ret\n\
+         .data\n.globl ext\next: .quad 1\n.section .data.rel.ro,\"aw\"\n.quad ext\n",
+        &[],
+    );
+    let script = "SECTIONS { . = 0x10000 + SIZEOF_HEADERS; .text : { *(.text) } . = ALIGN(0x1000);\n\
+                  .mygot : { *(.got) } .dynamic : { *(.dynamic) } . = ALIGN(0x1000); .data : { *(.data) } }\n";
+    for kind in ["-pie", "-shared"] {
+        let image = link(&t, "ld.lld", script, &[&object], &[kind, "--no-relax"]);
+        let (_, got, size) = section(&image, ".mygot");
+        assert_ne!(size, 0);
+        let relro = phdrs(&image, "GNU_RELRO");
+        assert!(
+            relro.iter().any(|&(start, _, _, memsz)| start <= got && got < start + memsz),
+            "{kind}: PT_GNU_RELRO must cover .mygot at {got:#x}:\n{}",
+            readelf_stdout(&["-lSW"], &image)
+        );
+    }
+}
+
+/// Severity: wrong-output.
+/// LLD's `createPhdrs` walks every output section it keeps, empty ones
+/// included, and opens a new PT_LOAD at each change of flags before
+/// `removeEmptyPTLoad` drops the LOADs that hold no bytes. So an empty
+/// description with other permissions (`.mydata : { x = .; }`, flags `A`)
+/// between `.text` at 0x10000 and `.far` at 0x110000 ends `.text`'s LOAD,
+/// and `.far` gets a LOAD of its own: LLD 23 writes two `R E` LOADs and a
+/// 9 KiB file. Run as `ld.lld`, bald ignores the empty section when it
+/// groups segments and writes one `R E` LOAD that spans the 1 MiB gap
+/// (filesz 0x100001), padding the file with a megabyte of zeros; with
+/// `.far` 256 MiB away the output is 256 MiB.
+#[test]
+fn lld_empty_section_with_other_flags_ends_the_load() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "far.s",
+        ".text\n.globl _start\n_start: call far\n ret\n.section .far,\"ax\"\n.globl far\nfar: ret\n",
+        &[],
+    );
+    for gap in [".mydata : { x = .; }", ".data : { *(.data) }"] {
+        let script = format!("SECTIONS {{ .text 0x10000 : {{ *(.text) }} {gap} .far 0x110000 : {{ *(.far) }} }}\n");
+        let image = link(&t, "ld.lld", &script, &[&object], &[]);
+        let loads = phdrs(&image, "LOAD");
+        assert!(
+            loads.iter().any(|&(vaddr, _, _, _)| vaddr == 0x110000)
+                && loads.iter().all(|&(_, _, filesz, _)| filesz < 0x1000),
+            "{gap}: .far needs its own LOAD:\n{}",
+            readelf_stdout(&["-lW"], &image)
+        );
+    }
+}
+
+/// Severity: wrong-output.
+/// GNU ld's `ldelf_place_orphan` seeds its `hold[]` anchors by name and
+/// copies the hold flags into a named statement that has none, so any
+/// empty hold-named description (`.text`, `.interp`, as well as the
+/// `.rodata`/`.sdata` F1736's repair handles) becomes the anchor GNU's
+/// NOBITS orphan search picks. With `.interp : { *(.interp) }` (or an empty
+/// `.text : { *(.nothing) }`) after the code, GNU ld 2.44 puts the orphan
+/// `.bss` at 0x400001 and `.data` at 0x400009 (x86-64; AArch64 likewise).
+/// bald keeps `.data` first and `.bss` after it, so both swap addresses.
+/// Incomplete repair of F1736 (its checklist names "other hold-named"
+/// descriptions too).
+#[test]
+fn gnu_empty_hold_named_statement_anchors_orphan_bss() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("bss.s", ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n.bss\n.zero 8\n", &[]);
+    for empty in [".interp : { *(.interp) }", ".text : { *(.nothing) }"] {
+        let script = format!("SECTIONS {{ . = 0x400000; .text2 : {{ *(.text) }} {empty} .x : {{ *(.x) }} }}\n");
+        let image = link(&t, "ld", &script, &[&object], &[]);
+        let sections = readelf_stdout(&["-SW"], &image);
+        assert_eq!(section(&image, ".bss").1, 0x400001, "{empty}:\n{sections}");
+        assert_eq!(section(&image, ".data").1, 0x400009, "{empty}:\n{sections}");
+    }
+}
+
+/// Severity: wrong-output.
+/// LLD keeps the LMA offset an `AT(...)` sets (`state->lmaOffset`) until a
+/// later `AT`, `AT>` or region change replaces it; an empty output section
+/// does not reset it. So after `.data 0x2000 : AT(0x4000)`, a `.data2`
+/// following an empty `.gap` (`{ gap = .; }`, `{ *(.gap) }` or one with no
+/// inputs) still loads at 0x4008 in LLD 23 (`LOADADDR(.data2)` = 0x4008,
+/// p_paddr 0x4008), as with no `.gap` at all and as in GNU ld. Run as
+/// `ld.lld`, bald clears its load tracking at every empty section (the
+/// exception 370da03d4 carved out covers only overlay members), so
+/// `.data2` loads at its VMA 0x2008: a ROM image built from p_paddr lacks
+/// it and a startup copy loop reading `LOADADDR(.data2)` copies the wrong
+/// bytes. On AArch64 the same script makes bald fail with "internal error:
+/// planned and emitted real program-header counts differ". Incomplete
+/// repair of 370da03d4.
+#[test]
+fn lld_empty_section_keeps_the_at_load_offset() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let source = ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n.section .gap,\"aw\"\n\
+                  .section .data2,\"aw\"\n.quad 2\n";
+    let object = t.obj("lma.s", source, &[]);
+    for gap in [".gap : { gap = .; }", ".gap : { *(.gap) }", ".gap : { *(.nothing) }"] {
+        let script = format!(
+            "SECTIONS {{ .text 0x1000 : {{ *(.text) }} .data 0x2000 : AT(0x4000) {{ *(.data) }} {gap}\n\
+             .data2 : {{ *(.data2) }} lma2 = LOADADDR(.data2); }}\n"
+        );
+        let image = link(&t, "ld.lld", &script, &[&object], &[]);
+        assert_eq!(sym_addr(&image, "lma2"), 0x4008, "{gap}");
+        assert!(
+            phdrs(&image, "LOAD").iter().all(|&(vaddr, paddr, _, _)| vaddr < 0x2000 || paddr >= 0x4000),
+            "{gap}: every data LOAD loads from ROM:\n{}",
+            readelf_stdout(&["-lW"], &image)
+        );
+    }
+    if !available("aarch64-linux-gnu-as") {
+        eprintln!("skipping the AArch64 case: no aarch64-linux-gnu-as");
+        return;
+    }
+    let object = t.path("lma-a64.o");
+    let source_path = t.path("lma-a64.s");
+    std::fs::write(&source_path, source).unwrap();
+    output_ok(Command::new("aarch64-linux-gnu-as").arg("-o").arg(&object).arg(&source_path), "aarch64-linux-gnu-as");
+    let script = "SECTIONS { .text 0x1000 : { *(.text) } .data 0x2000 : AT(0x4000) { *(.data) } .gap : { gap = .; }\n\
+                  .data2 : { *(.data2) } lma2 = LOADADDR(.data2); }\n";
+    let image = link(&t, "ld.lld", script, &[&object], &[]);
+    assert_eq!(sym_addr(&image, "lma2"), 0x4008);
+}
