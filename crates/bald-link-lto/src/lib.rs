@@ -645,10 +645,11 @@ pub fn run<'link: 'options, 'options>(
         }
         let shape = BackendShape { claimed_units: values.len(), claimed_bytes, has_regular };
         let output = finish_plugin(&mut setup.plugin, values, options.plugin.kind, shape, setup.gcc_wrapper.as_mut())?;
-        anyhow::ensure!(
-            !setup.index.as_ref().is_some_and(|index| index.direct_assembly_pending()),
-            "LLVM assembly backend returned without completing its assembly-only run"
-        );
+        if let Some(index) = &setup.index
+            && index.finish_direct_output()?
+        {
+            std::process::exit(0);
+        }
         if setup.gcc {
             gcc_objects.extend(output.objects.iter().cloned());
         }

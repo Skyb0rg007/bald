@@ -126,6 +126,7 @@ impl<'link> Plan<'link> {
             let publication = bald_lto_assembly::Publication {
                 directory: directory.path().to_owned(),
                 files: self.assembly_files(&directory.path().join("assembly"))?,
+                sidecars: self.saved_stages(&directory.path().join("assembly")),
             };
             if let Some(completion) = bald_lto_assembly::register(publication)? {
                 *self.completion.borrow_mut() = Some(completion);
@@ -167,13 +168,34 @@ impl<'link> Plan<'link> {
         Ok(true)
     }
 
-    pub fn direct_assembly_pending(&self) -> bool {
-        self.completion.borrow().is_some()
+    /// Some LLVMgold modes (ThinLTO LLVM emission with saved temporaries)
+    /// return successfully instead of exiting. Publish once on that path too.
+    pub fn finish_direct_output(&self) -> Result<bool> {
+        let Some(completion) = self.completion.borrow_mut().take() else {
+            return Ok(false);
+        };
+        // Disarm before publishing: neither a failed publication nor the final
+        // process exit may let the registered callback attempt it a second time.
+        drop(completion);
+        let directory = self.staging.as_ref().context("missing direct LTO output staging")?;
+        self.finish_assembly(&directory.path().join("assembly").to_string_lossy())?;
+        Ok(true)
     }
 
     fn finish_assembly(&self, prefix: &str) -> Result<()> {
-        bald_lto_assembly::Publication { directory: PathBuf::new(), files: self.assembly_files(Path::new(prefix))? }
-            .publish()
+        bald_lto_assembly::Publication {
+            directory: PathBuf::new(),
+            files: self.assembly_files(Path::new(prefix))?,
+            sidecars: self.saved_stages(Path::new(prefix)),
+        }
+        .publish()
+    }
+
+    fn saved_stages(&self, prefix: &Path) -> Option<(PathBuf, PathBuf)> {
+        self.options
+            .iter()
+            .any(|option| option == "save-temps")
+            .then(|| (prefix.to_owned(), PathBuf::from(&self.output)))
     }
 
     fn assembly_files(&self, prefix: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
@@ -286,6 +308,11 @@ fn worker(path: &Path) -> Result<()> {
     if let Some(path) = result_path {
         return compile::publish(&path, generated);
     }
+    // LLVMgold can return after emission when saving ThinLTO temporaries.
+    // The parent validates and publishes these outputs before reporting success.
+    if options.iter().any(|option| matches!(option.as_str(), "emit-asm" | "emit-llvm")) {
+        return Ok(());
+    }
     bail!("ThinLTO index backend returned without completing its index-only run")
 }
 
@@ -311,4 +338,44 @@ pub fn maybe_run_worker(argv: &[&str]) -> Option<Result<()>> {
 #[cfg(unix)]
 pub fn serve_session(channel: std::fs::File) -> Result<()> {
     remote::serve_file(channel)
+}
+
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod tests {
+    use super::Plan;
+
+    #[test]
+    fn returned_emission_publishes_once_and_disarms_the_exit_hook() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("out");
+        let mut options = vec!["bald-lld-emit-asm".to_owned(), "save-temps".to_owned()];
+        let mut plan = Plan::take("unused", &mut options, &output, 0, &[]).unwrap();
+        let staged = plan.prepare_assembly().unwrap().unwrap();
+        std::fs::write(&staged, b"new assembly").unwrap();
+        std::fs::write(staged.with_extension("0.0.preopt.bc"), b"saved bitcode").unwrap();
+        let target = directory.path().join("out.lto.s");
+        std::fs::write(&target, b"old assembly").unwrap();
+        assert!(!plan.emit(&[]).unwrap());
+        assert!(plan.finish_direct_output().unwrap());
+        assert_eq!(std::fs::read(&target).unwrap(), b"new assembly");
+        assert_eq!(std::fs::read(directory.path().join("out.0.0.preopt.bc")).unwrap(), b"saved bitcode");
+        assert!(!plan.finish_direct_output().unwrap());
+    }
+
+    #[test]
+    fn failed_returned_publication_disarms_the_exit_hook_and_preserves_old_output() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("out");
+        let mut options = vec!["bald-lld-emit-asm".to_owned()];
+        let mut plan = Plan::take("unused", &mut options, &output, 0, &[]).unwrap();
+        let staged = plan.prepare_assembly().unwrap().unwrap();
+        std::fs::write(&staged, b"new assembly").unwrap();
+        let target = directory.path().join("out.lto.s");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("old"), b"old output").unwrap();
+        assert!(!plan.emit(&[]).unwrap());
+        assert!(plan.finish_direct_output().is_err());
+        assert!(!plan.finish_direct_output().unwrap());
+        assert_eq!(std::fs::read(target.join("old")).unwrap(), b"old output");
+    }
 }

@@ -21,6 +21,9 @@ impl Drop for Registration {
 pub struct Publication {
     pub directory: PathBuf,
     pub files: Vec<(PathBuf, PathBuf)>,
+    /// LLVM saved stages are discovered after the backend finishes, then
+    /// published with the primary output in the same replacement transaction.
+    pub sidecars: Option<(PathBuf, PathBuf)>,
 }
 
 struct Replacement {
@@ -42,10 +45,27 @@ impl Publication {
     }
 
     fn publish_with(&self, mut install: impl FnMut(&Path, &Path) -> std::io::Result<()>) -> Result<()> {
+        let mut files = self.files.clone();
+        if let Some((source, target)) = &self.sidecars {
+            let parent = source.parent().context("LTO stage prefix has no directory")?;
+            let prefix = source.file_name().and_then(|name| name.to_str()).context("invalid LTO stage prefix")?;
+            for entry in std::fs::read_dir(parent)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let Some(suffix) = name.to_str().and_then(|name| name.strip_prefix(prefix)) else { continue };
+                // Stage names are LLVM-owned ASCII suffixes such as
+                // .0.0.preopt.bc, .index.bc, and .resolution.txt.
+                if suffix.starts_with('.') && entry.file_type()?.is_file() {
+                    let mut destination = target.as_os_str().to_owned();
+                    destination.push(suffix);
+                    files.push((entry.path(), PathBuf::from(destination)));
+                }
+            }
+        }
         let mut replacements = Vec::new();
         // Stage every replacement before touching any existing output. A bad
         // destination or missing directory cannot leave a partially published set.
-        for (source, target) in &self.files {
+        for (source, target) in &files {
             if !source.is_file() {
                 continue;
             }
@@ -191,7 +211,7 @@ mod tests {
             std::fs::write(&target, b"old").unwrap();
             files.push((source, target));
         }
-        let publication = Publication { directory: directory.path().to_owned(), files };
+        let publication = Publication { directory: directory.path().to_owned(), files, sidecars: None };
         let mut installs = 0;
         let result = publication.publish_with(|source, target| {
             installs += 1;
@@ -215,7 +235,7 @@ mod tests {
     #[test]
     fn rejected_publication_preserves_literal_and_owned_payloads() {
         let directory = tempfile::tempdir().unwrap();
-        let mut publication = Publication { directory: directory.path().to_owned(), files: Vec::new() };
+        let mut publication = Publication { directory: directory.path().to_owned(), files: Vec::new(), sidecars: None };
         let error = publication.publish().unwrap_err();
         assert_eq!(error.chain().count(), 1);
         assert_eq!(error.downcast_ref::<&str>(), Some(&"LLVMgold produced no assembly outputs"));
