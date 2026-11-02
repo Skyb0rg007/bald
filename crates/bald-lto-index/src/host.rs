@@ -1,0 +1,79 @@
+//! Keep ordinary plugin calls local and LLVM code generation in one remote session.
+#[cfg(unix)]
+use crate::remote::Remote;
+use anyhow::Result;
+use bald_lto::{GeneratedInputs, LtoPlugin};
+use bald_lto_abi::PluginSym;
+use std::{ffi::c_int, rc::Rc, sync::MutexGuard};
+
+enum Kind<'a> {
+    Local(Box<LtoPlugin<'a>>),
+    #[cfg(unix)]
+    Isolated(Box<Remote>),
+}
+pub struct Host<'a>(Kind<'a>);
+impl<'a> Host<'a> {
+    pub fn local(plugin: LtoPlugin<'a>) -> Self {
+        Self(Kind::Local(Box::new(plugin)))
+    }
+    pub fn isolated(
+        path: &str,
+        options: &[String],
+        output: &str,
+        kind: c_int,
+        wrap: &[String],
+        session: Rc<MutexGuard<'static, ()>>,
+    ) -> Result<Self> {
+        #[cfg(unix)]
+        {
+            Ok(Self(Kind::Isolated(Box::new(Remote::load(path, options, output, kind, wrap, session)?))))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (path, options, output, kind, wrap, session);
+            anyhow::bail!("isolated GNU LTO plugins require Unix")
+        }
+    }
+    pub fn claim(&mut self, name: &str, data: &'a [u8]) -> Result<Option<usize>> {
+        match &mut self.0 {
+            Kind::Local(plugin) => plugin.claim(name, data),
+            #[cfg(unix)]
+            Kind::Isolated(plugin) => plugin.claim(name, data),
+        }
+    }
+    pub fn take_symbols(&mut self, handle: usize) -> Vec<PluginSym> {
+        match &mut self.0 {
+            Kind::Local(plugin) => plugin.take_symbols(handle),
+            #[cfg(unix)]
+            Kind::Isolated(plugin) => std::mem::take(&mut plugin.symbols[handle]),
+        }
+    }
+    pub fn comdat_keys(&self, handle: usize) -> &[(usize, Vec<u8>)] {
+        match &self.0 {
+            Kind::Local(plugin) => plugin.comdat_keys(handle),
+            #[cfg(unix)]
+            Kind::Isolated(plugin) => &plugin.keys[handle],
+        }
+    }
+    pub fn finish(&mut self, resolutions: Vec<(usize, Vec<c_int>)>) -> Result<GeneratedInputs> {
+        match &mut self.0 {
+            Kind::Local(plugin) => plugin.finish(resolutions),
+            #[cfg(unix)]
+            Kind::Isolated(plugin) => plugin.finish(resolutions),
+        }
+    }
+    pub fn preserve_temporaries_on_drop(&mut self) {
+        match &mut self.0 {
+            Kind::Local(plugin) => plugin.preserve_temporaries_on_drop(),
+            #[cfg(unix)]
+            Kind::Isolated(plugin) => plugin.preserve = true,
+        }
+    }
+    pub fn cleanup(&mut self) -> Result<()> {
+        match &mut self.0 {
+            Kind::Local(plugin) => plugin.cleanup(),
+            #[cfg(unix)]
+            Kind::Isolated(plugin) => plugin.close(true),
+        }
+    }
+}

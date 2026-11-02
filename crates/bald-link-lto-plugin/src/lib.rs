@@ -12,6 +12,7 @@ use bald_input_scan::is_slim_lto;
 use bald_input_types::RawInput;
 use bald_lto::{GeneratedInputs, InputFdPolicy, LtoPlugin};
 use bald_lto_abi::{LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL, OnloadFailed};
+use bald_lto_index::host::Host;
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 
@@ -54,7 +55,7 @@ pub struct PluginOptions<'a> {
 }
 
 pub struct PluginSetup<'link> {
-    pub plugin: LtoPlugin<'link>,
+    pub plugin: Host<'link>,
     pub index: Option<bald_lto_index::Plan<'link>>,
     pub gcc: bool,
     pub resolution_file: Option<tempfile::NamedTempFile>,
@@ -196,15 +197,21 @@ pub fn load_plugin<'link>(
     let assembly_output = index.as_mut().map(|plan| plan.prepare_assembly()).transpose()?.flatten();
     let output = assembly_output.as_deref().unwrap_or(output.as_ref());
     let fd_policy = if gcc { InputFdPolicy::ReleaseAfterClaim } else { InputFdPolicy::RetainThroughFinish };
-    let mut plugin = match LtoPlugin::load(
-        &plugin_path,
-        &options,
-        &output.display().to_string(),
-        config.kind.plugin_type(),
-        fd_policy,
-        wrap,
-        Some(session),
-    ) {
+    let loaded = if index.as_ref().is_some_and(|plan| plan.compilation) {
+        Host::isolated(&plugin_path, &options, &output.display().to_string(), config.kind.plugin_type(), wrap, session)
+    } else {
+        LtoPlugin::load(
+            &plugin_path,
+            &options,
+            &output.display().to_string(),
+            config.kind.plugin_type(),
+            fd_policy,
+            wrap,
+            Some(session),
+        )
+        .map(Host::local)
+    };
+    let mut plugin = match loaded {
         Ok(plugin) => plugin,
         // A plugin nobody named may decline the link, as GCC's does under
         // -fno-use-linker-plugin; GNU ld then links what machine code there is.
@@ -253,7 +260,7 @@ pub struct BackendShape {
 }
 
 pub fn finish_plugin(
-    plugin: &mut LtoPlugin<'_>,
+    plugin: &mut Host<'_>,
     resolutions: Vec<(usize, Vec<c_int>)>,
     output_kind: OutputKind,
     shape: BackendShape,
@@ -295,7 +302,7 @@ pub fn finish_plugin(
 }
 
 /// Plugin handles retained until every generated input has been consumed.
-pub struct Plugins<'link>(pub Vec<LtoPlugin<'link>>);
+pub struct Plugins<'link>(pub Vec<Host<'link>>);
 
 impl Plugins<'_> {
     pub fn cleanup(&mut self) -> Result<()> {

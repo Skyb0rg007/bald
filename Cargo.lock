@@ -7189,10 +7189,13 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-error",
+ "bald-input-file-name",
  "bald-llvm-irsymtab",
  "bald-llvm-lto-types",
  "bald-lto",
+ "bald-lto-abi",
  "bald-lto-assembly",
+ "bald-lto-process",
  "tempfile",
 ]
 
@@ -7202,6 +7205,14 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-input-file-name",
+ "libc",
+]
+
+[[package]]
+name = "bald-lto-process"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
  "libc",
 ]
 
@@ -9190,6 +9201,8 @@ dependencies = [
  "bald-input-storage",
  "bald-layout-options",
  "bald-link-outcome",
+ "bald-lto-index",
+ "bald-lto-process",
  "bald-memory-advice",
  "bald-native-types",
  "bald-output-io",

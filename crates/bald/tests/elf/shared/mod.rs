@@ -29,6 +29,7 @@ mod gnu_ld_semantics;
 mod ifunc_exports;
 mod lto_plugin_inputs;
 mod lto_resolution;
+mod lto_session;
 mod lto_symbol_rules;
 mod mold_regressions;
 mod needed_libraries;

@@ -55,7 +55,12 @@ impl<'input> NativeInput<'input> {
 
     pub fn linker_options(&self, session: &Session) -> Result<&[u8]> {
         if self.linker_options.get().is_none() {
-            let options = Module::parse_metadata_eager(&session.lib, self.bytes)?.linker_options();
+            // LLVM already serialized COFF directives beside its symbols.
+            // Avoid materializing all function bodies merely to read that string.
+            let options = match bald_llvm_irsymtab::coff_linker_options(self.bytes) {
+                Some(options) => options.to_vec(),
+                None => Module::parse_metadata_eager(&session.lib, self.bytes)?.linker_options(),
+            };
             let _ = self.linker_options.set(options);
         }
         Ok(self.linker_options.get().unwrap())

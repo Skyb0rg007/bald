@@ -1,11 +1,17 @@
-//! Coordinate LLVMgold backends that end their hosting process.
+//! Coordinate isolated GNU LTO plugin sessions and LLVMgold index backends.
 //!
-//! LLVMgold's index-only backend exits its host. Isolating that backend lets
+//! Ordinary LLVMgold codegen claims and compiles in one dedicated process.
+//! Its index-only backend exits its host. Isolating that backend lets
 //! the normal link also emit indexes, using exactly the same resolutions.
 //! Assembly and LLVM tasks use a status-aware completion hook on glibc; other hosts
 //! retain the isolated worker so each module gets its LLD output name.
 mod compile;
+pub mod host;
+#[cfg(unix)]
+mod remote;
 pub mod skipped;
+#[cfg(unix)]
+mod wire;
 use anyhow::{Context, Result, bail, ensure};
 use bald_error::implementation::{integer_context as int_context, io_context as io_lit};
 use bald_lto::{InputFdPolicy, LtoPlugin};
@@ -277,6 +283,13 @@ fn worker(path: &Path) -> Result<()> {
 
 /// Internal dispatch after response expansion and before normal parsing.
 pub fn maybe_run_worker(argv: &[&str]) -> Option<Result<()>> {
+    #[cfg(unix)]
+    if argv.first().copied() == Some(remote::WORKER) {
+        return Some((|| {
+            ensure!(argv.len() == 1, "unexpected LTO session arguments");
+            remote::serve()
+        })());
+    }
     if argv.first().copied() != Some(WORKER) {
         return None;
     }
@@ -284,4 +297,10 @@ pub fn maybe_run_worker(argv: &[&str]) -> Option<Result<()>> {
         ensure!(argv.len() == 2, "expected one ThinLTO index request path");
         worker(Path::new(argv[1]))
     })())
+}
+
+/// The pre-thread CLI worker uses the same protocol as a late exec worker.
+#[cfg(unix)]
+pub fn serve_session(channel: std::fs::File) -> Result<()> {
+    remote::serve_file(channel)
 }

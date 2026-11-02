@@ -70,6 +70,15 @@ pub fn target_triple(data: &[u8]) -> Option<&[u8]> {
     }
     range(tables.symbols, 44, tables.strings, 1).ok()
 }
+/// Serialized COFF directives for a single-module bitcode file. An empty
+/// string is authoritative; missing or unfamiliar tables need LLVM's reader.
+pub fn coff_linker_options(data: &[u8]) -> Option<&[u8]> {
+    let tables = bitstream::extract(data).ok()?;
+    if tables.modules != 1 || !has_symbol_layout(tables.symbols) {
+        return None;
+    }
+    range(tables.symbols, 60, tables.strings, 1).ok()
+}
 /// The major version of the LLVM release that wrote bitcode `data`, from
 /// its IDENTIFICATION block (`LLVM23.1.4`), else its symbol table's
 /// producer (`23.1.4`). LLVM reads bitcode from its own and older releases

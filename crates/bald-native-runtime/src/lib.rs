@@ -185,6 +185,18 @@ fn run(
     if done_fd.is_some() {
         bald_input_cache_io::output_digest::note_forked();
     }
+    // Reserve a plugin process while the CLI is still single-threaded. Format
+    // detection may itself start Rayon's lazy pool, so this must precede it.
+    // Most GNU driver links name their plugin; raw .bc inputs also give a
+    // cheap hint. IR discovered later in archives retains the safe exec path.
+    #[cfg(target_os = "linux")]
+    let _lto_process = if one_shot && lto_process_hint(&parsed, target) {
+        // SAFETY: this is the CLI's pre-thread fork boundary above; embedded
+        // links never enter it, and no plugin has been loaded for this link.
+        unsafe { bald_lto_process::prepare(bald_lto_index::serve_session) }
+    } else {
+        None
+    };
     let pre_fork_usage = done_fd.is_some().then_some(pre_fork_usage).flatten();
     let mut timer = Timer::new(
         parsed.common.stats,
@@ -838,6 +850,45 @@ fn arm_seeded_builder(
             seed.install_worker(index % 8);
         }
     })
+}
+
+#[cfg(target_os = "linux")]
+fn lto_process_hint(parsed: &Args<'_>, target: Option<InputFormat>) -> bool {
+    if target.is_some_and(|format| format != InputFormat::Elf)
+        || parsed.pe.lld_link
+        || parsed.macho.ld64_syntax
+        || parsed.macho.arch.is_some()
+    {
+        return false;
+    }
+    let codegen = |options: &[String]| {
+        !options.iter().any(|option| {
+            option.starts_with("thinlto-index-only")
+                || matches!(
+                    option.as_str(),
+                    "bald-thinlto-emit-index-files" | "bald-lld-emit-asm" | "bald-lld-emit-llvm" | "emit-asm"
+                )
+        })
+    };
+    if !codegen(&parsed.elf.linking.plugin_opts) {
+        return false;
+    }
+
+    let nongcc = |path: &str| {
+        !std::path::Path::new(path).file_name().is_some_and(|name| name.to_string_lossy().contains("lto_plugin"))
+    };
+    parsed.elf.linking.plugin.as_deref().is_some_and(nongcc)
+        || parsed.elf.linking.plugins.iter().any(|(path, options)| nongcc(path) && codegen(options))
+        || parsed.common.inputs.iter().take(16).any(|input| {
+            let path = match &input.kind {
+                bald_args_common::InputKind::File(path) => std::path::Path::new(path.as_ref()),
+                bald_args_common::InputKind::NativeFile(path) => path.as_path(),
+                bald_args_common::InputKind::ScriptFile(_)
+                | bald_args_common::InputKind::Lib(_)
+                | bald_args_common::InputKind::Framework(_) => return false,
+            };
+            path.extension().is_some_and(|extension| extension == "bc")
+        })
 }
 
 #[cfg(test)]
