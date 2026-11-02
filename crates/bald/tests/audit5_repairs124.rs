@@ -71,4 +71,58 @@ fn gnu_short_import_descriptors_follow_archive_name_order() {
             "GNU ld sorts short-import descriptors by archive name ({out})"
         );
     }
+    // Retained non-UTF8 path spellings must sort by their native bytes too.
+    use std::os::unix::ffi::OsStringExt;
+    let native = alpha.parent().unwrap().join(std::ffi::OsString::from_vec(b"\xffalpha.a".to_vec()));
+    std::fs::rename(&alpha, &native).unwrap();
+    let image = t.path("native.exe");
+    run(Command::new(t.path("x86_64-w64-mingw32-ld"))
+        .env("BALD_CACHE", "0")
+        .args(["-e", "start", "-o"])
+        .arg(&image)
+        .arg(&object)
+        .arg(&native)
+        .arg(&zeta));
+    assert_eq!(imported_dlls(&image), ["zeta.dll", "alpha.dll"]);
+}
+
+#[test]
+fn gnu_mixed_import_descriptors_follow_archive_name_order() {
+    if !has("llvm-mc") || !has("llvm-readobj") || !has("llvm-dlltool") {
+        eprintln!("skipping: llvm-mc, llvm-readobj or llvm-dlltool missing");
+        return;
+    }
+    let t = P::new();
+    let zeta = short_import_library(&t, "zeta", "zeta_v", "libaaa.dll.a");
+    let alpha = short_import_library(&t, "alpha", "alpha_v", "libzzz.dll.a");
+    std::os::unix::fs::symlink(bald_executable(), t.path("x86_64-w64-mingw32-ld")).unwrap();
+    let linker = t.path("x86_64-w64-mingw32-ld");
+    let beta_object = t.assemble(
+        "beta",
+        "x86_64-w64-mingw32",
+        ".text\n.def beta_v; .scl 2; .type 32; .endef\n.globl beta_v\nbeta_v:\nretq\n",
+    );
+    let beta = t.path("libmmm.dll.a");
+    run(Command::new(&linker)
+        .env("BALD_CACHE", "0")
+        .args(["--shared", "-e0", "-o"])
+        .arg(t.path("beta.dll"))
+        .arg("--out-implib")
+        .arg(&beta)
+        .arg(&beta_object));
+    let object = t.assemble(
+        "start",
+        "x86_64-w64-mingw32",
+        ".text\n.globl start\nstart:\ncallq zeta_v\ncallq alpha_v\ncallq beta_v\nretq\n",
+    );
+    for (out, libraries) in [("one.exe", [&alpha, &beta, &zeta]), ("two.exe", [&zeta, &beta, &alpha])] {
+        let image = t.path(out);
+        run(Command::new(&linker)
+            .env("BALD_CACHE", "0")
+            .args(["-e", "start", "-o"])
+            .arg(&image)
+            .arg(&object)
+            .args(libraries));
+        assert_eq!(imported_dlls(&image), ["zeta.dll", "beta.dll", "alpha.dll"]);
+    }
 }

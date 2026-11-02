@@ -1,3 +1,4 @@
+mod gnu_order;
 use anyhow::{Context, Result, ensure};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
@@ -22,13 +23,14 @@ pub struct ImportPlan<'a> {
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
     // The short imports available, and the DLLs `/DELAYLOAD` names.
-    (imports, delay_load, machine, safe_seh, guard_cf, duplicate_imports, gc): (
+    (imports, delay_load, machine, safe_seh, guard_cf, duplicate_imports, gc, gnu_ld): (
         &[ShortImport],
         &[String],
         u16,
         bool,
         bool,
         Option<bool>,
+        bool,
         bool,
     ),
     sections: &mut SectionPlan<'a>,
@@ -107,7 +109,14 @@ pub fn plan<'a>(
         }
     }
     // Descriptor order follows library discovery, rather than relocation use.
-    needed.sort_by_key(|import| available[import.symbol.as_slice()].member);
+    if gnu_ld {
+        needed.sort_by(|a, b| {
+            let (a, b) = (available[a.symbol.as_slice()], available[b.symbol.as_slice()]);
+            gnu_order::library_cmp(&a.library, &b.library).then_with(|| a.member.cmp(&b.member))
+        });
+    } else {
+        needed.sort_by_key(|import| available[import.symbol.as_slice()].member);
+    }
     let (delayed, needed): (Vec<_>, Vec<_>) =
         needed.into_iter().partition(|n| delay_load.iter().any(|dll| dll.as_bytes().eq_ignore_ascii_case(&n.dll)));
     for needed in &delayed {
@@ -123,6 +132,9 @@ pub fn plan<'a>(
     let delay = import::delay::plan(&delayed, machine == IMAGE_FILE_MACHINE_ARM64, i386)?;
     let mut idata = import::plan(&needed, if i386 { 4 } else { 8 })?;
     let mixed_out = merge_traditional_imports(sections, &needed, &mut idata)?;
+    if gnu_ld && mixed_out.is_some() {
+        gnu_order::arrange(objects, sections, &needed, &available, &mut idata);
+    }
     Ok(ImportPlan { forced_symbols, forced_imports, thunk_syms, idata, delay, mixed_out })
 }
 

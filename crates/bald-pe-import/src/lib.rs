@@ -64,7 +64,15 @@ pub struct Idata {
     dlls: Vec<DllPlan>,
 }
 
+impl Idata {
+    /// GNU SORT(*) may interleave synthesized and traditional descriptors.
+    pub fn set_descriptor_offset(&mut self, index: usize, offset: u64) {
+        self.dlls[index].descriptor_off = offset;
+    }
+}
+
 struct DllPlan {
+    descriptor_off: u64,
     name: BString,
     ilt_off: u64,
     iat_off: u64,
@@ -132,6 +140,7 @@ fn plan_at(
         }
         iat_cur = add(iat_cur, entry)?; // null terminator
         dlls.push(DllPlan {
+            descriptor_off: add(dir_off, bytes_for(dlls.len(), 0, 20)?)?,
             name: (*dll).to_owned(),
             ilt_off: dll_ilt_off,
             iat_off: dll_iat_off,
@@ -287,15 +296,8 @@ fn visit_writes<'a, const OVERLAY: bool>(
         let null = add(idata.dir_off, bytes_for(idata.dlls.len(), 0, 20)?)?;
         visit(ValidatedWrite::Zero(checked_range(null, 20, planned_size, "null descriptor")?, 20));
     }
-    for (index, dll) in idata.dlls.iter().enumerate() {
-        let descriptor = add(
-            idata.dir_off,
-            u64::try_from(index)
-                .ok()
-                .and_then(|index| index.checked_mul(20))
-                .ok_or_else(|| invariant("PE import descriptor offset overflows u64"))?,
-        )?;
-        let descriptor = checked_range(descriptor, 20, planned_size, "descriptor")?;
+    for dll in &idata.dlls {
+        let descriptor = checked_range(dll.descriptor_off, 20, planned_size, "descriptor")?;
         for write in [
             ValidatedWrite::U32(descriptor, encoded_rva(rva, dll.ilt_off, "lookup table")?),
             ValidatedWrite::U32(descriptor + 4, 0),

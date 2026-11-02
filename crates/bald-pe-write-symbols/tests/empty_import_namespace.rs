@@ -74,7 +74,7 @@ fn plan(bytes: &[u8], gc: bool, safe_seh: bool) -> anyhow::Result<(u64, usize, u
     };
     imports::plan(
         &objects,
-        (&[], &[], 0x8664, safe_seh, false, None, gc),
+        (&[], &[], 0x8664, safe_seh, false, None, gc, false),
         &mut sections,
         &defined,
         &FxHashMap::default(),

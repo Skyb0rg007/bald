@@ -75,7 +75,6 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
                 (&null_thunk, 0, IMAGE_SYM_CLASS_EXTERNAL),
                 (b".idata$4", 2, IMAGE_SYM_CLASS_STATIC),
                 (b".idata$5", 3, IMAGE_SYM_CLASS_STATIC),
-                (&null_descriptor, 0, IMAGE_SYM_CLASS_EXTERNAL),
             ],
         )?
     } else {
@@ -126,6 +125,12 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
                 slot(b".idata$5"),
                 slot(b".idata$4"),
                 Section { name: b".idata$7", data: name, relocations: Vec::new(), characteristics: ALIGN_2 | DATA },
+                Section {
+                    name: b".idata$3",
+                    data: vec![0; 20],
+                    relocations: Vec::new(),
+                    characteristics: ALIGN_4 | DATA,
+                },
             ],
             &[(&null_thunk, 3, IMAGE_SYM_CLASS_EXTERNAL)],
         )?

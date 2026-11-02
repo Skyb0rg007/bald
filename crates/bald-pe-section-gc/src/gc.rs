@@ -258,13 +258,14 @@ pub fn retain_reachable_reusing<'a>(
                 script.commands().iter().flat_map(bald_script_sections::Command::input_specs).any(|spec| {
                     spec.keep && spec.matches(objects[oi].name.as_str().into(), objects[oi].section_name_at(si), 0)
                 })
-            }) || (role.is_none()
-                && (!options.gnu_ld
-                    || crate::gnu::keep(
-                        objects[oi].section_name_at(si),
-                        options.script_sections.is_some_and(|s| s.insert().is_none() && !s.default_precedes),
-                    )))
-            {
+            }) || (if options.gnu_ld {
+                crate::gnu::keep(
+                    objects[oi].section_name_at(si),
+                    options.script_sections.is_some_and(|s| s.insert().is_none() && !s.default_precedes),
+                )
+            } else {
+                role.is_none()
+            }) {
                 enqueue(InputSectionRef::from_indices_unchecked(oi, si), &mut live, &mut work);
             }
         }

@@ -1,7 +1,7 @@
 //! PE COMDAT reachability and its interaction with debug/import metadata.
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_windows_exit, bald, bald_as_lld_link, has, lld_link, readobj, run, run_err, stderr, tools,
+    P, assert_windows_exit, bald, bald_as_lld_link, bald_msvc, has, lld_link, readobj, run, run_err, stderr, tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -20,7 +20,7 @@ fn assert_only_live_function(dump: &str) {
 }
 
 #[test]
-fn gnu_gc_removes_dead_code_data_and_debug_but_preserves_unwind() {
+fn gnu_default_keep_roots_unwind_while_lld_and_replacement_scripts_collect_dead_code() {
     if !tools() || !has("llvm-pdbutil") {
         eprintln!("skipping: LLVM PE/PDB tools unavailable");
         return;
@@ -35,11 +35,68 @@ int mainCRTStartup(void) { return live_function(41); }
     link(&t, "all.exe", &[&obj], &["--no-gc-sections"]);
     let pdb = t.path("gc.pdb");
     link(&t, "gc.exe", &[&obj], &["--gc-sections", "--pdb", pdb.to_str().unwrap()]);
-    assert!(fs::metadata(t.path("all.exe")).unwrap().len() > fs::metadata(t.path("gc.exe")).unwrap().len() + 60_000);
-    assert_only_live_function(&pdb_symbols(&pdb));
+    // GNU ld 2.44's built-in KEEP(*(.pdata*)) roots the unwind records,
+    // their functions, and the functions' data references. Keeping only the
+    // records produces a zero-address entry for the collected function.
+    let dump = pdb_symbols(&pdb);
+    for name in ["unused_function", "unused_blob", "live_function"] {
+        assert!(dump.contains(name), "{dump}");
+    }
+    let starts = |path: &Path| -> Vec<u64> {
+        readobj(&["--unwind"], path)
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim().strip_prefix("StartAddress: ")?;
+                let (_, hex) = line.rsplit_once("(0x")?;
+                Some(u64::from_str_radix(hex.trim_end_matches(')'), 16).unwrap())
+            })
+            .collect()
+    };
+    let kept = starts(&t.path("gc.exe"));
+    assert_eq!(kept.len(), 3);
+    assert!(kept.iter().all(|&address| address >= 0x1_4000_1000));
+    assert!(kept.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(kept, starts(&t.path("all.exe")));
+    let lld_pdb = t.path("lld-gc.pdb");
+    run(bald_msvc("mainCRTStartup", &t.path("bald-lld.exe"))
+        .args(["/opt:ref,noicf", "/debug:full"])
+        .arg(format!("/pdb:{}", lld_pdb.display()))
+        .arg(&obj));
+    assert_only_live_function(&pdb_symbols(&lld_pdb));
+    assert!(
+        fs::metadata(t.path("all.exe")).unwrap().len() > fs::metadata(t.path("bald-lld.exe")).unwrap().len() + 60_000
+    );
     run(lld_link("mainCRTStartup", &t.path("lld.exe")).args(["/opt:ref", "/opt:noicf"]).arg(&obj));
-    let unwind_count = |path: &Path| readobj(&["--unwind"], path).matches("RuntimeFunction {").count();
-    assert_eq!(unwind_count(&t.path("gc.exe")), unwind_count(&t.path("all.exe")));
+    assert_eq!(starts(&t.path("bald-lld.exe")).len(), 2);
+    assert_eq!(starts(&t.path("bald-lld.exe")).len(), starts(&t.path("lld.exe")).len());
+    // A replacement script supplies no KEEP: code/data collection remains
+    // enabled. GNU 2.44 also leaves the removed function's unwind address 0
+    // with this script; that is distinct from the default KEEP policy.
+    let script = t.path("replacement.ld");
+    fs::write(&script, "SECTIONS { . = 0x140001000; .text : { *(.text*) } .data : { *(.data*) } .rdata : { *(.rdata*) } .pdata : { *(.pdata*) } .xdata : { *(.xdata*) } .bss : { *(.bss*) } }").unwrap();
+    let replacement_pdb = t.path("replacement.pdb");
+    run(bald("mainCRTStartup", &t.path("replacement.exe"))
+        .args(["--gc-sections", "--pdb"])
+        .arg(&replacement_pdb)
+        .arg("-T")
+        .arg(&script)
+        .arg(&obj));
+    assert_only_live_function(&pdb_symbols(&replacement_pdb));
+    if has("x86_64-w64-mingw32-ld") {
+        run(Command::new("x86_64-w64-mingw32-ld")
+            .args(["--gc-sections", "-e", "mainCRTStartup", "-o"])
+            .arg(t.path("gnu.exe"))
+            .arg(&obj));
+        assert_eq!(starts(&t.path("gnu.exe")).len(), kept.len());
+        assert!(starts(&t.path("gnu.exe")).iter().all(|&address| address >= 0x1_4000_1000));
+        run(Command::new("x86_64-w64-mingw32-ld")
+            .args(["--gc-sections", "-e", "mainCRTStartup", "-o"])
+            .arg(t.path("gnu-replacement.exe"))
+            .arg("-T")
+            .arg(&script)
+            .arg(&obj));
+        assert_eq!(starts(&t.path("replacement.exe")).len(), starts(&t.path("gnu-replacement.exe")).len());
+    }
     if cfg!(windows) && Command::new("cl").arg("/?").output().is_ok() {
         let msvc = t.path("msvc.obj");
         run(Command::new("cl")
@@ -47,7 +104,10 @@ int mainCRTStartup(void) { return live_function(41); }
             .arg(format!("/Fo{}", msvc.display()))
             .arg(t.path("gc.c")));
         let pdb = t.path("msvc.pdb");
-        link(&t, "msvc.exe", &[&msvc], &["/OPT:REF,NOICF", "--pdb", pdb.to_str().unwrap()]);
+        run(bald_msvc("mainCRTStartup", &t.path("msvc.exe"))
+            .args(["/opt:ref,noicf", "/debug:full"])
+            .arg(format!("/pdb:{}", pdb.display()))
+            .arg(&msvc));
         assert_only_live_function(&pdb_symbols(&pdb));
         assert_windows_exit(&t.path("msvc.exe"), 42);
     }

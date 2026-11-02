@@ -31,6 +31,10 @@ pub(super) fn members(
         members.push(bytes);
     }
     let exported: HashSet<&[u8]> = exports.iter().filter(|s| !s.private).map(|s| s.name.as_slice()).collect();
+    // Hints index the DLL's sorted name table, rather than its ordinal table.
+    // PRIVATE exports remain in that table; NONAME exports do not.
+    let mut named: Vec<_> = exports.iter().filter(|s| !s.noname).map(|s| s.name.as_slice()).collect();
+    named.sort_unstable();
     let stem = dll.rfind_byte(b'.').map_or(dll, |at| &dll[..at]);
     let descriptor = crate::descriptor::descriptor_name(stem, true);
     for export in exports.iter().filter(|s| !s.private) {
@@ -60,7 +64,8 @@ pub(super) fn members(
         } else {
             vec![(0, 1, rva)]
         };
-        let mut hint = export.ordinal.to_le_bytes().to_vec();
+        let name_index = if export.noname { 0 } else { named.partition_point(|name| *name < export.name.as_slice()) };
+        let mut hint = u16::try_from(name_index)?.to_le_bytes().to_vec();
         hint.extend_from_slice(import);
         hint.push(0);
         if hint.len() % 2 != 0 {
@@ -72,6 +77,14 @@ pub(super) fn members(
             Section { name: b".idata$4", data: slot, relocations: relocs, characteristics: data },
             Section { name: b".idata$6", data: hint, relocations: Vec::new(), characteristics: 0xc0200040 },
         ];
+        // A relocation keeps the descriptor dependency alive through
+        // strip --strip-unneeded, including for ordinal/data imports.
+        sections.push(Section {
+            name: b".idata$7",
+            data: vec![0; 4],
+            relocations: vec![(0, 2, rva)],
+            characteristics: 0xc0300040,
+        });
         if !export.is_data {
             let (code, relocations) = match machine {
                 IMAGE_FILE_MACHINE_AMD64 => (vec![0xff, 0x25, 0, 0, 0, 0], vec![(2, 0, IMAGE_REL_AMD64_REL32)]),
@@ -82,7 +95,7 @@ pub(super) fn members(
                 ),
             };
             sections.push(Section { name: b".text\0\0\0", data: code, relocations, characteristics: 0x60300020 });
-            symbols.push((name.as_slice(), 4, 2));
+            symbols.push((name.as_slice(), 5, 2));
             index.push((name.to_vec(), members.len()));
         }
         index.push((imp.clone(), members.len()));

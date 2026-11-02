@@ -13624,6 +13624,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-input-file-name",
  "bald-pe-export-request",
  "bald-pe-import",
  "bald-pe-names",

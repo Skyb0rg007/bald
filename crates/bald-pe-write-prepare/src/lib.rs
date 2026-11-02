@@ -260,6 +260,7 @@ pub fn prepare_timed<'a>(
             opts.synthetics.guard_cf,
             (!opts.discovery.force_multiple).then_some(opts.gnu_ld || opts.gc_entry.is_none()),
             opts.gc_entry.is_some(),
+            opts.gnu_ld,
         ),
         &mut sections,
         &symbols.defined,
