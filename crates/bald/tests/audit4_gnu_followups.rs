@@ -14,7 +14,7 @@ fn memory_seal_without_input_properties_covers_elf_classes_and_endianness() {
         ("aarch64-linux-gnu", false),
         ("riscv32-linux-gnu", false),
         ("riscv64-linux-gnu", false),
-        ("mips64-linux-gnu", true),
+        ("aarch64_be-linux-gnu", true),
     ] {
         let object = t.path("data.o");
         let out = Command::new("llvm-mc")
@@ -88,11 +88,9 @@ fn lld_warns_and_ignores_memory_sealing_like_the_pinned_reference() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("unknown -z"),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let warnings = String::from_utf8_lossy(&out.stderr);
+        let expected = if reference { "unknown -z value: memory-seal" } else { "-z memory-seal ignored" };
+        assert!(warnings.contains(expected), "{warnings}");
         let out = Command::new("llvm-readelf").arg("-SW").arg(t.path("ignored.so")).output().unwrap();
         assert!(!String::from_utf8_lossy(&out.stdout).contains(".note.gnu.property"));
     }
