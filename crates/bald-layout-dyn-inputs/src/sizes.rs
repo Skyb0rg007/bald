@@ -47,7 +47,7 @@ pub fn settle(
     }
     Ok(())
 }
-/// An executable's COPY or canonical PLT fixes the symbol's size locally.
+/// A COPY or canonical PLT fixes SIZE fields and PC-relative references locally.
 pub fn local_definitions(
     arch: Arch,
     files: &[FileRef],
@@ -64,7 +64,9 @@ pub fn local_definitions(
         for i in 0..sites.len() {
             let site = sites[i];
             let relocation = object.relas_for(site.section().index())?.at(site.relocation().index());
-            let local_size = bald_reloc::size_site(arch, relocation.rtype())
+            let local_size = (bald_reloc::size_site(arch, relocation.rtype())
+                || arch == Arch::X86_64
+                    && matches!(relocation.rtype(), bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PC64))
                 && (relocation.sym() as usize)
                     .checked_sub(object.first_global)
                     .and_then(|i| resolution.file_globals[file].get(i))

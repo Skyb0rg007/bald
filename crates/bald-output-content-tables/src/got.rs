@@ -247,13 +247,16 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     let value = dtp_value(target)?;
                     put(output, output_offset() + word, value);
                 }
-                // Static executables are module 1, even when GD slots remain.
-                if layout.no_loader || layout.arch.is_riscv() && !layout.shared && !loader_bound(target) {
+                // An executable owns module 1; ARM and RISC-V retain GD slots
+                // even with a loader, but only imported TLS needs its lookup.
+                if layout.no_loader
+                    || (layout.arch.is_riscv() || layout.arch.is_arm()) && !layout.shared && !loader_bound(target)
+                {
                     put(output, output_offset(), 1);
                 }
             }
             GotEntry::TlsLdIndex => {
-                if layout.no_loader || layout.arch.is_riscv() && !layout.shared {
+                if layout.no_loader || (layout.arch.is_riscv() || layout.arch.is_arm()) && !layout.shared {
                     put(output, output_offset(), 1);
                 }
             }

@@ -78,7 +78,7 @@ pub(super) fn configure_dynamic_sections(
     let tls_reloc_count = bald_layout_dyn_got::count_tls_relocations(
         got,
         opts.shared,
-        loader && (opts.shared || !opts.arch.is_riscv()),
+        loader && (opts.shared || !(opts.arch.is_riscv() || opts.arch.is_arm())),
         |target| {
             matches!(target, GotTarget::Global(gidx)
             if plan.global_flags[gidx.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
