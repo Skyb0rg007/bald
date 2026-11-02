@@ -115,3 +115,64 @@ fn lld_lto_winning_comdat_discards_native_link_order_members() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// Patchable-entry metadata has the same lifetime as ARM unwind metadata.
+/// Check both winner directions and lazy native extraction with full/ThinLTO.
+#[test]
+fn lld_lto_comdat_link_order_metadata_follows_winners_and_archive_extraction() {
+    if !tools(&["clang++", "llvm-ar"]) {
+        return;
+    }
+    let reference = reference_lld_path(Flavor::LdLld);
+    if !reference.is_file() {
+        eprintln!("skipping: reference LLD is not available");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("temp dir");
+    let inline = "inline __attribute__((noinline)) int shared_inline(int x) { return x * 3 + 1; }\n";
+    for triple in ["armv7a-linux-gnueabihf", "x86_64-linux-gnu"] {
+        let patch = if triple.starts_with("x86_64") { "-fpatchable-function-entry=2" } else { "-funwind-tables" };
+        for lto in ["-flto=full", "-flto=thin"] {
+            let main = clangxx_object(
+                dir.path(),
+                triple,
+                "main.cpp",
+                &format!(
+                    "{inline}int member_fn(int);\nextern \"C\" int _start(int x) {{ return shared_inline(x) + member_fn(x); }}\n"
+                ),
+                &["-O2", lto, patch],
+            );
+            let member = clangxx_object(
+                dir.path(),
+                triple,
+                "member.cpp",
+                &format!("{inline}int member_fn(int x) {{ return shared_inline(x + 1); }}\n"),
+                &["-O2", patch],
+            );
+            let archive = dir.path().join("member.a");
+            let _ = std::fs::remove_file(&archive);
+            run_ok(Command::new("llvm-ar").arg("rcs").arg(&archive).arg(&member), "archive member");
+            for native in [&member, &archive] {
+                for native_first in [false, true] {
+                    let inputs = if native_first { [native, &main] } else { [&main, native] };
+                    for linker in [&reference, &bald_as(dir.path(), "ld.lld")] {
+                        let out = Command::new(linker)
+                            .env("BALD_CACHE", "0")
+                            .current_dir(dir.path())
+                            .args(inputs)
+                            .arg("-o")
+                            .arg("output")
+                            .output()
+                            .expect("link mixed LTO/native COMDATs");
+                        assert!(
+                            out.status.success(),
+                            "{} {triple} {lto} {native:?} native_first={native_first}: {}",
+                            linker.display(),
+                            String::from_utf8_lossy(&out.stderr)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

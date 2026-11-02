@@ -169,12 +169,45 @@ pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Opti
 /// the signature ahead of the winning generated group.
 pub fn discard_groups(data: &[u8], discarded: &[bool]) -> Option<Vec<u8>> {
     let Table { layout, section_offset, entry_size, sections, .. } = read_sections(data)?;
+    // Link-order metadata belongs to its anchor even when the producer put it
+    // outside the COMDAT group. Follow reverse edges so chained associations
+    // are discarded in linear time, independently of section-header order.
+    let mut edges = Vec::new();
+    for (index, section) in sections.iter().enumerate() {
+        let header = section_offset.checked_add(index.checked_mul(entry_size)?)?;
+        if layout.get(data, header + 8, layout.word())? & 0x80 != 0 && section.link < sections.len() {
+            edges.push((section.link, index));
+        }
+    }
+    let discarded = if edges.is_empty() {
+        std::borrow::Cow::Borrowed(discarded)
+    } else {
+        let mut discarded = discarded.to_vec();
+        discarded.resize(sections.len(), false);
+        let mut dependents = vec![Vec::new(); sections.len()];
+        for (anchor, dependent) in edges {
+            dependents[anchor].push(dependent);
+        }
+        let mut pending: Vec<_> = discarded.iter().enumerate().filter_map(|(i, &lost)| lost.then_some(i)).collect();
+        while let Some(anchor) = pending.pop() {
+            for &dependent in &dependents[anchor] {
+                if !discarded[dependent] {
+                    discarded[dependent] = true;
+                    pending.push(dependent);
+                }
+            }
+        }
+        std::borrow::Cow::Owned(discarded)
+    };
     let mut out = data.to_vec();
     for (index, section) in sections.iter().enumerate() {
         let header = section_offset.checked_add(index.checked_mul(entry_size)?)?;
         if discarded.get(index).copied().unwrap_or(false) {
             let flags = layout.get(data, header + 8, layout.word())?;
-            layout.put(&mut out, header + 8, layout.word(), flags | 0x8000_0000);
+            // This association was valid before COMDAT selection. Remove it
+            // from the suppressed member rather than presenting an invalid
+            // link-order edge to the native classifier after reparsing.
+            layout.put(&mut out, header + 8, layout.word(), (flags & !0x80) | 0x8000_0000);
         }
         if section.kind == 17 && section.size >= 4 {
             let members = data.get(section.offset + 4..section.offset + section.size)?;
