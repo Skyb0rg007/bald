@@ -74,6 +74,7 @@ pub fn allocate(
                     }
                     if mini.arch == bald_macho_core::Arch::X86_64
                         && r_type == bald_macho_types::X86_64_RELOC_GOT_LOAD
+                        && local::can_relax(mini, object_index, atom_index, *relocation)
                         && !mini.weak_defs.contains(&name)
                         && !symbol.is_absolute()
                         && (symbol.is_defined_sect()

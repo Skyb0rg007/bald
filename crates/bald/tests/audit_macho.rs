@@ -20,33 +20,48 @@ fn x86_64_got_load_to_far_target_keeps_the_got_slot() {
         return;
     }
     let target = "x86_64-apple-macos11";
-    let t = Md::new();
-    let main = t.cc_for(
-        target,
-        "main.s",
-        ".text\n.globl _main\n_main:\n movq _far_var@GOTPCREL(%rip), %rax\n movb (%rax), %al\n ret\n",
-    );
-    // A 2.25 GiB zero-fill section, then a separate zero-fill section
-    // holding the target: sections keep their order, so the target lands
-    // past the huge one.
-    let pad = t.cc_for(target, "pad.s", ".globl _pad\n.zerofill __DATA,__bss,_pad,0x90000000,4\n");
-    let far = t.cc_for(target, "far.s", ".globl _far_var\n.zerofill __DATA,__zz,_far_var,8,4\n");
-    let sdk = Sdk::or_stand_in();
-    let (exe, out) = t.link(&[&pad, &main, &far], &sdk.libs());
-    assert!(
-        out.status.success(),
-        "a GOT load of a far symbol must link through its GOT slot: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-
-    let d = std::fs::read(&exe).unwrap();
-    let main_addr = sym_addr(&exe, "_main");
-    let far_addr = sym_addr(&exe, "_far_var");
-    assert!(far_addr - main_addr > 0x8000_0000, "test layout must put _far_var out of rel32 reach");
-    // `movq disp(%rip), %rax` is 48 8b 05 <disp32>.
-    let insn = read_at_vmaddr(&d, main_addr, 7).expect("_main bytes");
-    assert_eq!(&insn[..3], &[0x48, 0x8b, 0x05], "the load must stay a GOT load: {insn:02x?}");
-    let slot = (main_addr + 7).wrapping_add(le32(&insn, 3) as i32 as i64 as u64);
-    let got = section(&d, "__got").expect("no __got");
-    assert!(got.address <= slot && slot < got.address + got.size, "movq must read a __got slot, not {slot:#x}");
+    for incremental in [false, true] {
+        let t = Md::new();
+        let pad = t.cc_for(target, "pad.s", ".globl _pad\n.zerofill __DATA,__bss,_pad,0x90000000,4\n");
+        let far = t.cc_for(
+            target,
+            "far.s",
+            ".globl _far_var,_far_var2\n.zerofill __DATA,__zz,_far_var,8,4\n.zerofill __DATA,__zz,_far_var2,8,4\n",
+        );
+        let sdk = Sdk::or_stand_in();
+        let mut flags = sdk.libs().to_vec();
+        if incremental {
+            flags.push("--incremental");
+        }
+        // The retained output's changed main gains a previously unused far
+        // target. Its GOT slot must be allocated by the patch or fresh fallback.
+        for target_symbol in ["_far_var", "_far_var2"] {
+            let main = t.cc_for(
+                target,
+                "main.s",
+                &format!(
+                    ".text\n.globl _main\n_main:\n movq {target_symbol}@GOTPCREL(%rip), %rax\n movb (%rax), %al\n ret\n"
+                ),
+            );
+            let (exe, out) = t.link(&[&pad, &main, &far], &flags);
+            assert!(
+                out.status.success(),
+                "a GOT load of a far symbol must link through its GOT slot: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let d = std::fs::read(&exe).unwrap();
+            let main_addr = sym_addr(&exe, "_main");
+            let far_addr = sym_addr(&exe, target_symbol);
+            assert!(far_addr - main_addr > 0x8000_0000, "test layout must put _far_var out of rel32 reach");
+            // `movq disp(%rip), %rax` is 48 8b 05 <disp32>.
+            let insn = read_at_vmaddr(&d, main_addr, 7).expect("_main bytes");
+            assert_eq!(&insn[..3], &[0x48, 0x8b, 0x05], "the load must stay a GOT load: {insn:02x?}");
+            let slot = (main_addr + 7).wrapping_add(le32(&insn, 3) as i32 as i64 as u64);
+            let got = section(&d, "__got").expect("no __got");
+            assert!(got.address <= slot && slot < got.address + got.size, "movq must read a __got slot, not {slot:#x}");
+            if !incremental {
+                break;
+            }
+        }
+    }
 }

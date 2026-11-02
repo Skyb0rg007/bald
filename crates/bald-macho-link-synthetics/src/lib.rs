@@ -380,6 +380,38 @@ fn add_common(
     Ok((Some(push_section(out_secs, common)), layout))
 }
 
+/// A late range check may add slots after the first address plan. Ordinary
+/// links never enter this path. Keep routing and incremental reserves identical
+/// to the initial synthetic GOT allocation.
+pub fn grow_got(
+    out_secs: &mut Vec<OutSec>,
+    got: &mut Option<OutputSectionId>,
+    count: usize,
+    header: &bald_macho_core::HeaderOptions,
+) -> Result<()> {
+    let size = table_size(count + slot_reserve(header.incremental, count), 8, "GOT section")?;
+    if let Some(id) = *got {
+        out_secs[id.index()].size = size;
+    } else {
+        let routing = bald_macho_section_renames::Routing::new(header)?;
+        let (segment, name) = routing.synthetic("__DATA", "__got");
+        let segment = if !routing.active()
+            && bald_macho_section_renames::const_data(header.data_const, header.data_const_default, segment, name)
+        {
+            "__DATA_CONST"
+        } else {
+            segment
+        };
+        anyhow::ensure!(
+            !out_secs.iter().any(|s| s.segname == segment && s.sectname == name),
+            "input section conflicts with synthetic section {segment},{name}"
+        );
+        validate_output_section_capacity(out_secs.len(), 1)?;
+        *got = Some(push_section(out_secs, section(segment, name, S_NON_LAZY_SYMBOL_POINTERS, 3, size)));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

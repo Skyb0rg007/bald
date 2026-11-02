@@ -7427,6 +7427,7 @@ dependencies = [
  "bald-macho-live",
  "bald-macho-live-state",
  "bald-macho-names",
+ "bald-macho-reloc-target",
  "bald-macho-types",
  "bald-rayon",
  "rustc-hash",
