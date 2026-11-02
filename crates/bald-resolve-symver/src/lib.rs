@@ -19,6 +19,7 @@ const STV_HIDDEN: u8 = 2;
 pub struct SymverInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
+    pub needed: &'a [bald_dynamic::SharedObject<'a>],
     pub shards: &'a mut [Shard],
     pub name_hash_keys: &'a NameHashKeys,
     pub version_script: Option<&'a VersionScript>,
@@ -49,6 +50,7 @@ pub fn fold_versions<'link>(
     let SymverInputs {
         files,
         dsos,
+        needed,
         shards,
         name_hash_keys,
         version_script,
@@ -89,6 +91,25 @@ pub fn fold_versions<'link>(
             .chain(defsym_aliases.iter().map(|(name, _)| name.as_bytes()))
             .collect()
     };
+    // DSO-only version requests are not necessarily regular-input globals.
+    // Intern only demanded aliases, avoiding a second key for every default
+    // version in shared libraries that have no such references.
+    let mut dso_versions: FxHashSet<&[u8]> = FxHashSet::default();
+    if !defaults.is_empty() {
+        dso_versions.extend(
+            dsos.iter()
+                .flat_map(|dso| &dso.refs)
+                .filter(|reference| reference.versioned)
+                .map(|reference| reference.name),
+        );
+        dso_versions.extend(
+            needed
+                .iter()
+                .flat_map(|dso| &dso.refs)
+                .filter(|reference| reference.versioned)
+                .map(|reference| reference.name),
+        );
+    }
     let mut aliases = Aliases::default();
     // A name has one default version: GNU ld refuses foo@@V1 beside foo@@V2.
     let mut default_of: FxHashMap<&[u8], (&[u8], u8)> = FxHashMap::default();
@@ -209,7 +230,7 @@ pub fn fold_versions<'link>(
             if plain.is_none() {
                 intern_alias(shards, name_hash_keys, &name[..at], canonical);
             }
-            if explicit.is_none() {
+            if explicit.is_none() && !dso_versions.is_empty() && dso_versions.contains(versioned.as_slice()) {
                 intern_alias(shards, name_hash_keys, &versioned, canonical);
             }
             for index in [plain, explicit].into_iter().flatten() {
@@ -301,7 +322,7 @@ pub fn fold_versions<'link>(
             let found = if alias.len() == at { plain } else { explicit };
             // No object names plain foo, but a shared library may: let foo
             // find foo@@V, as in GNU ld and lld.
-            if found.is_none() {
+            if found.is_none() && (alias.len() == at || !dso_versions.is_empty() && dso_versions.contains(alias)) {
                 intern_alias(shards, name_hash_keys, alias, canonical);
             }
             if let Some(index) = found {
