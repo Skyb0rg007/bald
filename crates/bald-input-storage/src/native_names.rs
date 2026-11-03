@@ -26,10 +26,13 @@ impl LinkStorage {
 
 impl LinkStorage {
     pub fn note_archive_symbols(&self, path: &str, names: Vec<&[u8]>) {
-        self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(
-            path.to_owned(),
-            names.into_iter().flat_map(|n| n.iter().copied().chain(std::iter::once(0))).collect(),
-        );
+        // Each name followed by a NUL, copied a name at a time.
+        let mut bytes = Vec::with_capacity(names.iter().map(|name| name.len() + 1).sum());
+        for name in names {
+            bytes.extend_from_slice(name);
+            bytes.push(0);
+        }
+        self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(path.to_owned(), bytes);
     }
     pub fn archive_symbols<'a>(&'a self, path: &str) -> Option<Vec<&'a [u8]>> {
         let map = self.parse.archive_symbols.get()?.lock().unwrap();

@@ -9,7 +9,7 @@ pub fn gnu(data: &[u8], wide: bool) -> Option<Vec<&[u8]>> {
     let mut bytes = data.get(start..)?;
     let mut names = Vec::with_capacity(count.min(bytes.len()));
     for _ in 0..count {
-        let end = bytes.iter().position(|b| *b == 0)?;
+        let end = bald_byte_search::find(0, bytes)?;
         names.push(&bytes[..end]);
         bytes = &bytes[end + 1..];
     }

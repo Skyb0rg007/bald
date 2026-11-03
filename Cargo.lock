@@ -3565,6 +3565,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-ar",
+ "bald-byte-search",
  "bald-error",
  "bald-input-file-name",
  "bald-input-load",

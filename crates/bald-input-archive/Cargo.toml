@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-byte-search = { path = "../bald-byte-search" }
 bald-error = { path = "../bald-error" }
 bald-input-origin = { path = "../bald-input-origin" }
 bald-input-file-name = { path = "../bald-input-file-name" }
