@@ -8,8 +8,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dynamic-library = { path = "../bald-dynamic-library" }
-libc.workspace = true
+bald-ctf-types = { path = "../bald-ctf-types" }
+bald-ctf-read = { path = "../bald-ctf-read" }
+bald-ctf-link = { path = "../bald-ctf-link" }
+bald-ctf-write = { path = "../bald-ctf-write" }
 bald-section-class = { path = "../bald-section-class" }
 bald-layout-common-storage = { path = "../bald-layout-common-storage" }
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }

@@ -807,11 +807,21 @@ their own sections below.
 
 ### Debug information
 
-- GNU links merge multiple `.ctf` inputs with GNU libctf, including partial
-  (`-r`) links. Type deduplication and conflicting compilation-unit dictionaries
-  use libctf's native merger. The library is loaded only for links containing
-  multiple CTF inputs; install `libctf.so.0` (or the platform's libctf library)
-  for those links. An unavailable merger produces a diagnostic.
+- GNU links merge `.ctf` inputs in native Rust, including partial
+  (`-r`) links; no runtime libctf library is required. The merger deduplicates
+  recursive types and preserves conflicting definitions in compilation-unit
+  child dictionaries. It reads CTFv1/v2 and GNU CTFv3 dictionaries in either
+  byte order (wire versions 1, 3 and 4), including zlib-compressed dictionaries
+  and GNU archives. It emits uncompressed GNU CTFv3 (preamble version 4).
+  Output symbol/type indexes use internal strings and remain independent of
+  ELF symbol order. Input type bindings are retained, including bindings GNU
+  drops when filtering against final dynamic symbols; distinct variable-only
+  metadata is retained too. Archives
+  support a parent and its children; nested parents, incompatible data models,
+  unsupported formats (including the rare upgraded-v1 wire version 2) and
+  malformed metadata produce diagnostics. Aggregate limits bound expanded
+  metadata/output to 256 MiB, types to 1,000,000,
+  references to 8,000,000, string bytes to 128 MiB and dictionaries to 65,536.
 - Non-alloc sections (`.debug_*`, `.comment`) are emitted. SHF_COMPRESSED
   (`-gz` zlib/zstd) and legacy `.zdebug` inputs are decompressed, under `-r`
   too (the output is compressed again only for `--compress-debug-sections`). `-S`/`-s`

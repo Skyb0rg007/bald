@@ -1,0 +1,26 @@
+#![cfg(target_os = "linux")]
+//! Differential CTF graph and binding checks use GNU libctf only in the oracle.
+
+use std::path::Path;
+use std::process::Command;
+
+use bald_test_support_base::bald_executable;
+
+#[test]
+fn native_ctf_matches_gnu_without_loading_libctf() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/test-native-ctf.py");
+    let output = match Command::new("python3").arg(script).arg("--bald").arg(bald_executable()).output() {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping native CTF differential: python3 unavailable");
+            return;
+        }
+        Err(error) => panic!("start CTF differential: {error}"),
+    };
+    let diagnostics = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    if output.status.code() == Some(77) {
+        eprintln!("{diagnostics}");
+        return;
+    }
+    assert!(output.status.success(), "native CTF differential failed:\n{diagnostics}");
+}

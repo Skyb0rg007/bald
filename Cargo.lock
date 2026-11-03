@@ -1175,6 +1175,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-ctf-dedup"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-types",
+]
+
+[[package]]
+name = "bald-ctf-link"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-dedup",
+ "bald-ctf-types",
+ "bald-ctf-validate",
+]
+
+[[package]]
+name = "bald-ctf-read"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-types",
+ "bald-ctf-validate",
+ "bald-ctf-wire",
+ "miniz_oxide",
+]
+
+[[package]]
+name = "bald-ctf-types"
+version = "1.0.0"
+
+[[package]]
+name = "bald-ctf-validate"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-types",
+]
+
+[[package]]
+name = "bald-ctf-wire"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-types",
+ "miniz_oxide",
+]
+
+[[package]]
+name = "bald-ctf-write"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-read",
+ "bald-ctf-types",
+ "bald-ctf-validate",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-debug-compress"
 version = "1.0.0"
 dependencies = [
@@ -2901,7 +2962,10 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
- "bald-dynamic-library",
+ "bald-ctf-link",
+ "bald-ctf-read",
+ "bald-ctf-types",
+ "bald-ctf-write",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
@@ -2914,7 +2978,6 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-sections",
  "bald-section-class",
- "libc",
  "memchr",
 ]
 

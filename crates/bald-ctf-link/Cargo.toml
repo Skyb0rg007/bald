@@ -1,0 +1,17 @@
+[package]
+name = "bald-ctf-link"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-ctf-types = { path = "../bald-ctf-types" }
+bald-ctf-dedup = { path = "../bald-ctf-dedup" }
+bald-ctf-validate = { path = "../bald-ctf-validate" }
+
+[lints]
+workspace = true

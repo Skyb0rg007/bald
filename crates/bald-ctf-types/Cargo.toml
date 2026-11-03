@@ -1,0 +1,11 @@
+[package]
+name = "bald-ctf-types"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
