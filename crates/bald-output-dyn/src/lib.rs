@@ -324,7 +324,7 @@ pub fn write_dynamic<'link>(
             dyn_count: sections.dyn_count,
             ppc64_multi_toc: metadata.ppc64_multi_toc,
             mark_plt: layout.mark_plt,
-            plt_protection: sections.plt.entries().map_or((false, false), |plt| (plt.ibt, plt.pac)),
+            plt_protection: sections.plt.entries().map_or((false, false), |plt| (plt.header_ibt, plt.pac)),
             memtag: sections.memtag,
         },
     )?;

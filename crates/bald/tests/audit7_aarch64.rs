@@ -240,6 +240,26 @@ fn aarch64_gnu_bti_shared_library_plt_entries_match_gnu_ld() {
         &["-shared", "-soname", "libdep.so", dep.to_str().unwrap(), "-o", "libdep.so"],
     );
     bald_ok(dir, "aarch64-linux-gnu-ld", &["-shared", user.to_str().unwrap(), "libdep.so", "-o", "libuser.so"]);
+    let mut tagged = vec![dir.join("libuser.so")];
+    if available("aarch64-linux-gnu-ld") {
+        let reference = dir.join("libuser-gnu.so");
+        run_ok(
+            Command::new("aarch64-linux-gnu-ld")
+                .current_dir(dir)
+                .args(["-shared", user.to_str().unwrap(), "libdep.so", "-o"])
+                .arg(&reference),
+            "GNU BTI reference",
+        );
+        tagged.push(reference);
+    }
+    for file in tagged {
+        let dynamic = run_ok(Command::new("readelf").arg("-dW").arg(&file), "readelf dynamic");
+        assert!(
+            String::from_utf8_lossy(&dynamic.stdout).contains("AARCH64_BTI_PLT"),
+            "{}: the BTI PLT header requires its dynamic tag even without landing pads on entries",
+            file.display()
+        );
+    }
     let out = run_ok(Command::new("aarch64-linux-gnu-objdump").arg("-d").arg(dir.join("libuser.so")), "objdump");
     let text = String::from_utf8_lossy(&out.stdout);
     let calls: Vec<&str> = text
