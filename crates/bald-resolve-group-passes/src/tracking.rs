@@ -6,7 +6,10 @@ use bald_resolve_group_growing::GrowingPasses;
 use bald_resolve_group_queries as queries;
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
+/// Cloning copies a seeded tracker, so a replay need not seed it again.
+#[derive(Clone)]
 pub struct GroupTracking<'link>(Mode<'link>);
+#[derive(Clone)]
 enum Mode<'link> {
     Inactive,
     All(GroupPasses<'link>),

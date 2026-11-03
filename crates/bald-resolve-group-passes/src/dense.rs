@@ -10,11 +10,13 @@ use rustc_hash::FxHashSet;
 #[cfg(test)]
 use std::borrow::Cow;
 
+#[derive(Clone)]
 struct State<'link> {
     name: &'link [u8],
     hash: u64,
     flags: u8,
 }
+#[derive(Clone)]
 pub(super) struct DensePasses<'link> {
     keys: &'link NameHashKeys,
     lookup: HashTable<usize>,

@@ -184,6 +184,7 @@ impl<'tracking> Chosen<'tracking> {
         roots: &[bald_script_name::Name],
         rename: &R,
         seeds: &[bald_resolve_extract_seeds::FileSeed<'_, '_>],
+        groups: &std::cell::OnceCell<bald_resolve_group_passes::tracking::GroupTracking<'tracking>>,
     ) -> Self
     where
         T: bald_resolve_extract_types::ExtractionInput<'tracking>,
@@ -200,7 +201,15 @@ impl<'tracking> Chosen<'tracking> {
                 .enumerate()
                 .map(|(index, seed)| (index, seed.weak_undefined.as_slice(), seed.queue.as_slice())),
         );
-        chosen.group_passes.seed(files, lazy, roots, keys, rename);
+        // Seeding reads only the inputs and the table's fixed facts, so a
+        // replay after `reset_states` reuses the first seeded tracker.
+        chosen.group_passes = groups
+            .get_or_init(|| {
+                let mut groups = bald_resolve_group_passes::tracking::GroupTracking::default();
+                groups.seed(files, lazy, roots, keys, rename);
+                groups
+            })
+            .clone();
         chosen
     }
     /// Note that the regular input at `file` defines `entry`'s name

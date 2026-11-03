@@ -53,6 +53,7 @@ pub fn note_reference(flags: &mut u8, kind: u8) -> bool {
     }
     false
 }
+#[derive(Clone)]
 struct State<'link> {
     name: Cow<'link, [u8]>,
     confirm: u64,
@@ -86,6 +87,7 @@ impl<'link> EagerName<'link> {
 }
 type EagerEvent<'link> = (Visit, EagerName<'link>, u8);
 
+#[derive(Clone)]
 pub struct GrowingPasses<'link> {
     keys: &'link NameHashKeys,
     names: HashTable<State<'link>>,

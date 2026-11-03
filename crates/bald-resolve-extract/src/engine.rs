@@ -281,7 +281,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         && file_seeds
             .iter()
             .any(|seed| !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty());
-    let ordered_gnu = || Chosen::in_scan_order_seeded(name_hash_keys, files, &lazy, undefined, &rename, &file_seeds);
+    let seeded_groups = std::cell::OnceCell::new();
+    let ordered_gnu =
+        || Chosen::in_scan_order_seeded(name_hash_keys, files, &lazy, undefined, &rename, &file_seeds, &seeded_groups);
     let direct_gnu = !ld_lld
         && (load_order
             || !reads.tracked.is_empty()
@@ -370,7 +372,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             let replay = Link { shadows: &activated, resolved: &rebound, scan: &activation_scan, ..link };
             chosen = ordered_gnu();
             selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
-            activation_scan = None;
+            // The next question starts over: the replay may drop members.
+            activation_scan = activation_scan.as_ref().map(DemandScan::restarted);
         }
     }
     if !expression_names.is_empty()

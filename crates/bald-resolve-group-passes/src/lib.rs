@@ -9,7 +9,7 @@ use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct GroupPasses<'link> {
     flags: FxHashMap<Cow<'link, [u8]>, u8>,
     eager: Vec<(Visit, EagerName<'link>, u8)>,

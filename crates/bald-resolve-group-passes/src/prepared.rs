@@ -5,6 +5,7 @@ use bald_input_types::LazySym;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use rayon::prelude::*;
 
+#[derive(Clone)]
 pub(super) struct Actions {
     pub(super) references: Vec<(usize, usize, bool)>,
     pub(super) definitions: Vec<usize>,
