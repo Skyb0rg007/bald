@@ -399,7 +399,7 @@ fn record_interposable_import(
         | R_X86_64_CODE_6_GOTPC32_TLSDESC => out.import(global, ImportKind::Tls),
         R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
             if s.shared() && (s.flags & GF_DYNAMIC == 0 || unresolved_weak(s.cx, global)) => {}
-        R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
+        R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
             if !s.shared() && s.flags & GF_DYNAMIC == 0 => {}
         R_X86_64_TPOFF32 | R_X86_64_TPOFF64
             if !s.shared() && (!s.cx.common.lld || !s.cx.common.pic) && s.flags & GF_UNDEFINED_WEAK != 0 => {}

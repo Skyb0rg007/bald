@@ -772,8 +772,7 @@ fn swap_tables(bin: &Bin<'_>, plan: &RelPlan, layout: &OutputLayout, out: &mut [
     if let Some(indices) = &plan.sym_xindex {
         table(layout.tables.extended_indices, indices.len(), &[4])?;
     }
-    // No big-endian target has program properties to merge into a note.
-    debug_assert!(bin.metadata.gnu_property.is_none());
+    // The property-note writer already uses the target byte order.
     out[bald_elf_types::EI_DATA] = bald_elf_types::ELFDATA2MSB;
     Ok(())
 }

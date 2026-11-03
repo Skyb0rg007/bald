@@ -139,7 +139,11 @@ pub fn apply_site<const BE: bool>(
             if !layout.lld && rtype == R_AARCH64_GOT_LD_PREL19 {
                 addend = 0;
             }
-            Some(layout.got_slot(obj, resolution, target_id, GotEntry::Addr)?)
+            let target = got_target(obj, resolution, target_id)?;
+            match layout.got.get(&GotEntry::Addr(target)) {
+                Some(offset) => Some(layout.got_addr + offset),
+                None => bald_output_apply_routing::ifunc_address_slot(obj, resolution, layout, target_id)?,
+            }
         }
         R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 => {
             if !layout.lld {
