@@ -128,6 +128,66 @@ fn sort(prepared: &mut PreparedLink<'_>) {
     }
 }
 
+/// What the regular inputs' global symbols say about each wrapped name: a
+/// mention is a symbol spelled as the name, or a definition of its default
+/// version (`name@@VERSION`); a definition is either spelling defined.
+struct RegularMentions<'a> {
+    slots: FxHashMap<&'a [u8], usize>,
+    mentioned: Vec<bool>,
+    defined: Vec<bool>,
+}
+impl<'a> RegularMentions<'a> {
+    /// One parallel pass over every input's globals.
+    fn of(files: &[bald_input_types::FileRef], wrap: &'a [String]) -> Self {
+        use rayon::prelude::*;
+        let mut slots = FxHashMap::default();
+        for name in wrap {
+            let next = slots.len();
+            slots.entry(name.as_bytes()).or_insert(next);
+        }
+        let count = slots.len();
+        let (mentioned, defined) = (files.par_iter())
+            .fold(
+                || (vec![false; count], vec![false; count]),
+                |(mut mentioned, mut defined), file| {
+                    for sym in &file.symbols[file.first_global..] {
+                        let raw = file.sym_name(sym);
+                        let definition = !sym.is_undef();
+                        if let Some(&slot) = slots.get(raw) {
+                            mentioned[slot] = true;
+                            defined[slot] |= definition;
+                        }
+                        // Each `@@` may end a wrapped name.
+                        let mut from = 0;
+                        while definition && let Some(at) = raw[from..].windows(2).position(|pair| pair == b"@@") {
+                            if let Some(&slot) = slots.get(&raw[..from + at]) {
+                                mentioned[slot] = true;
+                                defined[slot] = true;
+                            }
+                            from += at + 1;
+                        }
+                    }
+                    (mentioned, defined)
+                },
+            )
+            .reduce(
+                || (vec![false; count], vec![false; count]),
+                |(mut mentioned, mut defined), (more_mentioned, more_defined)| {
+                    mentioned.iter_mut().zip(more_mentioned).for_each(|(seen, more)| *seen |= more);
+                    defined.iter_mut().zip(more_defined).for_each(|(seen, more)| *seen |= more);
+                    (mentioned, defined)
+                },
+            );
+        Self { slots, mentioned, defined }
+    }
+    fn mentioned(&self, name: &[u8]) -> bool {
+        self.slots.get(name).is_some_and(|&slot| self.mentioned[slot])
+    }
+    fn defined(&self, name: &[u8]) -> bool {
+        self.slots.get(name).is_some_and(|&slot| self.defined[slot])
+    }
+}
+
 /// Preserve positional definitions and LLD symbol-table wrapping at resolution.
 pub fn adjusted(
     args: &LinkArgs<'_, '_>,
@@ -138,16 +198,10 @@ pub fn adjusted(
     let mut wrap_args = None;
     if args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty() {
         let mut elf = args.elf.clone();
+        let regular = RegularMentions::of(files, &args.elf.dynamic.wrap);
         elf.dynamic.wrap.retain(|name| {
             args.elf.dynamic.undefined.iter().any(|root| root.as_bytes() == name.as_bytes())
-                || files.iter().any(|file| {
-                    file.symbols[file.first_global..].iter().any(|sym| {
-                        let raw = file.sym_name(sym);
-                        raw == name.as_bytes()
-                            || !sym.is_undef()
-                                && raw.strip_prefix(name.as_bytes()).is_some_and(|suffix| suffix.starts_with(b"@@"))
-                    })
-                })
+                || regular.mentioned(name.as_bytes())
                 || dsos.iter().any(|dso| {
                     dso.defs.contains_key(name.as_bytes()) || dso.refs.iter().any(|r| r.name == name.as_bytes())
                 })
@@ -164,14 +218,7 @@ pub fn adjusted(
                     .script_sections
                     .as_ref()
                     .is_some_and(|script| script.symbols().iter().any(|(n, ..)| *n == wrapper.as_bytes()));
-            let defined = files.iter().any(|file| {
-                file.symbols[file.first_global..].iter().any(|sym| {
-                    let raw = file.sym_name(sym);
-                    !sym.is_undef()
-                        && (raw == name.as_bytes()
-                            || raw.strip_prefix(name.as_bytes()).is_some_and(|suffix| suffix.starts_with(b"@@")))
-                })
-            });
+            let defined = regular.defined(name.as_bytes());
             if assigned && !defined && !dsos.iter().any(|dso| dso.defs.contains_key(name.as_bytes())) {
                 elf.dynamic.defsyms.push((name.clone(), 0));
             }

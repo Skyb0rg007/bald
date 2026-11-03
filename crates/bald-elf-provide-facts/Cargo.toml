@@ -20,6 +20,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-script-early = { path = "../bald-script-early" }
 bald-script-sections = { path = "../bald-script-sections" }
+rayon.workspace = true
 rustc-hash.workspace = true
 
 [lints]
