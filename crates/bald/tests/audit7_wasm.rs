@@ -231,6 +231,29 @@ fn pic_tag_imports_follow_symbol_order() {
     assert_eq!(imports(&bald), expected);
 }
 
+#[test]
+fn pic_tags_keep_earlier_declaration_ranks_of_preemptible_functions() {
+    let Some(temp) = setup() else { return };
+    let dir = temp.path();
+    let flags = &["-O1", "-fPIC", "-fwasm-exceptions", "-fvisibility=default", "-fno-inline"];
+    let first = compile(dir, "first", "cpp", "int foo(int); int keeper(int x) { return foo(x); }\n", flags);
+    let second = compile(
+        dir,
+        "second",
+        "cpp",
+        "int run(int x) { try { if (x) throw x; return 0; }\n\
+         catch (...) { extern int foo(int); return foo(x); } }\n\
+         __attribute__((weak,visibility(\"default\"))) int foo(int x) { return x + 1; }\n",
+        flags,
+    );
+    let (reference, bald) = link_both(dir, &["-shared", "--experimental-pic", "--allow-undefined"], &[first, second]);
+    let expected = imports(&reference);
+    let function = expected.iter().position(|name| name == "env._Z3fooi:func").unwrap();
+    let tag = expected.iter().position(|name| name == "env.__cpp_exception:tag").unwrap();
+    assert!(function < tag, "the early declaration owns the function's insertion: {expected:?}");
+    assert_eq!(imports(&bald), expected);
+}
+
 /// Severity: wrong-output. Input: compiler-generated.
 ///
 /// wasm-ld 23 numbers its synthetic functions in creation order:

@@ -117,10 +117,15 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             .collect();
         functions.iter().take_while(|r| chunks.contains(*r)).count()
     };
-    let import_order =
-        bald_wasm_import_names::type_import_order::interleave(opts, objects, &symbols, &imports, &tag_imports, |r| {
-            values.get(&r).copied()
-        });
+    let import_order = bald_wasm_import_names::type_import_order::interleave(
+        opts,
+        objects,
+        &active,
+        &symbols,
+        &imports,
+        &tag_imports,
+        |r| values.get(&r).copied(),
+    );
     bald_wasm_used_types::retain(bald_wasm_used_types::Uses {
         opts,
         objects,

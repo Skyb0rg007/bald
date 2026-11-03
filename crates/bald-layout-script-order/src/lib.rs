@@ -146,7 +146,8 @@ pub fn absorbed_into(sc: &Sections, outsecs: &[OutputSection], fed: &[bool], sec
 /// Drop from `order` the linker-made sections that live inside a claimer.
 pub fn drop_absorbed(sc: &Sections, outsecs: &[OutputSection], fed: &[bool], order: &mut Vec<OutputSectionId>) {
     order.retain(|s| {
-        ((sc.lld && !outsecs[*s].backend_metadata.produced())
+        ((!sc.lld && outsecs[*s].script_index().is_some())
+            || (sc.lld && !outsecs[*s].backend_metadata.produced())
             || !sc.lld
                 && matches!(
                     outsecs[*s].sh_type,

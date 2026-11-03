@@ -65,7 +65,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let parsed = match parsed {
         Ok(parsed) => parsed,
         Err(error) => {
-            if driver == bald_driver_options::Driver::Coff && argv.as_slice().contains(&"--version") {
+            if driver == bald_driver_options::Driver::Coff
+                && argv.as_slice().iter().any(|arg| arg.eq_ignore_ascii_case("--version"))
+            {
                 return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(true)));
             }
             return Err(error);

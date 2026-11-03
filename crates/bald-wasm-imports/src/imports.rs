@@ -909,7 +909,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         }
     }
     if let Some(map) =
-        bald_wasm_import_names::type_import_order::reorder_tags(&objects, &symbols, &mut tag_imports, |r| {
+        bald_wasm_import_names::type_import_order::reorder_tags(&objects, &active, &symbols, &mut tag_imports, |r| {
             values.get(&r).copied()
         })
     {
