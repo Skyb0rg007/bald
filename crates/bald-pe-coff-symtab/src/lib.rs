@@ -249,6 +249,9 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             })
             .collect()
     });
+    if paired_imports(inputs, table, referenced.as_ref()) {
+        return;
+    }
     let mut linker: Vec<LinkerSymbol<'a>> = Vec::new();
     let mut place = |name: Cow<'a, [u8]>, rva: u64, out: Option<OutputSectionId>, kind: u16| {
         let in_out = out
@@ -324,6 +327,152 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     }
 }
 
+// Paired thunk/IAT namespaces share one bytewise bare-name order.
+// Complete eligibility checks precede every output-table write.
+fn paired_imports(inputs: &Inputs<'_>, table: &mut Table<'_>, referenced: Option<&FxHashSet<&[u8]>>) -> bool {
+    if inputs.import_thunks.is_empty()
+        || inputs.import_slots.len() != inputs.import_thunks.len()
+        || table.retain.is_some()
+    {
+        return false;
+    }
+    struct Pair<'a> {
+        name: &'a [u8],
+        prefix: u64,
+        thunk: u64,
+        slot: u64,
+    }
+    let first = *inputs.import_thunks.values().next().unwrap();
+    let first_slot = *inputs.import_slots.values().next().unwrap();
+    let containing = |rva| {
+        inputs.order.iter().enumerate().find_map(|(at, &id)| {
+            let section = &inputs.outsecs[id.index()];
+            let end = section.rva.checked_add(section.size.max(1))?;
+            (section.rva <= rva && rva < end).then_some((
+                at,
+                section.rva,
+                end,
+                inputs.section_numbers[id.index()] as i16,
+            ))
+        })
+    };
+    let (Some((text_at, text_start, text_end, text_number)), Some((slot_at, slot_start, slot_end, slot_number))) =
+        (containing(first), containing(first_slot))
+    else {
+        return false;
+    };
+    for (at, start, end) in [(text_at, text_start, text_end), (slot_at, slot_start, slot_end)] {
+        if inputs.order[..at].iter().any(|id| {
+            let other = &inputs.outsecs[id.index()];
+            other.rva.checked_add(other.size.max(1)).is_none_or(|other_end| other.rva < end && start < other_end)
+        }) {
+            return false;
+        }
+    }
+    let mut pairs = Vec::with_capacity(inputs.import_thunks.len());
+    let mut prefixed = Vec::new();
+    for (name, &thunk) in inputs.import_thunks {
+        let name = name.as_slice();
+        let Some(&slot) = inputs.import_slots.get(name) else {
+            return false;
+        };
+        if !(text_start..text_end).contains(&thunk)
+            || !(slot_start..slot_end).contains(&slot)
+            || referenced.is_some_and(|set| !set.contains(name))
+            || inputs.definitions.contains_key(name)
+            || inputs.absolutes.contains_key(name)
+        {
+            return false;
+        }
+        prefixed.clear();
+        prefixed.extend_from_slice(b"__imp_");
+        prefixed.extend_from_slice(name);
+        if inputs.definitions.contains_key(&prefixed)
+            || inputs.absolutes.contains_key(prefixed.as_slice())
+            || name.strip_prefix(b"__imp_").is_some_and(|bare| inputs.import_slots.contains_key(bare))
+        {
+            return false;
+        }
+        let mut prefix = [0; 8];
+        let len = name.len().min(8);
+        prefix[..len].copy_from_slice(&name[..len]);
+        pairs.push(Pair {
+            name,
+            prefix: u64::from_be_bytes(prefix),
+            thunk: thunk - text_start,
+            slot: slot - slot_start,
+        });
+    }
+    pairs.sort_unstable_by(|a, b| a.prefix.cmp(&b.prefix).then_with(|| a.name.cmp(b.name)));
+    let mut ordinary = Vec::<LinkerSymbol<'_>>::new();
+    for (name, definition) in inputs.definitions.par_iter().filter(|(_, d)| d.source().is_none()).collect::<Vec<_>>() {
+        let number = inputs.section_numbers[definition.out.index()] as i16;
+        let (base, number) = if number != 0 {
+            (inputs.outsecs[definition.out.index()].rva, number)
+        } else if let Some(found) = section_at(inputs, definition.rva) {
+            found
+        } else {
+            continue;
+        };
+        ordinary.push((Cow::Borrowed(name), definition.rva - base, number, 0));
+    }
+    for (&name, &value) in inputs.absolutes {
+        if !inputs.definitions.contains_key(name) {
+            let (value, section) =
+                if value == u64::MAX && inputs.unresolved.contains(name) { (0, 0) } else { (value, -1) };
+            ordinary.push((Cow::Borrowed(name), value, section, 0));
+        }
+    }
+    if let Some(referenced) = referenced {
+        ordinary.retain(|(name, ..)| {
+            referenced.contains(name.as_ref())
+                || name
+                    .strip_prefix(b"__imp_")
+                    .is_some_and(|bare| referenced.contains(bare) && inputs.import_thunks.contains_key(bare))
+        });
+    }
+    sort_linker(&mut ordinary);
+    ordinary.dedup_by(|a, b| a.0 == b.0);
+    let (mut normal, mut indirect, mut other) = (0, 0, 0);
+    prefixed.clear();
+    prefixed.extend_from_slice(b"__imp_");
+    prefixed.extend_from_slice(pairs[0].name);
+    while normal < pairs.len() || indirect < pairs.len() || other < ordinary.len() {
+        let mut choice = None::<(u8, &[u8])>;
+        if normal < pairs.len() {
+            choice = Some((0, pairs[normal].name));
+        }
+        if indirect < pairs.len() && choice.is_none_or(|(_, name)| prefixed.as_slice() < name) {
+            choice = Some((1, &prefixed));
+        }
+        if other < ordinary.len() && choice.is_none_or(|(_, name)| ordinary[other].0.as_ref() < name) {
+            choice = Some((2, &ordinary[other].0));
+        }
+        match choice.unwrap().0 {
+            0 => {
+                let pair = &pairs[normal];
+                table.push_kept(pair.name, pair.thunk, text_number, 0x20, IMAGE_SYM_CLASS_EXTERNAL);
+                normal += 1;
+            }
+            1 => {
+                table.push_kept(&prefixed, pairs[indirect].slot, slot_number, 0, IMAGE_SYM_CLASS_EXTERNAL);
+                indirect += 1;
+                prefixed.clear();
+                if indirect < pairs.len() {
+                    prefixed.extend_from_slice(b"__imp_");
+                    prefixed.extend_from_slice(pairs[indirect].name);
+                }
+            }
+            _ => {
+                let (name, value, section, kind) = &ordinary[other];
+                table.push_kept(name, *value, *section, *kind, IMAGE_SYM_CLASS_EXTERNAL);
+                other += 1;
+            }
+        }
+    }
+    true
+}
+
 fn name_prefix(name: &[u8]) -> u128 {
     let mut prefix = [0; 16];
     let length = name.len().min(prefix.len());
@@ -365,6 +514,135 @@ fn sort_linker(rows: &mut [LinkerSymbol<'_>]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_import_stream_matches_generic_bytes_fallbacks_and_nonempty_warnings() {
+        for case in 0..11 {
+            let mut names: Vec<_> = (0..64).map(|i| format!("f{i}").into_bytes()).collect();
+            if case == 4 {
+                names[0] = b"__imp_f1".to_vec();
+            }
+            if case == 8 {
+                names[0] = b"\xff\x80".to_vec();
+            }
+            let warned = case == 7;
+            let data_start = if warned {
+                1u64 << 34
+            } else if case == 6 {
+                0x1000
+            } else {
+                0x10000
+            };
+            let mut thunks = FxHashMap::default();
+            let mut slots = FxHashMap::default();
+            for (at, name) in names.iter().enumerate() {
+                thunks.insert(BString::from(name.clone()), 0x1000 + at as u64 * 16);
+                slots.insert(BString::from(name.clone()), data_start + at as u64 * 8);
+            }
+            if case == 1 {
+                let slot = slots.remove(names[0].as_slice()).unwrap();
+                slots.insert(BString::from("unpaired"), slot);
+            }
+            if case == 5 {
+                *thunks.get_mut(names[0].as_slice()).unwrap() = 0x8000;
+            }
+            if warned {
+                *thunks.get_mut(names[0].as_slice()).unwrap() = 0x1000 + (1u64 << 32);
+                *slots.get_mut(names[1].as_slice()).unwrap() = data_start + (1u64 << 32);
+            }
+            let text = OutputSectionId::from_usize_unchecked(0);
+            let data = OutputSectionId::from_usize_unchecked(1);
+            let mut groups = vec![vec![(b"__ordinary".as_slice(), Def::synthetic(0x1000, text))]];
+            if case == 3 {
+                groups[0].push((names[0].as_slice(), Def::synthetic(0x1000, text)));
+            }
+            let definitions = NameMap::from_groups(&groups, |_, _| {});
+            let mut absolutes = FxHashMap::default();
+            absolutes.insert(b"_absolute".as_slice(), 42);
+            if case == 2 {
+                absolutes.insert(names[0].as_slice(), 7);
+            }
+            if warned {
+                absolutes.insert(b"_overflow".as_slice(), u64::MAX - 1);
+            }
+            let outsecs = [
+                OutSec {
+                    name: if warned { b".text_warning".to_vec() } else { b".text".to_vec() },
+                    chars: 0x60000020,
+                    align: 16,
+                    size: if warned { 1u64 << 33 } else { 1024 },
+                    rva: 0x1000,
+                    file_off: 0x200,
+                    has_raw: true,
+                    initialized_size: None,
+                },
+                OutSec {
+                    name: if warned { b".idata_warning".to_vec() } else { b".idata".to_vec() },
+                    chars: 0xc0000040,
+                    align: 8,
+                    size: if warned { 1u64 << 33 } else { 512 },
+                    rva: data_start,
+                    file_off: 0x600,
+                    has_raw: true,
+                    initialized_size: None,
+                },
+            ];
+            let all_names: Vec<_> = definitions
+                .entries()
+                .map(|(name, _)| name.to_vec())
+                .chain(absolutes.keys().map(|name| name.to_vec()))
+                .chain(thunks.keys().map(|name| name.to_vec()))
+                .chain(slots.keys().map(|name| [b"__imp_".as_slice(), name.as_slice()].concat()))
+                .collect();
+            let order = if case == 6 { [data, text] } else { [text, data] };
+            let inputs = Inputs {
+                objects: &[],
+                placements: &[],
+                outsecs: &outsecs,
+                order: &order,
+                section_numbers: &[1, 2],
+                local_rvas: &[],
+                definitions: &definitions,
+                absolutes: &absolutes,
+                unresolved: &FxHashSet::default(),
+                import_slots: &slots,
+                import_thunks: &thunks,
+                symbols: true,
+                referenced_only: case == 9,
+                discardable_long_names: false,
+                warn_long_names: warned,
+                short_names: Some(false),
+                discard_locals: false,
+                retain: (case == 10).then_some(&all_names[..2]),
+            };
+            let mut probe = Table {
+                warnings: Vec::new(),
+                records: Vec::new(),
+                strings: vec![0; 4],
+                count: 0,
+                retain: inputs.retain.map(|names| names.iter().map(Vec::as_slice).collect()),
+            };
+            let references = FxHashSet::default();
+            assert_eq!(
+                paired_imports(&inputs, &mut probe, inputs.referenced_only.then_some(&references)),
+                matches!(case, 0 | 7 | 8),
+                "case {case}"
+            );
+            let generic = Inputs { retain: inputs.retain.or(Some(&all_names)), ..inputs };
+            let run = |inputs: &Inputs<'_>| {
+                let mut image = vec![0; 0x204];
+                image[60..64].copy_from_slice(&0x80u32.to_le_bytes());
+                let mut warnings = Vec::new();
+                append(&mut image, inputs, &mut warnings);
+                (image, warnings)
+            };
+            let actual = run(&inputs);
+            assert_eq!(actual, run(&generic), "case {case}");
+            if warned {
+                assert_eq!(actual.1.len(), 5);
+            }
+        }
+    }
 
     #[test]
     fn prefix_sort_preserves_symbol_tuple_order_and_duplicate_selection() {

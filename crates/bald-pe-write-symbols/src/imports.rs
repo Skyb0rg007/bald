@@ -108,7 +108,7 @@ pub fn plan<'a>(
     } else {
         // Every available import borrows this one input slice. Pointer order
         // therefore preserves its discovery ranks, not archive member offsets.
-        import::order::sort(&mut needed, |symbol| std::ptr::from_ref(available[symbol]).addr());
+        needed.sort_by_cached_key(|import| std::ptr::from_ref(available[import.symbol.as_slice()]).addr());
     }
     let (delayed, needed): (Vec<_>, Vec<_>) =
         needed.into_iter().partition(|n| delay_load.iter().any(|dll| dll.as_bytes().eq_ignore_ascii_case(&n.dll)));
