@@ -31,6 +31,12 @@ impl Staged {
         }
         publish(self.0, path)
     }
+
+    pub fn complete(mut self, tail: &[u8]) -> Result<tempfile::NamedTempFile> {
+        self.0.write_all(tail)?;
+        self.0.flush()?;
+        Ok(self.0)
+    }
 }
 
 /// A temporary file for linking `output`: beside it, to rename it into

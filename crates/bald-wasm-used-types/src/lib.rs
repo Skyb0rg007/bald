@@ -19,6 +19,7 @@ pub struct Uses<'r, 'a> {
     pub types: &'r mut bald_wasm_types::types::Types,
     pub imports: &'r mut [(Import<'a>, u32)],
     pub tag_imports: &'r mut [(Import<'a>, u32)],
+    pub import_order: Option<&'r [(u8, u32)]>,
     pub stubs: &'r mut [Stub],
     pub wrappers: &'r mut [(u32, Vec<u8>)],
     pub tls_type: &'r mut u32,
@@ -52,6 +53,7 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
         types,
         imports,
         tag_imports,
+        import_order,
         stubs,
         wrappers,
         tls_type,
@@ -98,8 +100,15 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
             });
         }
     }
-    for &(_, ty) in imports.iter().chain(tag_imports.iter()) {
-        add(&mut new, &mut order, ty);
+    if let Some(import_order) = import_order {
+        for &(kind, index) in import_order {
+            let (_, ty) = if kind == 0 { &imports[index as usize] } else { &tag_imports[index as usize] };
+            add(&mut new, &mut order, *ty);
+        }
+    } else {
+        for &(_, ty) in imports.iter().chain(tag_imports.iter()) {
+            add(&mut new, &mut order, ty);
+        }
     }
     for global in global_imports.iter() {
         if let Some(ty) = bald_wasm_value_types::concrete(global.ty) {

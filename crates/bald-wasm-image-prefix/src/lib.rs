@@ -35,6 +35,7 @@ pub struct Prefix<'ctx, 'a> {
     pub imports: &'ctx [(bald_wasm_object::object::Import<'a>, u32)],
     pub global_imports: &'ctx [bald_wasm_object::object::Import<'a>],
     pub tag_imports: &'ctx [(bald_wasm_object::object::Import<'a>, u32)],
+    pub import_order: Option<&'ctx [(u8, u32)]>,
     pub tables: &'ctx bald_wasm_tables::tables::Tables<'a>,
     pub maximum: Option<u64>,
     pub memory64: bool,
@@ -70,6 +71,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
         imports,
         global_imports,
         tag_imports,
+        import_order,
         tables,
         maximum,
         memory64,
@@ -251,17 +253,27 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
         for import in &global_imports[..bases] {
             global(&mut p, import);
         }
-        for (i, ty) in imports {
-            name(&mut p, i.module);
-            name(&mut p, i.name);
-            p.push(0);
-            uint(&mut p, *ty);
-        }
-        for (import, ty) in tag_imports {
+        let mut typed = |kind, import: &bald_wasm_object::object::Import<'_>, ty| {
             name(&mut p, import.module);
             name(&mut p, import.name);
-            p.extend([4, 0]);
-            uint(&mut p, *ty);
+            p.push(kind);
+            if kind == 4 {
+                p.push(0);
+            }
+            uint(&mut p, ty);
+        };
+        if let Some(order) = import_order {
+            for &(kind, index) in order {
+                let (import, ty) = if kind == 0 { &imports[index as usize] } else { &tag_imports[index as usize] };
+                typed(kind, import, *ty);
+            }
+        } else {
+            for (import, ty) in imports {
+                typed(0, import, *ty);
+            }
+            for (import, ty) in tag_imports {
+                typed(4, import, *ty);
+            }
         }
         for import in &global_imports[bases..] {
             global(&mut p, import);

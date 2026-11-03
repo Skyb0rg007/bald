@@ -207,51 +207,62 @@ pub fn apply_symbol_order(
     // `--symbol-ordering-file`: the sections defining the named symbols go first in their output section, in the order the file lists them;
     // everything else keeps the order it had, behind them.
     if !symbol_order.is_empty() && !relocatable && (!scripted || !plans.is_empty()) {
-        // Each listed name's sections, globals and every object's locals alike, as lld matches them; a section ranks by its first name.
-        let rank: FxHashMap<&[u8], usize> =
-            (symbol_order.iter().enumerate().rev()).map(|(at, name)| (name.as_slice(), at)).collect();
-        let mut ranked: Vec<(usize, InputSectionId)> = Vec::with_capacity(symbol_order.len());
-        let mut found = vec![false; symbol_order.len()];
-        for (at, name) in symbol_order.iter().enumerate() {
-            if lld && resolution.lookup(name).is_some_and(|g| matches!(g.def, Definition::Common { .. })) {
-                found[at] = true;
-            }
-            if let Some(g) = resolution.lookup(name)
-                && let Definition::Section(r) = g.def
-                && let Some(shndx) = files[r.file.index()].sym_real_section(r.sym.index())
-            {
-                ranked.push((at, InputSectionId::new(r.file, shndx)));
-                found[at] = true;
-            }
-        }
-        for (fi, obj) in files.iter().enumerate() {
-            for (si, sym) in obj.symbols[..obj.first_global].iter().enumerate().skip(1) {
-                // A section symbol is unnamed, a file symbol absolute.
-                if sym.st_name != 0
-                    && let Some(&at) = rank.get(obj.sym_name(sym))
-                    && let Some(shndx) = obj.sym_real_section(si)
-                {
-                    ranked.push((at, InputSectionId::from_usize_unchecked(fi, shndx.index())));
-                    found[at] = true;
-                }
-            }
-        }
-        ranked.sort_by_key(|&(at, _)| at);
-        let mut seen = FxHashSet::default();
-        let wanted: Vec<InputSectionId> =
-            (ranked.into_iter()).filter_map(|(_, section)| seen.insert(section).then_some(section)).collect();
-        if warn_missing {
-            for (name, _) in symbol_order.iter().zip(&found).filter(|(_, found)| !**found) {
-                diagnostics
-                    .warn(format_args!("symbol ordering file: no section defines `{}`", String::from_utf8_lossy(name)));
-            }
-        }
+        let wanted = symbol_order_sections(diagnostics, files, resolution, lld, symbol_order, warn_missing);
         place_ranked(&wanted, plans, files, deletions, &mut placements[..], &mut outsecs.secs, incremental)?;
         if lld && !scripted {
             bald_layout_bin_order::place_arrays(&wanted, files, deletions, placements, &mut outsecs.secs, incremental);
         }
     }
     Ok(())
+}
+
+/// Resolve an explicit prefix once, preserving aliases, locals, COMMON names
+/// and the existing missing-symbol diagnostics.
+pub fn symbol_order_sections(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    files: &[FileRef],
+    resolution: &Resolution,
+    lld: bool,
+    symbol_order: &[Vec<u8>],
+    warn_missing: bool,
+) -> Vec<InputSectionId> {
+    let rank: FxHashMap<&[u8], usize> =
+        (symbol_order.iter().enumerate().rev()).map(|(at, name)| (name.as_slice(), at)).collect();
+    let mut ranked: Vec<(usize, InputSectionId)> = Vec::with_capacity(symbol_order.len());
+    let mut found = vec![false; symbol_order.len()];
+    for (at, name) in symbol_order.iter().enumerate() {
+        if lld && resolution.lookup(name).is_some_and(|g| matches!(g.def, Definition::Common { .. })) {
+            found[at] = true;
+        }
+        if let Some(g) = resolution.lookup(name)
+            && let Definition::Section(r) = g.def
+            && let Some(shndx) = files[r.file.index()].sym_real_section(r.sym.index())
+        {
+            ranked.push((at, InputSectionId::new(r.file, shndx)));
+            found[at] = true;
+        }
+    }
+    for (fi, obj) in files.iter().enumerate() {
+        for (si, sym) in obj.symbols[..obj.first_global].iter().enumerate().skip(1) {
+            if sym.st_name != 0
+                && let Some(&at) = rank.get(obj.sym_name(sym))
+                && let Some(shndx) = obj.sym_real_section(si)
+            {
+                ranked.push((at, InputSectionId::from_usize_unchecked(fi, shndx.index())));
+                found[at] = true;
+            }
+        }
+    }
+    ranked.sort_by_key(|&(at, _)| at);
+    let mut seen = FxHashSet::default();
+    let wanted = (ranked.into_iter()).filter_map(|(_, section)| seen.insert(section).then_some(section)).collect();
+    if warn_missing {
+        for (name, _) in symbol_order.iter().zip(&found).filter(|(_, found)| !**found) {
+            diagnostics
+                .warn(format_args!("symbol ordering file: no section defines `{}`", String::from_utf8_lossy(name)));
+        }
+    }
+    wanted
 }
 #[expect(
     clippy::too_many_arguments,
@@ -268,6 +279,7 @@ pub fn apply_call_graph_order(
     profile_sort: CallGraphProfileSort,
     text_edges: &[NamedCallGraphEdge],
     print_order: Option<&std::path::Path>,
+    mut prefix: Vec<InputSectionId>,
     deletions: &Deletions,
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
@@ -275,10 +287,28 @@ pub fn apply_call_graph_order(
 ) -> Result<()> {
     // Call-graph ordering. The objects of a profiled build carry the measured call counts in `.llvm.call-graph-profile`; a build without a
     // profile can supply the same graph as text. Either way the hot chains are clustered and placed first, by the same pass the symbol ordering file uses.
-    let any_profile = profile_sort.enabled() && files.iter().any(|f| f.section_features.has_cg_profile());
-    if (any_profile || !text_edges.is_empty()) && !relocatable && (!scripted || !plans.is_empty()) {
-        let edges = collect_call_graph(diagnostics, files, resolution, profile_sort.enabled(), text_edges, placements)?;
-        if !edges.is_empty() {
+    if relocatable || (scripted && plans.is_empty()) {
+        return Ok(());
+    }
+    let object_profiles = text_edges.is_empty();
+    let any_profile =
+        profile_sort.enabled() && object_profiles && files.iter().any(|f| f.section_features.has_cg_profile());
+    let profile_work = profile_sort.enabled() && (any_profile || !text_edges.is_empty());
+    if !profile_work && prefix.is_empty() {
+        return Ok(());
+    }
+    let prefix_len = prefix.len();
+    let prefix_set: FxHashSet<_> = if profile_work { prefix.iter().copied().collect() } else { FxHashSet::default() };
+    let mut order = Vec::new();
+    if profile_work {
+        let edges = collect_call_graph(diagnostics, files, resolution, object_profiles, text_edges, placements)?;
+        // With every profiled section explicitly ranked, clustering cannot
+        // influence placement. A requested profile-order artifact still needs
+        // the original clustering and is written before prefix composition.
+        let covered = !prefix.is_empty()
+            && print_order.is_none()
+            && edges.iter().all(|edge| prefix_set.contains(&edge.from) && prefix_set.contains(&edge.to));
+        if !edges.is_empty() && !covered {
             // Every edge can introduce at most two nodes. Validate that upper bound once; the interning closure can then construct compact
             // IDs without a branch for each newly discovered section.
             if edges.len() > u32::MAX as usize / 2 {
@@ -303,16 +333,34 @@ pub fn apply_call_graph_order(
                 let to = node_of(edge.to, &mut index);
                 graph.push(cgsort::Edge { from, to, weight: edge.weight });
             }
-            let order = match profile_sort {
+            let node_order = match profile_sort {
                 CallGraphProfileSort::Cdsort => cgsort::cdsort::sort(&sizes, &graph),
                 CallGraphProfileSort::None | CallGraphProfileSort::Hfsort => cgsort::sort(&sizes, &graph),
             };
-            let order: Vec<InputSectionId> = order.into_iter().map(|node| nodes[node.index()]).collect();
+            let graph_order: Vec<InputSectionId> = node_order.into_iter().map(|node| nodes[node.index()]).collect();
             if let Some(path) = print_order {
-                write_symbol_order(path, output_transaction, &order, files, resolution)?;
+                write_symbol_order(path, output_transaction, &graph_order, files, resolution)?;
             }
-            place_ranked(&order, plans, files, deletions, &mut placements[..], &mut outsecs.secs, incremental)?;
+            order = graph_order;
         }
+    }
+    if !prefix.is_empty() {
+        prefix.reserve_exact(order.len());
+        prefix.extend(order.into_iter().filter(|section| !prefix_set.contains(section)));
+        order = prefix;
+    }
+    if !order.is_empty() {
+        place_ranked(&order, plans, files, deletions, &mut placements[..], &mut outsecs.secs, incremental)?;
+    }
+    if prefix_len != 0 {
+        bald_layout_bin_order::place_arrays(
+            &order[..prefix_len],
+            files,
+            deletions,
+            placements,
+            &mut outsecs.secs,
+            incremental,
+        );
     }
     Ok(())
 }

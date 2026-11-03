@@ -73,6 +73,13 @@ fn order_sections(
         osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type)) as u16;
         if !opts.lld
+            && opts.now
+            && osec.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC | SHF_WRITE
+            && matches!(osec.name.as_ref(), b".igot" | b".igot.plt")
+        {
+            osec.rank = 34;
+        }
+        if !opts.lld
             && osec.rank == 34
             && ((osec.name.as_ref() == b".toc" && !opts.arch.is_ppc64())
                 || (osec.name.as_ref() == b".got2" && opts.arch != Arch::Ppc32))

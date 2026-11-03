@@ -298,6 +298,47 @@ fn gnu_link_map_uses_gnu_format() {
     );
 }
 
+/// GNU ld lists a Thumb function's code address; LLD lists its callable
+/// pointer. An ordinary object at an odd address keeps that address in both.
+#[test]
+fn link_maps_preserve_thumb_function_and_data_values() {
+    if !available("clang") {
+        eprintln!("skipping: clang missing");
+        return;
+    }
+    let t = TestDir::new();
+    clang(
+        &t,
+        "thumbv7em-none-eabi",
+        "thumb-map.s",
+        ".syntax unified\n.thumb\n.section .text,\"ax\",%progbits\n\
+         .globl thumb_function\n.type thumb_function,%function\n.thumb_func\n\
+         thumb_function: bx lr\n.size thumb_function, .-thumb_function\n\
+         .section .data,\"aw\",%progbits\n.byte 0\n.globl odd_object\n\
+         .type odd_object,%object\nodd_object: .byte 7\n.size odd_object, .-odd_object\n",
+        &["-mcpu=cortex-m4"],
+    );
+    let script = "SECTIONS { . = 0x10000; .text : { *(.text*) } . = 0x20000; .data : { *(.data*) } }";
+    for (personality, function) in [("ld", 0x10000), ("ld.lld", 0x10001)] {
+        let map_name = format!("thumb-{personality}.map");
+        link(
+            &t,
+            personality,
+            script,
+            &["-e", "thumb_function", "-Map", &map_name, "thumb-map.o"],
+            &format!("thumb-{personality}.elf"),
+        );
+        let map = std::fs::read_to_string(t.path(&map_name)).unwrap();
+        let symbol = |name: &str| {
+            let line = map.lines().find(|line| line.split_whitespace().last() == Some(name)).expect(name);
+            let value = line.split_whitespace().next().unwrap();
+            u64::from_str_radix(value.strip_prefix("0x").unwrap_or(value), 16).unwrap()
+        };
+        assert_eq!(symbol("thumb_function"), function, "{personality}: {map}");
+        assert_eq!(symbol("odd_object"), 0x20001, "{personality}: {map}");
+    }
+}
+
 /// picolibc's `picolibc.ld` shape (trimmed): a `PHDRS` command naming the
 /// flash and RAM loads.
 const PICOLIBC_LDS: &str = r#"

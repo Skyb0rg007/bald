@@ -75,6 +75,7 @@ fn side_effects(opts: &Options) -> bool {
         || opts.time_trace.is_some()
         || opts.reproduce.is_some()
         || opts.lto_object.is_some()
+        || opts.lto_adapter.save_temps
         // Each link draws a new random identifier.
         || matches!(opts.build_id, Some(bald_wasm_binary::build_id::BuildId::Uuid))
 }

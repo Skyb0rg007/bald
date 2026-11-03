@@ -652,7 +652,7 @@ pub fn scan_pre(
         opts.prepare.pie_loader || !dsos.is_empty(),
     ) {
         bald_layout_gnu_got_exports::append(
-            files,
+            (opts.arch, files),
             resolution,
             &per_file_got,
             opts.prepare.version_script,

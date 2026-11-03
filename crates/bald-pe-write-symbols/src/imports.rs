@@ -108,14 +108,19 @@ pub fn plan<'a>(
             })?;
         }
     }
-    // Descriptor order follows library discovery, rather than relocation use.
+    // GNU SORT(*) compares archive names, then the DLL-named synthetic ILF
+    // member. LLD uses the extractor's import-file discovery order.
     if gnu_ld {
         needed.sort_by(|a, b| {
             let (a, b) = (available[a.symbol.as_slice()], available[b.symbol.as_slice()]);
-            gnu_order::library_cmp(&a.library, &b.library).then_with(|| a.member.cmp(&b.member))
+            gnu_order::library_cmp(&a.library, &b.library)
+                .then_with(|| a.dll.cmp(&b.dll))
+                .then_with(|| a.member.cmp(&b.member))
         });
     } else {
-        needed.sort_by_key(|import| available[import.symbol.as_slice()].member);
+        // Every available import borrows this one input slice. Pointer order
+        // therefore preserves its discovery ranks, not archive member offsets.
+        needed.sort_by_key(|import| std::ptr::from_ref(available[import.symbol.as_slice()]).addr());
     }
     let (delayed, needed): (Vec<_>, Vec<_>) =
         needed.into_iter().partition(|n| delay_load.iter().any(|dll| dll.as_bytes().eq_ignore_ascii_case(&n.dll)));

@@ -8,8 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 rayon.workspace = true
-bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
@@ -19,7 +19,6 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-origin = { path = "../bald-input-origin" }
 bald-input-file-name = { path = "../bald-input-file-name" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-output-io = { path = "../bald-output-io" }
 rustc-hash.workspace = true
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }

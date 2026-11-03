@@ -587,7 +587,7 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
                 // The PLT's relocations name the GOT they patch, as ld's
                 // and lld's do (`.plt` is that GOT on PPC).
                 SHT_RELA | SHT_REL => (
-                    if dynsym_shndx == 0 { symtab_shndx } else { dynsym_shndx },
+                    dynsym_shndx,
                     match plt_links {
                         Some((relocations, target)) if relocations == numbering.output(k) => target,
                         _ => match osec.name.as_ref() {

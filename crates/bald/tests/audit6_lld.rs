@@ -234,3 +234,35 @@ fn lld_map_file_uses_lld_format() {
     assert_eq!(map.lines().next().unwrap_or_default(), header, "bald map:\n{map}");
     assert!(map.contains("cg.o:(.text.f1)"), "bald map:\n{map}");
 }
+
+#[test]
+fn lld_map_symbol_sizes_follow_instruction_relaxation() {
+    let Some(w) = Work::new(&["llvm-mc"]) else {
+        return;
+    };
+    w.write(
+        "relax.s",
+        ".text\n.globl _start\n.type _start,@function\n_start: call func\nret\n\
+         .size _start,.-_start\n.type func,@function\nfunc: ret\n.size func,.-func\n",
+    );
+    w.ok("llvm-mc", &["-triple=riscv64-linux-gnu", "-mattr=+relax", "-filetype=obj", "relax.s", "-o", "relax.o"]);
+    let row = |text: &str, symbol: &str| -> (u64, u64) {
+        let fields: Vec<_> = text
+            .lines()
+            .find(|line| line.split_whitespace().last() == Some(symbol))
+            .unwrap_or_else(|| panic!("missing {symbol} in map:\n{text}"))
+            .split_whitespace()
+            .collect();
+        assert!(fields.len() >= 5, "expected an LLD symbol row: {fields:?}");
+        (u64::from_str_radix(fields[0], 16).unwrap(), u64::from_str_radix(fields[2], 16).unwrap())
+    };
+    for (linker, name) in [(Linker::Reference, "ref"), (Linker::Bald, "bald")] {
+        let map_arg = format!("-Map={name}.map");
+        w.ld_ok(linker, &["relax.o", "--relax", &map_arg, "-o", name]);
+        let map = w.read(&format!("{name}.map"));
+        let (start, size) = row(&map, "_start");
+        let (next, _) = row(&map, "func");
+        assert_eq!(size, 8, "{linker:?}: the map must show the relaxed size, not the original twelve bytes:\n{map}");
+        assert_eq!(start + size, next, "{linker:?}: symbol rows must use the same relaxed coordinates");
+    }
+}

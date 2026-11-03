@@ -150,3 +150,38 @@ fn selected_pe_frontend_relocates_reports_with_default_output() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn macho_sdk_and_framework_search_paths_use_the_archived_directories() {
+    let dir = std::env::temp_dir().join(format!("bald-repro-macho-search-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("sdk/usr/lib")).unwrap();
+    std::fs::create_dir_all(dir.join("fw/Foo.framework")).unwrap();
+    for file in ["sdk/usr/lib/libSystem.tbd", "fw/Foo.framework/Foo.tbd"] {
+        std::fs::write(dir.join(file), b"").unwrap();
+    }
+    let root = std::fs::canonicalize(&dir).unwrap();
+    let stored = root.display().to_string().trim_start_matches('/').to_owned();
+    for joined in [false, true] {
+        let args = if joined { vec!["-syslibroot", "sdk", "-Ffw"] } else { vec!["-syslibroot", "sdk", "-F", "fw"] };
+        let actual = response_for(&dir, &["sdk/usr/lib/libSystem.tbd", "fw/Foo.framework/Foo.tbd"], &args, false);
+        let mut expected = vec!["-syslibroot".to_owned(), format!("{stored}/sdk")];
+        if joined {
+            expected.push(format!("-F{stored}/fw"));
+        } else {
+            expected.extend(["-F".to_owned(), format!("{stored}/fw")]);
+        }
+        assert_eq!(actual, expected);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn framework_rewriting_preserves_elf_filters_and_coff_fixed_options() {
+    let dir = std::env::temp_dir().join(format!("bald-repro-driver-scope-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("filter.so"), b"").unwrap();
+    let elf = response_for(&dir, &["filter.so"], &["-F", "filter.so", "-Ffilter.so", "--filter=filter.so"], true);
+    assert_eq!(elf, ["--chroot", ".", "-F", "filter.so", "-Ffilter.so", "--filter=filter.so"]);
+    assert_eq!(response_mode(&dir, &[], &["/out:out", "-FIXED"], false, true), ["/out:out", "-FIXED"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}

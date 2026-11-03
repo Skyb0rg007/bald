@@ -139,7 +139,10 @@ fn library(name: &str, search: &[PathBuf], shared: bool, misses: &mut Vec<PathBu
     Err(message(format!("cannot find library {name}")))
 }
 pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
-    let mut opts = Options::default();
+    let mut opts = Options {
+        reproduce: std::env::var_os("LLD_REPRODUCE").filter(|path| !path.is_empty()).map(PathBuf::from),
+        ..Options::default()
+    };
     let mut explicit_output = false;
     let mut explicit_table_base = false;
     opts.lto_adapter.process_lifetime = process_lifetime;
@@ -769,6 +772,9 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
     }
     for value in unknown_z {
         diagnostics.warn(format_args!("unknown -z value: {value}"));
+    }
+    if opts.reproduce.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
+        opts.reproduce = None;
     }
     if opts.reproduce.is_some() {
         opts.command_line = original_args.iter().map(|s| (*s).to_owned()).collect();

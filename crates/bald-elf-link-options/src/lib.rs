@@ -81,10 +81,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     if args.elf.linking.ld_lld {
         validate_merge_strings(files)?;
     }
-    // lld: an ordering file is the whole order, so it turns call-graph
-    // sorting off, and naming a call graph as well is an error.
+    // LLD permits an explicit symbol prefix over object profiles, but the two
+    // explicit ordering-file options are mutually exclusive.
     let symbol_order = &args.elf.layout.symbol_order;
-    if !symbol_order.is_empty() && !args.elf.optimization.call_graph_order.is_empty() {
+    if (args.elf.layout.symbol_order_file || !symbol_order.is_empty())
+        && (args.elf.optimization.call_graph_order_file || !args.elf.optimization.call_graph_order.is_empty())
+    {
         return Err(bald_error::invalid_invocation(
             "--symbol-ordering-file and --call-graph-ordering-file may not be used together",
         ));
@@ -512,7 +514,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         section_order: args.elf.layout.section_order.clone(),
         unique: args.elf.layout.unique.as_deref().map(bald_symbol_pattern::Pattern::parse),
         balanced_order: &args.elf.optimization.balanced_order,
-        call_graph_profile_sort: if symbol_order.is_empty() {
+        call_graph_profile_sort: if (symbol_order.is_empty() || args.elf.linking.ld_lld)
+            && !(args.elf.optimization.call_graph_order_file && args.elf.optimization.call_graph_order.is_empty())
+        {
             args.elf.optimization.call_graph_profile_sort
         } else {
             bald_call_graph_types::CallGraphProfileSort::None

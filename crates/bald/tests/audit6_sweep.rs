@@ -199,8 +199,11 @@ fn lld_gc_keeps_live_weak_imports_on_i386_and_s390x() {
     std::fs::write(
         t.path("main.c"),
         "extern void hook(void) __attribute__((weak));\nextern int weak_var __attribute__((weak));\n\
+         extern void hidden_hook(void) __attribute__((weak, visibility(\"hidden\")));\n\
+         extern int hidden_var __attribute__((weak, visibility(\"hidden\")));\n\
          extern void provided(void);\n\
-         int _start(void) { provided(); if (hook) hook(); return &weak_var ? weak_var : -1; }\n",
+         int _start(void) { provided(); if (hook) hook(); if (hidden_hook) hidden_hook();\n\
+         return (&weak_var ? weak_var : -1) + (&hidden_var ? hidden_var : 0); }\n",
     )
     .unwrap();
     std::fs::write(t.path("lib.c"), "void provided(void) {}\n").unwrap();

@@ -24,7 +24,15 @@ pub fn main(link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>
     let completion = match run(link, wasm) {
         Ok(completion) => completion,
         Err(failure) => {
-            failure.report();
+            let program = std::env::args_os().next();
+            let name = if bald_args_spelling::program::flavor(program.as_deref())
+                == Some(bald_args_spelling::program::Flavor::Macho)
+            {
+                "ld64.lld"
+            } else {
+                "bald"
+            };
+            failure.report_as(name);
             std::process::exit(failure.exit_code());
         }
     };

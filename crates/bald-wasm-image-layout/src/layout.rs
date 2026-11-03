@@ -246,9 +246,11 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             }
         }
     }
-    let init_memory_id = weak_start + weak_functions.len() as u32;
-    let data_relocs_id = init_memory_id + u32::from(emit_memory_init);
-    let global_relocs_id = data_relocs_id + u32::from(emit_data_relocs);
+    // LLD creates the data relocator before memory initialization; the global
+    // relocator and combined start function follow both.
+    let data_relocs_id = weak_start + weak_functions.len() as u32;
+    let init_memory_id = data_relocs_id + u32::from(emit_data_relocs);
+    let global_relocs_id = init_memory_id + u32::from(emit_memory_init);
     let wrapper_start = imported + prefix_count + functions.len() as u32;
     let mut wrappers = Vec::new();
     let mut wrapper_ids = HashMap::new();

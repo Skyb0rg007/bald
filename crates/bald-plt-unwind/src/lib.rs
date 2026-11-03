@@ -1,4 +1,5 @@
-//! GNU x86 PLT unwind records, describing Bald's actual instruction streams.
+//! GNU generated PLT unwind records, describing the actual instruction streams.
+mod ppc64;
 use anyhow::Result;
 use bald_elf_types::Arch;
 use bald_error::implementation::{integer_context as integer, missing};
@@ -33,6 +34,9 @@ pub fn attach(
     sections: &[OutputSection],
     (arch, files, hints): (Arch, &[FileRef<'_>], Hints),
 ) -> Result<()> {
+    if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
+        return ppc64::attach(eh, plt, sections, arch, hints);
+    }
     if let Some(lazy) = plt.lazy {
         let resolver = PltSections { code: lazy, header_size: 16, entry_size: 16, ..plt };
         attach_one(eh, resolver, sections, (arch, files, hints))?;
@@ -67,6 +71,7 @@ fn attach_one(
         len: 0,
         wide,
         x64,
+        big: false,
         cie: 0,
         fde: CIE_SIZE as u8,
         phase: plt.header_size as u8,
@@ -235,17 +240,20 @@ fn write_plan(
     let fde_pc = plan.pc_offset();
     let delta = pc.wrapping_sub(record.wrapping_add(fde_pc as u64));
     if plan.wide {
-        bytes[fde_pc..fde_pc + 8].copy_from_slice(&delta.to_le_bytes());
-        bytes[fde_pc + 8..fde_pc + 16].copy_from_slice(&plan.span.to_le_bytes());
+        let pointer = if plan.big { delta.to_be_bytes() } else { delta.to_le_bytes() };
+        let span = if plan.big { plan.span.to_be_bytes() } else { plan.span.to_le_bytes() };
+        bytes[fde_pc..fde_pc + 8].copy_from_slice(&pointer);
+        bytes[fde_pc + 8..fde_pc + 16].copy_from_slice(&span);
     } else {
         if plan.x64 {
             i32::try_from(delta as i64).map_err(|error| integer(error, "PLT unwind pointer exceeds sdata4"))?;
             i32::try_from(plan.span).map_err(|error| integer(error, "PLT unwind span exceeds sdata4"))?;
         }
-        bytes[fde_pc..fde_pc + 4].copy_from_slice(&(delta as u32).to_le_bytes());
-        bytes[fde_pc + 4..fde_pc + 8].copy_from_slice(
-            &u32::try_from(plan.span).map_err(|error| integer(error, "i386 PLT span exceeds u32"))?.to_le_bytes(),
-        );
+        let span = u32::try_from(plan.span).map_err(|error| integer(error, "PLT span exceeds u32"))?;
+        let pointer = if plan.big { (delta as u32).to_be_bytes() } else { (delta as u32).to_le_bytes() };
+        let span = if plan.big { span.to_be_bytes() } else { span.to_le_bytes() };
+        bytes[fde_pc..fde_pc + 4].copy_from_slice(&pointer);
+        bytes[fde_pc + 4..fde_pc + 8].copy_from_slice(&span);
     }
     if let Some(bias) = plan.bias {
         bytes[usize::from(bias.index)] =

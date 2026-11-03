@@ -434,14 +434,12 @@ fn arm_plt_split(off: u32) -> Option<[u32; 3]> {
     None
 }
 
-/// Write the s390x PLT: mold's 48-byte PLT0 and 16-byte entries. An entry
-/// loads its `.got.plt` slot and branches with `basr %r0`, so a lazy slot
-/// (PLT0, until the loader binds it) arrives there with the entry's address
-/// in %r0 and PLT0's own in %r1: PLT0 turns their distance into the byte
-/// offset of the entry's `.rela.plt` record (entries are 16 bytes, records
-/// 24), and hands it and `.got.plt[1]` to the resolver in `.got.plt[2]`
-/// through the stack slots glibc's `_dl_runtime_resolve` reads. The code is
-/// written big-endian; the slots and records are the table swap's.
+/// ABI s390x PLT: 32-byte PLT0 and entries, as GNU ld and LLD emit and
+/// binutils' synthetic symbol table indexes. Each lazy GOT slot addresses
+/// its entry's second half, which loads the relocation byte offset and
+/// branches to PLT0. The resolver receives it and the link map in the stack
+/// slots glibc expects. Instructions are big-endian; the table swap handles
+/// GOT words and relocation records.
 pub fn write_plt_s390x(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
@@ -451,34 +449,34 @@ pub fn write_plt_s390x(
 ) {
     // PC-relative `larl` immediates count halfwords.
     let halfwords = |from: u64, to: u64| (to.wrapping_sub(from) as i64 >> 1) as u32;
-    const PLT0: [u8; 48] = [
-        0xb9, 0x09, 0x00, 0x01, // sgr   %r0, %r1
-        0xa7, 0x0b, 0xff, 0xc2, // aghi  %r0, -62
-        0xeb, 0x10, 0x00, 0x01, 0x00, 0x0c, // srlg  %r1, %r0, 1
-        0xb9, 0x08, 0x00, 0x01, // agr   %r0, %r1
-        0xe3, 0x00, 0xf0, 0x38, 0x00, 0x24, // stg   %r0, 56(%r15)
+    const PLT0: [u8; 32] = [
+        0xe3, 0x10, 0xf0, 0x38, 0x00, 0x24, // stg   %r1, 56(%r15)
         0xc0, 0x10, 0, 0, 0, 0, // larl  %r1, .got.plt
         0xd2, 0x07, 0xf0, 0x30, 0x10, 0x08, // mvc   48(8,%r15), 8(%r1)
         0xe3, 0x10, 0x10, 0x10, 0x00, 0x04, // lg    %r1, 16(%r1)
         0x07, 0xf1, // br    %r1
-        0x00, 0x00, 0x00, 0x00,
+        0x07, 0x00, 0x07, 0x00, 0x07, 0x00, // nopr
     ];
     let p0 = plt.offset.get() as usize;
-    out[p0..p0 + 48].copy_from_slice(&PLT0);
-    out[p0 + 26..p0 + 30].copy_from_slice(&halfwords(plt.addr + 24, gp.addr).to_be_bytes());
+    out[p0..p0 + 32].copy_from_slice(&PLT0);
+    out[p0 + 8..p0 + 12].copy_from_slice(&halfwords(plt.addr + 6, gp.addr).to_be_bytes());
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
-        let entry_addr = plt.addr + 48 + i as u64 * 16;
+        let entry_addr = plt.addr + 32 + i as u64 * 32;
         let slot_addr = gp.addr + (3 + i as u64) * 8;
-        let e = (plt.offset + 48 + i as u64 * 16).get() as usize;
-        out[e..e + 16].copy_from_slice(&[
+        let e = (plt.offset + 32 + i as u64 * 32).get() as usize;
+        out[e..e + 32].copy_from_slice(&[
             0xc0, 0x10, 0, 0, 0, 0, // larl  %r1, slot
             0xe3, 0x10, 0x10, 0x00, 0x00, 0x04, // lg    %r1, 0(%r1)
-            0x0d, 0x01, // basr  %r0, %r1
-            0x00, 0x00,
+            0x07, 0xf1, // br    %r1
+            0x0d, 0x10, // basr  %r1, 0
+            0xe3, 0x10, 0x10, 0x0c, 0x00, 0x14, // lgf %r1, 12(%r1)
+            0xc0, 0xf4, 0, 0, 0, 0, // jg PLT0
+            0, 0, 0, 0, // relocation byte offset
         ]);
         out[e + 2..e + 6].copy_from_slice(&halfwords(entry_addr, slot_addr).to_be_bytes());
-        // Lazy slot: PLT0 until the loader binds it.
-        write64(out, (gp.offset + (3 + i as u64) * 8).get() as usize, plt.addr);
+        out[e + 24..e + 28].copy_from_slice(&halfwords(entry_addr + 22, plt.addr).to_be_bytes());
+        out[e + 28..e + 32].copy_from_slice(&(i as u32 * 24).to_be_bytes());
+        write64(out, (gp.offset + (3 + i as u64) * 8).get() as usize, entry_addr + 14);
         let r = symbols.jump_slot(Arch::S390x, gidx, slot_addr, 0);
         let off = (rp.offset + i as u64 * 24).get() as usize;
         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));

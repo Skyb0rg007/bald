@@ -3,11 +3,14 @@
 //! veneers and PLT the same way, so a disassembler (or a debugger setting a
 //! breakpoint) decodes ARM code, Thumb code and literal words in each as
 //! what they are, rather than in the state of the code before them.
+mod thunks;
 
 use bald_aarch64_errata_types::PatchKind;
 use bald_elf_arm::branch::{ThunkStyle, thunk_mapping};
 use bald_elf_types::SHF_EXECINSTR;
+use bald_input_types::FileRef;
 use bald_layout_types::Layout;
+use bald_resolve_types::Resolution;
 
 /// PLT0 is ARM code with a literal word after its four instructions.
 const PLT0: [(u64, &[u8]); 2] = [(0, b"$a"), (16, b"$d")];
@@ -19,19 +22,17 @@ const IPLT_ENTRY: [(u64, &[u8]); 2] = [(0, b"$a"), (12, b"$d")];
 /// Add the mapping symbols: `$a` for the ARM erratum stubs (VFP11 veneers,
 /// `--fix-v4bx-interworking` glue) and `$t` for the Thumb ones (STM32L4xx
 /// veneers, Cortex-A8 stubs), and the runs of each PLT entry and thunk.
-/// They join `.symtab` last among the locals, so `--emit-relocs` entries
-/// naming a global move past them. Nothing is added to a stripped or
-/// `--discard-all` symbol table.
+/// Named thunk functions and mappings join `.symtab` last among the locals,
+/// so `--emit-relocs` entries naming a global move past them. Like the
+/// reference linkers, synthetic records survive -x and retain files; a
+/// stripped image without retained relocations receives no records.
 pub fn map_stubs<'link>(
     layout: &mut Layout<'link>,
     storage: &'link bald_input_storage::LinkStorage,
-    discard_locals: bool,
+    (files, resolution): (&[FileRef<'link>], &Resolution<'link>),
+    emit_symtab: bool,
 ) {
-    let symtab = &layout.symbols.symtab;
-    if !layout.target.arch.is_arm()
-        || discard_locals
-        || (symtab.local_chunks.is_empty() && symtab.global_syms.is_empty())
-    {
+    if !layout.target.arch.is_arm() || !emit_symtab {
         return;
     }
     let outsecs = &layout.sections.outsecs;
@@ -86,11 +87,12 @@ pub fn map_stubs<'link>(
             runs.extend(marks);
         }
     }
-    if runs.is_empty() {
+    if runs.is_empty() && layout.relocations.veneers.is_empty() {
         return;
     }
     let shndx = bald_layout_segments::header_indices(outsecs, &layout.sections.order);
-    let mut symbols: Vec<(bald_elf_abi::Sym, &'link [u8])> = Vec::with_capacity(runs.len());
+    let mut symbols = thunks::symbols(layout, storage, files, resolution, style, &shndx);
+    symbols.reserve(runs.len());
     for (at, name, own) in runs {
         let own = own.filter(|&own| own < outsecs.len());
         let Some(section) = own.or_else(|| {

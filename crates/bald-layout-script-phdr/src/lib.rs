@@ -691,5 +691,10 @@ pub fn refresh_nonallocated(
         header.p_offset = start;
         header.p_filesz = end.saturating_sub(start);
     }
+    // Implicit architecture headers follow the explicit declarations and can
+    // describe nonallocated metadata whose file offset has only now settled.
+    for (header, refreshed) in headers.iter_mut().rev().zip(implicit_phdrs(sc, outputs, order).into_iter().rev()) {
+        *header = refreshed;
+    }
     Ok(())
 }

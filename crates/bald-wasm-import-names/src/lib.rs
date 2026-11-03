@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Check the kind and import spelling of unresolved symbols, and function ABIs.
 pub mod function_order;
+pub mod type_import_order;
 use anyhow::{Result, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_definitions::definitions::Definitions;
@@ -53,12 +54,13 @@ fn collect_names<'a, const ORDERED: bool>(
     let mut names = ImportNames::new();
     let mut defined = HashSet::new();
     for (oi, o) in objects.iter().enumerate().filter(|&(oi, _)| active[oi]) {
-        for s in &o.symbols {
+        for (si, s) in o.symbols.iter().enumerate() {
             if ORDERED && !s.undefined() && !s.local() && constrained.contains(s.name) {
                 defined.insert(s.name);
             }
             if !s.undefined()
                 || s.local()
+                || (ORDERED && o.redirected_imports.contains(&si))
                 || if ORDERED {
                     defined.contains(s.name) || (defs.contains_key(s.name) && !constrained.contains(s.name))
                 } else {

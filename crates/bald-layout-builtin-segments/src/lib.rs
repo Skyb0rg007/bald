@@ -36,6 +36,7 @@ pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
         && (now || !section.inputs.lazy_binding_slots())
         && !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (is_relro(&section.name, section.flags, now)
+            || !lld && now && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
             || !lld && section.name.as_ref() == b".got.plt" && !section.inputs.lazy_binding_slots()
             || lld
                 && (matches!(
@@ -51,6 +52,8 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub control: &'opts LayoutControl,
     pub magic: Magic,
     pub now: bool,
+    /// Reserved generated .got.plt bytes protected before lazy slots.
+    pub got_plt_header: u64,
     /// INSERT address replay keeps GNU's default-script segment boundaries.
     pub script_addresses: Option<&'opts [Option<u64>]>,
     pub scriptless: bool,
@@ -83,6 +86,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         control,
         magic,
         now,
+        got_plt_header,
         script_addresses,
         scriptless,
         base,
@@ -99,6 +103,16 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         relro_start,
         relro_end,
     } = inputs;
+    let got_plt_header = if !control.ld_lld
+        && !now
+        && relro_enabled
+        && magic == Magic::Normal
+        && !section_start.iter().any(|(name, _)| name == ".got.plt")
+    {
+        got_plt_header
+    } else {
+        0
+    };
     let page = if headerless && control.ld_lld { 1 } else { page };
     let bss = (bss_word != 0).then(|| outsecs.iter().position(|s| s.name.as_ref() == b".bss" && s.size != 0)).flatten();
     let bss_size = bss.map_or(0, |id| outsecs[id].size);
@@ -249,7 +263,14 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             let seg = &segments[seg_idx];
             if ld_relro && gnu_insert.is_none() && seg.flags & PF_W != 0 && !data_placed {
                 data_placed = true;
-                *vaddr = relro_base(outsecs, &order[seg.first..=seg.last], align_up(before.0, page), page, now, None);
+                *vaddr = relro_base(
+                    outsecs,
+                    &order[seg.first..=seg.last],
+                    align_up(before.0, page),
+                    page,
+                    (now, got_plt_header),
+                    None,
+                );
                 *off += vaddr.wrapping_sub(*off) & (page - 1);
             }
             if data_start == Some(seg.first) {
@@ -258,7 +279,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     &order[seg.first..],
                     before.0,
                     page,
-                    now,
+                    (now, got_plt_header),
                     relro_enabled,
                     gnu_insert.unwrap(),
                 );
@@ -379,7 +400,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                         &order[position..],
                         *vaddr,
                         page,
-                        now,
+                        (now, got_plt_header),
                         relro_enabled,
                         gnu_insert.unwrap(),
                     );
@@ -417,7 +438,14 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     let start = vaddr
                         .checked_add(if vaddr.is_multiple_of(page) { 0 } else { page })
                         .ok_or_else(|| bald_error::implementation::missing("NMAGIC data address overflows"))?;
-                    let address = relro_base(outsecs, &order[position..=seg.last], start, page, now, gnu_insert);
+                    let address = relro_base(
+                        outsecs,
+                        &order[position..=seg.last],
+                        start,
+                        page,
+                        (now, got_plt_header),
+                        gnu_insert,
+                    );
                     *off = off
                         .checked_add(address - *vaddr)
                         .ok_or_else(|| bald_error::implementation::missing("NMAGIC data offset overflows"))?;
@@ -440,6 +468,22 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 let section = &mut outsecs[sec];
                 let exact =
                     !control.ld_lld && section_start.iter().any(|(name, _)| name.as_bytes() == section.name.as_ref());
+                let prefix = if exact { 0 } else { lazy_header(section, got_plt_header) };
+                let prefix_contiguous = prefix != 0 && (relro_start.is_none() || prev_relro && *relro_end == *vaddr);
+                if prefix != 0 {
+                    // The reserved words end the protected page; only the
+                    // following JUMP_SLOT entries remain writable.
+                    let end = vaddr
+                        .checked_add(prefix)
+                        .and_then(|end| bald_arithmetic::checked_align_up_pow2(end, page))
+                        .ok_or_else(|| bald_error::implementation::missing("lazy GOT header address overflows"))?;
+                    let start = end - prefix;
+                    *off = off
+                        .checked_add(start - *vaddr)
+                        .ok_or_else(|| bald_error::implementation::missing("lazy GOT header file offset overflows"))?;
+                    *vaddr = start;
+                    prev_relro = false;
+                }
                 if bss == Some(sec.index()) {
                     let start = if exact {
                         *vaddr
@@ -483,6 +527,10 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     ))
                 })?;
                 section.align = alignment;
+                if prefix_contiguous {
+                    relro_start.get_or_insert(section.addr);
+                    *relro_end = section.addr + prefix;
+                }
             }
             if prev_relro {
                 *vaddr = align_up(*vaddr, page);
@@ -657,7 +705,22 @@ pub fn is_ld_relro(name: &[u8], flags: u64, now: bool) -> bool {
 pub fn in_ld_relro(section: &OutputSection, now: bool) -> bool {
     (!matches!(section.name.as_ref(), b".toc" | b".got2") || section.rank == 34)
         && (now || !section.inputs.lazy_binding_slots())
-        && is_ld_relro(&section.name, section.flags, now)
+        && (is_ld_relro(&section.name, section.flags, now)
+            || now && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
+            || section.name.as_ref() == b".got.plt" && !section.inputs.lazy_binding_slots())
+}
+
+fn lazy_header(section: &OutputSection, header: u64) -> u64 {
+    if header != 0 && has_lazy_header(section) && section.size >= header && header.is_multiple_of(section.align.max(1))
+    {
+        header
+    } else {
+        0
+    }
+}
+
+fn has_lazy_header(section: &OutputSection) -> bool {
+    section.name.as_ref() == b".got.plt" && section.script_index().is_none() && section.inputs.lazy_binding_slots()
 }
 /// Where GNU ld starts a data segment under RELRO
 /// (`lang_size_relro_segment_1`): from the page `base`, moved up so the
@@ -667,7 +730,7 @@ fn relro_base(
     sections: &[OutputSectionId],
     base: u64,
     page: u64,
-    now: bool,
+    (now, got_plt_header): (bool, u64),
     insert: Option<&bald_script_sections::Sections>,
 ) -> u64 {
     let relro: Vec<&OutputSection> = sections
@@ -681,13 +744,23 @@ fn relro_base(
         if section.flags & SHF_TLS != 0 && section.is_nobits() { 0 } else { section.size }
     };
     let end = relro.iter().fold(base, |end, section| align_up(end, section.align.max(1)) + size(section));
-    if end == base {
+    let next = sections.get(relro.len()).map(|id| &outsecs[*id]);
+    let prefix = next.map_or(0, |section| lazy_header(section, got_plt_header));
+    if end == base && prefix == 0 {
         return base;
     }
-    relro
-        .iter()
-        .rev()
-        .fold(align_up(end, page), |desired, section| (desired - size(section)) & !(section.align.max(1) - 1))
+    let desired = if prefix != 0 {
+        let section = next.unwrap();
+        let start = align_up(end, section.align.max(1));
+        let Some(end) = start.checked_add(prefix).and_then(|end| bald_arithmetic::checked_align_up_pow2(end, page))
+        else {
+            return base;
+        };
+        (end - prefix) & !(section.align.max(1) - 1)
+    } else {
+        align_up(end, page)
+    };
+    relro.iter().rev().fold(desired, |desired, section| (desired - size(section)) & !(section.align.max(1) - 1))
 }
 pub fn insert_data_position(
     script: &bald_script_sections::Sections,
@@ -751,13 +824,13 @@ fn insert_data_base(
     order: &[OutputSectionId],
     previous: u64,
     page: u64,
-    now: bool,
+    (now, got_plt_header): (bool, u64),
     relro: bool,
     script: &bald_script_sections::Sections,
 ) -> u64 {
     let base = align_up(previous, page);
     if relro && order.iter().any(|id| insert_relro(script, &outsecs[*id], now, outsecs)) {
-        relro_base(outsecs, order, base, page, now, Some(script))
+        relro_base(outsecs, order, base, page, (now, got_plt_header), Some(script))
     } else {
         base + (previous & (page - 1))
     }
@@ -795,8 +868,9 @@ pub fn has_relro(
         let section = &outsecs[id];
         section.flags & bald_elf_types::SHF_ALLOC != 0
             && section.size > 0
-            && insert
+            && (insert
                 .map_or_else(|| in_relro_for(section, now, lld), |script| insert_relro(script, section, now, outsecs))
+                || !lld && has_lazy_header(section))
     })
 }
 
@@ -810,6 +884,6 @@ pub fn has_insert_relro(
         let section = &outsecs[id];
         section.flags & bald_elf_types::SHF_ALLOC != 0
             && section.size > 0
-            && insert_relro(script, section, now, outsecs)
+            && (insert_relro(script, section, now, outsecs) || has_lazy_header(section))
     })
 }

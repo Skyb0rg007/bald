@@ -589,7 +589,9 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                             && bald_reloc_scan::canonical_ifunc_address(cx.obj.e_machine, rela.rtype())
                             && (cx.common.lld
                                 || cx.obj.e_machine != bald_elf_types::EM_RISCV
-                                || matches!(rela.rtype(), bald_elf_types::R_RISCV_HI20 | 46))
+                                || matches!(rela.rtype(), bald_elf_types::R_RISCV_HI20 | 46)
+                                || !cx.common.pic
+                                    && matches!(rela.rtype(), bald_elf_types::R_RISCV_32 | bald_elf_types::R_RISCV_64))
                         {
                             out.canonical_ifuncs.get_or_insert_with(Default::default).push(t);
                         }

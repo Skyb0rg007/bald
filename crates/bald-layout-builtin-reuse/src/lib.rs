@@ -10,7 +10,7 @@ fn segment(s: &Segment) -> [u64; 10] {
 }
 fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-builtin-addresses-v3");
+    k.bytes(b"elf-builtin-addresses-v4");
     if let Some(addresses) = i.script_addresses {
         k.bytes(b"insert-address-reflow");
         for address in addresses {
@@ -27,6 +27,7 @@ fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
     }
     for n in [
         i.now as u64,
+        i.got_plt_header,
         *i.base,
         i.page,
         i.bss_word,
@@ -135,6 +136,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
             control: input.control,
             magic: input.magic,
             now: input.now,
+            got_plt_header: input.got_plt_header,
             script_addresses: input.script_addresses,
             scriptless: input.scriptless,
             base: input.base,
@@ -276,6 +278,7 @@ pub fn positional_snapshot(
             control,
             magic,
             now,
+            got_plt_header: arch.got_plt_reserved() * arch.word_size(),
             script_addresses: None,
             scriptless: true,
             base: &mut base,

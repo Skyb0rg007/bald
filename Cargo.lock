@@ -830,9 +830,12 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-types",
  "bald-input-storage",
+ "bald-input-types",
  "bald-layout-placement",
  "bald-layout-segments",
  "bald-layout-types",
+ "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1658,6 +1661,7 @@ dependencies = [
  "bald-elf-cross-reference",
  "bald-elf-cross-refs",
  "bald-elf-driver-inputs",
+ "bald-elf-map",
  "bald-elf-reports",
  "bald-elf-types",
  "bald-error",
@@ -1839,6 +1843,7 @@ dependencies = [
  "bald-elf-finish-resolution",
  "bald-elf-header-symbols",
  "bald-elf-link-options",
+ "bald-elf-map",
  "bald-elf-memory",
  "bald-elf-needed",
  "bald-elf-partial-align",
@@ -2215,6 +2220,20 @@ name = "bald-elf-m68k"
 version = "1.0.0"
 dependencies = [
  "bald-indexed-names",
+]
+
+[[package]]
+name = "bald-elf-map"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+ "bald-resolve-types",
+ "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -2781,11 +2800,10 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-types",
+ "bald-input-cache-notes",
  "bald-input-file-name",
  "bald-input-origin",
  "bald-input-types",
- "bald-layout-merge-types",
- "bald-layout-placement",
  "bald-output-io",
  "bald-rayon",
  "bald-resolve-extract-types",
@@ -13667,6 +13685,7 @@ dependencies = [
  "anyhow",
  "bald-address-domains",
  "bald-eh-frame-policy",
+ "bald-elf-ppc64",
  "bald-elf-types",
  "bald-error",
  "bald-input-parse",
@@ -16411,6 +16430,7 @@ dependencies = [
  "bald-wasm-gc-walk",
  "bald-wasm-image",
  "bald-wasm-image-layout",
+ "bald-wasm-import-names",
  "bald-wasm-imports",
  "bald-wasm-incr",
  "bald-wasm-incr-snapshot",
@@ -16928,10 +16948,13 @@ dependencies = [
 name = "bald-wasm-options"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-input-file-name",
  "bald-llvm-lto-adapter",
+ "bald-lto-assembly",
  "bald-relink-reuse",
  "bald-wasm-binary",
+ "tempfile",
 ]
 
 [[package]]

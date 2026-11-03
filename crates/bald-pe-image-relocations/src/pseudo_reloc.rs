@@ -20,6 +20,7 @@ struct Entry<'a> {
 }
 pub struct Table<'a> {
     entries: Vec<Entry<'a>>,
+    runtime_relocator_known: bool,
     loader: Option<Box<bald_pe_auto_import_loader::Plan<'a>>>,
     record: Option<Box<record::Recorder<'a>>>,
 }
@@ -31,6 +32,7 @@ pub fn reserve<'a>(
 ) -> Result<Table<'a>> {
     let mut table = Table {
         entries: Vec::new(),
+        runtime_relocator_known: opts.runtime_relocator_known,
         loader: None,
         record: (opts.auto_import && record_candidate).then(Default::default),
     };
@@ -227,6 +229,7 @@ impl Table<'_> {
         };
         ensure!(
             self.entries.is_empty()
+                || self.runtime_relocator_known
                 || [b"_pei386_runtime_relocator".as_slice(), b"__pei386_runtime_relocator"]
                     .iter()
                     .any(|name| symbols.definitions.contains_key(name)),

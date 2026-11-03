@@ -3,7 +3,8 @@
 namespace wire {
 enum Flag : uint32_t { ProcessLifetime=2, Pic=4, DisableVerify=8,
   DebugPassManager=16, IndexOnly=32, EmitIndexes=64, EmitImports=128, Native=256,
-  EmitLlvm=512, EmitAsm=1024, CSProfileGenerate=8192, PreserveRelocationModel=32768 };
+  EmitLlvm=512, EmitAsm=1024, CSProfileGenerate=8192, PreserveRelocationModel=32768,
+  StageWasmTemps=131072 };
 struct Request {
   uint32_t flags, opt, cgo, threads, partitions;
   StringRef temps, linked_objects, cache, cache_policy, old_prefix,

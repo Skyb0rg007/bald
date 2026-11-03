@@ -5,6 +5,7 @@ use bald_wasm_object::object::{Import, Object, Symbol};
 use bald_wasm_partial_types::{Plan, Resolution};
 use bald_wasm_values::values::IndexedValues;
 use hashbrown::{HashMap, HashSet};
+mod type_order;
 
 fn global_type(object: &Object, symbol: &Symbol) -> u32 {
     if symbol.undefined() {
@@ -148,6 +149,7 @@ pub fn plan<'view, 'a>(
                     .any(|c| c.section == s.index as usize && !c.chunk.discarded && opts.keep_custom(&c.name))
         })
         .collect();
+    type_order::reorder(opts, objects, active, &refs, &mut types, &mut type_maps);
     let tables = bald_wasm_tables::tables::Tables::layout(
         objects,
         &refs,

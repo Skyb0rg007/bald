@@ -537,15 +537,18 @@ pub fn finish_link_expanded<'link>(
                 .map(bald_layout_merge_types::OutputSectionId::from_usize_unchecked)
                 .collect();
             let mut map = archive_members.clone().unwrap_or_default();
-            map.extend(bald_elf_reports::render_map(
+            map.extend(bald_elf_map::render_map(
                 &files,
                 &resolution,
-                bald_elf_reports::MapLayout {
+                bald_elf_map::MapLayout {
                     order: &order,
                     outsecs: &bin.outsecs.secs,
                     placements: &bin.placements,
                     deletions: None,
+                    regions: &[],
+                    script: args.elf.script.script_sections.as_deref(),
                 },
+                args.elf.linking.ld_lld,
             ));
             if let Some(path) = args.common.map_file.as_deref() {
                 bald_output_io::write_artifact(path, &map, output_transaction)
@@ -679,6 +682,7 @@ pub fn finish_link_expanded<'link>(
                 shared_objects: bald_elf_diagnostics::SharedObjectOptions::from_args(args.elf, opts.dynamic.interp),
                 no_cross_refs: &args.elf.linking.no_cross_refs,
                 map: bald_elf_diagnostics::MapOptions {
+                    lld: args.elf.linking.ld_lld,
                     path: args.common.map_file.as_deref(),
                     print: args.elf.diagnostics.print_map,
                     archive_members: archive_members.as_deref().unwrap_or_default(),
@@ -697,11 +701,13 @@ pub fn finish_link_expanded<'link>(
             script_phdrs: layout.script.script_phdrs.as_deref(),
             dynamic: layout.dynamic.info.as_ref(),
             link_warnings: &layout.sections.link_warnings,
-            map: bald_elf_reports::MapLayout {
+            map: bald_elf_map::MapLayout {
                 order: &layout.sections.order,
                 outsecs: &layout.sections.outsecs,
                 placements: &layout.sections.placements,
                 deletions: Some(&layout.relocations.deletions),
+                regions: &layout.script.script_regions,
+                script: args.elf.script.script_sections.as_deref(),
             },
         },
     )?;

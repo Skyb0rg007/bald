@@ -50,12 +50,17 @@ impl CliFailure {
 
     /// Print the error to stderr, as the command line reports it.
     pub fn report(&self) {
-        report_error(self.color, &self.error);
+        self.report_as("bald");
+    }
+
+    /// Print a cold CLI failure under the selected frontend's name.
+    pub fn report_as(&self, name: &str) {
+        report_error(name, self.color, &self.error);
         if let Some(note) = self.note {
             if self.color {
-                eprintln!("bald: \x1b[1;36mnote:\x1b[0m {note}");
+                eprintln!("{name}: \x1b[1;36mnote:\x1b[0m {note}");
             } else {
-                eprintln!("bald: note: {note}");
+                eprintln!("{name}: note: {note}");
             }
         }
     }
@@ -130,15 +135,15 @@ pub struct Completion {
 /// read-only input ranges to discard with the arenas at exit.
 pub type QuickExit = (bald_input_storage::LinkStorage, usize, Vec<(usize, usize)>);
 
-fn report_error(color: bool, error: &bald_error::Error) {
+fn report_error(name: &str, color: bool, error: &bald_error::Error) {
     use std::io::Write;
     let kind = bald_error::kind(error);
     let bytes = error.display_bytes().unwrap_or_else(|| format!("{error:#}").into_bytes());
     let mut stderr = std::io::stderr().lock();
     if color {
-        let _ = write!(stderr, "bald: \x1b[1;31merror[{}]:\x1b[0m ", kind.code());
+        let _ = write!(stderr, "{name}: \x1b[1;31merror[{}]:\x1b[0m ", kind.code());
     } else {
-        let _ = write!(stderr, "bald: error[{}]: ", kind.code());
+        let _ = write!(stderr, "{name}: error[{}]: ", kind.code());
     }
     // Input labels carry native names in their link-internal encoding.
     let _ = stderr.write_all(&bald_input_file_name::restore(&bytes));

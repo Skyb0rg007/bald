@@ -266,6 +266,8 @@ pub fn combine_orphan_relocations(
     plans: &mut [ScriptSecPlan],
 ) {
     if info.metadata.no_combreloc
+        || script.insert().is_some()
+        || script.default_precedes
         || script.place(script.linker_file(), b".rela.dyn", SHF_ALLOC).is_some()
         || script.place(script.linker_file(), b".rel.dyn", SHF_ALLOC).is_some()
     {

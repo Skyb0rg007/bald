@@ -138,10 +138,10 @@ _start:
     assert!(!sections.contains("call_graph"), "{sections}");
 }
 
-/// As in lld, an ordering file is the whole order: the objects' call-graph
-/// profile no longer sorts, and a call-graph file alongside it is refused.
+/// LLD 23 keeps an ordering file's prefix over the objects' call-graph order.
+/// An explicit call-graph file alongside it is still refused.
 #[test]
-fn symbol_ordering_file_turns_call_graph_profile_sort_off() {
+fn symbol_ordering_file_keeps_profile_order_after_explicit_prefix() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
@@ -183,11 +183,21 @@ _start:
     let list = t.path("order.txt");
     std::fs::write(&list, "hot_b\n").expect("write");
     let ordered = link_lld_ok(&t, &[&format!("--symbol-ordering-file={}", list.display())]);
-    assert_eq!(
-        text_symbol_order(&ordered),
-        ["hot_b", "cold1", "hot_a", "_start"],
-        "the ordering file should override the call-graph profile"
+    let reference = t.path("reference");
+    output_ok(
+        reference_lld(Flavor::LdLld)
+            .arg(format!("--symbol-ordering-file={}", list.display()))
+            .arg("-o")
+            .arg(&reference)
+            .args(&t.objects),
+        "ld.lld",
     );
+    assert_eq!(
+        text_symbol_order(&reference),
+        ["hot_b", "hot_a", "cold1", "_start"],
+        "reference LLD changed its ordering-file precedence"
+    );
+    assert_eq!(text_symbol_order(&ordered), text_symbol_order(&reference));
     let graph = t.path("cg.txt");
     std::fs::write(&graph, "hot_a hot_b 10\n").expect("write");
     let (_, out) = link_lld(

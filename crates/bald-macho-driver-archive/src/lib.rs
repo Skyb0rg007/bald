@@ -1,5 +1,4 @@
 use anyhow::Result;
-use bald_archive_extract as archive_extract;
 use bald_input_archive as archive;
 use bald_input_load::InputContext;
 use bald_input_storage::par_collect_ok;
@@ -8,6 +7,8 @@ use bald_macho_load_types::{ArchiveMember, ArchiveName, LoadedInput};
 use bald_macho_names::diagnostic_symbol;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+
+mod selection;
 
 pub fn extract_archive_members<'link>(
     objects: &mut Vec<macho_input::MachoObject<'link>>,
@@ -131,7 +132,7 @@ pub fn extract_archive_members_cached<'link>(
         }
         let session = bald_relink_reuse::Session::open_derived(cache, "macho-archives");
         let mut key = bald_relink_reuse::Key::default();
-        key.bytes(b"macho-archive-closure-v1");
+        key.bytes(b"macho-archive-closure-v2");
         key.word(names.len() as u64);
         for name in &names {
             key.bytes(name.bytes);
@@ -161,12 +162,12 @@ pub fn extract_archive_members_cached<'link>(
             retained
         } else {
             let mut causes = Vec::new();
-            let pulled = archive_extract::extract_ids_lookup(
+            let pulled = selection::extract(
                 names.len(),
                 object_ids.iter().flat_map(|(defined, _)| defined.iter().copied()),
                 roots,
-                |id| definers.get(id).copied().filter(|&member| member != usize::MAX),
-                |member, &id| {
+                &definers,
+                |member, id| {
                     causes.push((member, id));
                     member_ids[member]
                         .take()

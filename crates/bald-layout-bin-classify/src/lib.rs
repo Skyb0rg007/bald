@@ -375,9 +375,10 @@ fn prepass_file_impl<'link, const COMMON: bool>(
                     gnu_text::rank(script.is_none(), naming.lld, in_name)?,
                 ),
             };
-            // Under a script the priority sort does not run: the script's
-            // own SORT_BY_INIT_PRIORITY is what orders these.
-            if script.is_none()
+            // Replacing scripts own priority ordering. INSERT augmentation
+            // leaves unclaimed arrays under the built-in description.
+            if script.is_none_or(|script| !script.owns_addresses())
+                && placed.is_none()
                 && (matches!(oname, b".init_array" | b".fini_array")
                     || naming.lld && matches!(oname, b".ctors" | b".dtors"))
             {
@@ -691,7 +692,8 @@ fn classify_file_impl<'link, const COMMON: bool>(
                 gnu_text::rank(script.is_none(), naming.lld, in_name)?,
             ),
         };
-        if script.is_none()
+        if script.is_none_or(|script| !script.owns_addresses())
+            && placed.is_none()
             && (matches!(name, b".init_array" | b".fini_array") || naming.lld && matches!(name, b".ctors" | b".dtors"))
         {
             priority_secs.push(SectionId::from_usize_unchecked(shndx));

@@ -86,6 +86,7 @@ impl Inputs<'_> {
             unsafe { (self.compiler.run)(&storage.raw, self.raw.as_ptr(), output.context(), emit, super::emit_object) };
         output.check(status)?;
         super::outputs::save_macho_objects(request, &output.tasks)?;
+        super::outputs::save_wasm_objects(request, &output.tasks, &output.names)?;
         super::outputs::save_prelink(request, &output.tasks, &output.names)?;
         super::outputs::save_index_object(request, &output.tasks)?;
         super::outputs::finish(request, &output.indexed, || {

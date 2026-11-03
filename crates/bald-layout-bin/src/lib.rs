@@ -183,7 +183,22 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             incremental,
         )
     };
-    if !opts.balanced_order.enabled() {
+    let symbol_order_after_graph = opts.lld && !opts.symbol_order.is_empty();
+    let combine_prefix =
+        symbol_order_after_graph && !scripted && script_plans.is_empty() && !opts.balanced_order.enabled();
+    let prefix = if combine_prefix && !relocatable {
+        ordering::symbol_order_sections(
+            diagnostics,
+            files,
+            resolution,
+            opts.lld,
+            opts.symbol_order,
+            opts.warn_symbol_ordering,
+        )
+    } else {
+        Vec::new()
+    };
+    if !opts.balanced_order.enabled() && !symbol_order_after_graph {
         symbol_order(&mut outsecs, &mut placements, &mut script_plans)?;
     }
     if !opts.balanced_order.orders_code() {
@@ -198,11 +213,15 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             opts.call_graph_profile_sort,
             opts.call_graph_order,
             opts.print_symbol_order.filter(|_| !opts.balanced_order.enabled()),
+            prefix,
             deletions,
             &mut outsecs,
             &mut placements,
             incremental,
         )?;
+    }
+    if symbol_order_after_graph && !opts.balanced_order.enabled() && !combine_prefix {
+        symbol_order(&mut outsecs, &mut placements, &mut script_plans)?;
     }
     ordering::apply_section_order(
         diagnostics,

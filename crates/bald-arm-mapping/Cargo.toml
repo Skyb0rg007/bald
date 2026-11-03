@@ -13,9 +13,12 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-segments = { path = "../bald-layout-segments" }
 bald-layout-types = { path = "../bald-layout-types" }
+rustc-hash.workspace = true
 
 [lints]
 workspace = true

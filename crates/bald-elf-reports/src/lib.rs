@@ -4,79 +4,8 @@ pub mod symbol_trace;
 use anyhow::{Context, Result};
 use bald_input_origin::{Origin, Source};
 use bald_input_types as input;
-use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::{Deletions, Placement};
 use bald_resolve_extract_types::{WhyExtract, WhyReferrer};
 use bald_resolve_types::{Definition, Resolution};
-
-#[derive(Clone, Copy)]
-pub struct MapLayout<'a, 'link> {
-    pub order: &'a [OutputSectionId],
-    pub outsecs: &'a [OutputSection],
-    pub placements: &'a [&'link mut [Placement]],
-    pub deletions: Option<&'a Deletions>,
-}
-
-pub fn render_map(files: &[input::FileRef], resolution: &Resolution, layout: MapLayout<'_, '_>) -> Vec<u8> {
-    use std::io::Write;
-    let mut out = Vec::new();
-    let _ = writeln!(out, "{:<24} {:>18} {:>10}", "SECTION", "VMA", "SIZE");
-    for &i in layout.order {
-        let osec = &layout.outsecs[i];
-        let name = String::from_utf8_lossy(&osec.name);
-        let _ = writeln!(out, "{:<24} {:>#18x} {:>#10x}", name, osec.addr, osec.size);
-        for (fi, obj) in files.iter().enumerate() {
-            for (shndx, p) in layout.placements[fi].iter().enumerate() {
-                if p.out_sec.output_section().is_some_and(|section| section == i) {
-                    let (size, _) = obj.section_geometry(shndx);
-                    let section = input::InputSectionId::new(
-                        input::FileId::from_usize_unchecked(fi),
-                        input::SectionId::from_usize_unchecked(shndx),
-                    );
-                    let size = size - layout.deletions.map_or(0, |d| d.total(section));
-                    let _ = write!(
-                        out,
-                        "    {:<20} {:>#18x} {:>#10x} ",
-                        String::from_utf8_lossy(obj.section_name(&obj.sections[shndx])),
-                        osec.addr + p.offset,
-                        size,
-                    );
-                    out.extend_from_slice(&obj.origin.source(obj.name).display_bytes());
-                    out.push(b'\n');
-                }
-            }
-        }
-    }
-    let mut symbols: Vec<(u64, &[u8])> = resolution
-        .globals
-        .iter()
-        .filter(|g| matches!(g.def, Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }))
-        .map(|g| (symtab_value(files, layout, g), g.name))
-        .collect();
-    symbols.sort_unstable();
-    let _ = writeln!(out, "\n{:>18}  SYMBOL", "VMA");
-    for (value, name) in symbols {
-        let _ = writeln!(out, "{value:>#18x}  {}", String::from_utf8_lossy(name));
-    }
-    out
-}
-
-/// The value `.symtab` gives a global, which GNU ld's map lists: an IFUNC's
-/// is its resolver, where references (and `Global::value`) use its stub.
-fn symtab_value(files: &[input::FileRef], layout: MapLayout<'_, '_>, global: &bald_resolve_types::Global<'_>) -> u64 {
-    if let Definition::Section(origin) = global.def
-        && let Some(sym) = files[origin.file.index()].symbols.get(origin.sym.index())
-        && sym.sym_type() == bald_elf_types::STT_GNU_IFUNC
-        && let Some(section) = files[origin.file.index()].sym_real_section(origin.sym.index())
-        && let Some(p) = layout.placements[origin.file.index()].get(section.index())
-        && p.out_sec.output_section().is_some()
-    {
-        let id = input::InputSectionId::new(origin.file, section);
-        let value = layout.deletions.map_or(sym.st_value, |d| d.remap(id, sym.st_value));
-        return layout.outsecs[p.out_sec.output_index()].addr + p.offset + value;
-    }
-    global.value.resolved_value()
-}
 
 /// A unit's name with the provenance that splits archive from member.
 pub fn raw_unit_name<'a>(unit: &'a input::RawInput<'_>) -> Source<'a> {
@@ -112,6 +41,7 @@ fn member_source(name: &str, archive_name_len: u32) -> Source<'_> {
 pub struct ExtractionReports<'a> {
     pub why_extract: Option<&'a std::path::Path>,
     pub archive_stats: Option<&'a std::path::Path>,
+    pub archive_occurrences: Option<&'a bald_input_cache_notes::archives::Archives>,
     pub count_symbols: bool,
     /// A link map was asked for: it opens with the archive members and
     /// what pulled each in, as GNU ld's does.
@@ -236,7 +166,15 @@ pub fn write_extraction_reports<'a>(
         out.flush()?;
     }
     if reports.archive_stats.is_some() || reports.count_symbols {
-        let counts = archive_extraction_counts(live, units, name_of);
+        let counts = if reports.archive_stats.is_some()
+            && let Some(archives) = reports.archive_occurrences
+        {
+            archives.counts(live.iter().take(units).enumerate().filter_map(|(index, &selected)| {
+                selected.then(|| name_of(input::FileId::from_usize_unchecked(index)).buffer_key())
+            }))
+        } else {
+            archive_extraction_counts(live, units, name_of)
+        };
         if let Some(path) = reports.archive_stats {
             let mut out = std::io::BufWriter::new(
                 bald_output_io::create_artifact(path, output_transaction)

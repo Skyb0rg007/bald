@@ -380,6 +380,7 @@ pub fn prepare_link_expanded<'link>(
         reports: ExtractionReports {
             why_extract: args.elf.diagnostics.why_extract.as_deref(),
             archive_stats: args.elf.diagnostics.print_archive_stats.as_deref(),
+            archive_occurrences: input_context.archive_reports(),
             count_symbols: args.elf.diagnostics.print_symbol_counts.is_some(),
             map: args.common.map_file.is_some() || args.elf.diagnostics.print_map,
             trace: args.common.trace,

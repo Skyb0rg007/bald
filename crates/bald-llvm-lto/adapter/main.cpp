@@ -16,6 +16,7 @@
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/Threading.h"
 #include "llvm/Support/raw_ostream.h"
@@ -147,9 +148,38 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
   SmallVector<StringRef, 0> selectedTemps;
   request.save_temps_stages.split(selectedTemps, ',', -1, false);
   DenseSet<StringRef> saveTempsArgs(selectedTemps.begin(), selectedTemps.end());
-  const bool savePrelink = !temps.empty() && saveTempsArgs.contains("prelink");
   if (!temps.empty())
     if (auto e = config.addSaveTemps(temps + ".", true, saveTempsArgs)) return e;
+  if (!temps.empty() && request.has(wire::StageWasmTemps)) {
+    // Keep actual module identities in resolutions, indexes and the optimizer.
+    // Only the save-temp filename lookup sees these link-owned private paths.
+    std::map<std::string, std::string> paths;
+    for (size_t i = 0; i < inputs.files.size(); ++i) {
+      StringRef name = inputs.files[i]->getName();
+      SmallString<256> path(sys::path::parent_path(temps));
+      sys::path::append(path, "modules", std::to_string(i), sys::path::filename(name));
+      paths.emplace(name.str(), path.str().str());
+    }
+    auto stage = [&](lto::Config::ModuleHookFn &hook) {
+      if (!hook) return;
+      hook = [saved = std::move(hook), paths](unsigned task, const Module &module) {
+        auto path = paths.find(module.getModuleIdentifier());
+        if (path == paths.end()) return saved(task, module);
+        Module &mutableModule = const_cast<Module &>(module);
+        std::string original = module.getModuleIdentifier();
+        mutableModule.setModuleIdentifier(path->second);
+        bool result = saved(task, module);
+        mutableModule.setModuleIdentifier(original);
+        return result;
+      };
+    };
+    stage(config.PreOptModuleHook);
+    stage(config.PostPromoteModuleHook);
+    stage(config.PostInternalizeModuleHook);
+    stage(config.PostImportModuleHook);
+    stage(config.PostOptModuleHook);
+    stage(config.PreCodeGenModuleHook);
+  }
   bool indexOnly = request.has(wire::IndexOnly);
   bool imports = request.has(wire::EmitImports);
   std::unique_ptr<LinkedStream> linked;
@@ -189,7 +219,7 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
       && threads != 1 && generator.getMaxTasks() > 1;
   if (deferObjects) completed.resize(generator.getMaxTasks());
   auto taskName = [&](unsigned task, const Twine &name) {
-    if (request.has(wire::EmitAsm) || savePrelink) {
+    if (request.has(wire::EmitAsm) || !temps.empty()) {
       std::string record = std::to_string(task) + '\0' + name.str();
       std::lock_guard<std::mutex> lock(diagnostics);
       emit(context, 8, record.data(), record.size());

@@ -107,6 +107,7 @@ pub(super) fn assign(
                 control: input.control,
                 magic: input.magic,
                 now: input.now,
+                got_plt_header: input.arch.got_plt_reserved() * input.arch.word_size(),
                 script_addresses: Some(&addresses),
                 scriptless: script.lld,
                 gnu_insert: (!script.lld).then_some(script),

@@ -357,7 +357,7 @@ pub fn apply_script_order(
     // Which pattern claims each section the linker makes, if one does.
     // A description of a linker-made section's own name holds its contents
     // where its pattern for them stands, too.
-    let linker_made: Vec<(&'static [u8], InputSpecId)> = LINKER_MADE
+    let mut linker_made: Vec<(&'static [u8], InputSpecId)> = LINKER_MADE
         .iter()
         .filter_map(|&(name, flags)| {
             match sc.claim_linker_made(name).or_else(|| {
@@ -371,6 +371,16 @@ pub fn apply_script_order(
             }
         })
         .collect();
+    if lld
+        && let Some(property) = linker_made.iter().position(|(name, _)| *name == b".note.gnu.property")
+        && let Some(build_id) = linker_made.iter().position(|(name, _)| *name == b".note.gnu.build-id")
+        && linker_made[property].1 == linker_made[build_id].1
+    {
+        // LLD creates the build ID before merging GNU properties. When one
+        // pattern gathers both, this also pads the first note to the wider
+        // property alignment rather than ending on a truncated final record.
+        linker_made.swap(property, build_id);
+    }
     let mut own_orphans: Vec<&(&'static [u8], u64)> = if relocatable || sc.insert().is_some() || sc.default_precedes {
         Vec::new()
     } else {

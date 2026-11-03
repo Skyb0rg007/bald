@@ -184,3 +184,31 @@ fn split_ibt_covers_both_bound_and_lazy_streams() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows.iter().map(|row| row.0).collect::<Vec<_>>(), [0x1000, 0x1100]);
 }
+
+#[test]
+fn ppc64_glink_tracks_the_saved_link_register_in_both_byte_orders() {
+    for arch in [Arch::Ppc64, Arch::Ppc64Be] {
+        let sections = [section(b".glink", 0x1000, 128)];
+        let mut eh = EhFrames { input: bald_eh_frame_policy::Input::Gnu, size: 4, ..Default::default() };
+        let glink = PltSections { header_size: 64, ..plt() };
+        bald_plt_unwind::attach(&mut eh, glink, &sections, (arch, &[], Hints::NONE)).unwrap();
+        let plan = eh.generated.as_ref().unwrap();
+        assert_eq!((eh.fde_count, plan.span), (1, 64));
+        assert_eq!(plan.bytes[14], 65); // PPC64 LR is DWARF register 65.
+        assert_eq!(&plan.bytes[17..20], &[0x0c, 1, 0]); // CFA remains r1.
+        let program = plan.pc_offset() + 9;
+        assert_eq!(&plan.bytes[program..program + 7], &[0x43, 0x09, 65, 0, 0x43, 0x06, 65]);
+        let frame = section(b".eh_frame", 0x2000, eh.size);
+        let mut image = vec![0; eh.size as usize];
+        let mut rows = Vec::new();
+        bald_plt_unwind::write(&mut image, &eh, &frame, &sections, &mut rows).unwrap();
+        let read = |at: usize| {
+            let bytes = image[at..at + 4].try_into().unwrap();
+            if arch.big_endian() { u32::from_be_bytes(bytes) } else { u32::from_le_bytes(bytes) }
+        };
+        assert_eq!(read(0), 16);
+        assert_eq!(read(28) as i32 as i64, -0x101c);
+        assert_eq!(read(32), 64);
+        assert_eq!(rows, [(0x1000, 0x2014)]);
+    }
+}

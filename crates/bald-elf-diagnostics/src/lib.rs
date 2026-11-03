@@ -4,7 +4,7 @@ use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;
 use bald_dynamic::SharedObject;
 use bald_elf_driver_inputs::check_shlib_undefined;
-use bald_elf_reports::{MapLayout, render_map};
+use bald_elf_map::{MapLayout, render_map};
 use bald_input_types::FileRef;
 use bald_layout_dyn_common::needed::{NeededLibraries, closure};
 use bald_layout_merge_types::OutputSection;
@@ -105,6 +105,7 @@ impl<'a> SharedObjectOptions<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct MapOptions<'a> {
+    pub lld: bool,
     pub path: Option<&'a Path>,
     pub print: bool,
     /// GNU ld's opening section: archive members and their references.
@@ -674,7 +675,7 @@ fn write_map(
         }
         return Ok(());
     }
-    let map = [options.archive_members, &render_map(files, resolution, layout), cross_reference].concat();
+    let map = [options.archive_members, &render_map(files, resolution, layout, options.lld), cross_reference].concat();
     if let Some(path) = options.path {
         bald_output_io::write_artifact(path, &map, output_transaction)
             .with_context(|| format!("cannot write map file {}", path.display()))?;

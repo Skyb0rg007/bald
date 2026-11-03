@@ -23,6 +23,9 @@ pub fn expand<'link>(
     let storage = input_context.storage();
     let archive::ExpandedArchive { members, member_bytes } =
         archive::parse_archive_at_path_with_stats(input_context, path, source_path, data, thin, position)?;
+    if let Some(reports) = input_context.archive_reports() {
+        reports.record(path, position, members.iter().map(|member| member.name));
+    }
     let min_len = bald_performance_policy::extraction::PRODUCTION.archive_expansion_min_len(
         thin,
         members.len(),

@@ -317,7 +317,12 @@ fn compute_retry<'link>(
         thunk_layout(diagnostics, cache, plan, resolution, (layout, long), &mut retained, &patches, hints)?;
     let errata = errata::settled(errata, retry.cortex_a8, layout.target.arm_v7a);
     if !errata.any() {
-        bald_arm_mapping::map_stubs(&mut layout, plan.build_inputs.storage, plan.build_options.assign.discard_locals);
+        bald_arm_mapping::map_stubs(
+            &mut layout,
+            plan.build_inputs.storage,
+            (files, resolution),
+            !plan.build_options.assign.strip_all || plan.build_options.assign.emit_relocs,
+        );
         return Ok(layout);
     }
     while patches.scan(files, ErrataLayout::of(&layout, resolution), errata)? {
@@ -343,8 +348,12 @@ fn compute_retry<'link>(
     }
     let view = ErrataLayout::of(&layout, resolution);
     layout.relocations.erratum_patches = patches.resolve(files, view, errata.a53_843419_adr)?;
-    let discard = plan.build_options.assign.discard_locals;
-    bald_arm_mapping::map_stubs(&mut layout, plan.build_inputs.storage, discard);
+    bald_arm_mapping::map_stubs(
+        &mut layout,
+        plan.build_inputs.storage,
+        (files, resolution),
+        !plan.build_options.assign.strip_all || plan.build_options.assign.emit_relocs,
+    );
     Ok(layout)
 }
 /// Add range-extension thunks and `patches` to the possibly stripped planning layout.

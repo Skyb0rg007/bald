@@ -232,6 +232,11 @@ impl RelocScan for I386 {
                         Pc32::Plt => out.call(s),
                         Pc32::Address => out.address_import(g),
                     }
+                } else if s.cx.common.lld
+                    && s.flags() & GF_UNDEFINED_WEAK != 0
+                    && let Some(global) = s.interposable()
+                {
+                    out.relaxed_imports.push(global);
                 }
             }
             R_386_PC16 | R_386_PC8 | R_386_GOTOFF => {
@@ -256,7 +261,9 @@ impl RelocScan for I386 {
                 {
                     // Match x86-64: data-only words need no loader name;
                     // a direct word also settles any GOT view to zero.
-                    if !s.cx.common.lld && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0 {
+                    if s.cx.common.lld {
+                        out.relaxed_imports.push(global);
+                    } else if s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0 {
                         out.import(global, ImportKind::WeakCodeZero);
                     }
                 } else if s.cx.common.pic

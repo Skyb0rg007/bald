@@ -107,7 +107,10 @@ pub fn absorbed_into(sc: &Sections, outsecs: &[OutputSection], fed: &[bool], sec
     if let Some(host) = outsecs[section].combined_host() {
         return Some(host.index());
     }
-    if (sc.lld && !o.backend_metadata.produced()) || fed.get(section).copied().unwrap_or(false) {
+    if (!sc.lld && o.script_index().is_some())
+        || (sc.lld && !o.backend_metadata.produced())
+        || fed.get(section).copied().unwrap_or(false)
+    {
         return None;
     }
     if !sc.lld

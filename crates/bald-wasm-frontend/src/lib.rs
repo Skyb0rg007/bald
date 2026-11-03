@@ -52,6 +52,9 @@ pub fn run_impl(args: &[&str], process: bool) -> Result<()> {
     else {
         return Ok(());
     };
+    if opts.lto_adapter.save_temps && !opts.lto_adapter.index_only {
+        opts.saved_lto = Some(std::sync::Arc::new(bald_wasm_options::saved::Saved::new(&opts.output)?));
+    }
     opts.record_patch = relink::records_patches(&opts);
     opts.input_trace = (opts.trace || !opts.trace_symbols.is_empty()).then(|| std::sync::Arc::new(Default::default()));
     // A link that records patch state returns to the build once the output
@@ -99,6 +102,32 @@ fn publish(
         "link failed because --fatal-warnings is enabled ({} warnings)",
         diagnostics.warnings()
     );
+    if let Some(saved) = &opts.saved_lto {
+        let full_image = staged.is_none();
+        let mut tmp = if let Some(staged) = staged {
+            staged.complete(&bytes)?
+        } else {
+            let mut tmp = bald_wasm_output::output::temporary_for(&opts.output)?;
+            std::io::Write::write_all(&mut tmp, &bytes)?;
+            tmp
+        };
+        std::io::Write::flush(&mut tmp)?;
+        if opts.output.as_os_str() == "-" {
+            saved.publish(None)?;
+            return std::io::copy(&mut std::fs::File::open(tmp.path())?, &mut std::io::stdout().lock())
+                .map(|_| ())
+                .map_err(Into::into);
+        }
+        if bald_special_output::is_special(&opts.output) {
+            saved.publish(None)?;
+            return bald_special_output::copy_into(tmp.path(), &opts.output);
+        }
+        saved.publish(Some((tmp.path(), &opts.output)))?;
+        if full_image && let Some(digests) = digests {
+            digests.note_written(&opts.output, &[&bytes]);
+        }
+        return Ok(());
+    }
     if let Some(staged) = staged {
         debug_assert!(opts.build_id.is_none() && !opts.relocatable);
         return staged.finish(&bytes, &opts.output);

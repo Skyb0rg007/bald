@@ -98,10 +98,11 @@ fn s390x_weak_plt_literals_and_short_calls_use_the_allocated_entry() {
                             .find(|line| line.contains("JMP_SLOT") && line.split_whitespace().nth(4) == Some("hook"));
                         if let Some(hook) = hook {
                             let got = u64::from_str_radix(hook.split_whitespace().next().unwrap(), 16).unwrap();
-                            // The sole import gets the first entry after the 48-byte header;
-                            // its lazy GOT slot points to that header.
+                            // ABI entries branch through their GOT slot, whose
+                            // initial value selects the entry's lazy second half.
                             let lazy = u64::from_be_bytes(read_at_va(&image, got, 8).try_into().unwrap());
-                            assert_eq!(target, lazy + 48, "{section}/{kind}/{mode}/{threads}/{dynamic}");
+                            assert_eq!(target + 14, lazy, "{section}/{kind}/{mode}/{threads}/{dynamic}");
+                            assert_eq!(read_at_va(&image, lazy, 2), [0x0d, 0x10], "lazy BASR acquires its own PC");
                         } else {
                             assert_eq!(target, 0, "locally bound weak PLT reference");
                         }

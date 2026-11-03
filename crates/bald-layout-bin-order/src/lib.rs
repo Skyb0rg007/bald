@@ -98,7 +98,7 @@ fn place(
         let mut list = members.remove(&out_idx).unwrap();
         // Named sections first in the requested order, then everything else
         // exactly as it was.
-        list.sort_by_key(|&(off, section)| {
+        list.sort_by_cached_key(|&(off, section)| {
             let requested = rank.get(&section).copied();
             (requested.is_none() == first, requested.unwrap_or_default(), off, section)
         });

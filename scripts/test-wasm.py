@@ -5625,8 +5625,8 @@ counter:
                                  [1, 3, 1, 2], (wide, linker))
 
     def test_apply_data_relocs_reference_after_memory_init(self):
-        # Zeroing imported .bss adds __wasm_init_memory before
-        # __wasm_apply_data_relocs; the latter's export must not reach it.
+        # Zeroing imported .bss also adds __wasm_init_memory;
+        # __wasm_apply_data_relocs must still reach its own body.
         obj = self.obj('apply_relocs', '''
             int zeros[10]; int x=5; int *px=&x;
             void set(int v){zeros[1]=v;}

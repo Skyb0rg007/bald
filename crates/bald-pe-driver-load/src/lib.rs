@@ -789,6 +789,10 @@ pub fn load<'link>(
     } else {
         Default::default()
     };
+    let runtime_relocator_known = (pe_args.lld_link || request.ld_lld)
+        && [b"_pei386_runtime_relocator".as_slice(), b"__pei386_runtime_relocator"]
+            .iter()
+            .any(|name| extraction_cache.names.lookup(name).is_some());
     drop(extraction_cache);
     let objects: Vec<_> = objects.into_iter().filter(|object| !lto.is_summary(object.data)).collect();
     let lto_emitted = lto.take_emitted();
@@ -829,6 +833,7 @@ pub fn load<'link>(
             module_definition,
             explicit_exports,
             auto_import_names: auto_imports.names,
+            runtime_relocator_known,
             auto_export_exclusions,
             subsystem,
             settings,

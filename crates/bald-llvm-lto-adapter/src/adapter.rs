@@ -1,6 +1,6 @@
 //! Version-matched LLVM shared helper for controls absent from libLTO.
 //! The caller supplies selected modules and per-symbol resolutions.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::runtime::Runtime;
 use bald_llvm_lto_types::{Module, NativeSymbols};
@@ -101,6 +101,7 @@ pub struct Options {
     pub partitions: Option<usize>,
     pub save_temps: bool,
     pub save_macho_objects: bool,
+    pub stage_wasm_temps: bool,
     pub save_temps_stages: Option<String>,
     pub cache_policy: Option<String>,
     pub emit_indexes: bool,
@@ -330,8 +331,8 @@ fn compile_request<'a>(
         let mut identifier = Cow::Borrowed(module.identifier);
         if let Some(replacement) = opts.suffix_replace.as_ref().filter(|_| opts.index_only) {
             let (old, new) = replacement.split_once(';').context("invalid ThinLTO suffix replacement")?;
-            if let Some(prefix) = identifier.strip_suffix(old) {
-                identifier = Cow::Owned(format!("{prefix}{new}"));
+            if let Some(replaced) = bald_llvm_lto_types::replace_module_suffix(&identifier, old, new) {
+                identifier = Cow::Owned(replaced);
             }
         }
         // Retain borrowed resolutions until the compact message is encoded.
@@ -352,6 +353,7 @@ fn compile_request<'a>(
         (opts.emit_asm, request_data::EMIT_ASM),
         (opts.force_multiple, request_data::FORCE_MULTIPLE),
         (opts.save_macho_objects, request_data::SAVE_MACHO_OBJECTS),
+        (opts.stage_wasm_temps, request_data::STAGE_WASM_TEMPS),
         (opts.profiles.as_ref().is_some_and(|profile| profile.generate_cs), request_data::CS_PROFILE_GENERATE),
     ] {
         if enabled {
@@ -405,7 +407,7 @@ pub fn split_named(output: &[u8]) -> (&[u8], &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{helper_message, INSTALL_BUILD_TOOL};
+    use super::{INSTALL_BUILD_TOOL, helper_message};
     use std::path::Path;
 
     #[test]

@@ -174,3 +174,53 @@ fn lld_lto_emit_asm_names_archive_member_modules_like_lld() {
     );
     assert_eq!(results[1], results[0], "per-module --lto-emit-asm files differ from LLD 23");
 }
+
+#[test]
+fn lld_thinlto_empty_old_suffix_renames_each_object_once() {
+    if !have("clang") || !have("llvm-ar") {
+        eprintln!("skipping: clang or llvm-ar not found");
+        return;
+    }
+    let reference = reference_lld_path(Flavor::LdLld);
+    if !reference.is_file() {
+        eprintln!("skipping: no reference ld.lld");
+        return;
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    std::fs::write(dir.join("main.c"), "int member(void); int main(void) { return member(); }\n").unwrap();
+    std::fs::write(dir.join("member.c"), "int member(void) { return 42; }\n").unwrap();
+    std::fs::write(dir.join("unused.c"), "int unused(void) { return 17; }\n").unwrap();
+    run_ok(dir, Path::new("clang"), &["-O1", "-flto=thin", "-c", "main.c", "member.c", "unused.c"]);
+    run_ok(dir, Path::new("llvm-ar"), &["rcs", "libm.a", "member.o", "unused.o"]);
+    let bald = dir.join("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald).unwrap();
+    let mut results = Vec::new();
+    for linker in [&reference, &bald] {
+        for name in index_files(dir) {
+            std::fs::remove_file(dir.join(name)).unwrap();
+        }
+        run_ok(
+            dir,
+            linker,
+            &[
+                "-e",
+                "main",
+                "--thinlto-index-only=list.txt",
+                "--thinlto-emit-imports-files",
+                "--thinlto-object-suffix-replace=;.native",
+                "main.o",
+                "libm.a",
+                "-o",
+                "out",
+            ],
+        );
+        results.push((
+            std::fs::read_to_string(dir.join("list.txt")).unwrap(),
+            std::fs::read_to_string(dir.join("main.o.native.imports")).unwrap_or_default(),
+            index_files(dir),
+        ));
+    }
+    assert!(results[0].0.starts_with("main.o.native\nlibm.a(member.o.native at "));
+    assert_eq!(results[1], results[0], "empty OLD suffix differs from LLD 23");
+}

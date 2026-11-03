@@ -83,7 +83,10 @@ pub fn collect(
             for &target in targets.iter() {
                 direct_ifuncs.insert(target);
                 if !scan_options.prepare.lld_exports {
-                    if scan_options.arch.is_aarch64() && !scan_options.pie && !scan_options.prepare.shared {
+                    if (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv())
+                        && !scan_options.pie
+                        && !scan_options.prepare.shared
+                    {
                         iplt.canonical.insert(target);
                     }
                     continue;

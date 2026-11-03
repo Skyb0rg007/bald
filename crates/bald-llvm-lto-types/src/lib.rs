@@ -146,7 +146,8 @@ pub fn temporary_path(output: &Path, module: &Path, task: u32, extension: &str) 
     } else {
         let mut name = output.file_name().unwrap_or_default().to_os_string();
         name.push(".lto.");
-        name.push(module.file_stem().unwrap_or_default());
+        let archive = module.to_str().is_some_and(|name| archive_member_tail(name).is_some());
+        name.push(if archive { module.file_name() } else { module.file_stem() }.unwrap_or_default());
         module.parent().unwrap_or(Path::new("")).join(name).into_os_string()
     };
     name.push(format!(".{extension}"));
@@ -163,3 +164,26 @@ pub fn temporary_path(output: &Path, module: &Path, task: u32, extension: &str) 
     }
     normalized
 }
+
+/// Replace an object suffix inside ELF archive module IDs as well as plain IDs.
+/// The archive offset remains part of the name so duplicate member names stay
+/// distinct in distributed ThinLTO index and backend output paths.
+pub fn replace_module_suffix(identifier: &str, old: &str, new: &str) -> Option<String> {
+    if let Some((member, tail)) = archive_member_tail(identifier) {
+        return Some(format!("{}{new} at {tail}", member.strip_suffix(old)?));
+    }
+    Some(format!("{}{new}", identifier.strip_suffix(old)?))
+}
+
+fn archive_member_tail(identifier: &str) -> Option<(&str, &str)> {
+    if !identifier.ends_with(')') {
+        return None;
+    }
+    let (member, tail) = identifier.rsplit_once(" at ")?;
+    let offset = tail.strip_suffix(')')?;
+    (member.contains('(') && !offset.is_empty() && offset.bytes().all(|byte| byte.is_ascii_digit()))
+        .then_some((member, tail))
+}
+
+#[cfg(test)]
+mod tests;

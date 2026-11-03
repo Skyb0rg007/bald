@@ -117,6 +117,10 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             .collect();
         functions.iter().take_while(|r| chunks.contains(*r)).count()
     };
+    let import_order =
+        bald_wasm_import_names::type_import_order::interleave(opts, objects, &symbols, &imports, &tag_imports, |r| {
+            values.get(&r).copied()
+        });
     bald_wasm_used_types::retain(bald_wasm_used_types::Uses {
         opts,
         objects,
@@ -131,6 +135,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         types: &mut types,
         imports: &mut imports,
         tag_imports: &mut tag_imports,
+        import_order: import_order.as_deref(),
         stubs: &mut weak_functions,
         wrappers: &mut wrappers,
         tls_type: &mut tls_type,
@@ -246,6 +251,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         imports: &imports,
         global_imports: &global_imports,
         tag_imports: &tag_imports,
+        import_order: import_order.as_deref(),
         tables: &tables,
         maximum,
         memory64,
@@ -487,35 +493,37 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         for _ in &weak_functions {
             blob(&mut tail, TRAP_BODY);
         }
-        if opts.shared_memory && emit_memory_init {
-            blob(
-                &mut tail,
-                &bald_wasm_runtime::runtime::init_memory(
-                    &segments,
-                    init_flag,
-                    &tls,
-                    memory64,
-                    opts.pic().then_some(memory_base),
-                ),
-            );
-        }
-        if opts.cooperative_threading && emit_memory_init {
-            blob(
-                &mut tail,
-                &bald_wasm_runtime::runtime::init_memory_cooperative(
-                    &segments,
-                    &tls,
-                    initialize_imported_bss,
-                    memory64,
-                    opts.pic().then_some(memory_base),
-                ),
-            );
-        } else if initialize_imported_bss && !opts.shared_memory {
-            blob(
-                &mut tail,
-                &bald_wasm_runtime::runtime::init_bss(&segments, memory64, opts.pic().then_some(memory_base)),
-            );
-        }
+        let append_memory_init = |tail: &mut Vec<u8>| {
+            if opts.shared_memory && emit_memory_init {
+                blob(
+                    tail,
+                    &bald_wasm_runtime::runtime::init_memory(
+                        &segments,
+                        init_flag,
+                        &tls,
+                        memory64,
+                        opts.pic().then_some(memory_base),
+                    ),
+                );
+            }
+            if opts.cooperative_threading && emit_memory_init {
+                blob(
+                    tail,
+                    &bald_wasm_runtime::runtime::init_memory_cooperative(
+                        &segments,
+                        &tls,
+                        initialize_imported_bss,
+                        memory64,
+                        opts.pic().then_some(memory_base),
+                    ),
+                );
+            } else if initialize_imported_bss && !opts.shared_memory {
+                blob(
+                    tail,
+                    &bald_wasm_runtime::runtime::init_bss(&segments, memory64, opts.pic().then_some(memory_base)),
+                );
+            }
+        };
         if opts.pic() {
             // Without shared memory the TLS block is ordinary module data:
             // __tls_base and TLS GOT entries are __memory_base-relative.
@@ -554,6 +562,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     &bald_wasm_shared::shared::apply_relocations(&[], &stores, Some(memory_base), memory64),
                 );
             }
+            append_memory_init(&mut tail);
             if emit_global_relocs {
                 blob(
                     &mut tail,
@@ -565,31 +574,34 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     blob(&mut tail, &bald_wasm_runtime::runtime::start(&[global_relocs_id, init_memory_id]));
                 }
             }
-        } else if emit_data_relocs {
-            // Dynamic imports in non-PIC output: like wasm-ld, store the
-            // imported data and function addresses that the patcher left
-            // zero.
-            let mut stores = vec![];
-            for &(oi, di) in &data {
-                let d = &objects[oi].data[di];
-                for rel in objects[oi].relocs(d) {
-                    let target = resolve((oi, rel.index()));
-                    if !(opts.multithreaded() && d.tls)
-                        && matches!(rel.kind, 2 | 5 | 16 | 19)
-                        && dynamic_got.contains_key(&target)
-                    {
-                        ensure!(
-                            rel.width() == if memory64 { 8 } else { 4 },
-                            "dynamic data relocation width does not match memory width"
-                        );
-                        stores.push((
-                            data_addrs[oi][di].expect("missing data address") + rel.offset as u64,
-                            target_address(target, rel.addend),
-                        ));
+        } else {
+            if emit_data_relocs {
+                // Dynamic imports in non-PIC output: like wasm-ld, store the
+                // imported data and function addresses that the patcher left
+                // zero.
+                let mut stores = vec![];
+                for &(oi, di) in &data {
+                    let d = &objects[oi].data[di];
+                    for rel in objects[oi].relocs(d) {
+                        let target = resolve((oi, rel.index()));
+                        if !(opts.multithreaded() && d.tls)
+                            && matches!(rel.kind, 2 | 5 | 16 | 19)
+                            && dynamic_got.contains_key(&target)
+                        {
+                            ensure!(
+                                rel.width() == if memory64 { 8 } else { 4 },
+                                "dynamic data relocation width does not match memory width"
+                            );
+                            stores.push((
+                                data_addrs[oi][di].expect("missing data address") + rel.offset as u64,
+                                target_address(target, rel.addend),
+                            ));
+                        }
                     }
                 }
+                blob(&mut tail, &bald_wasm_shared::shared::apply_relocations(&[], &stores, None, memory64));
             }
-            blob(&mut tail, &bald_wasm_shared::shared::apply_relocations(&[], &stores, None, memory64));
+            append_memory_init(&mut tail);
         }
         Ok((tail, middle_start))
     })();

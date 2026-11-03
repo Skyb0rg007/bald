@@ -203,6 +203,12 @@ pub fn kept_twin(obj: &ObjectFile<'_>, layout: &RelocationLayout<'_, '_>, job: &
         })
     });
     let twin = twins.get(&InputSectionId::new(job.section.file(), section))?;
+    let kept_size = layout.files[twin.file().index()].sections[twin.section().index()].sh_size;
+    if !layout.lld && obj.sections[section.index()].sh_size != layout.deletions.remap_size(*twin, 0, kept_size) {
+        // GNU compares the kept section after relaxation: unrelaxed debug
+        // offsets must not spill beyond a shorter elected copy.
+        return None;
+    }
     let placement = layout.placements[twin.file().index()][twin.section().index()];
     let output = &layout.outsecs[placement.out_sec.output_section()?];
     Some(output.addr + placement.offset + obj.symbols[sym_idx].st_value)
@@ -249,7 +255,8 @@ pub fn ifunc_address_slot(
     let Some(ifunc) = bald_reloc_scan::ifunc_target(obj, layout.global_flags, global, target) else {
         return Ok(None);
     };
-    if layout.lld && layout.iplt.canonical.contains(&ifunc) {
+    if (layout.lld || layout.arch.is_riscv() && !layout.pie && !layout.shared) && layout.iplt.canonical.contains(&ifunc)
+    {
         return Ok(None);
     }
     let slot = layout

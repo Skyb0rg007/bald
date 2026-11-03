@@ -26,6 +26,8 @@ pub const EMIT_ASM: u32 = 1024;
 pub const FORCE_MULTIPLE: u32 = 2048;
 /// Save Mach-O native objects under their original LLVM task numbers.
 pub const SAVE_MACHO_OBJECTS: u32 = 16384;
+/// Keep Wasm saved stages in private directories until image publication.
+pub const STAGE_WASM_TEMPS: u32 = 131072;
 pub const CS_PROFILE_GENERATE: u32 = 8192;
 pub const STRING_COUNT: usize = 13;
 const DISCARDED_COMDATS: u32 = 4096;
@@ -71,6 +73,7 @@ pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
                 | EMIT_ASM
                 | FORCE_MULTIPLE
                 | SAVE_MACHO_OBJECTS
+                | STAGE_WASM_TEMPS
                 | CS_PROFILE_GENERATE
                 | PRESERVE_RELOCATION_MODEL
                 | LINKER_REDEFINED)

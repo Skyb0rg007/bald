@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-map = { path = "../bald-elf-map" }
 bald-elf-cross-reference = { path = "../bald-elf-cross-reference" }
 bald-address-domains = { path = "../bald-address-domains" }
 bald-script-decls = { path = "../bald-script-decls" }

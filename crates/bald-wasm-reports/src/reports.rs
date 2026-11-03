@@ -309,7 +309,13 @@ impl MapSymbol {
         }
     }
 }
-pub fn map(opts: &Options, bytes: &[u8], imported_functions: u32, symbols: Vec<MapSymbol>) -> Result<()> {
+pub fn map(
+    opts: &Options,
+    bytes: &[u8],
+    imported_functions: u32,
+    imported_globals: u32,
+    symbols: Vec<MapSymbol>,
+) -> Result<()> {
     use bald_wasm_binary::binary::Reader;
     use std::fmt::Write;
     if !opts.print_map && opts.map.is_none() {
@@ -454,7 +460,9 @@ pub fn map(opts: &Options, bytes: &[u8], imported_functions: u32, symbols: Vec<M
         } else if id == 6 {
             let mut globals = std::collections::BTreeMap::new();
             for row in &symbols {
-                if let Location::Index(index) = row.location {
+                if let Location::Index(index) = row.location
+                    && index >= u64::from(imported_globals)
+                {
                     globals.entry(index).or_insert(row);
                 }
             }

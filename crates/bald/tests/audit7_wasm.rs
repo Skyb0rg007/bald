@@ -395,3 +395,102 @@ fn pie_map_lists_no_imported_globals() {
     assert_eq!(maps[0], Vec::<String>::new(), "reference GLOBAL rows");
     assert_eq!(maps[1], maps[0], "bald GLOBAL rows");
 }
+
+#[test]
+fn save_temps_full_and_thin_keep_native_tasks_beside_their_lld_paths() {
+    let Some(temp) = setup() else { return };
+    for thin in [false, true] {
+        for reference in [true, false] {
+            let dir = temp.path().join(format!("{thin}-{reference}"));
+            let inputs = dir.join("inputs");
+            let outputs = dir.join("outputs");
+            std::fs::create_dir_all(&inputs).unwrap();
+            std::fs::create_dir(&outputs).unwrap();
+            let flag = if thin { "-flto=thin" } else { "-flto" };
+            let first = compile(&inputs, "first", "c", "int f(int x) { return x * 3; }", &["-O2", flag]);
+            let second =
+                compile(&inputs, "second.part", "c", "int f(int); int run(int x) { return f(x) + 1; }", &["-O2", flag]);
+            let out = outputs.join("out.wasm");
+            let expected = if thin {
+                vec![inputs.join("out.wasm.lto.first.o"), inputs.join("out.wasm.lto.second.part.o")]
+            } else {
+                vec![outputs.join("out.wasm.lto.o")]
+            };
+            for path in &expected {
+                std::fs::write(path, b"old native object").unwrap();
+            }
+            let output = link(reference, &["--no-entry", "--export=run", "--save-temps"], &[first, second], &out);
+            assert!(
+                output.status.success(),
+                "thin={thin}, reference={reference}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            for path in expected {
+                assert_eq!(std::fs::read(&path).unwrap().get(..4), Some(&b"\0asm"[..]), "{}", path.display());
+            }
+            assert!(outputs.join("out.wasm.0.0.preopt.bc").is_file());
+            if thin {
+                assert!(inputs.join("first.o.0.preopt.bc").is_file());
+                assert!(inputs.join("second.part.o.0.preopt.bc").is_file());
+            }
+        }
+    }
+}
+
+#[test]
+fn failed_saved_lto_links_preserve_existing_image_native_and_bitcode() {
+    let Some(temp) = setup() else { return };
+    for thin in [false, true] {
+        let dir = temp.path().join(thin.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let flag = if thin { "-flto=thin" } else { "-flto" };
+        let object =
+            compile(&dir, "main", "c", "int missing(int); int run(int x) { return missing(x); }", &["-O2", flag]);
+        let out = dir.join("out.wasm");
+        let native = dir.join(if thin { "out.wasm.lto.main.o" } else { "out.wasm.lto.o" });
+        let bitcode = dir.join("out.wasm.0.0.preopt.bc");
+        let module_stage = dir.join("main.o.0.preopt.bc");
+        for path in [&out, &native, &bitcode, &module_stage] {
+            std::fs::write(path, b"previous successful output").unwrap();
+        }
+        let output = link(false, &["--no-entry", "--export=run", "--save-temps"], &[object], &out);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("missing"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for path in [&out, &native, &bitcode, &module_stage] {
+            assert_eq!(std::fs::read(path).unwrap(), b"previous successful output", "{}", path.display());
+        }
+    }
+}
+
+#[test]
+fn saved_lto_publication_failure_preserves_other_existing_outputs() {
+    let Some(temp) = setup() else { return };
+    for thin in [false, true] {
+        let dir = temp.path().join(thin.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let flag = if thin { "-flto=thin" } else { "-flto" };
+        let object = compile(&dir, "main", "c", "int run(int x) { return x + 1; }", &["-O2", flag]);
+        let out = dir.join("out.wasm");
+        let native = dir.join(if thin { "out.wasm.lto.main.o" } else { "out.wasm.lto.o" });
+        std::fs::create_dir(&native).unwrap();
+        let bitcode = dir.join("out.wasm.0.0.preopt.bc");
+        for path in [&out, &bitcode] {
+            std::fs::write(path, b"previous successful output").unwrap();
+        }
+        let output = link(false, &["--no-entry", "--export=run", "--save-temps"], &[object], &out);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("directory"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for path in [&out, &bitcode] {
+            assert_eq!(std::fs::read(path).unwrap(), b"previous successful output", "{}", path.display());
+        }
+        assert!(native.is_dir());
+    }
+}

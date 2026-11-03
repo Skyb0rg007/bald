@@ -91,12 +91,12 @@ fn main() {
     let path = args.get(5).map(String::as_str).unwrap_or("/dev/null");
     let (bytes, rows) = fixture(count, aliases, shape);
     let opts = Options { map: (shape != "disabled").then(|| path.into()), demangle: false, ..Options::default() };
-    map(&opts, &bytes, 3, clone_rows(&rows)).unwrap();
+    map(&opts, &bytes, 3, 0, clone_rows(&rows)).unwrap();
     let mut ns = 0;
     for _ in 0..iterations {
         let input = clone_rows(&rows);
         let start = Instant::now();
-        map(black_box(&opts), black_box(&bytes), 3, black_box(input)).unwrap();
+        map(black_box(&opts), black_box(&bytes), 3, 0, black_box(input)).unwrap();
         ns += start.elapsed().as_nanos();
     }
     println!("{{\"ns\":{ns},\"rows\":{}}}", rows.len());

@@ -112,6 +112,32 @@ pub fn apply<'a>(
     defs: &mut bald_wasm_definitions::definitions::Definitions<'a>,
     storage: &'a bald_input_storage::LinkStorage,
 ) -> Result<()> {
+    if opts.wrap.is_empty() {
+        return Ok(());
+    }
+    // The original symbol keeps its insertion slot when --wrap redirects its
+    // references. Partial links retain that original import through __real_.
+    if opts.relocatable && objects.iter().all(|object| object.symbol_ranks.is_empty()) {
+        let mut ranks = hashbrown::HashMap::new();
+        for (object, &active) in objects.iter_mut().zip(active.iter()) {
+            if !active {
+                continue;
+            }
+            object.symbol_ranks = object
+                .symbols
+                .iter()
+                .map(|symbol| {
+                    if symbol.local() {
+                        usize::MAX
+                    } else {
+                        let next = ranks.len();
+                        *ranks.entry(symbol.name).or_insert(next)
+                    }
+                })
+                .collect();
+            object.symbol_end_rank = Some(ranks.len());
+        }
+    }
     // As in wasm-ld, every --wrap maps the symbols as they were before any
     // wrapping: with --wrap=foo --wrap=__wrap_foo, foo still reaches the
     // __wrap_foo definition, and only __wrap_foo's own references move on.
@@ -179,6 +205,10 @@ pub fn apply<'a>(
         let alias_ref = (original.0, objects[original.0].symbols.len());
         objects[original.0].initializer_symbols.take();
         objects[original.0].symbols.push(alias);
+        if let Some(&rank) = objects[original.0].symbol_ranks.get(original.1) {
+            objects[original.0].symbol_ranks.resize(alias_ref.1, usize::MAX);
+            objects[original.0].symbol_ranks.push(rank);
+        }
         renames.insert(name.as_str(), wrapper);
         defs.insert(real, alias_ref);
         defs.insert(storage.retain(name.clone()), target);
@@ -193,10 +223,17 @@ pub fn apply<'a>(
         if !active[i] {
             continue;
         }
-        for s in &mut object.symbols {
+        // Wrapping redirects a reference to a different symbol. Its original
+        // import attributes do not constrain the wrapper, which may itself be
+        // a host import. The __real_ alias still carries the original spelling.
+        object.import_constraints.retain(|&si| !renames.contains_key(object.symbols[si].name));
+        for (si, s) in object.symbols.iter_mut().enumerate() {
             if !s.local()
                 && let Some(&wrapper) = renames.get(s.name)
             {
+                if s.undefined() {
+                    object.redirected_imports.push(si);
+                }
                 s.name = wrapper;
             }
         }

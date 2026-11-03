@@ -113,7 +113,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             ranks: definer_ranks,
             archives,
             symbol_count: names.symbol_count(),
-            by_name: exports.msvc,
+            by_name: !exports.gnu,
         },
         |id| keep_out.contains(&id),
     );

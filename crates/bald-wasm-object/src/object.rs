@@ -168,6 +168,8 @@ pub struct Object<'a> {
     pub shared_weak: Vec<usize>,
     /// Undefined declarations with an explicit import field or module.
     pub import_constraints: Vec<usize>,
+    /// References redirected by --wrap; their old import fields do not apply.
+    pub redirected_imports: Vec<usize>,
     pub relocations: Relocations,
     pub direct_calls: std::sync::OnceLock<Vec<bool>>,
     pub initializer_symbols: std::sync::OnceLock<hashbrown::HashMap<(u8, u32), usize>>,

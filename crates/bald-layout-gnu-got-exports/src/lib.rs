@@ -18,7 +18,7 @@ type Tables<'a> = (
 );
 
 pub fn append(
-    files: &[FileRef],
+    (arch, files): (bald_elf_types::Arch, &[FileRef]),
     resolution: &Resolution<'_>,
     per_file_got: &[ScanResult],
     version_script: Option<&bald_version_script::VersionScript>,
@@ -29,6 +29,11 @@ pub fn append(
     let mut seen: FxHashSet<_> = exports[..*library_exports].iter().copied().collect();
     let mut added = Vec::new();
     for entry in per_file_got.iter().flat_map(|scan| &scan.got) {
+        // The s390 backend settles executable-owned IE TLS slots without
+        // publishing their definitions, including common and script symbols.
+        if arch == bald_elf_types::Arch::S390x && matches!(entry, bald_got_types::GotEntry::TpOff(_)) {
+            continue;
+        }
         let (bald_got_types::GotEntry::Addr(bald_got_types::GotTarget::Global(id))
         | bald_got_types::GotEntry::TpOff(bald_got_types::GotTarget::Global(id))
         | bald_got_types::GotEntry::TlsIndex(bald_got_types::GotTarget::Global(id))) = *entry

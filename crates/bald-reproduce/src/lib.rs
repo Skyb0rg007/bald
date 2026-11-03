@@ -255,37 +255,38 @@ pub fn write(
         // `-dynamic-linker /lib64/ld-linux-x86-64.so.2` into a relative path
         // and produce a program the loader cannot start.
         let keeps_value = |arg: &str| {
-            matches!(
-                arg,
-                "-o" | "--output"
-                    | "-dynamic-linker"
-                    | "--dynamic-linker"
-                    | "-I"
-                    | "-soname"
-                    | "-h"
-                    | "--soname"
-                    | "-rpath"
-                    | "--rpath"
-                    | "-R"
-                    | "-rpath-link"
-                    | "--rpath-link"
-                    | "-object_path_lto"
-                    | "-add_ast_path"
-                    | "-Map"
-                    | "-map"
-                    | "--Map"
-                    | "--dependency-file"
-                    | "--why-extract"
-                    | "--print-archive-stats"
-                    | "--print-symbol-counts"
-                    | "--time-trace"
-                    | "--separate-debug-file"
-                    | "--package-metadata"
-                    | "-e"
-                    | "--entry"
-                    | "-init"
-                    | "-fini"
-            )
+            (elf && matches!(arg, "-F" | "-filter" | "--filter"))
+                || matches!(
+                    arg,
+                    "-o" | "--output"
+                        | "-dynamic-linker"
+                        | "--dynamic-linker"
+                        | "-I"
+                        | "-soname"
+                        | "-h"
+                        | "--soname"
+                        | "-rpath"
+                        | "--rpath"
+                        | "-R"
+                        | "-rpath-link"
+                        | "--rpath-link"
+                        | "-object_path_lto"
+                        | "-add_ast_path"
+                        | "-Map"
+                        | "-map"
+                        | "--Map"
+                        | "--dependency-file"
+                        | "--why-extract"
+                        | "--print-archive-stats"
+                        | "--print-symbol-counts"
+                        | "--time-trace"
+                        | "--separate-debug-file"
+                        | "--package-metadata"
+                        | "-e"
+                        | "--entry"
+                        | "-init"
+                        | "-fini"
+                )
         };
         if keeps_value(arg) {
             skip_value = true;
@@ -344,7 +345,7 @@ pub fn write(
         {
             format!("{flag}={}", stored_search_path(value, &base))
         } else if let Some((flag, dir)) = arg.split_once('=')
-            && matches!(flag, "--sysroot" | "-sysroot")
+            && (matches!(flag, "--sysroot" | "-sysroot") || !elf && !pe && flag == "-syslibroot")
         {
             format!("{flag}={}", stored_dir(bald_input_file_name::path(dir).as_ref(), &base))
         } else if let Some((flag, value)) = arg.rsplit_once('=')
@@ -356,6 +357,11 @@ pub fn write(
             format!("-L{}", stored_library_dir(dir, &base))
         } else if let Some(dir) = arg.strip_prefix("--library-path=") {
             format!("--library-path={}", stored_library_dir(dir, &base))
+        } else if !elf
+            && !pe
+            && let Some(dir) = arg.strip_prefix("-F").filter(|dir| !dir.is_empty())
+        {
+            format!("-F{}", stored_dir(bald_input_file_name::path(dir).as_ref(), &base))
         } else if let Some(replacement) = rewritten.get(*arg) {
             replacement.clone()
         } else if let Some((flag, value)) = arg.split_once('=')
@@ -411,6 +417,9 @@ pub fn write(
                 }
             }),
             "--sysroot" | "-sysroot" => {
+                tokens.next().map(|v| stored_dir(bald_input_file_name::path(&v).as_ref(), &base))
+            }
+            "-syslibroot" | "-F" if !elf && !pe => {
                 tokens.next().map(|v| stored_dir(bald_input_file_name::path(&v).as_ref(), &base))
             }
             "-L" | "--library-path" => tokens.next().map(|v| stored_library_dir(&v, &base)),

@@ -118,6 +118,45 @@ pub fn save_macho_objects(request: &Request<'_>, tasks: &std::collections::BTree
     Ok(())
 }
 
+/// wasm-ld retains the native tasks as well as the saved bitcode stages.
+pub fn save_wasm_objects(
+    request: &Request<'_>,
+    tasks: &std::collections::BTreeMap<u32, Vec<u8>>,
+    names: &std::collections::BTreeMap<u32, Vec<u8>>,
+) -> Result<()> {
+    if request.strings[0].is_empty() {
+        return Ok(());
+    }
+    let output = path(request.strings[0])?;
+    for (&task, bytes) in tasks {
+        if bytes.starts_with(b"\0asm") {
+            let module = names.get(&task).context("missing saved WebAssembly task module name")?;
+            let module = if request.settings[0] & bald_lto_request::STAGE_WASM_TEMPS != 0 {
+                request
+                    .modules
+                    .iter()
+                    .position(|input| input.identifier == module)
+                    .map(|index| {
+                        Ok::<_, anyhow::Error>(
+                            output
+                                .parent()
+                                .unwrap()
+                                .join("modules")
+                                .join(index.to_string())
+                                .join(path(module)?.file_name().context("missing saved Wasm module filename")?),
+                        )
+                    })
+                    .transpose()?
+                    .unwrap_or(path(module)?)
+            } else {
+                path(module)?
+            };
+            write(&bald_llvm_lto_types::temporary_path(&output, &module, task, "o"), bytes)?;
+        }
+    }
+    Ok(())
+}
+
 /// COFF /lto-obj-path retains the regular native task during an index-only stage.
 pub fn save_index_object(request: &Request<'_>, tasks: &std::collections::BTreeMap<u32, Vec<u8>>) -> Result<()> {
     if request.settings[0] & bald_lto_request::INDEX_ONLY != 0 && !request.strings[12].is_empty() {

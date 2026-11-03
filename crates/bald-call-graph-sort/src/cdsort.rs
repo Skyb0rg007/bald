@@ -40,16 +40,13 @@ struct Chain {
     id: u64,
     count: f64,
     size: u64,
+    frequency_cost: Cell<f64>,
     nodes: Vec<usize>,
     /// Adjacent chains and the edge to each, in the order they were linked.
     edges: Vec<(usize, usize)>,
 }
 
 impl Chain {
-    fn density(&self) -> f64 {
-        self.count / self.size as f64
-    }
-
     fn edge(&self, other: usize) -> Option<usize> {
         self.edges.iter().find(|e| e.0 == other).map(|e| e.1)
     }
@@ -116,7 +113,8 @@ struct CdSort {
     chains: Vec<Chain>,
     edges: Vec<ChainEdge>,
     total_samples: u64,
-    total_size: u64,
+    far_distance_factor: f64,
+    distance_factors: [Cell<f64>; 128],
 }
 
 /// Order the nodes the graph's weighted calls connect, as lld's cdsort
@@ -188,7 +186,14 @@ impl CdSort {
             .enumerate()
             .map(|(i, node)| {
                 node.count = node.count.max(in_count[i]).max(out_count[i]);
-                Chain { id: i as u64, count: node.count as f64, size: node.size, nodes: vec![i], edges: Vec::new() }
+                Chain {
+                    id: i as u64,
+                    count: node.count as f64,
+                    size: node.size,
+                    frequency_cost: Cell::new(f64::NAN),
+                    nodes: vec![i],
+                    edges: Vec::new(),
+                }
             })
             .collect();
         let mut edges: Vec<ChainEdge> = Vec::with_capacity(jumps.len());
@@ -232,7 +237,16 @@ impl CdSort {
                 }
             }
         }
-        CdSort { nodes, jumps, chains, edges, total_samples, total_size }
+        let distance = if total_size == 0 { 0.1 } else { total_size as f64 };
+        CdSort {
+            nodes,
+            jumps,
+            chains,
+            edges,
+            total_samples,
+            far_distance_factor: distance.powf(-DISTANCE_POWER),
+            distance_factors: [const { Cell::new(f64::NAN) }; 128],
+        }
     }
 
     fn key(&self, edge: usize) -> Key {
@@ -294,8 +308,9 @@ impl CdSort {
         let e = &self.edges[edge];
         let (src, dst) = (&self.chains[e.src], &self.chains[e.dst]);
         let mut gain = NO_GAIN;
+        let frequency_gain = self.frequency_gain(src, dst);
         for kind in [MergeType::XY, MergeType::YX] {
-            let new = self.merge_gain(src, dst, &e.jumps, kind);
+            let new = self.merge_gain(src, dst, &e.jumps, kind, frequency_gain);
             // On a tie, keep the functions' original order.
             if (gain.score - new.score).abs() < EPS {
                 if (kind == MergeType::XY && src.id < dst.id) || (kind == MergeType::YX && src.id > dst.id) {
@@ -308,8 +323,7 @@ impl CdSort {
         gain
     }
 
-    fn merge_gain(&self, pred: &Chain, succ: &Chain, jumps: &[usize], kind: MergeType) -> Gain {
-        let freq_gain = self.frequency_gain(pred, succ);
+    fn merge_gain(&self, pred: &Chain, succ: &Chain, jumps: &[usize], kind: MergeType, freq_gain: f64) -> Gain {
         let (first, second) = match kind {
             MergeType::XY => (pred, succ),
             MergeType::YX => (succ, pred),
@@ -324,18 +338,40 @@ impl CdSort {
     }
 
     fn frequency_gain(&self, pred: &Chain, succ: &Chain) -> f64 {
-        let total = self.total_samples as f64;
-        let miss = |density: f64| {
-            let page_samples = density * CACHE_SIZE;
-            if page_samples >= total {
-                return 0.0;
-            }
-            (1.0 - page_samples / total).powf(CACHE_ENTRIES)
-        };
-        let current = pred.count * miss(pred.density()) + succ.count * miss(succ.density());
+        let current = self.chain_frequency_cost(pred) + self.chain_frequency_cost(succ);
         let counts = pred.count + succ.count;
-        let size = pred.size.wrapping_add(succ.size) as f64;
-        current - counts * miss(counts / size)
+        current - self.frequency_cost(counts, pred.size.wrapping_add(succ.size))
+    }
+
+    fn chain_frequency_cost(&self, chain: &Chain) -> f64 {
+        let cached = chain.frequency_cost.get();
+        if !cached.is_nan() {
+            return cached;
+        }
+        let value = self.frequency_cost(chain.count, chain.size);
+        chain.frequency_cost.set(value);
+        value
+    }
+
+    fn frequency_cost(&self, count: f64, size: u64) -> f64 {
+        let total = self.total_samples as f64;
+        let page_samples = (count / size as f64) * CACHE_SIZE;
+        count * if page_samples >= total { 0.0 } else { (1.0 - page_samples / total).powf(CACHE_ENTRIES) }
+    }
+
+    fn distance_factor(&self, distance: u64) -> f64 {
+        let cell = usize::try_from(distance).ok().and_then(|index| self.distance_factors.get(index));
+        if let Some(cell) = cell {
+            let cached = cell.get();
+            if !cached.is_nan() {
+                return cached;
+            }
+        }
+        let value = (if distance == 0 { 0.1 } else { distance as f64 }).powf(-DISTANCE_POWER);
+        if let Some(cell) = cell {
+            cell.set(value);
+        }
+        value
     }
 
     fn distance_gain(&self, first: &Chain, second: &Chain, jumps: &[usize]) -> f64 {
@@ -347,14 +383,13 @@ impl CdSort {
         let address = |node: usize| self.nodes[node].address.get();
         let score = |from: u64, to: u64, count: u64| {
             let distance = from.abs_diff(to);
-            let d = if distance == 0 { 0.1 } else { distance as f64 };
-            count as f64 * d.powf(-DISTANCE_POWER)
+            count as f64 * self.distance_factor(distance)
         };
         let (mut current, mut new) = (0.0, 0.0);
         for &jump in jumps {
             let j = &self.jumps[jump];
             new += score(address(j.source).wrapping_add(j.offset), address(j.target), j.count);
-            current += score(0, self.total_size, j.count);
+            current += j.count as f64 * self.far_distance_factor;
         }
         new - current
     }
@@ -378,6 +413,7 @@ impl CdSort {
         let chain = &mut self.chains[into];
         chain.count += count;
         chain.size = chain.size.wrapping_add(size);
+        chain.frequency_cost.set(f64::NAN);
         chain.id = nodes[0] as u64;
         chain.nodes = nodes;
         // Move the edges of `from` onto `into`.

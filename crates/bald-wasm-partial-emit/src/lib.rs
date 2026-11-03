@@ -629,7 +629,7 @@ pub fn emit(
                 })
             })
             .collect();
-        reports::map(opts, &out.bytes, counts[0], rows)?;
+        reports::map(opts, &out.bytes, counts[0], counts[2], rows)?;
     }
     Ok(out.bytes)
 }

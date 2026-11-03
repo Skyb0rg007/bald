@@ -66,7 +66,8 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
                 | SAVE_MACHO_OBJECTS
                 | CS_PROFILE_GENERATE
                 | PRESERVE_RELOCATION_MODEL
-                | crate::LINKER_REDEFINED)
+                | crate::LINKER_REDEFINED
+                | crate::STAGE_WASM_TEMPS)
             == 0
             && settings[1] <= 3
             && settings[2] <= 3

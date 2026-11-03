@@ -38,7 +38,10 @@ pub(super) fn arrange(
             {
                 continue;
             }
-            let key = object.origin.source(&object.name).with_native_parts(|archive, _| archive.to_vec());
+            let key = object
+                .origin
+                .source(&object.name)
+                .with_native_parts(|archive, member| (archive.to_vec(), member.unwrap_or_default().to_vec()));
             entries.push((key, Descriptor::Native(oi, si)));
             slots.push(placement.off);
         }
@@ -53,7 +56,10 @@ pub(super) fn arrange(
         short_count += 1;
         slots.push(idata.dir_off + index as u64 * 20);
         entries.push((
-            bald_input_file_name::decode(&available[import.symbol.as_slice()].library).into_owned(),
+            {
+                let import = available[import.symbol.as_slice()];
+                (bald_input_file_name::decode(&import.library).into_owned(), import.dll.to_vec())
+            },
             Descriptor::Short(index),
         ));
     }

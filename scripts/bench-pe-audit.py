@@ -51,6 +51,7 @@ def main():
     parser.add_argument('--candidate-revision', required=True)
     parser.add_argument('--pairs', type=int, default=3)
     parser.add_argument('--case', action='append')
+    parser.add_argument('--reference-lld', type=Path)
     args = parser.parse_args()
     if args.pairs < 3:
         parser.error('at least three alternating pairs are required')
@@ -86,6 +87,16 @@ def main():
         libraries.append(str(library))
     imports = obj('imports', '.text\n.globl entry\nentry:\n' + ''.join(
         f'callq f{symbol}\n' for symbol in range(1024)) + 'retq\n')
+    umbrella = root / 'umbrella.lib'
+    reverse_dlls = [f'library{index}.dll' for index in reversed(range(8))]
+    for order in (list(reversed(libraries)), libraries):
+        umbrella.unlink(missing_ok=True)
+        run(['llvm-lib', '/out:umbrella.lib', *[Path(path).name for path in order]])
+        members = run(['llvm-ar', 't', umbrella]).stdout.decode().splitlines()
+        if list(dict.fromkeys(members)) == reverse_dlls:
+            break
+    else:
+        raise RuntimeError('Unable to build the reverse-DLL-order umbrella fixture')
     exports = obj('exports', '.text\n' + ''.join(
         f'.globl f{symbol}\n.def f{symbol}; .scl 2; .type 32; .endef\nf{symbol}: retq\n'
         for symbol in range(1024)))
@@ -105,6 +116,13 @@ def main():
         'gnu-short-1024-ordered': ('x86_64-w64-mingw32-ld', [*gnu, imports, *libraries], None, []),
         'gnu-short-1024-reversed': ('x86_64-w64-mingw32-ld', [*gnu, imports, *reversed(libraries)],
                                     'Corrected archive-name order changes import descriptors', []),
+        'gnu-umbrella-short-1024': ('x86_64-w64-mingw32-ld', [*gnu, imports, str(umbrella)],
+                                   'GNU sorts synthetic DLL-named members within one archive', []),
+        'mingw-lld-umbrella-short-1024': ('ld.lld', ['-m', 'i386pep', *gnu, imports, str(umbrella)],
+                                         'LLD preserves import-file discovery rather than physical member order', []),
+        'msvc-umbrella-short-1024': ('lld-link', ['/entry:entry', '/subsystem:console', '/nodefaultlib',
+                                               '/timestamp:0', imports, str(umbrella)],
+                                    'LLD preserves import-file discovery rather than physical member order', []),
         'gnu-implib-1024': ('x86_64-w64-mingw32-ld', ['--shared', '-e0', '--no-insert-timestamp',
                               '--out-implib', str(implib), exports],
                               'Relocation-backed dependencies survive stripping; named hints use zero-based name-table indices', [implib]),
@@ -118,12 +136,35 @@ def main():
               'profile': 'Shipping release builds supplied by caller', 'cases': {}}
     calibration = report['binaries']['baseline']['sha256'] == report['binaries']['candidate']['sha256']
     report['mode'] = 'same-binary calibration' if calibration else 'qualification'
+    expected_orders = {'gnu-umbrella-short-1024': [f'library{index}.dll' for index in range(8)]}
+    if not args.case or any('umbrella' in case and case != 'gnu-umbrella-short-1024' for case in args.case):
+        reference = args.reference_lld
+        if reference is None:
+            sysroot = Path(run(['rustc', '--print', 'sysroot']).stdout.decode().strip())
+            host = re.search(r'^host: (.+)$', run(['rustc', '-vV']).stdout.decode(), re.M)[1]
+            reference = sysroot / 'lib/rustlib' / host / 'bin/rust-lld'
+        version = run([reference, '-flavor', 'gnu', '--version']).stdout.decode().strip()
+        major = re.search(r'\bLLD (\d+)\.', version)
+        if not major or int(major[1]) < 23:
+            raise RuntimeError(f'Expected pinned LLD23 or newer: {version}')
+        report['reference_lld'] = dict(path=str(reference), sha256=digest(reference), version=version)
+        for case, flavor in [('mingw-lld-umbrella-short-1024', 'gnu'), ('msvc-umbrella-short-1024', 'link')]:
+            image = root / ('reference-' + flavor + '.exe')
+            options = ['-m', 'i386pep', *gnu, '-o', str(image)] if flavor == 'gnu' else [
+                '/entry:entry', '/subsystem:console', '/nodefaultlib', '/timestamp:0', '/out:' + str(image)]
+            run([reference, '-flavor', flavor, *options, imports, str(umbrella)])
+            text = run(['llvm-readobj', '--coff-imports', image]).stdout.decode()
+            names = re.findall(r'^  Name: (.+)$', text, re.M)
+            if sorted(names) != sorted(reverse_dlls) or len(re.findall(r'^  Symbol:', text, re.M)) != 1024:
+                raise RuntimeError(f'Invalid reference umbrella imports: {names}')
+            expected_orders[case] = names
     for name, (personality, options, semantic_change, artifacts) in cases.items():
         if args.case and name not in args.case:
             continue
         counts = {arm: [] for arm in binaries}
         hashes = {arm: [] for arm in binaries}
         records = {}
+        descriptor_orders = {arm: [] for arm in binaries}
         for pair in range(args.pairs):
             for arm in (['baseline', 'candidate'] if pair % 2 == 0 else ['candidate', 'baseline']):
                 folder = root / arm
@@ -145,25 +186,33 @@ def main():
                 if 'short-1024' in name:
                     imports_text = run(['llvm-readobj', '--coff-imports', output]).stdout.decode()
                     names = re.findall(r'^  Name: (.+)$', imports_text, re.M)
+                    descriptor_orders[arm].append(names)
                     expected = [f'library{index}.dll' for index in range(8)]
-                    if name.endswith('reversed'):
-                        if calibration:
-                            if names not in [expected, list(reversed(expected))]:
-                                raise RuntimeError(f'Unexpected calibration descriptor order: {names}')
+                    expected = expected_orders.get(name, expected)
+                    if name.endswith('reversed') or 'umbrella' in name:
+                        if calibration or arm == 'baseline' and name.endswith('reversed'):
+                            if names not in [expected, reverse_dlls]:
+                                raise RuntimeError(f'Unexpected known-baseline descriptor order: {names}')
                             expected = names
                         elif arm == 'baseline':
-                            expected.reverse()
+                            expected = reverse_dlls
                     if names != expected or len(re.findall(r'^  Symbol:', imports_text, re.M)) != 1024:
                         raise RuntimeError(f'{name}/{arm}: incorrect import descriptors or missing imports: {names}')
         delta = statistics.median((candidate / baseline - 1) * 100 for baseline, candidate in
                                   zip(counts['baseline'], counts['candidate']))
         stable = all(all(value == hashes[arm][0] for value in hashes[arm]) for arm in binaries)
         equal = hashes['baseline'][0] == hashes['candidate'][0]
+        instruction_pass = abs(delta) < 1 if calibration else delta < 1
         report['cases'][name] = {'instructions': counts, 'output_sha256': hashes,
                                  'paired_median_percent': delta, 'outputs_equal': equal,
                                  'outputs_stable': stable, 'intentional_semantic_change': semantic_change,
                                  'instruction_gate_applies': True,
-                                 'pass': stable and delta < 1 and (equal or (semantic_change is not None and not calibration))}
+                                 'pass': stable and instruction_pass and (equal or (semantic_change is not None and not calibration))}
+        if any(descriptor_orders.values()):
+            report['cases'][name]['descriptor_orders'] = descriptor_orders
+            report['cases'][name]['required_import_count'] = 1024
+            report['cases'][name]['required_candidate_descriptor_order'] = expected_orders.get(
+                name, [f'library{index}.dll' for index in range(8)])
         if records:
             report['cases'][name]['emitted_records'] = records
             report['cases'][name]['emitted_record_delta'] = {

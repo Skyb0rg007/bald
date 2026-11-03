@@ -58,6 +58,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             )?
         }
         "--symbol-ordering-file" => {
+            state.elf_layout.symbol_order_file = true;
             state.elf_layout.symbol_order = read_symbol_list(
                 &mut state.common.aux_files,
                 state.common.chroot.as_deref(),
@@ -67,6 +68,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             )?
         }
         s if s.starts_with("--symbol-ordering-file=") => {
+            state.elf_layout.symbol_order_file = true;
             state.elf_layout.symbol_order = read_symbol_list(
                 &mut state.common.aux_files,
                 state.common.chroot.as_deref(),

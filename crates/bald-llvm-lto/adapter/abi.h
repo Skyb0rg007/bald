@@ -7,8 +7,8 @@
 #define BALD_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 // Bumped when a request's meaning changes, so Rust refuses an older helper
-// that would ignore what it asks (version 5: sample/CS profiles and index-only native objects).
-#define BALD_LTO_ABI_VERSION 5
+// that would ignore what it asks (version 6: saved native task names and staged Wasm temps).
+#define BALD_LTO_ABI_VERSION 6
 struct RunInputBytes { const char *data; size_t size; };
 template <typename T> struct Array { const T *data; size_t size; };
 struct ModuleInput { RunInputBytes identifier, bytes; };
@@ -19,7 +19,7 @@ struct RunRequest {
 };
 // Emission kinds: 0=serialized index, 1=error, 2=emitted module index,
 // 3..6=LLVM error/warning/remark/note, 7=linked-object-list bytes,
-// 8=an emitted assembly task's number and module name, NUL-separated.
+// 8=an assembly or saved native task's number and module name, NUL-separated.
 using Emit = void (*)(void *, uint32_t, const char *, size_t);
 // Group flags: non-ANY=1. Rust tracks rejection. Symbol flags: undefined=1, weak=2,
 // common=4, used=8. A negative comdat index means no group.

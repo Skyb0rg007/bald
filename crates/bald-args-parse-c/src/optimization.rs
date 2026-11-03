@@ -184,6 +184,8 @@ pub fn call_graph_file(path: &str, common: &mut CommonState, optimization: &mut 
     let text = std::fs::read(bald_chroot::resolve(common.chroot.as_deref(), path.as_ref()))
         .map_err(|error| io_context_message(error, format!("cannot read {path}")))?;
     common.aux_hash = common.aux_hash.rotate_left(5) ^ fnv1a(&text);
+    optimization.call_graph_order_file = true;
+    optimization.call_graph_order.clear();
     for (n, line) in text.split(|&byte| byte == b'\n').enumerate() {
         let space = |b: &u8| b.is_ascii_whitespace() || *b == 0x0b;
         let start = line.iter().position(|b| !space(b)).unwrap_or(line.len());

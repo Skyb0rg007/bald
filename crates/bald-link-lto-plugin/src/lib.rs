@@ -180,6 +180,19 @@ pub fn load_plugin<'link>(
     }
     if config.lld
         && !gcc
+        && bald_lto_index::skipped::enabled(&options)
+        && bald_lto_index::skipped::empty_object_suffix(&options)
+    {
+        // The host rewrites archive member names. With an empty OLD, LLVMgold
+        // would also append NEW after their closing parenthesis; rewrite plain
+        // objects in the host too and suppress that second pass.
+        for mapping in options.iter().filter_map(|option| option.strip_prefix("thinlto-object-suffix-replace=")) {
+            anyhow::ensure!(mapping.split(';').count() == 2, "invalid ThinLTO object suffix replacement");
+        }
+        options.retain(|option| !option.starts_with("thinlto-object-suffix-replace="));
+    }
+    if config.lld
+        && !gcc
         && options.iter().any(|option| option == "emit-llvm")
         && raw.iter().any(|input| {
             matches!(input, RawInput::Lto(unit)

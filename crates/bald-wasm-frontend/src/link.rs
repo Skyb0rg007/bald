@@ -252,6 +252,15 @@ fn link_impl<'a>(
     }
     roots.retain(|name| !suppressed_exports.contains(name));
     let features = features::collect(opts, &objects, &active)?;
+    // LLD checks the original declarations before wrapping redirects them.
+    // A redirected reference then takes the wrapper's import attributes.
+    if !opts.wrap.is_empty()
+        && objects.iter().zip(&active).any(|(object, &active)| {
+            active && object.import_constraints.iter().any(|&si| opts.wrap.contains(object.symbols[si].name))
+        })
+    {
+        bald_wasm_import_names::import_names(&objects, &active, &defs)?;
+    }
     wrap::apply(opts, &mut objects, &mut active, &mut defs, storage)?;
     normalize_import_signatures(&mut objects, &active, &defs)?;
     if opts.relocatable {

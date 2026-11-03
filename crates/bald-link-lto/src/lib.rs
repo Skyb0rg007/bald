@@ -152,6 +152,7 @@ fn select_archive_ir<'link>(
             bald_lto_index::skipped::emit(
                 &module_name(unit.name, unit.archive_name_len, unit.archive_offset, roots.ld_lld),
                 index_options,
+                roots.ld_lld && unit.archive_name_len != 0,
             )?;
         }
     }
@@ -173,8 +174,15 @@ fn next_claim_name<'link>(
     unit: &bald_input_types::LtoUnit<'link>,
     names: &mut FxHashMap<std::borrow::Cow<'link, str>, usize>,
     lld: bool,
+    index_options: Option<(&[String], bool)>,
 ) -> String {
-    let base = module_name(unit.name, unit.archive_name_len, unit.archive_offset, lld);
+    let mut base = module_name(unit.name, unit.archive_name_len, unit.archive_offset, lld);
+    if let Some((options, plain)) = index_options
+        && (plain || unit.archive_name_len != 0)
+        && let Some(replaced) = bald_lto_index::skipped::replace_object_suffix(&base, options)
+    {
+        base = std::borrow::Cow::Owned(replaced);
+    }
     let seen = names.entry(base.clone()).or_default();
     *seen += 1;
     if *seen == 1 { base.into_owned() } else { format!("{base}#{seen}") }
@@ -187,6 +195,7 @@ fn claim_inputs<'link: 'names, 'names>(
     symbol_options: SymbolOptions<'names>,
     lto_count: usize,
     mut reconstructed: Option<Box<summaries::Claims>>,
+    index_options: &[String],
 ) -> Result<ClaimedInputs<'link, 'names>> {
     let mut temporary_directory = None;
     let mut extract = |name: &str, data: &[u8], index: usize| -> Result<String> {
@@ -261,6 +270,8 @@ fn claim_inputs<'link: 'names, 'names>(
         native.references.extend(dso_references(dso));
     }
     let mut claim_names: FxHashMap<std::borrow::Cow<'_, str>, usize> = FxHashMap::default();
+    let index_options = (symbol_options.extraction.ld_lld && bald_lto_index::skipped::enabled(index_options))
+        .then(|| (index_options, bald_lto_index::skipped::empty_object_suffix(index_options)));
     let index_order = selection.and_then(|selection| selection.index_order.as_deref());
     let batch = plugins.len() == 1 && reconstructed.is_none() && plugins[0].plugin.is_isolated();
     let mut prepared = std::collections::VecDeque::new();
@@ -275,7 +286,15 @@ fn claim_inputs<'link: 'names, 'names>(
                         let names: Vec<_> = std::iter::once(unit)
                             .chain(following)
                             .map(|unit| {
-                                (next_claim_name(unit, &mut claim_names, symbol_options.extraction.ld_lld), unit.data)
+                                (
+                                    next_claim_name(
+                                        unit,
+                                        &mut claim_names,
+                                        symbol_options.extraction.ld_lld,
+                                        index_options,
+                                    ),
+                                    unit.data,
+                                )
                             })
                             .collect();
                         let views: Vec<_> = names.iter().map(|(name, data)| (name.as_str(), *data)).collect();
@@ -285,7 +304,9 @@ fn claim_inputs<'link: 'names, 'names>(
                 }
                 let (claim_name, preclaimed) = match prepared.pop_front() {
                     Some((name, handle)) => (name, Some(handle)),
-                    None => (next_claim_name(unit, &mut claim_names, symbol_options.extraction.ld_lld), None),
+                    None => {
+                        (next_claim_name(unit, &mut claim_names, symbol_options.extraction.ld_lld, index_options), None)
+                    }
                 };
                 let mut claim = reconstructed.as_mut().and_then(|claims| claims.take(unit, plugins));
                 for (owner, setup) in plugins.iter_mut().enumerate() {
@@ -452,6 +473,7 @@ pub fn run<'link: 'options, 'options>(
             &mut plugins,
             input_context.verbose(),
             options.symbols.extraction.ld_lld,
+            options.plugin.arguments,
         )?)
     } else {
         None
@@ -550,7 +572,16 @@ pub fn run<'link: 'options, 'options>(
         mut native,
         comdats,
         temporary_directory,
-    } = claim_inputs(storage, raw, selection.as_ref(), &mut plugins, options.symbols, lto_count, reconstructed)?;
+    } = claim_inputs(
+        storage,
+        raw,
+        selection.as_ref(),
+        &mut plugins,
+        options.symbols,
+        lto_count,
+        reconstructed,
+        options.plugin.arguments,
+    )?;
     if claimed.is_empty() {
         for setup in &mut plugins {
             setup.plugin.cleanup()?;

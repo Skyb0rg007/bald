@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use bald_input_scan::{is_bitcode, retain_summary};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, LtoUnit, RawInput};
-use bald_link_lto_plugin::{PluginSetup, module_name};
+use bald_link_lto_plugin::PluginSetup;
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, PluginSym};
 use rustc_hash::FxHashMap;
 
@@ -38,18 +38,18 @@ pub(super) fn claim<'link>(
     plugins: &mut [PluginSetup<'link>],
     verbose: bool,
     lld: bool,
+    index_options: &[String],
 ) -> Result<Box<Claims>> {
     let mut claims = Box::<Claims>::default();
     let mut names: FxHashMap<std::borrow::Cow<'_, str>, usize> = FxHashMap::default();
+    let index_options = (lld && bald_lto_index::skipped::enabled(index_options))
+        .then(|| (index_options, bald_lto_index::skipped::empty_object_suffix(index_options)));
     for input in raw {
         let RawInput::Lto(unit) = input else { continue };
-        let base_name = module_name(unit.name, unit.archive_name_len, unit.archive_offset, lld);
-        let seen = names.entry(base_name.clone()).or_default();
-        *seen += 1;
+        let name = super::next_claim_name(unit, &mut names, lld, index_options);
         if !is_bitcode(unit.data) {
             continue;
         }
-        let name = if *seen == 1 { base_name.into_owned() } else { format!("{base_name}#{seen}") };
         let data = if unit.syms.is_none() {
             if verbose {
                 eprintln!("bald: reconstructing LLVM symbol summary for {}", unit.name);

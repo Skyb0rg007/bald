@@ -274,6 +274,7 @@ pub struct LayoutArgs {
     /// first in their output section, in this order — how a profile-driven
     /// build puts the hot code together.
     pub symbol_order: Vec<Vec<u8>>,
+    pub symbol_order_file: bool,
     /// gold's `--section-ordering-file=FILE`: input section names (globs),
     /// whose sections follow the unlisted ones in their output section.
     pub section_ordering: Vec<Vec<u8>>,
@@ -641,6 +642,8 @@ pub struct OptimizationArgs {
     /// `--call-graph-ordering-file=FILE`: the same graph, given as
     /// `<caller> <callee> <count>` lines instead of measured sections.
     pub call_graph_order: Vec<NamedCallGraphEdge>,
+    /// An explicit file replaces object profiles even when it contains no edges.
+    pub call_graph_order_file: bool,
     /// Ordered byte-preserving input path rewrites, applied before opening.
     pub remap_inputs: Vec<(Vec<u8>, PathBuf, usize)>,
     /// Bare `--unique` gives each orphan input section its own output section.

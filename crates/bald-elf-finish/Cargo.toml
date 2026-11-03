@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-map = { path = "../bald-elf-map" }
 bald-symbol-insertion = { path = "../bald-symbol-insertion" }
 bald-elf-provide-facts = { path = "../bald-elf-provide-facts" }
 bald-elf-needed = { path = "../bald-elf-needed" }

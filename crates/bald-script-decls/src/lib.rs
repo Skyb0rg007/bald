@@ -92,6 +92,31 @@ impl MemoryAttributes {
     }
 }
 
+impl std::fmt::Display for MemoryAttributes {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (mask, invert) in [(self.accept, false), (self.reject, true)] {
+            if mask == 0 {
+                continue;
+            }
+            if invert {
+                out.write_str("!")?;
+            }
+            for (bit, name) in [
+                (MEMORY_EXECUTABLE, "x"),
+                (MEMORY_READ_ONLY, "r"),
+                (MEMORY_WRITABLE | MEMORY_LLD_WRITABLE, "w"),
+                (MEMORY_ALLOCATABLE, "a"),
+                (MEMORY_INITIALIZED, "i"),
+            ] {
+                if mask & bit != 0 {
+                    out.write_str(name)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One `MEMORY` region: a named address range output sections are
 /// allocated from, and whose exhaustion is an error rather than a silent
 /// overlap.

@@ -877,15 +877,16 @@ their own sections below.
   `.symtab`.
 - `--symbol-ordering-file` places the sections defining listed symbols first
   in their output section, matching lld's order. `--warn-symbol-ordering`
-  reports names nothing defines. As in lld, an ordering file turns
-  call-graph-profile sorting off, and cannot be combined with
-  `--call-graph-ordering-file`.
+  reports names nothing defines. In the `ld.lld` personality, unlisted
+  sections retain their call-graph-profile order, as in LLD 23. The option
+  cannot be combined with `--call-graph-ordering-file`.
 - `--call-graph-profile-sort` (default on, as in lld) clusters
   `.llvm.call-graph-profile` edges with C³ (`=hfsort`) or lld's
   Cache-Directed Sort (`=cdsort`), producing lld's order for either, ties,
-  self-calls and zero weights included. `--call-graph-ordering-file`
-  supplies edges (read before the objects' profiles, as lld reads them). `--print-symbol-order` writes
-  the result in `--symbol-ordering-file` form.
+  self-calls and zero weights included. The last `--call-graph-ordering-file`
+  supplies edges instead of the objects' profiles, including when the file is
+  empty. `--print-symbol-order` writes the profile order before any explicit
+  prefix, in `--symbol-ordering-file` form. Bald writes it for both algorithms.
 - gold's `--section-ordering-file` lists input section names (globs allowed):
   the sections a line names, exactly or else by the first glob that matches,
   follow the unnamed ones in their output section, in the order of the lines,

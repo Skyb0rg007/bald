@@ -379,11 +379,13 @@ impl<'a> Lto<'a> {
             .iter()
             .map(|name| bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf))
             .collect();
+        let saved_output = opts.saved_lto.as_ref().map(|saved| saved.begin(&compiler_names)).transpose()?;
         let skipped_names: Vec<_> = skipped
             .iter()
             .map(|name| bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf).into_owned())
             .collect();
         let mut adapter = opts.lto_adapter.clone();
+        adapter.stage_wasm_temps = opts.saved_lto.is_some();
         adapter.preserve_relocation_model = opts.relocatable;
         adapter.discarded_comdats.extend(groups.discarded.iter().cloned());
         let output = {
@@ -514,7 +516,7 @@ impl<'a> Lto<'a> {
                     options: &adapter,
                     modules: &worker_modules,
                     skipped: &skipped_names,
-                    output: &opts.output,
+                    output: saved_output.as_deref().unwrap_or(&opts.output),
                     optimize: opts.lto_optimization.unwrap_or(2),
                     threads: worker_threads(opts, pool_width),
                     // Like wasm-ld, --unresolved-symbols=import-dynamic

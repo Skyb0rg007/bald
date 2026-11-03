@@ -55,21 +55,35 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     // All LLD-named frontends expose their compatibility level to build tools.
     let lld_version = lld || program.is_some_and(names_lld_link_or_ld64);
     let mut argv = argv.into_iter();
-    match bald_args_parser::parse_options(
+    let parsed = bald_args_parser::parse_options(
         diagnostics,
         (chroot, pe_gnu, slash::Flags::for_program(program), lld, driver),
         native_argv,
         script_remap,
         &mut bald_args_spelling::JoinedValues::new(&mut argv, lld),
-    )? {
+    );
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            if driver == bald_driver_options::Driver::Coff && argv.as_slice().contains(&"--version") {
+                return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(true)));
+            }
+            return Err(error);
+        }
+    };
+    match parsed {
         ControlFlow::Continue(mut state) => {
             state.input.native_argv.finish().map_err(anyhow::Error::msg)?;
             if state.common.print_version {
-                if state.input.inputs.is_empty() {
+                if state.macho.ld64_syntax {
+                    use std::io::Write as _;
+                    let _ = write!(std::io::stderr(), "{}", bald_args_gnu_defaults::version(lld_version));
+                } else if state.input.inputs.is_empty() {
                     return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld_version)));
+                } else {
+                    use std::io::Write as _;
+                    let _ = write!(std::io::stdout(), "{}", bald_args_gnu_defaults::version(lld_version));
                 }
-                use std::io::Write as _;
-                let _ = write!(std::io::stdout(), "{}", bald_args_gnu_defaults::version(lld_version));
             }
             if !pe_gnu
                 && !state.macho.ld64_syntax
@@ -337,14 +351,22 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if state.common.repro && state.common.reproduce.is_none() {
         state.common.reproduce = Some(beside_output(".repro.tar"));
     }
+    if state.common.reproduce.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
+        state.common.reproduce = None;
+    }
     let separate_debug_file = state
         .diagnostics
         .separate_debug_on
         .then(|| state.diagnostics.separate_debug_file.take().unwrap_or_else(|| beside_output(".dbg")));
-    let time_trace = state
-        .common
-        .time_trace_on
-        .then(|| state.common.time_trace.take().unwrap_or_else(|| beside_output(".time-trace")));
+    let time_trace = state.common.time_trace_on.then(|| {
+        state.common.time_trace.take().unwrap_or_else(|| {
+            beside_output(if state.common.llvm_grammar || state.pe.lld_link {
+                ".time-trace.json"
+            } else {
+                ".time-trace"
+            })
+        })
+    });
     Ok(FinalizedPaths { auxiliary_files: std::mem::take(&mut state.common.aux_files), separate_debug_file, time_trace })
 }
 
@@ -572,12 +594,13 @@ fn finish_information(state: &mut ParseState<'_>, pe_gnu: bool) -> Option<String
             bald_args_gnu_defaults::search_dirs(arch)
         };
         if state.elf_link.verbose {
-            let text = bald_args_gnu_defaults::verbose(
+            let text = bald_args_gnu_defaults::verbose_with_bind_now(
                 format,
                 state.common.image_base.unwrap_or_else(|| {
                     if state.common.shared || state.elf_layout.pie { 0 } else { arch.default_image_base() }
                 }),
                 &dirs,
+                state.elf_link.z.now,
             );
             if state.input.inputs.is_empty() {
                 return Some(text);

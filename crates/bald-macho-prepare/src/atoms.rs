@@ -177,6 +177,14 @@ pub fn plan(
     }
     if live.is_some() || !weak_folds.is_empty() {
         bald_macho_coalesce::rehome_folds(&mut folds, live.as_ref(), &weak_folds);
+        // ICF only shares storage for live atoms. A dead function must not
+        // acquire its live representative's placement and exported names.
+        // Weak-copy redirects are added below and retain their own policy.
+        if opts.dead_strip
+            && let Some(live) = &live
+        {
+            folds.retain(|&atom, _| live.get(atom) != Some(false));
+        }
         bald_macho_eh_prune::prune_eh_frame(objects, |atom| {
             live.as_ref().is_none_or(|live| live.get(atom).unwrap_or(true))
                 && weak_folds.binary_search_by_key(&atom, |&(from, _)| from).is_err()

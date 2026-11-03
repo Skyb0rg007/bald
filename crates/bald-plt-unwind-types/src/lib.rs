@@ -26,6 +26,7 @@ pub struct Plan {
     pub len: u8,
     pub wide: bool,
     pub x64: bool,
+    pub big: bool,
     pub cie: u64,
     pub fde: u8,
     pub phase: u8,

@@ -194,7 +194,7 @@ const ARM: Dynamic = Dynamic {
     ..BASE
 };
 
-/// mold's s390x PLT0; see `write_plt_s390x`. No TLS descriptors: nothing
+/// ABI s390x PLT geometry; see `write_plt_s390x`. No TLS descriptors: nothing
 /// asks for one.
 const S390X: Dynamic = Dynamic {
     relative: R_390_RELATIVE,
@@ -207,7 +207,8 @@ const S390X: Dynamic = Dynamic {
     tlsdesc: 0,
     dtpmod: R_390_TLS_DTPMOD,
     dtpoff: R_390_TLS_DTPOFF,
-    plt0_size: 48,
+    plt0_size: 32,
+    plt_entry_size: 32,
     ..BASE
 };
 

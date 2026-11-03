@@ -123,13 +123,55 @@ pub fn map_path(path: &Path, output: &Path) -> PathBuf {
 }
 
 pub fn verbose(format: &str, base: u64, dirs: &[PathBuf]) -> String {
+    verbose_with_bind_now(format, base, dirs, false)
+}
+
+pub fn verbose_with_bind_now(format: &str, base: u64, dirs: &[PathBuf], bind_now: bool) -> String {
     let mut text = version(false);
     text.push_str("using internal linker script:\n==================================================\n");
     text.push_str(&format!("OUTPUT_FORMAT(\"{format}\")\nENTRY(_start)\n"));
     for dir in dirs {
         text.push_str(&format!("SEARCH_DIR(\"{}\");\n", dir.display()));
     }
-    text.push_str(&include_str!("default.ld").replace("@BASE@", &format!("{base:#x}")));
+    let mut script = include_str!("default.ld").replace("@BASE@", &format!("{base:#x}"));
+    let ppc64 = matches!(format, "elf64-powerpcle" | "elf64-powerpc");
+    if matches!(format, "elf32-littlearm" | "elf32-bigarm") {
+        // ARM's lazy PLT slots share .got with ordinary GOT entries. The
+        // lazy table follows RELRO; immediate binding keeps it protected.
+        // The generic script instead has a separate .got.plt output.
+        let got = "  .got : { *(.got.plt .igot.plt .got .igot) }";
+        script = script
+            .replace("  .got : { *(.got .igot) }", if bind_now { got } else { "" })
+            .replace("  .got.plt : { *(.got.plt .igot.plt) }", if bind_now { "" } else { got });
+    } else {
+        if bind_now {
+            script = script
+                .replace("*(.got .igot)", "*(.got.plt .igot.plt .got .igot)")
+                .replace("  .got.plt : { *(.got.plt .igot.plt) }", "");
+        } else if !ppc64 && !format.contains("sparc") {
+            let word = if format.starts_with("elf64") { 8 } else { 4 };
+            let reserved = if format.contains("riscv") || format.contains("loongarch") { 2 } else { 3 };
+            let header = word * reserved;
+            script = script.replace(
+                "DATA_SEGMENT_RELRO_END(0, .)",
+                &format!("DATA_SEGMENT_RELRO_END(SIZEOF(.got.plt) >= {header} ? {header} : 0, .)"),
+            );
+        }
+        if ppc64 {
+            // PPC64's .plt is writable slot storage, unlike its .glink and
+            // our canonical .iplt code. Eager slots precede the RELRO end.
+            script = script.replace("  .plt : { *(.plt .iplt) }", "  .iplt : { *(.iplt) }");
+            let plt = "  .plt : { *(.plt) }\n";
+            if bind_now {
+                script =
+                    script.replace("  .dynamic : { *(.dynamic) }\n", &format!("  .dynamic : {{ *(.dynamic) }}\n{plt}"));
+            } else {
+                script = script.replace("  .data :", &format!("{plt}  .data :"));
+            }
+            script = script.replace(".got .igot)", ".got .igot .toc)");
+        }
+    }
+    text.push_str(&script);
     text.push_str("\n==================================================\n");
     text
 }

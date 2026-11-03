@@ -80,14 +80,14 @@ impl<'link> History<'link> {
             why: self.why.iter().map(copy).collect(),
         };
         let mut by_name: rustc_hash::FxHashMap<_, _> =
-            result.sources.iter().enumerate().map(|(i, source)| (source.encoded_parts(), i)).collect();
+            result.sources.iter().enumerate().map(|(i, source)| (identity(*source), i)).collect();
         let mut mapping = Vec::with_capacity(sources.len());
         for (index, source) in sources.into_iter().enumerate() {
             if generated.contains(&index) {
                 mapping.push(None);
                 continue;
             }
-            let slot = *by_name.entry(source.encoded_parts()).or_insert_with(|| {
+            let slot = *by_name.entry(identity(source)).or_insert_with(|| {
                 let slot = result.sources.len();
                 result.sources.push(source);
                 result.live.push(false);
@@ -120,4 +120,27 @@ impl<'link> History<'link> {
 }
 fn copy<'link>(record: &WhyExtract<'link>) -> WhyExtract<'link> {
     WhyExtract { member: record.member, referrer: record.referrer, symbol: record.symbol }
+}
+
+// Archive names can repeat on one command line, and a single archive may even
+// contain several members with the same basename. Their retained buffers are
+// stable across materialization; ordinary filenames keep name-based merging.
+fn identity(source: Source<'_>) -> ((&str, Option<&str>), Option<(usize, usize)>) {
+    (source.encoded_parts(), source.encoded_parts().1.map(|_| source.buffer_key()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::History;
+    use bald_input_origin::Origin;
+
+    #[test]
+    fn post_codegen_extraction_does_not_mark_a_different_archive_occurrence_live() {
+        let names = ["lib.a(member.o)".to_owned(), "lib.a(member.o)".to_owned()];
+        let sources: Vec<_> =
+            names.iter().map(|name| Origin::default().with_archive_name_len(5).source(name)).collect();
+        let history = History { sources: sources.clone(), live: vec![false, false], why: Vec::new() };
+        let merged = history.merge(sources, &[true, false], &[], 0..0);
+        assert_eq!(merged.live, [true, false]);
+    }
 }

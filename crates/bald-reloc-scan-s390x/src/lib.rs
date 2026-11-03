@@ -121,7 +121,13 @@ impl RelocScan for S390x {
                 out.loader_word(s, global);
             }
             R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32 | R_390_PC32DBL | R_390_PC64 => {
-                out.pc_relative(s, rtype_name)?
+                out.pc_relative(s, rtype_name)?;
+                if s.cx.common.lld
+                    && s.flags() & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
+                    && let Some(global) = s.interposable()
+                {
+                    out.relaxed_imports.push(global);
+                }
             }
             // Calls, and PLT-relative words.
             R_390_PLT12DBL | R_390_PLT16DBL | R_390_PLT24DBL | R_390_PLT32 | R_390_PLT32DBL | R_390_PLT64

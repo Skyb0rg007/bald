@@ -37,6 +37,7 @@ pub struct InputContext<'a> {
     cache: cache::CacheRecorder<'a>,
     dependencies: bald_input_cache_notes::dependencies::Ledger,
     record_dependencies: bool,
+    archive_reports: Option<Box<bald_input_cache_notes::archives::Archives>>,
     /// Script search paths in source order, also used for DT_NEEDED entries.
     search_dirs: Mutex<Vec<(u32, usize, PathBuf)>>,
     native_sources: bald_input_cache_notes::native_paths::Registry,
@@ -86,6 +87,7 @@ impl<'a> InputContext<'a> {
             cache,
             dependencies: bald_input_cache_notes::dependencies::Ledger::new(record_dependencies),
             record_dependencies,
+            archive_reports: None,
             search_dirs: Mutex::new(Vec::new()),
             native_sources: bald_input_cache_notes::native_paths::Registry::default(),
             verbose,
@@ -114,6 +116,13 @@ impl<'a> InputContext<'a> {
     pub fn with_cache_paths(mut self, paths: Option<bald_cache_path_policy::CachePaths>) -> Self {
         self.cache_paths = paths.map(Box::new);
         self
+    }
+    pub fn with_archive_reports(mut self, enabled: bool) -> Self {
+        self.archive_reports = enabled.then(Box::default);
+        self
+    }
+    pub fn archive_reports(&self) -> Option<&bald_input_cache_notes::archives::Archives> {
+        self.archive_reports.as_deref()
     }
     pub fn native_sources(&self) -> &bald_input_cache_notes::native_paths::Registry {
         &self.native_sources

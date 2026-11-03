@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod saved;
 pub mod trace;
 use bald_wasm_binary::build_id;
 use std::collections::{BTreeSet, HashSet};
@@ -61,6 +62,8 @@ pub struct Options {
     pub lto_library: Option<PathBuf>,
     pub lto_backend: Option<PathBuf>,
     pub lto_adapter: bald_llvm_lto_adapter::adapter::Options,
+    /// Private LLVM stage paths, published with the image after a successful link.
+    pub saved_lto: Option<std::sync::Arc<saved::Saved>>,
     pub lto_optimization: Option<u8>,
     pub lto_threads: Option<usize>,
     pub lto_object: Option<PathBuf>,
@@ -218,6 +221,7 @@ impl Default for Options {
             demangle: true,
             runtime_paths: vec![],
             lto_library: None,
+            saved_lto: None,
             lto_backend: None,
             lto_adapter: Default::default(),
             lto_optimization: None,

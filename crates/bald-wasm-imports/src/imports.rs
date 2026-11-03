@@ -908,6 +908,20 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
         }
     }
+    if let Some(map) =
+        bald_wasm_import_names::type_import_order::reorder_tags(&objects, &symbols, &mut tag_imports, |r| {
+            values.get(&r).copied()
+        })
+    {
+        for &r in &symbols {
+            if objects[r.0].symbols[r.1].kind == 4
+                && let Some(&value) = values.get(&r)
+                && let Some(&index) = map.get(value as usize)
+            {
+                values.insert(r, u64::from(index));
+            }
+        }
+    }
     timer.phase("wasm-imports");
     Ok(Imports {
         active,

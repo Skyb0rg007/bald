@@ -298,7 +298,11 @@ pub fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
         b".rdata" | b".edata" | b".cvinfo" | b".buildid" => 1,
         b".pdata" | b".xdata" => 2,
         b".bss" => 4,
-        name if name.starts_with(b".debug_") => 5,
+        // Resource editors may grow .rsrc in place. Keep all mapped
+        // contributions before it, then the discardable relocation/debug tail.
+        b".rsrc" => 5,
+        b".reloc" => 6,
+        name if name.starts_with(b".debug_") => 7,
         _ => 3,
     };
     let mut order: Vec<_> = (0..outsecs.len())

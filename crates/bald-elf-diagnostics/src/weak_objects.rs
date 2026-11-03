@@ -2,7 +2,7 @@
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{ElfArgs, UndefAction};
 use bald_dynamic::{DsoRefKind, SharedObject};
-use bald_elf_reports::MapLayout;
+use bald_elf_map::MapLayout;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId};
 use bald_resolve_types::{Definition, Resolution};
 
