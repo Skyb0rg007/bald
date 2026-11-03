@@ -71,10 +71,18 @@ fn gnu_patch_places_a_new_dll_where_a_fresh_link_discovers_it() {
     let cache = cache.to_str().unwrap();
     gnu_link(&t, &image, cache, &[&main, &helper, &alpha, &zeta]);
     assert_eq!(import_dlls(&image), ["zeta.dll"]);
+    let old_imports = readobj(&["--coff-imports"], &image);
+    let zeta_iat = old_imports.lines().find(|line| line.contains("ImportAddressTableRVA:")).unwrap().trim().to_owned();
 
     let second = t.assemble("h2", "x86_64-w64-mingw32", ".text\n.globl helper\nhelper:\ncallq alpha_fn\nretq\n");
     std::fs::copy(second, &helper).unwrap();
-    gnu_link(&t, &image, cache, &[&main, &helper, &alpha, &zeta]);
+    let stats = gnu_link(&t, &image, cache, &[&main, &helper, &alpha, &zeta]);
+    assert!(stats.contains("pe-replace-emit"), "DLL insertion must retain the incremental path: {stats}");
+    let imports = readobj(&["--coff-imports"], &image);
+    assert!(
+        imports.split("Name: zeta.dll").nth(1).unwrap().contains(&zeta_iat),
+        "the existing DLL's IAT must stay fixed: {imports}"
+    );
 
     let cold = t.path("cold.exe");
     gnu_link(&t, &cold, "0", &[&main, &helper, &alpha, &zeta]);
@@ -232,4 +240,9 @@ fn macho_patch_binds_a_new_weak_import_through_weak_lookup() {
         Some("weak"),
         "the incremental relink must bind by weak lookup too"
     );
+    // The patched state must retain the weak ordinal for the next edit too.
+    std::fs::copy(clang_arm64(&t, "g3", "int wfn(void);\nint g(void) { return wfn() + 1; }\n"), &g).unwrap();
+    link(&ld, &image, cache);
+    assert_eq!(bind_dylib(&image, "_wfn").as_deref(), Some("weak"));
+    assert_ne!(macho_flags(&image) & 0x10000, 0);
 }

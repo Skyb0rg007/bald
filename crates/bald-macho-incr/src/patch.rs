@@ -354,10 +354,18 @@ pub fn patch(
         &uses,
         &mut added_optional,
     )?;
-    let slots = bald_macho_incr_slots::allocate(&mut mini, &state, &|name| {
+    let mut slots = bald_macho_incr_slots::allocate(&mut mini, &state, &|name| {
         std::str::from_utf8(name).is_ok_and(|name| state.import(name).is_some())
     })?;
-    bald_macho_incr_imports::validate_types(request.context, &image, &request.dylibs, &slots, &state, &new_imports)?;
+    bald_macho_incr_imports::validate_types(
+        request.context,
+        &image,
+        &request.dylibs,
+        &slots,
+        &state,
+        &new_imports,
+        &flat_providers,
+    )?;
     let selector_delta = bald_macho_incr_next::selector_deltas(&mini, &state);
     if selector_delta.values().any(|&delta| delta < 0) {
         for selector in state.objc_slots() {
@@ -482,6 +490,27 @@ pub fn patch(
     } else {
         rustc_hash::FxHashSet::default()
     };
+    // Dormant cached exports may still hold their provider ordinal. Once used,
+    // chained bindings must coalesce weak definitions just like a cold link.
+    if image.dyld_info.is_none() && header_flags & 0x80 != 0 && !weak_imports.is_empty() {
+        for (_, fixup) in &mut relocated.fixups {
+            if let bald_macho_incr_tables::relocate::Fixup::Bind { name, ordinal, .. } = fixup
+                && weak_imports.contains(name)
+            {
+                *ordinal = -3;
+            }
+        }
+        for slot in &mut slots {
+            if weak_imports.contains(&slot.name) {
+                slot.ordinal = -3;
+            }
+        }
+        for name in &weak_imports {
+            if let Some(id) = mini.names.find(name) {
+                mini.import_ordinal.insert(id, bald_macho_ids::DylibOrdinal::from_raw(-3));
+            }
+        }
+    }
     let dyld = match image.dyld_info {
         Some(info) => {
             let read = |(offset, size): (u32, u32)| {
@@ -512,8 +541,16 @@ pub fn patch(
             bald_macho_incr_linkedit::linkedit::Dyld::Classic { rebase, bind, weak_bind }
         }
         None => {
-            if !weak_imports.is_empty() {
-                bald_macho_incr_tables::weak::mark_header(&image, &mut overlay, true)?;
+            if header_flags & 0x10000 != 0 || !weak_imports.is_empty() {
+                let retained_weak = state.imports().enumerate().any(|(index, import)| {
+                    import.ordinal == -3
+                        && i64::from(state.import_users(index)) + uses.get(&index).map_or(0, |d| d.0) > 0
+                });
+                bald_macho_incr_tables::weak::mark_header(
+                    &image,
+                    &mut overlay,
+                    retained_weak || !weak_imports.is_empty(),
+                )?;
             }
             let mut chained = OutputImage::read_at(&file, u64::from(image.chained.offset), image.chained.size as usize)
                 .ok_or("the chained fixups cannot be read")?;

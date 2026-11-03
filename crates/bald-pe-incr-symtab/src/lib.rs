@@ -93,7 +93,7 @@ fn geometry_fixed(old: Option<&bald_pe_incr_model::ObjectDetail>, object: &CoffO
         })
         .all(|s| {
             let name = object.symbol_name(s);
-            if name.is_empty() || matches!(name[0], b'.' | b'$') {
+            if name.is_empty() || (s.storage_class == IMAGE_SYM_CLASS_STATIC && s.aux_count != 0 && s.sym_type == 0) {
                 return true;
             }
             let si = s.section_number as usize - 1;
@@ -511,7 +511,10 @@ fn rewrite(
                 continue;
             }
             let name = object.symbol_name(s);
-            if name.is_empty() || name.starts_with(b".") || name.starts_with(b"$") || !selected(name) {
+            if name.is_empty()
+                || (class == IMAGE_SYM_CLASS_STATIC && s.aux_count != 0 && s.sym_type == 0)
+                || !selected(name)
+            {
                 continue;
             }
             let si = s.section_number as usize - 1;
@@ -571,7 +574,10 @@ fn rewrite(
                         .added
                         .binary_search_by_key(&key, |entry| entry.key)
                         .is_ok_and(|i| matches!(state.added[i].resolved(), Resolved::Address(_)));
-                if !metadata.linker.contains(&key) && !new_import {
+                if !metadata.linker.contains(&key)
+                    && !new_import
+                    && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                {
                     continue;
                 }
                 let (value, section) = match resolved {

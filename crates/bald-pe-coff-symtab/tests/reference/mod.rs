@@ -218,7 +218,12 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
         }
     }
     if let Some(referenced) = &referenced {
-        linker.retain(|(name, ..)| referenced.contains(name.as_slice()));
+        linker.retain(|(name, ..)| {
+            referenced.contains(name.as_slice())
+                || name
+                    .strip_prefix(b"__imp_")
+                    .is_some_and(|bare| referenced.contains(bare) && inputs.import_thunks.contains_key(bare))
+        });
     }
     linker.sort();
     linker.dedup_by(|a, b| a.0 == b.0);

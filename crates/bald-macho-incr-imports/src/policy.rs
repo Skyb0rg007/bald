@@ -31,7 +31,7 @@ pub fn rewrite(
     }
     for (index, import) in state.imports().enumerate() {
         let (delta, strong_delta) = deltas.get(&index).copied().unwrap_or_default();
-        if flat && i64::from(state.strong_import_users(index)) + strong_delta > 0 {
+        if (flat || import.ordinal == -3) && i64::from(state.strong_import_users(index)) + strong_delta > 0 {
             strong_names.push(import.name.to_owned());
         }
         let Some(usage) = optional.get_mut(&import.ordinal) else {
@@ -44,7 +44,12 @@ pub fn rewrite(
         if flat && !mini.weak_imports.contains(&name) {
             strong_names.push(String::from_utf8_lossy(mini.names.get(name)).into_owned());
         }
-        if let Some(usage) = optional.get_mut(&ordinal.raw()) {
+        let provider = std::str::from_utf8(mini.names.get(name))
+            .ok()
+            .and_then(|name| source.2.get(name))
+            .copied()
+            .unwrap_or(ordinal.raw());
+        if let Some(usage) = optional.get_mut(&provider) {
             usage.0 = true;
             usage.1 |= !mini.weak_imports.contains(&name);
         }
@@ -122,18 +127,13 @@ pub fn prepare(
     if weak.is_empty() && mini.weak_imports.is_empty() {
         return Ok(Vec::new());
     }
-    let flat = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default()) & 0x80 == 0;
     let mut added_optional = Vec::new();
     for (&name, ordinal) in &mini.import_ordinal {
-        let ordinal = if flat {
-            source
-                .2
-                .get(std::str::from_utf8(mini.names.get(name)).map_err(|_| "invalid import name")?)
-                .copied()
-                .unwrap_or(ordinal.raw())
-        } else {
-            ordinal.raw()
-        };
+        let ordinal = source
+            .2
+            .get(std::str::from_utf8(mini.names.get(name)).map_err(|_| "invalid import name")?)
+            .copied()
+            .unwrap_or(ordinal.raw());
         if weak.contains(&ordinal) {
             mini.weak_imports.insert(name);
         } else if mini.weak_imports.contains(&name)

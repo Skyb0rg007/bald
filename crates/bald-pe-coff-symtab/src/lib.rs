@@ -187,6 +187,8 @@ fn long_section_name(offset: usize) -> Vec<u8> {
 fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     const IMAGE_SYM_ABSOLUTE: i16 = -1;
     const FUNCTION: u16 = 0x20;
+    let mut aliases = FxHashSet::default();
+    let mut weak_symbols = Vec::new();
     for (oi, object) in inputs.objects.iter().enumerate() {
         let mut index = 0;
         while index < object.symbols.len() {
@@ -194,11 +196,32 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             let at = index;
             index += 1 + usize::from(symbol.aux_count);
             let class = symbol.storage_class;
+            if symbol.section_number <= 0 {
+                if inputs.referenced_only && class == IMAGE_SYM_CLASS_WEAK_EXTERNAL && symbol.aux_count != 0 {
+                    let name = object.symbol_name(symbol);
+                    let resolved = inputs.definitions.get(name).map(|d| (d.rva, Some(d.out))).or_else(|| {
+                        name.strip_prefix(b".refptr.")
+                            .and_then(|bare| inputs.import_slots.get(bare))
+                            .map(|&rva| (rva, None))
+                    });
+                    if let Some((rva, out)) = resolved {
+                        let section = out
+                            .map(|id| (inputs.outsecs[id.index()].rva, inputs.section_numbers[id.index()] as i16))
+                            .or_else(|| section_at(inputs, rva));
+                        if let Some((base, number)) = section
+                            && number != 0
+                            && aliases.insert(name)
+                        {
+                            weak_symbols.push((Cow::Borrowed(name), rva - base, number, symbol.sym_type));
+                        }
+                    }
+                }
+                continue;
+            }
             // Auxiliary section definitions are not named input symbols.
-            if symbol.section_number <= 0
-                || !(class == IMAGE_SYM_CLASS_EXTERNAL
-                    || (class == IMAGE_SYM_CLASS_STATIC || class == IMAGE_SYM_CLASS_LABEL && !inputs.referenced_only)
-                        && !inputs.discard_locals)
+            if !(class == IMAGE_SYM_CLASS_EXTERNAL
+                || (class == IMAGE_SYM_CLASS_STATIC || class == IMAGE_SYM_CLASS_LABEL && !inputs.referenced_only)
+                    && !inputs.discard_locals)
             {
                 continue;
             }
@@ -207,13 +230,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
                 continue;
             }
             let name = object.symbol_name(symbol);
-            if name.is_empty()
-                || (inputs.referenced_only
-                    && class == IMAGE_SYM_CLASS_STATIC
-                    && symbol.aux_count != 0
-                    && symbol.sym_type == 0)
-                || (!inputs.referenced_only && (name.starts_with(b".") || name.starts_with(b"$")))
-            {
+            if name.is_empty() || (class == IMAGE_SYM_CLASS_STATIC && symbol.aux_count != 0 && symbol.sym_type == 0) {
                 continue;
             }
             // An external definition resolution passed over (a duplicate,
@@ -242,17 +259,19 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
                     // References, weak ones, and absolute definitions,
                     // which resolve to the linker's values.
                     .filter(|symbol| {
-                        symbol.section_number <= 0 && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        symbol.section_number <= 0
+                            && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            && !object.name.starts_with("<auto-import")
                             || symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     })
                     .map(|symbol| object.symbol_name(symbol))
             })
             .collect()
     });
-    if paired_imports(inputs, table, referenced.as_ref()) {
+    if aliases.is_empty() && paired_imports(inputs, table, referenced.as_ref()) {
         return;
     }
-    let mut linker: Vec<LinkerSymbol<'a>> = Vec::new();
+    let mut linker: Vec<LinkerSymbol<'a>> = weak_symbols;
     let mut place = |name: Cow<'a, [u8]>, rva: u64, out: Option<OutputSectionId>, kind: u16| {
         let in_out = out
             .map(|id| (inputs.outsecs[id.index()].rva, inputs.section_numbers[id.index()] as i16))
@@ -266,7 +285,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
         .par_iter()
         // Input records above require a matching Some(source) definition.
         // These unique, source-less definitions therefore cannot be listed yet.
-        .filter(|(_, definition)| definition.source().is_none())
+        .filter(|(name, definition)| definition.source().is_none() && !aliases.contains(name))
         .map(|(name, &definition)| (name, definition))
         .collect();
     for (name, definition) in synthetic {

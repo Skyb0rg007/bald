@@ -298,7 +298,11 @@ fn imports_after(
             let slot = gained.get(import.name.as_bytes());
             bald_macho_incr_state::ImportState {
                 name: import.name.to_owned(),
-                ordinal: import.ordinal,
+                ordinal: mini
+                    .names
+                    .find(import.name.as_bytes())
+                    .and_then(|name| mini.import_ordinal.get(&name))
+                    .map_or(import.ordinal, |ordinal| ordinal.raw()),
                 weak: import.weak,
                 stub: slot.and_then(|slot| slot.stub).unwrap_or(import.stub),
                 got: slot.and_then(|slot| slot.got).unwrap_or(import.got),

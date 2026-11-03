@@ -33,8 +33,11 @@ pub fn update(
     if changes.is_empty() {
         return Ok(strengths);
     }
-    let flat: Vec<String> =
-        changes.iter().filter(|(import, _)| import.ordinal == -2).map(|(import, _)| import.name.to_owned()).collect();
+    let flat: Vec<String> = changes
+        .iter()
+        .filter(|(import, _)| matches!(import.ordinal, -2 | -3))
+        .map(|(import, _)| import.name.to_owned())
+        .collect();
     let providers =
         if flat.is_empty() { FxHashMap::default() } else { super::providers(source.0, image, source.1, &flat)? };
     for (import, declared_weak) in changes {

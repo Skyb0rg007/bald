@@ -197,8 +197,11 @@ pub fn bind(
         let (out, at) = take(state, storage, len, 8)?;
         let o = &state.outputs[out];
         let (base, file) = (o.rva + at, o.file_off + at);
-        let directory =
+        let mut directory =
             imports::directory(&existing, &specs, base, headers.pe32).ok_or("cannot lay out the import directory")?;
+        if append_dlls {
+            crate::import_order::reorder(state, image, headers, &mut directory, base, existing.len() / 20)?;
+        }
         image.write(file as usize, &directory.bytes)?;
         let at = headers.directory_at(DIRECTORY_IMPORT);
         let rva = u32::try_from(base).map_err(|_| "the import directory is past 4 GiB")?;

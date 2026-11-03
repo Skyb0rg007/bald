@@ -365,7 +365,7 @@ pub fn providers(
     search: &DylibSearch<'_>,
     names: &[String],
 ) -> Result<FxHashMap<String, i64>, String> {
-    find_providers(context, image, search, names, &[])
+    find_providers(context, image, search, names, &[], None)
 }
 
 fn find_providers(
@@ -374,6 +374,7 @@ fn find_providers(
     search: &DylibSearch<'_>,
     names: &[String],
     optional: &[String],
+    mut weak_providers: Option<&mut FxHashMap<String, i64>>,
 ) -> Result<FxHashMap<String, i64>, String> {
     let needed = names
         .iter()
@@ -422,7 +423,13 @@ fn find_providers(
             }
             return Err(format!("no linked dylib exports {name}"));
         };
-        found.insert(name.clone(), ordinal as i64 + 1);
+        let ordinal = ordinal as i64 + 1;
+        if weak_choice && let Some(providers) = weak_providers.as_deref_mut() {
+            providers.insert(name.clone(), ordinal);
+            found.insert(name.clone(), -3);
+        } else {
+            found.insert(name.clone(), ordinal);
+        }
     }
     Ok(found)
 }
@@ -442,7 +449,16 @@ pub fn resolve(
     names: &[String],
     optional: &[String],
 ) -> Result<Resolution, String> {
-    let mut found = find_providers(context, image, search, names, optional)?;
+    let flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default());
+    let mut weak_providers = FxHashMap::default();
+    let mut found = find_providers(
+        context,
+        image,
+        search,
+        names,
+        optional,
+        (flags & 0x80 != 0 && image.dyld_info.is_none()).then_some(&mut weak_providers),
+    )?;
     let root = names.iter().find(|name| name.starts_with("_objc_msgSend$")).and_then(|name| found.get(name)).copied();
     if let Some(ordinal) = root {
         found.insert("_objc_msgSend".into(), ordinal);
@@ -450,7 +466,6 @@ pub fn resolve(
             found.insert(name.clone(), 0);
         }
     }
-    let flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default());
     if flags & 0x80 == 0 {
         let mut imports: FxHashMap<_, _> = names
             .iter()
@@ -464,7 +479,7 @@ pub fn resolve(
         }
         Ok(Resolution { imports, providers: found })
     } else {
-        Ok(Resolution { imports: found, providers: FxHashMap::default() })
+        Ok(Resolution { imports: found, providers: weak_providers })
     }
 }
 
@@ -512,6 +527,7 @@ pub fn contents(
 
 /// New slot kinds must agree with the selected library, including a TLVP
 /// reference newly made to an import the image already reached through a GOT.
+#[expect(clippy::too_many_arguments)]
 pub fn validate_types(
     context: &InputContext<'_>,
     image: &OutputImage,
@@ -519,6 +535,7 @@ pub fn validate_types(
     slots: &[bald_macho_incr_slots::NewSlots],
     state: &bald_macho_incr_state::StateView<'_>,
     new_imports: &FxHashMap<String, i64>,
+    providers: &FxHashMap<String, i64>,
 ) -> Result<(), String> {
     if slots.is_empty() && new_imports.is_empty() {
         return Ok(());
@@ -554,6 +571,7 @@ pub fn validate_types(
     let needed: FxHashSet<&[u8]> = references.iter().map(|(n, _, _)| *n).collect();
     let mut libraries = FxHashMap::default();
     for (name, ordinal, tlv) in &references {
+        let ordinal = std::str::from_utf8(name).ok().and_then(|name| providers.get(name)).unwrap_or(ordinal);
         let Some(install) =
             ordinal.checked_sub(1).and_then(|i| usize::try_from(i).ok()).and_then(|i| image.dylibs.get(i))
         else {
