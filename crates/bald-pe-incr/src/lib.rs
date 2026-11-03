@@ -467,8 +467,16 @@ fn finish(
     tables.retired.extend(auto_lifecycle.changed.iter().copied());
     aliases.extend(auto_lifecycle.changed);
     let mut auto_requests = auto_lifecycle.requests;
-    let imports::Bound { imports: imported, headers: import_headers } =
-        imports::bind(&mut state, tables.headers, &objects, &layouts, &mut image, &mut bases, &mut auto_requests)?;
+    let imports::Bound { imports: imported, headers: import_headers } = imports::bind(
+        &mut state,
+        tables.headers,
+        &objects,
+        &layouts,
+        &mut image,
+        &mut bases,
+        &mut auto_requests,
+        source.append_import_dlls,
+    )?;
     let headers = import_headers.as_ref().unwrap_or(tables.headers);
     let iat_bounds = if !auto_lifecycle.retired_slots.is_empty() || !imported.is_empty() {
         bald_pe_incr_symtab::refresh_iat(&mut state, headers, &image)?

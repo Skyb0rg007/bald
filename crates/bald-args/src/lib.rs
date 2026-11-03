@@ -353,9 +353,6 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if state.common.repro && state.common.reproduce.is_none() {
         state.common.reproduce = Some(beside_output(".repro.tar"));
     }
-    if state.common.reproduce.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
-        state.common.reproduce = None;
-    }
     let separate_debug_file = state
         .diagnostics
         .separate_debug_on

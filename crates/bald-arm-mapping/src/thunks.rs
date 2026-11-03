@@ -110,7 +110,11 @@ fn target_names<'link>(
             Definition::LinkerDefined => {
                 resolution.script_symbol(GlobalId::from_usize_unchecked(index)).map_or(0, |symbol| symbol.sym_type)
             }
-            _ => continue,
+            Definition::Common { .. }
+            | Definition::WeakUndef
+            | Definition::DeferredUndef
+            | Definition::Dynamic { .. }
+            | Definition::DiscardedCommon { .. } => continue,
         };
         if function(kind)
             && let Some(value) = global.value()

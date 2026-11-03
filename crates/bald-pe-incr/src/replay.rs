@@ -6,6 +6,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub struct Output<'a, 'c> {
+    /// GNU patches may append DLL descriptors; LLD requires discovery proof.
+    pub append_import_dlls: bool,
     /// Caller-proved loose CGU additions; thin dependencies cannot create them.
     pub added_units: Option<Vec<String>>,
     pub removed_paths: Vec<String>,
@@ -18,6 +20,7 @@ pub struct Output<'a, 'c> {
 impl<'a, 'c> Output<'a, 'c> {
     pub fn new(bytes: &'a [u8], cache: bald_input_cache_state::CacheRead<'c>) -> Self {
         Self {
+            append_import_dlls: false,
             bytes,
             added_units: None,
             removed_paths: Vec::new(),

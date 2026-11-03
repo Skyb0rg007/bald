@@ -91,6 +91,102 @@ fn lld_reproduce_environment_variable_writes_the_tarball() {
     );
 }
 
+/// An empty ambient value still requests a reproducer. A nonempty CLI path
+/// overrides it; only COFF's `/linkrepro:` explicitly disables reproduction.
+#[test]
+fn lld_empty_reproducer_paths_follow_each_personality() {
+    if !have("cc", "--version") || !have("clang", "--version") {
+        eprintln!("skipping: cc or clang is missing");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("m.c"), "int main(void) { return 0; }\n").unwrap();
+    std::fs::write(root.join("w.c"), "int add(int x) { return x + 1; }\n").unwrap();
+    for (compiler, options) in [
+        ("cc", vec!["-c", "m.c", "-o", "m.o"]),
+        ("clang", vec!["-target", "arm64-apple-macos13", "-c", "m.c", "-o", "mm.o"]),
+        ("clang", vec!["-target", "x86_64-pc-windows-msvc", "-c", "m.c", "-o", "m.obj"]),
+        ("clang", vec!["-target", "wasm32", "-c", "w.c", "-o", "w.o"]),
+    ] {
+        let output = Command::new(compiler).args(options).current_dir(root).output().unwrap();
+        assert!(output.status.success(), "{compiler}: {}", show(&output));
+    }
+    std::fs::create_dir_all(root.join("sdk/usr/lib")).unwrap();
+    std::fs::write(root.join("sdk/usr/lib/libSystem.tbd"), SYSTEM_TBD).unwrap();
+    let cases = [
+        ("ld.lld", Flavor::LdLld, vec!["m.o", "-e", "main", "-o", "elf.out"]),
+        (
+            "ld64.lld",
+            Flavor::Ld64Lld,
+            vec![
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "13",
+                "13",
+                "-syslibroot",
+                "sdk",
+                "-lSystem",
+                "mm.o",
+                "-o",
+                "macho.out",
+            ],
+        ),
+        (
+            "lld-link",
+            Flavor::LldLink,
+            vec!["/entry:main", "/subsystem:console", "/nodefaultlib", "m.obj", "/out:pe.exe"],
+        ),
+        ("wasm-ld", Flavor::WasmLd, vec!["--no-entry", "--export=add", "w.o", "-o", "module.wasm"]),
+    ];
+    for (name, flavor, options) in cases {
+        let driver = personality(root, name);
+        for reference in [false, true] {
+            let mut command = if reference { reference_lld(flavor) } else { Command::new(&driver) };
+            command.args(&options).current_dir(root).env("LLD_REPRODUCE", "");
+            let output = run(&mut command);
+            assert!(
+                !output.status.success(),
+                "{name} reference={reference} accepted empty ambient path: {}",
+                show(&output)
+            );
+
+            let tar = root.join(format!("{name}-{reference}.tar"));
+            let override_arg = if name == "lld-link" {
+                format!("/reproduce:{}", tar.display())
+            } else {
+                format!("--reproduce={}", tar.display())
+            };
+            let output = run(command.arg(&override_arg));
+            assert!(output.status.success() && tar.is_file(), "{name} CLI override: {}", show(&output));
+
+            // Last explicit path wins, including an empty path. COFF has a
+            // separate directory option whose empty value disables capture.
+            let empty_arg = if name == "lld-link" { "/reproduce:" } else { "--reproduce=" };
+            let output = run(command.arg(empty_arg));
+            assert!(!output.status.success(), "{name} accepted empty CLI path: {}", show(&output));
+            if name == "lld-link" {
+                let disabled = root.join(format!("disabled-{reference}.tar"));
+                let mut command = if reference { reference_lld(flavor) } else { Command::new(&driver) };
+                let output =
+                    run(command.args(&options).arg("/linkrepro:").current_dir(root).env("LLD_REPRODUCE", &disabled));
+                assert!(output.status.success() && !disabled.exists(), "COFF disabling: {}", show(&output));
+            }
+        }
+    }
+    let gnu = personality(root, "ld");
+    for ambient in ["", "gnu-ignored.tar"] {
+        let output = run(Command::new(&gnu)
+            .args(["m.o", "-e", "main", "-o", "gnu.out"])
+            .current_dir(root)
+            .env("LLD_REPRODUCE", ambient));
+        assert!(output.status.success(), "GNU env isolation: {}", show(&output));
+    }
+    assert!(!root.join("gnu-ignored.tar").exists());
+}
+
 /// Severity: rejection. Input: real-project:meson (linker detection for a
 /// clang build targeting macOS with `-fuse-ld=lld`).
 /// Meson's `guess_nix_linker` sees `LLD` in `cc -Wl,--version` and then runs

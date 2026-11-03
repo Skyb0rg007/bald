@@ -113,15 +113,6 @@ pub fn absorbed_into(sc: &Sections, outsecs: &[OutputSection], fed: &[bool], sec
     {
         return None;
     }
-    if !sc.lld
-        && !sc.default_precedes
-        && sc.insert().is_none()
-        && o.backend_metadata.produced()
-        && o.script_index().is_none()
-        && let Some(host) = outsecs.iter().position(|host| host.name == o.name && host.script_index().is_some())
-    {
-        return Some(host);
-    }
     if sc.lld && o.name.as_ref() == b".dynbss" && sc.place(sc.linker_file(), &o.name, o.flags).is_none() {
         return outsecs.iter().position(|x| x.name.as_ref() == b".bss" && x.script_index().is_some());
     }
@@ -131,6 +122,16 @@ pub fn absorbed_into(sc: &Sections, outsecs: &[OutputSection], fed: &[bool], sec
                 || matches!(p, bald_script_sections::Place::Into { name, .. } if *name == o.name.as_ref())
         })
     });
+    if !sc.lld
+        && claim.is_none()
+        && !sc.default_precedes
+        && sc.insert().is_none()
+        && o.backend_metadata.produced()
+        && o.script_index().is_none()
+        && let Some(host) = outsecs.iter().position(|host| host.name == o.name && host.script_index().is_some())
+    {
+        return Some(host);
+    }
     if sc.lld && claim.is_none() && !sc.default_precedes {
         return outsecs.iter().position(|x| x.name == o.name && x.script_index().is_some());
     }

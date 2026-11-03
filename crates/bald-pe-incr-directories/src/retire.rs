@@ -14,7 +14,7 @@ fn read(image: &Image<'_>, headers: &Headers, rva: u64, size: usize) -> Result<V
         .ok_or("an import field cannot be read")?
         .to_vec())
 }
-fn string(image: &Image<'_>, headers: &Headers, rva: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn string(image: &Image<'_>, headers: &Headers, rva: u64) -> Result<Vec<u8>, String> {
     let section = headers
         .sections
         .iter()

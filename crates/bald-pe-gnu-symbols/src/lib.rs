@@ -226,6 +226,11 @@ pub fn define<'a>(
     ) {
         defined.push((b"__rt_psrelocs_start", start.rva, start.out));
         defined.push((b"__rt_psrelocs_end", end.rva, end.out));
+        // Like the emulation script, the size is absolute. Input-owned
+        // section and absolute definitions retain precedence over this fallback.
+        if !symbols.definitions.contains_key(b"__rt_psrelocs_size") {
+            symbols.absolutes.insert_if_absent(b"__rt_psrelocs_size", end.rva - start.rva);
+        }
     }
     for (name, rva, out) in defined {
         if !symbols.absolutes.contains_key(name) {

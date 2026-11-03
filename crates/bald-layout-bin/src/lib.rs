@@ -549,7 +549,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         !gone
     });
     let build_id = if let Some(bid) = build_id {
-        let s = outsecs.get_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE);
+        let s = if opts.lld {
+            outsecs.get_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE)
+        } else {
+            outsecs.get_payload_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE)
+        };
         let osec = &mut outsecs.secs[s];
         osec.set_metadata_alignment(4);
         // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
@@ -565,7 +569,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         .filter(|_| !discarded(b".note.package"))
         .map(|json| -> Result<_> {
             let json = bald_args_package_metadata::descriptor(json, opts.lld)?;
-            let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
+            let s = if opts.lld {
+                outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE)
+            } else {
+                outsecs.get_payload_sec(b".note.package", SHF_ALLOC, SHT_NOTE)
+            };
             let osec = &mut outsecs.secs[s];
             osec.set_metadata_alignment(4);
             // namesz/descsz/type + "FDO\0" + the JSON with its terminator.

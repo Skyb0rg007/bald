@@ -41,6 +41,7 @@ pub struct Bound {
 /// Returns the names it bound, as a full link names them in the PDB's
 /// public symbols: each new address slot (`__imp_X`) and each jump (`X`),
 /// with its RVA and output section.
+#[expect(clippy::too_many_arguments)]
 pub fn bind(
     state: &mut State,
     headers: &Headers,
@@ -49,6 +50,7 @@ pub fn bind(
     image: &mut Image<'_>,
     bases: &mut Vec<(u64, u16)>,
     auto_requests: &mut Vec<u128>,
+    append_dlls: bool,
 ) -> Result<Bound, String> {
     // (name, importable entry) for each name nothing resolves yet.
     let mut wanted: Vec<(Vec<u8>, u32)> = Vec::new();
@@ -151,6 +153,9 @@ pub fn bind(
                 hint: spec.hint,
             })
             .collect();
+        if !append_dlls {
+            prove_dll_groups(image, headers, imports::descriptors(&existing), &specs)?;
+        }
         // Size the directory first, then lay it out where it lands.
         let existing = imports::descriptors(&existing).to_vec();
         let len = imports::directory(&existing, &specs, 0, headers.pe32)
@@ -233,4 +238,78 @@ pub fn bind(
         bound.push((name.clone(), rva, out as u32));
     }
     Ok(Bound { imports: bound, headers: updated })
+}
+
+/// Existing IAT addresses can stay fixed while adding names in their DLLs.
+/// A distinct DLL's position instead depends on the current command line's
+/// discovery queue, which the placement state does not authenticate.
+fn prove_dll_groups(
+    image: &Image<'_>,
+    headers: &Headers,
+    existing: &[u8],
+    added: &[imports::Added<'_>],
+) -> Result<(), String> {
+    let mut dlls = Vec::new();
+    for row in existing.as_chunks::<20>().0 {
+        let rva = u32::from_le_bytes(row[12..16].try_into().unwrap());
+        dlls.push(crate::retire::string(image, headers, u64::from(rva))?);
+    }
+    if dlls.is_empty() {
+        // With no prior DLL, one new group has a uniquely determined order.
+        if added.first().is_none_or(|first| added.iter().all(|import| import.dll.eq_ignore_ascii_case(first.dll))) {
+            return Ok(());
+        }
+    } else if added.iter().all(|import| dlls.iter().any(|dll| dll.eq_ignore_ascii_case(import.dll))) {
+        return Ok(());
+    }
+    Err("a new LLD DLL group has no authenticated discovery order; a fresh link is required".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prove_dll_groups;
+    use bald_pe_incr_image::image::Image;
+    use bald_pe_incr_tables::headers::{Headers, SectionHeader};
+    use bald_pe_incr_tables::imports::Added;
+
+    fn proved(existing: &[&[u8]], added: &[&[u8]]) -> bool {
+        let mut bytes = vec![0];
+        let mut descriptors = vec![0; existing.len() * 20];
+        for (index, dll) in existing.iter().enumerate() {
+            descriptors[index * 20 + 12..index * 20 + 16].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(dll);
+            bytes.push(0);
+        }
+        let headers = Headers {
+            machine: 0x8664,
+            pe32: false,
+            optional: 0,
+            section_alignment: 4096,
+            file_alignment: 512,
+            dll_characteristics: 0,
+            sections: vec![SectionHeader {
+                at: 0,
+                name: [0; 8],
+                virtual_size: bytes.len() as u32,
+                rva: 0,
+                raw_size: bytes.len() as u32,
+                raw_offset: 0,
+            }],
+        };
+        let added: Vec<_> = added.iter().map(|dll| Added { dll, name: None, hint: 1 }).collect();
+        prove_dll_groups(&Image::new(&bytes), &headers, &descriptors, &added).is_ok()
+    }
+
+    #[test]
+    fn existing_dlls_and_the_first_single_dll_keep_the_patch_path() {
+        assert!(proved(&[], &[b"first.dll"]));
+        assert!(proved(&[b"zeta.dll"], &[b"ZETA.DLL", b"zeta.dll"]));
+        assert!(proved(&[b"alpha.dll", b"zeta.dll"], &[b"zeta.dll", b"ALPHA.DLL"]));
+    }
+
+    #[test]
+    fn distinct_new_dlls_require_a_fresh_discovery_order() {
+        assert!(!proved(&[b"zeta.dll"], &[b"alpha.dll"]));
+        assert!(!proved(&[], &[b"alpha.dll", b"zeta.dll"]));
+    }
 }

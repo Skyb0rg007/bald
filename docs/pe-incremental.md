@@ -286,6 +286,12 @@ in full.
    reserve (the image's descriptors, then one per DLL of the new imports
    with its own lookup and address tables) and gives each code reference
    a `jmp` through its address slot in `.text`'s reserve.
+   For LLD personalities, extending existing DLL groups and introducing the
+   first single DLL retain this patch path. Adding a distinct DLL otherwise
+   takes a fresh link: the recorded state has no authenticated discovery rank
+   proving where that DLL belongs relative to existing descriptors. Unchanged
+   inputs still reuse the image, and native updates within existing DLLs keep
+   their placement proofs.
 5. `.pdata`: drop the records in the changed objects' old code ranges,
    add theirs, sort, and set the exception directory's size.
    Canonical Guard CF, IAT, longjmp, EH-continuation and SafeSEH tables

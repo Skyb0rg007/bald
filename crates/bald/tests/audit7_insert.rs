@@ -219,3 +219,60 @@ fn gnu_insert_ahead_of_full_script_keeps_data_only_package_note() {
         readelf(&["-S"], &exe)
     );
 }
+
+/// A generated note belongs to the statement that explicitly collects it,
+/// even when an earlier data-only statement has the same output name.
+#[test]
+fn gnu_generated_notes_do_not_reuse_data_only_statements() {
+    if !tools(&["as", "readelf"]) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let bin = driver_dir(dir.path());
+    let src = dir.path().join("s.s");
+    std::fs::write(&src, ".globl _start\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n").unwrap();
+    let obj = dir.path().join("s.o");
+    run_ok(Command::new("as").arg(&src).arg("-o").arg(&obj), "as");
+    let data = "LONG(4) LONG(8) LONG(0x12345678) LONG(0x00445541) \
+                BYTE(0x61) BYTE(0x75) BYTE(0x64) BYTE(0x69) \
+                BYTE(0x74) BYTE(0x2d) BYTE(0x6f) BYTE(0x6b)";
+    for (name, option, generated) in [
+        (".note.package", "--package-metadata={\"producer\":true}", "FDO_PACKAGING_METADATA"),
+        (".note.gnu.build-id", "--build-id", "Build ID:"),
+    ] {
+        let script = dir.path().join("notes.ld");
+        std::fs::write(
+            &script,
+            format!(
+                "SECTIONS {{ . = 0x400000 + SIZEOF_HEADERS; \
+                 {name} (READONLY) : ALIGN(4) {{ {data} }} \
+                 .text : {{ *(.text .text.*) }} \
+                 {name} : {{ *({name}) }} \
+                 /DISCARD/ : {{ *(.note.GNU-stack) }} }}\n"
+            ),
+        )
+        .unwrap();
+        let image = dir.path().join("s");
+        run_ok(
+            Command::new(bin.join("ld"))
+                .env("BALD_CACHE", "0")
+                .args(["-T"])
+                .arg(&script)
+                .arg(option)
+                .arg(&obj)
+                .arg("-o")
+                .arg(&image),
+            "bald notes link",
+        );
+        assert_eq!(Command::new(&image).status().expect("run notes image").code(), Some(0));
+        let notes = readelf(&["-n"], &image);
+        assert!(notes.contains("AUD") && notes.contains("61 75 64 69 74 2d 6f 6b"), "lost script note: {notes}");
+        assert!(notes.contains(generated), "lost generated note: {notes}");
+        let sections = readelf(&["-S"], &image);
+        let count = sections
+            .lines()
+            .filter(|line| line.split_once(']').is_some_and(|(_, rest)| rest.split_whitespace().next() == Some(name)))
+            .count();
+        assert_eq!(count, 2, "same-name output statements must stay distinct:\n{sections}");
+    }
+}

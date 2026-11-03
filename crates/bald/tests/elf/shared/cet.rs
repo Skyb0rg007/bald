@@ -57,7 +57,12 @@ fn ibt_outputs_get_landing_pads_in_the_plt_and_still_bind_lazily() {
         let lazy = objdump_section(&program, ".plt");
         let pads = bound.matches("endbr64").count();
         let entries = bound.matches("jmp    *").count();
-        assert!(pads >= 3 && pads == entries, "{bound}");
+        // Taking puts's address does not require a PLT entry: GNU uses a
+        // GLOB_DAT relocation, as bald also does for the eager-binding case.
+        assert!(bound.contains("<get@plt>:") && bound.contains("<getenv@plt>:"), "{bound}");
+        assert_eq!(pads, entries, "{bound}");
+        let relocations = readelf_ok(&["-rW"], &program);
+        assert_eq!(entries, relocations.matches("R_X86_64_JUMP_SLOT").count(), "{relocations}\n{bound}");
         assert_eq!(lazy.matches("endbr64").count(), entries, "{lazy}");
     }
 }
