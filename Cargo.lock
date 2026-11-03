@@ -14680,6 +14680,7 @@ dependencies = [
  "bald-input-script",
  "bald-input-types",
  "bald-parallel-write",
+ "bald-rayon",
  "bald-script-name",
  "rustc-hash",
 ]

@@ -257,11 +257,7 @@ impl RealRoots {
         let originals = originals(wrap);
         let Self { seeded, real, read, .. } = self;
         read.resize_with(files.len(), || None);
-        for ((file, &live), facts) in files.iter().zip(live).zip(read.iter_mut()) {
-            if live {
-                facts.get_or_insert_with(|| real_facts(file, &originals));
-            }
-        }
+        fill_new(files, live, read, |file| real_facts(file, &originals));
         let facts = read.iter().zip(live).filter(|(_, live)| **live).filter_map(|(facts, _)| facts.as_ref());
         let mut roots = late_roots_from(wrap, facts, |index| {
             real.get_or_insert_with(|| {
@@ -276,6 +272,20 @@ impl RealRoots {
         roots.retain(|name| seeded.insert(name.clone()));
         roots
     }
+}
+
+/// Record `read` for each live input not yet recorded, in parallel.
+fn fill_new<'link, T: ExtractionInput<'link>, F: Send>(
+    files: &[T],
+    live: &[bool],
+    recorded: &mut [Option<F>],
+    read: impl Fn(&T) -> F + Sync,
+) {
+    use rayon::prelude::*;
+    (recorded.par_iter_mut().zip(files).zip(live))
+        .with_min_len(64)
+        .filter(|((recorded, _), live)| **live && recorded.is_none())
+        .for_each(|((recorded, file), _)| *recorded = Some(read(file)));
 }
 
 /// Real-name demands are applied after the original input scan.
@@ -454,22 +464,15 @@ impl RealRoots {
     ) -> Vec<bald_script_name::Name> {
         let slots = slots(wrap);
         self.observed.resize_with(files.len(), || None);
+        fill_new(files, live, &mut self.observed, |file| {
+            let mut seen = vec![BindingStats::default(); wrap.len()];
+            observe(&LiveInput(file), &slots, &mut seen);
+            (seen.into_iter().enumerate()).filter(|(_, seen)| *seen != BindingStats::default()).collect()
+        });
         let mut stats = vec![BindingStats::default(); wrap.len()];
-        let mut scratch = vec![BindingStats::default(); wrap.len()];
-        for ((file, &live), observed) in files.iter().zip(live).zip(&mut self.observed) {
-            if !live {
-                continue;
-            }
-            let observed = observed.get_or_insert_with(|| {
-                observe(&LiveInput(file), &slots, &mut scratch);
-                (scratch.iter_mut().enumerate())
-                    .filter(|(_, seen)| **seen != BindingStats::default())
-                    .map(|(slot, seen)| (slot, std::mem::take(seen)))
-                    .collect()
-            });
-            for (slot, seen) in observed.iter() {
-                stats[*slot].absorb(seen);
-            }
+        let observed = self.observed.iter().zip(live).filter(|(_, live)| **live);
+        for (slot, seen) in observed.filter_map(|(observed, _)| observed.as_ref()).flatten() {
+            stats[*slot].absorb(seen);
         }
         let mut roots = roots_from(undefined, wrap, &slots, &stats, lazy);
         roots.retain(|name| self.seeded.insert(name.clone()));
