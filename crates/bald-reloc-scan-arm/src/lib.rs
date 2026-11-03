@@ -65,7 +65,12 @@ impl RelocScan for Arm {
     fn classify(&self, _: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         // TARGET1 and TARGET2 classify as the type they read as.
         let rtype = self.options.effective(rela.rtype());
-        Ok((!matches!(rtype, R_ARM_NONE | R_ARM_V4BX)).then_some(rtype))
+        Ok((rtype != R_ARM_V4BX && (rtype != R_ARM_NONE || rela.sym() != 0)).then_some(rtype))
+    }
+
+    #[inline(always)]
+    fn collect_ifunc(&self, rtype: u32) -> bool {
+        rtype != R_ARM_NONE
     }
 
     /// A pointer-sized absolute word: base-relative in a PIC image,
@@ -90,6 +95,13 @@ impl RelocScan for Arm {
             return Ok(0);
         }
         match rtype {
+            // EHABI compact entries name their personality without writing a
+            // pointer. Keep the import and its as-needed DSO, without a PLT.
+            R_ARM_NONE => {
+                if s.cx.obj.sections[s.shndx].sh_type == bald_elf_arm::SHT_ARM_EXIDX {
+                    out.import_if(s.interposable(), ImportKind::AbsRef);
+                }
+            }
             // Bound by the loader, as aarch64's ABS64: no copy and no
             // canonical PLT for a word it can simply fill in, unless an
             // executable's read-only data holds it.

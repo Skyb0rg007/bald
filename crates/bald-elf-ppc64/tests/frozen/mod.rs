@@ -95,6 +95,7 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
         bald_elf_ppc64::R_PPC64_DTPREL16_HIGH => "R_PPC64_DTPREL16_HIGH",
         bald_elf_ppc64::R_PPC64_DTPREL16_HIGHA => "R_PPC64_DTPREL16_HIGHA",
         bald_elf_ppc64::R_PPC64_REL24_NOTOC => "R_PPC64_REL24_NOTOC",
+        bald_elf_ppc64::R_PPC64_REL24_P9NOTOC => "R_PPC64_REL24_P9NOTOC",
         bald_elf_ppc64::R_PPC64_ENTRY => "R_PPC64_ENTRY",
         bald_elf_ppc64::R_PPC64_PLTSEQ => "R_PPC64_PLTSEQ",
         bald_elf_ppc64::R_PPC64_PLTCALL => "R_PPC64_PLTCALL",

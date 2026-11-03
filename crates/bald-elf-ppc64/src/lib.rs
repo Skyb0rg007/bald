@@ -223,6 +223,8 @@ pub const R_PPC64_TPREL16_HIGHA: u32 = 113;
 pub const R_PPC64_DTPREL16_HIGH: u32 = 114;
 pub const R_PPC64_DTPREL16_HIGHA: u32 = 115;
 pub const R_PPC64_REL24_NOTOC: u32 = 116;
+/// Power9-compatible TOC-less call, emitted by GNU as for `bl symbol@notoc`.
+pub const R_PPC64_REL24_P9NOTOC: u32 = 124;
 pub const R_PPC64_ENTRY: u32 = 118;
 pub const R_PPC64_PLTSEQ: u32 = 119;
 pub const R_PPC64_PLTCALL: u32 = 120;
@@ -547,7 +549,7 @@ pub const fn dt_glink(plt_addr: u64) -> u64 {
 pub fn rtype_name(rtype: u32) -> Option<&'static str> {
     use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
     #[rustfmt::skip]
-    const NAMES: bald_indexed_names::IndexedNames<114> =
+    const NAMES: bald_indexed_names::IndexedNames<115> =
         bald_indexed_names::IndexedNames::new(concat!(
             "R_PPC64_NONE\0", "R_PPC64_ADDR32\0", "R_PPC64_ADDR24\0",
             "R_PPC64_ADDR16\0", "R_PPC64_ADDR16_LO\0", "R_PPC64_ADDR16_HI\0",
@@ -587,6 +589,7 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
             "R_PPC64_GOT_TLSGD_PCREL34\0", "R_PPC64_GOT_TLSLD_PCREL34\0", "R_PPC64_GOT_TPREL_PCREL34\0",
             "R_PPC64_JMP_IREL\0", "R_PPC64_IRELATIVE\0", "R_PPC64_REL16\0",
             "R_PPC64_REL16_LO\0", "R_PPC64_REL16_HI\0", "R_PPC64_REL16_HA\0",
+            "R_PPC64_REL24_P9NOTOC\0",
         ));
     NAMES.get(match rtype {
         R_PPC64_NONE => 0,
@@ -682,6 +685,7 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
         R_PPC64_DTPREL16_HIGH => 90,
         R_PPC64_DTPREL16_HIGHA => 91,
         R_PPC64_REL24_NOTOC => 92,
+        R_PPC64_REL24_P9NOTOC => 114,
         R_PPC64_ENTRY => 93,
         R_PPC64_PLTSEQ => 94,
         R_PPC64_PLTCALL => 95,

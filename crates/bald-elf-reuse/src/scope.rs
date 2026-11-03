@@ -157,7 +157,12 @@ impl Scope {
             )
             .with_files(l.files);
             for rela in object.relas_for(job.section.section().index()).ok()? {
-                if !matches!(rela.rtype(), bald_elf_ppc64::R_PPC64_REL24 | bald_elf_ppc64::R_PPC64_REL24_NOTOC) {
+                if !matches!(
+                    rela.rtype(),
+                    bald_elf_ppc64::R_PPC64_REL24
+                        | bald_elf_ppc64::R_PPC64_REL24_NOTOC
+                        | bald_elf_ppc64::R_PPC64_REL24_P9NOTOC
+                ) {
                     continue;
                 }
                 // Match the call planner's actual cross-object descriptor read.

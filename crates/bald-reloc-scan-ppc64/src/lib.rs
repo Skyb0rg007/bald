@@ -33,12 +33,12 @@ use bald_elf_ppc64::{
     R_PPC64_PCREL34, R_PPC64_PLT_PCREL34, R_PPC64_PLT_PCREL34_NOTOC, R_PPC64_PLT16_HA, R_PPC64_PLT16_HI,
     R_PPC64_PLT16_LO, R_PPC64_PLT16_LO_DS, R_PPC64_PLTCALL, R_PPC64_PLTCALL_NOTOC, R_PPC64_PLTSEQ,
     R_PPC64_PLTSEQ_NOTOC, R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN, R_PPC64_REL16,
-    R_PPC64_REL16_HA, R_PPC64_REL16_HI, R_PPC64_REL16_LO, R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_REL32,
-    R_PPC64_REL64, R_PPC64_TLS, R_PPC64_TLSGD, R_PPC64_TLSLD, R_PPC64_TOC16, R_PPC64_TOC16_DS, R_PPC64_TOC16_HA,
-    R_PPC64_TOC16_HI, R_PPC64_TOC16_LO, R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16, R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA,
-    R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH, R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER, R_PPC64_TPREL16_HIGHERA,
-    R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO, R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34,
-    R_PPC64_TPREL64, STO_PPC64_LOCAL_MASK, rtype_name,
+    R_PPC64_REL16_HA, R_PPC64_REL16_HI, R_PPC64_REL16_LO, R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_REL24_P9NOTOC,
+    R_PPC64_REL32, R_PPC64_REL64, R_PPC64_TLS, R_PPC64_TLSGD, R_PPC64_TLSLD, R_PPC64_TOC16, R_PPC64_TOC16_DS,
+    R_PPC64_TOC16_HA, R_PPC64_TOC16_HI, R_PPC64_TOC16_LO, R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16, R_PPC64_TPREL16_DS,
+    R_PPC64_TPREL16_HA, R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH, R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER,
+    R_PPC64_TPREL16_HIGHERA, R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO,
+    R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34, R_PPC64_TPREL64, STO_PPC64_LOCAL_MASK, rtype_name,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::{SHF_WRITE, STT_FUNC, STT_GNU_IFUNC};
@@ -99,7 +99,7 @@ pub fn section_has_tls_markers(obj: &ObjectFile, relas: &Relocations<'_>) -> boo
         match rela.rtype() {
             R_PPC64_TLSGD | R_PPC64_TLSLD => markers = true,
             R_PPC64_GOT_TLSGD16_HI | R_PPC64_GOT_TLSLD16_HI => return false,
-            R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_PLTCALL | R_PPC64_PLTCALL_NOTOC
+            R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC | R_PPC64_PLTCALL | R_PPC64_PLTCALL_NOTOC
                 if !index.checked_sub(1).and_then(|i| relas.get(i)).is_some_and(|marker| {
                     matches!(marker.rtype(), R_PPC64_TLSGD | R_PPC64_TLSLD)
                         && marker_insn(marker.r_offset) == marker_insn(rela.r_offset)
@@ -177,7 +177,7 @@ pub fn marker_site(relas: &Relocations<'_>, at: usize) -> MarkerSite {
             R_PPC64_PLT_PCREL34 | R_PPC64_PLT_PCREL34_NOTOC => {
                 return MarkerSite::InlinePlt { prefixed: true };
             }
-            R_PPC64_REL24_NOTOC | R_PPC64_PLTCALL_NOTOC => pcrel = true,
+            R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC | R_PPC64_PLTCALL_NOTOC => pcrel = true,
             _ => {}
         }
     }
@@ -372,6 +372,7 @@ fn power10(rtype: u32) -> bool {
     matches!(
         rtype,
         R_PPC64_REL24_NOTOC
+            | R_PPC64_REL24_P9NOTOC
             | R_PPC64_PLTSEQ_NOTOC
             | R_PPC64_PLTCALL_NOTOC
             | R_PPC64_PCREL_OPT
@@ -434,6 +435,13 @@ impl<A: Abi> RelocScan for Ppc64<A> {
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
+        if cx.common.lld && rtype == R_PPC64_REL24_P9NOTOC {
+            return Err(bald_error::unsupported(format!(
+                "{}: {} is not supported by ld.lld",
+                cx.obj.name,
+                name(rtype)
+            )));
+        }
         if A::V1 && power10(rtype) {
             return Err(bald_error::unsupported(format!(
                 "{}: {} is Power10 code, which the big-endian ELFv1 ABI does not have",
@@ -540,14 +548,14 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     out.loader_word(s, g);
                 }
             }
-            R_PPC64_REL24 | R_PPC64_REL24_NOTOC => {
+            R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC => {
                 if section.relaxed_call == Some(s.rela.r_offset) {
                     return Ok(0);
                 }
                 s.not_absolute(name)?;
                 if let Some(g) = s.interposable() {
                     out.import(g, ImportKind::PltCall);
-                    out.notoc_plt |= rtype == R_PPC64_REL24_NOTOC;
+                    out.notoc_plt |= matches!(rtype, R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC);
                 }
             }
             // A conditional branch to a function the loader binds goes

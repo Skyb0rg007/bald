@@ -9,9 +9,9 @@
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
-    R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN, R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_TLSGD,
-    R_PPC64_TLSLD, V1_DESCRIPTOR, iplt_count, iplt_notoc_shift, iplt_toc_shift, local_entry_offset, plt_notoc_shift,
-    preserves_r2,
+    R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN, R_PPC64_REL24, R_PPC64_REL24_NOTOC,
+    R_PPC64_REL24_P9NOTOC, R_PPC64_TLSGD, R_PPC64_TLSLD, V1_DESCRIPTOR, iplt_count, iplt_notoc_shift, iplt_toc_shift,
+    local_entry_offset, plt_notoc_shift, preserves_r2,
 };
 use bald_elf_ppc64_abi::R_PPC64_ADDR64;
 use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION};
@@ -177,7 +177,7 @@ impl<'a, 'link> Calls<'a, 'link> {
     /// Plan the call `rela` makes to `sym`, whose value plus addend is
     /// `value`. `None` means the callee's local-entry field is reserved.
     pub fn plan(&self, file: usize, obj: &ObjectFile, rela: &Rela, sym: usize, value: u64) -> Option<CallPlan> {
-        let notoc = rela.rtype() == R_PPC64_REL24_NOTOC;
+        let notoc = matches!(rela.rtype(), R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC);
         let flags = self.flags(file, obj, sym);
         let symbol = &obj.symbols[sym];
         let plt = (flags & GF_INTERPOSABLE != 0)
@@ -314,7 +314,7 @@ impl<'a, 'link> Calls<'a, 'link> {
                     }
                     push(rela.r_offset, target, false, true);
                 }
-                R_PPC64_REL24 | R_PPC64_REL24_NOTOC if relaxed_call != Some(rela.r_offset) => {
+                R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC if relaxed_call != Some(rela.r_offset) => {
                     let Some(value) = values[sym].get(self.symbol_flags[file][sym]) else {
                         continue;
                     };
@@ -330,7 +330,12 @@ impl<'a, 'link> Calls<'a, 'link> {
                     if plan.target == 0 && obj.symbols[sym].is_undef() {
                         continue;
                     }
-                    push(rela.r_offset, plan.thunk_key(rtype == R_PPC64_REL24_NOTOC), plan.forced.is_some(), false);
+                    push(
+                        rela.r_offset,
+                        plan.thunk_key(matches!(rtype, R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC)),
+                        plan.forced.is_some(),
+                        false,
+                    );
                 }
                 _ => {}
             }
