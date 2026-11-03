@@ -710,7 +710,7 @@ fn replace(
             paths.get(name).cloned().unwrap_or_else(|| name.to_owned())
         };
         let mut source = bald_pe_incr::replay::Output::new(&output, c.cache.read());
-        source.append_import_dlls = !request.options.lld_link && !request.ld_lld;
+        source.append_import_dlls = !c.request.options.lld_link && !c.request.ld_lld;
         source.added_units =
             Some(c.extra_inputs.iter().map(|n| bald_input_name::stable_input_name(&n.path).into_owned()).collect());
         source.removed_paths = c.removed_paths.clone();

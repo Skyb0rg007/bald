@@ -187,6 +187,10 @@ fn next_claim_name<'link>(
     *seen += 1;
     if *seen == 1 { base.into_owned() } else { format!("{base}#{seen}") }
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Claiming borrows the selection, plugins, symbols, and index inputs independently."
+)]
 fn claim_inputs<'link: 'names, 'names>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,

@@ -139,10 +139,7 @@ fn library(name: &str, search: &[PathBuf], shared: bool, misses: &mut Vec<PathBu
     Err(message(format!("cannot find library {name}")))
 }
 pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
-    let mut opts = Options {
-        reproduce: std::env::var_os("LLD_REPRODUCE").map(PathBuf::from),
-        ..Options::default()
-    };
+    let mut opts = Options { reproduce: std::env::var_os("LLD_REPRODUCE").map(PathBuf::from), ..Options::default() };
     let mut explicit_output = false;
     let mut explicit_table_base = false;
     opts.lto_adapter.process_lifetime = process_lifetime;

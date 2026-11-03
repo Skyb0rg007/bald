@@ -169,9 +169,13 @@ pub fn write_extraction_reports<'a>(
         let counts = if reports.archive_stats.is_some()
             && let Some(archives) = reports.archive_occurrences
         {
-            archives.counts(live.iter().take(units).enumerate().filter_map(|(index, &selected)| {
-                selected.then(|| name_of(input::FileId::from_usize_unchecked(index)).buffer_key())
-            }))
+            archives.counts(
+                live.iter()
+                    .take(units)
+                    .enumerate()
+                    .filter(|&(_, selected)| *selected)
+                    .map(|(index, _)| name_of(input::FileId::from_usize_unchecked(index)).buffer_key()),
+            )
         } else {
             archive_extraction_counts(live, units, name_of)
         };

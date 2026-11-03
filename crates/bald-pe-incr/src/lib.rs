@@ -333,7 +333,7 @@ fn once<D: AsRef<[u8]>>(
         chunks,
         retired,
     };
-    finish(state, objects, tables, image, pdb, phase)
+    finish(state, objects, tables, image, source.append_import_dlls, pdb, phase)
         .map(|mut patched| {
             patched.extra_inputs = inputs.take_notes();
             patched
@@ -364,6 +364,7 @@ fn finish(
     objects: Vec<(usize, bald_coff::CoffObject<'_>)>,
     mut tables: Tables<'_>,
     mut image: image::Image<'_>,
+    append_import_dlls: bool,
     pdb: Option<bald_pe_incr_pdb::PdbInput<'_>>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Patched, Miss> {
@@ -475,7 +476,7 @@ fn finish(
         &mut image,
         &mut bases,
         &mut auto_requests,
-        source.append_import_dlls,
+        append_import_dlls,
     )?;
     let headers = import_headers.as_ref().unwrap_or(tables.headers);
     let iat_bounds = if !auto_lifecycle.retired_slots.is_empty() || !imported.is_empty() {

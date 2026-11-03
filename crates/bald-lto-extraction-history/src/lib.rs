@@ -125,7 +125,8 @@ fn copy<'link>(record: &WhyExtract<'link>) -> WhyExtract<'link> {
 // Archive names can repeat on one command line, and a single archive may even
 // contain several members with the same basename. Their retained buffers are
 // stable across materialization; ordinary filenames keep name-based merging.
-fn identity(source: Source<'_>) -> ((&str, Option<&str>), Option<(usize, usize)>) {
+type SourceIdentity<'a> = ((&'a str, Option<&'a str>), Option<(usize, usize)>);
+fn identity(source: Source<'_>) -> SourceIdentity<'_> {
     (source.encoded_parts(), source.encoded_parts().1.map(|_| source.buffer_key()))
 }
 

@@ -20,19 +20,12 @@ pub struct ImportPlan<'a> {
     pub mixed_out: Option<OutputSectionId>,
 }
 
+type ImportOptions<'a> = (&'a [ShortImport], &'a [String], u16, bool, bool, Option<bool>, bool, bool);
+
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
     // The short imports available, and the DLLs `/DELAYLOAD` names.
-    (imports, delay_load, machine, safe_seh, guard_cf, duplicate_imports, gc, gnu_ld): (
-        &[ShortImport],
-        &[String],
-        u16,
-        bool,
-        bool,
-        Option<bool>,
-        bool,
-        bool,
-    ),
+    (imports, delay_load, machine, safe_seh, guard_cf, duplicate_imports, gc, gnu_ld): ImportOptions<'_>,
     sections: &mut SectionPlan<'a>,
     defined: &bald_pe_names::names::NameMap<'a, ()>,
     alternate_by_source: &FxHashMap<&'a [u8], &'a [u8]>,

@@ -13,62 +13,6 @@ pub struct Saved {
     rounds: Mutex<Vec<PathBuf>>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::Saved;
-
-    #[test]
-    fn abandoned_stages_preserve_existing_targets() {
-        let directory = tempfile::tempdir().unwrap();
-        let output = directory.path().join("out.wasm");
-        let native = directory.path().join("out.wasm.lto.o");
-        std::fs::write(&output, b"old image").unwrap();
-        std::fs::write(&native, b"old object").unwrap();
-        let private = {
-            let saved = Saved::new(&output).unwrap();
-            std::fs::write(saved.output.with_file_name("out.wasm.lto.o"), b"new object").unwrap();
-            saved.directory.path().to_owned()
-        };
-        assert!(!private.exists());
-        assert_eq!(std::fs::read(&output).unwrap(), b"old image");
-        assert_eq!(std::fs::read(&native).unwrap(), b"old object");
-    }
-
-    #[test]
-    fn rejected_side_output_preserves_image_and_other_stages() {
-        let directory = tempfile::tempdir().unwrap();
-        let output = directory.path().join("out.wasm");
-        let native = directory.path().join("out.wasm.lto.o");
-        std::fs::write(&output, b"old image").unwrap();
-        std::fs::write(&native, b"old object").unwrap();
-        std::fs::create_dir(directory.path().join("out.wasm.0.0.preopt.bc")).unwrap();
-        let saved = Saved::new(&output).unwrap();
-        std::fs::write(saved.output.with_file_name("out.wasm.lto.o"), b"new object").unwrap();
-        std::fs::write(saved.output.with_file_name("out.wasm.0.0.preopt.bc"), b"new bitcode").unwrap();
-        let image = saved.directory.path().join("image");
-        std::fs::write(&image, b"new image").unwrap();
-        assert!(saved.publish(Some((&image, &output))).is_err());
-        assert_eq!(std::fs::read(&output).unwrap(), b"old image");
-        assert_eq!(std::fs::read(&native).unwrap(), b"old object");
-    }
-
-    #[test]
-    fn later_rounds_keep_their_own_module_indices() {
-        let directory = tempfile::tempdir().unwrap();
-        let output = directory.path().join("out.wasm");
-        let first = directory.path().join("first.o").to_str().unwrap().to_owned();
-        let second = directory.path().join("second.o").to_str().unwrap().to_owned();
-        let saved = Saved::new(&output).unwrap();
-        let round = saved.begin(&[first.into(), second.clone().into()]).unwrap();
-        std::fs::write(round.parent().unwrap().join("modules/1/out.wasm.lto.second.o"), b"first round").unwrap();
-        let round = saved.begin(&[second.into()]).unwrap();
-        std::fs::write(round.parent().unwrap().join("modules/0/out.wasm.lto.second.o"), b"second round").unwrap();
-        saved.publish(None).unwrap();
-        assert_eq!(std::fs::read(directory.path().join("out.wasm.lto.second.o")).unwrap(), b"second round");
-        assert!(!directory.path().join("out.wasm.lto.first.o").exists());
-    }
-}
-
 impl Saved {
     pub fn new(output: &Path) -> Result<Self> {
         let directory = tempfile::Builder::new().prefix("bald-wasm-lto-").tempdir()?;
@@ -141,5 +85,61 @@ impl Saved {
             return Ok(());
         }
         bald_lto_assembly::Publication { directory: self.directory.path().to_owned(), files, sidecars: None }.publish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Saved;
+
+    #[test]
+    fn abandoned_stages_preserve_existing_targets() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("out.wasm");
+        let native = directory.path().join("out.wasm.lto.o");
+        std::fs::write(&output, b"old image").unwrap();
+        std::fs::write(&native, b"old object").unwrap();
+        let private = {
+            let saved = Saved::new(&output).unwrap();
+            std::fs::write(saved.output.with_file_name("out.wasm.lto.o"), b"new object").unwrap();
+            saved.directory.path().to_owned()
+        };
+        assert!(!private.exists());
+        assert_eq!(std::fs::read(&output).unwrap(), b"old image");
+        assert_eq!(std::fs::read(&native).unwrap(), b"old object");
+    }
+
+    #[test]
+    fn rejected_side_output_preserves_image_and_other_stages() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("out.wasm");
+        let native = directory.path().join("out.wasm.lto.o");
+        std::fs::write(&output, b"old image").unwrap();
+        std::fs::write(&native, b"old object").unwrap();
+        std::fs::create_dir(directory.path().join("out.wasm.0.0.preopt.bc")).unwrap();
+        let saved = Saved::new(&output).unwrap();
+        std::fs::write(saved.output.with_file_name("out.wasm.lto.o"), b"new object").unwrap();
+        std::fs::write(saved.output.with_file_name("out.wasm.0.0.preopt.bc"), b"new bitcode").unwrap();
+        let image = saved.directory.path().join("image");
+        std::fs::write(&image, b"new image").unwrap();
+        assert!(saved.publish(Some((&image, &output))).is_err());
+        assert_eq!(std::fs::read(&output).unwrap(), b"old image");
+        assert_eq!(std::fs::read(&native).unwrap(), b"old object");
+    }
+
+    #[test]
+    fn later_rounds_keep_their_own_module_indices() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("out.wasm");
+        let first = directory.path().join("first.o").to_str().unwrap().to_owned();
+        let second = directory.path().join("second.o").to_str().unwrap().to_owned();
+        let saved = Saved::new(&output).unwrap();
+        let round = saved.begin(&[first.into(), second.clone().into()]).unwrap();
+        std::fs::write(round.parent().unwrap().join("modules/1/out.wasm.lto.second.o"), b"first round").unwrap();
+        let round = saved.begin(&[second.into()]).unwrap();
+        std::fs::write(round.parent().unwrap().join("modules/0/out.wasm.lto.second.o"), b"second round").unwrap();
+        saved.publish(None).unwrap();
+        assert_eq!(std::fs::read(directory.path().join("out.wasm.lto.second.o")).unwrap(), b"second round");
+        assert!(!directory.path().join("out.wasm.lto.first.o").exists());
     }
 }

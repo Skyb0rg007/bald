@@ -901,7 +901,7 @@ impl RadixWorkers {
         let budget = rayon::current_num_threads().saturating_sub(1);
         let mut reserved = 0;
         if ranges > 1 {
-            let _ = RADIX_WORKERS.fetch_update(Relaxed, Relaxed, |active| {
+            let _ = RADIX_WORKERS.try_update(Relaxed, Relaxed, |active| {
                 reserved = ranges.saturating_sub(1).min(budget.saturating_sub(active));
                 Some(active + reserved)
             });

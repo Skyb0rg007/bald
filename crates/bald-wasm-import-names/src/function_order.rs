@@ -35,7 +35,7 @@ pub fn reorder<'a>(
         let import = &imports[index].0;
         ranks.get(&(import.module, import.name)).copied().unwrap_or((usize::MAX, index))
     };
-    if (0..imports.len()).is_sorted_by_key(|index| rank(index)) {
+    if (0..imports.len()).is_sorted_by_key(&rank) {
         return None;
     }
     let mut order: Vec<_> = (0..imports.len()).collect();

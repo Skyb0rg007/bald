@@ -48,7 +48,7 @@ pub fn reorder_tags<'a>(
         first(&mut ranks[index], names[&(4, objects[r.0].symbols[r.1].name)]);
     }
     let rank = |index: usize| ranks[index].unwrap_or((usize::MAX, index));
-    if (0..tags.len()).is_sorted_by_key(|index| rank(index)) {
+    if (0..tags.len()).is_sorted_by_key(&rank) {
         return None;
     }
     let mut order: Vec<_> = (0..tags.len()).collect();

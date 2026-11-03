@@ -70,7 +70,25 @@ pub fn local_definitions(
                         matches!(relocation.rtype(), bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PC64)
                     }
                     Arch::X86 => relocation.rtype() == bald_elf_types::R_386_PC32,
-                    _ => false,
+                    Arch::Aarch64
+                    | Arch::Aarch64Be
+                    | Arch::Riscv64
+                    | Arch::Riscv64Be
+                    | Arch::Riscv32
+                    | Arch::Riscv32Be
+                    | Arch::Sh4
+                    | Arch::Sh4Be
+                    | Arch::Arm
+                    | Arch::ArmBe
+                    | Arch::S390x
+                    | Arch::LoongArch64
+                    | Arch::LoongArch32
+                    | Arch::Ppc64
+                    | Arch::Ppc64Be
+                    | Arch::Ppc64V1
+                    | Arch::Ppc32
+                    | Arch::Sparc64
+                    | Arch::M68k => false,
                 })
                 && (relocation.sym() as usize)
                     .checked_sub(object.first_global)

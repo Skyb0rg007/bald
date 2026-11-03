@@ -84,12 +84,13 @@ pub(super) fn emit<'link>(
     )?;
     let mut pool = Vec::with_capacity(usize::try_from(groups.pool_count() * 8)?);
     let mut got = Vec::with_capacity(usize::try_from(group.count * 8)?);
-    for record in scratch.chunks_exact(8) {
+    for record in scratch.as_chunks::<8>().0 {
         let address = u32::from_le_bytes(record[..4].try_into().unwrap()) as u64;
         let target = if address.wrapping_sub(layout.got_addr) < layout.got.size { &mut got } else { &mut pool };
         target.extend_from_slice(record);
     }
-    let prefix = got.chunks_exact(8).take_while(|r| r[4] == bald_elf_types::R_386_RELATIVE as u8).count() as u64;
+    let prefix =
+        got.as_chunks::<8>().0.iter().take_while(|r| r[4] == bald_elf_types::R_386_RELATIVE as u8).count() as u64;
     if got.len() as u64 != group.count * 8 || pool.len() as u64 != groups.pool_count() * 8 || prefix != group.relative {
         bail!("GNU GOT relocation ownership count disagrees with emitted records");
     }
