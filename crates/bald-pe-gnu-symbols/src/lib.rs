@@ -226,10 +226,24 @@ pub fn define<'a>(
     ) {
         defined.push((b"__rt_psrelocs_start", start.rva, start.out));
         defined.push((b"__rt_psrelocs_end", end.rva, end.out));
-        // Like the emulation script, the size is absolute. Input-owned
-        // section and absolute definitions retain precedence over this fallback.
-        if !symbols.definitions.contains_key(b"__rt_psrelocs_size") {
-            symbols.absolutes.entry(b"__rt_psrelocs_size".as_slice()).or_insert(end.rva - start.rva);
+        // GNU 2.44 omits this legacy alias from ordinary images. Provide it
+        // for explicit consumers and Bald's incremental ownership ledger.
+        // Input-owned section and absolute definitions retain precedence.
+        let name = b"__rt_psrelocs_size".as_slice();
+        if !symbols.definitions.contains_key(name)
+            && !symbols.absolutes.contains_key(name)
+            && (opts.incremental
+                || prepared.forced_symbols.contains(&name)
+                || objects.iter().any(|object| {
+                    object.symbols.iter().any(|symbol| {
+                        symbol.name_len as usize == name.len()
+                            && symbol.section_number == 0
+                            && symbol.value == 0
+                            && object.symbol_name(symbol) == name
+                    })
+                }))
+        {
+            symbols.absolutes.insert(name, end.rva - start.rva);
         }
     }
     for (name, rva, out) in defined {

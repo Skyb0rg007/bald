@@ -321,7 +321,8 @@ pub fn refresh_bounds(state: &mut State) {
         state.add(key, resolved);
     }
 }
-/// Retained storage for an empty output does not keep GNU bounds alive.
+/// Present zero-length input sections retain GNU bounds, as in a full link.
+/// Spare output storage alone does not keep bounds alive.
 /// Prove retirement against the recorded users and this patch's references.
 // Keep absent-feature checks in the caller: entering the full repair routine
 // needlessly faults in its code and stack on ordinary warm links.
@@ -355,13 +356,13 @@ fn retire_bounds_present(
     for (index, object) in state.objects.iter().enumerate().filter(|(i, _)| !state.in_patch.contains(i)) {
         let _ = index;
         if let Some(detail) = &object.detail {
-            live.extend(detail.sections.iter().filter(|s| s.len != 0).map(|s| s.out & !bald_pe_incr_model::FIXED_RUN));
+            live.extend(detail.sections.iter().map(|s| s.out & !bald_pe_incr_model::FIXED_RUN));
         } else {
             live.extend(object.ranges.iter().filter(|r| r.2 != 0).map(|r| r.0 & !bald_pe_incr_model::FIXED_RUN));
         }
     }
     for layout in layouts {
-        live.extend(layout.detail.sections.iter().filter(|s| s.len != 0).map(|s| s.out));
+        live.extend(layout.detail.sections.iter().map(|s| s.out));
     }
     let pinned: FxHashSet<_> = state
         .objects
