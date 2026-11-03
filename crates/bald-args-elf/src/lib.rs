@@ -363,6 +363,8 @@ pub struct LinkingArgs {
     pub static_mode: bool,
     /// Positional library-search mode after the final argument, for late inputs.
     pub late_static: bool,
+    /// Final positional --as-needed state for implicit dependent libraries.
+    pub late_as_needed: bool,
     /// Undefined references: fail (default), warn, or keep output.
     pub undef_action: UndefAction,
     /// Explicit `--noinhibit-exec`, independent of diagnostic severity.

@@ -56,6 +56,12 @@ pub fn slots(script: &Sections, files: &[FileRef], disabled: bool) -> FxHashMap<
     let pool_rank = script
         .place(owner.origin.source(owner.name), pool, SHF_ALLOC)
         .and_then(|p| if let Place::Into { rank, .. } = p { Some(rank) } else { None });
+    if arch == Arch::X86
+        && let Some(Place::Into { rank, .. }) = script.place(owner.origin.source(owner.name), b".rel.got", SHF_ALLOC)
+        && Some(rank) != pool_rank
+    {
+        slots.insert(rank, SHT_REL);
+    }
     let selectors: Vec<_> = script
         .commands()
         .iter()

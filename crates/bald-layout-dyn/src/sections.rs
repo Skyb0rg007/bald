@@ -115,6 +115,7 @@ pub(super) fn configure_dynamic_sections(
         opts.arch,
         PltProtection {
             pads: opts.ibt_plt,
+            aarch64_shared: opts.shared && !opts.lld,
             pac: opts.pac_plt,
             arm_long: opts.arm_long_plt,
             arm_thumb: opts.arm_thumb,

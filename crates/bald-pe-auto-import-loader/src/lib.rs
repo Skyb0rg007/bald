@@ -28,20 +28,21 @@ impl<'a> Plan<'a> {
         let original = prepared.traditional_import.map_or(prepared.idata_plan.dir_size, |i| i.dir_size);
         ensure!(original >= 20 && original.is_multiple_of(20), "invalid auto-import directory size");
         let count = self.entries.len() as u64;
+        let width = if prepared.i386 { 4 } else { 8 };
         let lookup = count
             .checked_mul(20)
             .and_then(|n| original.checked_add(n))
-            .and_then(|n| n.checked_add(7))
-            .map(|n| n & !7)
+            .and_then(|n| n.checked_add(width - 1))
+            .map(|n| n & !(width - 1))
             .context("auto-import directory overflow")?;
         let size = count
-            .checked_mul(16)
+            .checked_mul(2 * width)
             .and_then(|n| lookup.checked_add(n))
-            .and_then(|n| n.checked_add(7))
+            .and_then(|n| n.checked_add(width - 1))
             .context("auto-import directory overflow")?;
         let (out, offset) = bald_pe_write_prepare::reserve_rdata(prepared, size)?;
-        let offset = offset.checked_add(7).context("auto-import alignment overflow")? & !7;
-        prepared.outsecs[out.index()].align = prepared.outsecs[out.index()].align.max(8);
+        let offset = offset.checked_add(width - 1).context("auto-import alignment overflow")? & !(width - 1);
+        prepared.outsecs[out.index()].align = prepared.outsecs[out.index()].align.max(width);
         self.table = Some((out, offset, size));
         Ok(())
     }
@@ -57,6 +58,7 @@ impl<'a> Plan<'a> {
         let Some((section, offset, _)) = self.table else {
             return Ok(original);
         };
+        let width = if prepared.i386 { 4usize } else { 8 };
         let file_offset = |rva: u64| -> Result<usize> {
             let section = prepared
                 .outsecs
@@ -85,17 +87,18 @@ impl<'a> Plan<'a> {
             for descriptor in descriptors.as_chunks::<20>().0 {
                 let lookup = u32::from_le_bytes(descriptor[..4].try_into().unwrap()) as u64;
                 let iat = u32::from_le_bytes(descriptor[16..20].try_into().unwrap()) as u64;
-                if lookup == 0 || slot < iat || !(slot - iat).is_multiple_of(8) {
+                if lookup == 0 || slot < iat || !(slot - iat).is_multiple_of(width as u64) {
                     continue;
                 }
                 let lookup_at = file_offset(lookup)?;
-                let index = usize::try_from((slot - iat) / 8)?;
+                let index = usize::try_from((slot - iat) / width as u64)?;
                 // An earlier descriptor's IAT cannot claim a later one's slot.
                 let mut entry = None;
                 for i in 0..=index {
                     let at =
-                        lookup_at.checked_add(i.checked_mul(8).context("ILT overflow")?).context("ILT overflow")?;
-                    let value: [u8; 8] = file.get(at..at + 8).context("truncated auto-import ILT")?.try_into().unwrap();
+                        lookup_at.checked_add(i.checked_mul(width).context("ILT overflow")?).context("ILT overflow")?;
+                    let mut value = [0u8; 8];
+                    value[..width].copy_from_slice(file.get(at..at + width).context("truncated auto-import ILT")?);
                     if value == [0; 8] {
                         break;
                     }
@@ -115,17 +118,18 @@ impl<'a> Plan<'a> {
         let table_rva = output.rva + offset;
         let table_at = usize::try_from(output.file_off + offset)?;
         let directory_size = size + self.entries.len() * 20;
-        let lookup_offset = directory_size.checked_add(7).context("auto-import directory overflow")? & !7;
+        let lookup_offset =
+            directory_size.checked_add(width - 1).context("auto-import directory overflow")? & !(width - 1);
         file[table_at..table_at + size - 20].copy_from_slice(&descriptors[..size - 20]);
         // The existing null descriptor moves after the new singleton ones.
         for (i, (dll, entry, site)) in fixes.into_iter().enumerate() {
             let at = table_at + size - 20 + i * 20;
-            let ilt = table_at + lookup_offset + i * 16;
-            let ilt_rva = table_rva + lookup_offset as u64 + i as u64 * 16;
+            let ilt = table_at + lookup_offset + i * width * 2;
+            let ilt_rva = table_rva + lookup_offset as u64 + i as u64 * width as u64 * 2;
             file[at..at + 4].copy_from_slice(&u32::try_from(ilt_rva)?.to_le_bytes());
             file[at + 12..at + 16].copy_from_slice(&dll);
             file[at + 16..at + 20].copy_from_slice(&u32::try_from(site)?.to_le_bytes());
-            file[ilt..ilt + 8].copy_from_slice(&entry);
+            file[ilt..ilt + width].copy_from_slice(&entry[..width]);
         }
         Ok([table_rva, directory_size as u64, original[2], original[3]])
     }

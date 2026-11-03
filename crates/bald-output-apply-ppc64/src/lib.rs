@@ -319,7 +319,12 @@ fn apply_in<'link, A: Abi>(
                 let v = s.value_of(rela, sym)?.wrapping_sub(p);
                 write64::<A>(dst, off, v);
             }
-            R_PPC64_DTPREL64 if layout.shared && !layout.lld && s.interposable(sym) => {
+            R_PPC64_DTPREL64
+                if layout.shared
+                    && !layout.lld
+                    && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC != 0
+                    && s.interposable(sym) =>
+            {
                 write64::<A>(dst, off, 0);
             }
             R_PPC64_DTPREL64 => {

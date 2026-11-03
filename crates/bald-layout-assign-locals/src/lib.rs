@@ -247,6 +247,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
             )
             .unwrap_or(0)
         };
+        let value = if object.elf32 { value as u32 as u64 } else { value };
         *value_slot = SymbolValue::resolved(value);
         if IFUNCS
             && symbol_type == STT_GNU_IFUNC

@@ -159,6 +159,8 @@ pub struct PltSections {
     /// Entries start with a landing pad (`endbr`, `bti c`); on x86 they
     /// resolve lazily through PLT0.
     pub ibt: bool,
+    /// PLT0 has a landing pad even when GNU AArch64 shared-library entries do not.
+    pub header_ibt: bool,
     /// AArch64 entries authenticate their target (`-z pac-plt`).
     pub pac: bool,
     /// x86 entries are lld's `-z retpolineplt` forms.

@@ -186,6 +186,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.dot = resume;
                 }
                 let before = self.section_resume.unwrap_or(self.dot);
+                if !inputs.lld
+                    && command.is_some_and(|c| matches!(&script.commands()[c], Command::Output(o) if o.addr.is_some()))
+                {
+                    self.section_resume = None;
+                }
                 if !inputs.assign_addresses && self.outsecs[index].flags & SHF_ALLOC != 0 {
                     self.read_placed_section(index)?;
                 } else {

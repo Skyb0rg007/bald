@@ -135,7 +135,11 @@ impl<'a> BindingPolicy<'a> {
                             | bald_elf_types::EM_68K
                     )
                 });
-            if !local_tls && (sym_type != Some(STT_GNU_IFUNC) || has_plt) {
+            if !local_tls
+                && (sym_type != Some(STT_GNU_IFUNC)
+                    || has_plt
+                    || files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_S390))
+            {
                 return true;
             }
             if sym_type == Some(STT_GNU_IFUNC) {

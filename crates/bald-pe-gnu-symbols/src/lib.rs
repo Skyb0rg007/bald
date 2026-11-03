@@ -229,7 +229,7 @@ pub fn define<'a>(
         // Like the emulation script, the size is absolute. Input-owned
         // section and absolute definitions retain precedence over this fallback.
         if !symbols.definitions.contains_key(b"__rt_psrelocs_size") {
-            symbols.absolutes.insert_if_absent(b"__rt_psrelocs_size", end.rva - start.rva);
+            symbols.absolutes.entry(b"__rt_psrelocs_size".as_slice()).or_insert(end.rva - start.rva);
         }
     }
     for (name, rva, out) in defined {

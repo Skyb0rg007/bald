@@ -168,9 +168,11 @@ pub fn small_rank(name: &[u8], machine: u16, lld: bool, rank: u32) -> u32 {
 pub enum LinkMode {
     Gnu,
     GnuRelocatable,
+    GnuRelocatableAllocated,
     GnuShared,
     Lld,
     LldRelocatable,
+    LldRelocatableAllocated,
     LldShared,
     LldNoMerge,
     LldSharedNoMerge,
@@ -182,9 +184,11 @@ impl LinkMode {
             Self::LldShared if !enabled => Self::LldSharedNoMerge,
             Self::Gnu
             | Self::GnuRelocatable
+            | Self::GnuRelocatableAllocated
             | Self::GnuShared
             | Self::Lld
             | Self::LldRelocatable
+            | Self::LldRelocatableAllocated
             | Self::LldShared
             | Self::LldNoMerge
             | Self::LldSharedNoMerge => self,
@@ -192,6 +196,25 @@ impl LinkMode {
     }
     pub fn merge_sections(self) -> bool {
         !matches!(self, Self::LldNoMerge | Self::LldSharedNoMerge)
+    }
+    pub fn with_group_allocation(self, force: bool) -> Self {
+        match self {
+            Self::GnuRelocatable if force => Self::GnuRelocatableAllocated,
+            Self::LldRelocatable if force => Self::LldRelocatableAllocated,
+            Self::Gnu
+            | Self::GnuRelocatable
+            | Self::GnuRelocatableAllocated
+            | Self::GnuShared
+            | Self::Lld
+            | Self::LldRelocatable
+            | Self::LldRelocatableAllocated
+            | Self::LldShared
+            | Self::LldNoMerge
+            | Self::LldSharedNoMerge => self,
+        }
+    }
+    pub fn preserves_groups(self) -> bool {
+        matches!(self, Self::GnuRelocatable | Self::LldRelocatable)
     }
 
     pub fn new(relocatable: bool, lld: bool) -> Self {
@@ -210,17 +233,31 @@ impl LinkMode {
             Self::Lld | Self::LldShared => Self::Lld,
             Self::LldNoMerge | Self::LldSharedNoMerge if shared => Self::LldSharedNoMerge,
             Self::LldNoMerge | Self::LldSharedNoMerge => Self::LldNoMerge,
-            Self::GnuRelocatable | Self::LldRelocatable => self,
+            Self::GnuRelocatable
+            | Self::GnuRelocatableAllocated
+            | Self::LldRelocatable
+            | Self::LldRelocatableAllocated => self,
         }
     }
     pub fn shared(self) -> bool {
         matches!(self, Self::GnuShared | Self::LldShared | Self::LldSharedNoMerge)
     }
     pub fn relocatable(self) -> bool {
-        matches!(self, Self::GnuRelocatable | Self::LldRelocatable)
+        matches!(
+            self,
+            Self::GnuRelocatable | Self::GnuRelocatableAllocated | Self::LldRelocatable | Self::LldRelocatableAllocated
+        )
     }
     pub fn lld(self) -> bool {
-        matches!(self, Self::Lld | Self::LldRelocatable | Self::LldShared | Self::LldNoMerge | Self::LldSharedNoMerge)
+        matches!(
+            self,
+            Self::Lld
+                | Self::LldRelocatable
+                | Self::LldRelocatableAllocated
+                | Self::LldShared
+                | Self::LldNoMerge
+                | Self::LldSharedNoMerge
+        )
     }
 }
 

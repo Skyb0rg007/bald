@@ -37,6 +37,7 @@ fn plt() -> PltSections {
         header_size: 16,
         entry_size: 16,
         ibt: false,
+        header_ibt: false,
         pac: false,
         retpoline: false,
         thumb: false,

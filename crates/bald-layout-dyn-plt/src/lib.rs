@@ -20,6 +20,8 @@ pub struct PltLayout {
 #[derive(Clone, Copy)]
 pub struct PltProtection {
     pub pads: bool,
+    /// GNU shared libraries need BTI on PLT0, but their entries are not canonical addresses.
+    pub aarch64_shared: bool,
     pub pac: bool,
     /// ARM `--long-plt`: four ARM instructions reach any `.got.plt` slot.
     pub arm_long: bool,
@@ -114,11 +116,12 @@ pub fn configure_plt_relocations(
     // AArch64's `bti c` and `autia1716` do not fit the 16-byte entry; like
     // GNU ld, every entry then takes 24 bytes.
     let aarch64 = arch.is_aarch64();
+    let entry_pads = ibt && !(aarch64 && protection.aarch64_shared);
     let entry_size = if retpoline {
         retpoline_entry
     } else if split_ibt {
         16
-    } else if aarch64 && (protection.pads || protection.pac) {
+    } else if aarch64 && (entry_pads || protection.pac) {
         24
     } else if arch.is_arm() && protection.arm_long && !protection.arm_thumb {
         20
@@ -143,6 +146,7 @@ pub fn configure_plt_relocations(
                 header_size,
                 entry_size,
                 ibt: false,
+                header_ibt: false,
                 pac: false,
                 retpoline: false,
                 thumb: false,
@@ -174,7 +178,8 @@ pub fn configure_plt_relocations(
             relocations: rela_plt,
             header_size,
             entry_size,
-            ibt: ibt && (aarch64 || x86),
+            ibt: entry_pads && (aarch64 || x86),
+            header_ibt: ibt && (aarch64 || x86),
             pac: protection.pac && aarch64,
             retpoline,
             thumb: arch.is_arm() && protection.arm_thumb,

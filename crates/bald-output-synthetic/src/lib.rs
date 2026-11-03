@@ -152,6 +152,7 @@ const _: [(); std::mem::size_of::<Option<(OutputSectionId, &'static [u8])>>()] =
 
 #[derive(Clone, Copy)]
 pub struct NoteLayout<'a> {
+    pub lld: bool,
     pub outsecs: &'a [OutputSection],
     pub gnu_property: Option<SectionValue<&'a [GnuProperty]>>,
     pub riscv_attributes: Option<SectionValue<&'a [u8]>>,
@@ -327,7 +328,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             let thunk = iplt.addr + layout.resolvers.len() as u64 * 16;
             let (code, ibt) = (&mut out[stub..], layout.ibt);
             if layout.arch == Arch::X86 {
-                let slot = if layout.pic { slot_addr - layout.got_base } else { slot_addr };
+                let slot = if layout.pic { slot_addr.wrapping_sub(layout.got_base) } else { slot_addr };
                 write_i386_iplt_stub(code, ibt, layout.pic, [stub_addr, slot, thunk]);
             } else {
                 write_x86_64_iplt_stub(code, ibt, [stub_addr, slot_addr, thunk]);
@@ -342,7 +343,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
             out[at] = 0xff;
             if layout.pic {
                 out[at + 1] = 0xa3; // jmp *disp(%ebx)
-                write32(out, at + 2, (slot_addr - layout.got_base) as u32);
+                write32(out, at + 2, slot_addr.wrapping_sub(layout.got_base) as u32);
             } else {
                 out[at + 1] = 0x25; // jmp *slot
                 write32(out, at + 2, slot_addr as u32);
@@ -567,10 +568,9 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         let o = note_offset(layout.outsecs, own, package.section);
         let json = package.value;
         write32(out, o, 4); // namesz "FDO\0"
-        // ld rounds the descriptor size up to the note's 4-byte padding
-        // rather than reporting the string's own length; readers take
-        // either, and matching ld keeps a byte comparison meaningful.
-        write32(out, o + 4, align_up(json.len() as u64 + 1, 4) as u32);
+        // GNU counts padding in n_descsz; LLD counts only the bytes and NUL.
+        let length = json.len() as u64 + 1;
+        write32(out, o + 4, if layout.lld { length } else { align_up(length, 4) } as u32);
         write32(out, o + 8, NT_FDO_PACKAGING_METADATA);
         out[o + 12..o + 16].copy_from_slice(b"FDO\0");
         out[o + 16..o + 16 + json.len()].copy_from_slice(json);

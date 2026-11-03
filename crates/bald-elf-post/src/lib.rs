@@ -80,8 +80,8 @@ fn build_gdb_index<'a>(
     input_pubs: Option<&InputPubs<'a>>,
     size_hint: &(dyn Fn(usize) + Sync),
     reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
-    (image, storage): (&[u8], &'a LinkStorage),
-    range_tombstone: Option<u64>,
+    (image, storage, lld): (&[u8], &'a LinkStorage, bool),
+    tombstones: [Option<u64>; 4],
 ) -> Result<Option<bald_output_gdb_reuse::Payload<'a>>> {
     let [info, abbrev, ranges, rnglists, addr, types, pubnames, pubtypes] = sources;
     let sections = DebugSections {
@@ -95,7 +95,8 @@ fn build_gdb_index<'a>(
         pubnames,
         pubtypes,
         zero_is_mapped,
-        range_tombstone,
+        range_tombstone: tombstones[0],
+        address_tombstones: [tombstones[1], tombstones[2], tombstones[3]],
     };
     if sections.info.is_empty() {
         diagnostics.warn(format_args!("--gdb-index: no .debug_info in the output, so no index was built"));
@@ -115,12 +116,12 @@ fn build_gdb_index<'a>(
             rust::Supplement::Declined(reason) => declined = format!("; name discovery declined: {reason}"),
         }
     }
-    if no_pubs {
+    if no_pubs && !lld {
         diagnostics.warn(format_args!(
             "--gdb-index: the inputs have no .debug_gnu_pubnames \
              (compile with -ggnu-pubnames); the index has no symbol table{declined}"
         ));
-    } else if !missing.is_empty() {
+    } else if !no_pubs && !missing.is_empty() {
         diagnostics.warn(format_args!(
             "--gdb-index: some compilation units lack GNU pubnames/pubtypes \
              (compile all sources with -ggnu-pubnames); omitting the incomplete \
@@ -157,8 +158,8 @@ fn add_gdb_index_in_place(
     input_pubs: Option<&InputPubs<'_>>,
     build_id: Option<RetainedBuildId>,
     reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
-    storage: &LinkStorage,
-    range_tombstone: Option<u64>,
+    (storage, lld): (&LinkStorage, bool),
+    tombstones: [Option<u64>; 4],
 ) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -195,8 +196,8 @@ fn add_gdb_index_in_place(
         input_pubs,
         &size_hint,
         reuse,
-        (&image, storage),
-        range_tombstone,
+        (&image, storage, lld),
+        tombstones,
     );
     // The prepared pages stay in the page cache; the index is written to
     // them through the tail mapping below.
@@ -332,20 +333,29 @@ pub fn post_process_debug(
     (cache, stats, storage): (bald_input_cache_state::CacheRead<'_>, bool, &LinkStorage),
 ) -> Result<()> {
     let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-debug-index").map(|session| (session, stats));
-    let range_tombstone = args
-        .linking
-        .z_flags
-        .dead_reloc
-        .iter()
-        .rev()
-        .find(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, b".debug_ranges"))
-        .map(|(_, value)| *value);
+    let tombstones = [b".debug_ranges".as_slice(), b".debug_info", b".debug_addr", b".debug_rnglists"].map(|name| {
+        args.linking
+            .z_flags
+            .dead_reloc
+            .iter()
+            .rev()
+            .find(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, name))
+            .map(|(_, value)| *value)
+    });
     let add_gdb_index = args.diagnostics.gdb_index;
     let separate_debug_file = args.diagnostics.separate_debug_file.as_deref();
     // The output is still at its working file until the link publishes it.
     let output = &*output_transaction.resolve(output);
     if add_gdb_index && !args.diagnostics.debug_names && separate_debug_file.is_none() {
-        return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id, reuse, storage, range_tombstone);
+        return add_gdb_index_in_place(
+            diagnostics,
+            output,
+            input_pubs,
+            build_id,
+            reuse,
+            (storage, args.linking.ld_lld),
+            tombstones,
+        );
     }
     let mut image = std::fs::read(output)
         .map_err(|error| io_msg(error, format!("cannot re-read {} to post-process it", output.display())))?;
@@ -363,8 +373,8 @@ pub fn post_process_debug(
             input_pubs,
             &|_| {},
             reuse,
-            (&image, storage),
-            range_tombstone,
+            (&image, storage, args.linking.ld_lld),
+            tombstones,
         )?
         .map(bald_output_gdb_reuse::Payload::into_vec)
     {

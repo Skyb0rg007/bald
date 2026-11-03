@@ -515,7 +515,7 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
         native_argv: _,
         inputs,
         lib_dirs,
-        as_needed: _,
+        as_needed,
         copy_needed: _,
         whole_archive: _,
         link_static,
@@ -551,6 +551,7 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
         aux_hash,
         standard_library_dirs,
         link_static,
+        as_needed,
     );
     let mut elf = elf;
     elf.linking.lld_bracket_error = lld_bracket_error;

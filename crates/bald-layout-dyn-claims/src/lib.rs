@@ -1,4 +1,5 @@
 //! Cold per-input dynamic-relocation ownership for GNU scripts.
+mod got;
 pub mod write;
 use anyhow::{Result, bail};
 use bald_elf_types::{Arch, SHF_ALLOC, SHT_REL, SHT_RELA};
@@ -23,6 +24,7 @@ pub struct Context<'a, 'link> {
     pub global_flags: &'a [u8],
     pub iplt: &'a IpltTable,
     pub deletions: &'a Deletions,
+    pub got_counts: (u64, u64),
 }
 
 #[cold]
@@ -157,9 +159,14 @@ pub fn configure<'link>(
             }
             Place::Discard => None,
         };
-        groups.groups.push(Group { source, section: payload, count, relative });
+        groups.groups.push(Group { source: Some(source), section: payload, count, relative });
         removed += count;
         removed_relative += relative;
+    }
+    if let Some(group) = got::configure(script, files[0], outsecs, plans, &mut replacements, cx.got_counts)? {
+        removed += group.count;
+        removed_relative += group.relative;
+        groups.groups.push(group);
     }
     if groups.groups.is_empty() {
         return Ok(());

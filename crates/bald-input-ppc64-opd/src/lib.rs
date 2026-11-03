@@ -268,7 +268,9 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
 
 impl Object {
     /// Old ELFv1 callers name the descriptor's code entry with a leading dot.
-    /// Preserve the descriptor binding and leave explicit code entries alone.
+    /// Preserve the descriptor binding for cross-object calls, but keep these
+    /// implementation aliases hidden: only the descriptor is a public ABI symbol.
+    /// Explicit code entries retain their original visibility.
     fn dot_entries(&mut self, out: &mut [u8], symtab: usize, opds: &[usize], len: &mut usize) -> Result<bool> {
         if opds.is_empty() {
             return Ok(false);
@@ -319,7 +321,7 @@ impl Object {
             alias.st_value = code.st_value.wrapping_add(entry.r_addend as u64);
             alias.st_info = (symbol.st_info & 0xf0) | bald_elf_types::STT_FUNC;
             alias.st_size = 0;
-            alias.st_other = symbol.st_other;
+            alias.st_other = (symbol.st_other & !3) | 2; // STV_HIDDEN: never export a synthetic code entry.
             aliases.push(alias);
             suffix.extend_from_slice(&dot);
             suffix.push(0);
@@ -733,6 +735,7 @@ mod tests {
                 .find(|s| c_str(&out, (headers[7].sh_offset + u64::from(s.st_name)) as usize) == name)
                 .unwrap();
             assert_eq!((alias.st_shndx, alias.st_value), (1, value));
+            assert_eq!(alias.st_other & 3, 2);
         }
 
         // Its relocations are sorted, rebased, and name `.TOC.`.

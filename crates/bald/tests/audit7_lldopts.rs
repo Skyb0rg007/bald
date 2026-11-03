@@ -135,6 +135,21 @@ fn lld_output_format_script_keeps_system_v_osabi() {
     let reference = osabi(Linker::Reference, "ref");
     assert_eq!(reference, 0, "LLD 23 writes ELFOSABI_NONE once OUTPUT_FORMAT fixed the target");
     assert_eq!(osabi(Linker::Bald, "bald"), reference, "EI_OSABI differs from LLD 23");
+    w.write("format.ld", "OUTPUT_FORMAT(elf64-x86-64)\n");
+    for inputs in [
+        vec![libc.to_str().unwrap()],
+        vec!["format.ld", libc.to_str().unwrap()],
+        vec![libc.to_str().unwrap(), "format.ld"],
+    ] {
+        let value = |linker, out| {
+            let mut args = vec!["-shared", "start.o"];
+            args.extend_from_slice(&inputs);
+            args.extend_from_slice(&["-o", out]);
+            w.ld_ok(linker, &args);
+            std::fs::read(w.path(out)).unwrap()[7]
+        };
+        assert_eq!(value(Linker::Bald, "bald-order"), value(Linker::Reference, "ref-order"), "{inputs:?}");
+    }
 }
 
 /// Severity: wrong-output. Input: compiler-generated (`#pragma comment(lib,
@@ -169,6 +184,20 @@ fn lld_dependent_library_follows_as_needed() {
     let reference = needed(Linker::Reference, "ref");
     assert!(reference.is_empty(), "LLD 23 drops the unused dependent library: {reference:?}");
     assert_eq!(needed(Linker::Bald, "bald"), reference, "DT_NEEDED differs from LLD 23");
+    for flags in [
+        vec!["--no-as-needed", "--as-needed"],
+        vec!["--as-needed", "--no-as-needed"],
+        vec!["--as-needed", "-u", "helper"],
+    ] {
+        let libraries = |linker, out| {
+            let mut args = vec!["-pie", "main.o", "-L."];
+            args.extend_from_slice(&flags);
+            args.extend_from_slice(&["-o", out]);
+            w.ld_ok(linker, &args);
+            w.needed(out)
+        };
+        assert_eq!(libraries(Linker::Bald, "bald-state"), libraries(Linker::Reference, "ref-state"), "{flags:?}");
+    }
 }
 
 /// Severity: wrong-output. Input: compiler-generated (`gcc -O2

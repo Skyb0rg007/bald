@@ -192,8 +192,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             let at = index;
             index += 1 + usize::from(symbol.aux_count);
             let class = symbol.storage_class;
-            // Section symbols and compiler temporaries start with
-            // `.` or `$`. Auxiliary records are not copied.
+            // Auxiliary section definitions are not named input symbols.
             if symbol.section_number <= 0
                 || !(class == IMAGE_SYM_CLASS_EXTERNAL
                     || (class == IMAGE_SYM_CLASS_STATIC || class == IMAGE_SYM_CLASS_LABEL && !inputs.referenced_only)
@@ -206,7 +205,13 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
                 continue;
             }
             let name = object.symbol_name(symbol);
-            if name.is_empty() || name.starts_with(b".") || name.starts_with(b"$") {
+            if name.is_empty()
+                || (inputs.referenced_only
+                    && class == IMAGE_SYM_CLASS_STATIC
+                    && symbol.aux_count != 0
+                    && symbol.sym_type == 0)
+                || (!inputs.referenced_only && (name.starts_with(b".") || name.starts_with(b"$")))
+            {
                 continue;
             }
             // An external definition resolution passed over (a duplicate,
@@ -286,7 +291,12 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
         }
     }
     if let Some(referenced) = &referenced {
-        linker.retain(|(name, ..)| referenced.contains(name.as_ref()));
+        linker.retain(|(name, ..)| {
+            referenced.contains(name.as_ref())
+                || name
+                    .strip_prefix(b"__imp_")
+                    .is_some_and(|bare| referenced.contains(bare) && inputs.import_thunks.contains_key(bare))
+        });
     }
     let prefiltered = if let Some(retain) = &table.retain
         && retain.len() < linker.len() / 4

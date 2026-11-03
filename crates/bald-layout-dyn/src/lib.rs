@@ -360,13 +360,14 @@ pub fn build_dynamic_shape(
             )?;
         }
     }
-    counts.relative += count_got_relative_relocations(
+    let got_relative = count_got_relative_relocations(
         files,
         dynamic.metadata().map(|metadata| metadata.glob_dat.as_slice()),
         &global_flags,
         &got,
         pic,
     );
+    counts.relative += got_relative;
     let ifunc_got = bald_reloc::ppc64_ifunc_got_count(opts.output.arch, files, &global_flags, &got);
     counts.relative -= if pic { ifunc_got } else { 0 };
     counts.symbolic += ifunc_got;
@@ -464,6 +465,23 @@ pub fn build_dynamic_shape(
         && !opts.output.lld
         && let Some(info) = dyn_info.as_mut()
     {
+        let got_counts = if opts.output.arch == bald_elf_types::Arch::X86 {
+            {
+                let relative = if relr.enabled { 0 } else { got_relative };
+                let tls = bald_layout_dyn_got::count_tls_relocations(
+                    &got,
+                    opts.output.shared,
+                    opts.output.shared || info.layout.interp_sec.is_some(),
+                    |target| {
+                        matches!(target, bald_got_types::GotTarget::Global(g)
+                            if global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
+                    },
+                );
+                (relative + got.import_slot_count(&info.metadata.glob_dat) as u64 + tls, relative)
+            }
+        } else {
+            (0, 0)
+        };
         bald_layout_dyn_claims::configure(
             opts.script,
             files,
@@ -482,6 +500,7 @@ pub fn build_dynamic_shape(
                 global_flags: &global_flags,
                 iplt: &iplt,
                 deletions,
+                got_counts,
             },
         )?;
     }

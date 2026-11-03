@@ -140,10 +140,12 @@ pub fn reserve<'a>(
                     let off = reloc.virtual_address as usize;
                     ensure!(
                         opts.gnu_symbols
-                            && !prepared.i386
                             && !prepared.arm64
-                            && reloc.rtype == IMAGE_REL_AMD64_ADDR64
-                            && object.section_data(section)[off..off + 8] == [0; 8],
+                            && (prepared.i386 && reloc.rtype == bald_coff_types::IMAGE_REL_I386_DIR32
+                                || !prepared.i386 && reloc.rtype == IMAGE_REL_AMD64_ADDR64)
+                            && object.section_data(section)[off..off + if prepared.i386 { 4 } else { 8 }]
+                                .iter()
+                                .all(|&byte| byte == 0),
                         "auto-import of `{display}` requires runtime pseudo-relocations; remove --disable-runtime-pseudo-reloc"
                     );
                     table.loader.get_or_insert_with(Default::default).push(

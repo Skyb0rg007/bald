@@ -228,7 +228,10 @@ impl RelocScan for I386 {
             R_386_PC32 => {
                 if let Some(g) = s.pc_relative_dso(bald_elf_i386::rtype_name)? {
                     match pc32_import(*s, g, *writable) {
-                        Pc32::Loader => out.loader_word(s, g),
+                        Pc32::Loader => {
+                            out.has_pc_relative_imports = true;
+                            out.loader_word(s, g);
+                        }
                         Pc32::Plt => out.call(s),
                         Pc32::Address => out.address_import(g),
                     }

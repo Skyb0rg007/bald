@@ -4,7 +4,8 @@ use bald_layout_merge_types::OutputSectionId;
 
 #[derive(Clone, Debug)]
 pub struct Group {
-    pub source: InputSectionId,
+    /// None identifies the linker's generated GOT relocation input.
+    pub source: Option<InputSectionId>,
     /// None for a discarded generated relocation input.
     pub section: Option<OutputSectionId>,
     pub count: u64,

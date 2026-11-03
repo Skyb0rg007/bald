@@ -639,6 +639,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         section_start: &args.elf.layout.section_start,
         sections: args.elf.script.script_sections.as_deref(),
         force_common: args.elf.linking.force_common,
+        force_group_allocation: args.elf.script.force_group_allocation,
         sort_common: args.elf.linking.sort_common,
     };
     Ok(Options { stats: args.common.stats, target, image, sections, dynamic, symbols, script })

@@ -100,7 +100,7 @@ pub fn run<'a>(
         let mut image_dot = opts.image_base + headers;
         let mut current = None;
         let mut claimed: Vec<Vec<bool>> = objects.iter().map(|o| vec![false; o.sections.len()]).collect();
-        let mut synthetic_claimed = [false; 3];
+        let mut synthetic_claimed = [false; 4];
         let mut cursors = FxHashMap::default();
         for command in crate::statements::ordered(p, script) {
             let (command_index, command) = match command {
@@ -305,6 +305,8 @@ pub fn run<'a>(
                                         .zip(p.edata_plan.as_ref())
                                         .map(|(id, plan)| (b".edata".as_slice(), (id, p.edata_offset, plan.size))),
                                     p.script_reloc.map(|t| (b".reloc".as_slice(), t)),
+                                    bald_pe_script_synthetic::debug_table(p, opts)
+                                        .map(|(name, id, off, size)| (name, (id, off, size))),
                                 ];
                                 for (ti, table) in tables.into_iter().enumerate() {
                                     if let Some((name, (owner, off, size))) = table
@@ -393,7 +395,27 @@ fn assign<'a>(
     };
     let out = match kind {
         SymbolSection::Absolute => None,
-        SymbolSection::Dot => env.current,
+        SymbolSection::Dot => env.current.or_else(|| {
+            // A top-level dot assignment can precede the first output or
+            // move into the gap before another. Retain its section provenance
+            // so PE address fields receive base relocations.
+            env.prepared
+                .order
+                .iter()
+                .copied()
+                .find(|id| {
+                    let section = &env.prepared.outsecs[id.index()];
+                    let start = env.base + section.rva;
+                    value >= start && value < start + section.size
+                })
+                .or_else(|| {
+                    env.prepared
+                        .order
+                        .iter()
+                        .copied()
+                        .find(|id| env.base + env.prepared.outsecs[id.index()].rva >= value)
+                })
+        }),
         SymbolSection::DotIn(SectionRef::Output(id))
         | SymbolSection::BodyDot(SectionRef::Output(id))
         | SymbolSection::Section(SectionRef::Output(id))

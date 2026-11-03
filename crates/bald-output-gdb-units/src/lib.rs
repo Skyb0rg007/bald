@@ -24,6 +24,15 @@ pub struct DebugSections<'a> {
     pub zero_is_mapped: bool,
     /// Configured discarded-address marker in legacy range lists.
     pub range_tombstone: Option<u64>,
+    /// Configured markers in `.debug_info`, `.debug_addr`, and `.debug_rnglists`.
+    pub address_tombstones: [Option<u64>; 3],
+}
+
+impl DebugSections<'_> {
+    fn address(&self, address: u64, width: u8, section: usize) -> u64 {
+        let max = if width == 8 { u64::MAX } else { u64::from(u32::MAX) };
+        if self.address_tombstones[section].is_some_and(|marker| address == marker & max) { max } else { address }
+    }
 }
 
 /// A unit header, as far as the index cares about it.
@@ -209,11 +218,11 @@ fn decoded_ranges(
             _ => return None,
         };
         trace(3, at, width, value.is_some());
-        value
+        value.map(|address| sections.address(address, unit.addr_size, 1))
     };
     let mut resolve = |v: Value| -> Option<u64> {
         match v {
-            Value::Addr(a) => Some(a),
+            Value::Addr(a) => Some(sections.address(a, unit.addr_size, 0)),
             Value::Num(n) | Value::AddrIndex(n) => addrx(n),
             Value::Other | Value::RangeIndex(_) => None,
         }
@@ -346,13 +355,17 @@ fn read_rnglists(
     let offset = usize::try_from(offset).map_err(|e| int_context(e, "DWARF rnglists offset exceeds usize"))?;
     let mut r = Reader::at(sections.rnglists, offset)?.with_endian(sections.endian);
     let addr = |r: &mut Reader<'_>| -> Result<u64> {
-        Ok(match addr_size {
-            8 => r.u64()?,
-            4 => u64::from(r.u32()?),
-            n => {
-                return Err(bald_error::unsupported(format!("unsupported DWARF address size {n}")));
-            }
-        })
+        Ok(sections.address(
+            match addr_size {
+                8 => r.u64()?,
+                4 => u64::from(r.u32()?),
+                n => {
+                    return Err(bald_error::unsupported(format!("unsupported DWARF address size {n}")));
+                }
+            },
+            addr_size,
+            2,
+        ))
     };
     loop {
         match r.u8()? {

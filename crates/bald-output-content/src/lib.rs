@@ -105,6 +105,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 unapplied: !apply_dynamic_relocs && (sections.rela_iplt.is_some() || layout.dynamic.info.is_some()),
             }),
             notes: NoteLayout {
+                lld: layout.target.lld,
                 arch: layout.target.arch,
                 outsecs: &layout.sections.outsecs,
                 gnu_property: layout

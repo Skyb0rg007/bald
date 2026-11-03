@@ -804,7 +804,9 @@ impl<'link> FragMap<'link> {
             // first needed it, while the others waited: a large index is
             // built in parallel ranges, each starting from a binary search.
             const RANGE: usize = 1 << 14;
-            let parallel = nb >= 4 * RANGE && rayon::current_num_threads() > 1;
+            let workers = RadixWorkers::reserve(if nb >= 4 * RANGE { nb.div_ceil(RANGE) } else { 1 });
+            let range =
+                if workers.0 == 0 { RANGE } else { nb.div_ceil(workers.0 + 1).div_ceil(BLOCK_BUCKETS) * BLOCK_BUCKETS };
             if self.compact_bucket {
                 let nc = nb.div_ceil(BLOCK_BUCKETS);
                 let mut fine: Vec<u16> = Vec::with_capacity(nb);
@@ -830,13 +832,17 @@ impl<'link> FragMap<'link> {
                         slot.write(delta as u16);
                     }
                 };
-                if parallel {
-                    use rayon::prelude::*;
-                    fine_slots
-                        .par_chunks_mut(RANGE)
-                        .zip(coarse_slots.par_chunks_mut(RANGE / BLOCK_BUCKETS))
-                        .enumerate()
-                        .for_each(|(range, (fine, coarse))| fill(range * RANGE, fine, coarse));
+                if workers.0 != 0 {
+                    std::thread::scope(|scope| {
+                        let mut chunks =
+                            fine_slots.chunks_mut(range).zip(coarse_slots.chunks_mut(range / BLOCK_BUCKETS));
+                        let first = chunks.next().unwrap();
+                        for (index, (fine, coarse)) in chunks.enumerate() {
+                            let fill = &fill;
+                            scope.spawn(move || fill((index + 1) * range, fine, coarse));
+                        }
+                        fill(0, first.0, first.1);
+                    });
                 } else {
                     fill(0, fine_slots, coarse_slots);
                 }
@@ -861,9 +867,16 @@ impl<'link> FragMap<'link> {
                     slot.write(fi as u32);
                 }
             };
-            if parallel {
-                use rayon::prelude::*;
-                slots.par_chunks_mut(RANGE).enumerate().for_each(|(range, slots)| fill(range * RANGE, slots));
+            if workers.0 != 0 {
+                std::thread::scope(|scope| {
+                    let mut chunks = slots.chunks_mut(range);
+                    let first = chunks.next().unwrap();
+                    for (index, slots) in chunks.enumerate() {
+                        let fill = &fill;
+                        scope.spawn(move || fill((index + 1) * range, slots));
+                    }
+                    fill(0, first);
+                });
             } else {
                 fill(0, slots);
             }
@@ -871,6 +884,36 @@ impl<'link> FragMap<'link> {
             unsafe { bucket.set_len(nb) };
             PreparedOffsetMap::wide(storage.retain(bucket).as_slice())
         })
+    }
+}
+
+// Rayon may steal another lookup while its current job holds this map's Once.
+// Isolated fills cannot reenter it. Share one bounded auxiliary thread budget
+// across maps, and let competing initializers fill serially rather than wait.
+static RADIX_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct RadixWorkers(usize);
+impl RadixWorkers {
+    fn reserve(ranges: usize) -> Self {
+        use std::sync::atomic::Ordering::Relaxed;
+        if ranges <= 1 {
+            return Self(0);
+        }
+        let budget = rayon::current_num_threads().saturating_sub(1);
+        let mut reserved = 0;
+        if ranges > 1 {
+            let _ = RADIX_WORKERS.fetch_update(Relaxed, Relaxed, |active| {
+                reserved = ranges.saturating_sub(1).min(budget.saturating_sub(active));
+                Some(active + reserved)
+            });
+        }
+        Self(reserved)
+    }
+}
+impl Drop for RadixWorkers {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            RADIX_WORKERS.fetch_sub(self.0, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 

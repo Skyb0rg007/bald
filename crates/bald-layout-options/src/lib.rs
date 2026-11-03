@@ -197,6 +197,7 @@ pub struct ScriptOptions<'a> {
     pub section_start: &'a [(String, u64)],
     pub sections: Option<&'a bald_script_sections::Sections>,
     pub force_common: bool,
+    pub force_group_allocation: bool,
     pub sort_common: bald_args_elf::SortCommon,
 }
 

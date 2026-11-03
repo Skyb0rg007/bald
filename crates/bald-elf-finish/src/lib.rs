@@ -14,6 +14,7 @@ use bald_output_policy::memory::PRODUCTION;
 use bald_process_lifetime::{LinkLifetime, ProcessLifetime};
 use bald_resolve_comdat::dedup_comdats;
 use bald_resolve_shards::resolve_phase1;
+mod gc_report;
 pub fn finish_link_expanded<'link>(
     input_context: &bald_input_load::InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -475,6 +476,7 @@ pub fn finish_link_expanded<'link>(
             },
         )?;
         timer.phase("layout");
+        gc_report::merge_sections(args, &files, &discarded, &bin.merge_inputs, &bin.merge)?;
         let scheme =
             bald_elf_partial_policy::compression(args.elf.layout.compress_debug, &args.elf.layout.compress_rules);
         let compress = args.elf.layout.compress_debug != bald_args_elf::DebugCompress::None
@@ -638,6 +640,7 @@ pub fn finish_link_expanded<'link>(
         args,
     )?;
     timer.phase("layout");
+    gc_report::merge_sections(args, &files, &discarded, &layout.sections.merge_inputs, &layout.sections.merge)?;
     if arch.is_aarch64() {
         bald_gnu_properties::report_dynamic(
             diagnostics,

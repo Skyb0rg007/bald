@@ -325,9 +325,10 @@ pub fn section_sym_value(
     // A symbol's position within a relaxed section moves down by the bytes
     // deleted before it (identity for every non-relaxed section).
     // A malformed st_value wraps, as it always did in release builds.
-    Ok(osec.addr.wrapping_add(p.offset).wrapping_add(
+    let value = osec.addr.wrapping_add(p.offset).wrapping_add(
         deletions.remap(InputSectionId::new(origin.file, SectionId::from_usize_unchecked(shndx)), sym.st_value),
-    ))
+    );
+    Ok(if obj.elf32 { value as u32 as u64 } else { value })
 }
 
 /// Only special placement tags need collected-fragment lookup. Keep this

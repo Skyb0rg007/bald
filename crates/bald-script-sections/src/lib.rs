@@ -517,7 +517,7 @@ impl Sections {
         flags: u64,
     ) -> Option<Place<'_>> {
         // Nothing in the script names anything like this section.
-        if self.bloom & name_bit(section) == 0 || self.default_precedes && default_input(section) {
+        if self.bloom & name_bit(section) == 0 || self.default_precedes && !self.lld && default_input(section) {
             return None;
         }
         let writable = flags & SHF_WRITE != 0;
@@ -573,7 +573,10 @@ impl Sections {
     /// answer to [`Self::decide_constraints`].
     pub fn constrained_matches<'f>(&self, file: impl Into<Source<'f>>, section: &[u8], flags: u64) -> Option<Vec<u32>> {
         let file = file.into();
-        if !self.constrained || self.bloom & name_bit(section) == 0 || self.default_precedes && default_input(section) {
+        if !self.constrained
+            || self.bloom & name_bit(section) == 0
+            || self.default_precedes && !self.lld && default_input(section)
+        {
             return None;
         }
         let mut met: Vec<u32> = Vec::new();

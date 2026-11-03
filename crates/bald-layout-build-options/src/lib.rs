@@ -22,7 +22,8 @@ where
         .with_gdb_only(opts.sections.strip_debug_gdb),
         mode: bald_layout_default_names::LinkMode::new(opts.image.relocatable, opts.dynamic.lld_exports)
             .with_shared(opts.image.shared)
-            .with_merge_sections(opts.sections.merge_sections),
+            .with_merge_sections(opts.sections.merge_sections)
+            .with_group_allocation(opts.script.force_group_allocation),
         notes: bald_layout_bin_names::NotePolicy::new(
             if opts.image.relocatable {
                 if opts.dynamic.lld_exports {

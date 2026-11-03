@@ -681,7 +681,7 @@ pub fn write<'link>(
     if sh4 {
         plan.out_relas.iter_mut().flatten().for_each(|r| r.r_addend = 0);
     }
-    bald_output_rel_metadata::write(bin, &layout.sections, note_offsets, arch, &mut output)?;
+    bald_output_rel_metadata::write(bin, &layout.sections, note_offsets, arch, options.lld, &mut output)?;
     write_payload_tables(&plan, &layout, &bin.outsecs.secs, &mut output)?;
     let osabi = if !options.lld
         && osabi == 0

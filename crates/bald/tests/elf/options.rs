@@ -325,10 +325,18 @@ fn icf_reporting_keep_unique_and_segment_shaping() {
     let report = String::from_utf8_lossy(&out.stdout);
     assert!(!report.contains("twin_b"), "--keep-unique did not keep it: {report}");
 
-    // Segment shaping needs read-only data to form a separate R segment.
+    // LLD segment shaping needs read-only data to form a separate R segment.
+    // GNU's --no-rosegment is already its default and has different semantics.
     t.compile("shaping.s", ".section .rodata\n.long 1\n", &[]);
-    let plain = load_segments(&t.link_ok(&[]));
-    let merged = load_segments(&t.link_ok(&["--no-rosegment"]));
+    let driver = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &driver).unwrap();
+    let shape = |flags: &[&str]| {
+        let image = t.path("shaping.out");
+        output_ok(Command::new(&driver).arg("-o").arg(&image).args(flags).args(&t.objects), "ld.lld segment shaping");
+        load_segments(&image)
+    };
+    let plain = shape(&[]);
+    let merged = shape(&["--no-rosegment"]);
     assert!(merged.len() < plain.len(), "--no-rosegment did not merge anything: {plain:x?} -> {merged:x?}");
     let exe = t.link_ok(&["--spare-program-headers=3"]);
     assert_eq!(run(&exe).status.code(), Some(0));

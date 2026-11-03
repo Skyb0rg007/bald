@@ -48,6 +48,7 @@ pub fn load<'link>(
     }
     let preceding = dylibs_preceding_members(&loaded);
     let mut state = partition_loaded_inputs(loaded);
+    let explicit_members = state.archive_members.len();
     state.hidden_archives = hidden_archives(input_context, &request)?;
     let explicit_dylibs = state.dylibs.len();
     let mut foreign_objects = Vec::new();
@@ -126,7 +127,15 @@ pub fn load<'link>(
     // LTO already resolves the joint native/IR closure with original input
     // positions. Only native-only links need the cached native extractor.
     if state.input_order.is_none() {
-        let preceding = preceding.filter(|p| p.len() == state.archive_members.len());
+        let preceding = if state.archive_members.len() > explicit_members && !state.dylibs.is_empty() {
+            // Auto-linked archives are registered after all command-line
+            // libraries, including dylibs that follow the requesting object.
+            let mut preceding = preceding.unwrap_or_else(|| vec![0; explicit_members]);
+            preceding.resize(state.archive_members.len(), state.dylibs.len());
+            Some(preceding)
+        } else {
+            preceding
+        };
         let first_exporters = match &preceding {
             Some(preceding) => {
                 dylib_first_exporters(input_context, &state, &request, (preceding, target_cputype), &[])?
@@ -612,15 +621,7 @@ fn add_autolinked_libraries<'link>(
             }
             // -force_load_swift_libs: lld loads `-lswift*` archives whole.
             let whole = !framework && request.options.force_load_swift_libs && name.starts_with("swift");
-            let loaded = load_resolved_input(
-                input_context,
-                &path,
-                whole,
-                false,
-                target,
-                request.options.objc_load,
-                diagnostics,
-            )?;
+            let loaded = load_resolved_input(input_context, &path, whole, false, target, false, diagnostics)?;
             if matches!(&loaded, LoadedInput::Dylib(..)) {
                 dylib_options.insert(path, (!framework, name.to_owned()));
             }

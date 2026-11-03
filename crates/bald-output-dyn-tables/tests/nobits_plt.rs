@@ -105,6 +105,7 @@ fn each_omitted_stream_preserves_all_backed_streams_on_every_architecture() {
                 header_size: header,
                 entry_size: entry,
                 ibt,
+                header_ibt: ibt,
                 pac,
                 retpoline,
             };

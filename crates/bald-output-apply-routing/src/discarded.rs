@@ -50,7 +50,7 @@ fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)], lld: bool) -> Optio
     Some(if lld && name == b".debug_names" {
         u64::MAX
     } else {
-        u64::from(matches!(name, b".debug_ranges" | b".debug_loc"))
+        u64::from(name == b".debug_ranges" || lld && name == b".debug_loc")
     })
 }
 pub fn folded_target(
@@ -133,6 +133,9 @@ mod tests {
         assert_eq!(named_tombstone(b".debug_names", &[], true), Some(u64::MAX));
         assert_eq!(named_tombstone(b".zdebug_names", &[], true), Some(u64::MAX));
         assert_eq!(named_tombstone(b".debug_names", &[], false), Some(0));
+        assert_eq!(named_tombstone(b".debug_loc", &[], false), Some(0));
+        assert_eq!(named_tombstone(b".zdebug_loc", &[], false), Some(0));
+        assert_eq!(named_tombstone(b".debug_ranges", &[], false), Some(1));
         let rules = [(".debug_*".to_owned(), 42)];
         assert_eq!(named_tombstone(b".zdebug_info", &rules, true), Some(42));
         assert_eq!(named_tombstone(b".zdebug_ranges", &rules, true), Some(42));

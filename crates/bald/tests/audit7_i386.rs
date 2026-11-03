@@ -300,16 +300,18 @@ fn i386_gnu_script_keeps_got_slot_relocations_named_rel_got() {
         let fields: Vec<&str> = got.split_whitespace().collect();
         let at = fields.iter().position(|w| *w == ".got").unwrap();
         let addr = u64::from_str_radix(fields[at + 2], 16).unwrap();
+        let size = u64::from_str_radix(fields[at + 4], 16).unwrap();
         let dump = run_ok(Command::new("llvm-objdump").args(["-s", "-j", ".got"]).arg(&image), "llvm-objdump");
         let mut words = Vec::new();
         for line in dump.lines().filter(|l| l.starts_with(' ')) {
             let mut parts = line.split_whitespace();
             let Some(base) = parts.next().and_then(|a| u64::from_str_radix(a, 16).ok()) else { continue };
             for (i, chunk) in parts.take(4).enumerate() {
-                if chunk.len() != 8 {
-                    continue;
+                if chunk.len() != 8 || base + 4 * i as u64 >= addr + size {
+                    break;
                 }
-                let b = u32::from_str_radix(chunk, 16).unwrap().to_be_bytes();
+                let Ok(word) = u32::from_str_radix(chunk, 16) else { break };
+                let b = word.to_be_bytes();
                 words.push((base + 4 * i as u64, u32::from_le_bytes(b)));
             }
         }
@@ -408,9 +410,9 @@ fn i386_pie_iplt_slot_below_the_got_base_links() {
         .and_then(|l| u64::from_str_radix(l.split_whitespace().next()?, 16).ok())
         .expect("R_386_IRELATIVE");
     let disasm = run_ok(Command::new("llvm-objdump").arg("-d").arg(&image), "llvm-objdump");
-    let disp = disasm
+    let displacements: Vec<_> = disasm
         .lines()
-        .find_map(|l| {
+        .filter_map(|l| {
             let operand = l.split("jmpl\t*").nth(1)?.strip_suffix("(%ebx)")?;
             let (negative, hex) = match operand.strip_prefix('-') {
                 Some(rest) => (true, rest),
@@ -419,6 +421,12 @@ fn i386_pie_iplt_slot_below_the_got_base_links() {
             let value = i64::from_str_radix(hex.strip_prefix("0x")?, 16).ok()?;
             Some(if negative { -value } else { value })
         })
-        .expect("jmpl *disp(%ebx) stub");
-    assert_eq!(got.wrapping_add_signed(disp), slot, "stub does not reach the IRELATIVE slot:\n{disasm}");
+        .collect();
+    assert!(!displacements.is_empty(), "jmpl *disp(%ebx) stub missing:\n{disasm}");
+    // GNU's preceding PLT0 trampoline also jumps through %ebx; the IFUNC
+    // stub must reach this resolver's IRELATIVE slot, rather than PLT0's.
+    assert!(
+        displacements.iter().any(|&disp| got.wrapping_add_signed(disp) == slot),
+        "stub does not reach the IRELATIVE slot:\n{disasm}"
+    );
 }

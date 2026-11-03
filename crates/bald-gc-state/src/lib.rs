@@ -1,3 +1,4 @@
+mod debug;
 pub mod global_merge;
 pub mod script_frames;
 use bald_gc_pre::GcPre;
@@ -185,6 +186,7 @@ pub fn sweep_metadata(
 ) {
     use bald_elf_types::{SHF_ALLOC, SHT_NOTE};
     let mut dropped = Vec::new();
+    let mut debug_candidates = Vec::new();
     for (file, object) in files.iter().enumerate() {
         // GNU keeps ungrouped special sections only for objects with live code/data.
         let has_live_alloc = object.sections.iter().enumerate().any(|(section, header)| {
@@ -201,7 +203,13 @@ pub fn sweep_metadata(
                     && object.sec_class[section].named()
                     && !live.get(InputSectionId::from_usize_unchecked(file, section))
                 {
-                    discarded[file].get_or_insert_with(|| vec![false; object.sections.len()])[section] = true;
+                    if bald_layout_bin_names::gnu_debugging_section(object.section_name(header)) {
+                        if !discarded[file].as_ref().is_some_and(|mask| mask[section]) {
+                            debug_candidates.push(InputSectionId::from_usize_unchecked(file, section));
+                        }
+                    } else {
+                        discarded[file].get_or_insert_with(|| vec![false; object.sections.len()])[section] = true;
+                    }
                 }
             }
         }
@@ -253,6 +261,9 @@ pub fn sweep_metadata(
     }
     for (file, section) in dropped {
         discarded[file].get_or_insert_with(|| vec![false; files[file].sections.len()])[section] = true;
+    }
+    if !debug_candidates.is_empty() {
+        debug::sweep(pre, live, files, resolution, discarded, debug_candidates);
     }
 }
 

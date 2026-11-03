@@ -4,6 +4,7 @@
 //! breakpoint) decodes ARM code, Thumb code and literal words in each as
 //! what they are, rather than in the state of the code before them.
 mod thunks;
+mod wide;
 
 use bald_aarch64_errata_types::PatchKind;
 use bald_elf_arm::branch::{ThunkStyle, thunk_mapping};
@@ -32,7 +33,15 @@ pub fn map_stubs<'link>(
     (files, resolution): (&[FileRef<'link>], &Resolution<'link>),
     emit_symtab: bool,
 ) {
-    if !layout.target.arch.is_arm() || !emit_symtab {
+    if !emit_symtab {
+        return;
+    }
+    if layout.target.arch.is_aarch64() || layout.target.arch.is_ppc64() {
+        let symbols = wide::symbols(layout, storage, files, resolution);
+        append_symbols(layout, storage, symbols);
+        return;
+    }
+    if !layout.target.arch.is_arm() {
         return;
     }
     let outsecs = &layout.sections.outsecs;
@@ -111,6 +120,14 @@ pub fn map_stubs<'link>(
         };
         symbols.push((symbol, name));
     }
+    append_symbols(layout, storage, symbols);
+}
+
+fn append_symbols<'link>(
+    layout: &mut Layout<'link>,
+    storage: &'link bald_input_storage::LinkStorage,
+    symbols: Vec<(bald_elf_abi::Sym, &'link [u8])>,
+) {
     if symbols.is_empty() {
         return;
     }

@@ -296,6 +296,7 @@ fn dependent_library_inputs<'link>(
     live: Option<&[bool]>,
     command_inputs: &[Input<'_>],
     link_static: bool,
+    as_needed: bool,
     raw: &[RawInput<'link>],
 ) -> Result<Vec<Input<'static>>> {
     let mut named: Vec<String> = Vec::new();
@@ -367,7 +368,7 @@ fn dependent_library_inputs<'link>(
             kind: InputKind::Lib(name),
             direct: false,
             script_applied: false,
-            as_needed: false,
+            as_needed,
             copy_needed: false,
             weak: false,
             whole_archive: false,
@@ -448,8 +449,14 @@ impl DependentLibraries {
         loop {
             let scan = source.take().unwrap_or(raw);
             let live = bald_resolve_extract::select_live_raw(input_context.storage(), scan, roots)?;
-            let mut extra =
-                dependent_library_inputs(input_context.storage(), live.as_deref(), command_inputs, link_static, scan)?;
+            let mut extra = dependent_library_inputs(
+                input_context.storage(),
+                live.as_deref(),
+                command_inputs,
+                link_static,
+                args.elf.linking.ld_lld && args.elf.linking.late_as_needed,
+                scan,
+            )?;
             extra.retain(|input| match &input.kind {
                 InputKind::Lib(name) => self.seen.get_or_insert_with(Default::default).insert(name.clone()),
                 InputKind::File(_) | InputKind::NativeFile(_) | InputKind::ScriptFile(_) | InputKind::Framework(_) => {

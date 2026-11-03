@@ -2,11 +2,31 @@
 //! Insert generated contributions through the same input rules as COFF sections.
 use anyhow::Result;
 use bald_coff::CoffObject;
-use bald_pe_write_plan::{OutSec, PeOptions};
+use bald_pe_write_plan::{DebugPlan, OutSec, PeOptions};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use bald_script_sections::{Command, SecCommand};
 use rustc_hash::FxHashMap;
+pub fn debug_table(p: &Prepared<'_>, opts: &PeOptions) -> Option<(&'static [u8], OutputSectionId, u64, u64)> {
+    let plan = p.debug_plan.as_ref()?;
+    let name = if opts.separate_debug_directory {
+        b".cvinfo".as_slice()
+    } else if opts.gnu_debug_directory {
+        b".buildid".as_slice()
+    } else {
+        b".rdata".as_slice()
+    };
+    let end = plan.cet_off.map_or(plan.record_off + u64::from(plan.record_size), |off| off + 4);
+    Some((name, plan.out, plan.directory_off, end - plan.directory_off))
+}
+pub fn move_debug(plan: &mut Option<DebugPlan>, out: OutputSectionId, offset: u64) {
+    if let Some(plan) = plan {
+        plan.record_off = offset + (plan.record_off - plan.directory_off);
+        plan.cet_off = plan.cet_off.map(|old| offset + (old - plan.directory_off));
+        plan.directory_off = offset;
+        plan.out = out;
+    }
+}
 pub fn reserve_reloc(p: &mut Prepared<'_>, size: u64) {
     let id = OutputSectionId::from_usize_unchecked(p.outsecs.len());
     p.outsecs.push(OutSec {
@@ -35,6 +55,9 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
     }
     if let Some((id, off, size)) = p.script_reloc {
         tables.push((b".reloc".as_slice(), id, off, size, 2));
+    }
+    if let Some((name, id, off, size)) = debug_table(p, opts) {
+        tables.push((name, id, off, size, 3));
     }
     let mut matched = vec![false; tables.len()];
     // Remove only contributions actually claimed by a script. Orphan tables
@@ -141,7 +164,8 @@ pub fn place(p: &mut Prepared<'_>, objects: &[CoffObject<'_>], opts: &PeOptions)
                                     p.edata_idx = Some(id);
                                     p.edata_offset = cursor;
                                 }
-                                _ => p.script_reloc = Some((id, cursor, size)),
+                                2 => p.script_reloc = Some((id, cursor, size)),
+                                _ => move_debug(&mut p.debug_plan, id, cursor),
                             }
                             // Remove the original private output after moving its contribution.
                             if source != id && p.outsecs[source.index()].size == 0 {

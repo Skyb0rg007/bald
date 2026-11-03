@@ -72,7 +72,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             storage.with_arena(|arena| arena.slice(obj.sections.len(), Placement { out_sec: DROPPED, offset: 0 }));
         let comdat_mask = discarded[file_idx].as_deref();
         let mut group_member = vec![false; obj.sections.len()];
-        if relocatable {
+        if opts.mode.preserves_groups() {
             for (gsec, _) in obj.sections.iter().enumerate().filter(|(_, shdr)| shdr.sh_type == SHT_GROUP) {
                 let content = obj.group_content(storage, gsec)?;
                 let survives = !content.members.iter().any(|&m| comdat_mask.is_some_and(|msk| msk[m.index()]));

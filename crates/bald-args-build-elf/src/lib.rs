@@ -24,6 +24,7 @@ pub fn build_elf_args(
     aux_hash: u64,
     standard_library_dirs: bool,
     late_static: bool,
+    late_as_needed: bool,
 ) -> ElfArgs {
     let ElfBuildStates { layout, link, dynamic, diagnostics, script, optimization } = states;
     let ElfLayoutState {
@@ -259,6 +260,7 @@ pub fn build_elf_args(
             standard_library_dirs: standard_library_dirs && !replaces_default_script,
             static_mode,
             late_static,
+            late_as_needed,
             undef_action,
             noinhibit_exec,
             verbose,

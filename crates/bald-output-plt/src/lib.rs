@@ -148,7 +148,7 @@ pub fn write_plt_aarch64(
     out: &mut [u8],
     symbols: PltSymbols<'_>,
     [plt, gp, rp]: [&OutputSection; 3],
-    pads: bool,
+    (header_pads, pads): (bool, bool),
     pac: bool,
 ) {
     use bald_aarch64_encoding::{AUTIA1716, BTI_C, NOP};
@@ -168,8 +168,8 @@ pub fn write_plt_aarch64(
             write32(out, at + k * 4, word);
         }
     }
-    // `bti c` leads PLT0 and each entry; what follows shifts by its slot.
-    let lead = usize::from(pads);
+    // Header and entry landing-pad policies differ for GNU shared libraries.
+    let lead = usize::from(header_pads);
 
     // PLT0 targets .got.plt[2] (the loader-filled resolver).
     let got2 = gp.addr + 2 * 8;
@@ -184,6 +184,7 @@ pub fn write_plt_aarch64(
     ]);
     put(out, plt.offset.get() as usize, &plt0);
 
+    let lead = usize::from(pads);
     let entry_size = if pads || pac { 24 } else { 16 };
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + 32 + i as u64 * entry_size;

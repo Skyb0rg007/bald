@@ -14,7 +14,7 @@ fn dead_dwarf5_ranges_do_not_overflow_or_hide_later_live_ranges() {
     for width in [4, 8] {
         let max = if width == 8 { u64::MAX } else { u64::from(u32::MAX) };
         for endian in [Endian::Little, Endian::Big] {
-            for dead in [max, max - 1] {
+            for dead in [max, max - 1, 0x7000] {
                 for kind in [3, 4, 7] {
                     let mut rnglists = Vec::new();
                     let mut addr = vec![0; 8];
@@ -43,6 +43,7 @@ fn dead_dwarf5_ranges_do_not_overflow_or_hide_later_live_ranges() {
                         abbrev: &[1, 0x11, 0, 0x55, 0x17, 0, 0, 0],
                         rnglists: &rnglists,
                         addr: &addr,
+                        address_tombstones: [Some(0x7000); 3],
                         ..DebugSections::default()
                     };
                     let unit = Unit {
@@ -58,6 +59,55 @@ fn dead_dwarf5_ranges_do_not_overflow_or_hide_later_live_ranges() {
                         end_offset: 5,
                     };
                     assert_eq!(unit_ranges(&sections, &unit).unwrap(), [(0x1000, 0x1010)]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn configured_low_pc_markers_follow_the_address_section_and_width() {
+    for width in [4, 8] {
+        for endian in [Endian::Little, Endian::Big] {
+            for indexed in [false, true] {
+                for low in [0x7000, 0x1000] {
+                    let mut info = vec![1];
+                    let mut addr = vec![0; 8];
+                    if indexed {
+                        info.push(0);
+                        address(&mut addr, low, width, endian);
+                    } else {
+                        address(&mut info, low, width, endian);
+                    }
+                    address(&mut info, 16, 4, endian);
+                    let abbrev = [1, 0x11, 0, 0x11, if indexed { 0x1b } else { 1 }, 0x12, 6, 0, 0, 0];
+                    let sections = DebugSections {
+                        endian,
+                        info: &info,
+                        abbrev: &abbrev,
+                        addr: &addr,
+                        range_tombstone: Some(0x8000),
+                        address_tombstones: if indexed {
+                            [None, Some(0x7000), None]
+                        } else {
+                            [Some(0x7000), None, None]
+                        },
+                        ..DebugSections::default()
+                    };
+                    let unit = Unit {
+                        offset: 0,
+                        length: info.len() as u64,
+                        version: if indexed { 5 } else { 4 },
+                        addr_size: width,
+                        offset_size: 4,
+                        abbrev_offset: 0,
+                        type_signature: None,
+                        type_offset: 0,
+                        die_offset: 0,
+                        end_offset: info.len(),
+                    };
+                    let expected = if low == 0x7000 { Vec::new() } else { vec![(low, low + 16)] };
+                    assert_eq!(unit_ranges(&sections, &unit).unwrap(), expected);
                 }
             }
         }

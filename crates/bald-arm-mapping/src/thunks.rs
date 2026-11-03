@@ -8,7 +8,7 @@ use bald_layout_types::Layout;
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 
-type Targets<'link> = FxHashMap<u64, Option<&'link [u8]>>;
+pub(super) type Targets<'link> = FxHashMap<u64, Option<&'link [u8]>>;
 
 #[cold]
 pub(super) fn symbols<'link>(
@@ -96,7 +96,7 @@ pub(super) fn symbols<'link>(
     records.into_iter().map(|(symbol, name)| (symbol, &strings[name])).collect()
 }
 
-fn target_names<'link>(
+pub(super) fn target_names<'link>(
     targets: &mut Targets<'link>,
     layout: &Layout<'link>,
     files: &[FileRef<'link>],
@@ -144,7 +144,8 @@ fn target_names<'link>(
             if let Some(name) = targets.get_mut(&address) {
                 name.get_or_insert(spelling);
             }
-            if !layout.metadata.arm_thumb(layout.target.arch)
+            if layout.target.arch.is_arm()
+                && !layout.metadata.arm_thumb(layout.target.arch)
                 && let Some(name) = targets.get_mut(&(address - 4))
             {
                 name.get_or_insert(spelling);

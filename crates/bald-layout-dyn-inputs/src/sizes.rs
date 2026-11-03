@@ -65,8 +65,13 @@ pub fn local_definitions(
             let site = sites[i];
             let relocation = object.relas_for(site.section().index())?.at(site.relocation().index());
             let local_size = (bald_reloc::size_site(arch, relocation.rtype())
-                || arch == Arch::X86_64
-                    && matches!(relocation.rtype(), bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PC64))
+                || match arch {
+                    Arch::X86_64 => {
+                        matches!(relocation.rtype(), bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PC64)
+                    }
+                    Arch::X86 => relocation.rtype() == bald_elf_types::R_386_PC32,
+                    _ => false,
+                })
                 && (relocation.sym() as usize)
                     .checked_sub(object.first_global)
                     .and_then(|i| resolution.file_globals[file].get(i))

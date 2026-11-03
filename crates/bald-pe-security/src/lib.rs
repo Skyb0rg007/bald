@@ -128,7 +128,7 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                             }
                         }
                     }
-                } else if !cf && !prepared.placements[oi][si].dropped {
+                } else if !cf && !prepared.placements[oi][si].dropped && !prepared.placements[oi][si].folded {
                     for reloc in object.relocs(si) {
                         // As lld-link: an x86 REL32 is a direct call or
                         // jump, not an address taken (on AMD64 it also

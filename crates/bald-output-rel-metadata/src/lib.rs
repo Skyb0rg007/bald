@@ -143,6 +143,7 @@ pub fn write(
     offsets: &[u64],
     own: &[(OutputSectionId, u64, u64)],
     arch: Arch,
+    lld: bool,
     out: &mut [u8],
 ) -> Result<()> {
     let big = arch.big_endian();
@@ -164,7 +165,8 @@ pub fn write(
         && !suppressed(bin, metadata.section)
     {
         let at = offset(bin, offsets, own, metadata.section)?;
-        let length = (metadata.value.len() + 1).next_multiple_of(4);
+        let length = metadata.value.len() + 1;
+        let length = if lld { length } else { length.next_multiple_of(4) };
         note(
             out,
             at,

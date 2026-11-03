@@ -63,7 +63,9 @@ pub fn osabi(
         return 9;
     }
     args.elf.optimization.osabi.unwrap_or_else(|| {
-        if args.elf.linking.ld_lld && args.elf.optimization.emulation.is_some() {
+        if args.elf.linking.ld_lld
+            && (args.elf.optimization.emulation.is_some() || !args.elf.script.script_targets.is_empty())
+        {
             0
         } else if args.elf.linking.ld_lld {
             let object = files.iter().zip(file_indices).map(|(f, &i)| (i, f.data[7]));

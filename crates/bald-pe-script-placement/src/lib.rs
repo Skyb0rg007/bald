@@ -106,9 +106,14 @@ pub fn layout<'a>(
                     changed |= prepared.edata_offset != off;
                     prepared.edata_offset = off;
                 }
-                _ => {
+                2 => {
                     changed |= prepared.script_reloc != Some((id, off, size));
                     prepared.script_reloc = Some((id, off, size));
+                }
+                _ => {
+                    changed |=
+                        prepared.debug_plan.as_ref().is_some_and(|plan| plan.out != id || plan.directory_off != off);
+                    bald_pe_script_synthetic::move_debug(&mut prepared.debug_plan, id, off);
                 }
             }
         }

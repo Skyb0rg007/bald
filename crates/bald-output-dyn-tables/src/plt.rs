@@ -114,7 +114,7 @@ fn write_payloads(out: &mut [u8], [plt, got_plt, rela_plt]: [&OutputSection; 3],
             // .got.plt[0] = &.dynamic (loader convention); [1], [2] filled.
             write64(out, got_plt.offset.get() as usize, dynamic_addr);
             let tables = [plt, got_plt, rela_plt];
-            write_plt_aarch64(out, symbols, tables, sections.ibt, sections.pac);
+            write_plt_aarch64(out, symbols, tables, (sections.header_ibt, sections.ibt), sections.pac);
         }
         Arch::X86_64 | Arch::X86 if sections.retpoline => {
             write_word(out, arch, got_plt.offset.get() as usize, dynamic_addr);
