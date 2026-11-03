@@ -197,19 +197,27 @@ fn discard_link_order_dependents(
     arch: bald_elf_types::Arch,
 ) {
     const SHT_ARM_EXIDX: u32 = 0x7000_0001;
+    use rayon::prelude::*;
     let mut removed: Vec<InputSectionId> = folds.iter().map(|fold| fold.removed()).collect();
     removed.sort_unstable();
+    // Each input's folded sections; inputs are independent, so walk them in parallel.
+    let mut by_file: Vec<&[InputSectionId]> = vec![&[]; files.len()];
     for chunk in removed.chunk_by(|a, b| a.file() == b.file()) {
-        let file = chunk[0].file().index();
-        let mut folded = vec![false; files[file].sections.len()];
+        by_file[chunk[0].file().index()] = chunk;
+    }
+    (discarded.par_iter_mut().zip(files).zip(by_file)).for_each(|((gone, file), chunk)| {
+        if chunk.is_empty() {
+            return;
+        }
+        let mut folded = vec![false; file.sections.len()];
         for id in chunk {
             folded[id.section().index()] = true;
         }
-        let Some(gone) = discarded[file].as_mut() else {
-            continue;
+        let Some(gone) = gone.as_mut() else {
+            return;
         };
-        for (index, shdr) in files[file].sections.iter().enumerate() {
-            if arch == bald_elf_types::Arch::Ppc64V1 && files[file].section_name(shdr).starts_with(b".opd") {
+        for (index, shdr) in file.sections.iter().enumerate() {
+            if arch == bald_elf_types::Arch::Ppc64V1 && file.section_name(shdr).starts_with(b".opd") {
                 continue;
             }
             if (shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0 || shdr.sh_type == SHT_ARM_EXIDX)
@@ -218,7 +226,7 @@ fn discard_link_order_dependents(
                 gone[index] = true;
             }
         }
-    }
+    });
 }
 
 /// Known export sections: GC export roots for -shared/--export-dynamic, otherwise
