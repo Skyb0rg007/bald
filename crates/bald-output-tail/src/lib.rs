@@ -1,3 +1,4 @@
+mod symbols64;
 use anyhow::{Context, Result};
 use bald_error::implementation::{integer_context as int_context, literal, message, missing};
 use rayon::prelude::*;
@@ -391,6 +392,18 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
                 if matches {
                     return Ok(());
                 }
+            }
+            if !class32 && view.2.is_none() {
+                let first = unit.symbol_index;
+                let end = first + unit.entries.len();
+                let start = unit.string_offset;
+                // SAFETY: the checked prefix sums give this unit disjoint,
+                // in-bounds symbol and string ranges, as in the reuse check.
+                let (symbols, strings) = unsafe {
+                    (view.0.range(first * stride..end * stride), view.1.range(start..start + unit.name_bytes))
+                };
+                symbols64::write(unit.entries, symbols, strings, start);
+                return Ok(());
             }
             let symp = view.0.as_mut_ptr();
             let strp = view.1.as_mut_ptr();
