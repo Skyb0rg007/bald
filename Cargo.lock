@@ -2256,6 +2256,7 @@ dependencies = [
  "bald-layout-dyn-common",
  "bald-layout-options",
  "bald-ppc64-calls",
+ "bald-rayon",
  "bald-script-early",
  "bald-script-targets",
  "bald-symbol-pattern",

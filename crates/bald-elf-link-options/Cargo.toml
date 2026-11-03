@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-elf-common-policy = { path = "../bald-elf-common-policy" }
 bald-elf-target-defaults = { path = "../bald-elf-target-defaults" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }

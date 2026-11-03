@@ -673,40 +673,46 @@ pub fn output_rpath(args: &LinkArgs<'_, '_>) -> Option<String> {
 
 /// LLD validates merge-string terminators even if deduplication declines them.
 fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
+    use rayon::prelude::*;
+    // Inputs are checked in parallel; the first failing input in order
+    // reports, as a serial walk would.
+    let checked: Vec<Result<()>> = files.par_iter().map(|file| validate_file_merge_strings(file)).collect();
+    checked.into_iter().collect()
+}
+
+fn validate_file_merge_strings(file: &FileRef<'_>) -> Result<()> {
     use bald_elf_types::{SHF_MERGE, SHF_STRINGS, SHT_NOBITS};
-    for file in files {
-        for (index, section) in file.sections.iter().enumerate() {
-            if section.sh_flags & SHF_MERGE == 0
-                || section.sh_size == 0
-                || section.sh_type == SHT_NOBITS
-                || section.sh_entsize == 0
-            {
-                continue;
-            }
-            let data = file.section_bytes(index)?;
-            let width = usize::try_from(section.sh_entsize).unwrap_or(usize::MAX);
-            if section.sh_flags & SHF_STRINGS == 0 {
-                anyhow::ensure!(
-                    width != 0 && data.len().is_multiple_of(width),
-                    "{}: SHF_MERGE section size ({}) must be a multiple of sh_entsize ({})",
-                    file.name,
-                    data.len(),
-                    { section.sh_entsize }
-                );
-                continue;
-            }
-            if width == 0
-                || data.len() % width != 0
-                || data
-                    .get(data.len().saturating_sub(width)..)
-                    .is_none_or(|tail| tail.len() != width || tail.iter().any(|&b| b != 0))
-            {
-                anyhow::bail!(
-                    "{}: merge string section {} is not null terminated",
-                    file.name,
-                    String::from_utf8_lossy(file.section_name(section))
-                );
-            }
+    for (index, section) in file.sections.iter().enumerate() {
+        if section.sh_flags & SHF_MERGE == 0
+            || section.sh_size == 0
+            || section.sh_type == SHT_NOBITS
+            || section.sh_entsize == 0
+        {
+            continue;
+        }
+        let data = file.section_bytes(index)?;
+        let width = usize::try_from(section.sh_entsize).unwrap_or(usize::MAX);
+        if section.sh_flags & SHF_STRINGS == 0 {
+            anyhow::ensure!(
+                width != 0 && data.len().is_multiple_of(width),
+                "{}: SHF_MERGE section size ({}) must be a multiple of sh_entsize ({})",
+                file.name,
+                data.len(),
+                { section.sh_entsize }
+            );
+            continue;
+        }
+        if width == 0
+            || data.len() % width != 0
+            || data
+                .get(data.len().saturating_sub(width)..)
+                .is_none_or(|tail| tail.len() != width || tail.iter().any(|&b| b != 0))
+        {
+            anyhow::bail!(
+                "{}: merge string section {} is not null terminated",
+                file.name,
+                String::from_utf8_lossy(file.section_name(section))
+            );
         }
     }
     Ok(())
