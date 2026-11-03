@@ -15,34 +15,25 @@ pub fn apply<'link>(
     globals: &mut Vec<Global<'link>>,
 ) {
     let wrapped: rustc_hash::FxHashSet<_> = wrap.iter().map(|n| n.as_bytes()).collect();
+    let undefined = Undefined::find(files, &wrapped, file_globals, globals);
     let mut original_bindings = rustc_hash::FxHashMap::default();
-    for (file_index, file) in files.iter().enumerate() {
-        for symbol in &file.symbols[file.first_global..] {
-            if symbol.is_undef() && wrapped.contains(file.sym_name(symbol)) {
-                let id = intern_extra(shards, globals, keys, file.sym_name(symbol));
-                if symbol.binding() != 2 && globals[id.index()].rank == RANK_UNDEF {
-                    globals[id.index()].strong_ref =
-                        Some(StrongReference::File(FileId::from_usize_unchecked(file_index)));
-                }
-                *original_bindings.entry(file.sym_name(symbol)).or_insert(false) |= symbol.binding() != 2;
+    for (file_index, (file, found)) in files.iter().zip(&undefined).enumerate() {
+        for &offset in &found.wrapped {
+            let symbol = &file.symbols[file.first_global + offset];
+            let id = intern_extra(shards, globals, keys, file.sym_name(symbol));
+            if symbol.binding() != 2 && globals[id.index()].rank == RANK_UNDEF {
+                globals[id.index()].strong_ref = Some(StrongReference::File(FileId::from_usize_unchecked(file_index)));
             }
+            *original_bindings.entry(file.sym_name(symbol)).or_insert(false) |= symbol.binding() != 2;
         }
     }
     let mut demands: Vec<(GlobalId, bool, usize)> = Vec::new();
-    let mut direct = Vec::new();
-    for (file_index, file) in files.iter().enumerate() {
-        for (offset, symbol) in file.symbols[file.first_global..].iter().enumerate() {
-            if !symbol.is_undef() {
-                continue;
-            }
+    let direct: Vec<GlobalId> = undefined.iter().flat_map(|found| found.direct.iter().copied()).collect();
+    for (file_index, (file, found)) in files.iter().zip(&undefined).enumerate() {
+        for &offset in &found.renamed {
+            let symbol = &file.symbols[file.first_global + offset];
             let target = file_globals[file_index][offset];
             let original_name = file.sym_name(symbol);
-            if globals[target.index()].name == original_name {
-                if symbol.binding() != 2 {
-                    direct.push(target);
-                }
-                continue;
-            }
             if original_name.starts_with(b"__real_") && symbol.binding() != 2 {
                 let global = &mut globals[target.index()];
                 if global.rank == RANK_UNDEF {
@@ -83,6 +74,50 @@ pub fn apply<'link>(
             continue;
         }
         global.strong_ref = strong.then(|| StrongReference::File(FileId::from_usize_unchecked(file)));
+    }
+}
+
+/// One input's undefined globals that `apply` acts on, by offset from its
+/// first global, in symbol order.
+struct Undefined {
+    /// Those spelled as a wrapped name.
+    wrapped: Vec<usize>,
+    /// Those bound to a global of another name.
+    renamed: Vec<usize>,
+    /// The `__wrap_` globals it references strongly by their own name: the
+    /// only direct references a wrapper demand can meet.
+    direct: Vec<GlobalId>,
+}
+impl Undefined {
+    /// Every input's, found in parallel; names are not changed by `apply`.
+    fn find(
+        files: &[FileRef],
+        wrapped: &rustc_hash::FxHashSet<&[u8]>,
+        file_globals: &[&mut [GlobalId]],
+        globals: &[Global],
+    ) -> Vec<Self> {
+        use rayon::prelude::*;
+        (files.par_iter().zip(file_globals))
+            .map(|(file, targets)| {
+                let mut found = Self { wrapped: Vec::new(), renamed: Vec::new(), direct: Vec::new() };
+                for (offset, symbol) in file.symbols[file.first_global..].iter().enumerate() {
+                    if !symbol.is_undef() {
+                        continue;
+                    }
+                    let name = file.sym_name(symbol);
+                    if wrapped.contains(name) {
+                        found.wrapped.push(offset);
+                    }
+                    let target = targets[offset];
+                    if globals[target.index()].name != name {
+                        found.renamed.push(offset);
+                    } else if symbol.binding() != 2 && name.starts_with(b"__wrap_") {
+                        found.direct.push(target);
+                    }
+                }
+                found
+            })
+            .collect()
     }
 }
 
