@@ -3,7 +3,33 @@
 #[cfg(target_arch = "x86_64")]
 mod initial;
 
+/// Whether the startup constructor turned transparent huge pages off.
+static STARTUP_THP_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Runs before Rust's runtime makes its first allocation. That allocation
+/// would otherwise fault mimalloc's first arena block in as one huge page,
+/// which the fork-mode link child then copies 4 KiB at a time as it writes
+/// to it. `configure` restores huge pages for everything allocated later.
+extern "C" fn small_startup_pages() {
+    // SAFETY: plain prctl calls on this process; no memory is touched.
+    unsafe {
+        if libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) == 0
+            && std::env::var_os("MIMALLOC_ALLOW_THP").is_none()
+            && libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0) == 0
+        {
+            STARTUP_THP_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+#[used]
+#[unsafe(link_section = ".init_array")]
+static SMALL_STARTUP_PAGES: extern "C" fn() = small_startup_pages;
+
 pub fn configure() {
+    if STARTUP_THP_OFF.load(std::sync::atomic::Ordering::Relaxed) {
+        // SAFETY: re-enables what the startup constructor disabled.
+        unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 0, 0, 0, 0) };
+    }
     // Option 4 is arena_eager_commit in the pinned mimalloc 2.3.2 header.
     // Future arenas commit on demand; Rust startup already committed the first.
     // set_default preserves explicit MIMALLOC_* environment overrides.
