@@ -45,7 +45,8 @@ fn run_with_limit(t: &TestDir, linker: &Path, args: &[&str], limit: Duration) ->
             return Some(child.wait_with_output().unwrap());
         }
         if Instant::now() > deadline {
-            let _ = Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).status();
+            // End option parsing so the negative process-group ID stays a PID argument.
+            let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).status();
             let _ = child.kill();
             let _ = child.wait();
             return None;
