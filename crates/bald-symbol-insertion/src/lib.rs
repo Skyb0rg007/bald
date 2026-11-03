@@ -89,16 +89,9 @@ pub fn insertion_ranks<'a>(
     use rayon::prelude::*;
     let globals = resolution.globals.len();
     let id = |name: &[u8]| resolution.lookup_idx(name).map_or(NONE, |id| id.index() as u32);
-    let mut ranks = vec![usize::MAX; globals];
-    let mut next = 0;
-    let mut rank = |key: u32| {
-        if (key as usize) < globals && ranks[key as usize] == usize::MAX {
-            ranks[key as usize] = next;
-            next += 1;
-        }
-    };
+    let mut table = Table { slots: vec![Slot::EMPTY; globals], globals, next: 0 };
     for name in leading {
-        rank(id(name));
+        table.rank(id(name));
     }
     let mut keys: Vec<u32> = names.par_iter().map(|&(_, name, _)| id(name)).collect();
     let single_lazy = |members: &[(usize, FileRef<'a>)]| {
@@ -112,7 +105,7 @@ pub fn insertion_ranks<'a>(
         false
     };
     if members.is_empty() || single_lazy(members) {
-        keys.into_iter().for_each(&mut rank);
+        keys.into_iter().for_each(|key| table.rank(key));
     } else {
         let mut member_keys: Vec<Vec<u32>> = members
             .par_iter()
@@ -136,45 +129,41 @@ pub fn insertion_ranks<'a>(
                 }
             });
         }
-        let total = globals + extra.len();
-        let mut definitions = vec![NONE; total];
+        table.slots.resize(globals + extra.len(), Slot::EMPTY);
         for (index, ((_, file), keys)) in members.iter().zip(&member_keys).enumerate() {
             for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
-                if key != NONE && !symbol.is_undef() && definitions[key as usize] == NONE {
-                    definitions[key as usize] = index as u32;
+                if key != NONE && !symbol.is_undef() && table.slots[key as usize].definition == NONE {
+                    table.slots[key as usize].definition = index as u32;
                 }
             }
         }
-        let mut replay = IdReplay {
-            members,
-            member_keys: &member_keys,
-            definitions,
-            demanded: vec![false; total],
-            available: vec![false; total],
-            emitted: vec![false; members.len()],
-            pending: Vec::new(),
-        };
+        let mut replay =
+            IdReplay { members, member_keys: &member_keys, emitted: vec![false; members.len()], pending: Vec::new() };
         for root in roots {
             let key = interned(id(root), root);
             if key != NONE {
-                replay.demanded[key as usize] = true;
+                table.slots[key as usize].demanded = true;
             }
         }
         let mut next_member = 0;
         for (&(position, _, kind), &key) in names.iter().zip(&keys) {
             while next_member < members.len() && members[next_member].0 < position {
                 replay.expand(next_member);
-                replay.drain(position, &mut rank);
+                replay.drain(position, &mut table);
                 next_member += 1;
             }
             replay.pending.push((key, kind));
-            replay.drain(position, &mut rank);
+            replay.drain(position, &mut table);
         }
         for index in 0..members.len() {
             replay.expand(index);
-            replay.drain(usize::MAX, &mut rank);
+            replay.drain(usize::MAX, &mut table);
         }
     }
+    let mut next = table.next as usize;
+    let mut ranks: Vec<usize> = (table.slots[..globals].par_iter())
+        .map(|slot| if slot.rank == NONE { usize::MAX } else { slot.rank as usize })
+        .collect();
     for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
         if ranks[id.index()] == usize::MAX {
             ranks[id.index()] = next;
@@ -183,13 +172,39 @@ pub fn insertion_ranks<'a>(
     }
     ranks
 }
+/// What the ranking and the member replay know of one global (or interned)
+/// identity, kept together so each replayed name touches one slot.
+#[derive(Clone, Copy)]
+struct Slot {
+    /// Its rank, or `NONE`; only globals are ranked.
+    rank: u32,
+    /// The first member defining it, or `NONE`.
+    definition: u32,
+    available: bool,
+    demanded: bool,
+}
+impl Slot {
+    const EMPTY: Self = Self { rank: NONE, definition: NONE, available: false, demanded: false };
+}
+struct Table {
+    slots: Vec<Slot>,
+    globals: usize,
+    next: u32,
+}
+impl Table {
+    /// Rank a global the first time it is inserted; `NONE` and interned
+    /// names get no rank.
+    fn rank(&mut self, key: u32) {
+        if (key as usize) < self.globals && self.slots[key as usize].rank == NONE {
+            self.slots[key as usize].rank = self.next;
+            self.next += 1;
+        }
+    }
+}
 /// The member replay over global (or interned) identities; `NONE` steers nothing.
 struct IdReplay<'m, 'a> {
     members: &'m [(usize, FileRef<'a>)],
     member_keys: &'m [Vec<u32>],
-    definitions: Vec<u32>,
-    demanded: Vec<bool>,
-    available: Vec<bool>,
     emitted: Vec<bool>,
     pending: Vec<(u32, u8)>,
 }
@@ -203,21 +218,21 @@ impl IdReplay<'_, '_> {
         let symbols = file.symbols[file.first_global..].iter().zip(&self.member_keys[index]);
         self.pending.extend(symbols.rev().map(|(s, &key)| (key, kind(s.is_undef(), s.binding() == 2))));
     }
-    fn drain(&mut self, position: usize, rank: &mut impl FnMut(u32)) {
+    fn drain(&mut self, position: usize, table: &mut Table) {
         while let Some((key, kind)) = self.pending.pop() {
-            rank(key);
+            table.rank(key);
             if key == NONE {
                 continue;
             }
-            let at = key as usize;
+            let slot = &mut table.slots[key as usize];
             if kind == LAZY {
-                self.available[at] = true;
+                slot.available = true;
             }
             if kind == STRONG_UNDEF {
-                self.demanded[at] = true;
+                slot.demanded = true;
             }
-            if (kind == LAZY || kind == STRONG_UNDEF) && self.available[at] && self.demanded[at] {
-                let index = self.definitions[at];
+            if (kind == LAZY || kind == STRONG_UNDEF) && slot.available && slot.demanded {
+                let index = slot.definition;
                 if index != NONE && self.members[index as usize].0 <= position {
                     self.expand(index as usize);
                 }
