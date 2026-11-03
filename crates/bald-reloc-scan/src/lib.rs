@@ -62,7 +62,12 @@ impl ScanResult {
         }
         dedup(&mut self.imports);
         dedup(&mut self.ifunc_targets);
-        if let Some(targets) = &mut self.canonical_ifuncs {
+        if let Some(targets) = &mut self.canonical_ifuncs
+            && targets.len() > 8
+            // Equal demands already have the first-occurrence order and
+            // uniqueness proved by the IFUNC pass above.
+            && targets.as_slice() != self.ifunc_targets.as_slice()
+        {
             dedup(targets);
         }
         dedup(&mut self.relaxed_imports);

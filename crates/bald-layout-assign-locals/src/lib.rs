@@ -166,7 +166,7 @@ type SectionCursor<'a> = Option<(bald_input_types::SectionId, Option<bald_layout
 fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bool>(
     context: &FileSymbolContext<'a, 'link, '_>,
     file_index: usize,
-    object: FileRef<'link>,
+    (object, value_mask): (FileRef<'link>, u64),
     index: usize,
     (value_slot, merge_slot): (&mut SymbolValue, &mut MaybeUninit<u8>),
     ordinary_section: &mut SectionCursor<'a>,
@@ -247,7 +247,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
             )
             .unwrap_or(0)
         };
-        let value = if object.elf32 { value as u32 as u64 } else { value };
+        let value = value & value_mask;
         *value_slot = SymbolValue::resolved(value);
         if IFUNCS
             && symbol_type == STT_GNU_IFUNC
@@ -373,6 +373,9 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool,
     object: FileRef<'link>,
 ) -> FileSymbols<'link> {
     let placements = &context.layout.sections.placements;
+    // ELF32 addresses wrap; ELF64 retains every bit. Select once per file,
+    // including for locals split across workers, rather than per symbol.
+    let value_mask = if object.elf32 { u32::MAX as u64 } else { u64::MAX };
 
     // Arena-backed: these tables live for the rest of the link, so a
     // malloc/free pair per file is pure overhead.
@@ -419,7 +422,7 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool,
                     visit_local::<CURSOR, IFUNCS, WIDE>(
                         context,
                         file_index,
-                        object,
+                        (object, value_mask),
                         1,
                         (&mut file_value, &mut flag),
                         &mut None,
@@ -515,7 +518,7 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool,
                     if let Some((sym, name)) = visit_local::<CURSOR, IFUNCS, WIDE>(
                         context,
                         file_index,
-                        object,
+                        (object, value_mask),
                         index,
                         (value, merge_flag),
                         &mut cursor,
@@ -554,7 +557,7 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool,
             let Some(record) = visit_local::<CURSOR, IFUNCS, WIDE>(
                 context,
                 file_index,
-                object,
+                (object, value_mask),
                 index,
                 (&mut values[index], &mut symbol_flags[index]),
                 &mut ordinary_section,

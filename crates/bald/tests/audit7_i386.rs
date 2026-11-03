@@ -76,7 +76,8 @@ fn i386_section_symbol_offset_wraps_to_32_bits() {
     let entry = mc32(
         &t,
         "entry",
-        ".globl _start\n_start = entry - 0x80000000\n.text\n.globl entry\nentry:\n movl $1, %eax\n int $0x80\n",
+        ".globl _start\n_start = entry - 0x80000000\nlocal_start = entry - 0x80000000\n\
+         .text\n.globl entry\nentry:\n movl $1, %eax\n int $0x80\n",
     );
     let script = t.path("kernel.ld");
     std::fs::write(
@@ -99,6 +100,13 @@ fn i386_section_symbol_offset_wraps_to_32_bits() {
         let header = readelf(&["-h"], &image);
         if !header.lines().any(|l| l.contains("Entry point address:") && l.trim_end().ends_with("0x100000")) {
             bad.push(format!("{personality}: entry point is not 0x100000:\n{header}"));
+        }
+        let symbols = readelf(&["-sW"], &image);
+        if !symbols.lines().any(|line| {
+            line.ends_with(" local_start")
+                && line.split_whitespace().nth(1).is_some_and(|value| u64::from_str_radix(value, 16) == Ok(0x100000))
+        }) {
+            bad.push(format!("{personality}: local section-relative value is not 0x100000:\n{symbols}"));
         }
     }
     assert!(
