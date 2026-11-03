@@ -91,9 +91,10 @@ mod tests {
 
     #[test]
     fn operation_trace_matches_ordered_set_with_stale_keys_and_float_ties() {
+        assert_eq!(std::mem::size_of::<Key>(), std::mem::size_of::<(f64, u64, u64, usize)>());
         let mut queue = Queue::new(64);
-        let stale = Key(0.0, 0, 0, 0);
-        let replacement = Key(-0.0, 0, 0, 0);
+        let stale = Key::new(0.0, 0, 0, 0);
+        let replacement = Key::new(-0.0, 0, 0, 0);
         queue.insert(stale);
         queue.remove(&stale);
         queue.insert(replacement);
@@ -118,12 +119,18 @@ mod tests {
                 if let Some(key) = old {
                     assert_eq!(queue.remove(&key), reference.remove(&key));
                 }
-                let score = if step % 13 == 0 {
-                    f64::from_bits(0x7ff8_0000_0000_0000 | step as u64)
-                } else {
-                    scores[step % scores.len()]
-                };
-                let key = Key(score, seed % 11, seed % 17, edge);
+                let score = if step % 13 == 0 { f64::from_bits(seed) } else { scores[step % scores.len()] };
+                let key = Key::new(score, seed % 11, seed % 17, edge);
+                for bits in [0, 0x7ff0_0000_0000_0000, 0x7ff0_0000_0000_0001, 0x7ff8_0000_0000_1234, seed]
+                    .into_iter()
+                    .flat_map(|bits| [bits, bits ^ (1 << 63)])
+                {
+                    let other = f64::from_bits(bits);
+                    for ids in [(key.1, key.2, key.3), (0, 0, 0), (u64::MAX, u64::MAX, 63)] {
+                        let expected = (-score).total_cmp(&-other).then((key.1, key.2, key.3).cmp(&ids));
+                        assert_eq!(key.cmp(&Key::new(other, ids.0, ids.1, ids.2)), expected);
+                    }
+                }
                 assert_eq!(queue.insert(key), reference.insert(key));
                 assert!(!queue.insert(key));
                 live[edge] = Some(key);

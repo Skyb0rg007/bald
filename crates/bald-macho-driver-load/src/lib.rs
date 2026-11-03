@@ -154,7 +154,7 @@ pub fn load<'link>(
             request.why_load,
             request.options.demangle,
             &roots,
-            preceding.is_some().then_some(&shadowed),
+            (!first_exporters.is_empty()).then_some(&shadowed),
         )?;
     }
     phase("extract");
@@ -230,11 +230,10 @@ fn dylib_first_exporters<'link>(
     extra_roots: &[&[u8]],
 ) -> Result<FxHashMap<Vec<u8>, usize>> {
     let inputs = &state.dylibs[..preceding.iter().copied().max().unwrap_or(0)];
-    let needed: FxHashSet<&[u8]> = (state.archive_members.iter().zip(preceding))
+    let needed = (state.archive_members.iter().zip(preceding))
         .filter(|&(_, &dylibs)| dylibs != 0)
         .flat_map(|(member, _)| member.defined_names())
-        .chain(extra_roots.iter().copied())
-        .collect();
+        .chain(extra_roots.iter().copied());
     let options = request.options;
     let parsed = bald_macho_driver_dylibs::parse_exports(
         bald_macho_driver_dylibs::DylibRequest {
@@ -261,7 +260,7 @@ fn dylib_first_exporters<'link>(
             implicit_dylibs: !options.no_implicit_dylibs && !options.flat_namespace,
             roots: &[],
         },
-        &needed,
+        needed,
     )?;
     let mut first = FxHashMap::default();
     for (index, dylib) in parsed.dylibs.iter().enumerate() {

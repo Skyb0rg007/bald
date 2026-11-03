@@ -14,6 +14,7 @@ fn library_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// Borrow the selected provider once; comparisons need no symbol lookup.
+#[derive(Clone, Copy)]
 pub(super) struct Key<'a>(pub &'a ShortImport);
 impl Ord for Key<'_> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {

@@ -1,5 +1,5 @@
 mod gnu_order;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
@@ -104,21 +104,23 @@ pub fn plan<'a>(
     // GNU SORT(*) compares archive names, then the DLL-named synthetic ILF
     // member. LLD uses the extractor's import-file discovery order.
     if gnu_ld {
-        needed.sort_by_cached_key(|import| gnu_order::Key(available[import.symbol.as_slice()]));
+        import::order::sort(&mut needed, |symbol| gnu_order::Key(available[symbol]));
     } else {
         // Every available import borrows this one input slice. Pointer order
         // therefore preserves its discovery ranks, not archive member offsets.
-        needed.sort_by_cached_key(|import| std::ptr::from_ref(available[import.symbol.as_slice()]).addr());
+        import::order::sort(&mut needed, |symbol| std::ptr::from_ref(available[symbol]).addr());
     }
     let (delayed, needed): (Vec<_>, Vec<_>) =
         needed.into_iter().partition(|n| delay_load.iter().any(|dll| dll.as_bytes().eq_ignore_ascii_case(&n.dll)));
-    for needed in &delayed {
-        ensure!(
-            available[needed.symbol.as_slice()].import_type == 0,
-            "cannot delay-load data symbol {} from {}",
-            needed.symbol,
-            needed.dll
-        );
+    if let Some(invalid) = delayed.iter().filter(|n| available[n.symbol.as_slice()].import_type != 0).min_by(|a, b| {
+        let (a, b) = (available[a.symbol.as_slice()], available[b.symbol.as_slice()]);
+        if gnu_ld {
+            gnu_order::Key(a).cmp(&gnu_order::Key(b))
+        } else {
+            std::ptr::from_ref(a).addr().cmp(&std::ptr::from_ref(b).addr())
+        }
+    }) {
+        bail!("cannot delay-load data symbol {} from {}", invalid.symbol, invalid.dll);
     }
     // A PE32 image's lookup and address entries are 4 bytes.
     let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;

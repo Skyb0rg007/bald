@@ -92,7 +92,7 @@ impl<'link> ArchiveMember<'link> {
     }
 
     /// Definition bytes for an exporter probe, without reference summaries or hashes.
-    pub fn defined_names(&self) -> impl Iterator<Item = &[u8]> {
+    pub fn defined_names(&self) -> impl Iterator<Item = &[u8]> + Clone {
         let (names, object) = match self {
             Self::Lazy { symbols, .. } => (symbols.defined.as_slice(), None),
             Self::Parsed(object) => (&[][..], Some(object)),

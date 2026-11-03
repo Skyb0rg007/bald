@@ -65,20 +65,41 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
 }
 
 fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<ParsedDylibs> {
-    parse_inner::<false>(request, closed, None)
+    parse_inner::<false>(request, closed)
 }
 
 /// Resolve library ownership for lazy archive definitions before extraction.
 /// No final import scan is needed; retain just the borrowed candidate names.
-pub fn parse_exports(request: DylibRequest<'_, '_>, needed: &FxHashSet<&[u8]>) -> Result<ParsedDylibs> {
-    parse_inner::<true>(request, &AtomicBool::new(false), Some(needed))
+pub fn parse_exports<'a>(
+    request: DylibRequest<'_, '_>,
+    needed: impl Iterator<Item = &'a [u8]> + Clone,
+) -> Result<ParsedDylibs> {
+    let mut parsed = parse_inner::<true>(request, &AtomicBool::new(false))?;
+    retain_candidates(&mut parsed.dylibs, needed);
+    Ok(parsed)
 }
 
-fn parse_inner<const EARLY: bool>(
-    request: DylibRequest<'_, '_>,
-    closed: &AtomicBool,
-    needed: Option<&FxHashSet<&[u8]>>,
-) -> Result<ParsedDylibs> {
+/// Bound the temporary index by the smaller side of the intersection.
+fn retain_candidates<'a>(dylibs: &mut [MachoDylib], needed: impl Iterator<Item = &'a [u8]> + Clone) {
+    let offered = dylibs.iter().map(|dylib| dylib.exports.len()).sum::<usize>();
+    let requested = needed.clone().count();
+    let mut keep = FxHashSet::with_capacity_and_hasher(offered.min(requested), Default::default());
+    if requested <= offered {
+        keep.extend(needed);
+    } else {
+        let mut exports = FxHashSet::with_capacity_and_hasher(offered, Default::default());
+        exports.extend(dylibs.iter().flat_map(|dylib| dylib.exports.iter().map(Vec::as_slice)));
+        keep.extend(needed.filter(|name| exports.contains(*name)));
+    }
+    for dylib in dylibs {
+        let own = dylib.own_exports;
+        dylib.own_exports = dylib.exports.iter().take(own).filter(|name| keep.contains(name.as_slice())).count();
+        dylib.exports.retain(|name| keep.contains(name.as_slice()));
+        dylib.weak_exports.retain(|name| keep.contains(name.as_slice()));
+    }
+}
+
+fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<ParsedDylibs> {
     let DylibRequest {
         input_context,
         record_paths,
@@ -361,15 +382,7 @@ fn parse_inner<const EARLY: bool>(
             }
         }
     }
-    if EARLY {
-        let needed = needed.expect("early exporter probe has candidate names");
-        for dylib in &mut result.dylibs {
-            let own = dylib.own_exports;
-            dylib.own_exports = dylib.exports.iter().take(own).filter(|name| needed.contains(name.as_slice())).count();
-            dylib.exports.retain(|name| needed.contains(name.as_slice()));
-            dylib.weak_exports.retain(|name| needed.contains(name.as_slice()));
-        }
-    } else if !metadata_only {
+    if !EARLY && !metadata_only {
         keep_imported_exports(&mut result.dylibs, &is_stub, (objects, roots), resolve_stub_imports, export_patterns);
     }
     Ok(result)
@@ -570,5 +583,22 @@ mod tests {
         assert!(dylibs[0].exports.is_empty());
         assert!(dylibs[1].exports.is_empty());
         assert_eq!(dylibs[2].exports, [b"_d".to_vec()]);
+    }
+
+    #[test]
+    fn candidate_intersection_preserves_weak_and_reexport_ownership_on_both_index_routes() {
+        for padding in [false, true] {
+            let mut library = stub(&[b"_own", b"_weak", b"_reexport", b"_own"]);
+            library.own_exports = 2;
+            library.weak_exports = vec![b"_weak".to_vec(), b"_unused_weak".to_vec()];
+            let mut needed = vec![b"_weak".as_slice(), b"_reexport"];
+            if padding {
+                needed.extend([b"_missing1".as_slice(), b"_missing2", b"_missing3", b"_weak"]);
+            }
+            retain_candidates(std::slice::from_mut(&mut library), needed.iter().copied());
+            assert_eq!(library.exports, [b"_weak".to_vec(), b"_reexport".to_vec()]);
+            assert_eq!(library.weak_exports, [b"_weak".to_vec()]);
+            assert_eq!(library.own_exports, 1);
+        }
     }
 }

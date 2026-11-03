@@ -1,12 +1,6 @@
-//! Cache-Directed Sort, lld's `--call-graph-profile-sort=cdsort`: a port of
-//! LLVM's `CDSortImpl` (llvm/lib/Transforms/Utils/CodeLayout.cpp) that
-//! reproduces its order exactly, ties and floating point included.
-//!
-//! Every section starts as a chain of its own. Chains joined by calls are
-//! merged greedily, best gain first, where the gain weighs how close the
-//! merged layout puts each call to its callee (distance locality) and how
-//! much denser the merged chain keeps the hot code (a cache-miss estimate).
-//! The chains are then emitted densest first.
+//! Exact port of LLVM CDSortImpl: greedily merge weighted-call chains by
+//! distance/cache-frequency gain, then emit the chains densest first.
+//! Matches lld ties and floating-point arithmetic.
 
 use crate::{Edge, NodeId};
 use std::cell::Cell;
@@ -14,7 +8,6 @@ use std::cmp::Ordering;
 mod queue;
 use queue::Queue;
 
-/// lld's defaults (CDSortConfig).
 const CACHE_ENTRIES: f64 = 16.0;
 const CACHE_SIZE: f64 = 2048.0;
 const MAX_CHAIN_SIZE: usize = 128;
@@ -59,7 +52,6 @@ impl Chain {
     }
 }
 
-/// Which chain goes first in a merge.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MergeType {
     XY,
@@ -79,14 +71,22 @@ struct ChainEdge {
     dst: usize,
     jumps: Vec<usize>,
     gain: Gain,
-    /// Its key while it is in the queue.
     queued: Option<Key>,
 }
 
 /// The queue's order: the highest gain first, then the lower source and
 /// destination chain ids.
 #[derive(Clone, Copy)]
-struct Key(f64, u64, u64, usize);
+struct Key(i64, u64, u64, usize);
+
+impl Key {
+    fn new(score: f64, src: u64, dst: u64, edge: usize) -> Self {
+        // Cache exactly total_cmp's signed-bit transform of the negated score.
+        let mut order = (-score).to_bits() as i64;
+        order ^= (((order >> 63) as u64) >> 1) as i64;
+        Self(order, src, dst, edge)
+    }
+}
 
 impl PartialEq for Key {
     fn eq(&self, other: &Self) -> bool {
@@ -104,7 +104,7 @@ impl PartialOrd for Key {
 
 impl Ord for Key {
     fn cmp(&self, other: &Self) -> Ordering {
-        (-self.0).total_cmp(&-other.0).then(self.1.cmp(&other.1)).then(self.2.cmp(&other.2)).then(self.3.cmp(&other.3))
+        self.0.cmp(&other.0).then(self.1.cmp(&other.1)).then(self.2.cmp(&other.2)).then(self.3.cmp(&other.3))
     }
 }
 
@@ -118,10 +118,8 @@ struct CdSort {
     distance_factors: [Cell<f64>; 128],
 }
 
-/// Order the nodes the graph's weighted calls connect, as lld's cdsort
-/// does. Zero-weight edges are ignored; a node only in self-calls is
-/// ordered, cold. Nodes are numbered as lld numbers them, by first
-/// appearance in `edges`, which decides ties.
+/// Order weighted-call nodes as lld: ignore zero weights, keep self-only
+/// nodes cold, and break ties by first encounter in `edges`.
 pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
     let mut local = vec![usize::MAX; sizes.len()];
     let mut global: Vec<NodeId> = Vec::new();
@@ -198,10 +196,8 @@ impl CdSort {
             })
             .collect();
         let mut edges: Vec<ChainEdge> = Vec::with_capacity(jumps.len());
-        // Reuse a dense lookup for each predecessor. Scanning its growing
-        // adjacency list per call makes fan-out and duplicate-heavy profiles
-        // quadratic. Seed incoming edges to keep reverse calls on the same
-        // edge, and clear only touched slots before the next predecessor.
+        // Index high-degree predecessors to avoid quadratic adjacency scans.
+        // Seed reverse edges and clear only touched slots between predecessors.
         let mut edge_for = Vec::new();
         for (pred, out) in out_jumps.iter().enumerate() {
             if out.is_empty() {
@@ -252,7 +248,7 @@ impl CdSort {
 
     fn key(&self, edge: usize) -> Key {
         let e = &self.edges[edge];
-        Key(e.gain.score, self.chains[e.src].id, self.chains[e.dst].id, edge)
+        Key::new(e.gain.score, self.chains[e.src].id, self.chains[e.dst].id, edge)
     }
 
     fn enqueue(&mut self, queue: &mut Queue, edge: usize) {
@@ -403,8 +399,7 @@ impl CdSort {
             MergeType::XY => (into_nodes, from_nodes),
             MergeType::YX => (from_nodes, into_nodes),
         };
-        // Keep the leading chain's allocation. Exact reservation avoids
-        // speculative capacity while append copies only the trailing nodes.
+        // Reuse the leading allocation and reserve only the trailing nodes.
         nodes.reserve_exact(tail.len());
         nodes.append(&mut tail);
         drop(tail);
@@ -418,7 +413,6 @@ impl CdSort {
         chain.frequency_cost.set(f64::NAN);
         chain.id = nodes[0] as u64;
         chain.nodes = nodes;
-        // Move the edges of `from` onto `into`.
         let from_edges = std::mem::take(&mut self.chains[from].edges);
         for (dst_chain, dst_edge) in from_edges {
             let target = if dst_chain == from { into } else { dst_chain };
@@ -487,8 +481,7 @@ mod tests {
         order.into_iter().map(NodeId::index).collect()
     }
 
-    /// ld.lld 18's order for this graph: zero weights ignored, a node only
-    /// in a self-call ordered last and cold.
+    /// ld.lld 18: ignore zero weights and order self-only nodes last, cold.
     #[test]
     fn matches_lld() {
         let sizes = [16, 300, 64, 1000, 4, 100, 5000, 1];

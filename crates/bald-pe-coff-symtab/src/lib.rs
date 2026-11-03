@@ -336,21 +336,28 @@ fn sort_linker(rows: &mut [LinkerSymbol<'_>]) {
         rows.sort();
         return;
     }
-    // Prefixes preserve byte order; full tuples decide only equal prefixes.
-    // The 16-byte prefixes and 4-byte indices use the same 20 bytes per row
-    // as stable sorting's half-sized scratch buffer for 40-byte symbol rows.
-    let prefixes: Vec<_> = rows.iter().map(|row| name_prefix(&row.0)).collect();
-    let mut indices: Vec<_> = (0..rows.len() as u32).collect();
-    indices.sort_unstable_by(|&left, &right| {
-        let (left, right) = (left as usize, right as usize);
-        prefixes[left].cmp(&prefixes[right]).then_with(|| rows[left].cmp(&rows[right]))
+    // Native bytes hold the numeric prefix without u128 alignment padding.
+    // This one allocation remains 20 bytes per row, like the prior scratch.
+    struct Key {
+        prefix: [u8; 16],
+        index: u32,
+    }
+    let mut keys: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| Key { prefix: name_prefix(&row.0).to_ne_bytes(), index: index as u32 })
+        .collect();
+    keys.sort_unstable_by(|left, right| {
+        u128::from_ne_bytes(left.prefix)
+            .cmp(&u128::from_ne_bytes(right.prefix))
+            .then_with(|| rows[left.index as usize].cmp(&rows[right.index as usize]))
     });
     for sorted in 0..rows.len() {
-        let mut original = indices[sorted] as usize;
+        let mut original = keys[sorted].index as usize;
         while original < sorted {
-            original = indices[original] as usize;
+            original = keys[original].index as usize;
         }
-        indices[sorted] = original as u32;
+        keys[sorted].index = original as u32;
         rows.swap(sorted, original);
     }
 }

@@ -3,6 +3,7 @@
 
 use bstr::{BStr, BString, ByteSlice};
 pub mod delay;
+pub mod order;
 
 use bald_error::{Diagnostic, ErrorKind};
 
