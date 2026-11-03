@@ -599,7 +599,10 @@ pub fn fde_locations<'link>(
     }
     let mut current = layout.eh.generated.as_deref();
     while let Some(plan) = current {
-        visit(layout.outsecs[plan.section].addr, osec.addr + layout.eh.base + plan.fde_offset())?;
+        visit(
+            layout.outsecs[plan.section].addr.wrapping_add(plan.code_offset),
+            osec.addr + layout.eh.base + plan.fde_offset(),
+        )?;
         current = plan.next.as_deref();
     }
     Ok(())

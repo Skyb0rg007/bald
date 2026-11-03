@@ -52,7 +52,7 @@ pub(super) fn needed(layout: &Layout<'_>) -> bool {
     }
     let mut current = eh.generated.as_deref();
     while let Some(plan) = current {
-        let pc = layout.sections.outsecs[plan.section].addr;
+        let pc = layout.sections.outsecs[plan.section].addr.wrapping_add(plan.code_offset);
         if let Some(old) = first {
             if intervals.is_empty() {
                 intervals.push(old);

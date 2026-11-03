@@ -366,6 +366,8 @@ where
                     | bald_elf_types::Arch::X86_64
                     | bald_elf_types::Arch::Ppc64
                     | bald_elf_types::Arch::Ppc64Be
+                    | bald_elf_types::Arch::Ppc64V1
+                    | bald_elf_types::Arch::Ppc32
             )
             && !bald_layout_bin_names::discarded_note(opts.script.sections, b".eh_frame"),
         branch_sites: opts.target.branch_to_branch && !opts.image.relocatable,

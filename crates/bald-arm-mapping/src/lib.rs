@@ -3,6 +3,7 @@
 //! veneers and PLT the same way, so a disassembler (or a debugger setting a
 //! breakpoint) decodes ARM code, Thumb code and literal words in each as
 //! what they are, rather than in the state of the code before them.
+mod ppc;
 mod thunks;
 mod wide;
 
@@ -36,8 +37,18 @@ pub fn map_stubs<'link>(
     if !emit_symtab {
         return;
     }
-    if layout.target.arch.is_aarch64() || layout.target.arch.is_ppc64() {
-        let symbols = wide::symbols(layout, storage, files, resolution);
+    if layout.target.arch.is_aarch64()
+        || layout.target.arch.is_ppc64()
+        || layout.target.arch == bald_elf_types::Arch::Ppc32
+    {
+        let mut symbols = if layout.target.arch == bald_elf_types::Arch::Ppc32 {
+            Vec::new()
+        } else {
+            wide::symbols(layout, storage, files, resolution)
+        };
+        if !layout.target.arch.is_aarch64() {
+            symbols.extend(ppc::symbols(layout, storage, files, resolution));
+        }
         append_symbols(layout, storage, symbols);
         return;
     }

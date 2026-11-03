@@ -22,6 +22,8 @@ pub struct Plan {
     pub offset: u64,
     pub section: OutputSectionId,
     pub span: u64,
+    /// Start of this FDE within its code section.
+    pub code_offset: u64,
     pub bytes: [u8; 128],
     pub len: u8,
     pub wide: bool,
@@ -47,6 +49,7 @@ impl Plan {
     /// Use final addresses, including script placement, without narrowing a
     /// choice once it has affected output geometry.
     pub fn hints(&self, eh: u64, pc: u64) -> Hints {
+        let pc = pc.wrapping_add(self.code_offset);
         let place = eh.wrapping_add(self.offset).wrapping_add(self.pc_offset() as u64);
         Hints {
             wide: self.wide

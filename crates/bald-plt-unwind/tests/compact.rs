@@ -213,3 +213,51 @@ fn ppc64_glink_tracks_the_saved_link_register_in_both_byte_orders() {
         assert_eq!(rows, [(0x1000, 0x2014)]);
     }
 }
+
+#[test]
+fn ppc64_elfv1_glink_saves_lr_in_r12_at_its_own_resolver_offset() {
+    let sections = [section(b".glink", 0x1000, 128)];
+    let mut eh = EhFrames { input: bald_eh_frame_policy::Input::Gnu, size: 4, ..Default::default() };
+    bald_plt_unwind::attach(
+        &mut eh,
+        PltSections { header_size: 80, ..plt() },
+        &sections,
+        (Arch::Ppc64V1, &[], Hints::NONE),
+    )
+    .unwrap();
+    let plan = eh.generated.as_ref().unwrap();
+    let at = plan.pc_offset() + 9;
+    assert_eq!(&plan.bytes[at..at + 7], &[0x45, 0x09, 65, 12, 0x43, 0x06, 65]);
+}
+
+#[test]
+fn ppc32_glink_fdes_cover_each_self_locating_stub_and_share_one_cie() {
+    let sections = [section(b".glink", 0x1000, 64 + 2 * 36)];
+    let mut eh = EhFrames { input: bald_eh_frame_policy::Input::Gnu, size: 4, ..Default::default() };
+    bald_plt_unwind::attach(
+        &mut eh,
+        PltSections { header_size: 64, entry_size: 36, ..plt() },
+        &sections,
+        (Arch::Ppc32, &[], Hints::NONE),
+    )
+    .unwrap();
+    assert_eq!(eh.fde_count, 3);
+    let mut plan = eh.generated.as_deref();
+    let mut starts = Vec::new();
+    let mut cies = 0;
+    while let Some(record) = plan {
+        starts.push((record.code_offset, record.span));
+        cies += usize::from(record.fde != 0);
+        assert_eq!(record.cie, 0);
+        let at = record.pc_offset() + 9;
+        assert_eq!(&record.bytes[at..at + 7], &[0x41, 0x09, 65, 0, 0x43, 0x06, 65]);
+        plan = record.next.as_deref();
+    }
+    assert_eq!(starts, [(100, 36), (64, 36), (0, 64)]);
+    assert_eq!(cies, 1);
+    let frame = section(b".eh_frame", 0x2000, eh.size);
+    let mut image = vec![0; eh.size as usize];
+    let mut rows = Vec::new();
+    bald_plt_unwind::write(&mut image, &eh, &frame, &sections, &mut rows).unwrap();
+    assert_eq!(rows.iter().map(|row| row.0).collect::<Vec<_>>(), [0x1064, 0x1040, 0x1000]);
+}

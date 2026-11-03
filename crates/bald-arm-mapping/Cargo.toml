@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
+bald-got-types = { path = "../bald-got-types" }
+bald-output-plt-ppc64 = { path = "../bald-output-plt-ppc64" }
 bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-arm = { path = "../bald-elf-arm" }

@@ -28,6 +28,7 @@ pub(super) fn attach(
         // NOTOC call stubs, whose different instruction streams are outside
         // this program. PLT0's initial tail does not change LR or SP.
         span: plt.header_size,
+        code_offset: 0,
         bytes: [0; 128],
         len: 0,
         wide: hints.wide,
@@ -68,8 +69,10 @@ pub(super) fn attach(
     let start = plan.pc_offset() + 2 * width + 1;
     // mflr r0 completes at resolver+4. The bcl overwrites LR, then mtlr
     // restores it three instructions later. CIE instruction alignment is 4.
-    let saved = ((bald_elf_ppc64::PLT_RESOLVER + 4) / 4) as u8;
-    let program = [0x40 + saved, 0x09, 65, 0, 0x43, 0x06, 65];
+    let v1 = arch == Arch::Ppc64V1;
+    let resolver = if v1 { bald_elf_ppc64::V1_PLT_RESOLVER } else { bald_elf_ppc64::PLT_RESOLVER };
+    let saved = ((resolver + 4) / 4) as u8;
+    let program = [0x40 + saved, 0x09, 65, if v1 { 12 } else { 0 }, 0x43, 0x06, 65];
     plan.bytes[start..start + program.len()].copy_from_slice(&program);
     let len = (start + program.len()).next_multiple_of(8);
     put32(&mut plan.bytes[CIE_SIZE..CIE_SIZE + 4], (len - CIE_SIZE - 4) as u32, big);

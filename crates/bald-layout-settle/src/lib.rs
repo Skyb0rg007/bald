@@ -143,7 +143,7 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
     }
     let mut current = eh.generated.as_deref();
     while let Some(plan) = current {
-        if !fits(outsecs[plan.section].addr) || !fits(eh_addr + plan.fde_offset()) {
+        if !fits(outsecs[plan.section].addr.wrapping_add(plan.code_offset)) || !fits(eh_addr + plan.fde_offset()) {
             return Ok(true);
         }
         current = plan.next.as_deref();

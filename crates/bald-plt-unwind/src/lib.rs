@@ -1,4 +1,5 @@
 //! GNU generated PLT unwind records, describing the actual instruction streams.
+mod ppc32;
 mod ppc64;
 use anyhow::Result;
 use bald_elf_types::Arch;
@@ -34,7 +35,10 @@ pub fn attach(
     sections: &[OutputSection],
     (arch, files, hints): (Arch, &[FileRef<'_>], Hints),
 ) -> Result<()> {
-    if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
+    if arch == Arch::Ppc32 {
+        return ppc32::attach(eh, plt, sections);
+    }
+    if arch.is_ppc64() {
         return ppc64::attach(eh, plt, sections, arch, hints);
     }
     if let Some(lazy) = plt.lazy {
@@ -67,6 +71,7 @@ fn attach_one(
         offset: eh.size.saturating_sub(4),
         section: plt.code,
         span,
+        code_offset: 0,
         bytes: [0; 128],
         len: 0,
         wide,
@@ -235,7 +240,7 @@ fn write_plan(
     let end = at.checked_add(usize::from(plan.len)).ok_or_else(|| missing("PLT unwind file range overflows"))?;
     let bytes = out.get_mut(at..end).ok_or_else(|| missing("PLT unwind records exceed output"))?;
     bytes.copy_from_slice(&plan.bytes[..usize::from(plan.len)]);
-    let pc = sections[plan.section].addr;
+    let pc = sections[plan.section].addr.wrapping_add(plan.code_offset);
     let record = section.addr.checked_add(offset).ok_or_else(|| missing("PLT unwind address overflows"))?;
     let fde_pc = plan.pc_offset();
     let delta = pc.wrapping_sub(record.wrapping_add(fde_pc as u64));
