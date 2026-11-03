@@ -66,6 +66,49 @@ pub enum ArchiveMember<'link> {
     Parsed(macho_input::MachoObject<'link>),
 }
 
+#[derive(Clone)]
+enum DefinedNames<L, P> {
+    Lazy(L),
+    Parsed { names: P, started: bool },
+}
+impl<L: Iterator, P: Iterator<Item = L::Item>> Iterator for DefinedNames<L, P> {
+    type Item = L::Item;
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Lazy(names) => names.next(),
+            Self::Parsed { names, started } => {
+                *started = true;
+                names.next()
+            }
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Lazy(names) => names.size_hint(),
+            Self::Parsed { names, started } => {
+                if *started {
+                    names.size_hint()
+                } else {
+                    // The previous optional flat-map had no upper bound until opened.
+                    (0, None)
+                }
+            }
+        }
+    }
+    fn count(self) -> usize {
+        match self {
+            Self::Lazy(names) => names.count(),
+            Self::Parsed { names, .. } => names.count(),
+        }
+    }
+    fn fold<B, F: FnMut(B, Self::Item) -> B>(self, init: B, f: F) -> B {
+        match self {
+            Self::Lazy(names) => names.fold(init, f),
+            Self::Parsed { names, .. } => names.fold(init, f),
+        }
+    }
+}
+
 impl<'link> ArchiveMember<'link> {
     pub fn scan(name: String, data: &'link [u8]) -> Result<Self> {
         match bald_macho_input::archive::scan_archive_symbols(&name, data).map_err(bald_error::Error::into_anyhow)? {
@@ -93,24 +136,24 @@ impl<'link> ArchiveMember<'link> {
 
     /// Definition bytes for an exporter probe, without reference summaries or hashes.
     pub fn defined_names(&self) -> impl Iterator<Item = &[u8]> + Clone {
-        let (names, object) = match self {
-            Self::Lazy { symbols, .. } => (symbols.defined.as_slice(), None),
-            Self::Parsed(object) => (&[][..], Some(object)),
-        };
-        names.iter().copied().chain(object.into_iter().flat_map(|object| {
-            object
-                .symbols
-                .iter()
-                .filter(|symbol| {
-                    !symbol.is_stab()
-                        && symbol.is_ext()
-                        && (symbol.is_defined_sect()
-                            || symbol.is_common()
-                            || symbol.is_absolute()
-                            || symbol.n_type_field() == bald_macho_types::N_INDR)
-                })
-                .map(|symbol| object.sym_name(symbol))
-        }))
+        match self {
+            ArchiveMember::Lazy { symbols, .. } => DefinedNames::Lazy(symbols.defined.iter().copied()),
+            ArchiveMember::Parsed(object) => DefinedNames::Parsed {
+                names: object
+                    .symbols
+                    .iter()
+                    .filter(|symbol| {
+                        !symbol.is_stab()
+                            && symbol.is_ext()
+                            && (symbol.is_defined_sect()
+                                || symbol.is_common()
+                                || symbol.is_absolute()
+                                || symbol.n_type_field() == bald_macho_types::N_INDR)
+                    })
+                    .map(|symbol| object.sym_name(symbol)),
+                started: false,
+            },
+        }
     }
 
     pub fn linker_options(&self) -> &[Vec<String>] {
@@ -235,5 +278,48 @@ mod archive_hash_tests {
         let expected = vec![(0, b"first".to_vec()), (1, b"second".to_vec())];
         assert_eq!(run(cached), expected);
         assert_eq!(run(names.map(ArchiveName::new)), expected);
+    }
+    #[test]
+    fn lazy_definition_names_borrow_bytes_and_clone_the_current_position() {
+        let names = [b"".as_slice(), b"same", b"\xff", b"same"];
+        let member = ArchiveMember::Lazy {
+            name: "member".into(),
+            data: b"",
+            symbols: macho_input::archive::ArchiveSymbols { defined: names.to_vec(), undefined: vec![b"unused"] },
+        };
+        let mut names_iter = member.defined_names();
+        assert_eq!(names_iter.size_hint(), (4, Some(4)));
+        assert_eq!(names_iter.next(), Some(names[0]));
+        assert_eq!(names_iter.clone().count(), 3);
+        assert_eq!(names_iter.clone().collect::<Vec<_>>(), names[1..]);
+        let folded = names_iter.fold(Vec::new(), |mut result, name| {
+            result.push(name);
+            result
+        });
+        assert_eq!(folded, names[1..]);
+        assert_eq!(folded[0].as_ptr(), names[1].as_ptr());
+    }
+
+    #[test]
+    fn parsed_iterator_keeps_optional_flat_map_bounds_and_cloned_filter_state() {
+        let names = [b"".as_slice(), b"first", b"", b"\xff", b"first"];
+        let predicate = |name: &&[u8]| !name.is_empty();
+        let mut old = std::iter::empty()
+            .chain(Some(&names).into_iter().flat_map(|names| names.iter().copied().filter(predicate)));
+        let mut new = DefinedNames::<std::iter::Empty<&[u8]>, _>::Parsed {
+            names: names.iter().copied().filter(predicate),
+            started: false,
+        };
+        loop {
+            assert_eq!(old.size_hint(), new.size_hint());
+            assert_eq!(old.clone().count(), new.clone().count());
+            assert_eq!(old.clone().collect::<Vec<_>>(), new.clone().collect::<Vec<_>>());
+            let expected = old.next();
+            assert_eq!(expected, new.next());
+            if expected.is_none() {
+                break;
+            }
+        }
+        assert_eq!(old.size_hint(), new.size_hint());
     }
 }
