@@ -53,7 +53,8 @@ fn may_name_target(file: &mut std::fs::File, head: &[u8; 20]) -> Option<bool> {
     bytes[..head.len()].copy_from_slice(head);
     let mut size = head.len();
     loop {
-        if memchr::memmem::find(&bytes[..size], KEYWORD).is_some() || bytes[..size].contains(&b'\\') {
+        let text = &bytes[..size];
+        if memchr::memchr2_iter(b'O', b'\\', text).any(|at| text[at] == b'\\' || text[at..].starts_with(KEYWORD)) {
             return Some(true);
         }
         let keep = size.min(KEYWORD.len() - 1);
