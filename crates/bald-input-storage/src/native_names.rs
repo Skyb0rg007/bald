@@ -41,7 +41,17 @@ impl LinkStorage {
             let bytes = arena.alloc(names.len());
             bytes.copy_from_slice(names);
             let bytes: &'a [u8] = bytes;
-            bytes.split(|b| *b == 0).filter(|n| !n.is_empty()).collect()
+            // The NUL-terminated names, skipping empty ones.
+            let mut names = Vec::new();
+            let mut rest = bytes;
+            while !rest.is_empty() {
+                let end = bald_byte_search::find(0, rest).unwrap_or(rest.len());
+                if end != 0 {
+                    names.push(&rest[..end]);
+                }
+                rest = rest.get(end + 1..).unwrap_or(&[]);
+            }
+            names
         }))
     }
 }
