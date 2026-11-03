@@ -16,6 +16,11 @@ cargo-fuzz = true
 # lockfile. The ordinary validation gate checks it with `--locked`.
 
 [dependencies]
+bald-ctf-read = { path = "../crates/bald-ctf-read" }
+bald-ctf-types = { path = "../crates/bald-ctf-types" }
+bald-ctf-validate = { path = "../crates/bald-ctf-validate" }
+bald-ctf-link = { path = "../crates/bald-ctf-link" }
+bald-ctf-write = { path = "../crates/bald-ctf-write" }
 bald-test-support-wasm-const-expr = { path = "../crates/bald-test-support-wasm-const-expr" }
 bald-test-support-wasm-dso = { path = "../crates/bald-test-support-wasm-dso" }
 bald-test-support-wasm-types = { path = "../crates/bald-test-support-wasm-types" }
@@ -56,6 +61,13 @@ bald-wasm-frontend = { path = "../crates/bald-wasm-frontend", features = ["fuzzi
 # workspace's development-only oracle patch automatically.
 [patch.crates-io]
 wasmparser = { path = "../third-party/wasmparser" }
+
+[[bin]]
+name = "native_ctf"
+path = "fuzz_targets/native_ctf.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "codecs"

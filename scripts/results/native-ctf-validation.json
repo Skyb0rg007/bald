@@ -1,0 +1,74 @@
+{
+  "implementation_revision": "08651a834e245d379f65e04a8865ca82b48d5062",
+  "binary_sha256": "0628b5a2ef98d9a8106d816e5c6e517020b19c9bad7f13d0db02d14df8c69279",
+  "new_external_production_dependencies": [],
+  "production_ctf": "Native Rust; all seven CTF crates forbid unsafe_code. ELF integration uses the existing link-owned arena. No CTF FFI, dynamic library loading or C fallback.",
+  "commands": [
+    "cargo test -p bald-ctf-types -p bald-ctf-wire -p bald-ctf-read -p bald-ctf-validate -p bald-ctf-dedup -p bald-ctf-link -p bald-ctf-write -j4",
+    "CARGO_TARGET_DIR=/workspace/audit8-opt-target CARGO_INCREMENTAL=0 CARGO_PROFILE_CI_TEST_DEBUG=0 cargo test --profile ci-test -p bald --test native_ctf --test audit8_gnuopts -j4",
+    "cargo clippy -p bald-elf-section-edits -p bald-ctf-read -p bald-ctf-wire -p bald-ctf-types -p bald-ctf-validate -p bald-ctf-dedup -p bald-ctf-link -p bald-ctf-write --all-targets -j4 -- -D warnings",
+    "python3 scripts/check-crate-size.py",
+    "python3 scripts/check-path-attributes.py",
+    "python3 scripts/check-wildcard-imports.py",
+    "python3 scripts/test-native-ctf.py --bald /workspace/audit8-opt-target/ci-test/bald --work /workspace/tmp/native-ctf-final",
+    "cargo check --manifest-path fuzz/Cargo.toml --locked --bin native_ctf -j2",
+    "cargo test --manifest-path fuzz/Cargo.toml --locked --test native_ctf -j2"
+  ],
+  "tests": {
+    "native_crates": 78,
+    "bald_integration_harnesses": 3,
+    "fuzz_contracts": 2,
+    "gnu_semantic_cases": 23,
+    "malformed_link_inputs": 12,
+    "oracle_semantic_mutation_guards": 6,
+    "unselected_binding_guard": true,
+    "failures": []
+  },
+  "gnu_case_results": {
+    "passed": [
+      "all-kinds",
+      "variable-only",
+      "enum-storage",
+      "short-enums",
+      "large-storage",
+      "dedup",
+      "conflicts",
+      "forward-only",
+      "forward-complete",
+      "complete-forward",
+      "conflicts-reversed",
+      "combined",
+      "relink",
+      "relink-twice",
+      "relink-new-input",
+      "compressed",
+      "executable",
+      "shared",
+      "gc",
+      "archive-extraction",
+      "archive-relocatable",
+      "archive-whole",
+      "ilp32",
+      "malformed-and-truncated"
+    ],
+    "failed": [],
+    "reference": "/usr/bin/ld.bfd",
+    "bald": "/workspace/audit8-opt-target/ci-test/bald"
+  },
+  "gnu_comparison": "Strict type shapes, roots, multiplicity, member/enum/function/encoding semantics. Every GNU binding must exist. Additional retained final-link bindings must be proven by a separate GNU merge of selected original inputs; a positive control rejects unselected bindings. Redundant variable/object entries normalized only for exact name and graph signature. A variable-only fixture verifies distinct metadata survives.",
+  "no_libctf_runtime_proof": "LD_PRELOAD intercepts dlopen and dlmopen libctf in native linker subprocesses; positive control exits98 on Python libctf load. ELF DT_NEEDED is checked too. GNU libctf is used only by the independent test oracle.",
+  "fuzz_smoke": {
+    "report": "fuzz/reports/native_ctf.txt",
+    "sanitizer": "AddressSanitizer and SanCov; directly invoked libFuzzer because cargo-fuzz absent",
+    "runs": 22232,
+    "seconds": 31,
+    "peak_rss_mib": 172,
+    "findings": []
+  },
+  "limits_and_scope": [
+    "CTF wire versions1/3/4 in both byte orders; rare upgraded-v1 version2 explicitly unsupported.",
+    "External big-endian compiler comparisons skipped: s390x/powerpc/powerpc64 GCC unavailable. Both-endian codec tests are exercised.",
+    "Focused CTF and original CTF audit checks pass. This report does not claim all unrelated audit9 tests pass.",
+    "No CI workflow dispatched."
+  ]
+}

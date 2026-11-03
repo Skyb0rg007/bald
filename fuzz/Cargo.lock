@@ -803,6 +803,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-ctf-dedup"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-types",
+]
+
+[[package]]
+name = "bald-ctf-link"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-dedup",
+ "bald-ctf-types",
+ "bald-ctf-validate",
+]
+
+[[package]]
+name = "bald-ctf-read"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-types",
+ "bald-ctf-wire",
+]
+
+[[package]]
+name = "bald-ctf-types"
+version = "1.0.0"
+
+[[package]]
+name = "bald-ctf-validate"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-types",
+]
+
+[[package]]
+name = "bald-ctf-wire"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-types",
+ "miniz_oxide",
+]
+
+[[package]]
+name = "bald-ctf-write"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-types",
+ "bald-ctf-validate",
+]
+
+[[package]]
 name = "bald-demangle"
 version = "1.0.0"
 dependencies = [
@@ -863,6 +920,7 @@ dependencies = [
  "bald-eh-frame-policy",
  "bald-eh-frame-read",
  "bald-elf-abi",
+ "bald-elf-types",
  "bald-error",
  "bald-got-types",
  "bald-input-types",
@@ -1254,6 +1312,11 @@ dependencies = [
  "bald-args",
  "bald-coff",
  "bald-coff-archive",
+ "bald-ctf-link",
+ "bald-ctf-read",
+ "bald-ctf-types",
+ "bald-ctf-validate",
+ "bald-ctf-write",
  "bald-dynamic",
  "bald-input-archive",
  "bald-input-cache-store",
@@ -1333,6 +1396,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-ar",
+ "bald-byte-search",
  "bald-error",
  "bald-input-file-name",
  "bald-input-load",
@@ -2193,6 +2257,16 @@ dependencies = [
  "anyhow",
  "bald-execution",
  "libc",
+]
+
+[[package]]
+name = "bald-lto-assembly"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "libc",
+ "tempfile",
 ]
 
 [[package]]
@@ -3874,6 +3948,7 @@ dependencies = [
  "bald-wasm-gc-walk",
  "bald-wasm-image",
  "bald-wasm-image-layout",
+ "bald-wasm-import-names",
  "bald-wasm-imports",
  "bald-wasm-incr",
  "bald-wasm-incr-snapshot",
@@ -4372,10 +4447,13 @@ dependencies = [
 name = "bald-wasm-options"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-input-file-name",
  "bald-llvm-lto-adapter",
+ "bald-lto-assembly",
  "bald-relink-reuse",
  "bald-wasm-binary",
+ "tempfile",
 ]
 
 [[package]]

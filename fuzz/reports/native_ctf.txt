@@ -1,0 +1,69 @@
+Native CTF fuzz smoke, 2026-11-03
+
+Target: native_ctf
+Seeds: corpus/native_ctf/gcc-simple.ctf (153 bytes) and
+       corpus/native_ctf/gnu-conflicts.ctf (545 bytes).
+Provenance is documented in crates/bald-ctf-read/tests/fixtures/README.md.
+
+Contracts use an empty external ReadContext. Successfully decoded and validated
+graphs are merged as one input and as two duplicate inputs. Successful merges
+must validate, serialize deterministically, decode without ELF strings or symbol
+metadata, validate again, and reproduce the exact same canonical bytes.
+Resource-limit errors from expanding input/output graphs are ordinary outcomes.
+
+Limits: 1 MiB wire/represented bytes, 4,096 types, 16,384 graph references,
+256 KiB string bytes, 64 dictionaries. The canonical-output reader additionally
+allows at most max_bytes/8 enumerator events: reader event accounting includes
+enumerators, whereas graph validation counts only type/binding references.
+
+Validation:
+  cargo check --manifest-path fuzz/Cargo.toml --locked --bin native_ctf -j2
+  passed with the updated committed fuzz/Cargo.lock.
+  cargo test --manifest-path fuzz/Cargo.toml --locked --test native_ctf -j2
+  passed both tests in the actual fuzz workspace. Its formatting check passed.
+
+  Both contract tests passed under AddressSanitizer: each independent GNU seed
+  completes BOTH merge/serialization paths (exercise returns 2), and all proper
+  prefixes of both seeds plus explicitly malformed seeds run without a panic.
+  This proves that empty metadata does not make the successful paths unreachable.
+
+Sanitizer campaign:
+  cargo-fuzz was not installed. A minimal temporary Cargo package compiled
+  byte-identical copies of src/lib.rs, src/native_ctf.rs, and
+  fuzz_targets/native_ctf.rs, with the same five CTF dependencies and
+  libfuzzer-sys 0.4.13. This avoids compiling unrelated fuzz target dependencies.
+  Its copied integration test and original GNU fixtures also passed under ASan.
+
+  Rust 1.99.0, target x86_64-unknown-linux-gnu; RUSTC_BOOTSTRAP=1 with:
+    -Zsanitizer=address -Cpasses=sancov-module
+    -Cllvm-args=-sanitizer-coverage-level=4
+    -Cllvm-args=-sanitizer-coverage-inline-8bit-counters
+    -Cllvm-args=-sanitizer-coverage-pc-table
+    -Cllvm-args=-sanitizer-coverage-trace-compares
+
+  libFuzzer flags:
+    -max_len=1048576 -max_total_time=30 -rss_limit_mb=1024 -timeout=5
+    -seed=20261103 -print_final_stats=1
+
+  22,232 executions in 31 seconds, 717 executions/second.
+  Coverage: 7,049 counters initially, 8,183 finally; 19,853 final features.
+  365 new units added; final live corpus 217 units / 89 KiB.
+  Peak RSS 172 MiB. No panic, timeout, crash, or sanitizer report.
+
+  Local logs retained at /workspace/tmp/native-ctf-asan-build.log,
+  /workspace/tmp/native-ctf-asan-contracts.log,
+  /workspace/tmp/native-ctf-asan-smoke.log, and
+  /workspace/tmp/native-ctf-fuzz-check.log.
+
+Reproduce with cargo-fuzz and a nightly toolchain when available:
+  cargo +nightly fuzz run native_ctf fuzz/corpus/native_ctf -- \
+    -max_len=1048576 -max_total_time=30 -rss_limit_mb=1024 -timeout=5 \
+    -seed=20261103 -print_final_stats=1
+
+Source SHA-256 values (matched the temporary ASan build copies):
+  src/lib.rs
+    b5a787f1e0d757a16dd9c59352bb06754ff75cebc3ae1ded05b8bf5c10421a9d
+  src/native_ctf.rs
+    fc9131bed69f3571f7bc41705b0cbc596b0190e0eee75ca3fe85762d7b872014
+  fuzz_targets/native_ctf.rs
+    4432105065d3345254404a2e0343b883feff4dfa0075f396291905ff257507e2
