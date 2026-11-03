@@ -49,6 +49,9 @@ pub fn finish_link_expanded<'link>(
     let storage = input_context.storage();
     let wrap_args = bald_elf_provide_facts::adjusted(args, &files, &dsos, early_defined.as_deref());
     let args = &LinkArgs { common: args.common, elf: wrap_args.as_ref().unwrap_or(args.elf) };
+    if !args.elf.linking.ld_lld {
+        bald_elf_section_edits::ctf::merge(storage, &mut files)?;
+    }
     let version_args = bald_elf_partial_policy::version_exports(storage, args.elf, &mut files)?;
     let local_args = version_args.as_ref().map(|elf| LinkArgs { common: args.common, elf });
     let args = local_args.as_ref().unwrap_or(args);

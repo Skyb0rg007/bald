@@ -21,6 +21,8 @@ pub struct State<'state> {
 pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut state: State<'_>) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
+        "--call-graph-profile-sort" if state.macho.ld64_syntax => state.macho.call_graph_profile_sort = true,
+        "--no-call-graph-profile-sort" if state.macho.ld64_syntax => state.macho.call_graph_profile_sort = false,
         // Mach-O flags beginning with `-m` must be claimed here, ahead of
         // the generic `-m<emulation>` prefix rule.
         // Obsolete: ld64 reads and ignores the treatment.

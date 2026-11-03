@@ -29,6 +29,7 @@ pub struct SectionPlan<'a> {
 pub struct CallGraphOptions<'a> {
     pub enabled: bool,
     pub named: &'a [NamedCallGraphEdge],
+    pub named_file: bool,
     /// `/ORDER`: COMDAT leaders to lay out first, in order. Replaces the
     /// call-graph sort.
     pub order: &'a [bstr::BString],

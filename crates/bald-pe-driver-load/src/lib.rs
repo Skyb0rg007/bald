@@ -206,27 +206,30 @@ pub fn load<'link>(
                 };
                 // GNU ld skips a library for another machine and searches on.
                 let machine = pe_args.machine.filter(|_| !pe_args.lld_link);
-                let found = lib_dirs.iter().find_map(|d| {
-                    for cand in &candidates {
-                        let p = d.join(cand);
-                        let p = match &overlay {
-                            Some(overlay) => overlay
-                                .resolve(&p, |path| bald_input_probe::exists(input_context.cache_recorder(), path)),
-                            None => p,
-                        };
-                        if bald_input_probe::exists(input_context.cache_recorder(), &p) {
-                            if machine.is_some_and(|machine| {
-                                library_file_machine(&input_context.resolve(&p)).is_some_and(|found| found != machine)
-                            }) {
-                                warnings
-                                    .push(format!("skipping incompatible {} when searching for -l{name}", p.display()));
-                                continue;
-                            }
-                            return Some(p);
+                let mut probe = |d: &std::path::Path, cand: &str| {
+                    let p = d.join(cand);
+                    let p = match &overlay {
+                        Some(overlay) => {
+                            overlay.resolve(&p, |path| bald_input_probe::exists(input_context.cache_recorder(), path))
                         }
+                        None => p,
+                    };
+                    if bald_input_probe::exists(input_context.cache_recorder(), &p) {
+                        if machine.is_some_and(|machine| {
+                            library_file_machine(&input_context.resolve(&p)).is_some_and(|found| found != machine)
+                        }) {
+                            warnings.push(format!("skipping incompatible {} when searching for -l{name}", p.display()));
+                            return None;
+                        }
+                        return Some(p);
                     }
                     None
-                });
+                };
+                let found = if input.link_static && !pe_args.lld_link && !request.ld_lld && !name.starts_with(':') {
+                    candidates.iter().find_map(|cand| lib_dirs.iter().find_map(|dir| probe(dir, cand)))
+                } else {
+                    lib_dirs.iter().find_map(|dir| candidates.iter().find_map(|cand| probe(dir, cand)))
+                };
                 match found {
                     Some(p) => paths.push(p),
                     None => bail!("cannot find -l{name}"),

@@ -173,6 +173,7 @@ pub struct SymbolOptions<'a> {
     pub retain_symbols: Option<&'a [Vec<u8>]>,
     pub symbol_order: &'a [Vec<u8>],
     pub section_ordering: &'a [Vec<u8>],
+    pub section_ordering_script: Option<&'a bald_script_sections::Sections>,
     pub warn_symbol_ordering: bool,
     pub gnu_unique: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,

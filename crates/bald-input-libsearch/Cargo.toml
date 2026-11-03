@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-parse = { path = "../bald-script-parse" }
 bald-input-probe = { path = "../bald-input-probe" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-input-storage = { path = "../bald-input-storage" }

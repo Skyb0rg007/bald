@@ -44,7 +44,7 @@ pub fn extract_archive_members_cached<'link>(
     if members.is_empty() {
         return Ok(members);
     }
-    let pulled = {
+    let load_order = {
         // Every name below is a view into an input mapping retained for the
         // link, so selection allocates no owned byte vector per name.
         let member_symbols: Vec<bald_archive_providers::Symbols<ArchiveName<'_>>> =
@@ -132,7 +132,7 @@ pub fn extract_archive_members_cached<'link>(
         }
         let session = bald_relink_reuse::Session::open_derived(cache, "macho-archives");
         let mut key = bald_relink_reuse::Key::default();
-        key.bytes(b"macho-archive-closure-v2");
+        key.bytes(b"macho-archive-closure-v4");
         key.word(names.len() as u64);
         for name in &names {
             key.bytes(name.bytes);
@@ -156,7 +156,7 @@ pub fn extract_archive_members_cached<'link>(
                 return None;
             }
             session.accept_plan("archive-closure", key, bytes);
-            Some((pulled.into_iter().collect(), causes))
+            Some((pulled, causes))
         });
         let (pulled, causes) = if let Some(retained) = retained {
             retained
@@ -175,16 +175,14 @@ pub fn extract_archive_members_cached<'link>(
                 },
             )?;
             if let Some(session) = &session {
-                let mut ordered: Vec<usize> = pulled.iter().copied().collect();
-                ordered.sort_unstable();
-                if let Ok(bytes) = serde_json::to_vec(&(ordered, &causes)) {
+                if let Ok(bytes) = serde_json::to_vec(&(&pulled, &causes)) {
                     session.record(key, &bytes);
                 }
             }
             (pulled, causes)
         };
         if why_load {
-            for (member, reason) in causes {
+            for &(member, reason) in &causes {
                 println!(
                     "'{}' caused load of {}",
                     diagnostic_symbol(names[reason].bytes, demangle),
@@ -197,16 +195,11 @@ pub fn extract_archive_members_cached<'link>(
         }
         pulled
     };
-    // Materialize selected members in parallel, retaining archive order.
-    let mut selected = Vec::new();
-    let mut remaining = Vec::new();
-    for (i, member) in members.into_iter().enumerate() {
-        if pulled.contains(&i) {
-            selected.push(member);
-        } else {
-            remaining.push(member);
-        }
-    }
+    // The resolver records fetch order, including recursive loads. Materialize
+    // in parallel without changing that order (constructor arrays depend on it).
+    let mut members: Vec<_> = members.into_iter().map(Some).collect();
+    let selected: Vec<_> = load_order.into_iter().map(|i| members[i].take().expect("selected member once")).collect();
+    let remaining = members.into_iter().flatten().collect();
     if selected.iter().all(|member| matches!(member, ArchiveMember::Parsed(_))) {
         for member in selected {
             objects.push(member.materialize()?);

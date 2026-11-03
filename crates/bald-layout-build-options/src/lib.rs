@@ -79,6 +79,7 @@ pub fn bin_finish_options<'opts>(opts: &'opts Options<'opts>) -> bald_layout_bin
         build_id: opts.image.build_id,
         symbol_order: opts.symbols.symbol_order,
         section_ordering: opts.symbols.section_ordering,
+        section_ordering_script: opts.symbols.section_ordering_script,
         warn_symbol_ordering: opts.symbols.warn_symbol_ordering,
         balanced_order: opts.sections.balanced_order,
         call_graph_profile_sort: opts.sections.call_graph_profile_sort,

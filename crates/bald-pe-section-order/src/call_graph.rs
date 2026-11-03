@@ -12,17 +12,21 @@ pub(super) fn order(
     placements: &[Vec<Placement>],
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
     contributions: &mut [Contribution],
-    (named, print): (&[NamedCallGraphEdge], Option<&std::path::Path>),
+    (named, named_file, print): (&[NamedCallGraphEdge], bool, Option<&std::path::Path>),
 ) -> Result<()> {
-    let profiles: Vec<_> = objects
-        .iter()
-        .enumerate()
-        .flat_map(|(oi, o)| {
-            o.sections.iter().enumerate().filter_map(move |(si, s)| {
-                (o.section_name_at(si) == b".llvm.call-graph-profile").then_some((oi, o.section_data(s)))
+    let profiles: Vec<_> = if named_file {
+        Vec::new()
+    } else {
+        objects
+            .iter()
+            .enumerate()
+            .flat_map(|(oi, o)| {
+                o.sections.iter().enumerate().filter_map(move |(si, s)| {
+                    (o.section_name_at(si) == b".llvm.call-graph-profile").then_some((oi, o.section_data(s)))
+                })
             })
-        })
-        .collect();
+            .collect()
+    };
     if profiles.is_empty() && named.is_empty() {
         return Ok(());
     }
@@ -191,7 +195,7 @@ mod tests {
         contributions.push((input(2), output(1), 0));
         let named = [NamedCallGraphEdge { caller: "c".into(), callee: "b".into(), weight: 100 }];
         let folds = FxHashMap::default();
-        order(&objects, &placements, &folds, &mut contributions, (&named, None)).unwrap();
+        order(&objects, &placements, &folds, &mut contributions, (&named, true, None)).unwrap();
         let order: Vec<_> = contributions.iter().map(|c| c.0.section().index()).collect();
         assert_eq!(order, [0, 1, 2]);
     }

@@ -16,6 +16,7 @@ mod gnu;
 mod runtime;
 pub struct Input<'ctx, 'lto, 'a> {
     pub paths: &'ctx [std::path::PathBuf],
+    pub datas: &'ctx [&'a [u8]],
     pub entry: &'ctx str,
     pub exports: ExportRoots<'ctx>,
     pub objects: Vec<ParsedCoff<'a>>,
@@ -24,7 +25,7 @@ pub struct Input<'ctx, 'lto, 'a> {
     pub phase: &'ctx mut dyn FnMut(&str),
 }
 pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec<coff_archive::ShortImport>)> {
-    let Input { paths, entry, exports, mut objects, cache, lto, phase } = input;
+    let Input { paths, datas, entry, exports, mut objects, cache, lto, phase } = input;
     let ExtractionCache {
         names,
         scan_groups,
@@ -170,7 +171,9 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             Some(state) => state,
             None => archive_extract::IdState::new(names.symbol_count())?,
         };
-        let (_, mut live_state) = archive_extract::extend_ids_with_state(
+        let extract =
+            if exports.gnu { archive_extract::member_order::extend } else { archive_extract::extend_ids_with_state };
+        let (_, mut live_state) = extract(
             state,
             defined,
             roots,
@@ -182,7 +185,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                 }
                 member
             },
-            |loc, reason, frontier| {
+            |loc: (usize, u64), reason: &usize, frontier: &archive_extract::Frontier<'_>| {
                 archive_claims.insert(*reason);
                 if !loaded_archive_members.insert(loc) {
                     return Ok(Arc::new(ArchiveSymbols { defined: vec![*reason], ..Default::default() }));
@@ -295,7 +298,12 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                         ),
                         None => archives[&loc.0].object_name(&paths[loc.0], loc.1),
                     };
-                    let mut object = lto.parse(name, bytes)?;
+                    let archive = &archives[&loc.0];
+                    let mut object = if archive.lazy_object {
+                        lto.parse(name, bytes)?
+                    } else {
+                        lto.parse_archive(name, bytes, &paths[loc.0], datas[loc.0], loc.1)?
+                    };
                     set_origin(&mut object, length, rank);
                     cached_objects.insert(loc, object.clone());
                     object

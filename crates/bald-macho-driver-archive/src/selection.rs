@@ -10,7 +10,7 @@ pub(super) fn extract(
     roots: impl IntoIterator<Item = usize>,
     definers: &[usize],
     mut load: impl FnMut(usize, usize) -> Result<Symbols<usize>>,
-) -> Result<FxHashSet<usize>> {
+) -> Result<Vec<usize>> {
     let mut state = IdState::new(symbol_count)?;
     state.add_definitions(defined)?;
     // IDs were interned in first-definition order. A pending bit therefore
@@ -24,12 +24,13 @@ pub(super) fn extract(
     }
     let mut pulled = FxHashSet::default();
     let mut stack = Vec::new();
+    let mut ordered = Vec::new();
     let mut pull = |name, state: &mut IdState, pulled: &mut FxHashSet<_>, stack: &mut Vec<_>| {
         let member = definers[name];
         if member != usize::MAX && pulled.insert(member) {
             let Symbols { defined, undefined } = load(member, name)?;
             state.add_definitions(defined)?;
-            stack.push(undefined.into_iter());
+            stack.push((member, undefined.into_iter()));
         }
         Ok::<_, anyhow::Error>(())
     };
@@ -46,9 +47,9 @@ pub(super) fn extract(
             continue;
         }
         pull(registered, &mut state, &mut pulled, &mut stack)?;
-        while let Some(references) = stack.last_mut() {
+        while let Some((_, references)) = stack.last_mut() {
             let Some(id) = references.next() else {
-                stack.pop();
+                ordered.push(stack.pop().unwrap().0);
                 continue;
             };
             let first = state.reference(id)?;
@@ -64,7 +65,7 @@ pub(super) fn extract(
             }
         }
     }
-    Ok(pulled)
+    Ok(ordered)
 }
 
 #[cfg(test)]
@@ -80,6 +81,16 @@ mod tests {
         })
         .unwrap();
         selected
+    }
+
+    #[test]
+    fn immediate_recursive_loads_finish_before_the_requesting_member() {
+        let members = [(vec![0], vec![]), (vec![1], vec![2]), (vec![2], vec![0])];
+        let order = extract(3, [], [1], &[0, 1, 2], |member, _| {
+            Ok(Symbols { defined: members[member].0.clone(), undefined: members[member].1.clone() })
+        })
+        .unwrap();
+        assert_eq!(order, [1, 0, 2]);
     }
 
     #[test]

@@ -84,6 +84,7 @@ impl RelocScan for S390x {
                     && let Some(global) = s.dso()
                     && !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, global) =>
             {
+                out.has_pc_relative_imports = true;
                 out.loader_word(s, global);
             }
             R_390_64 => out.absolute_word_or_canonical(s),

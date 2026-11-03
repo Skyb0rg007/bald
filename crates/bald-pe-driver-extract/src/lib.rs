@@ -32,6 +32,7 @@ pub fn extract_coff_inputs<'a>(
             // instructions on the proof against 65M on all of extraction.
             bald_pe_extract_traverse::extract(bald_pe_extract_traverse::Input {
                 paths,
+                datas,
                 entry,
                 exports,
                 objects,

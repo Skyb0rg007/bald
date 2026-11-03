@@ -326,19 +326,25 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // Regular objects only, as GNU ld merges them.
         bald_elf_sparc64::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch.is_loongarch() {
-        if args.elf.linking.ld_lld
-            && files
+        if args.elf.linking.ld_lld {
+            // LLD checks ABI flags only on relocatable inputs containing code.
+            // Binary assets and DSOs do not constrain the output ABI.
+            let flags = files
                 .iter()
-                .filter(|file| file.e_machine == arch.e_machine())
-                .map(|file| file.e_flags)
-                .chain(dsos.iter().map(|dso| dso.e_flags))
-                .any(|flags| {
-                    flags & bald_elf_loongarch::EF_LOONGARCH_OBJABI_MASK != bald_elf_loongarch::EF_LOONGARCH_OBJABI_V1
+                .filter(|file| {
+                    file.e_machine == arch.e_machine()
+                        && file.sections.iter().any(|s| s.sh_flags & bald_elf_types::SHF_EXECINSTR != 0)
                 })
-        {
-            anyhow::bail!("unsupported object file ABI version");
+                .map(|file| file.e_flags);
+            if flags.clone().any(|flags| {
+                flags & bald_elf_loongarch::EF_LOONGARCH_OBJABI_MASK != bald_elf_loongarch::EF_LOONGARCH_OBJABI_V1
+            }) {
+                anyhow::bail!("unsupported object file ABI version");
+            }
+            bald_elf_loongarch::merge_eflags(flags).map_err(anyhow::Error::msg)?
+        } else {
+            bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags)).map_err(anyhow::Error::msg)?
         }
-        bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags)).map_err(anyhow::Error::msg)?
     } else if arch.is_ppc64() {
         let expected = if arch == Arch::Ppc64V1 { 1 } else { 2 };
         for (name, flags) in files
@@ -620,6 +626,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         retain_symbols: if stripped_relocations { Some(&[]) } else { args.elf.linking.retain_symbols.as_deref() },
         symbol_order: &args.elf.layout.symbol_order,
         section_ordering: &args.elf.layout.section_ordering,
+        section_ordering_script: args.elf.layout.section_ordering_script.as_deref(),
         warn_symbol_ordering: args.elf.layout.warn_symbol_ordering,
         gnu_unique: args.elf.linking.gnu_unique,
         version_script: args.elf.dynamic.version_script.as_ref(),

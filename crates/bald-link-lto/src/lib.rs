@@ -119,14 +119,15 @@ fn select_archive_ir<'link>(
         let ir: Vec<_> = raw.iter().map(|u| matches!(u, RawInput::Lto(_))).collect();
         bald_elf_reports::symbol_trace::observe(&raw, &selection.live, trace, roots.ld_lld, Some(&ir), trace_output);
     }
-    let index_order = (roots.ld_lld && bald_lto_index::skipped::enabled(index_options)).then(|| {
-        bald_link_lto_generated::index_order::ranks(
-            &raw,
-            &selection.load_at,
-            &selection.order,
-            selection.load_order.as_deref(),
-        )
-    });
+    let index_order = (!selection.order.is_empty() || roots.ld_lld && bald_lto_index::skipped::enabled(index_options))
+        .then(|| {
+            bald_link_lto_generated::index_order::ranks(
+                &raw,
+                &selection.load_at,
+                &selection.order,
+                selection.load_order.as_deref(),
+            )
+        });
     let mut extracted = vec![0; raw.len()];
     for (order, &member) in selection.order.iter().enumerate() {
         extracted[member] = order as u32 + 1;

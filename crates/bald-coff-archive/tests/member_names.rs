@@ -1,4 +1,4 @@
-use bald_coff_archive::{Archive, Member};
+use bald_coff_archive::{Archive, Member, stored_member_name};
 use bald_input_name::stable_input_name;
 use bald_test_support_codecs::fixtures::archive_member;
 use std::{borrow::Cow, collections::BTreeMap};
@@ -40,6 +40,7 @@ fn check(names: &[String], gnu: bool, metadata: usize, thin: bool) {
         assert!(matches!(archive.members[i].1, Member::Meta));
     }
     for (i, (original, expected)) in names.iter().zip(&stable).enumerate() {
+        assert_eq!(stored_member_name(&bytes, positions[i]).unwrap(), original.as_bytes());
         let actual = &archive.names[i + metadata];
         if counts[expected.as_ref()] > 1 {
             assert!(actual.is_empty());

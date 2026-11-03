@@ -5,6 +5,8 @@
 //! first member that defines one, add all of that member's definitions and
 //! unresolved references, and continue to a fixpoint.
 
+pub mod member_order;
+
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::hash::Hash;

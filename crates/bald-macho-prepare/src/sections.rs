@@ -23,7 +23,7 @@ struct Kept {
 }
 
 pub fn merge(
-    order_file: Option<&[BytePattern]>,
+    (order_file, profiled): (Option<&[BytePattern]>, bool),
     objects: &[MachoObject],
     folds: &Folds,
     live: Option<&LiveSections>,
@@ -33,7 +33,7 @@ pub fn merge(
     let routing = bald_macho_section_renames::Routing::new(header)?;
     if routing.active() {
         merge_impl::<true>(
-            order_file,
+            (order_file, profiled),
             objects,
             folds,
             live,
@@ -43,7 +43,7 @@ pub fn merge(
         )
     } else {
         merge_impl::<false>(
-            order_file,
+            (order_file, profiled),
             objects,
             folds,
             live,
@@ -55,7 +55,7 @@ pub fn merge(
 }
 
 fn merge_impl<const ROUTED: bool>(
-    order_file: Option<&[BytePattern]>,
+    (order_file, profiled): (Option<&[BytePattern]>, bool),
     objects: &[MachoObject],
     folds: &Folds,
     live: Option<&LiveSections>,
@@ -66,6 +66,9 @@ fn merge_impl<const ROUTED: bool>(
     use rayon::prelude::*;
     let mut visit = visit_order(order_file, objects);
     if order_file.is_none() {
+        if profiled {
+            super::call_graph::order(objects, folds, live, &mut visit)?;
+        }
         visit.sort_by_key(|atom| {
             let section = &objects[atom.object().index()].sections[atom.section().index()];
             section.is_zerofill() && section.size >= 1 << 30

@@ -211,6 +211,8 @@ pub struct DylibUse {
 /// Header flags and optional load commands chosen on the command line.
 #[derive(Clone, Default, Debug)]
 pub struct HeaderOptions {
+    /// ld64.lld profile-guided atom ordering; enabled by the driver by default.
+    pub call_graph_profile_sort: bool,
     /// Arm64 12-byte selector stubs which branch to the dispatcher.
     pub objc_stubs_small: bool,
     pub encryptable: bool,

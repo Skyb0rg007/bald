@@ -5,6 +5,7 @@
 
 use anyhow::Result;
 use rayon::prelude::*;
+pub mod ctf;
 mod excluded;
 pub mod stabs;
 

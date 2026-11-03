@@ -645,6 +645,7 @@ fn object_parse_impl<'link>(
         {
             name_flags.note_gc_metadata(c_str(headers.shstrtab, shdr.sh_name), shdr.sh_type);
         }
+        name_flags.note_ctf(length.get() == Some(4) && name_at(headers.shstrtab, shdr.sh_name).starts_with(b".ctf\0"));
         *class = SectionClass::of(shdr);
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
         if options.lld

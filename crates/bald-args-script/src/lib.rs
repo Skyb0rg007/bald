@@ -869,3 +869,31 @@ pub fn validate_classes(sections: Option<&Sections>) -> Result<()> {
     }
     Ok(())
 }
+
+pub struct SectionOrderingFile {
+    pub lines: Vec<Vec<u8>>,
+    pub script: Option<Box<Sections>>,
+}
+/// GNU 2.44 accepts output-section script fragments; gold and LLD use line lists.
+pub fn read_section_ordering(
+    aux_files: &mut Vec<PathBuf>,
+    root: Option<&Path>,
+    path: &str,
+    aux_hash: &mut u64,
+    lld: bool,
+) -> Result<SectionOrderingFile> {
+    let lines = read_symbol_list(aux_files, root, path, aux_hash, false)?;
+    if lld {
+        return Ok(SectionOrderingFile { lines, script: None });
+    }
+    let text = std::fs::read(chroot(root, path))?;
+    // Retain gold's longstanding line-list extension when no script body occurs.
+    if !text.contains(&b'{') {
+        return Ok(SectionOrderingFile { lines, script: None });
+    }
+    let mut wrapped = b"SECTIONS { ".to_vec();
+    wrapped.extend_from_slice(&text);
+    wrapped.extend_from_slice(b" }");
+    let script = bald_script_parse::parse_linking_bytes_for(&wrapped, None, false, false)?;
+    Ok(SectionOrderingFile { lines: Vec::new(), script: script.sections.map(Box::new) })
+}

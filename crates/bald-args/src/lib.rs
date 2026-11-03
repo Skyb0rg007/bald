@@ -544,6 +544,7 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
     pe.excluded_libraries = elf_dynamic.exclude_libs.clone();
     pe.call_graph_profile_sort = optimization.call_graph_profile_sort.enabled();
     pe.call_graph_order = optimization.call_graph_order.clone();
+    pe.call_graph_order_file = optimization.call_graph_order_file;
     let elf = build_elf_args(
         ElfBuildStates { layout: elf_layout, link: elf_link, dynamic: elf_dynamic, diagnostics, script, optimization },
         output_kind,

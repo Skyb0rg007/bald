@@ -38,24 +38,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = true,
         "--no-warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = false,
-        // gold's: input section names, whose sections go after the others.
         "--section-ordering-file" => {
-            state.elf_layout.section_ordering = read_symbol_list(
-                &mut state.common.aux_files,
-                state.common.chroot.as_deref(),
-                next(arg)?,
-                &mut state.common.aux_hash,
-                false,
-            )?
+            let path = next(arg)?;
+            section_ordering(state.common, state.elf_layout, path)?;
         }
         s if s.starts_with("--section-ordering-file=") => {
-            state.elf_layout.section_ordering = read_symbol_list(
-                &mut state.common.aux_files,
-                state.common.chroot.as_deref(),
-                &s["--section-ordering-file=".len()..],
-                &mut state.common.aux_hash,
-                false,
-            )?
+            section_ordering(state.common, state.elf_layout, &s["--section-ordering-file=".len()..])?;
         }
         "--symbol-ordering-file" => {
             state.elf_layout.symbol_order_file = true;
@@ -229,4 +217,17 @@ fn trace_granularity(value: &str, llvm: bool) -> Result<u64> {
     } else {
         parse_u64(value).map_err(anyhow::Error::msg)
     }
+}
+
+fn section_ordering(common: &mut CommonState, layout: &mut ElfLayoutState, path: &str) -> Result<()> {
+    let order = bald_args_script::read_section_ordering(
+        &mut common.aux_files,
+        common.chroot.as_deref(),
+        path,
+        &mut common.aux_hash,
+        common.lld,
+    )?;
+    layout.section_ordering = order.lines;
+    layout.section_ordering_script = order.script;
+    Ok(())
 }

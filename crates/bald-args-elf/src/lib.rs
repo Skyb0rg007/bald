@@ -278,6 +278,7 @@ pub struct LayoutArgs {
     /// gold's `--section-ordering-file=FILE`: input section names (globs),
     /// whose sections follow the unlisted ones in their output section.
     pub section_ordering: Vec<Vec<u8>>,
+    pub section_ordering_script: Option<Box<bald_script_sections::Sections>>,
     /// `--warn-symbol-ordering`: say when a name in that file went unused.
     pub warn_symbol_ordering: bool,
     /// `--print-icf-sections`: report each section folded into another.

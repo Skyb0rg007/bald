@@ -807,6 +807,11 @@ their own sections below.
 
 ### Debug information
 
+- GNU links merge multiple `.ctf` inputs with GNU libctf, including partial
+  (`-r`) links. Type deduplication and conflicting compilation-unit dictionaries
+  use libctf's native merger. The library is loaded only for links containing
+  multiple CTF inputs; install `libctf.so.0` (or the platform's libctf library)
+  for those links. An unavailable merger produces a diagnostic.
 - Non-alloc sections (`.debug_*`, `.comment`) are emitted. SHF_COMPRESSED
   (`-gz` zlib/zstd) and legacy `.zdebug` inputs are decompressed, under `-r`
   too (the output is compressed again only for `--compress-debug-sections`). `-S`/`-s`

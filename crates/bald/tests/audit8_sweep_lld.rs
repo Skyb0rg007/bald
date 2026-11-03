@@ -293,4 +293,65 @@ fn ld64_lld_sorts_sections_by_call_graph_profile() {
         "reference ld64.lld changed its order"
     );
     assert_eq!(orders[1], orders[0], "ld64.lld must order sections by the call-graph profile");
+    let mut unsorted = Vec::new();
+    for (linker, image) in [(Linker::Reference, "ref-unsorted"), (Linker::Bald, "bald-unsorted")] {
+        w.link(
+            linker,
+            Flavor::Ld64Lld,
+            &[
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "13",
+                "13",
+                "-syslibroot",
+                "sdk",
+                "-lSystem",
+                "--no-call-graph-profile-sort",
+                "p.o",
+                "-o",
+                image,
+            ],
+        );
+        unsorted.push(w.order(image, &functions));
+    }
+    assert_eq!(unsorted[0], functions, "disabled profile sort preserves input order");
+    assert_eq!(unsorted[1], unsorted[0], "ld64.lld must respect --no-call-graph-profile-sort");
+}
+
+/// An explicit empty graph overrides embedded profiles just as a populated one does.
+#[test]
+fn lld_link_empty_call_graph_file_suppresses_object_profiles() {
+    let Some(w) = Work::new(&["llvm-mc", "llvm-nm"], Flavor::LldLink) else {
+        return;
+    };
+    let functions = ["main", "f1", "f2"];
+    let mut source = String::new();
+    for name in functions {
+        source.push_str(&format!(".section .text,\"xr\",one_only,{name}\n.globl {name}\n{name}:\n nop\n ret\n"));
+    }
+    source.push_str(".cg_profile main, f2, 1000\n");
+    w.write("empty-cg.s", &source);
+    w.write("empty.txt", "");
+    w.ok("llvm-mc", &["-triple=x86_64-pc-windows-msvc", "-filetype=obj", "empty-cg.s", "-o", "empty-cg.obj"]);
+    let mut orders = Vec::new();
+    for (linker, image) in [(Linker::Reference, "empty-ref.exe"), (Linker::Bald, "empty-bald.exe")] {
+        w.link(
+            linker,
+            Flavor::LldLink,
+            &[
+                "/entry:main",
+                "/subsystem:console",
+                "/nodefaultlib",
+                "/debug:symtab",
+                "/call-graph-ordering-file:empty.txt",
+                "empty-cg.obj",
+                &format!("/out:{image}"),
+            ],
+        );
+        orders.push(w.order(image, &functions));
+    }
+    assert_eq!(orders[0], functions, "an empty ordering file preserves input order");
+    assert_eq!(orders[1], orders[0], "empty file must suppress embedded profiles");
 }

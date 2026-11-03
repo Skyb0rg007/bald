@@ -619,6 +619,7 @@ fn link_inner(
         init,
         emit_map: map_file.is_some(),
         header: HeaderOptions {
+            call_graph_profile_sort: macho_args.call_graph_profile_sort,
             objc_stubs_small: macho_args.objc_stubs_small,
             encryptable: macho_args.encryptable.unwrap_or(matches!(macho_args.platform_version.0, 2 | 3 | 4 | 11)),
             platform_variant: macho_args.platform_variant,

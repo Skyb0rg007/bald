@@ -2898,6 +2898,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-dynamic-library",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
@@ -2910,6 +2911,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-sections",
  "bald-section-class",
+ "libc",
  "memchr",
 ]
 
@@ -3973,6 +3975,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-probe",
  "bald-input-storage",
+ "bald-script-parse",
  "bald-script-targets",
  "bald-script-types",
  "rustc-hash",
@@ -5113,6 +5116,7 @@ dependencies = [
  "bald-output-io",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -5557,6 +5561,7 @@ dependencies = [
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf-reloc-names",
+ "bald-elf-s390x",
  "bald-elf-types",
  "bald-error",
  "bald-folded-sections",
@@ -8709,6 +8714,7 @@ name = "bald-macho-prepare"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-call-graph-sort",
  "bald-error",
  "bald-macho-atoms",
  "bald-macho-coalesce",

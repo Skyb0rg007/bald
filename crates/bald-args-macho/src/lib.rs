@@ -12,6 +12,7 @@ pub struct MachoArgs {
     /// An explicit file list is an input even when all its records are ignored.
     pub filelist_given: bool,
     pub dead_strip: bool,
+    pub call_graph_profile_sort: bool,
     pub warn_unused_dylibs: bool,
     pub warn_duplicate_libraries: bool,
     pub bundle: bool,
@@ -209,6 +210,7 @@ impl Default for MachoArgs {
             arch: None,
             filelist_given: false,
             dead_strip: false,
+            call_graph_profile_sort: true,
             keep_private_externs: false,
             warn_unused_dylibs: false,
             warn_duplicate_libraries: false,

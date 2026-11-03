@@ -55,7 +55,7 @@ pub fn local_definitions(
     flags: &[u8],
     sites: &mut [Vec<SectionRelocationId>],
 ) -> Result<()> {
-    if !matches!(arch, Arch::X86_64 | Arch::X86) {
+    if !matches!(arch, Arch::X86_64 | Arch::X86 | Arch::S390x) {
         return Ok(());
     }
     for (file, sites) in sites.iter_mut().enumerate() {
@@ -70,6 +70,9 @@ pub fn local_definitions(
                         matches!(relocation.rtype(), bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PC64)
                     }
                     Arch::X86 => relocation.rtype() == bald_elf_types::R_386_PC32,
+                    Arch::S390x => {
+                        matches!(relocation.rtype(), bald_elf_s390x::R_390_PC32 | bald_elf_s390x::R_390_PC64)
+                    }
                     Arch::Aarch64
                     | Arch::Aarch64Be
                     | Arch::Riscv64
@@ -80,7 +83,6 @@ pub fn local_definitions(
                     | Arch::Sh4Be
                     | Arch::Arm
                     | Arch::ArmBe
-                    | Arch::S390x
                     | Arch::LoongArch64
                     | Arch::LoongArch32
                     | Arch::Ppc64

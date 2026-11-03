@@ -381,6 +381,7 @@ pub fn finish<'link>(
         require_entry: (pe_args.lld_link || ld_lld) && !pe_args.no_entry,
         call_graph_profile_sort: pe_args.call_graph_profile_sort,
         call_graph_order: pe_args.call_graph_order.clone(),
+        call_graph_order_file: pe_args.call_graph_order_file,
         guard_cf: pe_args.guard_cf,
         // lld-link's: on for x86 unless MinGW (GNU ld writes no table).
         safe_seh: i386 && pe_args.lld_link && pe_args.safe_seh.unwrap_or(!pe_args.lld_mingw),

@@ -69,17 +69,54 @@ impl Target {
     }
 
     /// The target of the file at `path`: an object's, or an archive's
-    /// first object member's. `None` for anything else (a linker script,
-    /// bitcode, a thin archive) or an unreadable file.
+    /// first object member's (including thin archives), or a script's
+    /// OUTPUT_FORMAT. Unknown formats and unreadable files have no identity.
     fn of_file(path: &Path) -> Option<Self> {
-        let mut file = std::fs::File::open(path).ok()?;
+        Self::of_file_depth(path, 0, None, None, &mut Vec::new())
+    }
+
+    fn of_file_depth(
+        path: &Path,
+        depth: usize,
+        big: Option<bool>,
+        context: Option<&InputContext<'_>>,
+        dependencies: &mut Vec<PathBuf>,
+    ) -> Option<Self> {
+        if depth > 8 {
+            return None;
+        }
+        let physical = context.map_or(Cow::Borrowed(path), |context| context.resolve(path));
+        let mut file = std::fs::File::open(physical).ok()?;
         let mut head = [0u8; 20];
         file.read_exact(&mut head).ok()?;
-        if !head.starts_with(bald_ar::ARCHIVE_MAGIC) {
-            return Self::of(&head);
+        let thin = head.starts_with(bald_ar::THIN_MAGIC);
+        if !thin && !head.starts_with(bald_ar::ARCHIVE_MAGIC) {
+            if let Some(target) = Self::of(&head) {
+                return Some(target);
+            }
+            // Only text inputs can carry OUTPUT_FORMAT. Binary and ordinary
+            // object probes retain their bounded header read.
+            if head.contains(&0) {
+                return None;
+            }
+            file.seek(SeekFrom::Start(0)).ok()?;
+            let mut text = String::new();
+            file.read_to_string(&mut text).ok()?;
+            let script = bald_script_parse::parse(&text).ok()?;
+            let arch =
+                bald_script_targets::format_arch(script.output_formats.first()?.format.selected_text(big).ok()?)?;
+            let machine =
+                if arch.big_endian() { arch.e_machine().to_be_bytes() } else { arch.e_machine().to_le_bytes() };
+            return Some(Self([
+                if arch.is_32bit() { 1 } else { 2 },
+                if arch.big_endian() { 2 } else { 1 },
+                machine[0],
+                machine[1],
+            ]));
         }
         // Past the symbol and long-name tables, a few members at most.
         let mut offset = 8u64;
+        let mut long_names = Vec::new();
         for _ in 0..4 {
             let mut header = [0u8; 60];
             file.seek(SeekFrom::Start(offset)).ok()?;
@@ -98,6 +135,20 @@ impl Target {
                 || name.starts_with(b"// ")
                 || name.starts_with(b"/SYM64/")
                 || name.starts_with(b"__.SYMDEF");
+            if thin && name.starts_with(b"// ") {
+                if size > file.metadata().ok()?.len().saturating_sub(offset + 60) {
+                    return None;
+                }
+                long_names.resize(usize::try_from(size).ok()?, 0);
+                file.read_exact(&mut long_names).ok()?;
+            }
+            if !special && thin {
+                let name = bald_ar::gnu_member_name(member.name_field(), &long_names)?;
+                use std::os::unix::ffi::OsStrExt;
+                let member = path.parent()?.join(OsStr::from_bytes(name));
+                dependencies.push(member.clone());
+                return Self::of_file_depth(&member, depth + 1, big, context, dependencies);
+            }
             if !special {
                 file.read_exact(&mut head).ok()?;
                 return Self::of(&head);
@@ -169,13 +220,23 @@ impl<'a> LibrarySearch<'a> {
         let Some(target) = self.target else {
             return true;
         };
-        let found = Target::of_file(&input_context.resolve(path));
+        let mut dependencies = Vec::new();
+        let found = Target::of_file_depth(path, 0, Some(target.0[1] == 2), Some(input_context), &mut dependencies);
         if found.is_none_or(|found| found == target) {
             return true;
         }
         eprintln!("bald: skipping incompatible {} when searching for -l{name}", path.display());
-        // Replacing it may make it compatible: it is a dependency.
-        let _ = bald_input_probe::record_file_probe(input_context, path);
+        // Replacing the archive or any external thin member can change its
+        // target. Record only rejected probes; accepted inputs are loaded by
+        // the ordinary path and keep their incremental fast path intact.
+        if input_context.cache_recorder().captures_inputs() {
+            cache::mark_cache_stale(input_context.cache_recorder());
+            for dependency in std::iter::once(path).chain(dependencies.iter().map(PathBuf::as_path)) {
+                if bald_input_load::mmap_input(input_context, dependency).is_err() {
+                    cache::note_miss(input_context.cache_recorder(), dependency);
+                }
+            }
+        }
         false
     }
 
@@ -425,6 +486,31 @@ mod tests {
         assert!(search.defaults.get().is_none());
         assert!(search.all_dirs(&context).count() > 1);
         assert!(search.defaults.get().is_some());
+    }
+
+    #[test]
+    fn searched_script_and_thin_member_have_target_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let mut object = [0u8; 20];
+        object[..6].copy_from_slice(b"\x7fELF\x01\x01");
+        object[16] = 1;
+        object[18] = 3;
+        let expected = Target::of(&object).unwrap();
+        std::fs::write(root.path().join("member.o"), object).unwrap();
+        std::fs::write(root.path().join("script.so"), b"OUTPUT_FORMAT(elf32-i386)\nGROUP(member.o)").unwrap();
+        assert_eq!(Target::of_file(&root.path().join("script.so")), Some(expected));
+        let mut thin = b"!<thin>\n".to_vec();
+        thin.extend_from_slice(
+            format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "member.o/", 0, 0, 0, 644, 20).as_bytes(),
+        );
+        std::fs::write(root.path().join("thin.a"), thin).unwrap();
+        assert_eq!(Target::of_file(&root.path().join("thin.a")), Some(expected));
+        let mut malformed = b"!<thin>\n".to_vec();
+        malformed.extend_from_slice(
+            format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "//", 0, 0, 0, 644, 9_999_999_999u64).as_bytes(),
+        );
+        std::fs::write(root.path().join("broken.a"), malformed).unwrap();
+        assert_eq!(Target::of_file(&root.path().join("broken.a")), None);
     }
 
     /// The original search: stat every candidate in order.

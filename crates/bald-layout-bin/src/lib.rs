@@ -32,6 +32,7 @@ pub struct BinFinishOptions<'a> {
     pub build_id: Option<&'a bald_args_elf::BuildId>,
     pub symbol_order: &'a [Vec<u8>],
     pub section_ordering: &'a [Vec<u8>],
+    pub section_ordering_script: Option<&'a bald_script_sections::Sections>,
     pub warn_symbol_ordering: bool,
     pub balanced_order: &'a bald_balanced_order_types::BalancedOrder,
     pub call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort,
@@ -160,12 +161,12 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     ordering::apply_section_ordering(
         files,
         (relocatable, scripted),
-        opts.section_ordering,
+        (opts.section_ordering, opts.section_ordering_script),
         deletions,
         &mut outsecs,
         &mut placements,
         incremental,
-    );
+    )?;
     let symbol_order = |outsecs: &mut _, placements: &mut [_], script_plans: &mut [_]| {
         ordering::apply_symbol_order(
             diagnostics,
@@ -627,6 +628,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     }
     if !relocatable {
         ordering::section_order::apply(files, opts.section_ordering, &mut script_plans);
+        if let Some(fragment) = opts.section_ordering_script {
+            ordering::section_order::fragment_plans(files, fragment, &outsecs, &mut script_plans);
+        }
     }
     let pending = script_merge::plan(
         storage,

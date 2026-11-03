@@ -64,6 +64,7 @@ pub struct PeArgs {
     pub natvis: Vec<PathBuf>,
     pub delay_load: Vec<String>,
     pub call_graph_profile_sort: bool,
+    pub call_graph_order_file: bool,
     pub call_graph_order: Vec<bald_call_graph_types::NamedCallGraphEdge>,
     pub guard_cf: bool,
     /// `/safeseh[:no]`; None is lld-link's default (on for x86 but MinGW).
@@ -358,6 +359,7 @@ impl Default for PeArgs {
             natvis: Vec::new(),
             delay_load: Vec::new(),
             call_graph_profile_sort: true,
+            call_graph_order_file: false,
             call_graph_order: Vec::new(),
             guard_cf: false,
             safe_seh: None,

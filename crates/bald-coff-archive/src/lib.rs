@@ -230,6 +230,34 @@ fn stable_name(name: &[u8]) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// The original member spelling for compiler identities, including duplicate names.
+/// Normal archive indexing uses stable names instead; this is only needed by
+/// distributed ThinLTO. Resolve a long-name table from the metadata prefix.
+pub fn stored_member_name(data: &[u8], offset: u64) -> Result<&[u8]> {
+    let offset = usize::try_from(offset)?;
+    let header = bald_ar::Header::at(data, offset).ok().context("invalid archive member header")?;
+    let field = header.name_field().trim_ascii_end();
+    let mut long_names = &[][..];
+    if field.starts_with(b"/") {
+        let mut at = ARCHIVE_MAGIC.len();
+        while at < offset {
+            let prefix = bald_ar::Header::at(data, at).ok().context("invalid archive metadata header")?;
+            let member = prefix.regular_member(data, &mut long_names).context("invalid archive metadata")?;
+            if !long_names.is_empty() {
+                break;
+            }
+            at = member.next;
+        }
+    }
+    if field.starts_with(b"#1/") {
+        return header
+            .regular_member(data, &mut long_names)
+            .and_then(|member| member.name)
+            .context("invalid BSD archive member name");
+    }
+    member_name(field, long_names).context("invalid archive member name")
+}
+
 /// A header's inline bytes or its entry in the GNU long-name table.
 fn member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Option<&'a [u8]> {
     let Some(offset) = field.strip_prefix(b"/") else {

@@ -161,14 +161,17 @@ pub fn sort_small_data(
 pub fn apply_section_ordering(
     files: &[FileRef],
     (relocatable, scripted): (bool, bool),
-    lines: &[Vec<u8>],
+    (lines, fragment): (&[Vec<u8>], Option<&bald_script_sections::Sections>),
     deletions: &Deletions,
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
     incremental: bool,
-) {
+) -> Result<()> {
+    if !relocatable && let Some(fragment) = fragment {
+        return section_order::fragment(files, fragment, deletions, outsecs, placements, incremental);
+    }
     if lines.is_empty() || relocatable || scripted {
-        return;
+        return Ok(());
     }
     let ranks = section_order::Ranks::new(lines);
     let mut wanted: Vec<(usize, InputSectionId)> = Vec::new();
@@ -187,6 +190,7 @@ pub fn apply_section_ordering(
     wanted.sort_by_key(|&(line, _)| line);
     let wanted: Vec<InputSectionId> = wanted.into_iter().map(|(_, section)| section).collect();
     bald_layout_bin_order::place_last(&wanted, files, deletions, &mut placements[..], &mut outsecs.secs, incremental);
+    Ok(())
 }
 #[expect(clippy::too_many_arguments, reason = "symbol ordering keeps phase state and independent policies explicit")]
 pub fn apply_symbol_order(

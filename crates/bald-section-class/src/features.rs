@@ -405,6 +405,12 @@ impl NameFlags {
     pub fn new(gnu: bool) -> Self {
         Self(u8::from(gnu))
     }
+    pub fn note_ctf(&mut self, present: bool) {
+        self.0 |= u8::from(present) << 5;
+    }
+    pub fn ctf(self) -> bool {
+        self.0 & 32 != 0
+    }
     pub fn gnu(self) -> bool {
         self.0 & 1 != 0
     }

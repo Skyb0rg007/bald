@@ -242,7 +242,41 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         }
         Ok(self.session.as_ref().unwrap())
     }
+    /// Distributed COFF ThinLTO keys use archive + member basename + decimal header offset.
+    /// Keep that compiler identity separate from stable diagnostic/cache names.
+    pub fn parse_archive(
+        &mut self,
+        name: String,
+        bytes: &'link [u8],
+        archive: &Path,
+        archive_data: &[u8],
+        offset: u64,
+    ) -> Result<ParsedCoff<'link>> {
+        let identifier = if is_bitcode(bytes) && bald_pe_lto_support::index_only(&self.tuning) {
+            let member = bald_coff_archive::stored_member_name(archive_data, offset)?;
+            let member = std::str::from_utf8(member).context("ThinLTO archive member name is not UTF-8")?;
+            let mut member = member.rsplit(['/', '\\']).next().unwrap_or(member).to_owned();
+            if let Some(replacement) = self.tuning.thin_lto.as_ref().and_then(|thin| thin.suffix_replace.as_deref()) {
+                let (old, new) = replacement.split_once(';').context("invalid ThinLTO suffix replacement")?;
+                if let Some(stem) = member.strip_suffix(old) {
+                    member = format!("{stem}{new}");
+                }
+            }
+            Some(format!("{}{member}{offset}", archive.display()))
+        } else {
+            None
+        };
+        self.parse_identifier(name, bytes, identifier)
+    }
     pub fn parse(&mut self, name: String, bytes: &'link [u8]) -> Result<ParsedCoff<'link>> {
+        self.parse_identifier(name, bytes, None)
+    }
+    fn parse_identifier(
+        &mut self,
+        name: String,
+        bytes: &'link [u8],
+        identifier: Option<String>,
+    ) -> Result<ParsedCoff<'link>> {
         if !is_bitcode(bytes) {
             return coff::CoffObject::parse(name, bytes)
                 .map(|mut object| {
@@ -257,7 +291,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         }
         let key = (bytes.as_ptr() as usize, bytes.len());
         if !self.inputs.contains_key(&key) {
-            let bitcode = bald_llvm_lto::native::NativeInput::named(bytes, name.clone());
+            let bitcode = bald_llvm_lto::native::NativeInput::named(bytes, name.clone()).with_identifier(identifier);
             let session = self.session(bytes)?;
             let metadata = bitcode.metadata(session).map_err(|error| {
                 let version = session.runtime().version();

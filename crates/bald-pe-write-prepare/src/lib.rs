@@ -90,7 +90,7 @@ impl Prepared<'_> {
         && !opts.fixed
         && !(opts.call_graph_profile_sort
             && (!opts.call_graph_order.is_empty()
-                || objects.iter().any(|o| {
+                || !opts.call_graph_order_file && objects.iter().any(|o| {
                     (0..o.sections.len())
                         .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
                 })))
