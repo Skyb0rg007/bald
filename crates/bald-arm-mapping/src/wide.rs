@@ -2,7 +2,7 @@
 use bald_elf_abi::Sym;
 use bald_elf_types::{Arch, STT_FUNC};
 use bald_input_storage::LinkStorage;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, GlobalId};
 use bald_layout_types::Layout;
 use bald_resolve_types::Resolution;
 
@@ -20,7 +20,11 @@ pub(super) fn symbols<'link>(
         return Vec::new();
     }
     if !aarch64 {
-        return ppc_symbols(layout, storage, resolution);
+        return if layout.target.lld {
+            ppc_symbols::<true>(layout, storage, resolution)
+        } else {
+            ppc_symbols::<false>(layout, storage, resolution)
+        };
     }
     let outsecs = &layout.sections.outsecs;
     let indices = bald_layout_segments::header_indices(outsecs, &layout.sections.order);
@@ -78,8 +82,7 @@ pub(super) fn symbols<'link>(
     records.into_iter().map(|(symbol, name)| (symbol, &strings[name])).collect()
 }
 
-#[cold]
-fn ppc_symbols<'link>(
+fn ppc_symbols<'link, const LLD: bool>(
     layout: &Layout<'link>,
     storage: &'link LinkStorage,
     resolution: &Resolution<'link>,
@@ -91,17 +94,8 @@ fn ppc_symbols<'link>(
     let Some(&section) = indices.get(plt.code.index()) else { return Vec::new() };
     let (st_shndx, extended) = bald_layout_placement::symbol_section(section);
     let notoc = layout.target.arch != Arch::Ppc64V1;
-    let lld = layout.target.lld;
+    let lld = LLD;
     let imports = &dynamic.metadata.plt_syms;
-    let bytes = imports
-        .iter()
-        .enumerate()
-        .map(|(index, id)| {
-            ppc_prefix_len(index, lld) + resolution.globals[id.index()].name.len() + usize::from(notoc) * 6
-        })
-        .sum();
-    let mut remaining = storage.with_arena(|arena| arena.slice_zeroed::<u8>(bytes));
-    let mut records = Vec::with_capacity(imports.len() * if notoc { 2 } else { 1 });
     let template = Sym {
         st_name: extended,
         st_info: if lld { STT_FUNC } else { 0 },
@@ -111,21 +105,69 @@ fn ppc_symbols<'link>(
         st_size: if lld { 16 } else { 0 },
     };
     let base = outsecs[plt.code].addr + plt.header_size;
-    let shift = imports.len() as u64 * 16;
-    for (index, global) in imports.iter().enumerate() {
-        let spelling = resolution.globals[global.index()].name;
-        let (ordinary, full) = ppc_name(&mut remaining, index, lld, spelling, notoc);
-        let address = base + index as u64 * plt.entry_size;
-        records.push((Sym { st_value: address, ..template }, ordinary));
-        if notoc {
-            records.push((Sym { st_value: address + shift, ..template }, full));
-        }
+    if LLD {
+        ppc_imports::<true, false>(storage, imports, resolution, notoc, template, base, plt.entry_size)
+    } else if imports.len().saturating_sub(1) <= u32::MAX as usize {
+        ppc_imports::<false, true>(storage, imports, resolution, notoc, template, base, plt.entry_size)
+    } else {
+        ppc_imports::<false, false>(storage, imports, resolution, notoc, template, base, plt.entry_size)
     }
-    records
+}
+
+#[inline]
+fn ppc_imports<'link, const LLD: bool, const SMALL: bool>(
+    storage: &'link LinkStorage,
+    imports: &[GlobalId],
+    resolution: &Resolution<'_>,
+    notoc: bool,
+    template: Sym,
+    base: u64,
+    entry_size: u64,
+) -> Vec<(Sym, &'link [u8])> {
+    let lld = LLD;
+    let prefix = |index| if SMALL { 18 } else { ppc_prefix_len(index, lld) };
+    let bytes = imports
+        .iter()
+        .enumerate()
+        .map(|(index, id)| prefix(index) + resolution.globals[id.index()].name.len() + usize::from(notoc) * 6)
+        .sum();
+    let mut remaining = storage.with_arena(|arena| arena.slice_zeroed::<u8>(bytes));
+    let shift = imports.len() as u64 * 16;
+    if notoc {
+        imports
+            .iter()
+            .enumerate()
+            .flat_map(|(index, global)| {
+                let spelling = resolution.globals[global.index()].name;
+                let (ordinary, full) = ppc_name_with_prefix(&mut remaining, index, lld, spelling, true, prefix(index));
+                let address = base + index as u64 * entry_size;
+                [
+                    (Sym { st_value: address, ..template }, ordinary),
+                    (Sym { st_value: address + shift, ..template }, full),
+                ]
+            })
+            .collect()
+    } else {
+        imports
+            .iter()
+            .enumerate()
+            .map(|(index, global)| {
+                let spelling = resolution.globals[global.index()].name;
+                let (ordinary, _) = ppc_name_with_prefix(&mut remaining, index, lld, spelling, false, prefix(index));
+                (Sym { st_value: base + index as u64 * entry_size, ..template }, ordinary)
+            })
+            .collect()
+    }
 }
 
 fn ppc_prefix_len(index: usize, lld: bool) -> usize {
-    if lld { 6 } else { ((usize::BITS - index.leading_zeros()).div_ceil(4) as usize).max(8) + 10 }
+    if lld {
+        6
+    } else if index <= u32::MAX as usize {
+        18
+    } else {
+        (usize::BITS - index.leading_zeros()).div_ceil(4) as usize + 10
+    }
 }
 
 /// GNU's group ordinal has a minimum width of eight, preserving every high digit.
@@ -147,14 +189,15 @@ fn ppc_prefix(name: &mut [u8], mut index: usize, lld: bool) {
 
 /// Ordinary and NOTOC names share initialized bytes; `.strtab` still emits
 /// each borrowed name independently, with its own terminating NUL.
-fn ppc_name<'link>(
+#[inline]
+fn ppc_name_with_prefix<'link>(
     remaining: &mut &'link mut [u8],
     index: usize,
     lld: bool,
     spelling: &[u8],
     notoc: bool,
+    prefix: usize,
 ) -> (&'link [u8], &'link [u8]) {
-    let prefix = ppc_prefix_len(index, lld);
     let base = prefix + spelling.len();
     let (name, rest) = std::mem::take(remaining).split_at_mut(base + usize::from(notoc) * 6);
     *remaining = rest;
@@ -164,6 +207,17 @@ fn ppc_name<'link>(
         name[base..].copy_from_slice(b".notoc");
     }
     (&name[..base], name)
+}
+
+#[cfg(test)]
+fn ppc_name<'link>(
+    remaining: &mut &'link mut [u8],
+    index: usize,
+    lld: bool,
+    spelling: &[u8],
+    notoc: bool,
+) -> (&'link [u8], &'link [u8]) {
+    ppc_name_with_prefix(remaining, index, lld, spelling, notoc, ppc_prefix_len(index, lld))
 }
 
 #[cfg(test)]
@@ -185,6 +239,7 @@ mod tests {
         }
         #[cfg(target_pointer_width = "64")]
         {
+            check(0x1_0000_0000, false, b"100000000.plt_call.");
             check(0x1234_5678_9abc_def0, false, b"123456789abcdef0.plt_call.");
             check(usize::MAX, false, b"ffffffffffffffff.plt_call.");
         }
@@ -199,6 +254,13 @@ mod tests {
         let (lld, same) = super::ppc_name(&mut remaining, usize::MAX, true, b"f\xff", false);
         assert_eq!(base.as_ptr(), notoc.as_ptr());
         assert_eq!(lld, same);
+        #[cfg(target_pointer_width = "64")]
+        {
+            let (wide, full) = super::ppc_name(&mut remaining, 0x1_0000_0000, false, b"f", true);
+            assert_eq!(wide, b"100000000.plt_call.f");
+            assert_eq!(full, b"100000000.plt_call.f.notoc");
+            assert_eq!(wide.as_ptr(), full.as_ptr());
+        }
         assert_eq!(base, b"0000001a.plt_call.foo");
         assert_eq!(notoc, b"0000001a.plt_call.foo.notoc");
         let mut strtab = Vec::new();
