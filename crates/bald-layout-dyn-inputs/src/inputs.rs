@@ -59,7 +59,7 @@ pub fn collect(
         explicit_ver,
         preemptible,
         mut global_flags,
-        per_file_got,
+        mut per_file_got,
     } = pre;
     let mut got = GotTable::new(scan_options.arch);
     got.no_relaxable_addresses = true;
@@ -183,25 +183,36 @@ pub fn collect(
     }
     let tls_offset_words = scan_options.prepare.lld_exports
         && outsecs.secs.iter().any(|section| section.flags & bald_elf_types::SHF_TLS != 0);
-    for (file, mut scan) in per_file_got.into_iter().enumerate() {
+    // Each input's absolute sites are filtered independently of the others,
+    // so filter them in parallel; each result is raised at its input's turn.
+    let filtered: Vec<Result<()>> = {
+        use rayon::prelude::*;
+        (per_file_got.par_iter_mut().enumerate())
+            .map(|(file, scan)| {
+                crate::eligibility::retain_local_targets(
+                    files[file],
+                    placements[file],
+                    FileId::from_usize_unchecked(file),
+                    &folded,
+                    &mut scan.absolute_sites,
+                )?;
+                if excluded && !scan.absolute_sites.is_empty() {
+                    bald_reloc_recovery::excluded::retain(
+                        files,
+                        placements,
+                        FileId::from_usize_unchecked(file),
+                        resolution,
+                        scan_options.prepare.lld_exports,
+                        &mut scan.absolute_sites,
+                    )?;
+                }
+                Ok(())
+            })
+            .collect()
+    };
+    for ((file, mut scan), filtered) in per_file_got.into_iter().enumerate().zip(filtered) {
         got.no_relaxable_addresses &= !scan.relaxable_got;
-        crate::eligibility::retain_local_targets(
-            files[file],
-            placements[file],
-            FileId::from_usize_unchecked(file),
-            &folded,
-            &mut scan.absolute_sites,
-        )?;
-        if excluded && !scan.absolute_sites.is_empty() {
-            bald_reloc_recovery::excluded::retain(
-                files,
-                placements,
-                FileId::from_usize_unchecked(file),
-                resolution,
-                scan_options.prepare.lld_exports,
-                &mut scan.absolute_sites,
-            )?;
-        }
+        filtered?;
         if scan.has_auth_data {
             let mut authenticated = Vec::new();
             let obj = &files[file];
