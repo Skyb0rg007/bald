@@ -9,10 +9,10 @@ pub(super) fn write(entries: &[(Sym, &[u8])], symbols: &mut [u8], mut strings: &
     for (&(mut symbol, name), destination) in entries.iter().zip(symbols) {
         let (output, rest) = strings.split_at_mut(name.len() + 1);
         strings = rest;
-        copy_name(name, &mut output[..name.len()]);
-        output[name.len()] = 0;
         symbol.st_name = offset as u32;
         *destination = symbol;
+        copy_name(name, &mut output[..name.len()]);
+        output[name.len()] = 0;
         offset += name.len() + 1;
     }
 }

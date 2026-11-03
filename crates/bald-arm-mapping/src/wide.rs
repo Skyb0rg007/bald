@@ -126,11 +126,16 @@ fn ppc_imports<'link, const LLD: bool, const SMALL: bool>(
 ) -> Vec<(Sym, &'link [u8])> {
     let lld = LLD;
     let prefix = |index| if SMALL { 18 } else { ppc_prefix_len(index, lld) };
-    let bytes = imports
-        .iter()
-        .enumerate()
-        .map(|(index, id)| prefix(index) + resolution.globals[id.index()].name.len() + usize::from(notoc) * 6)
-        .sum();
+    let bytes = if LLD || SMALL {
+        imports.iter().map(|id| resolution.globals[id.index()].name.len()).sum::<usize>()
+            + imports.len() * (if LLD { 6 } else { 18 } + usize::from(notoc) * 6)
+    } else {
+        imports
+            .iter()
+            .enumerate()
+            .map(|(index, id)| prefix(index) + resolution.globals[id.index()].name.len() + usize::from(notoc) * 6)
+            .sum()
+    };
     let mut remaining = storage.with_arena(|arena| arena.slice_zeroed::<u8>(bytes));
     let shift = imports.len() as u64 * 16;
     if notoc {

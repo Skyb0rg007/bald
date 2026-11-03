@@ -369,6 +369,20 @@ fn paired_imports(inputs: &Inputs<'_>, table: &mut Table<'_>, referenced: Option
             return false;
         }
     }
+    // Probe the smaller namespace. Every definition participates, including
+    // input-owned names that are not emitted among the synthetic rows below.
+    let reverse = inputs.definitions.len().saturating_add(inputs.absolutes.len()) <= inputs.import_thunks.len();
+    if reverse {
+        let collision = |name: &[u8]| {
+            inputs.import_thunks.contains_key(name)
+                || name.strip_prefix(b"__imp_").is_some_and(|bare| inputs.import_slots.contains_key(bare))
+        };
+        if inputs.definitions.entries().any(|(name, _)| collision(name))
+            || inputs.absolutes.keys().any(|name| collision(name))
+        {
+            return false;
+        }
+    }
     let mut pairs = Vec::with_capacity(inputs.import_thunks.len());
     let mut prefixed = Vec::new();
     for (name, &thunk) in inputs.import_thunks {
@@ -379,18 +393,21 @@ fn paired_imports(inputs: &Inputs<'_>, table: &mut Table<'_>, referenced: Option
         if !(text_start..text_end).contains(&thunk)
             || !(slot_start..slot_end).contains(&slot)
             || referenced.is_some_and(|set| !set.contains(name))
-            || inputs.definitions.contains_key(name)
-            || inputs.absolutes.contains_key(name)
         {
             return false;
         }
-        prefixed.clear();
-        prefixed.extend_from_slice(b"__imp_");
-        prefixed.extend_from_slice(name);
-        if inputs.definitions.contains_key(&prefixed)
-            || inputs.absolutes.contains_key(prefixed.as_slice())
-            || name.strip_prefix(b"__imp_").is_some_and(|bare| inputs.import_slots.contains_key(bare))
-        {
+        if !reverse {
+            if inputs.definitions.contains_key(name) || inputs.absolutes.contains_key(name) {
+                return false;
+            }
+            prefixed.clear();
+            prefixed.extend_from_slice(b"__imp_");
+            prefixed.extend_from_slice(name);
+            if inputs.definitions.contains_key(&prefixed) || inputs.absolutes.contains_key(prefixed.as_slice()) {
+                return false;
+            }
+        }
+        if name.strip_prefix(b"__imp_").is_some_and(|bare| inputs.import_slots.contains_key(bare)) {
             return false;
         }
         let mut prefix = [0; 8];
@@ -517,13 +534,16 @@ mod tests {
 
     #[test]
     fn paired_import_stream_matches_generic_bytes_fallbacks_and_nonempty_warnings() {
-        for case in 0..11 {
+        for case in 0..18 {
             let mut names: Vec<_> = (0..64).map(|i| format!("f{i}").into_bytes()).collect();
             if case == 4 {
                 names[0] = b"__imp_f1".to_vec();
             }
-            if case == 8 {
+            if case == 8 || case == 15 {
                 names[0] = b"\xff\x80".to_vec();
+            }
+            if case == 14 {
+                names[0] = b"__imp_f123".to_vec();
             }
             let warned = case == 7;
             let data_start = if warned {
@@ -552,15 +572,31 @@ mod tests {
             }
             let text = OutputSectionId::from_usize_unchecked(0);
             let data = OutputSectionId::from_usize_unchecked(1);
+            let dense_names: Vec<_> = if matches!(case, 11 | 16 | 17) {
+                (0..256).map(|i| format!("native{i}").into_bytes()).collect()
+            } else {
+                Vec::new()
+            };
             let mut groups = vec![vec![(b"__ordinary".as_slice(), Def::synthetic(0x1000, text))]];
+            groups[0].extend(dense_names.iter().map(|name| (name.as_slice(), Def::from_input(0x1000, text, 0, 0))));
+            let source_slot = [b"__imp_".as_slice(), names[0].as_slice()].concat();
             if case == 3 {
                 groups[0].push((names[0].as_slice(), Def::synthetic(0x1000, text)));
+            }
+            if case == 12 || case == 16 {
+                groups[0].push((names[0].as_slice(), Def::from_input(0x1000, text, 0, 0)));
+            }
+            if matches!(case, 13 | 14 | 17) {
+                groups[0].push((source_slot.as_slice(), Def::from_input(0x1000, text, 0, 0)));
             }
             let definitions = NameMap::from_groups(&groups, |_, _| {});
             let mut absolutes = FxHashMap::default();
             absolutes.insert(b"_absolute".as_slice(), 42);
             if case == 2 {
                 absolutes.insert(names[0].as_slice(), 7);
+            }
+            if case == 15 {
+                absolutes.insert(source_slot.as_slice(), 7);
             }
             if warned {
                 absolutes.insert(b"_overflow".as_slice(), u64::MAX - 1);
@@ -625,7 +661,7 @@ mod tests {
             let references = FxHashSet::default();
             assert_eq!(
                 paired_imports(&inputs, &mut probe, inputs.referenced_only.then_some(&references)),
-                matches!(case, 0 | 7 | 8),
+                matches!(case, 0 | 7 | 8 | 11),
                 "case {case}"
             );
             let generic = Inputs { retain: inputs.retain.or(Some(&all_names)), ..inputs };
