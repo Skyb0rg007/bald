@@ -50,3 +50,40 @@ fn lld_selects_first_library_without_gnu_architecture_skipping() {
         assert_eq!(search.find(&context, "foo", false).unwrap(), dirs[usize::from(!lld)].join("libfoo.so"));
     }
 }
+
+#[test]
+fn gnu_target_probes_keep_logical_paths_and_search_past_open_errors() {
+    use bald_input_libsearch::LibrarySearch;
+    use bald_input_load::InputContext;
+    use bald_input_storage::LinkStorage;
+    use std::os::unix::ffi::OsStrExt;
+    let root = tempfile::tempdir().unwrap();
+    let dirs = ["/absent", "/foreign", "/right"].map(std::path::PathBuf::from);
+    for directory in ["foreign", "right"] {
+        std::fs::create_dir(root.path().join(directory)).unwrap();
+    }
+    let mut header = [0u8; 20];
+    header[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    header[16] = 1;
+    header[18] = 62;
+    let target = Target::of(&header).unwrap();
+    std::fs::write(root.path().join("foreign/libfoo.so"), b"OUTPUT_FORMAT(elf32-i386)\nGROUP(member.o)").unwrap();
+    std::fs::write(root.path().join("right/libfoo.so"), b"GROUP(member.o) /* no target declaration */").unwrap();
+    // ELOOP takes the non-NotFound open-error fallback even when running as root.
+    std::os::unix::fs::symlink("libloop.so", root.path().join("foreign/libloop.so")).unwrap();
+    std::fs::write(root.path().join("right/libloop.a"), header).unwrap();
+    let native = std::ffi::OsStr::from_bytes(b"libnu\xff.so");
+    std::fs::write(root.path().join("right").join(native), header).unwrap();
+    let storage = LinkStorage::new();
+    let context = InputContext::new(&storage, Default::default(), false, false, None).with_chroot(Some(root.path()));
+    let search = LibrarySearch::new(&dirs).with_target(Some(target));
+    for _ in 0..70 {
+        assert_eq!(search.find(&context, "foo", false).unwrap(), dirs[2].join("libfoo.so"));
+        assert_eq!(search.find(&context, "loop", false).unwrap(), dirs[2].join("libloop.a"));
+        assert!(search.find(&context, "missing", false).is_err());
+        assert_eq!(
+            search.find_native(&context, std::ffi::OsStr::from_bytes(b"nu\xff"), false).unwrap(),
+            dirs[2].join(native)
+        );
+    }
+}

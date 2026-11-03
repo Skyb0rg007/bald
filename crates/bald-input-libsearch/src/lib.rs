@@ -113,7 +113,18 @@ impl Target {
             return None;
         }
         let physical = context.map_or(Cow::Borrowed(path), |context| context.resolve(path));
-        let mut file = std::fs::File::open(physical).ok()?;
+        let file = std::fs::File::open(physical).ok()?;
+        Self::of_open_file(path, file, depth, big, context, dependencies)
+    }
+
+    fn of_open_file(
+        path: &Path,
+        mut file: std::fs::File,
+        depth: usize,
+        big: Option<bool>,
+        context: Option<&InputContext<'_>>,
+        dependencies: &mut Vec<PathBuf>,
+    ) -> Option<Self> {
         let mut head = [0u8; 20];
         file.read_exact(&mut head).ok()?;
         let thin = head.starts_with(bald_ar::THIN_MAGIC);
@@ -243,7 +254,13 @@ impl<'a> LibrarySearch<'a> {
 
     /// Whether a library found for `-l<name>` suits the output; GNU ld
     /// says so when it does not, and searches on.
-    fn compatible(&self, input_context: &InputContext<'_>, path: &Path, name: &str) -> bool {
+    fn compatible(
+        &self,
+        input_context: &InputContext<'_>,
+        path: &Path,
+        name: &str,
+        file: Option<std::fs::File>,
+    ) -> bool {
         if input_context.lld() {
             return true;
         }
@@ -251,7 +268,11 @@ impl<'a> LibrarySearch<'a> {
             return true;
         };
         let mut dependencies = Vec::new();
-        let found = Target::of_file_depth(path, 0, Some(target.0[1] == 2), Some(input_context), &mut dependencies);
+        let big = Some(target.0[1] == 2);
+        let found = match file {
+            Some(file) => Target::of_open_file(path, file, 0, big, Some(input_context), &mut dependencies),
+            None => Target::of_file_depth(path, 0, big, Some(input_context), &mut dependencies),
+        };
         if found.is_none_or(|found| found == target) {
             return true;
         }
@@ -270,9 +291,33 @@ impl<'a> LibrarySearch<'a> {
         false
     }
 
+    fn probe_compatible(&self, context: &InputContext<'_>, path: PathBuf, name: &str) -> Result<PathBuf, PathBuf> {
+        if context.lld() || self.target.is_none() {
+            return probe(context, path);
+        }
+        // GNU compatibility already needs an open file. A successful open
+        // also proves existence, avoiding a separate stat for every library.
+        let file = match std::fs::File::open(context.resolve(&path)) {
+            Ok(file) => Some(file),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return miss(context, path),
+            Err(_) => {
+                // Preserve the old existence/error policy for unreadable paths.
+                probe(context, path.clone())?;
+                None
+            }
+        };
+        if self.compatible(context, &path, name, file) { Ok(path) } else { Err(path) }
+    }
+
     /// Probe `dirs[index]/file`, skipping the stat when the directory listing
     /// proves the name absent. Unlistable directories are probed directly.
-    fn candidate(&self, input_context: &InputContext<'_>, index: usize, file: &str) -> Result<PathBuf, PathBuf> {
+    fn candidate(
+        &self,
+        input_context: &InputContext<'_>,
+        index: usize,
+        file: &str,
+        name: &str,
+    ) -> Result<PathBuf, PathBuf> {
         let dir = &self.dirs[index];
         // BFD ignores an empty -L argument; LLD treats it as the current
         // directory. Check before joining, which would erase the distinction.
@@ -301,7 +346,7 @@ impl<'a> LibrarySearch<'a> {
                 return miss(input_context, path);
             }
         }
-        probe(input_context, path)
+        self.probe_compatible(input_context, path, name)
     }
 
     /// Resolve `-l<name>` in GNU order: per directory, `lib<name>.so` then
@@ -319,6 +364,7 @@ impl<'a> LibrarySearch<'a> {
         }
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
         let bytes = name.as_bytes();
+        let display_name = name.to_string_lossy();
         for dir in self.dirs.iter() {
             let candidates = if let Some(exact) = bytes.strip_prefix(b":") {
                 vec![std::ffi::OsString::from_vec(exact.to_vec())]
@@ -330,9 +376,7 @@ impl<'a> LibrarySearch<'a> {
                     .collect()
             };
             for file in candidates {
-                if let Ok(path) = probe(context, dir.join(file))
-                    && self.compatible(context, &path, &name.to_string_lossy())
-                {
+                if let Ok(path) = self.probe_compatible(context, dir.join(file), &display_name) {
                     return Ok(path);
                 }
             }
@@ -340,14 +384,12 @@ impl<'a> LibrarySearch<'a> {
         if let Some(defaults) = self.defaults(context) {
             return defaults.find_native(context, name, static_mode);
         }
-        bail!("cannot find -l{}", name.to_string_lossy())
+        bail!("cannot find -l{display_name}")
     }
     fn find_here(&self, input_context: &InputContext<'_>, name: &str, static_mode: bool) -> Result<PathBuf> {
         if let Some(exact) = name.strip_prefix(':') {
             for index in 0..self.dirs.len() {
-                if let Ok(path) = self.candidate(input_context, index, exact)
-                    && self.compatible(input_context, &path, name)
-                {
+                if let Ok(path) = self.candidate(input_context, index, exact, name) {
                     return Ok(path);
                 }
             }
@@ -355,15 +397,10 @@ impl<'a> LibrarySearch<'a> {
         }
         let (shared, archive) = (format!("lib{name}.so"), format!("lib{name}.a"));
         for index in 0..self.dirs.len() {
-            if !static_mode
-                && let Ok(so) = self.candidate(input_context, index, &shared)
-                && self.compatible(input_context, &so, name)
-            {
+            if !static_mode && let Ok(so) = self.candidate(input_context, index, &shared, name) {
                 return Ok(so);
             }
-            if let Ok(a) = self.candidate(input_context, index, &archive)
-                && self.compatible(input_context, &a, name)
-            {
+            if let Ok(a) = self.candidate(input_context, index, &archive, name) {
                 return Ok(a);
             }
         }
@@ -589,19 +626,21 @@ mod tests {
         std::fs::write(dirs[2].join("libd.so"), b"").unwrap();
         let storage = bald_input_storage::LinkStorage::new();
         let context = InputContext::new(&storage, Default::default(), false, false, None);
-        let search = LibrarySearch::new(&dirs);
-        // Repeat past the threshold so both probing and listings answer.
-        for _ in 0..=LIST_AFTER_PROBES {
-            for name in ["a", "b", "c", ":sub/libc.a", ":exact.o", "d", "missing", ":nope"] {
-                for static_mode in [false, true] {
-                    assert_eq!(
-                        search.find(&context, name, static_mode).ok(),
-                        probed(&dirs, name, static_mode),
-                        "-l{name} static={static_mode}"
-                    );
+        for target in [None, Some(Target([2, 1, 62, 0]))] {
+            let search = LibrarySearch::new(&dirs).with_target(target);
+            // Repeat past the threshold so both probing and listings answer.
+            for _ in 0..=LIST_AFTER_PROBES {
+                for name in ["a", "b", "c", ":sub/libc.a", ":exact.o", "d", "missing", ":nope"] {
+                    for static_mode in [false, true] {
+                        assert_eq!(
+                            search.find(&context, name, static_mode).ok(),
+                            probed(&dirs, name, static_mode),
+                            "-l{name} static={static_mode} target={target:?}"
+                        );
+                    }
                 }
             }
+            assert!(search.listings.iter().any(|listing| listing.get().is_some()));
         }
-        assert!(search.listings.iter().any(|listing| listing.get().is_some()));
     }
 }
