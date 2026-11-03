@@ -102,6 +102,12 @@ impl Target {
             file.seek(SeekFrom::Start(0)).ok()?;
             let mut text = String::new();
             file.read_to_string(&mut text).ok()?;
+            // Most GNU library scripts only name INPUT/GROUP files. Avoid a
+            // second full parse when no target directive can be present.
+            // Escaped spellings retain the parser as the authority.
+            if !text.contains("OUTPUT_FORMAT") && !text.contains('\\') {
+                return None;
+            }
             let script = bald_script_parse::parse(&text).ok()?;
             let arch =
                 bald_script_targets::format_arch(script.output_formats.first()?.format.selected_text(big).ok()?)?;

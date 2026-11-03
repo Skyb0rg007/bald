@@ -9,8 +9,8 @@ type Key = (usize, usize, u64, usize);
 
 /// Continue extraction in archive/map order. A newly referenced member before
 /// the current cursor waits for the next pass over that archive; a later one
-/// joins this pass. Pending members cost logarithmic work, without rescanning
-/// every archive symbol for every extracted member.
+/// joins this pass. Sorted initial roots merge with a heap of new references,
+/// without rescanning every archive symbol for each extracted member.
 pub fn extend<D, I, F, S>(
     previous: IdState,
     defined: D,
@@ -30,19 +30,27 @@ where
         mark(&mut state, id, 1)?;
     }
     let mut queue: BinaryHeap<Reverse<(Key, bool)>> = BinaryHeap::new();
+    let mut initial = Vec::new();
     let mut pending = Vec::new();
     for (id, force) in roots {
         if mark(&mut state, id, 2)?
             && (force || state[id] & 1 == 0)
             && let Some((archive, offset)) = definer(id)
         {
-            queue.push(Reverse(((archive, 0, offset, id), force)));
+            initial.push(((archive, 0, offset, id), force));
             pending.push(id);
         }
     }
+    initial.sort_unstable_by(|a, b| b.cmp(a));
     let mut pulled = FxHashSet::default();
     let mut unresolved_claims = Vec::new();
-    while let Some(Reverse(((archive, pass, offset, name), force))) = queue.pop() {
+    loop {
+        let next = if initial.last().is_some_and(|root| queue.peek().is_none_or(|queued| *root <= queued.0)) {
+            initial.pop()
+        } else {
+            queue.pop().map(|Reverse(entry)| entry)
+        };
+        let Some(((archive, pass, offset, name), force)) = next else { break };
         if !force && state[name] & 1 != 0 {
             continue;
         }
