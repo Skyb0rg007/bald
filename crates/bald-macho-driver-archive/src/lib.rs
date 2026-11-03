@@ -174,10 +174,10 @@ pub fn extract_archive_members_cached<'link>(
                         .ok_or_else(|| anyhow::anyhow!("archive member {} extracted twice", members[member].name()))
                 },
             )?;
-            if let Some(session) = &session {
-                if let Ok(bytes) = serde_json::to_vec(&(&pulled, &causes)) {
-                    session.record(key, &bytes);
-                }
+            if let Some(session) = &session
+                && let Ok(bytes) = serde_json::to_vec(&(&pulled, &causes))
+            {
+                session.record(key, &bytes);
             }
             (pulled, causes)
         };
