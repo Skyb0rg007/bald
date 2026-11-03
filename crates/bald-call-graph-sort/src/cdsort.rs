@@ -11,7 +11,8 @@
 use crate::{Edge, NodeId};
 use std::cell::Cell;
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+mod queue;
+use queue::Queue;
 
 /// lld's defaults (CDSortConfig).
 const CACHE_ENTRIES: f64 = 16.0;
@@ -254,7 +255,8 @@ impl CdSort {
         Key(e.gain.score, self.chains[e.src].id, self.chains[e.dst].id, edge)
     }
 
-    fn enqueue(&mut self, queue: &mut BTreeSet<Key>, edge: usize) {
+    fn enqueue(&mut self, queue: &mut Queue, edge: usize) {
+        debug_assert!(self.edges[edge].queued.is_none());
         let gain = self.best_merge_gain(edge);
         self.edges[edge].gain = gain;
         if gain.score > EPS {
@@ -265,7 +267,7 @@ impl CdSort {
     }
 
     fn merge_chain_pairs(&mut self) {
-        let mut queue = BTreeSet::new();
+        let mut queue = Queue::new(self.edges.len());
         for node in 0..self.nodes.len() {
             if self.nodes[node].count == 0 {
                 continue;

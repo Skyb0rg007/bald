@@ -230,39 +230,39 @@ fn dylib_first_exporters<'link>(
     extra_roots: &[&[u8]],
 ) -> Result<FxHashMap<Vec<u8>, usize>> {
     let inputs = &state.dylibs[..preceding.iter().copied().max().unwrap_or(0)];
-    let symbols: Vec<_> = (state.archive_members.iter().zip(preceding))
+    let needed: FxHashSet<&[u8]> = (state.archive_members.iter().zip(preceding))
         .filter(|&(_, &dylibs)| dylibs != 0)
-        .map(|(member, _)| member.symbols())
-        .collect();
-    let roots: Vec<&[u8]> = (symbols.iter())
-        .flat_map(|symbols| symbols.defined.iter().map(|name| name.bytes))
+        .flat_map(|(member, _)| member.defined_names())
         .chain(extra_roots.iter().copied())
         .collect();
     let options = request.options;
-    let parsed = bald_macho_driver_dylibs::parse(bald_macho_driver_dylibs::DylibRequest {
-        input_context,
-        record_paths: false,
-        missing: request.options.dependency_info.as_ref().map(|_| &request.options.dependency_misses),
-        overrides: &options.dylib_files,
-        inputs,
-        objects: &state.objects,
-        target_cputype,
-        target_subtype: macho_target_cputype(options.arch.as_deref(), &[])
-            .1
-            .or_else(|| state.objects.first().map(|object| object.cpusubtype)),
-        platform: options.platform_version.0,
-        min_os: options.platform_version.1,
-        export_patterns: &[],
-        library_paths: request.lib_dirs,
-        framework_paths: &options.framework_dirs,
-        no_default_search: options.no_default_search,
-        syslibroot: &options.syslibroot,
-        executable: None,
-        runtime_paths: &[],
-        flat_namespace: options.flat_namespace,
-        implicit_dylibs: !options.no_implicit_dylibs && !options.flat_namespace,
-        roots: &roots,
-    })?;
+    let parsed = bald_macho_driver_dylibs::parse_exports(
+        bald_macho_driver_dylibs::DylibRequest {
+            input_context,
+            record_paths: false,
+            missing: request.options.dependency_info.as_ref().map(|_| &request.options.dependency_misses),
+            overrides: &options.dylib_files,
+            inputs,
+            objects: &[],
+            target_cputype,
+            target_subtype: macho_target_cputype(options.arch.as_deref(), &[])
+                .1
+                .or_else(|| state.objects.first().map(|object| object.cpusubtype)),
+            platform: options.platform_version.0,
+            min_os: options.platform_version.1,
+            export_patterns: &[],
+            library_paths: request.lib_dirs,
+            framework_paths: &options.framework_dirs,
+            no_default_search: options.no_default_search,
+            syslibroot: &options.syslibroot,
+            executable: None,
+            runtime_paths: &[],
+            flat_namespace: options.flat_namespace,
+            implicit_dylibs: !options.no_implicit_dylibs && !options.flat_namespace,
+            roots: &[],
+        },
+        &needed,
+    )?;
     let mut first = FxHashMap::default();
     for (index, dylib) in parsed.dylibs.iter().enumerate() {
         let position = (index.checked_sub(inputs.len())).map_or(index, |implicit| parsed.implicit_parents[implicit]);

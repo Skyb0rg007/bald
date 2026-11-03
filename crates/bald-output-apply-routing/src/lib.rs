@@ -204,7 +204,7 @@ pub fn kept_twin(obj: &ObjectFile<'_>, layout: &RelocationLayout<'_, '_>, job: &
     });
     let twin = twins.get(&InputSectionId::new(job.section.file(), section))?;
     let kept_size = layout.files[twin.file().index()].sections[twin.section().index()].sh_size;
-    if !layout.lld && obj.sections[section.index()].sh_size != layout.deletions.remap_size(*twin, 0, kept_size) {
+    if !layout.lld && obj.sections[section.index()].sh_size != kept_size.saturating_sub(layout.deletions.total(*twin)) {
         // GNU compares the kept section after relaxation: unrelaxed debug
         // offsets must not spill beyond a shorter elected copy.
         return None;
@@ -311,4 +311,28 @@ pub fn forced_import_field(
             .is_some_and(|g| {
                 matches!(resolution.globals[g.index()].def, bald_resolve_types::Definition::Dynamic { .. })
             })
+}
+
+#[cfg(test)]
+mod whole_section_tests {
+    #[test]
+    fn total_deletions_match_full_section_remapping() {
+        use bald_input_types::{FileId, InputSectionId, SectionId};
+        use bald_layout_placement::{Deletions, SectionDels};
+
+        let section = InputSectionId::new(FileId::from_u32(3), SectionId::from_u32(4));
+        let mut deletions = Deletions::default();
+        assert_eq!(deletions.remap_size(section, 0, 32), 32);
+        for (ranges, expected) in [
+            (vec![], 32),
+            (vec![(0, 32)], 0),
+            (vec![(4, 4), (12, 4), (28, 4)], 20),
+            (vec![(0, 0), (16, 0), (28, 4)], 28),
+        ] {
+            deletions.insert(section, SectionDels::with_rebase(ranges, vec![(0, 1), (24, 2)]));
+            let size = 32u64.saturating_sub(deletions.total(section));
+            assert_eq!(size, expected);
+            assert_eq!(size, deletions.remap_size(section, 0, 32));
+        }
+    }
 }

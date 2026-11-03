@@ -124,7 +124,7 @@ pub struct GotTable {
     /// Byte offset of each entry within .got.
     offsets: FxHashMap<GotEntry, u64>,
     #[expect(clippy::box_collection, reason = "ordinary tables retain only a nullable pointer")]
-    global_addr: Option<Box<Vec<Option<u64>>>>,
+    global_addr: Option<Box<Vec<u64>>>,
     /// Entries with their offsets, in allocation order.
     pub entries: Vec<(GotEntry, u64)>,
     /// Total .got size in bytes.
@@ -147,6 +147,10 @@ pub struct GotTable {
     authenticated: Option<Box<Vec<(GotEntry, u64)>>>,
 }
 const _: [(); 16] = [(); std::mem::size_of::<GotEntry>()];
+// GOT offsets and header shifts are multiples of the target word (4 or 8).
+// MAX is unaligned for both, so it cannot name a valid slot, including at
+// the aligned u64 boundary. One-word cells halve the old Option<u64> storage.
+const NO_ADDRESS: u64 = u64::MAX;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum AddendKind {
     Address,
@@ -195,7 +199,7 @@ impl GotTable {
             remap(offset);
         }
         if let Some(slots) = &mut self.global_addr {
-            for offset in slots.iter_mut().flatten() {
+            for offset in slots.iter_mut().filter(|offset| **offset != NO_ADDRESS) {
                 remap(offset);
             }
         }
@@ -208,10 +212,12 @@ impl GotTable {
         self.entries.reserve(sample.len());
         if self.entries.is_empty()
             && sample.len() >= 64
-            && num_globals <= sample.len().saturating_mul(2)
+            && num_globals <= sample.len().saturating_mul(4)
             && sample.iter().all(|key| matches!(key, GotEntry::Addr(GotTarget::Global(_))))
         {
-            self.global_addr = Some(Box::new(vec![None; num_globals]));
+            // Four 8-byte cells use the same per-demand bound as two
+            // 16-byte Option<u64> cells; sparse global spaces keep hashing.
+            self.global_addr = Some(Box::new(vec![NO_ADDRESS; num_globals]));
         } else {
             self.offsets.reserve(sample.len());
         }
@@ -223,7 +229,7 @@ impl GotTable {
         if let GotEntry::Addr(GotTarget::Global(global)) = entry
             && let Some(slot) = self.global_addr.as_ref().and_then(|slots| slots.get(global.index()))
         {
-            return slot.as_ref();
+            return (*slot != NO_ADDRESS).then_some(slot);
         }
         self.offsets.get(entry)
     }
@@ -237,7 +243,7 @@ impl GotTable {
             *offset += size;
         }
         if let Some(slots) = &mut self.global_addr {
-            for offset in slots.iter_mut().flatten() {
+            for offset in slots.iter_mut().filter(|offset| **offset != NO_ADDRESS) {
                 *offset += size;
             }
         }
@@ -253,10 +259,10 @@ impl GotTable {
         let inserted = if let GotEntry::Addr(GotTarget::Global(global)) = entry
             && let Some(slot) = self.global_addr.as_mut().and_then(|slots| slots.get_mut(global.index()))
         {
-            if slot.is_some() {
+            if *slot != NO_ADDRESS {
                 false
             } else {
-                *slot = Some(self.size);
+                *slot = self.size;
                 true
             }
         } else if let Entry::Vacant(slot) = self.offsets.entry(entry) {

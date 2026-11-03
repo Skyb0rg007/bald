@@ -17,7 +17,14 @@ use std::sync::Arc;
 enum Key<'a> {
     Reference(usize),
     Rank(u32),
-    Name(&'a [u8]),
+    Name(u64, &'a [u8]),
+}
+
+fn name_key(name: &[u8]) -> Key<'_> {
+    let mut prefix = [0; 8];
+    let length = name.len().min(prefix.len());
+    prefix[..length].copy_from_slice(&name[..length]);
+    Key::Name(u64::from_be_bytes(prefix), name)
 }
 
 pub(super) struct Inputs<'s, 'a> {
@@ -67,7 +74,7 @@ pub(super) fn roots(inputs: Inputs<'_, '_>, keep_out: impl Fn(usize) -> bool) ->
                     .get(&archive)
                     .filter(|archive| by_name && archive.sorted_index)
                     .and_then(|archive| archive.index.get(rank as usize));
-                (archive, name.map_or(Key::Rank(rank), |&(name, _)| Key::Name(name)))
+                (archive, name.map_or(Key::Rank(rank), |&(name, _)| name_key(name)))
             } else {
                 (slot, Key::Reference(at))
             };
@@ -82,4 +89,29 @@ pub(super) fn roots(inputs: Inputs<'_, '_>, keep_out: impl Fn(usize) -> bool) ->
     }
     queued.sort_unstable_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     queued.into_iter().map(|(_, _, id, pending)| (id, pending)).chain(rest).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn cached_name_prefix_preserves_full_byte_order() {
+        let names = [
+            b"".as_slice(),
+            b"a",
+            b"a\0",
+            b"a\0b",
+            b"abcdefgh",
+            b"abcdefgh0",
+            b"abcdefgh1",
+            b"__imp_CommonFunctionAlpha",
+            b"__imp_CommonFunctionBeta",
+            b"\x80",
+            b"\xff",
+        ];
+        for left in names {
+            for right in names {
+                assert_eq!(super::name_key(left).cmp(&super::name_key(right)), left.cmp(right));
+            }
+        }
+    }
 }

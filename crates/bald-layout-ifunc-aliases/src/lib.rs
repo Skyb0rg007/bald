@@ -1,25 +1,39 @@
 //! Preserve canonical IFUNC addresses through linker-defined aliases.
-use bald_input_types::GlobalId;
-use bald_layout_types::IpltTable;
+use bald_input_types::{FileRef, GlobalId, InputSymbolId};
+use bald_layout_types::{IpltSlotId, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
-pub fn canonicalize(resolution: &Resolution<'_>, iplt: &mut IpltTable, global_flags: &mut [u8]) {
+pub fn canonicalize(files: &[FileRef<'_>], resolution: &Resolution<'_>, iplt: &mut IpltTable, global_flags: &mut [u8]) {
     // LLD evaluates aliases after canonicalizing directly referenced IFUNCs.
     // Reuse the original slot: an alias must never acquire a second address.
     if !iplt.canonical.is_empty() {
-        let mut definitions = FxHashMap::default();
+        let mut aliased_canonical = false;
+        let mut canonical_globals = 0;
         for &target in &iplt.canonical {
             if let bald_got_types::GotTarget::Global(id) = target
                 && let Definition::Section(origin) = resolution.globals[id.index()].def
             {
-                definitions.insert(origin, iplt.slots[&target]);
+                global_flags[id.index()] &= !bald_reloc_scan::GF_IFUNC;
+                canonical_globals += 1;
+                aliased_canonical |= !owns_definition(files, resolution, id, origin);
             }
         }
+        // Ordinary canonical definitions already own their slot. Only a second
+        // spelling of a definition needs an origin index. If a directly used
+        // spelling is itself an alias, retain the full slot-unification walk.
+        let mut definitions = aliased_canonical.then(|| definition_slots(resolution, iplt, canonical_globals));
         for (index, global) in resolution.globals.iter().enumerate() {
-            if let Definition::Section(origin) = global.def
-                && let Some(&slot) = definitions.get(&origin)
+            let Definition::Section(origin) = global.def else { continue };
+            let id = GlobalId::from_usize_unchecked(index);
+            if !aliased_canonical
+                && (owns_definition(files, resolution, id, origin)
+                    || files[origin.file.index()].symbols[origin.sym.index()].sym_type()
+                        != bald_elf_types::STT_GNU_IFUNC)
             {
-                let id = GlobalId::from_usize_unchecked(index);
+                continue;
+            }
+            let definitions = definitions.get_or_insert_with(|| definition_slots(resolution, iplt, canonical_globals));
+            if let Some(&slot) = definitions.get(&origin) {
                 let target = bald_got_types::GotTarget::global(id);
                 iplt.canonical.insert(target);
                 iplt.slots.insert(target, slot);
@@ -38,6 +52,9 @@ pub fn canonicalize(resolution: &Resolution<'_>, iplt: &mut IpltTable, global_fl
             if let Some(base) = base {
                 aliases.entry(base).or_default().push(symbol.global);
             }
+        }
+        if aliases.is_empty() {
+            return;
         }
         let mut pending: Vec<_> = iplt
             .canonical
@@ -62,6 +79,32 @@ pub fn canonicalize(resolution: &Resolution<'_>, iplt: &mut IpltTable, global_fl
             }
         }
     }
+}
+
+#[inline]
+fn owns_definition(files: &[FileRef<'_>], resolution: &Resolution<'_>, id: GlobalId, origin: InputSymbolId) -> bool {
+    origin
+        .sym
+        .index()
+        .checked_sub(files[origin.file.index()].first_global)
+        .and_then(|index| resolution.file_globals[origin.file.index()].get(index))
+        == Some(&id)
+}
+
+fn definition_slots(
+    resolution: &Resolution<'_>,
+    iplt: &IpltTable,
+    capacity: usize,
+) -> FxHashMap<InputSymbolId, IpltSlotId> {
+    let mut definitions = FxHashMap::with_capacity_and_hasher(capacity, Default::default());
+    for &target in &iplt.canonical {
+        if let bald_got_types::GotTarget::Global(id) = target
+            && let Definition::Section(origin) = resolution.globals[id.index()].def
+        {
+            definitions.insert(origin, iplt.slots[&target]);
+        }
+    }
+    definitions
 }
 
 /// Whether a GOT address is the resolver result rather than a canonical stub.

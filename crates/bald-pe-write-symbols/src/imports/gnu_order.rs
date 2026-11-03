@@ -5,13 +5,34 @@ use bald_pe_import::{Idata, Needed};
 use bald_pe_section_plan::SectionPlan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub(super) fn library_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+fn library_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     if a.starts_with('\0') || b.starts_with('\0') {
         bald_input_file_name::decode(a).cmp(&bald_input_file_name::decode(b))
     } else {
         a.cmp(b)
     }
 }
+
+/// Borrow the selected provider once; comparisons need no symbol lookup.
+pub(super) struct Key<'a>(pub &'a ShortImport);
+impl Ord for Key<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        library_cmp(&self.0.library, &other.0.library)
+            .then_with(|| self.0.dll.cmp(&other.0.dll))
+            .then_with(|| self.0.member.cmp(&other.0.member))
+    }
+}
+impl PartialOrd for Key<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl PartialEq for Key<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl Eq for Key<'_> {}
 
 enum Descriptor {
     Native(usize, usize),

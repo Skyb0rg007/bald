@@ -91,6 +91,28 @@ impl<'link> ArchiveMember<'link> {
         }
     }
 
+    /// Definition bytes for an exporter probe, without reference summaries or hashes.
+    pub fn defined_names(&self) -> impl Iterator<Item = &[u8]> {
+        let (names, object) = match self {
+            Self::Lazy { symbols, .. } => (symbols.defined.as_slice(), None),
+            Self::Parsed(object) => (&[][..], Some(object)),
+        };
+        names.iter().copied().chain(object.into_iter().flat_map(|object| {
+            object
+                .symbols
+                .iter()
+                .filter(|symbol| {
+                    !symbol.is_stab()
+                        && symbol.is_ext()
+                        && (symbol.is_defined_sect()
+                            || symbol.is_common()
+                            || symbol.is_absolute()
+                            || symbol.n_type_field() == bald_macho_types::N_INDR)
+                })
+                .map(|symbol| object.sym_name(symbol))
+        }))
+    }
+
     pub fn linker_options(&self) -> &[Vec<String>] {
         match self {
             Self::Lazy { .. } => &[],

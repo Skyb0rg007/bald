@@ -190,7 +190,7 @@ def main():
             (c / b - 1) * 100 for b, c in zip(counts['baseline'], counts['candidate']))
         equal = len(set(hashes['baseline'] + hashes['candidate'])) == 1
         stable = all(len(set(values)) == 1 for values in hashes.values())
-        intentional = case in ('riscv-comdat-debug', 'riscv-ifunc-canonical',
+        intentional = case in ('riscv-ifunc-default', 'riscv-comdat-debug', 'riscv-ifunc-canonical',
                                's390x-plt-1024', 'ppc64-glink-cfi')
         semantic_pass = not intentional or same_binary or (
             bool(semantics['candidate']) and all(s['passed'] for s in semantics['candidate']))

@@ -65,6 +65,20 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
 }
 
 fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<ParsedDylibs> {
+    parse_inner::<false>(request, closed, None)
+}
+
+/// Resolve library ownership for lazy archive definitions before extraction.
+/// No final import scan is needed; retain just the borrowed candidate names.
+pub fn parse_exports(request: DylibRequest<'_, '_>, needed: &FxHashSet<&[u8]>) -> Result<ParsedDylibs> {
+    parse_inner::<true>(request, &AtomicBool::new(false), Some(needed))
+}
+
+fn parse_inner<const EARLY: bool>(
+    request: DylibRequest<'_, '_>,
+    closed: &AtomicBool,
+    needed: Option<&FxHashSet<&[u8]>>,
+) -> Result<ParsedDylibs> {
     let DylibRequest {
         input_context,
         record_paths,
@@ -88,11 +102,14 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
         roots,
     } = request;
     let public = |name: &str| implicit_dylibs && is_public_location(name);
-    let arch_name = objects.first().and_then(|object| {
-        Arch::from_cputype(object.cputype).map(|arch| match arch {
-            Arch::Arm64 => "arm64",
-            Arch::X86_64 => "x86_64",
-        })
+    let arch = if EARLY {
+        Arch::from_cputype(target_cputype)
+    } else {
+        objects.first().and_then(|object| Arch::from_cputype(object.cputype))
+    };
+    let arch_name = arch.map(|arch| match arch {
+        Arch::Arm64 => "arm64",
+        Arch::X86_64 => "x86_64",
     });
 
     let target = arch_name.map(|arch| format!("{arch}-{}", bald_macho_tbd_syntax::platform_name(platform)));
@@ -122,7 +139,8 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
         &alias_roots
     };
     // Without any import, only a stub's metadata matters.
-    let metadata_only = export_patterns.is_empty()
+    let metadata_only = !EARLY
+        && export_patterns.is_empty()
         && roots.is_empty()
         && !objects.par_iter().any(|object| {
             (object.symbols.iter())
@@ -327,17 +345,31 @@ fn parse_uncached(request: DylibRequest<'_, '_>, closed: &AtomicBool) -> Result<
     }
     // As ld64 orders them: after the inputs, by install name, each once.
     implicit.sort_by(|((left, _), _), ((right, _), _)| left.install_name.cmp(&right.install_name));
-    let mut is_stub: Vec<bool> = (inputs.iter()).map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd)).collect();
+    let mut is_stub: Vec<bool> = if EARLY {
+        Vec::new()
+    } else {
+        (inputs.iter()).map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd)).collect()
+    };
     for ((library, tbd), parent) in implicit {
         if let Some(existing) = result.dylibs.iter_mut().find(|dylib| dylib.install_name == library.install_name) {
             bald_macho_dylib_merge::merge(existing, library);
         } else {
             result.dylibs.push(library);
             result.implicit_parents.push(parent);
-            is_stub.push(tbd);
+            if !EARLY {
+                is_stub.push(tbd);
+            }
         }
     }
-    if !metadata_only {
+    if EARLY {
+        let needed = needed.expect("early exporter probe has candidate names");
+        for dylib in &mut result.dylibs {
+            let own = dylib.own_exports;
+            dylib.own_exports = dylib.exports.iter().take(own).filter(|name| needed.contains(name.as_slice())).count();
+            dylib.exports.retain(|name| needed.contains(name.as_slice()));
+            dylib.weak_exports.retain(|name| needed.contains(name.as_slice()));
+        }
+    } else if !metadata_only {
         keep_imported_exports(&mut result.dylibs, &is_stub, (objects, roots), resolve_stub_imports, export_patterns);
     }
     Ok(result)

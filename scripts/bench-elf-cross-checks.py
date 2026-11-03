@@ -91,6 +91,65 @@ def riscv_ifunc(image):
     return dict(passed=equal == 200, equal_canonical_got_and_data_words=equal, expected=200)
 
 
+def riscv_default_ifunc(image):
+    """Decode every call/address edge and the GNU loader's writable-slot boundary."""
+    elf = Elf(image)
+    plt, got, rela = (elf.sections[name] for name in ('.plt', '.got.plt', '.rela.plt'))
+    dynsyms = elf.symbols('.dynsym')
+    symbols = {symbol['name']: symbol for symbol in elf.symbols('.symtab')}
+    dynamic = elf.sections['.dynamic']
+    tags = dict(struct.unpack_from('<QQ', elf.data, at)
+                for at in range(dynamic[4], dynamic[4] + dynamic[5], 16))
+    count = rela[5] // 24
+    geometry = plt[5] == 32 + 16 * count and got[5] == 16 + 8 * count
+    tags_ok = (tags.get(3) == got[3] and tags.get(23) == rela[3]
+               and tags.get(2) == rela[5] and tags.get(20) == 7)
+    phoff = struct.unpack_from('<Q', elf.data, 32)[0]
+    phentsize, phnum = struct.unpack_from('<HH', elf.data, 54)
+    headers = [struct.unpack_from('<IIQQQQQQ', elf.data, phoff + i * phentsize)
+               for i in range(phnum)]
+    relro_ends = [header[3] + header[6] for header in headers if header[0] == 0x6474e552]
+    boundary = any(header[0] == 0x6474e552 and header[3] <= got[3]
+                   and header[3] + header[6] == got[3] + 16 for header in headers)
+
+    def pair(address, rd, opcode, source):
+        high, low = struct.unpack('<II', elf.at(address, 8))
+        valid = ((high & 0xfff) == (rd << 7 | 0x17) and low & 0x7f == opcode
+                 and (low >> 15) & 31 == source and (low >> 7) & 31 == rd
+                 and (low >> 12) & 7 == (3 if opcode == 3 else 0))
+        signed_high = struct.unpack('<i', struct.pack('<I', high & 0xfffff000))[0]
+        signed_low = low >> 20
+        if signed_low & 0x800:
+            signed_low -= 0x1000
+        return valid, address + signed_high + signed_low
+
+    names, edges, loads, lazy = set(), 0, 0, 0
+    for index, at in enumerate(range(rela[4], rela[4] + rela[5], 24)):
+        slot, info, addend = struct.unpack_from('<QQq', elf.data, at)
+        symbol = dynsyms[info >> 32]
+        name = symbol['name']
+        if not re.fullmatch(r'f[0-9]+', name) or symbol['kind'] != 10 or info & 0xffffffff != 5 or addend:
+            continue
+        names.add(name)
+        entry = plt[3] + 32 + 16 * index
+        pc = symbols['use' + name[1:]]['value']
+        address_ok, address = pair(pc, 10, 0x13, 10)
+        call_ok, call = pair(pc + 8, 1, 0x67, 1)
+        load_ok, loaded_slot = pair(entry, 28, 3, 28)
+        edges += address_ok and call_ok and address == symbol['value'] and call == entry
+        loads += load_ok and slot == got[3] + 16 + index * 8 and loaded_slot == slot
+        lazy += elf.word(slot) == plt[3]
+    expected = {f'f{index}' for index in range(200)}
+    reserved = elf.word(got[3]) in (0, 0xffffffffffffffff) and elf.word(got[3] + 8) == 0
+    return dict(passed=count == 200 and geometry and tags_ok and boundary and names == expected
+                and edges == count and loads == count and lazy == count and reserved,
+                entries=count, named_ifunc_imports=len(names), calls_and_resolver_addresses_to_own_imports=edges,
+                entries_loading_their_own_slots=loads, lazy_slots_at_plt0=lazy,
+                correct_dynamic_tags=tags_ok, correct_32_16_8_geometry=geometry,
+                reserved_loader_words_valid=reserved, reserved_words_inside_relro=boundary,
+                got_plt_address=got[3], first_mutable_slot=got[3] + 16, relro_ends=relro_ends)
+
+
 def s390x_plt(image):
     elf = Elf(image)
     plt = elf.sections['.plt']
@@ -132,6 +191,8 @@ def ppc64_cfi(image, run):
 
 
 def check(case, image, run):
+    if case == 'riscv-ifunc-default':
+        return riscv_default_ifunc(image)
     if case == 'riscv-comdat-debug':
         return riscv_twins(image, run)
     if case == 'riscv-ifunc-canonical':

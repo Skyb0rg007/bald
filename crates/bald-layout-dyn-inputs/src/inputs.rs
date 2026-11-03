@@ -74,19 +74,30 @@ pub fn collect(
     let mut iplt = IpltTable::default();
     let mut ifunc_aliases = FxHashMap::default();
     let mut direct_ifuncs = rustc_hash::FxHashSet::default();
+    let pic = scan_options.pie || scan_options.prepare.shared;
+    let gnu_canonical =
+        !scan_options.prepare.lld_exports && !pic && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv());
+    // Only fixed GNU x86-64 needs direct demands separate from canonical slots.
+    let separate_direct =
+        !scan_options.prepare.lld_exports && !pic && scan_options.arch == bald_elf_types::Arch::X86_64;
     let mut largest_got: &[bald_got_types::GotEntry] = &[];
     for scan in &per_file_got {
         if scan.got.len() > largest_got.len() {
             largest_got = &scan.got;
         }
         if let Some(targets) = &scan.canonical_ifuncs {
+            if gnu_canonical && iplt.canonical.is_empty() {
+                iplt.canonical.reserve(targets.len());
+            }
+            if separate_direct && direct_ifuncs.is_empty() {
+                direct_ifuncs.reserve(targets.len());
+            }
             for &target in targets.iter() {
-                direct_ifuncs.insert(target);
+                if separate_direct {
+                    direct_ifuncs.insert(target);
+                }
                 if !scan_options.prepare.lld_exports {
-                    if (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv())
-                        && !scan_options.pie
-                        && !scan_options.prepare.shared
-                    {
+                    if gnu_canonical {
                         iplt.canonical.insert(target);
                     }
                     continue;
@@ -97,6 +108,10 @@ pub fn collect(
                 }
             }
         }
+        if iplt.keys.is_empty() && !scan.ifunc_targets.is_empty() {
+            iplt.slots.reserve(scan.ifunc_targets.len());
+            iplt.keys.reserve(scan.ifunc_targets.len());
+        }
         for &target in &scan.ifunc_targets {
             if !scan_options.prepare.lld_exports
                 && let bald_got_types::GotTarget::Global(global) = target
@@ -105,6 +120,9 @@ pub fn collect(
                 let object = &files[reference.file.index()];
                 let symbol = &object.symbols[reference.sym.index()];
                 let identity = (reference.file, object.sym_real_section(reference.sym.index()), symbol.st_value);
+                if ifunc_aliases.is_empty() {
+                    ifunc_aliases.reserve(scan.ifunc_targets.len());
+                }
                 if let Some(&slot) = ifunc_aliases.get(&identity) {
                     iplt.slots.insert(target, slot);
                     continue;
@@ -161,7 +179,7 @@ pub fn collect(
         bald_layout_import_flags::order::iplt(&mut iplt, ranks);
     }
     if !iplt.canonical.is_empty() {
-        bald_layout_ifunc_aliases::canonicalize(resolution, &mut iplt, &mut global_flags);
+        bald_layout_ifunc_aliases::canonicalize(files, resolution, &mut iplt, &mut global_flags);
     }
     let tls_offset_words = scan_options.prepare.lld_exports
         && outsecs.secs.iter().any(|section| section.flags & bald_elf_types::SHF_TLS != 0);
@@ -227,8 +245,8 @@ pub fn collect(
                 && bald_layout_ifunc_aliases::resolver_got(
                     scan_options.arch,
                     scan_options.prepare.lld_exports,
-                    scan_options.pie || scan_options.prepare.shared,
-                    direct_ifuncs.contains(&target),
+                    pic,
+                    if gnu_canonical { iplt.canonical.contains(&target) } else { direct_ifuncs.contains(&target) },
                 )
             {
                 continue;

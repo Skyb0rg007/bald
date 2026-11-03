@@ -18,6 +18,8 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 
+type LinkerSymbol<'a> = (Cow<'a, [u8]>, u64, i16, u16);
+
 /// What goes at the end of the image.
 pub struct Inputs<'a> {
     pub objects: &'a [CoffObject<'a>],
@@ -247,7 +249,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             })
             .collect()
     });
-    let mut linker: Vec<(Cow<'a, [u8]>, u64, i16, u16)> = Vec::new();
+    let mut linker: Vec<LinkerSymbol<'a>> = Vec::new();
     let mut place = |name: Cow<'a, [u8]>, rva: u64, out: Option<OutputSectionId>, kind: u16| {
         let in_out = out
             .map(|id| (inputs.outsecs[id.index()].rva, inputs.section_numbers[id.index()] as i16))
@@ -309,7 +311,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     } else {
         false
     };
-    linker.sort();
+    sort_linker(&mut linker);
     linker.dedup_by(|a, b| a.0 == b.0);
     if prefiltered {
         for (name, value, section, kind) in linker {
@@ -322,9 +324,57 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     }
 }
 
+fn name_prefix(name: &[u8]) -> u128 {
+    let mut prefix = [0; 16];
+    let length = name.len().min(prefix.len());
+    prefix[..length].copy_from_slice(&name[..length]);
+    u128::from_be_bytes(prefix)
+}
+
+fn sort_linker(rows: &mut [LinkerSymbol<'_>]) {
+    if rows.len() < 64 || rows.len() > u32::MAX as usize {
+        rows.sort();
+        return;
+    }
+    // Prefixes preserve byte order; full tuples decide only equal prefixes.
+    // The 16-byte prefixes and 4-byte indices use the same 20 bytes per row
+    // as stable sorting's half-sized scratch buffer for 40-byte symbol rows.
+    let prefixes: Vec<_> = rows.iter().map(|row| name_prefix(&row.0)).collect();
+    let mut indices: Vec<_> = (0..rows.len() as u32).collect();
+    indices.sort_unstable_by(|&left, &right| {
+        let (left, right) = (left as usize, right as usize);
+        prefixes[left].cmp(&prefixes[right]).then_with(|| rows[left].cmp(&rows[right]))
+    });
+    for sorted in 0..rows.len() {
+        let mut original = indices[sorted] as usize;
+        while original < sorted {
+            original = indices[original] as usize;
+        }
+        indices[sorted] = original as u32;
+        rows.swap(sorted, original);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefix_sort_preserves_symbol_tuple_order_and_duplicate_selection() {
+        let mut rows = (0..257)
+            .map(|index| {
+                let name = format!("__imp_common_prefix_{}", index * 37 % 113).into_bytes();
+                (Cow::Owned(name), (index % 19) as u64, (index % 3) as i16, (index % 5) as u16)
+            })
+            .collect::<Vec<_>>();
+        for name in [b"".as_slice(), b"a", b"a\0", b"a\0b", b"\x80", b"\xff", b"__imp_common_prefix_"] {
+            rows.push((Cow::Borrowed(name), 0, 1, 0));
+        }
+        let mut expected = rows.clone();
+        expected.sort();
+        super::sort_linker(&mut rows);
+        assert_eq!(rows, expected);
+    }
 
     #[test]
     fn long_section_offsets_fit_the_eight_byte_header() {
