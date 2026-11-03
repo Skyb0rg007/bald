@@ -2283,6 +2283,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-posix-glob",
+ "bald-rayon",
  "bald-script-text",
  "rustc-hash",
  "tempfile",
@@ -2888,6 +2889,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-layout-merge-types",
+ "bald-rayon",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -6766,6 +6768,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-layout-dyn-common",
+ "bald-rayon",
  "bald-resolve-types",
  "bald-version-script",
  "bstr",
@@ -15748,6 +15751,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-storage",
  "bald-input-types",
+ "bald-rayon",
  "bald-resolve-types",
  "rustc-hash",
 ]

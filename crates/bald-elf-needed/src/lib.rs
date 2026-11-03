@@ -47,6 +47,8 @@ struct Search<'s, 'link> {
     /// Whether each directory a failed probe was in exists: a missing
     /// one is not probed again.
     dirs: FxHashMap<PathBuf, bool>,
+    /// The (device, inode) of each library on the line, read on first use.
+    line_files: Option<Vec<Option<(u64, u64)>>>,
 }
 /// Load what the shared libraries `dsos` need, transitively, when GNU ld
 /// would: a final link run as GNU ld (not ld.lld) that checks shared
@@ -136,6 +138,7 @@ fn search<'link>(
         ld_so_conf: None,
         probes: FxHashMap::default(),
         dirs: FxHashMap::default(),
+        line_files: None,
     };
     // Look up each needed entry once; --as-needed selection is known only later, so with one on the line each library needing an entry has it looked
     // for each directory affecting the search, including the library's directory
@@ -306,6 +309,17 @@ impl<'link> Search<'_, 'link> {
             self.probes.insert(file.to_owned(), Probe::Unusable);
             return Ok(None);
         };
+        // Another target's library is unusable whether or not it parses;
+        // its header says so without transcoding or reading its tables.
+        if let [0x7f, b'E', b'L', b'F', class, order, ..] = *data
+            && let Some(&machine) = data.get(18..20).and_then(|bytes| <&[u8; 2]>::try_from(bytes).ok())
+        {
+            let big_endian = order == bald_elf_types::ELFDATA2MSB;
+            let machine = if big_endian { u16::from_be_bytes(machine) } else { u16::from_le_bytes(machine) };
+            if (machine, class == bald_elf_types::ELFCLASS32, big_endian) != self.target {
+                return Ok(self.unusable(file));
+            }
+        }
         let data = if bald_input_elf32::needs_transcoding(data) {
             match bald_input_elf32::transcode(context.storage(), &file.to_string_lossy(), data) {
                 Ok(data) => data,
@@ -316,11 +330,14 @@ impl<'link> Search<'_, 'link> {
         };
         let label = file.to_string_lossy();
         let basename = file.file_name().unwrap_or_default().to_string_lossy();
-        let parsed = SharedObject::parse(context.storage(), label.into_owned(), &basename, data, false);
+        let (parsed, fresh) = match self.line_copy(file) {
+            Some(library) => (Ok(library), false),
+            None => (SharedObject::parse(context.storage(), label.into_owned(), &basename, data, false), true),
+        };
         let Ok(mut library) = parsed else {
             return Ok(self.unusable(file));
         };
-        if context.wraps_shared_references() {
+        if fresh && context.wraps_shared_references() {
             for reference in &mut library.refs {
                 if !reference.versioned {
                     reference.name = context.shared_reference(reference.name);
@@ -344,6 +361,43 @@ impl<'link> Search<'_, 'link> {
             return Ok(None);
         }
         Ok(Some(Hit::New(self.accept(Box::new(library), file), compatible, file.to_owned())))
+    }
+    /// A library on the line found again through DT_NEEDED parses to the
+    /// same tables: reuse them, with the fields its line position set reset
+    /// to what a fresh read of the file gives. Its references are already
+    /// wrapped.
+    #[cfg(unix)]
+    fn line_copy(&mut self, file: &Path) -> Option<SharedObject<'link>> {
+        use std::os::unix::fs::MetadataExt;
+        let context = self.input_context;
+        if context.lld() {
+            return None;
+        }
+        let identity = |path: &Path| std::fs::metadata(context.resolve(path)).ok().map(|m| (m.dev(), m.ino()));
+        let target = identity(file)?;
+        let line = self.line;
+        let files = self.line_files.get_or_insert_with(|| {
+            (line.iter())
+                .map(|dso| {
+                    let native = context.native_sources().get(dso.source_identity(), &dso.name);
+                    identity(native.as_deref().unwrap_or(Path::new(&dso.name)))
+                })
+                .collect()
+        });
+        let index = files.iter().position(|&known| known == Some(target))?;
+        let mut library = line[index].clone();
+        library.name = file.to_string_lossy().into_owned();
+        library.as_needed = false;
+        library.copy_needed = false;
+        library.indirect = false;
+        library.archive_mode = None;
+        (library.rank, library.grouped) = (0, false);
+        library.extraction_resolved = Default::default();
+        Some(library)
+    }
+    #[cfg(not(unix))]
+    fn line_copy(&mut self, _file: &Path) -> Option<SharedObject<'link>> {
+        None
     }
     fn unusable(&mut self, file: &Path) -> Option<Hit<'link>> {
         self.probes.insert(file.to_owned(), Probe::Unusable);
@@ -403,34 +457,45 @@ pub fn bind_weak<'link>(
             }
         })
         .collect();
-    let mut weak = rustc_hash::FxHashSet::default();
-    for file in files {
-        for (index, symbol) in file.symbols[file.first_global..].iter().enumerate() {
-            if symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK {
+    use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+    // Membership only: the set's order never reaches the output.
+    let mut weak: rustc_hash::FxHashSet<&[u8]> = files
+        .par_iter()
+        .flat_map_iter(|file| {
+            let (libraries, bounds) = (libraries, &bounds);
+            file.symbols[file.first_global..].iter().enumerate().filter_map(move |(index, symbol)| {
+                if !symbol.is_undef() || symbol.binding() != bald_elf_types::STB_WEAK {
+                    return None;
+                }
                 let name = file
                     .gsym_meta
                     .get(index)
                     .and_then(|meta| file.strtab.get(symbol.st_name as usize..)?.get(..meta.len as usize))
                     .unwrap_or_else(|| file.sym_name(symbol));
-                if libraries
-                    .iter()
-                    .zip(&bounds)
+                (libraries.iter().zip(bounds))
                     .any(|(library, &(min, max))| (min..=max).contains(&name.len()) && library.defs.contains_key(name))
-                {
-                    weak.insert(name);
-                }
-            }
-        }
-    }
+                    .then_some(name)
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .collect();
     if weak.is_empty() {
         return;
     }
-    for file in files {
-        for symbol in &file.symbols[file.first_global..] {
-            if symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK {
-                weak.remove(file.sym_name(symbol));
-            }
-        }
+    let strong: Vec<&[u8]> = files
+        .par_iter()
+        .flat_map_iter(|file| {
+            let weak = &weak;
+            file.symbols[file.first_global..]
+                .iter()
+                .filter(|symbol| symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK)
+                .map(|symbol| file.sym_name(symbol))
+                .filter(move |name| weak.contains(name))
+        })
+        .collect();
+    for name in strong {
+        weak.remove(name);
     }
     if weak.is_empty() {
         return;

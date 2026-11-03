@@ -490,7 +490,9 @@ fn report_link_warnings(
 fn collect_link_warnings<'link>(files: &[FileRef<'link>]) -> Result<Vec<LinkWarning<'link>>> {
     let mut warnings = Vec::new();
     for object in files {
-        if memchr::memmem::find(object.shstrtab, b".gnu.warning.").is_none() {
+        // Parsing flags every section named `.gnu.warning*`; most objects
+        // have none, so their string tables need no search.
+        if !object.name_flags.gnu_warnings() || memchr::memmem::find(object.shstrtab, b".gnu.warning.").is_none() {
             continue;
         }
         for (index, header) in object.sections.iter().enumerate() {

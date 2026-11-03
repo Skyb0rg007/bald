@@ -295,17 +295,13 @@ pub fn finish_link_expanded<'link>(
     bald_elf_partial_policy::validate(args, &resolution, &undefined, arch)?;
     resolution.lazy_definitions = lazy_definitions;
     if args.elf.linking.ld_lld {
-        let insertion_names =
-            bald_symbol_insertion::selected(&lld_symbol_names, &lld_member_names, undefined.iter().map(|s| s.as_ref()));
-        resolution.lld_symbol_ranks = bald_symbol_insertion::ranks(
+        resolution.lld_symbol_ranks = bald_symbol_insertion::insertion_ranks(
             &resolution,
-            args.elf
-                .diagnostics
-                .trace_symbols
-                .iter()
-                .map(|s| s.as_bytes())
-                .chain(undefined.iter().map(|s| s.as_ref()))
-                .chain(insertion_names),
+            (args.elf.diagnostics.trace_symbols.iter().map(|s| s.as_bytes()))
+                .chain(undefined.iter().map(|s| s.as_ref())),
+            &lld_symbol_names,
+            &lld_member_names,
+            undefined.iter().map(|s| s.as_ref()),
         );
     }
     if let Some(comdat_discarded) = &comdat_discarded {

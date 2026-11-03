@@ -25,6 +25,7 @@ bald-input-load = { path = "../bald-input-load" }
 bald-input-name = { path = "../bald-input-name" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 rustc-hash.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

@@ -17,52 +17,162 @@ fn kind(undefined: bool, weak: bool) -> u8 {
 /// (input position, name, insertion kind).
 pub type Name<'a> = (usize, &'a [u8], u8);
 pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'a>]) -> Vec<Name<'a>> {
-    let mut names = Vec::new();
+    use rayon::prelude::*;
+    // Only the first member of an indexed archive contributes, with the
+    // whole index: decide that in input order, then collect in parallel.
+    enum Source<'a> {
+        Skip,
+        Index(Vec<&'a [u8]>),
+        Own,
+    }
     let mut archives = FxHashSet::default();
-    for (position, unit) in raw.iter().enumerate() {
-        match unit {
-            RawInput::Object(file) => names.extend(
-                file.symbols[file.first_global..]
-                    .iter()
-                    .map(|s| (position, file.sym_name(s), kind(s.is_undef(), s.binding() == 2))),
-            ),
-            RawInput::Member(member) => {
-                let archive = &member.name[..member.archive_name_len as usize];
-                if !archive.is_empty() {
-                    if archives.contains(archive) {
-                        continue;
-                    }
-                    if let Some(index) = storage.archive_symbols(archive) {
-                        archives.insert(archive);
-                        names.extend(index.into_iter().map(|name| (position, name, LAZY)));
-                        continue;
-                    }
+    let sources: Vec<Source<'a>> = (raw.iter())
+        .map(|unit| {
+            let RawInput::Member(member) = unit else {
+                return Source::Own;
+            };
+            let archive = &member.name[..member.archive_name_len as usize];
+            if archive.is_empty() {
+                return Source::Own;
+            }
+            if archives.contains(archive) {
+                return Source::Skip;
+            }
+            match storage.archive_symbols(archive) {
+                Some(index) => {
+                    archives.insert(archive);
+                    Source::Index(index)
                 }
-                names.extend(member.syms.iter().filter_map(|s| match s {
+                None => Source::Own,
+            }
+        })
+        .collect();
+    let parts: Vec<Vec<Name<'a>>> = (raw.par_iter().zip(sources).enumerate())
+        .map(|(position, (unit, source))| match (unit, source) {
+            (_, Source::Skip) => Vec::new(),
+            (_, Source::Index(index)) => index.into_iter().map(|name| (position, name, LAZY)).collect(),
+            (RawInput::Object(file), Source::Own) => file.symbols[file.first_global..]
+                .iter()
+                .map(|s| (position, file.sym_name(s), kind(s.is_undef(), s.binding() == 2)))
+                .collect(),
+            (RawInput::Member(member), Source::Own) => (member.syms.iter())
+                .filter_map(|s| match s {
                     LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) => Some((position, *n, LAZY)),
                     LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
-                }));
-            }
-            RawInput::Dso(dso) => {
+                })
+                .collect(),
+            (RawInput::Dso(dso), Source::Own) => {
                 let mut defs: Vec<_> = dso.defs.iter().collect();
                 defs.sort_unstable_by_key(|(_, s)| dso.definition_index(s));
-                names.extend(defs.into_iter().map(|(name, _)| (position, *name, DEFINED)));
+                defs.into_iter().map(|(name, _)| (position, *name, DEFINED)).collect()
             }
-            RawInput::Lto(_) => {}
-        }
-    }
-    names
+            (RawInput::Lto(_), Source::Own) => Vec::new(),
+        })
+        .collect();
+    parts.concat()
 }
 
-pub fn ranks<'a>(resolution: &bald_resolve_types::Resolution<'_>, names: impl Iterator<Item = &'a [u8]>) -> Vec<usize> {
-    let mut ranks = vec![usize::MAX; resolution.globals.len()];
+const NONE: u32 = u32::MAX;
+/// LLD symbol-table ranks: `leading`, then `names` in the order LLD inserts
+/// them (expanding each selected archive member where the parse of its lazy
+/// definition caused it to load), then every remaining global in file order.
+/// Names resolve to globals in parallel and the replay tracks globals: a
+/// name with no global gets no rank, and it steers the replay only when a
+/// loaded member defines it, so only those names are interned.
+pub fn insertion_ranks<'a>(
+    resolution: &bald_resolve_types::Resolution<'_>,
+    leading: impl Iterator<Item = &'a [u8]>,
+    names: &[Name<'a>],
+    members: &[(usize, FileRef<'a>)],
+    roots: impl Iterator<Item = &'a [u8]>,
+) -> Vec<usize> {
+    use rayon::prelude::*;
+    let globals = resolution.globals.len();
+    let id = |name: &[u8]| resolution.lookup_idx(name).map_or(NONE, |id| id.index() as u32);
+    let mut ranks = vec![usize::MAX; globals];
     let mut next = 0;
-    for name in names {
-        if let Some(id) = resolution.lookup_idx(name)
-            && ranks[id.index()] == usize::MAX
-        {
-            ranks[id.index()] = next;
+    let mut rank = |key: u32| {
+        if (key as usize) < globals && ranks[key as usize] == usize::MAX {
+            ranks[key as usize] = next;
             next += 1;
+        }
+    };
+    for name in leading {
+        rank(id(name));
+    }
+    let mut keys: Vec<u32> = names.par_iter().map(|&(_, name, _)| id(name)).collect();
+    let single_lazy = |members: &[(usize, FileRef<'a>)]| {
+        if let [(at, file)] = members
+            && let [symbol] = &file.symbols[file.first_global..]
+            && !symbol.is_undef()
+        {
+            let defined = file.sym_name(symbol);
+            return names.iter().any(|&(position, name, kind)| kind == LAZY && position <= *at && name == defined);
+        }
+        false
+    };
+    if members.is_empty() || single_lazy(members) {
+        keys.into_iter().for_each(&mut rank);
+    } else {
+        let mut member_keys: Vec<Vec<u32>> = members
+            .par_iter()
+            .map(|(_, file)| file.symbols[file.first_global..].iter().map(|s| id(file.sym_name(s))).collect())
+            .collect();
+        let mut extra: FxHashMap<&'a [u8], u32> = FxHashMap::default();
+        for ((_, file), keys) in members.iter().zip(&member_keys) {
+            for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
+                if key == NONE && !symbol.is_undef() {
+                    let next = (globals + extra.len()) as u32;
+                    extra.entry(file.sym_name(symbol)).or_insert(next);
+                }
+            }
+        }
+        let interned = |key: u32, name: &[u8]| if key == NONE { extra.get(name).copied().unwrap_or(NONE) } else { key };
+        if !extra.is_empty() {
+            keys.par_iter_mut().zip(names).for_each(|(key, &(_, name, _))| *key = interned(*key, name));
+            member_keys.par_iter_mut().zip(members).for_each(|(keys, (_, file))| {
+                for (key, symbol) in keys.iter_mut().zip(&file.symbols[file.first_global..]) {
+                    *key = interned(*key, file.sym_name(symbol));
+                }
+            });
+        }
+        let total = globals + extra.len();
+        let mut definitions = vec![NONE; total];
+        for (index, ((_, file), keys)) in members.iter().zip(&member_keys).enumerate() {
+            for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
+                if key != NONE && !symbol.is_undef() && definitions[key as usize] == NONE {
+                    definitions[key as usize] = index as u32;
+                }
+            }
+        }
+        let mut replay = IdReplay {
+            members,
+            member_keys: &member_keys,
+            definitions,
+            demanded: vec![false; total],
+            available: vec![false; total],
+            emitted: vec![false; members.len()],
+            pending: Vec::new(),
+        };
+        for root in roots {
+            let key = interned(id(root), root);
+            if key != NONE {
+                replay.demanded[key as usize] = true;
+            }
+        }
+        let mut next_member = 0;
+        for (&(position, _, kind), &key) in names.iter().zip(&keys) {
+            while next_member < members.len() && members[next_member].0 < position {
+                replay.expand(next_member);
+                replay.drain(position, &mut rank);
+                next_member += 1;
+            }
+            replay.pending.push((key, kind));
+            replay.drain(position, &mut rank);
+        }
+        for index in 0..members.len() {
+            replay.expand(index);
+            replay.drain(usize::MAX, &mut rank);
         }
     }
     for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
@@ -73,117 +183,45 @@ pub fn ranks<'a>(resolution: &bald_resolve_types::Resolution<'_>, names: impl It
     }
     ranks
 }
-
-/// Expand selected archive members where parsing their lazy definition caused
-/// them to load. The armap itself does not contain undefined symbol names.
-pub fn selected<'n, 'a>(
-    names: &'n [Name<'a>],
-    members: &[(usize, FileRef<'a>)],
-    roots: impl Iterator<Item = &'a [u8]>,
-) -> SelectedNames<'n, 'a> {
-    if members.is_empty() {
-        return SelectedNames { names: names.iter(), expanded: None };
-    }
-    // A member with just its one defining global adds no names when it is
-    // loaded: the lazy event that can select it already inserted that name.
-    // Check the actual event rather than assuming any archive-map order.
-    if let [(at, file)] = members
-        && let [symbol] = &file.symbols[file.first_global..]
-        && !symbol.is_undef()
-    {
-        let defined = file.sym_name(symbol);
-        if names.iter().any(|&(position, name, kind)| kind == LAZY && position <= *at && name == defined) {
-            return SelectedNames { names: names.iter(), expanded: None };
-        }
-    }
-    let mut replay = Replay {
-        members,
-        definitions: FxHashMap::default(),
-        demanded: roots.collect(),
-        available: FxHashSet::default(),
-        emitted: vec![false; members.len()],
-        result: Vec::with_capacity(names.len()),
-        pending: Vec::new(),
-    };
-    for (index, (_, file)) in members.iter().enumerate() {
-        for symbol in &file.symbols[file.first_global..] {
-            if !symbol.is_undef() {
-                replay.definitions.entry(file.sym_name(symbol)).or_insert(index);
-            }
-        }
-    }
-    let mut next_member = 0;
-    for &(position, name, kind) in names {
-        // Delayed extractions join when the selection actually loaded them.
-        while next_member < members.len() && members[next_member].0 < position {
-            replay.expand(next_member);
-            replay.drain(position);
-            next_member += 1;
-        }
-        replay.pending.push((name, kind));
-        replay.drain(position);
-    }
-    for index in 0..members.len() {
-        replay.expand(index);
-        replay.drain(usize::MAX);
-    }
-    SelectedNames { names: names.iter(), expanded: Some(replay.result.into_iter()) }
-}
-struct Replay<'m, 'a> {
+/// The member replay over global (or interned) identities; `NONE` steers nothing.
+struct IdReplay<'m, 'a> {
     members: &'m [(usize, FileRef<'a>)],
-    definitions: FxHashMap<&'a [u8], usize>,
-    demanded: FxHashSet<&'a [u8]>,
-    available: FxHashSet<&'a [u8]>,
+    member_keys: &'m [Vec<u32>],
+    definitions: Vec<u32>,
+    demanded: Vec<bool>,
+    available: Vec<bool>,
     emitted: Vec<bool>,
-    result: Vec<&'a [u8]>,
-    pending: Vec<(&'a [u8], u8)>,
+    pending: Vec<(u32, u8)>,
 }
-impl<'a> Replay<'_, 'a> {
+impl IdReplay<'_, '_> {
     fn expand(&mut self, index: usize) {
         if self.emitted[index] {
             return;
         }
         self.emitted[index] = true;
         let file = self.members[index].1;
-        self.pending.extend(
-            file.symbols[file.first_global..]
-                .iter()
-                .rev()
-                .map(|s| (file.sym_name(s), kind(s.is_undef(), s.binding() == 2))),
-        );
+        let symbols = file.symbols[file.first_global..].iter().zip(&self.member_keys[index]);
+        self.pending.extend(symbols.rev().map(|(s, &key)| (key, kind(s.is_undef(), s.binding() == 2))));
     }
-    fn drain(&mut self, position: usize) {
-        while let Some((name, kind)) = self.pending.pop() {
-            self.result.push(name);
+    fn drain(&mut self, position: usize, rank: &mut impl FnMut(u32)) {
+        while let Some((key, kind)) = self.pending.pop() {
+            rank(key);
+            if key == NONE {
+                continue;
+            }
+            let at = key as usize;
             if kind == LAZY {
-                self.available.insert(name);
+                self.available[at] = true;
             }
             if kind == STRONG_UNDEF {
-                self.demanded.insert(name);
+                self.demanded[at] = true;
             }
-            if (kind == LAZY || kind == STRONG_UNDEF)
-                && self.available.contains(name)
-                && self.demanded.contains(name)
-                && let Some(&index) = self.definitions.get(name)
-                && self.members[index].0 <= position
-            {
-                self.expand(index);
+            if (kind == LAZY || kind == STRONG_UNDEF) && self.available[at] && self.demanded[at] {
+                let index = self.definitions[at];
+                if index != NONE && self.members[index as usize].0 <= position {
+                    self.expand(index as usize);
+                }
             }
-        }
-    }
-}
-
-/// Avoid collecting a second name vector for links without extracted members.
-pub struct SelectedNames<'n, 'a> {
-    names: std::slice::Iter<'n, Name<'a>>,
-    expanded: Option<std::vec::IntoIter<&'a [u8]>>,
-}
-impl<'a> Iterator for SelectedNames<'_, 'a> {
-    type Item = &'a [u8];
-    fn next(&mut self) -> Option<Self::Item> {
-        match self.expanded.as_mut() {
-            Some(expanded) => expanded.next(),
-            None => self.names.next().map(|&(_, name, _)| name),
         }
     }
 }

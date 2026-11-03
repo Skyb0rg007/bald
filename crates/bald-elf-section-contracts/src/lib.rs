@@ -35,6 +35,9 @@ pub fn validate_lld(
     }) {
         return Ok(());
     }
+    if compatible(files, discarded, script, relocatable, keep_text_prefix, merge_sections) {
+        return Ok(());
+    }
     let mut seen = FxHashMap::default();
     for (fi, file) in files.iter().enumerate() {
         for (si, section) in file.sections.iter().enumerate() {
@@ -97,6 +100,92 @@ pub fn validate_lld(
         }
     }
     Ok(())
+}
+
+/// The distinct (TLS flag, type) pairs one file feeds into each output name,
+/// its first contributor's pair first.
+type OutputKinds<'a> = FxHashMap<&'a [u8], Vec<(u64, u32)>>;
+
+/// Whether `validate_lld` finds nothing to reject, decided in parallel: each
+/// file summarizes the TLS flag and type of every output name it feeds, and
+/// each name's first contributor is checked against all of them. The serial
+/// walk runs only when something fails, to report the same first error.
+fn compatible(
+    files: &[FileRef<'_>],
+    discarded: &[Option<Vec<bool>>],
+    script: Option<&Sections>,
+    relocatable: bool,
+    keep_text_prefix: bool,
+    merge_sections: bool,
+) -> bool {
+    use rayon::prelude::*;
+    let summaries: Option<Vec<OutputKinds<'_>>> = (files.par_iter().enumerate())
+        .map(|(fi, file)| {
+            let mut names: OutputKinds<'_> = FxHashMap::default();
+            for (si, section) in file.sections.iter().enumerate() {
+                if section.sh_type >= 0x8000_0000 && section.sh_flags & SHF_ALLOC != 0 {
+                    return None;
+                }
+                if discarded[fi].as_ref().is_some_and(|mask| mask[si])
+                    || bald_layout_bin_names::name_irrelevant_type(section.sh_type)
+                {
+                    continue;
+                }
+                let name = file.section_name(section);
+                let writable_merge = bald_elf_types::SHF_MERGE | bald_elf_types::SHF_WRITE;
+                if merge_sections
+                    && section.sh_size != 0
+                    && section.sh_entsize != 0
+                    && section.sh_flags & writable_merge == writable_merge
+                {
+                    return None;
+                }
+                if !relocatable
+                    && section.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
+                    && let Some(target) = file.sections.get(section.sh_link as usize)
+                    && (merge_sections
+                        && target.sh_size != 0
+                        && target.sh_entsize != 0
+                        && target.sh_flags & bald_elf_types::SHF_MERGE != 0
+                        || bald_layout_bin_names::is_eh_frame_section(file.section_name(target)))
+                {
+                    return None;
+                }
+                let place =
+                    script.and_then(|script| script.place(file.origin.source(file.name), name, section.sh_flags));
+                let name = match place {
+                    Some(Place::Discard) => continue,
+                    Some(Place::Into { name, .. }) => name,
+                    None if !relocatable => {
+                        bald_layout_bin_names::orphan_output_name(file.name, name, keep_text_prefix, true)
+                    }
+                    None => name,
+                };
+                let kind = (section.sh_flags & SHF_TLS, section.sh_type);
+                let kinds = names.entry(name).or_default();
+                if !kinds.contains(&kind) {
+                    kinds.push(kind);
+                }
+            }
+            Some(names)
+        })
+        .collect();
+    let Some(summaries) = summaries else {
+        return false;
+    };
+    let mut first: FxHashMap<&[u8], (u64, u32)> = FxHashMap::default();
+    for names in &summaries {
+        for (&name, kinds) in names {
+            let (tls, kind) = *first.entry(name).or_insert(kinds[0]);
+            if kinds
+                .iter()
+                .any(|&(other_tls, other)| other_tls != tls || other != kind && !(can_merge(kind) && can_merge(other)))
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// A zero-length ARM code section contributes no EHABI coverage.

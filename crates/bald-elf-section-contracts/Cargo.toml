@@ -8,6 +8,7 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 anyhow.workspace = true
 rustc-hash.workspace = true

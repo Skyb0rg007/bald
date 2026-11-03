@@ -4,14 +4,17 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_scan_order::{ScanOrder, Visit};
-pub fn collect<'link, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
+pub fn collect<'link, T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&'link [u8]> + Sync>(
     files: &[T],
     order: &ScanOrder,
     keys: Option<&NameHashKeys>,
     rename: &R,
 ) -> Vec<(Visit, EagerName<'link>, u8)> {
-    let mut eager = Vec::new();
-    for (index, file) in files.iter().enumerate() {
+    use rayon::prelude::*;
+    // Each file's events are independent; concatenating them in file order
+    // gives the sort below the same sequence a serial walk would.
+    let per_file = |(index, file): (usize, &T)| {
+        let mut eager = Vec::new();
         let mut add = |name: &'link [u8], kind, cached: Option<u64>| {
             let renamed = if kind == 0 || kind == 3 { rename(name) } else { None };
             let name = EagerName::new(keys, name, cached, renamed);
@@ -63,7 +66,13 @@ pub fn collect<'link, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [
             }
             ExtractionView::Summary { lazy: true, .. } => {}
         }
-    }
+        eager
+    };
+    let mut eager: Vec<_> = if files.len() > 1 && rayon::current_num_threads() > 1 {
+        files.par_iter().enumerate().map(per_file).collect::<Vec<_>>().concat()
+    } else {
+        files.iter().enumerate().flat_map(per_file).collect()
+    };
     eager.sort_unstable_by_key(|(visit, _, _)| *visit);
 
     eager

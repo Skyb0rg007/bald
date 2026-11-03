@@ -580,22 +580,34 @@ pub fn fde_locations<'link>(
     };
     let osec = &layout.outsecs[section];
     let context = FragContext { files, layout: &layout, osec, recording: false };
-    let largest = layout
-        .eh
-        .frags
-        .iter()
-        .filter(|frag| matches!(frag.kind, FragKind::Fde { .. }))
-        .map(|frag| layout.eh.output_len(frag) as usize)
-        .max()
-        .unwrap_or(0);
-    let mut scratch = vec![0; largest];
-    let written = if layout.arch.big_endian() {
-        write_run::<true, false, true, true>(&context, &layout.eh.frags, 0, &mut scratch)?
+    // Replay renders each FDE alone in scratch, so runs of records are
+    // independent; their results concatenate in record order.
+    const RUN: usize = 4096;
+    let runs: Vec<&[Frag]> = if rayon::current_num_threads() > 1 && layout.eh.frags.len() > RUN {
+        layout.eh.frags.chunks(RUN).collect()
     } else {
-        write_run::<false, false, true, true>(&context, &layout.eh.frags, 0, &mut scratch)?
+        vec![&layout.eh.frags[..]]
     };
-    for (pc, record) in written.fdes {
-        visit(pc, record)?;
+    let written = runs
+        .into_par_iter()
+        .map(|frags| -> Result<WrittenRun> {
+            let largest = (frags.iter())
+                .filter(|frag| matches!(frag.kind, FragKind::Fde { .. }))
+                .map(|frag| layout.eh.output_len(frag) as usize)
+                .max()
+                .unwrap_or(0);
+            let mut scratch = vec![0; largest];
+            if layout.arch.big_endian() {
+                write_run::<true, false, true, true>(&context, frags, 0, &mut scratch)
+            } else {
+                write_run::<false, false, true, true>(&context, frags, 0, &mut scratch)
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for run in written {
+        for (pc, record) in run.fdes {
+            visit(pc, record)?;
+        }
     }
     let mut current = layout.eh.generated.as_deref();
     while let Some(plan) = current {

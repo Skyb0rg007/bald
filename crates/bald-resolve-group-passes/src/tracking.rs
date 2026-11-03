@@ -19,7 +19,7 @@ impl Default for GroupTracking<'_> {
     }
 }
 impl<'link> GroupTracking<'link> {
-    pub fn seed<T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]> + Sync>(
+    pub fn seed<T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&'link [u8]> + Sync>(
         &mut self,
         files: &[T],
         lazy: &LazyTable,

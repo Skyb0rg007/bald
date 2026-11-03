@@ -42,16 +42,26 @@ pub fn check(
     explicitly_versioned: &FxHashMap<bald_input_types::GlobalId, (Vec<u8>, bool)>,
     diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
 ) -> anyhow::Result<()> {
-    let lazy: FxHashSet<_> = resolution
-        .lazy_definitions
-        .iter()
-        .flat_map(|&name| {
-            let base = name.windows(2).position(|bytes| bytes == b"@@").map(|at| &name[..at]);
-            std::iter::once(name).chain(base)
-        })
-        .collect();
+    // Few names are ever looked up, so the lazy definitions (and their
+    // unversioned bases) are only indexed, in parallel, on the first lookup.
+    let lazy = std::cell::OnceCell::new();
+    let lazy_contains = |name: &[u8]| {
+        use rayon::prelude::*;
+        let sorted: &Vec<&[u8]> = lazy.get_or_init(|| {
+            let mut names: Vec<&[u8]> = (resolution.lazy_definitions.par_iter())
+                .flat_map_iter(|&name| {
+                    let base = name.windows(2).position(|bytes| bytes == b"@@").map(|at| &name[..at]);
+                    std::iter::once(name).chain(base)
+                })
+                .collect();
+            names.par_sort_unstable();
+            names.dedup();
+            names
+        });
+        sorted.binary_search(&name).is_ok()
+    };
     let has =
-        |name: &[u8]| resolution.lookup(name).is_some_and(|g| defined(g.def)) || (script.lld && lazy.contains(name));
+        |name: &[u8]| resolution.lookup(name).is_some_and(|g| defined(g.def)) || (script.lld && lazy_contains(name));
     // A plain reference can have its own global ID. Its winning versioned
     // spelling, including hidden definitions, owns the version-script policy.
     let explicit = |id: bald_input_types::GlobalId, name: &[u8]| {
@@ -75,7 +85,7 @@ pub fn check(
     };
     let plain = |name: &[u8]| {
         resolution.lookup_idx(name).is_some_and(|id| defined(resolution.globals[id.index()].def) && !explicit(id, name))
-            || (script.lld && lazy.contains(name))
+            || (script.lld && lazy_contains(name))
     };
     if !strict && !script.lld {
         return Ok(());
@@ -116,43 +126,59 @@ pub fn check(
     let cpp = script.nodes.iter().any(|node| {
         node.patterns(true, false).iter().chain(node.patterns(true, true)).any(|p| p.exact_name().is_some())
     });
-    let mut all_cpp = FxHashSet::default();
-    let mut assigned_cpp: Vec<FxHashSet<Vec<u8>>> =
+    // Both tables are only asked about exact pattern names, so they keep
+    // just those: globals demangle in parallel and other names are dropped.
+    let exact: FxHashSet<&[u8]> = (script.nodes.iter())
+        .flat_map(|node| node.patterns(true, false).iter().chain(node.patterns(true, true)))
+        .filter_map(|pattern| pattern.exact_name())
+        .collect();
+    let mut all_cpp: FxHashSet<&[u8]> = FxHashSet::default();
+    let mut assigned_cpp: Vec<FxHashSet<&[u8]>> =
         (0..if cpp { script.nodes.len() } else { 0 }).map(|_| FxHashSet::default()).collect();
     if cpp {
+        use rayon::prelude::*;
         let versions: FxHashMap<_, _> =
             script.nodes.iter().enumerate().filter_map(|(i, n)| n.name().map(|name| (name.as_ref(), i))).collect();
-        for (index, global) in resolution.globals.iter().enumerate().filter(|(_, g)| defined(g.def)) {
-            let at = global.name.iter().position(|&b| b == b'@');
-            let base = at.map_or(global.name, |at| &global.name[..at]);
-            // Undefined-version checks use the same frontend identity as
-            // export selection, including explicit .symver definitions.
-            let name = (if script.lld { bald_demangle::llvm(base) } else { bald_demangle::gnu(base) })
-                .map_or_else(|| base.to_vec(), String::into_bytes);
-            let node = if let Some(at) = at {
-                let version = &global.name[at..];
-                let start = version.iter().position(|&b| b != b'@').unwrap_or(version.len());
-                versions.get(&version[start..]).copied()
-            } else {
-                match script.classify_global(&resolution.globals, index, global.name, true) {
-                    Some(ExportVersion::Node(node)) => Some(node),
-                    Some(ExportVersion::Base) if script.nodes[0].name.is_none() => Some(0),
-                    _ => None,
-                }
-            };
+        let found: Vec<(&[u8], Option<usize>)> = (resolution.globals.par_iter().enumerate())
+            .filter(|(_, g)| defined(g.def))
+            .filter_map(|(index, global)| {
+                let at = global.name.iter().position(|&b| b == b'@');
+                let base = at.map_or(global.name, |at| &global.name[..at]);
+                // Undefined-version checks use the same frontend identity as
+                // export selection, including explicit .symver definitions.
+                let demangled = if script.lld { bald_demangle::llvm(base) } else { bald_demangle::gnu(base) };
+                let name = *exact.get(demangled.as_ref().map_or(base, |name| name.as_bytes()))?;
+                let node = if let Some(at) = at {
+                    let version = &global.name[at..];
+                    let start = version.iter().position(|&b| b != b'@').unwrap_or(version.len());
+                    versions.get(&version[start..]).copied()
+                } else {
+                    match script.classify_global(&resolution.globals, index, global.name, true) {
+                        Some(ExportVersion::Node(node)) => Some(node),
+                        Some(ExportVersion::Base) if script.nodes[0].name.is_none() => Some(0),
+                        _ => None,
+                    }
+                };
+                Some((name, node))
+            })
+            .collect();
+        for (name, node) in found {
             if let Some(node) = node {
-                assigned_cpp[node].insert(name.clone());
+                assigned_cpp[node].insert(name);
             }
             all_cpp.insert(name);
         }
     }
     if cpp && script.lld {
         for &name in &resolution.lazy_definitions {
-            let demangled = bald_demangle::llvm(name).map_or_else(|| name.to_vec(), String::into_bytes);
-            all_cpp.insert(demangled.clone());
+            let demangled = bald_demangle::llvm(name);
+            let Some(&demangled) = exact.get(demangled.as_ref().map_or(name, |name| name.as_bytes())) else {
+                continue;
+            };
+            all_cpp.insert(demangled);
             for (index, node) in script.nodes.iter().enumerate() {
-                if node.patterns(true, false).iter().any(|pattern| pattern.exact_name() == Some(demangled.as_slice())) {
-                    assigned_cpp[index].insert(demangled.clone());
+                if node.patterns(true, false).iter().any(|pattern| pattern.exact_name() == Some(demangled)) {
+                    assigned_cpp[index].insert(demangled);
                 }
             }
         }

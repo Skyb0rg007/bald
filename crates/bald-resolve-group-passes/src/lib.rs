@@ -18,7 +18,7 @@ pub struct GroupPasses<'link> {
 }
 
 impl<'link> GroupPasses<'link> {
-    pub fn seed<T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
+    pub fn seed<T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&'link [u8]> + Sync>(
         &mut self,
         files: &[T],
         order: &ScanOrder,
