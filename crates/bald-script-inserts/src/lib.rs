@@ -11,6 +11,7 @@ pub fn apply(sections: &mut Sections) -> Result<()> {
     // statements to their execution positions.
     let mut provides: Vec<_> = sections.effective_assignments().filter(|a| a.provide).map(|a| a.id).collect();
     provides.sort_unstable();
+    sections.match_source_order = true;
     let inserts = std::mem::take(&mut sections.inserts);
     let mut commands: Vec<_> = sections.edit_commands(std::mem::take).into_iter().map(Some).collect();
     let mut order: Vec<_> = (0..commands.len()).collect();

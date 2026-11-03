@@ -97,7 +97,7 @@ const _: () = assert!(
     std::mem::size_of::<InputSpec>()
         == std::mem::size_of::<FilePattern>() + 3 * std::mem::size_of::<Vec<Pattern>>() + 32
 );
-fn spec_index(commands: &[Command]) -> (SpecIndex, bool, bool) {
+fn spec_index(commands: &[Command], source_order: bool) -> (SpecIndex, bool, bool) {
     let classes = commands.iter().filter_map(Command::output).any(|output| output.class_reference);
     let mut idx = SpecIndex::default();
     let mut unconditional = rustc_hash::FxHashSet::default();
@@ -112,7 +112,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool, bool) {
                     idx.add(
                         SpecAt {
                             ordinary: true,
-                            priority: if classes { spec.rank.index() } else { ci },
+                            priority: if classes || source_order { spec.rank.index() } else { ci },
                             cmd_index: ci as u32,
                             item_index: ii,
                         },
@@ -131,7 +131,7 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool, bool) {
                         idx.add(
                             SpecAt {
                                 ordinary: !os.overwrite,
-                                priority: if classes { spec.rank.index() } else { ci },
+                                priority: if classes || source_order { spec.rank.index() } else { ci },
                                 cmd_index: ci as u32,
                                 item_index: ii,
                             },
@@ -146,6 +146,23 @@ fn spec_index(commands: &[Command]) -> (SpecIndex, bool, bool) {
     idx.finish();
     (idx, sensitive, common)
 }
+fn relro_command_range(commands: &[Command]) -> std::ops::Range<usize> {
+    let mut start = None;
+    for (index, command) in commands.iter().enumerate() {
+        if matches!(command, Command::Assign(assign) if assign.expr.marks_relro_end())
+            || matches!(command, Command::Assert(expr, _) if expr.marks_relro_end())
+        {
+            return start.unwrap_or(index)..index;
+        }
+        if let Command::Assign(assign) = command
+            && assign.expr.any(&|expr| matches!(expr, Expr::DataSegmentAlign(..)))
+        {
+            start = Some(index + 1);
+        }
+    }
+    0..0
+}
+
 /// A command inside an output section's body.
 #[derive(Clone, Debug)]
 pub enum SecCommand {
@@ -337,6 +354,8 @@ pub struct Sections {
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
     pub pending_inserts: bool,
+    /// Keep first-match input claims in source order when INSERT moves outputs.
+    pub match_source_order: bool,
     pub noinhibit_exec: bool,
     has_deferred_types: bool,
     /// GNU positional sections follow the built-in descriptions.
@@ -346,6 +365,7 @@ pub struct Sections {
     /// Shared GNU scripts provide their bounds instead of overriding definitions.
     pub default_bounds_provided: bool,
     has_output_addresses: bool,
+    relro_commands: std::ops::Range<usize>,
     /// Private with everything derived from it below: mutation goes through
     /// [`Self::edit_commands`], which rebuilds them all.
     commands: bald_script_assignments::commands::Commands<Command>,
@@ -386,6 +406,7 @@ impl Sections {
             type_observations: std::sync::OnceLock::new(),
             assignment_dependencies: std::sync::OnceLock::new(),
             has_output_addresses: false,
+            relro_commands: 0..0,
             has_deferred_types: false,
             default_precedes: false,
             common_before_default: false,
@@ -401,6 +422,7 @@ impl Sections {
             sane_expr: false,
             lld: false,
             pending_inserts: false,
+            match_source_order: false,
             noinhibit_exec: false,
             common_page_size: 0x1000,
             z: Default::default(),
@@ -420,8 +442,9 @@ impl Sections {
     fn rebuild(&mut self) {
         self.assignment_dependencies.take();
         let commands = &self.commands;
+        self.relro_commands = relro_command_range(commands);
         self.bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
-        (self.index, self.file_sensitive, self.has_common) = spec_index(commands);
+        (self.index, self.file_sensitive, self.has_common) = spec_index(commands, self.match_source_order);
         let outputs = || commands.iter().filter_map(Command::output);
         self.constrained = outputs().any(|os| os.only_if_write.is_some());
         self.has_deferred_types = outputs().any(|os| os.type_expression.is_some());
@@ -469,6 +492,10 @@ impl Sections {
     }
     pub fn has_deferred_types(&self) -> bool {
         self.has_deferred_types
+    }
+    /// Output descriptions parsed between the DATA_SEGMENT RELRO markers.
+    pub fn relro_commands(&self) -> std::ops::Range<usize> {
+        self.relro_commands.clone()
     }
     pub fn has_output_addresses(&self) -> bool {
         self.has_output_addresses
@@ -687,8 +714,12 @@ impl Sections {
                 Some((spec.rank, place))
             })
         });
-        if self.classes.is_some() { candidates.min_by_key(|(rank, _)| *rank) } else { candidates.next() }
-            .map(|(_, place)| place)
+        if self.classes.is_some() || self.match_source_order {
+            candidates.min_by_key(|(rank, _)| *rank)
+        } else {
+            candidates.next()
+        }
+        .map(|(_, place)| place)
     }
     pub fn names(&self) -> impl Iterator<Item = &[u8]> {
         (self.commands.iter()).filter_map(|c| Some(c.output()?.name.as_bytes()))

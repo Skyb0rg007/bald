@@ -456,7 +456,7 @@ pub fn build_dynamic_shape(
     if dyn_info.is_none()
         && got_sec.is_some()
         && (!opts.output.lld && opts.output.arch.is_riscv()
-            || opts.script.is_some()
+            || !opts.output.lld && opts.script.is_some()
             || access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
     {
         configure_reserved_got_plt(outsecs, opts.output.arch, !opts.output.lld, opts.script);

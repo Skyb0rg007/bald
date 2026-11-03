@@ -111,6 +111,7 @@ pub fn layout(
     let lld_relro = policy.rules.lld.and_then(|lld| lld.relro);
     let mut relro = relro::Run::default();
     let got_host = lld_relro.and_then(|_| relro::got_host(outsecs, policy.script));
+    let script_relro = policy.script.relro_commands();
     let mut padding = policy.relro_padding.filter(|&(from, to)| from < to);
     let mut last_region = None;
     let mut last_lma_region = None;
@@ -161,7 +162,9 @@ pub fn layout(
             padding = None;
         }
         let relro_end = match lld_relro {
-            Some(now) => relro.step(o, now, got_host == Some(s)),
+            Some(now) => {
+                relro.step(o, now, got_host == Some(s) || o.script_index().is_some_and(|i| script_relro.contains(&i)))
+            }
             None => false,
         };
         let new_segment = match last {

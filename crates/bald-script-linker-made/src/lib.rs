@@ -43,6 +43,7 @@ linker_made! {
     (b".rela.iplt", SHF_ALLOC),
     (b".rel.iplt", SHF_ALLOC),
     (b".plt", SHF_ALLOC | SHF_EXECINSTR),
+    (b".plt.sec", SHF_ALLOC | SHF_EXECINSTR),
     (b".iplt", SHF_ALLOC | SHF_EXECINSTR),
     // ppc64's PLT code; its `.plt` is the slot table.
     (b".glink", SHF_ALLOC | SHF_EXECINSTR),

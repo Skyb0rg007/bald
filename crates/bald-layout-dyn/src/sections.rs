@@ -142,7 +142,7 @@ pub(super) fn configure_dynamic_sections(
     let reserved_got_plt = if plt.sections.is_none()
         && (!opts.lld && (opts.arch.is_aarch64() || opts.arch.is_riscv())
             || resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_some()
-            || plan.script.is_some() && !got.entries.is_empty())
+            || !opts.lld && plan.script.is_some() && !got.entries.is_empty())
     {
         bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.arch, !opts.lld, plan.script)
     } else {
