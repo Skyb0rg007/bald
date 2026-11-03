@@ -3978,6 +3978,7 @@ dependencies = [
  "bald-script-parse",
  "bald-script-targets",
  "bald-script-types",
+ "memchr",
  "rustc-hash",
  "tempfile",
 ]

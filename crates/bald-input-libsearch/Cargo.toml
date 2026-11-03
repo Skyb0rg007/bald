@@ -21,6 +21,7 @@ anyhow.workspace = true
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
 rustc-hash.workspace = true
+memchr.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -9,8 +9,8 @@
 //! the few libraries of an ordinary link keep probing directly.
 //!
 //! As in GNU ld, a found library built for another target is skipped and
-//! the search goes on. Only its ELF header (an archive's first object's)
-//! is read.
+//! the search goes on. Object probes read only ELF headers; library scripts
+//! are scanned for target directives.
 
 use anyhow::{Result, bail};
 use bald_args_common::{Input, InputKind};
@@ -43,6 +43,32 @@ fn miss(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, Path
     }
     cache::note_miss(input_context.cache_recorder(), &path);
     Err(path)
+}
+
+// Probe text without allocating or rereading ordinary INPUT/GROUP scripts.
+// Retain a keyword's suffix so a directive can straddle any read boundary.
+fn may_name_target(file: &mut std::fs::File, head: &[u8; 20]) -> Option<bool> {
+    const KEYWORD: &[u8] = b"OUTPUT_FORMAT";
+    let mut bytes = [0u8; 512];
+    bytes[..head.len()].copy_from_slice(head);
+    let mut size = head.len();
+    loop {
+        if memchr::memmem::find(&bytes[..size], KEYWORD).is_some() || bytes[..size].contains(&b'\\') {
+            return Some(true);
+        }
+        let keep = size.min(KEYWORD.len() - 1);
+        bytes.copy_within(size - keep..size, 0);
+        let read = loop {
+            match file.read(&mut bytes[keep..]) {
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                result => break result.ok()?,
+            }
+        };
+        if read == 0 {
+            return Some(false);
+        }
+        size = keep + read;
+    }
 }
 
 /// The ELF class, byte order and machine an output is built for.
@@ -99,15 +125,12 @@ impl Target {
             if head.contains(&0) {
                 return None;
             }
+            if !may_name_target(&mut file, &head)? {
+                return None;
+            }
             file.seek(SeekFrom::Start(0)).ok()?;
             let mut text = String::new();
             file.read_to_string(&mut text).ok()?;
-            // Most GNU library scripts only name INPUT/GROUP files. Avoid a
-            // second full parse when no target directive can be present.
-            // Escaped spellings retain the parser as the authority.
-            if !text.contains("OUTPUT_FORMAT") && !text.contains('\\') {
-                return None;
-            }
             let script = bald_script_parse::parse(&text).ok()?;
             let arch =
                 bald_script_targets::format_arch(script.output_formats.first()?.format.selected_text(big).ok()?)?;
@@ -517,6 +540,19 @@ mod tests {
         );
         std::fs::write(root.path().join("broken.a"), malformed).unwrap();
         assert_eq!(Target::of_file(&root.path().join("broken.a")), None);
+    }
+
+    #[test]
+    fn script_targets_after_large_preambles_are_not_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        let script = root.path().join("script.so");
+        for padding in [0, 17, 491, 507, 4091, 8193] {
+            let text = format!("/*{}*/ OUTPUT_FORMAT(elf32-i386)\nGROUP(member.o)", " ".repeat(padding));
+            std::fs::write(&script, text).unwrap();
+            assert_eq!(Target::of_file(&script).unwrap().arch(), Some(bald_elf_types::Arch::X86));
+        }
+        std::fs::write(&script, format!("/*{}*/ INPUT(member.o)", " ".repeat(8193))).unwrap();
+        assert_eq!(Target::of_file(&script), None);
     }
 
     /// The original search: stat every candidate in order.
