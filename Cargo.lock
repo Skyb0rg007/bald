@@ -2448,6 +2448,7 @@ dependencies = [
  "bald-input-script",
  "bald-input-storage",
  "bald-input-types",
+ "bald-rayon",
  "bald-resolve-types",
  "bald-script-early",
  "bald-script-expr",
@@ -14674,6 +14675,7 @@ dependencies = [
 name = "bald-resolve-extract-types"
 version = "1.0.0"
 dependencies = [
+ "bald-byte-search",
  "bald-dynamic",
  "bald-input-script",
  "bald-input-types",

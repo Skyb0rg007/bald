@@ -10,35 +10,54 @@ pub fn roots<'link, T: ExtractionInput<'link>>(
     wrap: &[String],
     lazy: impl Fn(&[u8]) -> bool,
 ) -> Vec<bald_script_name::Name> {
+    let slots = slots(wrap);
+    let mut stats = vec![BindingStats::default(); wrap.len()];
+    for file in files {
+        observe(file, &slots, &mut stats);
+    }
+    roots_from(undefined, wrap, &slots, &stats, lazy)
+}
+
+/// `roots`, given each wrapped name's observations at its slot.
+fn roots_from(
+    undefined: &[bald_script_name::Name],
+    wrap: &[String],
+    slots: &rustc_hash::FxHashMap<&[u8], usize>,
+    stats: &[BindingStats],
+    lazy: impl Fn(&[u8]) -> bool,
+) -> Vec<bald_script_name::Name> {
     let mut roots = Vec::new();
     for root in undefined {
         if let Some(original) = root.strip_prefix(b"__real_")
-            && wrap.iter().any(|name| name.as_bytes() == original)
+            && let Some(&slot) = slots.get(original)
         {
-            if real_root(files, original) {
+            if stats[slot].real_root() {
                 roots.push(original.into());
             }
         } else {
             roots.push(root.clone());
         }
     }
-    let batch = (wrap.len() >= 4).then(|| bindings(files, wrap));
     for name in wrap {
         let forced = undefined.iter().any(|root| root.as_bytes() == name.as_bytes());
-        let lazy = lazy(name.as_bytes());
-        let force = if let Some(batch) = &batch {
-            batch[name.as_bytes()].forces(lazy, forced)
-        } else {
-            forces_wrapper(files, name.as_bytes(), lazy, forced)
-        };
-        if force {
+        let slot = slots.get(name.as_bytes()).copied().unwrap_or_else(|| unreachable!());
+        if stats[slot].forces(lazy(name.as_bytes()), forced) {
             roots.push(format!("__wrap_{name}").into());
         }
     }
     roots
 }
 
-#[derive(Default)]
+/// Each distinct wrapped name's slot: the index of its first listing.
+fn slots(names: &[String]) -> rustc_hash::FxHashMap<&[u8], usize> {
+    let mut slots = rustc_hash::FxHashMap::default();
+    for (index, name) in names.iter().enumerate() {
+        slots.entry(name.as_bytes()).or_insert(index);
+    }
+    slots
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct BindingStats {
     definition: Option<bool>,
     dso: Option<bool>,
@@ -56,64 +75,86 @@ impl BindingStats {
             self.weak |= !strong;
         }
     }
-    fn forces(&self, lazy: bool, forced: bool) -> bool {
+    /// Fold in a later input's observations, exactly as noting them after
+    /// this one's would: definitions and references accumulate, and the
+    /// first shared mention keeps fixing the shared binding.
+    fn absorb(&mut self, later: &Self) {
+        self.definition = match (self.definition, later.definition) {
+            (Some(earlier), Some(later)) => Some(earlier || later),
+            (earlier, later) => earlier.or(later),
+        };
+        self.dso = self.dso.or(later.dso);
+        self.strong |= later.strong;
+        self.weak |= later.weak;
+        self.dso_strong |= later.dso_strong;
+        self.dso_weak |= later.dso_weak;
+    }
+    /// `binding`'s triple from these observations.
+    fn binding(&self) -> (Option<bool>, bool, bool) {
         let regular = self.strong || self.weak;
-        let strong = if regular { self.strong } else { self.dso_strong };
-        let weak = if regular { self.weak } else { self.dso_weak };
-        self.definition
-            .or_else(|| (!regular).then_some(self.dso).flatten())
-            .unwrap_or(strong || forced || lazy && !weak)
+        (
+            self.definition.or_else(|| (!regular).then_some(self.dso).flatten()),
+            if regular { self.strong } else { self.dso_strong },
+            if regular { self.weak } else { self.dso_weak },
+        )
+    }
+    fn forces(&self, lazy: bool, forced: bool) -> bool {
+        let (definition, strong, weak) = self.binding();
+        definition.unwrap_or(strong || forced || lazy && !weak)
+    }
+    fn real_root(&self) -> bool {
+        let (definition, strong, weak) = self.binding();
+        definition.is_some() || strong || !weak
     }
 }
-/// Batch the same eager binding observations used by `forces_wrapper`.
-fn bindings<'a, 'link, T: ExtractionInput<'link>>(
-    files: &[T],
-    names: &'a [String],
-) -> rustc_hash::FxHashMap<&'a [u8], BindingStats> {
-    let mut result: rustc_hash::FxHashMap<_, _> =
-        names.iter().map(|name| (name.as_bytes(), BindingStats::default())).collect();
-    for file in files {
-        match file.extraction_view() {
-            ExtractionView::Object(object) => {
-                for symbol in &object.symbols[object.first_global..] {
-                    if let Some(binding) = result.get_mut(symbol_name(object.sym_name(symbol), !symbol.is_undef())) {
-                        binding.note(!symbol.is_undef(), symbol.binding() != 2);
-                    }
+
+/// Note, in order, the same eager binding observations `binding` makes,
+/// for each wrapped name at its slot.
+fn observe<'link, T: ExtractionInput<'link>>(
+    file: &T,
+    slots: &rustc_hash::FxHashMap<&[u8], usize>,
+    stats: &mut [BindingStats],
+) {
+    match file.extraction_view() {
+        ExtractionView::Object(object) => {
+            for symbol in &object.symbols[object.first_global..] {
+                if let Some(&slot) = slots.get(symbol_name(object.sym_name(symbol), !symbol.is_undef())) {
+                    stats[slot].note(!symbol.is_undef(), symbol.binding() != 2);
                 }
             }
-            ExtractionView::Summary { syms, lazy: false, .. } => {
-                for symbol in syms {
-                    let (name, definition, strong) = match symbol {
-                        LazySym::Def(name) => (*name, true, false),
-                        LazySym::StrongDef(name) | LazySym::Common(name) => (*name, true, true),
-                        LazySym::StrongUndef(name) => (*name, false, true),
-                        LazySym::WeakUndef(name) => (*name, false, false),
-                    };
-                    if let Some(binding) = result.get_mut(symbol_name(name, definition)) {
-                        binding.note(definition, strong);
-                    }
-                }
-            }
-            ExtractionView::Dso(library) => {
-                for (&name, binding) in &mut result {
-                    if let Some(symbol) = library.definition(name) {
-                        binding.dso.get_or_insert(!symbol.weak);
-                    }
-                }
-                for reference in &library.refs {
-                    if let Some(binding) = result.get_mut(reference.name) {
-                        // The first shared mention fixes LLD's original binding,
-                        // including an undefined weak symbol before a definition.
-                        binding.dso.get_or_insert(reference.kind == bald_dynamic::DsoRefKind::Strong);
-                        binding.dso_strong |= reference.kind == bald_dynamic::DsoRefKind::Strong;
-                        binding.dso_weak |= reference.kind == bald_dynamic::DsoRefKind::Weak;
-                    }
-                }
-            }
-            ExtractionView::Summary { lazy: true, .. } => {}
         }
+        ExtractionView::Summary { syms, lazy: false, .. } => {
+            for symbol in syms {
+                let (name, definition, strong) = match symbol {
+                    LazySym::Def(name) => (*name, true, false),
+                    LazySym::StrongDef(name) | LazySym::Common(name) => (*name, true, true),
+                    LazySym::StrongUndef(name) => (*name, false, true),
+                    LazySym::WeakUndef(name) => (*name, false, false),
+                };
+                if let Some(&slot) = slots.get(symbol_name(name, definition)) {
+                    stats[slot].note(definition, strong);
+                }
+            }
+        }
+        ExtractionView::Dso(library) => {
+            for (&name, &slot) in slots {
+                if let Some(symbol) = library.definition(name) {
+                    stats[slot].dso.get_or_insert(!symbol.weak);
+                }
+            }
+            for reference in &library.refs {
+                if let Some(&slot) = slots.get(reference.name) {
+                    let binding = &mut stats[slot];
+                    // The first shared mention fixes LLD's original binding,
+                    // including an undefined weak symbol before a definition.
+                    binding.dso.get_or_insert(reference.kind == bald_dynamic::DsoRefKind::Strong);
+                    binding.dso_strong |= reference.kind == bald_dynamic::DsoRefKind::Strong;
+                    binding.dso_weak |= reference.kind == bald_dynamic::DsoRefKind::Weak;
+                }
+            }
+        }
+        ExtractionView::Summary { lazy: true, .. } => {}
     }
-    result
 }
 
 pub fn forces_wrapper<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8], lazy: bool, forced: bool) -> bool {
@@ -189,9 +230,19 @@ fn binding<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8]) -> (Optio
 
 /// Each deferred name is demanded once, even when an input's versioned
 /// spelling differs from the symbol-table alias that satisfied it.
+///
+/// One value serves one selection: its inputs and wrapped names never
+/// change, so what they say about the wrapped names is read once.
 #[derive(Default)]
 pub struct RealRoots {
     seeded: rustc_hash::FxHashSet<bald_script_name::Name>,
+    /// By wrapped-name index, `real_root` over every input.
+    real: Option<Vec<bool>>,
+    /// Each input's observations of the wrapped names once it is live, as
+    /// (slot, observations) pairs that differ from none.
+    observed: Vec<Option<Vec<(usize, BindingStats)>>>,
+    /// Each input's real-name reads and definitions once it is live.
+    read: Vec<Option<RealFacts>>,
 }
 impl RealRoots {
     pub fn demand<'link, T: ExtractionInput<'link>>(
@@ -200,8 +251,29 @@ impl RealRoots {
         live: &[bool],
         wrap: &[String],
     ) -> Vec<bald_script_name::Name> {
-        let mut roots = late_roots(files, live, wrap);
-        roots.retain(|name| self.seeded.insert(name.clone()));
+        if wrap.is_empty() {
+            return Vec::new();
+        }
+        let originals = originals(wrap);
+        let Self { seeded, real, read, .. } = self;
+        read.resize_with(files.len(), || None);
+        for ((file, &live), facts) in files.iter().zip(live).zip(read.iter_mut()) {
+            if live {
+                facts.get_or_insert_with(|| real_facts(file, &originals));
+            }
+        }
+        let facts = read.iter().zip(live).filter(|(_, live)| **live).filter_map(|(facts, _)| facts.as_ref());
+        let mut roots = late_roots_from(wrap, facts, |index| {
+            real.get_or_insert_with(|| {
+                let slots = slots(wrap);
+                let mut stats = vec![BindingStats::default(); wrap.len()];
+                for file in files {
+                    observe(file, &slots, &mut stats);
+                }
+                wrap.iter().map(|name| stats[slots[name.as_bytes()]].real_root()).collect()
+            })[index]
+        });
+        roots.retain(|name| seeded.insert(name.clone()));
         roots
     }
 }
@@ -215,96 +287,108 @@ pub fn late_roots<'link, T: ExtractionInput<'link>>(
     if wrap.is_empty() {
         return Vec::new();
     }
-    let originals: rustc_hash::FxHashMap<_, _> =
-        wrap.iter().enumerate().map(|(i, name)| (name.as_bytes(), i)).collect();
+    let originals = originals(wrap);
+    let facts: Vec<RealFacts> =
+        (files.iter().zip(live)).filter(|(_, live)| **live).map(|(file, _)| real_facts(file, &originals)).collect();
+    late_roots_from(wrap, facts.iter(), |index| real_root(files, wrap[index].as_bytes()))
+}
+
+/// Each wrapped name's index; a repeated name keeps its last.
+fn originals(wrap: &[String]) -> rustc_hash::FxHashMap<&[u8], usize> {
+    wrap.iter().enumerate().map(|(index, name)| (name.as_bytes(), index)).collect()
+}
+
+/// What one input says about real-name demand, by wrapped-name index.
+struct RealFacts {
+    /// The originals it reads through `__real_` references.
+    reads: Vec<usize>,
+    /// The originals it defines.
+    defines: Vec<usize>,
+}
+
+fn real_facts<'link, T: ExtractionInput<'link>>(
+    file: &T,
+    originals: &rustc_hash::FxHashMap<&[u8], usize>,
+) -> RealFacts {
+    let mut facts = RealFacts { reads: Vec::new(), defines: Vec::new() };
+    let mut read = |name: &[u8]| {
+        if let Some(name) = name.strip_prefix(b"__real_")
+            && let Some(&index) = originals.get(name)
+        {
+            facts.reads.push(index);
+        }
+    };
+    match file.extraction_view() {
+        ExtractionView::Object(object) => {
+            for symbol in &object.symbols[object.first_global..] {
+                if symbol.is_undef() {
+                    read(object.sym_name(symbol));
+                }
+            }
+        }
+        ExtractionView::Summary { syms, .. } => {
+            for symbol in syms {
+                if let LazySym::StrongUndef(name) | LazySym::WeakUndef(name) = symbol {
+                    read(name);
+                }
+            }
+        }
+        ExtractionView::Dso(library) => {
+            for reference in &library.refs {
+                read(reference.name);
+            }
+        }
+    }
+    let mut define = |name: &[u8]| {
+        if let Some(&index) = originals.get(name) {
+            facts.defines.push(index);
+        }
+    };
+    match file.extraction_view() {
+        ExtractionView::Object(object) => {
+            for symbol in &object.symbols[object.first_global..] {
+                if !symbol.is_undef() {
+                    define(object.sym_name(symbol));
+                }
+            }
+        }
+        ExtractionView::Summary { syms, .. } => {
+            for symbol in syms {
+                match symbol {
+                    LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => define(name),
+                    LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => {}
+                }
+            }
+        }
+        ExtractionView::Dso(library) => {
+            for name in originals.keys() {
+                if library.definition(name).is_some() {
+                    define(name);
+                }
+            }
+        }
+    }
+    facts
+}
+
+/// The originals some live input reads through `__real_` that no live
+/// input defines and whose real alias may be forced (`real`, by index).
+/// LLD preserves a regular undefined binding when adding the late demand.
+fn late_roots_from<'a>(
+    wrap: &[String],
+    facts: impl Iterator<Item = &'a RealFacts>,
+    mut real: impl FnMut(usize) -> bool,
+) -> Vec<bald_script_name::Name> {
     let mut demanded = vec![false; wrap.len()];
-    // Most wrapped links have no real-name reads. Do not inspect
-    // providers or allocate real-name strings on that path.
-    for (index, file) in files.iter().enumerate() {
-        if !live[index] {
-            continue;
-        }
-        let mut demand = |name: &[u8]| {
-            if let Some(name) = name.strip_prefix(b"__real_")
-                && let Some(&index) = originals.get(name)
-            {
-                demanded[index] = true;
-            }
-        };
-        match file.extraction_view() {
-            ExtractionView::Object(object) => {
-                for symbol in &object.symbols[object.first_global..] {
-                    if symbol.is_undef() {
-                        demand(object.sym_name(symbol));
-                    }
-                }
-            }
-            ExtractionView::Summary { syms, .. } => {
-                for symbol in syms {
-                    if let LazySym::StrongUndef(name) | LazySym::WeakUndef(name) = symbol {
-                        demand(name);
-                    }
-                }
-            }
-            ExtractionView::Dso(library) => {
-                for reference in &library.refs {
-                    demand(reference.name);
-                }
-            }
-        }
+    let mut defined = vec![false; wrap.len()];
+    for facts in facts {
+        facts.reads.iter().for_each(|&index| demanded[index] = true);
+        facts.defines.iter().for_each(|&index| defined[index] = true);
     }
-    let mut remaining = demanded.iter().filter(|&&needed| needed).count();
-    if remaining == 0 {
-        return Vec::new();
-    }
-    // LLD preserves a regular undefined binding when adding the late demand.
-    for (i, name) in wrap.iter().enumerate() {
-        if demanded[i] && !real_root(files, name.as_bytes()) {
-            demanded[i] = false;
-            remaining -= 1;
-        }
-    }
-    for (index, file) in files.iter().enumerate() {
-        if !live[index] {
-            continue;
-        }
-        let mut define = |name: &[u8]| {
-            if let Some(&index) = originals.get(name)
-                && demanded[index]
-            {
-                demanded[index] = false;
-                remaining -= 1;
-            }
-        };
-        match file.extraction_view() {
-            ExtractionView::Object(object) => {
-                for symbol in &object.symbols[object.first_global..] {
-                    if !symbol.is_undef() {
-                        define(object.sym_name(symbol));
-                    }
-                }
-            }
-            ExtractionView::Summary { syms, .. } => {
-                for symbol in syms {
-                    match symbol {
-                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => define(name),
-                        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => {}
-                    }
-                }
-            }
-            ExtractionView::Dso(library) => {
-                for name in originals.keys() {
-                    if library.definition(name).is_some() {
-                        define(name);
-                    }
-                }
-            }
-        }
-        if remaining == 0 {
-            return Vec::new();
-        }
-    }
-    wrap.iter().enumerate().filter(|(i, _)| demanded[*i]).map(|(_, name)| name.as_str().into()).collect()
+    (wrap.iter().enumerate())
+        .filter(|&(index, _)| demanded[index] && !defined[index] && real(index))
+        .map(|(_, name)| name.as_str().into())
+        .collect()
 }
 
 /// Script reads only fetch names still undefined after the input scan.
@@ -368,9 +452,26 @@ impl RealRoots {
         wrap: &[String],
         lazy: impl Fn(&[u8]) -> bool,
     ) -> Vec<bald_script_name::Name> {
-        let selected: Vec<_> =
-            files.iter().zip(live).filter(|(_, live)| **live).map(|(file, _)| LiveInput(file)).collect();
-        let mut roots = roots(&selected, undefined, wrap, lazy);
+        let slots = slots(wrap);
+        self.observed.resize_with(files.len(), || None);
+        let mut stats = vec![BindingStats::default(); wrap.len()];
+        let mut scratch = vec![BindingStats::default(); wrap.len()];
+        for ((file, &live), observed) in files.iter().zip(live).zip(&mut self.observed) {
+            if !live {
+                continue;
+            }
+            let observed = observed.get_or_insert_with(|| {
+                observe(&LiveInput(file), &slots, &mut scratch);
+                (scratch.iter_mut().enumerate())
+                    .filter(|(_, seen)| **seen != BindingStats::default())
+                    .map(|(slot, seen)| (slot, std::mem::take(seen)))
+                    .collect()
+            });
+            for (slot, seen) in observed.iter() {
+                stats[*slot].absorb(seen);
+            }
+        }
+        let mut roots = roots_from(undefined, wrap, &slots, &stats, lazy);
         roots.retain(|name| self.seeded.insert(name.clone()));
         roots
     }
@@ -397,5 +498,18 @@ pub fn option_roots<'link, T: ExtractionInput<'link>>(
 
 // LLD inserts default-version definitions under their plain spelling.
 fn symbol_name(name: &[u8], definition: bool) -> &[u8] {
-    if definition && let Some(at) = name.windows(2).position(|w| w == b"@@") { &name[..at] } else { name }
+    if definition && let Some(at) = default_version_at(name) { &name[..at] } else { name }
+}
+
+/// The first `@@` in `name`, found from its `@`s: most names have none.
+fn default_version_at(name: &[u8]) -> Option<usize> {
+    let mut from = 0;
+    while let Some(at) = bald_byte_search::find(b'@', &name[from..]) {
+        let at = from + at;
+        if name.get(at + 1) == Some(&b'@') {
+            return Some(at);
+        }
+        from = at + 1;
+    }
+    None
 }
