@@ -56,7 +56,7 @@ fn x86_unconditional_inputs_and_arm_ifunc_inputs_remain_reported() {
 
 #[test]
 fn demand_created_got_inputs_still_trigger_the_error_policy() {
-    let section = OutputSection {
+    let mut section = OutputSection {
         name: b".got".as_slice().into(),
         flags: SHF_ALLOC | SHF_WRITE,
         sh_type: SHT_PROGBITS,
@@ -74,7 +74,7 @@ fn demand_created_got_inputs_still_trigger_the_error_policy() {
         backend_metadata: BackendMetadata::generated(8, false),
         script_input_policy: ScriptInputPolicy::NONE,
     };
-    for arch in [Arch::S390x, Arch::Ppc64, Arch::Ppc64V1, Arch::Ppc64Be, Arch::Arm, Arch::ArmBe] {
+    for arch in [Arch::Ppc32, Arch::S390x, Arch::Ppc64, Arch::Ppc64V1, Arch::Ppc64Be, Arch::Arm, Arch::ArmBe] {
         let diagnostics = Diagnostics::default();
         diagnostics.retain_warnings();
         report(&diagnostics, &Sections::default(), std::slice::from_ref(&section), &[false], options(arch, false))
@@ -84,4 +84,21 @@ fn demand_created_got_inputs_still_trigger_the_error_policy() {
         opts.handling = OrphanHandling::Error;
         assert!(report(&diagnostics, &Sections::default(), std::slice::from_ref(&section), &[false], opts).is_err());
     }
+    // Target policy only omits phantom backend inputs. An actual input with
+    // either name must still obey --orphan-handling=error on PPC32.
+    for name in [b".got.plt".as_slice(), b".igot.plt"] {
+        section.name = name.into();
+        let mut opts = options(Arch::Ppc32, false);
+        opts.handling = OrphanHandling::Error;
+        assert!(
+            report(&Diagnostics::default(), &Sections::default(), std::slice::from_ref(&section), &[true], opts)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn ppc32_static_and_pic_backend_inputs_match_gnu_244() {
+    assert!(empty_backend_names(Arch::Ppc32, false).is_empty());
+    assert_eq!(empty_backend_names(Arch::Ppc32, true), [".got", ".iplt", ".rela.got", ".rela.iplt"]);
 }

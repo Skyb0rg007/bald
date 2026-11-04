@@ -74,7 +74,9 @@ pub fn report(
         // Empty backend inputs depend on the target and output kind.
         let x86 = matches!(opts.arch, Arch::X86 | Arch::X86_64);
         let ppc64 = matches!(opts.arch, Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc64Be);
+        let ppc32 = opts.arch == Arch::Ppc32;
         let pic_only = ppc64
+            || ppc32
             || matches!(
                 opts.arch,
                 Arch::Aarch64
@@ -89,8 +91,8 @@ pub fn report(
         // present in outsecs, unlike x86's unconditional backend inputs.
         if (!pic_only || opts.pic) && !matches!(opts.arch, Arch::Arm | Arch::ArmBe) {
             names.push(b".got");
-            // PPC64's lazy slots live in .plt, never in .got.plt.
-            if !ppc64 {
+            // PowerPC lazy slots live in .plt, never in .got.plt.
+            if !ppc64 && !ppc32 {
                 names.push(b".got.plt");
             }
             names.push(if opts.arch.uses_rela() { b".rela.got" } else { b".rel.got" });
@@ -101,8 +103,8 @@ pub fn report(
         if !pic_only && (!x86 || !opts.pic) {
             names.extend([b".iplt".as_slice(), b".igot.plt"]);
             names.push(if opts.arch.uses_rela() { b".rela.iplt" } else { b".rel.iplt" });
-        } else if ppc64 {
-            // Both PPC64 ABIs create these stub inputs even without IFUNCs,
+        } else if ppc64 || ppc32 && opts.pic {
+            // PPC64 creates these even for static links, PPC32 only for PIC,
             // but no .igot.plt. s390x creates no empty IPLT inputs.
             names.extend([b".iplt".as_slice(), b".rela.iplt"]);
         }

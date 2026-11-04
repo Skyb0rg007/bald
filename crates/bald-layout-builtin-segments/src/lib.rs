@@ -8,6 +8,38 @@ use bald_layout_insert_contract::{DATA_ORDER, DATA_START_ORDER, GOT_ORDER, defau
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
+/// GNU's empty default descriptions pass an explicit start to the next
+/// nonempty statement. Output symbols still use the logical script cursor.
+#[cold]
+pub fn empty_starts(
+    starts: &[(String, u64)],
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+) -> Vec<(usize, u64)> {
+    let mut inherited = Vec::new();
+    // Process in statement order: the later description wins if both are
+    // empty and reach the same output, independent of command-line order.
+    for name in [b".rodata".as_slice(), b".data"] {
+        let Some(address) = starts.iter().find_map(|(n, at)| (n.as_bytes() == name).then_some(*at)) else {
+            continue;
+        };
+        if outsecs.iter().any(|s| s.name.as_ref() == name && s.size != 0) {
+            continue;
+        }
+        let statement = default_order(name, 0, 0);
+        if let Some(position) = order.iter().position(|&id| {
+            let section = &outsecs[id];
+            section.size != 0
+                && section.flags & bald_elf_types::SHF_ALLOC != 0
+                && default_order(&section.name, section.flags, section.sh_type) >= statement
+        }) {
+            inherited.retain(|&(previous, _)| previous != position);
+            inherited.push((position, address));
+        }
+    }
+    inherited
+}
+
 pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
     flags & SHF_TLS != 0
         || matches!(
@@ -126,6 +158,11 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 section.script_index().is_none_or(|ci| bald_script_inserts::relative_address(script, ci))
             })
     };
+    let inherited = if scriptless && !control.ld_lld && gnu_insert.is_none() && !section_start.is_empty() {
+        empty_starts(section_start, outsecs, order)
+    } else {
+        Vec::new()
+    };
     let placed: Vec<Option<u64>> = (0..segments.len())
         .map(|seg_idx| {
             let first_name = &outsecs[order[segments[seg_idx].first].index()].name;
@@ -144,6 +181,11 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                         }
                         (name.as_bytes() == first_name.as_ref()).then_some(*addr)
                     })
+                })
+                .or_else(|| {
+                    inherited
+                        .iter()
+                        .find_map(|&(position, address)| (position == segments[seg_idx].first).then_some(address))
                 })
                 .or_else(|| {
                     let &(_, addr, _) = requested.iter().find(|(i, _, _)| *i == seg_idx)?;
@@ -626,8 +668,14 @@ pub fn headers_apart(
         }
     }
     let name = |seg: &Segment| &outsecs[order[seg.first].index()].name;
+    let inherited =
+        if scriptless && !control.ld_lld { empty_starts(section_start, outsecs, order) } else { Vec::new() };
     let placed: Vec<Option<u64>> = (segments.iter())
-        .map(|seg| (section_start.iter()).find_map(|(n, addr)| (n.as_bytes() == name(seg).as_ref()).then_some(*addr)))
+        .map(|seg| {
+            (section_start.iter()).find_map(|(n, addr)| (n.as_bytes() == name(seg).as_ref()).then_some(*addr)).or_else(
+                || inherited.iter().find_map(|&(position, address)| (position == seg.first).then_some(address)),
+            )
+        })
         .collect();
     let detached: Vec<bool> = (segments.iter().enumerate())
         .map(|(i, seg)| placed[i].is_some() && orphan_placement(name(seg), section_start))

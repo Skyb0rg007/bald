@@ -299,7 +299,16 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                             && (position < data1_statement || position == data1_statement && !after)
                     }))
         });
-    if empty_data {
+    let virtual_empty_data = empty_data && !lld && script.is_none();
+    if virtual_empty_data {
+        // Empty -Tdata descriptions move their successor, not the preceding
+        // _edata assignment. A zero-size output may still have address zero.
+        (file_backed_end, bss_start) = empty_data_cursor.bounds(
+            file_backed_end.max(relro_range.1),
+            file.map_or(0, |s| s.perm_for(false)),
+            bss.map_or(1, |s| s.align),
+        );
+    } else if empty_data {
         file_backed_end = by_name.get(b".data1".as_slice()).or_else(|| by_name.get(b".data".as_slice())).map_or(
             bss_start,
             |section| {
@@ -308,7 +317,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             },
         );
     }
-    if !lld && bss_placed && script.is_none_or(|s| s.insert().is_some()) {
+    if !lld && bss_placed && !virtual_empty_data && script.is_none_or(|s| s.insert().is_some()) {
         bss_start = file_backed_end;
     }
     // The default end assignment follows even an empty BSS description.

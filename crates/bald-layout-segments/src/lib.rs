@@ -21,6 +21,11 @@ pub fn build_load_segments(
     // --[no-]xosegment spelling does not change PURECODE permissions.
     let xosegment = xosegment || lld;
     let one_segment = magic == bald_args_elf::Magic::OMagic || !lld && magic == bald_args_elf::Magic::NMagic;
+    let inherited = if !lld && scriptless && !section_start.is_empty() {
+        bald_layout_builtin_segments::empty_starts(section_start, outsecs, order)
+    } else {
+        Vec::new()
+    };
     let mut segments: Vec<Segment> = Vec::new();
     let mut after_orphan = false;
     if !scripted {
@@ -50,7 +55,8 @@ pub fn build_load_segments(
             });
             // A section placed by hand starts its own LOAD segment even when its permissions match the previous one.
             let name = &outsecs[i].name;
-            let placed = section_start.iter().any(|(n, _)| n.as_bytes() == name.as_ref());
+            let placed = section_start.iter().any(|(n, _)| n.as_bytes() == name.as_ref())
+                || inherited.iter().any(|&(position, _)| position == pos);
             let resumes = std::mem::replace(
                 &mut after_orphan,
                 !lld && bald_layout_builtin_segments::orphan_placement(name, section_start),

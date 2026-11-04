@@ -47,6 +47,31 @@ fn default_version_base(name: &[u8]) -> Option<&[u8]> {
     None
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LazyDefinition {
+    Absent,
+    Plain,
+    Versioned,
+}
+
+fn lazy_definition(index: &[(u64, &[u8])], name: &[u8], hash: u64) -> LazyDefinition {
+    let start = index.partition_point(|&(key, _)| key < hash);
+    let mut found = LazyDefinition::Absent;
+    for &(_, candidate) in index[start..].iter().take_while(|&&(key, _)| key == hash) {
+        if candidate == name {
+            if candidate.contains(&b'@') {
+                return LazyDefinition::Versioned;
+            }
+            found = LazyDefinition::Plain;
+        } else if default_version_base(candidate) == Some(name) {
+            // An explicit default alias owns its stem even when another lazy
+            // member also supplies a plain definition, as in LLD's symbol table.
+            return LazyDefinition::Versioned;
+        }
+    }
+    found
+}
+
 pub fn check(
     script: &VersionScript,
     resolution: &Resolution<'_>,
@@ -58,7 +83,7 @@ pub fn check(
     // Few names are ever looked up, so the lazy definitions (and their
     // unversioned bases) are only indexed, in parallel, on the first lookup.
     let lazy = std::cell::OnceCell::new();
-    let lazy_contains = |name: &[u8]| {
+    let lazy_definition = |name: &[u8]| {
         use rayon::prelude::*;
         use std::hash::BuildHasher as _;
         let hash = |name: &[u8]| rustc_hash::FxBuildHasher.hash_one(name);
@@ -66,18 +91,19 @@ pub fn check(
         // names cheaply, and a lookup compares bytes only on a hash match.
         let index: &Vec<(u64, &[u8])> = lazy.get_or_init(|| {
             let mut names: Vec<(u64, &[u8])> = (resolution.lazy_definitions.par_iter())
-                .flat_map_iter(|&name| std::iter::once(name).chain(default_version_base(name)))
-                .map(|name| (hash(name), name))
+                .flat_map_iter(|&name| {
+                    std::iter::once((hash(name), name)).chain(default_version_base(name).map(|base| (hash(base), name)))
+                })
                 .collect();
             names.par_sort_unstable_by_key(|&(hash, _)| hash);
             names
         });
-        let wanted = hash(name);
-        let start = index.partition_point(|&(hash, _)| hash < wanted);
-        index[start..].iter().take_while(|&&(hash, _)| hash == wanted).any(|&(_, candidate)| candidate == name)
+        lazy_definition(index, name, hash(name))
     };
-    let has =
-        |name: &[u8]| resolution.lookup(name).is_some_and(|g| defined(g.def)) || (script.lld && lazy_contains(name));
+    let has = |name: &[u8]| {
+        resolution.lookup(name).is_some_and(|g| defined(g.def))
+            || (script.lld && lazy_definition(name) != LazyDefinition::Absent)
+    };
     // A plain reference can have its own global ID. Its winning versioned
     // spelling, including hidden definitions, owns the version-script policy.
     let explicit = |id: bald_input_types::GlobalId, name: &[u8]| {
@@ -101,7 +127,7 @@ pub fn check(
     };
     let plain = |name: &[u8]| {
         resolution.lookup_idx(name).is_some_and(|id| defined(resolution.globals[id.index()].def) && !explicit(id, name))
-            || (script.lld && lazy_contains(name))
+            || (script.lld && lazy_definition(name) == LazyDefinition::Plain)
     };
     if !strict && !script.lld {
         return Ok(());
@@ -109,7 +135,14 @@ pub fn check(
     // Duplicate exact assignments retain the first node in LLD, even with
     // --no-undefined-version. GNU requires a definition of each version.
     for (name, version, assigned) in script.exact_globals() {
-        if script.lld && resolution.lookup_idx(name).is_some_and(|id| explicit(id, name)) {
+        let live = resolution.lookup_idx(name);
+        if script.lld
+            && (live.is_some_and(|id| explicit(id, name))
+                || (live.is_none_or(|id| !defined(resolution.globals[id.index()].def))
+                    || !assigned
+                    || version.is_none())
+                    && lazy_definition(name) == LazyDefinition::Versioned)
+        {
             continue;
         }
         if script.lld && version.is_none() && plain(name) && script.classify(name).is_none() {
@@ -149,6 +182,7 @@ pub fn check(
         .filter_map(|pattern| pattern.exact_name())
         .collect();
     let mut all_cpp: FxHashSet<&[u8]> = FxHashSet::default();
+    let mut versioned_cpp: FxHashSet<&[u8]> = FxHashSet::default();
     let mut assigned_cpp: Vec<FxHashSet<&[u8]>> =
         (0..if cpp { script.nodes.len() } else { 0 }).map(|_| FxHashSet::default()).collect();
     if cpp {
@@ -164,7 +198,13 @@ pub fn check(
                 // export selection, including explicit .symver definitions.
                 let demangled = if script.lld { bald_demangle::llvm(base) } else { bald_demangle::gnu(base) };
                 let name = *exact.get(demangled.as_ref().map_or(base, |name| name.as_bytes()))?;
-                let node = if let Some(at) = at {
+                // A sentinel keeps the collected row the same size as an
+                // ordinary assignment and avoids classifying explicit aliases.
+                let node = if script.lld
+                    && (at.is_some() || explicit(bald_input_types::GlobalId::from_usize_unchecked(index), global.name))
+                {
+                    Some(usize::MAX)
+                } else if let Some(at) = at {
                     let version = &global.name[at..];
                     let start = version.iter().position(|&b| b != b'@').unwrap_or(version.len());
                     versions.get(&version[start..]).copied()
@@ -179,7 +219,9 @@ pub fn check(
             })
             .collect();
         for (name, node) in found {
-            if let Some(node) = node {
+            if node == Some(usize::MAX) {
+                versioned_cpp.insert(name);
+            } else if let Some(node) = node {
                 assigned_cpp[node].insert(name);
             }
             all_cpp.insert(name);
@@ -187,11 +229,18 @@ pub fn check(
     }
     if cpp && script.lld {
         for &name in &resolution.lazy_definitions {
-            let demangled = bald_demangle::llvm(name);
-            let Some(&demangled) = exact.get(demangled.as_ref().map_or(name, |name| name.as_bytes())) else {
+            // Only @@ supplies a plain lazy alias. A nondefault @ spelling
+            // remains literal until its member is extracted, as in LLD.
+            let base = default_version_base(name).unwrap_or(name);
+            let demangled = bald_demangle::llvm(base);
+            let Some(&demangled) = exact.get(demangled.as_ref().map_or(base, |name| name.as_bytes())) else {
                 continue;
             };
             all_cpp.insert(demangled);
+            if base.len() != name.len() {
+                versioned_cpp.insert(demangled);
+                continue;
+            }
             for (index, node) in script.nodes.iter().enumerate() {
                 if node.patterns(true, false).iter().any(|pattern| pattern.exact_name() == Some(demangled)) {
                     assigned_cpp[index].insert(demangled);
@@ -205,6 +254,9 @@ pub fn check(
             let Some(name) = pattern.exact_name() else {
                 continue;
             };
+            if script.lld && versioned_cpp.contains(name) {
+                continue;
+            }
             let first = *first_cpp.entry(name).or_insert(index);
             if script.lld && node.name().is_none() && all_cpp.contains(name) && !assigned_cpp[index].contains(name) {
                 anonymous_warning(diagnostics, name);
@@ -276,4 +328,31 @@ pub fn check(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lazy_default_alias_owns_plain_collision_in_either_order() {
+        let plain = (7, b"foo".as_slice());
+        let alias = (7, b"foo@@V2".as_slice());
+        for index in [[plain, alias], [alias, plain]] {
+            assert_eq!(lazy_definition(&index, b"foo", 7), LazyDefinition::Versioned);
+        }
+        assert_eq!(lazy_definition(&[plain], b"foo", 7), LazyDefinition::Plain);
+    }
+
+    #[test]
+    fn lazy_lookup_checks_bytes_across_hash_collisions_and_version_kinds() {
+        let index = [(3, b"elsewhere".as_slice()), (7, b"foo@@V2".as_slice()), (7, b"bar@V1".as_slice())];
+        assert_eq!(lazy_definition(&index, b"foo", 7), LazyDefinition::Versioned);
+        assert_eq!(lazy_definition(&index, b"foo@@V2", 7), LazyDefinition::Versioned);
+        assert_eq!(lazy_definition(&index, b"bar@V1", 7), LazyDefinition::Versioned);
+        assert_eq!(lazy_definition(&index, b"bar", 7), LazyDefinition::Absent);
+        assert_eq!(lazy_definition(&index, b"missing", 7), LazyDefinition::Absent);
+        assert_eq!(lazy_definition(&index, b"elsewhere", 3), LazyDefinition::Plain);
+        assert_eq!(lazy_definition(&index, b"missing", 9), LazyDefinition::Absent);
+    }
 }

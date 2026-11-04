@@ -23,6 +23,22 @@ impl Cursor {
         Self { arch, magic, separate: control.builtin_separate_code(arch, false), page, common_page }
     }
 
+    /// Empty data and the aligned BSS description retain separate logical
+    /// cursors even when --section-start moves the emitted BSS elsewhere.
+    pub fn bounds(self, address: u64, previous_flags: u32, bss_alignment: u64) -> (u64, u64) {
+        let data =
+            if self.magic == Magic::Normal && matches!(self.arch, Arch::X86 | Arch::X86_64) && previous_flags == PF_R {
+                // A real read-only description preserves DATA_SEGMENT_ALIGN's
+                // skew. With only code, the intervening empty read-only run has
+                // already aligned dot and the empty-run replay remains correct.
+                let page = self.page.max(1);
+                align_up(address, page) + (address & (page - 1))
+            } else {
+                self.at(address, previous_flags)
+            };
+        (data, align_up(data, bss_alignment.max(1)))
+    }
+
     pub fn at(self, address: u64, previous_flags: u32) -> u64 {
         let page = self.page.max(1);
         if self.magic == Magic::OMagic {
