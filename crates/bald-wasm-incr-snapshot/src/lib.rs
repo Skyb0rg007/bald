@@ -102,7 +102,9 @@ pub enum Place {
     At(u64),
 }
 
-const MAGIC: &[u8; 8] = b"BWAPATC6";
+// Version 7 records native bodies using their final CODE ordinals. Earlier
+// snapshots can point at a linker-made body and must never be patched.
+const MAGIC: &[u8; 8] = b"BWAPATC7";
 const DEAD: u64 = u64::MAX;
 const FIXED: u64 = u64::MAX - 1;
 

@@ -7,6 +7,21 @@ use bald_wasm_output::output::Linked;
 use bald_wasm_resolution::link::function_type_index;
 use std::borrow::Cow;
 
+fn body_ordinals(
+    functions: &[(usize, usize)],
+    imported: usize,
+    index: impl Fn((usize, usize)) -> u32,
+) -> std::collections::HashMap<(usize, usize), u32> {
+    let imported = u32::try_from(imported).expect("function import count exceeds u32");
+    // CODE excludes imports but includes every linker-made body. Native
+    // ordinals must use the finalized function indices, including interleaved
+    // signature stubs and runtime initializers, rather than input enumeration.
+    functions
+        .iter()
+        .map(|&chunk| (chunk, index(chunk).checked_sub(imported).expect("native function precedes imports")))
+        .collect()
+}
+
 pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     let (
         input,
@@ -780,8 +795,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     let placed = opts.record_patch.then(|| {
         use bald_wasm_incr_snapshot::record::{Spot, place_mapped};
         use rayon::prelude::*;
-        let bodies: std::collections::HashMap<(usize, usize), u32> =
-            (functions.iter().enumerate()).map(|(position, &chunk)| (chunk, position as u32)).collect();
+        let bodies = body_ordinals(&functions, imports.len(), |(oi, ci)| {
+            function_ids[oi][ci].expect("retained function has no output index")
+        });
         let linked: Vec<usize> = (0..objects.len()).filter(|&oi| active[oi] && oi != synthetic_object).collect();
         let placed = |oi: usize| {
             let object = &objects[oi];
@@ -861,4 +877,32 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     })?;
     linked.placed = placed;
     Ok(linked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::body_ordinals;
+
+    #[test]
+    fn snapshots_follow_runtime_bodies_and_interleaved_signature_stubs() {
+        let functions = [(2, 4), (0, 1), (1, 0)];
+        // Three imports, then ctor/TLS bodies, the native signature stub,
+        // two runtime helpers, ordinary native bodies, and command wrappers.
+        let indices = [5, 8, 9];
+        let bodies = body_ordinals(&functions, 3, |key| {
+            indices[functions.iter().position(|&function| function == key).unwrap()]
+        });
+        assert_eq!(bodies[&(2, 4)], 2);
+        assert_eq!(bodies[&(0, 1)], 5);
+        assert_eq!(bodies[&(1, 0)], 6);
+        assert!(!bodies.contains_key(&(0, 0)));
+        // Imports alone do not add a CODE body; an ordinary module keeps
+        // the same dense body numbering as before.
+        for imports in [0, 3, 127, 128] {
+            let bodies = body_ordinals(&functions, imports, |key| {
+                imports as u32 + functions.iter().position(|&function| function == key).unwrap() as u32
+            });
+            assert_eq!([bodies[&(2, 4)], bodies[&(0, 1)], bodies[&(1, 0)]], [0, 1, 2]);
+        }
+    }
 }
