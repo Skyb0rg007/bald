@@ -311,19 +311,6 @@ pub fn omitted_globals(
     Ok(omitted)
 }
 
-/// A group signature survives only while its group has a member.
-pub fn dead_signature(
-    object: bald_input_types::FileRef<'_>,
-    groups: &[bald_input_types::SectionId],
-    symbol: usize,
-) -> bool {
-    object.sections.iter().enumerate().any(|(section, header)| {
-        header.sh_type == bald_elf_types::SHT_GROUP
-            && header.sh_info as usize == symbol
-            && !groups.iter().any(|live| live.index() == section)
-    })
-}
-
 /// Locals named by surviving relocations must remain in a partial symbol table.
 pub fn referenced_locals(
     object: &bald_input_types::ObjectFile<'_>,

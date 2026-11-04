@@ -59,10 +59,18 @@ pub fn plan<'link>(
     let placements = &bin.placements;
     bald_output_rel_policy::validate(files, bin, deletions)?;
     let mut surviving_group: Vec<Vec<SectionId>> = Vec::with_capacity(files.len());
+    // Record discarded signatures during the group scan, rather than scanning
+    // every section header again for each local symbol.
+    let mut dead_signatures: Vec<FxHashSet<usize>> = Vec::with_capacity(files.len());
     for (file_index, object) in files.iter().enumerate() {
         let mut groups = Vec::new();
+        let mut dead = FxHashSet::default();
         for (section_index, header) in object.sections.iter().enumerate() {
-            if header.sh_type != SHT_GROUP || options.force_group_allocation {
+            if header.sh_type != SHT_GROUP {
+                continue;
+            }
+            if options.force_group_allocation {
+                dead.insert(header.sh_info as usize);
                 continue;
             }
             let group_index =
@@ -72,9 +80,12 @@ pub fn plan<'link>(
                 placements[file_index].get(member.index()).is_some_and(|placement| placement.out_sec != DROPPED)
             }) {
                 groups.push(group_index);
+            } else {
+                dead.insert(header.sh_info as usize);
             }
         }
         surviving_group.push(groups);
+        dead_signatures.push(dead);
     }
     let n_groups = surviving_group.iter().try_fold(0usize, |count, groups| {
         count.checked_add(groups.len()).context("relocatable COMDAT-group count overflows usize")
@@ -167,7 +178,7 @@ pub fn plan<'link>(
         let mut map = vec![0u32; obj.first_global];
         for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
             let ty = sym.sym_type();
-            if bald_output_rel_metadata::dead_signature(obj, &surviving_group[fi], i) {
+            if dead_signatures[fi].contains(&i) {
                 continue;
             }
             if ty == STT_SECTION || sym.is_undef() {
