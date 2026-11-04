@@ -34,32 +34,45 @@ impl LinkStorage {
 
 impl LinkStorage {
     pub fn note_archive_symbols(&self, path: &str, names: Vec<&[u8]>) {
-        // Each name followed by a NUL, copied a name at a time.
-        let mut bytes = Vec::with_capacity(names.iter().map(|name| name.len() + 1).sum());
-        for name in names {
-            bytes.extend_from_slice(name);
-            bytes.push(0);
-        }
-        self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(path.to_owned(), bytes);
+        // Copy the names, each followed by a NUL, into the arena once; later
+        // readers borrow that copy instead of copying again.
+        let len: usize = names.iter().map(|name| name.len() + 1).sum();
+        let stored = self.with_arena(|arena| {
+            let bytes = arena.alloc(len);
+            let mut at = 0;
+            for name in &names {
+                bytes[at..at + name.len()].copy_from_slice(name);
+                at += name.len();
+                bytes[at] = 0;
+                at += 1;
+            }
+            (bytes.as_ptr() as usize, len)
+        });
+        self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(path.to_owned(), stored);
+    }
+    /// Whether `archive_symbols(path)` has names to return.
+    pub fn has_archive_symbols(&self, path: &str) -> bool {
+        self.parse.archive_symbols.get().is_some_and(|map| map.lock().unwrap().contains_key(path))
     }
     pub fn archive_symbols<'a>(&'a self, path: &str) -> Option<Vec<&'a [u8]>> {
-        let map = self.parse.archive_symbols.get()?.lock().unwrap();
-        let names = map.get(path)?;
-        Some(self.with_arena(|arena| {
-            let bytes = arena.alloc(names.len());
-            bytes.copy_from_slice(names);
-            let bytes: &'a [u8] = bytes;
-            // The NUL-terminated names, skipping empty ones.
-            let mut names = Vec::new();
-            let mut rest = bytes;
-            while !rest.is_empty() {
-                let end = bald_byte_search::find(0, rest).unwrap_or(rest.len());
-                if end != 0 {
-                    names.push(&rest[..end]);
-                }
-                rest = rest.get(end + 1..).unwrap_or(&[]);
+        let (address, len) = *self.parse.archive_symbols.get()?.lock().unwrap().get(path)?;
+        if len == 0 {
+            return Some(Vec::new());
+        }
+        // SAFETY: `note_archive_symbols` copied these `len` bytes into this
+        // storage's arena, which keeps every allocation in place, unchanged,
+        // until the storage is dropped; the result borrows the storage.
+        let bytes: &'a [u8] = unsafe { std::slice::from_raw_parts(address as *const u8, len) };
+        // The NUL-terminated names, skipping empty ones.
+        let mut names = Vec::new();
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let end = bald_byte_search::find(0, rest).unwrap_or(rest.len());
+            if end != 0 {
+                names.push(&rest[..end]);
             }
-            names
-        }))
+            rest = rest.get(end + 1..).unwrap_or(&[]);
+        }
+        Some(names)
     }
 }

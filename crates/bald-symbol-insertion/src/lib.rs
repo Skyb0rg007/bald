@@ -22,7 +22,9 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
     // whole index: decide that in input order, then collect in parallel.
     enum Source<'a> {
         Skip,
-        Index(Vec<&'a [u8]>),
+        /// The archive whose recorded index this member stands for; its
+        /// names are split out in the parallel pass.
+        Index(&'a str),
         Own,
     }
     let mut archives = FxHashSet::default();
@@ -38,19 +40,20 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
             if archives.contains(archive) {
                 return Source::Skip;
             }
-            match storage.archive_symbols(archive) {
-                Some(index) => {
-                    archives.insert(archive);
-                    Source::Index(index)
-                }
-                None => Source::Own,
+            if storage.has_archive_symbols(archive) {
+                archives.insert(archive);
+                Source::Index(archive)
+            } else {
+                Source::Own
             }
         })
         .collect();
     let parts: Vec<Vec<Name<'a>>> = (raw.par_iter().zip(sources).enumerate())
         .map(|(position, (unit, source))| match (unit, source) {
             (_, Source::Skip) => Vec::new(),
-            (_, Source::Index(index)) => index.into_iter().map(|name| (position, name, LAZY)).collect(),
+            (_, Source::Index(archive)) => {
+                (storage.archive_symbols(archive).into_iter().flatten()).map(|name| (position, name, LAZY)).collect()
+            }
             (RawInput::Object(file), Source::Own) => file.symbols[file.first_global..]
                 .iter()
                 .map(|s| (position, file.sym_name(s), kind(s.is_undef(), s.binding() == 2)))

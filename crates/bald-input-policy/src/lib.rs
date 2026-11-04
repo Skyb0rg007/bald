@@ -9,7 +9,9 @@ use std::sync::{Mutex, OnceLock};
 
 #[derive(Default)]
 pub struct ParsePolicy {
-    pub archive_symbols: OnceLock<Mutex<std::collections::HashMap<String, Vec<u8>>>>,
+    /// Each archive's symbol-table names, NUL-terminated, as the address and
+    /// length of their copy in the link storage's arena.
+    pub archive_symbols: OnceLock<Mutex<std::collections::HashMap<String, (usize, usize)>>>,
     pub gc_names: AtomicBool,
     pub dependent_libraries: AtomicBool,
     pub lld: AtomicBool,
