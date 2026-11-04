@@ -132,16 +132,11 @@ pub fn transfer<'a>(
 ) {
     let wrapped: rustc_hash::FxHashSet<_> = wrap.iter().map(|n| n.as_bytes()).collect();
     let mut references = rustc_hash::FxHashMap::default();
-    for (index, file) in files.iter().enumerate() {
-        for sym in &file.symbols[file.first_global..] {
-            if sym.is_undef()
-                && let Some(name) = file.sym_name(sym).strip_prefix(b"__real_")
-                && wrapped.contains(name)
-            {
-                let reference = references.entry(name).or_insert(None);
-                if sym.binding() != 2 {
-                    *reference = Some(StrongReference::File(FileId::from_usize_unchecked(index)));
-                }
+    for (index, found) in real_references(files, &wrapped).into_iter().enumerate() {
+        for (name, strong) in found {
+            let reference = references.entry(name).or_insert(None);
+            if strong {
+                *reference = Some(StrongReference::File(FileId::from_usize_unchecked(index)));
             }
         }
     }
@@ -187,15 +182,30 @@ pub fn real_bindings(files: &[FileRef], wrap: &[String]) -> rustc_hash::FxHashMa
         return bindings;
     }
     let wrapped: rustc_hash::FxHashSet<&[u8]> = wrap.iter().map(|n| n.as_bytes()).collect();
-    for file in files {
-        for sym in &file.symbols[file.first_global..] {
-            if sym.is_undef()
-                && let Some(original) = file.sym_name(sym).strip_prefix(b"__real_")
-                && wrapped.contains(original)
-            {
-                *bindings.entry(original.to_vec()).or_insert(false) |= sym.binding() != bald_elf_types::STB_WEAK;
-            }
-        }
+    for (original, strong) in real_references(files, &wrapped).into_iter().flatten() {
+        *bindings.entry(original.to_vec()).or_insert(false) |= strong;
     }
     bindings
+}
+
+/// Each input's undefined `__real_` references to a wrapped name, in symbol
+/// order: (original name, whether the reference is strong). Inputs are
+/// scanned in parallel; matches are rare, so callers merge them serially.
+fn real_references<'a>(files: &[FileRef<'a>], wrapped: &rustc_hash::FxHashSet<&[u8]>) -> Vec<Vec<(&'a [u8], bool)>> {
+    use rayon::prelude::*;
+    files
+        .par_iter()
+        .map(|file| {
+            let mut found = Vec::new();
+            for sym in &file.symbols[file.first_global..] {
+                if sym.is_undef()
+                    && let Some(original) = file.sym_name(sym).strip_prefix(b"__real_")
+                    && wrapped.contains(original)
+                {
+                    found.push((original, sym.binding() != bald_elf_types::STB_WEAK));
+                }
+            }
+            found
+        })
+        .collect()
 }
