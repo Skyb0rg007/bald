@@ -103,6 +103,26 @@ pub fn run<'link>(
         mut discarded,
         gc_work,
     } = request;
+    // LLVM can lower a prevailing strong IR definition to a weak native copy
+    // during ThinLTO. LLD's wrapper reference retains the original binding,
+    // independently of that generated definition's binding.
+    let wrapper_roots = if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
+        let mut roots = Vec::new();
+        for name in resolve.lto_undefined {
+            if let Some(base) = name.as_bytes().strip_prefix(b"__wrap_")
+                && resolve.wrap.iter().any(|wrapped| wrapped.as_bytes() == base)
+            {
+                if roots.is_empty() {
+                    roots.extend_from_slice(force_undefined);
+                }
+                roots.push(name.clone());
+            }
+        }
+        roots
+    } else {
+        Vec::new()
+    };
+    let force_undefined = if wrapper_roots.is_empty() { force_undefined } else { &wrapper_roots };
     let late_constraints =
         gc.enabled && resolve.symbols.ld_lld && resolve.script.is_some_and(bald_elf_script_constraints::present);
     if let Some(sections) = resolve.script {
