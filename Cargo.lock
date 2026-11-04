@@ -2504,6 +2504,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-prepopulate",
  "bald-performance-policy",
+ "bald-rayon",
  "bald-resolve-extract",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-types",

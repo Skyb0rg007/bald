@@ -400,7 +400,10 @@ pub fn prepare_link_expanded<'link>(
     // LLD's exact version-name checks consider lazy definitions present,
     // without extracting their members or exporting the definitions.
     let mut lazy_definitions: Vec<&[u8]> = if args.elf.linking.ld_lld && needs_lazy {
-        raw.iter()
+        use rayon::prelude::*;
+        // Every member's lazy definitions, in input order, gathered in parallel.
+        let wanted = |name: &&[u8]| args.elf.dynamic.version_script.is_some() || provide_names.contains(name);
+        raw.par_iter()
             .filter_map(|unit| match unit {
                 input_types::RawInput::Member(member) => Some(member.syms),
                 input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
@@ -408,14 +411,16 @@ pub fn prepare_link_expanded<'link>(
                     None
                 }
             })
-            .flatten()
-            .filter_map(|symbol| match symbol {
-                input_types::LazySym::Def(name)
-                | input_types::LazySym::StrongDef(name)
-                | input_types::LazySym::Common(name) => Some(*name),
-                input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
+            .flat_map_iter(|syms| {
+                (syms.iter())
+                    .filter_map(|symbol| match symbol {
+                        input_types::LazySym::Def(name)
+                        | input_types::LazySym::StrongDef(name)
+                        | input_types::LazySym::Common(name) => Some(*name),
+                        input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
+                    })
+                    .filter(wanted)
             })
-            .filter(|name| args.elf.dynamic.version_script.is_some() || provide_names.contains(name))
             .collect()
     } else {
         Vec::new()
