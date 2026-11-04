@@ -46,6 +46,30 @@ pub fn header_loads(
     rules: bald_layout_placement::SegmentRules,
     script: &bald_script_sections::Sections,
 ) -> u64 {
+    header_loads_retained(outputs, order, rules, script, &Default::default())
+}
+
+/// Reuse the script's retention analysis across address-settling passes.
+pub fn header_loads_retained(
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    rules: bald_layout_placement::SegmentRules,
+    script: &bald_script_sections::Sections,
+    retention: &bald_script_empty_policy::Retention,
+) -> u64 {
+    header_loads_prepared(outputs, order, rules, script, retention, &[])
+}
+
+/// Before the first address walk, a backend host can still have size zero
+/// even though the prepared replay already knows it will contain bytes.
+pub fn header_loads_prepared(
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    rules: bald_layout_placement::SegmentRules,
+    script: &bald_script_sections::Sections,
+    retention: &bald_script_empty_policy::Retention,
+    initial_nonempty: &[bool],
+) -> u64 {
     let Some(lld) = rules.lld else {
         return 0;
     };
@@ -57,7 +81,10 @@ pub fn header_loads(
     let script_relro = script.relro_commands();
     for &id in order {
         let sec = &outputs[id];
-        if sec.flags & SHF_ALLOC == 0 || sec.is_nobits() && sec.flags & bald_elf_types::SHF_TLS != 0 {
+        if sec.flags & SHF_ALLOC == 0
+            || sec.is_nobits() && sec.flags & bald_elf_types::SHF_TLS != 0
+            || !initial_nonempty.get(id.index()).copied().unwrap_or(false) && absent(sec, script, retention)
+        {
             continue;
         }
         let next = sec.perm_for(true);
@@ -84,4 +111,23 @@ pub fn header_loads(
         previous = Some(regions);
     }
     count
+}
+
+/// Selectors for absent backend inputs do not create an LLD output section.
+/// Actual empty inputs and descriptions with symbols/address users still do.
+pub(super) fn absent(
+    output: &OutputSection,
+    script: &bald_script_sections::Sections,
+    retention: &bald_script_empty_policy::Retention,
+) -> bool {
+    output.size == 0
+        && !output.inputs.any()
+        && !output.inputs.boundary()
+        && output.script_index().is_some_and(|command| {
+            script.commands()[command].output().is_some_and(|description| {
+                description.body.iter().all(|item| matches!(item, bald_script_sections::SecCommand::Input(_)))
+                    && !description.overlay_lead
+                    && !retention.keeps(script, command)
+            })
+        })
 }

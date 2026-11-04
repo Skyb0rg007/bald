@@ -98,6 +98,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     .flatten()
                     .or_else(|| bald_args_gnu_defaults::program_emulation(program));
                 if let Some(name) = name {
+                    state.optimization.emulation_default = std::env::var_os("LDEMULATION").is_none();
                     state.optimization.emulation = bald_args_values::check_emulation(&name)?
                         .map(|arch| bald_args_gnu_defaults::implicit_byte_order(arch, state.optimization.big_endian));
                     state.optimization.osabi = name.ends_with("_fbsd").then_some(9);

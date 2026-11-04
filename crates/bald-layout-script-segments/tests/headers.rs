@@ -238,3 +238,57 @@ fn gnu_explicit_load_base_adjusts_initialized_sections_before_file_placement() {
         assert_eq!(laid.address_diagnostics.len(), 2);
     }
 }
+
+#[test]
+fn lld_absent_selectors_do_not_split_loads_but_empty_inputs_and_symbols_do() {
+    for (body, input, retained) in
+        [("*(.plt.sec)", false, false), ("*(.custom)", true, true), ("marker = .;", false, true)]
+    {
+        let script = bald_script_parse::parse_linking_for(
+            &format!("SECTIONS {{ .before : {{ *(.before) }} .middle : {{ {body} }} .after : {{ *(.after) }} }}"),
+            None,
+            false,
+            true,
+        )
+        .unwrap()
+        .sections
+        .unwrap();
+        let mut outputs =
+            [output(b".before", 0x10000, 6), output(b".middle", 0x10004, 3), output(b".after", 0x10004, 6)];
+        for (i, section) in outputs.iter_mut().enumerate() {
+            section.script_command = std::num::NonZeroU32::new(i as u32 + 1);
+        }
+        outputs[1].size = 0;
+        if !input {
+            outputs[1].inputs = bald_output_section_bits::HostedInputs::NONE;
+        }
+        let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1), OutputSectionId::from_u32(2)];
+        let rules =
+            SegmentRules { separate_code: false, lld: LldSegments::when(true, true, None), paging: Paging::Demand };
+        assert_eq!(
+            bald_layout_script_segments::lld::header_loads(&outputs, &order, rules, &script),
+            if retained { 4 } else { 2 }
+        );
+        let laid = layout(
+            &mut outputs,
+            &order,
+            0,
+            0x10000,
+            SegmentPolicy {
+                anchors: &[],
+                header_reserve: (0, 0),
+                physical: &[],
+                headerless: true,
+                page: 4096,
+                rules,
+                load_headers: false,
+                script: &script,
+                regions: &[],
+                assigned_regions: &[],
+                relro_padding: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(laid.segments.len(), if retained { 2 } else { 1 });
+    }
+}

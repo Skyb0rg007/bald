@@ -121,6 +121,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         )));
     }
     if let Some(want) = args.elf.optimization.emulation
+        && !(args.elf.optimization.emulation_default && !args.elf.script.script_targets.is_empty())
         && (
             want.e_machine(),
             want.is_32bit(),
@@ -303,7 +304,10 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         let arm_flags = files.iter().filter(|file| file.e_machine == arch.e_machine()).map(|file| {
             (
                 file.name,
-                if args.elf.linking.ld_lld {
+                if file.e_flags == 0 && !file.sections.iter().any(|s| s.sh_flags & bald_elf_types::SHF_EXECINSTR != 0) {
+                    // Binary-blob objects make no ARM calling-convention claim.
+                    bald_elf_arm::EF_ARM_EABI_VER5
+                } else if args.elf.linking.ld_lld {
                     file.e_flags & !(bald_elf_arm::EF_ARM_ABI_FLOAT_HARD | bald_elf_arm::EF_ARM_ABI_FLOAT_SOFT)
                 } else {
                     file.e_flags

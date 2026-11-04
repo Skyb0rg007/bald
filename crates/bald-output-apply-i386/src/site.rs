@@ -64,14 +64,16 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
         {
             None
         }
-        R_386_TLS_IE | R_386_TLS_GOTIE => Some(tls_slot(
-            GotEntry::TpOff,
-            if rtype == R_386_TLS_GOTDESC {
-                if layout.lld { Addend::Address } else { Addend::Ignore }
-            } else {
-                Addend::Reject
-            },
-        )?),
+        // These relocations add an offset to the slot address, not to the
+        // TLS variable inside that slot (including Go's stacked GOTPC).
+        R_386_TLS_IE | R_386_TLS_GOTIE => {
+            // REL consumes the current word, including a preceding GOTPC
+            // relocation when Go stacks both records at one field.
+            let word = dst.get(offset..offset + 4).ok_or_else(|| err("has out-of-bounds offset"))?;
+            let addend = i64::from(i32::from_le_bytes(word.try_into().unwrap()));
+            let key = bald_reloc::got_target(obj, resolution, target)?;
+            Some(layout.got_addr + layout.got.tls_offset(key, GotEntry::TpOff, addend, Addend::Address)?)
+        }
         R_386_TLS_IE_32 => Some(tls_slot(GotEntry::NegTpOff, Addend::Reject)?),
         R_386_TLS_GD | R_386_TLS_GD_32 => Some(tls_slot(GotEntry::TlsIndex, Addend::Address)?),
         R_386_TLS_LDM | R_386_TLS_LDM_32 => {

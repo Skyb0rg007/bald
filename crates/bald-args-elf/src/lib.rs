@@ -673,6 +673,8 @@ pub struct OptimizationArgs {
     pub arm_be8: Option<bool>,
     pub power10_stubs: Option<bool>,
     pub emulation: Option<bald_elf_types::Arch>,
+    /// The executable name supplies a default, which OUTPUT_FORMAT can replace.
+    pub emulation_default: bool,
     pub osabi: Option<u8>,
     /// Raw output format, including script `OUTPUT_FORMAT`.
     pub oformat: Option<bald_args_elf_formats::RawFormat>,

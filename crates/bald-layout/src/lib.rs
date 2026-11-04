@@ -376,7 +376,15 @@ fn compute_retry<'link>(
         let range = errata::stub_range(errata, retry.aarch64_branch_range);
         let view = ErrataLayout::of(&layout, resolution);
         patches.plan(files, view, &prepared.bin, range)?;
-        let stubs = Stubs { islands: &veneer::Islands::default(), patches: &patches };
+        let stubs = Stubs {
+            islands: &veneer::Islands::default(),
+            patches: &patches,
+            unwind: plan.build_options.plt_unwind.then_some((
+                hints.plt_unwind,
+                hints.eh_count,
+                plan.build_options.eh_frame_hdr,
+            )),
+        };
         let planning = island_build(diagnostics, cache, plan, resolution, Some(prepared), stubs, long, hints)?;
         layout = thunk_layout(diagnostics, cache, plan, resolution, (planning, long), &mut retained, &patches, hints)?;
     }
@@ -418,12 +426,28 @@ fn thunk_layout<'link>(
             if !stripped {
                 return Ok(planning);
             }
-            let stubs = Stubs { islands: &veneer::Islands::default(), patches };
+            let stubs = Stubs {
+                islands: &veneer::Islands::default(),
+                patches,
+                unwind: plan.build_options.plt_unwind.then_some((
+                    hints.plt_unwind,
+                    hints.eh_count,
+                    plan.build_options.eh_frame_hdr,
+                )),
+            };
             let prepared = retained.take(&mut planning, storage);
             return island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints);
         };
         let islands = veneer_plan.islands().clone();
-        let stubs = Stubs { islands: &islands, patches };
+        let stubs = Stubs {
+            islands: &islands,
+            patches,
+            unwind: plan.build_options.plt_unwind.then_some((
+                hints.plt_unwind,
+                hints.eh_count,
+                plan.build_options.eh_frame_hdr,
+            )),
+        };
         let prepared = retained.take(&mut planning, storage);
         let layout = island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints)?;
         let view = bald_layout_veneer_view::of(&layout, resolution);
@@ -437,7 +461,15 @@ fn thunk_layout<'link>(
         && !islands.slack_is_negligible(&route, &layout.sections.outsecs)
     {
         islands = shrunk;
-        let stubs = Stubs { islands: &islands, patches };
+        let stubs = Stubs {
+            islands: &islands,
+            patches,
+            unwind: plan.build_options.plt_unwind.then_some((
+                hints.plt_unwind,
+                hints.eh_count,
+                plan.build_options.eh_frame_hdr,
+            )),
+        };
         let prepared = retained.take(&mut layout, storage);
         layout = island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints)?;
         let view = bald_layout_veneer_view::of(&layout, resolution);
@@ -453,6 +485,9 @@ fn thunk_layout<'link>(
         &route,
         range,
     )?;
+    if plan.build_options.plt_unwind && !islands.unwind().is_empty() {
+        bald_plt_unwind::ppc64_stubs::bind(&mut layout, islands.unwind().len(), hints.eh_count)?;
+    }
     Ok(layout)
 }
 /// Insert erratum stub groups into executable binning before thunk islands.
@@ -460,6 +495,7 @@ fn thunk_layout<'link>(
 struct Stubs<'a> {
     islands: &'a veneer::Islands,
     patches: &'a errata::Patches,
+    unwind: Option<(bald_plt_unwind_types::Hints, Option<usize>, bool)>,
 }
 /// Lay out with `stubs` and prepared state; `strip` omits planning symbol tables.
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
@@ -768,6 +804,7 @@ fn prepare_base<'link>(
             files,
             &bin.outsecs.secs,
             (options.scan.arch, hints.plt_unwind),
+            options.assign.finish.ppc64_power10_stubs,
         )?;
     }
     let jump_sites = jump_sites?;
@@ -826,6 +863,22 @@ fn finish<'link>(
         groups.extend(stubs.patches.stub_starts(inputs.files, &bin.placements));
         bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &groups);
         stubs.islands.apply(&mut bin);
+        if let Some((hints, exact_count, header)) = stubs.unwind
+            && !stubs.islands.unwind().is_empty()
+        {
+            bald_plt_unwind::ppc64_stubs::reserve(
+                &mut shape.eh,
+                stubs.islands.unwind(),
+                assign.finish.ppc64_power10_stubs,
+                assign.finish.arch.big_endian(),
+                hints,
+            )?;
+            if let Some(count) = exact_count {
+                shape.eh.fde_count = count;
+            }
+            (shape.eh_sec, shape.eh_hdr_sec) =
+                attach_eh_frame(&mut bin.outsecs, &mut shape.eh, header, resolution, None);
+        }
     }
     bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);
     let mut layout = assign_addresses(

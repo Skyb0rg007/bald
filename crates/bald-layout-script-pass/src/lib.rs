@@ -228,7 +228,8 @@ pub fn assign(
     let dots = dot_offsets(script_dots);
     let bounds = linker_bounds(sc, outsecs, base, &objsyms);
     objsyms.extend(bounds);
-    let ReplayGeometry { linker_made, injected_tails } = prepare_replay(arch, sc, outsecs, plans, placements)?;
+    let ReplayGeometry { linker_made, injected_tails, initial_nonempty } =
+        prepare_replay(arch, sc, outsecs, plans, placements)?;
     let fixed_extras = extras
         .checked_sub(planned_attributes + u64::from(relro_phdr))
         .context("attribute program-header count exceeds planned extras")?;
@@ -243,6 +244,7 @@ pub fn assign(
     let mut merge_bases = Vec::new();
     let (mut previous_requested, mut segment_floor) = (None, 0u64);
     let mut dropped_header_load = 0;
+    let empty_retention = bald_script_empty_policy::Retention::default();
     for _ in 0..8 {
         refresh_objsyms(&mut objsyms, placements);
         bald_layout_script_state::refresh_merged_symbols(&mut objsyms, &merge_bases);
@@ -251,7 +253,15 @@ pub fn assign(
         let phnum = declared.unwrap_or(nseg + extras);
         let header_count =
             if lld && declared.is_none() && !headerless && segments.paging == bald_layout_placement::Paging::Demand {
-                extras + bald_layout_script_segments::lld::header_loads(outsecs, order, segments, sc)
+                extras
+                    + bald_layout_script_segments::lld::header_loads_prepared(
+                        outsecs,
+                        order,
+                        segments,
+                        sc,
+                        &empty_retention,
+                        if last.is_none() { &initial_nonempty } else { &[] },
+                    )
             } else {
                 phnum + dropped_header_load
             };
@@ -268,7 +278,7 @@ pub fn assign(
             placements,
             &PassInputs {
                 reserved_loads: nseg,
-                empty_retention: Default::default(),
+                empty_retention: empty_retention.for_pass(),
                 reuse,
                 layout: ScriptLayoutInputs {
                     sections: sc,
@@ -490,6 +500,8 @@ impl InsertSymbols {
 pub struct ReplayGeometry {
     pub linker_made: Vec<bald_layout_script_types::LinkerMade>,
     pub injected_tails: Vec<u64>,
+    /// Provisional payloads used only to predict headers before the first walk.
+    pub initial_nonempty: Vec<bool>,
 }
 pub fn prepare_replay(
     arch: bald_elf_types::Arch,
@@ -501,6 +513,7 @@ pub fn prepare_replay(
     let mut linker_made = bald_layout_bin_script::linker_made(outsecs);
     let mut empty_inputs_added = false;
     let mut injected_tails = vec![0u64; outsecs.len()];
+    let mut initial_nonempty = if sc.lld { vec![false; outsecs.len()] } else { Vec::new() };
     for plan in plans {
         if plan.items.iter().any(|item| matches!(item, ScriptItem::Synthetic { .. })) {
             if !empty_inputs_added {
@@ -512,9 +525,12 @@ pub fn prepare_replay(
         }
         let provisional = replay_script_section(plan, 0, &linker_made, placements, None)?.size;
         let section = plan.out_sec.index();
+        if let Some(nonempty) = initial_nonempty.get_mut(section) {
+            *nonempty = provisional != 0;
+        }
         injected_tails[section] = outsecs[section].size.saturating_sub(provisional);
     }
-    Ok(ReplayGeometry { linker_made, injected_tails })
+    Ok(ReplayGeometry { linker_made, injected_tails, initial_nonempty })
 }
 pub struct SymbolReplay<'a> {
     pub reuse: Option<&'a bald_relink_reuse::Session>,

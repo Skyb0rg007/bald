@@ -4,8 +4,14 @@ use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashSet;
 
 #[derive(Default)]
-pub struct Retention(std::cell::OnceCell<Vec<bool>>, std::cell::OnceCell<Vec<bool>>);
+pub struct Retention(std::sync::Arc<std::sync::OnceLock<Vec<bool>>>, std::cell::OnceCell<Vec<bool>>);
 impl Retention {
+    /// Retention references depend only on the immutable script. LMA/address
+    /// history depends on each layout pass and must start fresh.
+    pub fn for_pass(&self) -> Self {
+        Self(self.0.clone(), Default::default())
+    }
+
     /// Selectors alone do not create a GNU output section; body statements do.
     pub fn has_statements(&self, output: &bald_script_sections::OutputSection) -> bool {
         output.body.iter().any(|c| !matches!(c, bald_script_sections::SecCommand::Input(_)))

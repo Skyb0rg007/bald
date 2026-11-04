@@ -261,3 +261,79 @@ fn ppc32_glink_fdes_cover_each_self_locating_stub_and_share_one_cie() {
     bald_plt_unwind::write(&mut image, &eh, &frame, &sections, &mut rows).unwrap();
     assert_eq!(rows.iter().map(|row| row.0).collect::<Vec<_>>(), [0x1064, 0x1040, 0x1000]);
 }
+
+#[test]
+fn ppc64_local_notoc_cfi_saves_lr_at_four_and_restores_at_sixteen() {
+    for arch in [Arch::Ppc64, Arch::Ppc64Be] {
+        let mut eh = EhFrames { input: bald_eh_frame_policy::Input::Gnu, size: 4, ..Default::default() };
+        bald_plt_unwind::ppc64_stubs::append(
+            &mut eh,
+            bald_plt_unwind::ppc64_stubs::Stub {
+                section: OutputSectionId::from_u32(0),
+                offset: 32,
+                size: 48,
+                saved: Some(4),
+                restored: Some(16),
+            },
+            arch.big_endian(),
+            Hints::NONE,
+        )
+        .unwrap();
+        let record = eh.generated.as_deref().unwrap();
+        let at = record.pc_offset() + 9;
+        assert_eq!(&record.bytes[at..at + 7], &[0x41, 0x09, 65, 0, 0x43, 0x06, 65]);
+        assert_eq!((record.code_offset, record.span), (32, 48));
+        let sections = [section(b".text", 0x1000, 128)];
+        let frame = section(b".eh_frame", 0x2000, eh.size);
+        let mut image = vec![0; eh.size as usize];
+        let mut rows = Vec::new();
+        bald_plt_unwind::write(&mut image, &eh, &frame, &sections, &mut rows).unwrap();
+        assert_eq!(rows, [(0x1020, 0x2018)]);
+    }
+}
+
+#[test]
+fn ppc64_shared_address_tail_enters_with_the_original_lr_in_r0() {
+    let mut eh = EhFrames { input: bald_eh_frame_policy::Input::Gnu, size: 4, ..Default::default() };
+    bald_plt_unwind::ppc64_stubs::append(
+        &mut eh,
+        bald_plt_unwind::ppc64_stubs::Stub {
+            section: OutputSectionId::from_u32(0),
+            offset: 64,
+            size: 32,
+            saved: Some(0),
+            restored: Some(8),
+        },
+        false,
+        Hints::NONE,
+    )
+    .unwrap();
+    let record = eh.generated.as_deref().unwrap();
+    let at = record.pc_offset() + 9;
+    assert_eq!(&record.bytes[at..at + 6], &[0x09, 65, 0, 0x42, 0x06, 65]);
+}
+
+#[test]
+fn ppc64_inventory_reserves_constant_fde_sizes_for_every_lr_program() {
+    for wide in [false, true] {
+        for big in [false, true] {
+            let section = OutputSectionId::from_u32(0);
+            let mut eh = EhFrames { input: bald_eh_frame_policy::Input::Gnu, size: 4, ..Default::default() };
+            bald_plt_unwind::ppc64_stubs::reserve(
+                &mut eh,
+                &[(section, 0x1003), (section, 0x2000), (section, 0x3002)],
+                false,
+                big,
+                Hints { wide, bias: false },
+            )
+            .unwrap();
+            let fde_size = if wide { 32 } else { 24 };
+            assert_eq!((eh.size, eh.fde_count), (4 + 24 + 3 * fde_size, 3));
+            let mut record = eh.generated.as_deref();
+            while let Some(plan) = record {
+                assert_eq!(u64::from(plan.len - plan.fde), fde_size);
+                record = plan.next.as_deref();
+            }
+        }
+    }
+}

@@ -74,6 +74,17 @@ pub fn layout(
     base: u64,
     policy: SegmentPolicy<'_>,
 ) -> Result<Laid> {
+    layout_retained(outsecs, order, headers_size, base, policy, &Default::default())
+}
+
+fn layout_retained(
+    outsecs: &mut [OutputSection],
+    order: &[OutputSectionId],
+    headers_size: u64,
+    base: u64,
+    policy: SegmentPolicy<'_>,
+    retention: &bald_script_empty_policy::Retention,
+) -> Result<Laid> {
     let page = policy.page;
     if !page.is_power_of_two() {
         return Err(bald_error::internal(format!(
@@ -93,7 +104,10 @@ pub fn layout(
         .iter()
         .enumerate()
         .map(|(position, o)| (position, o.index()))
-        .filter(|&(_, s)| outsecs[s].flags & SHF_ALLOC != 0 && (outsecs[s].size != 0 || policy.script.lld))
+        .filter(|&(_, s)| {
+            outsecs[s].flags & SHF_ALLOC != 0
+                && (outsecs[s].size != 0 || policy.script.lld && !lld::absent(&outsecs[s], policy.script, retention))
+        })
         .collect();
     let to_end = |o: &OutputSection| o.is_nobits() && o.flags & SHF_TLS == 0;
     let load_size = |o: &OutputSection| if o.is_nobits() { 0 } else { o.size };
@@ -275,7 +289,7 @@ pub fn layout(
         order
             .iter()
             .map(|id| &outsecs[id.index()])
-            .filter(|o| o.flags & SHF_ALLOC != 0)
+            .filter(|o| o.flags & SHF_ALLOC != 0 && !lld::absent(o, policy.script, retention))
             .map(|o| o.addr)
             .min()
             .unwrap_or(base)
@@ -563,7 +577,7 @@ pub fn finish(
         inputs.layout.page,
         arch,
     )?;
-    let mut laid = layout(
+    let mut laid = layout_retained(
         outsecs,
         inputs.layout.order,
         inputs.headers_size,
@@ -581,6 +595,7 @@ pub fn finish(
             assigned_regions,
             relro_padding: relro.1.map(|(from, to, _)| (from, to)),
         },
+        &inputs.empty_retention,
     )?;
     if inputs.layout.segments.lld.and_then(|lld| lld.relro).is_none() {
         laid.relro =

@@ -663,6 +663,8 @@ pub struct OptimizationState {
     pub arm_be8: Option<bool>,
     pub power10_stubs: Option<bool>,
     pub emulation: Option<bald_elf_types::Arch>,
+    /// The executable name supplies a default, which OUTPUT_FORMAT can replace.
+    pub emulation_default: bool,
     pub osabi: Option<u8>,
     pub emulation_error: Option<String>,
     pub remap_inputs: Vec<(Vec<u8>, PathBuf, usize)>,
@@ -897,6 +899,7 @@ impl Default for OptimizationState {
             arm_be8: None,
             power10_stubs: None,
             emulation: None,
+            emulation_default: false,
             osabi: None,
             emulation_error: None,
             remap_inputs: Vec::new(),

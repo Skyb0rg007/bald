@@ -1,6 +1,7 @@
 //! GNU generated PLT unwind records, describing the actual instruction streams.
 mod ppc32;
 mod ppc64;
+pub mod ppc64_stubs;
 use anyhow::Result;
 use bald_elf_types::Arch;
 use bald_error::implementation::{integer_context as integer, missing};
@@ -20,11 +21,16 @@ pub fn prepare(
     files: &[FileRef<'_>],
     sections: &[OutputSection],
     (arch, hints): (Arch, Hints),
+    ppc64_power10: bool,
 ) -> Result<()> {
     let Some(plt) = info.and_then(|info| info.layout.plt.entries()) else {
         return Ok(());
     };
-    attach(eh, plt, sections, (arch, files, hints))
+    attach(eh, plt, sections, (arch, files, hints))?;
+    if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) && eh.input == bald_eh_frame_policy::Input::Gnu {
+        ppc64_stubs::plt(eh, info.unwrap(), ppc64_power10, arch.big_endian(), hints)?;
+    }
+    Ok(())
 }
 
 /// Append one CIE/FDE before the rebuilt frame stream's final terminator.

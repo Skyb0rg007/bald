@@ -53,8 +53,13 @@ pub struct Islands {
     stride: u64,
     ppc64: bool,
     pads: Pads,
+    /// PPC target inventory fixes FDE capacity before addresses are assigned.
+    unwind: Vec<(OutputSectionId, u64)>,
 }
 impl Islands {
+    pub fn unwind(&self) -> &[(OutputSectionId, u64)] {
+        &self.unwind
+    }
     pub fn groups(&self) -> Vec<(OutputSectionId, u64)> {
         (self.sections.iter())
             .flat_map(|s| s.positions.iter().zip(&s.counts).map(move |p| (s.output, p)))
@@ -344,6 +349,7 @@ fn plan_spaced(
     // Zeroed in parallel: one thread faulting in every page took 10 ms.
     let mut planned_routes: Vec<u32> = (0..total).into_par_iter().map(|_| 0).collect();
     let mut groups = Vec::new();
+    let mut unwind = Vec::new();
     let mut sections = Vec::new();
     let bins = bald_veneer_bins::Bins::new(&by_file, &outputs, layout.outsecs);
     for output in outputs {
@@ -406,7 +412,7 @@ fn plan_spaced(
                 })?;
             let mut batch_end =
                 if layout.arm.is_some() { group_position.saturating_add(leading_reach) } else { group_position };
-            let (needed_calls, count) = loop {
+            let (needed_calls, count, keys) = loop {
                 // All calls in a batch see the same already-finalized groups, so
                 // their relocation decisions are data-parallel.
                 // Collect call indices and distinct targets in one pass.
@@ -462,13 +468,13 @@ fn plan_spaced(
                     pads.shift(output, group_position, false).saturating_sub(pads.shift(output, first_offset, true));
                 let bytes = group_bytes(group_position | section.phase, count, stride) + pads_between;
                 if bytes <= margin {
-                    break (needed_calls, count);
+                    break (needed_calls, count, keys);
                 }
                 // A dense batch can need more stubs than its reserved gap.
                 let midpoint = first_offset + group_position.saturating_sub(first_offset) / 2;
                 let Some(position) = boundaries.below(midpoint + 1).filter(|&p| p > first_offset) else {
                     if group_position.saturating_sub(first_offset).saturating_add(bytes) < range {
-                        break (needed_calls, count);
+                        break (needed_calls, count, keys);
                     }
                     return Err(anyhow::anyhow!(
                         "{arch} thunk group at {:#x} needs {bytes} bytes, exceeding its \
@@ -480,6 +486,9 @@ fn plan_spaced(
                 batch_end = position;
             };
             if needed_calls.iter().any(|needed| !needed.is_empty()) {
+                if layout.ppc64.is_some() {
+                    unwind.extend(keys.into_iter().map(|target| (output, target)));
+                }
                 let island = IslandRef { section: section_index, group: section.positions.len() };
                 section.anchors.push(osec.script_index().and_then(|_| layout.insertion_anchor(output, group_position)));
                 section.positions.push(group_position);
@@ -499,7 +508,7 @@ fn plan_spaced(
         }
     }
     Ok(Some(Plan {
-        islands: Islands { range: range as i64, sections, stride, ppc64: layout.ppc64.is_some(), pads },
+        islands: Islands { range: range as i64, sections, stride, ppc64: layout.ppc64.is_some(), pads, unwind },
         bases,
         far: exact.then_some(by_file),
         addresses: layout.outsecs.iter().map(|section| (section.addr, section.size)).collect(),
