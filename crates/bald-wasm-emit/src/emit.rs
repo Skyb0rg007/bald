@@ -268,11 +268,24 @@ impl Final<'_, '_> {
             undefined_ids.insert((kind, *abi, value), count);
             count += 1;
             symtab.push(kind);
-            // wasm-ld's ABI definition owns visibility, independently of
-            // whether it is exported: only the stack pointer is default.
-            uint(&mut symtab, if *abi == self.opts.stack_pointer_name() { 0 } else { 4 });
+            // An explicit entry is visible, while other ABI definitions
+            // retain their visibility independently of ordinary exports.
+            let visible = *abi == self.opts.stack_pointer_name() || self.opts.entry.as_deref() == Some(*abi);
+            uint(&mut symtab, if visible { 0 } else { 4 });
             uint(&mut symtab, value.try_into()?);
             name(&mut symtab, abi);
+        }
+        // PIC bases exist independently of input references. Their symbol
+        // indices precede the inputs, just like the imported ABI globals.
+        if self.opts.pic() {
+            for base in ["__memory_base", "__table_base", "__table_base32"] {
+                let Some(&value) = self.synthetic_global_indices.get(base) else { continue };
+                undefined_ids.insert((2, base, value), count);
+                count += 1;
+                symtab.push(2);
+                uint(&mut symtab, 0x10);
+                uint(&mut symtab, value.try_into()?);
+            }
         }
         let rank = |r: &Ref| {
             let s = &self.objects[r.0].symbols[r.1];
@@ -547,6 +560,17 @@ impl Final<'_, '_> {
                     .try_into()?;
             } else {
                 let target = (self.resolve)((oi, rel.index()));
+                // A GOT-only function has no function index. Its data
+                // address is installed by __wasm_apply_data_relocs, and
+                // debug function references are tombstoned. Only actual GOT
+                // global-index references can name its retained global.
+                if self.objects[target.0].symbols[target.1].kind == 0
+                    && self.dynamic_got.contains_key(&target)
+                    && retained.get(&target).is_none()
+                    && !matches!(rel.kind, 7 | 13)
+                {
+                    return Ok(());
+                }
                 let Some(&id) = symbol_ids.get(&target) else {
                     // Debug references to discarded chunks are already tombstoned.
                     return Ok(());

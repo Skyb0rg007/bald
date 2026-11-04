@@ -341,14 +341,15 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
             (wrapped, export_rank(row))
         });
     }
-    // Only explicit export requests retain unused ABI definitions. Automatic
+    // Explicit exports and the entry retain unused ABI definitions. Automatic
     // export-all/dynamic rows publish their values without making them used.
     let abi_exports = if opts.emit_relocs {
         export_rows
             .iter()
             .filter(|(name, _, _)| {
                 name.starts_with("__")
-                    && opts.exports.iter().chain(&opts.export_if_defined).any(|requested| requested == name)
+                    && (opts.entry.as_ref() == Some(name)
+                        || opts.exports.iter().chain(&opts.export_if_defined).any(|requested| requested == name))
             })
             .fold(0, |mask, (name, _, _)| {
                 mask | match name.as_str() {

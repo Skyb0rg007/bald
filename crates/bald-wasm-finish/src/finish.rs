@@ -217,9 +217,19 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             for (&r, &index) in &got {
                 let sym = &objects[r.0].symbols[r.1];
                 global_names[index as usize].get_or_insert_with(|| {
+                    let weak_stub = sym.kind == 0
+                        && sym.undefined()
+                        && sym.weak()
+                        && values
+                            .get(&r)
+                            .and_then(|value| value.checked_sub(u64::from(weak_start)))
+                            .and_then(|index| usize::try_from(index).ok())
+                            .and_then(|index| weak_functions.get(index))
+                            .is_some_and(|stub| stub.weak);
                     format!(
-                        "GOT.{}.internal.{}",
+                        "GOT.{}.internal.{}{}",
                         if sym.kind == 0 { "func" } else { "data" },
+                        if weak_stub { "undefined_weak:" } else { "" },
                         crate::metadata::display_name(sym.name, opts.demangle)
                     )
                     .into()
