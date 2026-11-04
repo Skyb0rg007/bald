@@ -72,3 +72,45 @@ fn giant_eager_strings_upgrade_small_archive_scans() {
         }
     }
 }
+
+/// The shard regime decides merge order, so a layout that rescans without the
+/// archive pipeline must pick the regime the pipelined scan used.
+#[test]
+fn scratch_scans_pick_the_pipelined_shard_regime() {
+    use bald_layout_bin_merge_scan::scan_merge_sections_dispatch;
+    if Command::new("clang").arg("--version").output().is_err() {
+        eprintln!("skipping: clang required for merge fixtures");
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("small.s");
+    let object = temp.path().join("small.o");
+    fs::write(&source, ".section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"one small string\"\n").unwrap();
+    let result = Command::new("clang")
+        .args(["--target=x86_64-linux-gnu", "-x", "assembler", "-c", "-o"])
+        .arg(&object)
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let data = fs::read(object).unwrap();
+    for extracted in [false, true] {
+        let storage = LinkStorage::new();
+        let member = parse_object(&storage, "input", &data).unwrap();
+        if extracted {
+            member.origin = member.origin.with_extraction_order(1);
+        }
+        let files: [FileRef<'_>; 1] = [member];
+        let section = files[0].sections.iter().position(|s| files[0].section_name(s) == b".rodata.str1.1").unwrap();
+        let inputs = [InputSectionId::from_usize_unchecked(0, section)];
+        let cache = CacheHandles::new(None).recorder().read();
+        let pipeline = MergePipeline::new(1, DebugOutput::Keep, 8 << 20);
+        pipeline.fill(&storage, cache, 0, files[0]);
+        let large = |scans: ScannedSectionsAny<'_>| matches!(scans, ScannedSectionsAny::Large(_));
+        let pipelined =
+            large(scan_merge_sections_dispatch_pipelined(&storage, cache, &files, &inputs, &[0], &pipeline).unwrap());
+        let scratch = large(scan_merge_sections_dispatch(&storage, cache, &files, &inputs).unwrap());
+        assert_eq!(pipelined, extracted, "only an extracted member keeps a small input in the large regime");
+        assert_eq!(scratch, pipelined, "scratch and pipelined scans must agree (extracted: {extracted})");
+    }
+}
