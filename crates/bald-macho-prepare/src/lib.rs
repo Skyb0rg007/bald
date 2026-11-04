@@ -79,7 +79,7 @@ pub fn prepare<'link>(
     dylib_uses: &[bald_macho_core::DylibUse],
     phase: &mut dyn FnMut(&str),
 ) -> Result<Prepared<'link>> {
-    let profiled = opts.header.call_graph_profile_sort && call_graph::present(&objects);
+    let profiled = opts.header.call_graph_profile_sort && bald_macho_profile_chain::present(&objects);
     let splits_atoms = opts.icf.folds_code() || opts.dead_strip || opts.order_file.is_some() || profiled;
     let total_sections = objects.iter().try_fold(0usize, |total, object| {
         u32::try_from(object.sections.len()).map_err(|e| int_context(e, "Mach-O object section count exceeds u32"))?;

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use bald_macho_atoms::Folds;
 use bald_macho_core::{MachoPlacements, OutSec, Placement};
-use bald_macho_ids::{AtomId, InputSectionId, OutputSectionId};
+use bald_macho_ids::{AtomId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_live_state::LiveSections;
 use bald_symbol_pattern::bytes::BytePattern;
@@ -64,11 +64,11 @@ fn merge_impl<const ROUTED: bool>(
     routing: &bald_macho_section_renames::Routing,
 ) -> Result<Plan> {
     use rayon::prelude::*;
-    let mut visit = visit_order(order_file, objects);
+    let (mut visit, prefix) = bald_macho_order_file::order(order_file, objects);
+    if profiled {
+        super::call_graph::order(objects, folds, live, &mut visit, prefix)?;
+    }
     if order_file.is_none() {
-        if profiled {
-            super::call_graph::order(objects, folds, live, &mut visit)?;
-        }
         visit.sort_by_key(|atom| {
             let section = &objects[atom.object().index()].sections[atom.section().index()];
             section.is_zerofill() && section.size >= 1 << 30
@@ -80,8 +80,13 @@ fn merge_impl<const ROUTED: bool>(
     let keys: Vec<(&str, &str)> = objects
         .par_iter()
         .fold(rustc_hash::FxHashSet::default, |mut keys, object| {
+            let mut previous = None;
             for section in &object.sections {
-                keys.insert(section_names::<ROUTED>(section, separate_cstring_literals, routing));
+                let key = section_names::<ROUTED>(section, separate_cstring_literals, routing);
+                if previous != Some(key) {
+                    keys.insert(key);
+                    previous = Some(key);
+                }
             }
             keys
         })
@@ -96,17 +101,33 @@ fn merge_impl<const ROUTED: bool>(
     // section record again.
     let kept: Vec<Kept> = visit
         .par_iter()
-        .filter_map(|&atom| {
-            let section = &objects[atom.object().index()].sections[atom.section().index()];
-            (!should_skip(section, folds, live, atom)).then(|| Kept {
-                atom,
-                key: key_ids[&section_names::<ROUTED>(section, separate_cstring_literals, routing)],
-                size: section.size,
-                align_pow2: section.align_pow2,
-                align_modulus: section.alignment_padding(0),
-                flags: section.flags,
-            })
-        })
+        .map_init(
+            || None,
+            |previous, &atom| {
+                let section = &objects[atom.object().index()].sections[atom.section().index()];
+                (!should_skip(section, folds, live, atom)).then(|| {
+                    let key = section_names::<ROUTED>(section, separate_cstring_literals, routing);
+                    let id = if let Some((prior, id)) = *previous
+                        && prior == key
+                    {
+                        id
+                    } else {
+                        let id = key_ids[&key];
+                        *previous = Some((key, id));
+                        id
+                    };
+                    Kept {
+                        atom,
+                        key: id,
+                        size: section.size,
+                        align_pow2: section.align_pow2,
+                        align_modulus: section.alignment_padding(0),
+                        flags: section.flags,
+                    }
+                })
+            },
+        )
+        .filter_map(std::convert::identity)
         .collect();
     // DWARF frames get slack only while they stay small enough for compact
     // unwind to name, which the recorded state decides the same way.
@@ -191,84 +212,6 @@ fn should_skip(
         || folds.contains_key(&atom)
         || live.is_some_and(|sections| sections.get(atom) != Some(true))
 }
-
-fn visit_order(order_file: Option<&[BytePattern]>, objects: &[MachoObject]) -> Vec<AtomId> {
-    let default = || {
-        objects
-            .iter()
-            .enumerate()
-            .flat_map(|(object, input)| {
-                (0..input.sections.len()).map(move |section| AtomId::from_indices_unchecked(object, section))
-            })
-            .collect()
-    };
-    let Some(order) = order_file else {
-        return default();
-    };
-    let mut rank: FxHashMap<&[u8], usize> = FxHashMap::with_capacity_and_hasher(order.len(), Default::default());
-    let mut qualified: FxHashMap<(&[u8], &[u8]), usize> = FxHashMap::default();
-    for (index, record) in order.iter().enumerate() {
-        let line = record.as_bytes();
-        let qualifier = if line.contains(&b':') {
-            [b".o:".as_slice(), b".o):".as_slice()]
-                .into_iter()
-                .find_map(|end| line.windows(end.len()).position(|part| part == end).map(|at| at + end.len() - 1))
-        } else {
-            None
-        };
-        if let Some(colon) = qualifier {
-            let name = bald_symbol_pattern::bytes::trim_list_space(&line[colon + 1..]);
-            qualified.entry((&line[..colon], name)).or_insert(index);
-        } else {
-            rank.entry(line).or_insert(index);
-        }
-    }
-    let mut ranked = Vec::new();
-    let mut rest = Vec::new();
-    for (object_index, object) in objects.iter().enumerate() {
-        // LLVM uses an object basename, or archive-basename(member-basename).
-        // Paths written into a qualifier deliberately do not match that key.
-        let object_key = if qualified.is_empty() {
-            std::borrow::Cow::Borrowed("")
-        } else if object.name.ends_with(')')
-            && let Some((archive, member)) = object.name.rsplit_once('(')
-        {
-            std::borrow::Cow::Owned(format!(
-                "{}({}",
-                archive.rsplit('/').next().unwrap_or(archive),
-                member.rsplit('/').next().unwrap_or(member)
-            ))
-        } else {
-            std::borrow::Cow::Borrowed(object.name.rsplit('/').next().unwrap_or(&object.name))
-        };
-        let mut best: FxHashMap<InputSectionId, usize> = FxHashMap::default();
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_defined_sect() {
-                continue;
-            }
-            let name = object.sym_name(symbol);
-            let listed = rank.get(name).copied();
-            let constrained =
-                if qualified.is_empty() { None } else { qualified.get(&(object_key.as_bytes(), name)).copied() };
-            if let Some(symbol_rank) = listed.into_iter().chain(constrained).min() {
-                let section = object.sym_sect[symbol_index];
-                let current = best.entry(section).or_insert(symbol_rank);
-                *current = (*current).min(symbol_rank);
-            }
-        }
-        for section in 0..object.sections.len() {
-            match best.get(&InputSectionId::from_usize_unchecked(section)) {
-                Some(&section_rank) => {
-                    ranked.push((section_rank, AtomId::from_indices_unchecked(object_index, section)))
-                }
-                None => rest.push(AtomId::from_indices_unchecked(object_index, section)),
-            }
-        }
-    }
-    ranked.sort_unstable();
-    ranked.into_iter().map(|(_, atom)| atom).chain(rest).collect()
-}
-
 fn section_names<'a, const ROUTED: bool>(
     section: &'a bald_macho_input::MachoSection,
     separate: bool,

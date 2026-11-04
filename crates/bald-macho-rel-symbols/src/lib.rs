@@ -104,7 +104,7 @@ impl MergedGlobals<'_> {
 }
 
 #[inline]
-pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool, max_default_align: u8) -> Result<MergedGlobals<'a>> {
+pub fn merge<'a>(objects: &[MachoObject<'a>], demangle: bool, max_default_align: u8) -> Result<MergedGlobals<'a>> {
     let mut globals: Vec<Global> = Vec::new();
     let mut global_of: FxHashMap<&[u8], GlobalId> = FxHashMap::default();
     // Weak definitions that LOST the merge — every reference now goes to the

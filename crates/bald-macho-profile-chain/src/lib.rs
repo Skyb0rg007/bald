@@ -1,0 +1,92 @@
+//! Stream simple Mach-O call paths without building a general symbol graph.
+#![forbid(unsafe_code)]
+use bald_macho_ids::AtomId;
+use bald_macho_input::MachoObject;
+
+pub fn present(objects: &[MachoObject]) -> bool {
+    objects.iter().any(|o| o.sections.iter().any(|s| s.segname == "__LLVM" && s.sectname == "__cg_profile"))
+}
+
+/// C3 necessarily merges each equal-sized monotone path fitting the cap.
+/// Forward, non-overlapping input indices also preserve profile discovery
+/// order for head-density ties. Other inputs return before changing `visit`.
+pub fn order(object: &MachoObject<'_>, visit: &mut [AtomId], prefix: usize, cap: u64) -> Option<()> {
+    let mut profiles = object.sections.iter().filter(|s| s.segname == "__LLVM" && s.sectname == "__cg_profile");
+    let profile = profiles.next()?;
+    if profiles.next().is_some() {
+        return None;
+    }
+    let data = object.section_bytes(profile);
+    if !data.len().is_multiple_of(16) {
+        return None;
+    }
+    let mut state = vec![0u8; object.sections.len()];
+    for atom in &visit[prefix..] {
+        if atom.object().index() != 0 {
+            return None;
+        }
+        state[atom.section().index()] = u8::from(object.sections[atom.section().index()].is_code());
+    }
+    let mut nodes = Vec::with_capacity(data.len() / 16 + 1);
+    let mut paths = Vec::new();
+    let (mut tail, mut start, mut size, mut sum, mut previous) = (None, 0, 0u64, 0u64, 0);
+    for record in data.as_chunks::<16>().0 {
+        let from = target(object, u32::from_le_bytes(record[..4].try_into().unwrap()))?;
+        let to = target(object, u32::from_le_bytes(record[4..8].try_into().unwrap()))?;
+        if state[from] == 0 || state[to] == 0 {
+            continue;
+        }
+        let weight = u64::from_le_bytes(record[8..].try_into().unwrap());
+        if weight == 0 || to <= from {
+            return None;
+        }
+        if tail != Some(from) {
+            if tail.is_some_and(|last| from <= last) {
+                return None;
+            }
+            if let Some(last) = tail {
+                paths.push((sum as f64 / ((nodes.len() - start) as u64 * size) as f64, last, start..nodes.len()));
+            }
+            start = nodes.len();
+            size = object.sections[from].size;
+            if size == 0 {
+                return None;
+            }
+            sum = 0;
+            previous = 0;
+            nodes.push(AtomId::from_indices_unchecked(0, from));
+        }
+        if object.sections[to].size != size || weight < previous {
+            return None;
+        }
+        if (nodes.len() - start + 1) as u64 > cap / size {
+            return None;
+        }
+        sum = sum.checked_add(weight)?;
+        previous = weight;
+        nodes.push(AtomId::from_indices_unchecked(0, to));
+        state[from] = 2;
+        state[to] = 2;
+        tail = Some(to);
+    }
+    let last = tail?;
+    paths.push((sum as f64 / ((nodes.len() - start) as u64 * size) as f64, last, start..nodes.len()));
+    // Path order by tail equals head order because accepted paths are disjoint
+    // and forward. This is the same discovery-index tie used by general C3.
+    paths.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let fallback: Vec<_> = visit[prefix..].iter().copied().filter(|atom| state[atom.section().index()] != 2).collect();
+    let mut at = prefix;
+    for (_, _, range) in paths {
+        visit[at..at + range.len()].copy_from_slice(&nodes[range.clone()]);
+        at += range.len();
+    }
+    visit[at..].copy_from_slice(&fallback);
+    Some(())
+}
+fn target(object: &MachoObject<'_>, index: u32) -> Option<usize> {
+    let symbol = object.symbols.get(index as usize)?;
+    if !symbol.is_defined_sect() || symbol.is_weak_def() {
+        return None;
+    }
+    Some(object.sym_sect[index as usize].index())
+}

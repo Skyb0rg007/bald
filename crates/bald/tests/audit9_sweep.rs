@@ -338,6 +338,21 @@ fn ld64_lld_order_file_keeps_call_graph_profile_sort_for_the_rest() {
     bald.env("BALD_CACHE", "0");
     let got = link(bald, "bald");
     assert_eq!(got, reference, "ld64.lld orders the functions the order file leaves by the call-graph profile");
+    // Explicit atoms remove their incident profile edges before clustering.
+    // Qualified entries, repeated names, empty and full prefixes use the same rule.
+    for order in [
+        "_hot_mid\n",
+        "_hot_leaf\n_cold3\n",
+        "p.o:_hot_mid\n_hot_mid\n",
+        "",
+        "_main\n_cold3\n_cold2\n_cold1\n_hot_leaf\n_hot_mid\n",
+    ] {
+        std::fs::write(t.path("order.txt"), order).unwrap();
+        let reference = link(reference_lld(Flavor::Ld64Lld), "ref-extra");
+        let mut bald = Command::new(bald_as(&t, "ld64.lld"));
+        bald.env("BALD_CACHE", "0");
+        assert_eq!(link(bald, "bald-extra"), reference, "order file {order:?}");
+    }
 }
 
 /// Severity: wrong-output. Input: compiler-generated (`clang

@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-macho-order-file = { path = "../bald-macho-order-file" }
+bald-macho-profile-chain = { path = "../bald-macho-profile-chain" }
+bald-call-graph-chain = { path = "../bald-call-graph-chain" }
 bald-call-graph-sort = { path = "../bald-call-graph-sort" }
 bald-error = { path = "../bald-error" }
 bald-macho-init-offsets = { path = "../bald-macho-init-offsets" }

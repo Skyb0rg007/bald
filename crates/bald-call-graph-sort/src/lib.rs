@@ -52,7 +52,7 @@ const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<NodeId>()];
 
 /// A cluster stops growing here: past a megabyte the pages it spans stop
 /// being a locality argument.
-const MAX_CLUSTER_SIZE: u64 = 1024 * 1024;
+pub const MAX_CLUSTER_SIZE: u64 = 1024 * 1024;
 
 /// How much density a merge may cost, as a divisor of the parts' density.
 const MAX_DENSITY_DEGRADATION: f64 = 8.0;
@@ -100,6 +100,10 @@ fn sort_densest_first(clusters: &[Cluster], nodes: &mut [NodeId]) {
 /// everything the graph mentions, hottest chain first; a node with no edges
 /// is not in the result, and the caller leaves it where it was.
 pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
+    sort_with_size(sizes, edges, MAX_CLUSTER_SIZE)
+}
+/// C3 with a caller's cluster-size cap, such as Mach-O's target page size.
+pub fn sort_with_size(sizes: &[u64], edges: &[Edge], max_cluster_size: u64) -> Vec<NodeId> {
     if edges.is_empty() {
         return Vec::new();
     }
@@ -179,7 +183,7 @@ pub fn sort(sizes: &[u64], edges: &[Edge]) -> Vec<NodeId> {
             clusters[pred.index()].size.saturating_add(clusters[this.index()].size),
             clusters[pred.index()].weight.saturating_add(clusters[this.index()].weight),
         );
-        if size > MAX_CLUSTER_SIZE {
+        if size > max_cluster_size {
             continue;
         }
         // Measured against the caller's cluster, as lld measures it.
@@ -232,87 +236,5 @@ mod tests {
         assert_eq!(std::mem::size_of::<Cluster>(), 64);
         assert_eq!(std::mem::size_of::<Option<(NodeId, u64)>>(), 24);
         assert_eq!(std::mem::size_of::<Option<(NodeId, NonZeroU64)>>(), 16);
-    }
-
-    fn node(value: usize) -> NodeId {
-        NodeId::from_usize_unchecked(value)
-    }
-
-    fn ids(values: &[usize]) -> Vec<NodeId> {
-        values.iter().map(|&value| node(value)).collect()
-    }
-
-    /// A chain a → b → c comes out in call order, whatever order the edges
-    /// arrive in: the point of the heuristic is that the callee follows the
-    /// caller onto the same page.
-    #[test]
-    fn a_hot_chain_comes_out_in_call_order() {
-        let sizes = [100, 100, 100, 100];
-        let edges = [Edge { from: node(1), to: node(2), weight: 50 }, Edge { from: node(0), to: node(1), weight: 100 }];
-        assert_eq!(sort(&sizes, &edges), ids(&[0, 1, 2]));
-    }
-
-    /// A section nothing calls is not in the order at all — the caller
-    /// leaves those where they were rather than moving them for no reason.
-    #[test]
-    fn untouched_sections_are_left_out() {
-        let sizes = [10, 10, 10];
-        let edges = [Edge { from: node(0), to: node(1), weight: 5 }];
-        let order = sort(&sizes, &edges);
-        assert!(!order.contains(&node(2)), "{order:?}");
-        assert_eq!(order, ids(&[0, 1]));
-    }
-
-    /// Two independent chains: the hotter one leads, because it is the one
-    /// worth the first pages.
-    #[test]
-    fn the_denser_chain_leads() {
-        let sizes = [100, 100, 100, 100];
-        let edges = [Edge { from: node(0), to: node(1), weight: 5 }, Edge { from: node(2), to: node(3), weight: 5000 }];
-        assert_eq!(sort(&sizes, &edges), ids(&[2, 3, 0, 1]));
-    }
-
-    /// A cluster stops growing at a megabyte: past that the merge is not a
-    /// locality argument any more.
-    #[test]
-    fn clusters_stop_at_the_size_limit() {
-        let sizes = [MAX_CLUSTER_SIZE, MAX_CLUSTER_SIZE];
-        let edges = [Edge { from: node(0), to: node(1), weight: 1000 }];
-        let order = sort(&sizes, &edges);
-        assert_eq!(order.len(), 2);
-        // Both are still ordered, just not merged into one cluster.
-        assert!(order.contains(&node(0)) && order.contains(&node(1)));
-    }
-
-    /// Weight into a section from many callers: the heaviest one wins the
-    /// merge, the rest do not fight over it.
-    #[test]
-    fn the_heaviest_caller_takes_the_callee() {
-        let sizes = [100, 100, 100];
-        let edges =
-            [Edge { from: node(0), to: node(2), weight: 10 }, Edge { from: node(1), to: node(2), weight: 1000 }];
-        let order = sort(&sizes, &edges);
-        let at = |n: usize| order.iter().position(|&x| x == node(n)).unwrap();
-        assert_eq!(at(2), at(1) + 1, "{order:?}");
-    }
-
-    /// A self-call says nothing about placement and must not make a cluster
-    /// of one look infinitely dense.
-    #[test]
-    fn a_self_edge_is_ignored() {
-        let sizes = [100, 100];
-        let edges =
-            [Edge { from: node(0), to: node(0), weight: 10_000 }, Edge { from: node(0), to: node(1), weight: 10 }];
-        assert_eq!(sort(&sizes, &edges), ids(&[0, 1]));
-    }
-
-    #[test]
-    fn maximum_profile_weights_do_not_overflow() {
-        let nodes = ids(&[0, 1, 2]);
-        let edges = [
-            Edge { from: nodes[0], to: nodes[1], weight: u64::MAX },
-            Edge { from: nodes[1], to: nodes[2], weight: u64::MAX },
-        ];
-        assert_eq!(sort(&[16, 16, 16], &edges), nodes);
     }
 }

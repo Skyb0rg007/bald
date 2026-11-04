@@ -41,7 +41,7 @@ fn in_removed_record(removed: Option<&Vec<bool>>, relocation: &RelocationInfo) -
     removed.is_some_and(|removed| removed.get((relocation.r_address as u64 / CU_RECORD) as usize) == Some(&true))
 }
 pub(super) fn plan(
-    objects: &[MachoObject],
+    objects: &mut [MachoObject],
     arch: Arch,
     demoted: &[InputSymbolId],
     debug_aliases: FxHashMap<AtomId, bald_macho_rel_symbols::DebugAlias>,
@@ -50,6 +50,9 @@ pub(super) fn plan(
     let mut carved_records = carve_unwind_records(objects, arch, &dropped);
     while restore_referenced_atoms(objects, arch, &mut dropped, &carved_records, &debug_aliases) {
         carved_records = carve_unwind_records(objects, arch, &dropped);
+    }
+    if !demoted.is_empty() && dropped.iter().any(|row| row.contains(&true)) {
+        bald_macho_eh_prune::prune_eh_frame(objects, |atom| !dropped[atom.object().index()][atom.section().index()]);
     }
     drop_unreferenced_lsdas(objects, arch, &mut dropped, &carved_records);
     Reachability { debug_aliases, dropped, carved_records }
@@ -141,6 +144,9 @@ fn restore_referenced_atoms(
             let atom = AtomId::from_indices_unchecked(object_index, section_index);
             if dropped[object_index][section_index] {
                 continue;
+            }
+            if section.sectname == "__eh_frame" {
+                continue; // A frame describes code; it must not resurrect a losing weak definition.
             }
             let removed = carved.get(&atom);
             for relocation in &section.relocs {

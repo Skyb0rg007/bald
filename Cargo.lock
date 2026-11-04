@@ -8788,6 +8788,7 @@ name = "bald-macho-prepare"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-call-graph-chain",
  "bald-call-graph-sort",
  "bald-error",
  "bald-macho-atoms",
@@ -8805,6 +8806,8 @@ dependencies = [
  "bald-macho-live",
  "bald-macho-live-state",
  "bald-macho-names",
+ "bald-macho-order-file",
+ "bald-macho-profile-chain",
  "bald-macho-section-renames",
  "bald-macho-symbol-plan",
  "bald-macho-types",
@@ -18019,3 +18022,28 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "bald-call-graph-chain"
+version = "1.0.0"
+dependencies = [
+ "bald-call-graph-sort",
+]
+
+[[package]]
+name = "bald-macho-profile-chain"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-ids",
+ "bald-macho-input",
+]
+
+[[package]]
+name = "bald-macho-order-file"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-symbol-pattern",
+ "rustc-hash",
+]

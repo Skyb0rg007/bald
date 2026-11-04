@@ -171,7 +171,7 @@ impl<'link> MachoObject<'link> {
     }
 }
 
-impl MachoObject<'_> {
+impl<'link> MachoObject<'link> {
     /// Legacy x86 objects may spell a simulator's device platform. That
     /// compatibility is within one OS family, never across Apple OSes.
     pub fn validate_platform(&self, expected: u32) -> Result<()> {
@@ -240,7 +240,7 @@ impl MachoObject<'_> {
         (bytes, hash)
     }
 
-    pub fn sym_name(&self, sym: &Nlist64) -> &[u8] {
+    pub fn sym_name(&self, sym: &Nlist64) -> &'link [u8] {
         self.sym_name_in(self.data, sym)
     }
 

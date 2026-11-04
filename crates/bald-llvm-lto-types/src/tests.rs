@@ -18,6 +18,8 @@ fn archive_modules_preserve_identity_in_native_side_outputs() {
 fn suffix_replacement_targets_archive_members_and_plain_objects() {
     for (input, expected) in [
         ("main.o", "main.native.o"),
+        ("lib.a(util.o)104", "lib.a(util.native.o)104"),
+        ("dir/(old).a(日本(at 9:x).o)2426", "dir/(old).a(日本(at 9:x).native.o)2426"),
         ("lib.a(util.o at 86)", "lib.a(util.native.o at 86)"),
         ("dir/(old).a(日本(at 9:x).o at 2426)", "dir/(old).a(日本(at 9:x).native.o at 2426)"),
     ] {
