@@ -209,6 +209,9 @@ pub fn assign_addresses(
             relro_start = None;
             relro_end = 0;
         }
+        if !control.ld_lld && script.is_none() {
+            bald_layout_segments::omit_empty_loads(&mut segments, outsecs, order, &mut off, headers_size);
+        }
         match script {
             Some(sc) => {
                 bald_layout_default_queries::finish_empty(

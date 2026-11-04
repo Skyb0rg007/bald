@@ -359,13 +359,19 @@ struct FileRelocations<C: Capture = Ignore> {
     tp_words: Vec<Irelative>,
 }
 
-fn pie_file_relocations<C: Capture>(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "per-file collection shares immutable link contexts and the one-time MTE index"
+)]
+fn pie_file_relocations<C: Capture, const TAGGED: bool>(
     file_index: usize,
     object: &FileRef,
     resolution: &Resolution,
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
     relr_active: bool,
+    tags: &bald_aarch64_memtag::relocations::Tags,
+    files: &[FileRef],
 ) -> Result<FileRelocations<C>> {
     let sites = &layout.abs64_sites[file_index];
     let words = (dynamic.preemptible, layout.global_flags);
@@ -449,6 +455,7 @@ fn pie_file_relocations<C: Capture>(
                 }
             };
             let rela = !relr_active
+                || TAGGED && tags.size(files, resolution, target).is_some()
                 || !bald_reloc::relr_word_site(layout.arch, relocation.rtype())
                 || !bald_reloc::relr_input_packable(
                     output_section,
@@ -550,11 +557,35 @@ fn write_pie_relative<C: Capture, const INPUT_ONLY: bool>(
     relative_offset: &mut usize,
 ) -> Result<(Vec<Symbolic>, Vec<Irelative>, Vec<Irelative>)> {
     let relr_active = dynamic.relr_dyn_sec.is_some();
+    let empty = bald_aarch64_memtag::relocations::Tags::default();
+    let tags = dynamic.memtag.filter(|_| relr_active).unwrap_or(&empty);
     let mut runs = files
         .par_iter()
         .enumerate()
         .map(|(file_index, object)| {
-            pie_file_relocations::<C>(file_index, object, resolution, layout, dynamic, relr_active)
+            if tags.is_empty() {
+                pie_file_relocations::<C, false>(
+                    file_index,
+                    object,
+                    resolution,
+                    layout,
+                    dynamic,
+                    relr_active,
+                    tags,
+                    files,
+                )
+            } else {
+                pie_file_relocations::<C, true>(
+                    file_index,
+                    object,
+                    resolution,
+                    layout,
+                    dynamic,
+                    relr_active,
+                    tags,
+                    files,
+                )
+            }
         })
         .collect::<Vec<_>>()
         .into_iter()
@@ -596,6 +627,7 @@ fn write_pie_relative<C: Capture, const INPUT_ONLY: bool>(
     // Local GOT slots holding base-relative addresses. Index imports once rather
     // than scanning the entire import list for each slot.
     let loader_slots = GlobalSet::from_slice(dynamic.glob_dat, resolution.globals.len());
+    let relative_type = r_relative(layout.arch) as u64;
     for &(entry, got_offset) in &layout.got.entries {
         let Some((target, addend)) = layout.got.address_entry(entry) else {
             continue;
@@ -624,15 +656,16 @@ fn write_pie_relative<C: Capture, const INPUT_ONLY: bool>(
                 layout.values[file.index()][symbol.index()].resolved_value()
             }
         };
-        if !relr_active {
+        let packed = relr_active
+            && !match target {
+                GotTarget::Local(file, sym) => tags.size(files, resolution, InputSymbolId::new(file, sym)).is_some(),
+                GotTarget::Global(global) => tags.global_size(files, resolution, global).is_some(),
+            };
+        if !packed {
             layout.put(
                 out,
                 relative_offset,
-                Rela {
-                    r_offset: address,
-                    r_info: r_relative(layout.arch) as u64,
-                    r_addend: value.wrapping_add(addend as u64) as i64,
-                },
+                Rela { r_offset: address, r_info: relative_type, r_addend: value.wrapping_add(addend as u64) as i64 },
             )?;
         }
     }

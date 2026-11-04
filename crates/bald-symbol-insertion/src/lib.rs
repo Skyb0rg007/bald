@@ -120,7 +120,11 @@ pub fn plan<'m, 'a>(
     for name in leading {
         table.rank(id(name));
     }
-    let mut keys: Vec<u32> = names.par_iter().map(|&(_, name, _)| id(name)).collect();
+    let mut keys: Vec<u32> = if rayon::current_num_threads() == 1 {
+        names.iter().map(|&(_, name, _)| id(name)).collect()
+    } else {
+        names.par_iter().map(|&(_, name, _)| id(name)).collect()
+    };
     let single_lazy = |members: &[(usize, FileRef<'a>)]| {
         if let [(at, file)] = members
             && let [symbol] = &file.symbols[file.first_global..]
@@ -206,9 +210,14 @@ impl Replayed {
         use rayon::prelude::*;
         let table = self.table;
         let mut next = table.next as usize;
-        let mut ranks: Vec<usize> = (table.slots[..table.globals].par_iter())
-            .map(|slot| if slot.rank == NONE { usize::MAX } else { slot.rank as usize })
-            .collect();
+        let rank = |slot: &Slot| {
+            if slot.rank == NONE { usize::MAX } else { slot.rank as usize }
+        };
+        let mut ranks: Vec<usize> = if rayon::current_num_threads() == 1 {
+            table.slots[..table.globals].iter().map(rank).collect()
+        } else {
+            table.slots[..table.globals].par_iter().map(rank).collect()
+        };
         for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
             if ranks[id.index()] == usize::MAX {
                 ranks[id.index()] = next;

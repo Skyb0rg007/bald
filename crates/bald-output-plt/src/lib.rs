@@ -653,6 +653,7 @@ impl RelAddends {
 
 /// Write one dynamic relocation at the target's width, and — for a REL
 /// target — record the addend for its place in `addends`.
+#[inline]
 pub fn put_reloc(
     out: &mut [u8],
     arch: Arch,

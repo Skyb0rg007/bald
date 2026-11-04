@@ -434,6 +434,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     && !wrote_writable
                     && outsecs[sec].size != 0
                     && outsecs[sec].flags & SHF_WRITE != 0
+                    && !(outsecs[sec].flags & SHF_TLS != 0 && outsecs[sec].is_nobits())
                     && (relro_enabled || ld_relro || control.nmagic_relro)
                 {
                     let start = vaddr
@@ -447,9 +448,11 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                         (now, got_plt_header),
                         gnu_insert,
                     );
-                    *off = off
-                        .checked_add(address - *vaddr)
-                        .ok_or_else(|| bald_error::implementation::missing("NMAGIC data offset overflows"))?;
+                    if !outsecs[sec].is_nobits() {
+                        *off = off
+                            .checked_add(address - *vaddr)
+                            .ok_or_else(|| bald_error::implementation::missing("NMAGIC data offset overflows"))?;
+                    }
                     *vaddr = address;
                     wrote_writable = true;
                 }

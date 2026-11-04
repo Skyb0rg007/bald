@@ -99,7 +99,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         sections:
             PreparedSections {
                 common_sec,
-                outsecs,
+                mut outsecs,
                 placements,
                 merge,
                 merge_inputs,
@@ -150,10 +150,14 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 filler,
                 incremental,
             },
-        script: PreparedScript { type_choices: _, script_writes, mut script_phdrs, script_regions, assertion_failure },
+        script:
+            PreparedScript { type_choices: _, mut script_writes, mut script_phdrs, script_regions, assertion_failure },
     } = prepared;
     let FinishOptions { arch, entry, entry_warning, thumb_entry, pie, shared, .. } = opts;
     let pic = pie || shared;
+    if let Some(state) = dyn_info.as_ref().and_then(|info| info.layout.memtag_globals.as_ref()) {
+        bald_aarch64_memtag::finish(state, files, &values, &mut outsecs, &mut script_writes)?;
+    }
     let symtab = SymtabPlan { local_chunks, global_syms, local_globals, local_idxs, global_origins };
 
     // Raw resolver addresses for the IRELATIVE records (the canonical
@@ -351,7 +355,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             gp_addr,
         },
         dynamic: DynamicState {
-            info: dyn_info,
+            info: dyn_info.map(Box::new),
             relro_addr,
             relro_offset,
             relro_size,

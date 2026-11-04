@@ -240,7 +240,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 android_relr_tags: layout.dynamic.android_relr_tags,
                 mark_plt: layout.dynamic.mark_plt,
                 ppc64_power10_stubs: layout.target.ppc64_power10_stubs,
-                dynamic: layout.dynamic.info.as_ref(),
+                dynamic: layout.dynamic.info.as_deref(),
                 deletions: &layout.relocations.deletions,
                 relr: layout.relocations.relr.as_deref(),
             },
@@ -342,6 +342,12 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             let dyn_eh_res = dyn_eh_res.map(|addends| addends.apply(content, layout.target.arch));
             if auth_edits && content_res.is_ok() && dyn_eh_res.is_ok() {
                 content_res = bald_pauth_relr::patch_and_write(content, files, resolution, layout);
+            }
+            if content_res.is_ok()
+                && dyn_eh_res.is_ok()
+                && layout.dynamic.info.as_ref().is_some_and(|info| info.layout.memtag_globals.is_some())
+            {
+                content_res = bald_reloc::memtag::patch(content, files, resolution, layout);
             }
             if let Some(prepared) = prepared.as_ref()
                 && content_res.is_ok()

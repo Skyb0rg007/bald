@@ -80,6 +80,7 @@ pub fn collect(
     // Only fixed GNU x86-64 needs direct demands separate from canonical slots.
     let separate_direct =
         !scan_options.prepare.lld_exports && !pic && scan_options.arch == bald_elf_types::Arch::X86_64;
+    let has_ifuncs = files.iter().any(|file| file.symbol_features.has_ifunc());
     let mut largest_got: &[bald_got_types::GotEntry] = &[];
     for scan in &per_file_got {
         if scan.got.len() > largest_got.len() {
@@ -243,6 +244,7 @@ pub fn collect(
         toc_base |= scan.toc_base;
         for key in scan.got {
             if let bald_got_types::GotEntry::Addr(target) = key
+                && (has_ifuncs || matches!(target, bald_got_types::GotTarget::Global(_)))
                 && bald_layout_ifunc_aliases::is_ifunc(files, &global_flags, &iplt, target)
                 && !matches!(target, bald_got_types::GotTarget::Global(id) if import_flags.contains_key(&id))
                 && bald_layout_ifunc_aliases::resolver_got(

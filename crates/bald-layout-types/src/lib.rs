@@ -395,6 +395,7 @@ pub struct DynamicLayout {
     pub dyn_count: u64,
     /// DT_AARCH64_MEMTAG_MODE, HEAP and STACK values.
     pub memtag: Option<[bool; 3]>,
+    pub memtag_globals: Option<Box<bald_aarch64_memtag::State>>,
     pub auth_relr: Option<Box<bald_aarch64_auth_relr::State>>,
 }
 
@@ -794,7 +795,9 @@ pub struct SyntheticLayout {
 }
 
 pub struct DynamicState {
-    pub info: Option<DynInfo>,
+    /// Final layout keeps optional dynamic metadata off its inline footprint.
+    /// Planning continues to own DynInfo directly until this boundary.
+    pub info: Option<Box<DynInfo>>,
     /// PT_GNU_RELRO region (0 size if RELRO is off or inapplicable).
     pub relro_addr: u64,
     /// File offset of `relro_addr`. Not derivable from the address: a script

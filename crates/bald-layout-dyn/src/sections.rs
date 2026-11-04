@@ -223,6 +223,7 @@ pub(super) fn configure_dynamic_sections(
             gnu_version_d_sec: versions.definitions,
             dyn_count,
             memtag: opts.memtag,
+            memtag_globals: None,
             auth_relr: None,
         },
     }

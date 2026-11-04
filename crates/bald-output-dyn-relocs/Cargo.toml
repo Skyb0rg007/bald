@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
 bald-output-dyn-records = { path = "../bald-output-dyn-records" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }

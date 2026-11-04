@@ -130,6 +130,54 @@ pub fn build_load_segments(
     // The second result controls p_align, independently of LOAD count.
     (segments, magic != bald_args_elf::Magic::Normal)
 }
+/// Zero output descriptions retain address cursors without owning a mapping.
+/// TLS NOBITS contributes to PT_TLS rather than the ordinary memory image.
+#[inline]
+pub fn mapped_load_count(
+    segments: &[Segment],
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    headers_in_first: bool,
+) -> usize {
+    segments
+        .iter()
+        .enumerate()
+        .filter(|(index, segment)| {
+            *index == 0 && headers_in_first
+                || order[segment.first..=segment.last].iter().any(|id| {
+                    let section = &outsecs[*id];
+                    section.size != 0 && !(section.is_nobits() && section.flags & SHF_TLS != 0)
+                })
+        })
+        .count()
+}
+/// Keep placement's virtual cursors, but omit empty mappings and their file tail.
+pub fn omit_empty_loads(
+    segments: &mut Vec<Segment>,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    off: &mut u64,
+    headers_size: u64,
+) {
+    let mut file_end = headers_size;
+    segments.retain(|segment| {
+        let headers = segment.offset == 0 && segment.filesz >= headers_size;
+        let payload = segment.first <= segment.last
+            && order[segment.first..=segment.last].iter().any(|id| {
+                let section = &outsecs[*id];
+                section.size != 0 && !(section.is_nobits() && section.flags & SHF_TLS != 0)
+            });
+        if !headers && !payload {
+            return false;
+        }
+        if segment.filesz != 0 {
+            file_end = file_end.max(segment.offset + segment.filesz);
+        }
+        true
+    });
+    *off = (*off).min(file_end);
+}
+
 pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
     if program_headers >= u64::from(u16::MAX) {
         return Err(bald_error::unsupported(format!(

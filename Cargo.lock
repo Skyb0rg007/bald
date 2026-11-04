@@ -131,6 +131,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-aarch64-memtag"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+ "bald-reloc-records",
+ "bald-resolve-types",
+]
+
+[[package]]
 name = "bald-aarch64-pauth"
 version = "1.0.0"
 
@@ -1059,6 +1073,13 @@ dependencies = [
  "bald-input-name",
  "bald-input-probe-digests",
  "bald-relink-lazy-layout",
+]
+
+[[package]]
+name = "bald-call-graph-chain"
+version = "1.0.0"
+dependencies = [
+ "bald-call-graph-sort",
 ]
 
 [[package]]
@@ -4638,6 +4659,7 @@ name = "bald-layout-assign-finish"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-memtag",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arm-attributes",
@@ -5423,6 +5445,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-auth-relr",
+ "bald-aarch64-memtag",
  "bald-aarch64-pauth-got",
  "bald-android-relocs",
  "bald-args-elf",
@@ -5445,6 +5468,7 @@ dependencies = [
  "bald-layout-dyn-select",
  "bald-layout-dyn-version-nodes",
  "bald-layout-dynamic-discard",
+ "bald-layout-dynamic-inputs",
  "bald-layout-import-flags",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -5464,6 +5488,7 @@ name = "bald-layout-dyn-claims"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-memtag",
  "bald-address-domains",
  "bald-elf-types",
  "bald-input-types",
@@ -5495,7 +5520,10 @@ dependencies = [
  "bald-elf-hash",
  "bald-elf-types",
  "bald-error",
+ "bald-input-name",
  "bald-input-origin",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-resolve-types",
  "bald-script-sections",
@@ -5628,6 +5656,7 @@ name = "bald-layout-dyn-inputs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-memtag",
  "bald-aarch64-pauth",
  "bald-args-elf",
  "bald-dynamic",
@@ -5724,6 +5753,7 @@ name = "bald-layout-dyn-scan"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-memtag",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-dynamic",
@@ -5835,6 +5865,9 @@ dependencies = [
 name = "bald-layout-dynamic-inputs"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
+ "bald-elf-reloc-names",
+ "bald-elf-types",
  "bald-input-types",
  "bald-layout-merge-types",
 ]
@@ -6728,6 +6761,7 @@ version = "1.0.0"
 dependencies = [
  "bald-aarch64-auth-relr",
  "bald-aarch64-errata-types",
+ "bald-aarch64-memtag",
  "bald-args-elf",
  "bald-arm-attributes",
  "bald-bumpalloc",
@@ -8696,6 +8730,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-order-file"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-symbol-pattern",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-partial-reuse"
 version = "1.0.0"
 dependencies = [
@@ -8818,6 +8862,14 @@ dependencies = [
  "bald-rayon",
  "bald-symbol-pattern",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-profile-chain"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-ids",
+ "bald-macho-input",
 ]
 
 [[package]]
@@ -9400,6 +9452,7 @@ dependencies = [
  "bald-pauth-relr",
  "bald-rayon",
  "bald-relink-lazy-capture",
+ "bald-reloc",
  "bald-resolve-types",
  "bald-retained-build-id",
  "libc",
@@ -9806,6 +9859,7 @@ name = "bald-output-apply-types"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-memtag",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-comdat-twins",
@@ -10026,6 +10080,7 @@ name = "bald-output-content-tables"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-memtag",
  "bald-aarch64-pauth-got",
  "bald-address-domains",
  "bald-elf-arch-dynamic",
@@ -10158,6 +10213,7 @@ name = "bald-output-dyn-records"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-memtag",
  "bald-aarch64-pauth",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
@@ -10174,6 +10230,7 @@ dependencies = [
  "bald-relink-reuse",
  "bald-reloc",
  "bald-resolve-types",
+ "bytemuck",
 ]
 
 [[package]]
@@ -10182,6 +10239,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-auth-relr",
+ "bald-aarch64-memtag",
  "bald-aarch64-pauth",
  "bald-aarch64-pauth-got",
  "bald-ar",
@@ -14107,6 +14165,7 @@ name = "bald-reloc"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-memtag",
  "bald-elf-ppc32",
  "bald-elf-relr",
  "bald-elf-s390x",
@@ -14194,6 +14253,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-got-relax",
+ "bald-aarch64-memtag",
  "bald-aarch64-pauth",
  "bald-elf-abi",
  "bald-elf-reloc-names",
@@ -15830,6 +15890,8 @@ dependencies = [
 name = "bald-symbol-insertion"
 version = "1.0.0"
 dependencies = [
+ "bald-input-name",
+ "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
@@ -18025,28 +18087,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "bald-call-graph-chain"
-version = "1.0.0"
-dependencies = [
- "bald-call-graph-sort",
-]
-
-[[package]]
-name = "bald-macho-profile-chain"
-version = "1.0.0"
-dependencies = [
- "bald-macho-ids",
- "bald-macho-input",
-]
-
-[[package]]
-name = "bald-macho-order-file"
-version = "1.0.0"
-dependencies = [
- "bald-macho-ids",
- "bald-macho-input",
- "bald-symbol-pattern",
- "rustc-hash",
-]

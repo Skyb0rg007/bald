@@ -326,6 +326,7 @@ where
         x86_relax: opts.target.relax,
         x86_far_got: None,
         prepare: bald_layout_dyn_scan::ScanPrepareOptions {
+            memtag: opts.image.memtag.dynamic_tags(opts.target.arch.is_aarch64()).is_some(),
             diagnostics: None,
             shared: opts.image.shared,
             export_dynamic: opts.dynamic.export_dynamic,

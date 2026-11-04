@@ -49,6 +49,14 @@ pub fn configure<'link>(
     let Some(pool) = info.layout.rela_dyn_sec else {
         return Ok(());
     };
+    let empty = bald_aarch64_memtag::relocations::Tags::default();
+    let tags =
+        info.layout.memtag_globals.as_ref().filter(|_| cx.relr_word.is_some()).map_or(&empty, |state| &state.tags);
+    let count_relocations = if tags.is_empty() {
+        bald_layout_dyn_inputs::relocations::count_abs64_dynamic_relocations::<true, false>
+    } else {
+        bald_layout_dyn_inputs::relocations::count_abs64_dynamic_relocations::<true, true>
+    };
     let mut sources = BTreeSet::new();
     for (file, sites) in cx.sites.iter().enumerate() {
         sources.extend(sites.iter().map(|s| InputSectionId::from_usize_unchecked(file, s.section().index())));
@@ -82,7 +90,7 @@ pub fn configure<'link>(
         let mut subset = vec![Vec::new(); files.len()];
         subset[source.file().index()]
             .extend(cx.sites[source.file().index()].iter().copied().filter(|s| s.section() == source.section()));
-        let counts = bald_layout_dyn_inputs::relocations::count_abs64_dynamic_relocations::<true>(
+        let counts = count_relocations(
             files,
             resolution,
             true,
@@ -94,6 +102,7 @@ pub fn configure<'link>(
             (&outsecs.secs, cx.placements),
             (cx.arch, false),
             cx.deletions,
+            tags,
         )?;
         let relative = if cx.relr_word.is_some() { counts.relative_unpackable } else { counts.relative };
         let mut count = relative + counts.symbolic;

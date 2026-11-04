@@ -107,6 +107,7 @@ fn load_literal(dst: &mut [u8], off: usize, v: i64, err: &dyn Fn(&str) -> Error)
 }
 
 /// A GOT load's low twelve address bits, scaled by its eight-byte access.
+#[inline(always)]
 fn load_slot(dst: &mut [u8], off: usize, slot: u64, err: &dyn Fn(&str) -> Error) -> Result<()> {
     if slot & 7 != 0 {
         return Err(err("GOT load address is not 8-byte aligned"));

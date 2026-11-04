@@ -89,7 +89,12 @@ pub fn run() {
     };
     let root = [];
     let search = DylibSearch::new(&root, &[], false, 1);
-    let run = || validate_types(&context, &image, &search, black_box(&slots), &state, black_box(&new));
+    // This fixture has no dylibs and no newly selected concrete providers.
+    // Keep the existing zero/dynamic-lookup ordinals rather than overriding
+    // them, and build the unchanged empty override table outside timing.
+    let providers = FxHashMap::default();
+    let run =
+        || validate_types(&context, &image, &search, black_box(&slots), &state, black_box(&new), black_box(&providers));
     run().unwrap();
     let fingerprint =
         names.iter().flat_map(|n| n.bytes()).fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));

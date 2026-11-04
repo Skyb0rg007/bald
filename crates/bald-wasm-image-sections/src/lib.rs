@@ -341,20 +341,26 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
             (wrapped, export_rank(row))
         });
     }
-    // Retained ABI symbols need only these six export facts. Reuse the
-    // planned names rather than decoding every export from the output later.
+    // Only explicit export requests retain unused ABI definitions. Automatic
+    // export-all/dynamic rows publish their values without making them used.
     let abi_exports = if opts.emit_relocs {
-        export_rows.iter().filter(|(name, _, _)| name.starts_with("__")).fold(0, |mask, (name, _, _)| {
-            mask | match name.as_str() {
-                "__wasm_call_ctors" => 1,
-                "__tls_size" => 8,
-                "__tls_align" => 16,
-                "__wasm_init_tls" => 32,
-                name if name == opts.stack_pointer_name() => 2,
-                name if name == opts.tls_base_name() => 4,
-                _ => 0,
-            }
-        })
+        export_rows
+            .iter()
+            .filter(|(name, _, _)| {
+                name.starts_with("__")
+                    && opts.exports.iter().chain(&opts.export_if_defined).any(|requested| requested == name)
+            })
+            .fold(0, |mask, (name, _, _)| {
+                mask | match name.as_str() {
+                    "__wasm_call_ctors" => 1,
+                    "__tls_size" => 8,
+                    "__tls_align" => 16,
+                    "__wasm_init_tls" => 32,
+                    name if name == opts.stack_pointer_name() => 2,
+                    name if name == opts.tls_base_name() => 4,
+                    _ => 0,
+                }
+            })
     } else {
         0
     };

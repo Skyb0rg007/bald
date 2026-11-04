@@ -1,4 +1,5 @@
 //! Cold GNU script ownership of dynamically generated relocation records.
+pub mod diagnostics;
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::OutputSectionId;
 

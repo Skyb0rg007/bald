@@ -78,7 +78,23 @@ impl<'a> BindingPolicy<'a> {
         self.may_preempt() || (self.shared && !self.lld && files.iter().any(|f| f.name_flags.gnu()))
     }
     /// Classify a symbol already selected for the output's export table.
+    #[inline]
     pub fn preemptible_export(
+        &self,
+        files: &[FileRef],
+        resolution: &Resolution<'_>,
+        id: GlobalId,
+        has_plt: bool,
+    ) -> bool {
+        // Ordinary LLD exports interpose without consulting their input type.
+        // Protected visibility still binds locally, including COMMON/script symbols.
+        if self.lld && self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic {
+            return resolution.globals[id.index()].visibility() != 3;
+        }
+        self.preemptible_export_general(files, resolution, id, has_plt)
+    }
+    #[inline(never)]
+    fn preemptible_export_general(
         &self,
         files: &[FileRef],
         resolution: &Resolution<'_>,

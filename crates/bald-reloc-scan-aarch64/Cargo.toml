@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
 bald-got-types = { path = "../bald-got-types" }

@@ -292,3 +292,57 @@ fn lld_absent_selectors_do_not_split_loads_but_empty_inputs_and_symbols_do() {
         assert_eq!(laid.segments.len(), if retained { 2 } else { 1 });
     }
 }
+
+#[test]
+fn lld_nobits_to_loaded_keeps_rw_load_and_matches_header_prediction() {
+    for lld in [false, true] {
+        for tail_flags in [2, 3] {
+            let mut script = bald_script_sections::Sections::default();
+            script.lld = lld;
+            let mut outputs =
+                [output(b".data", 0x400100, 3), output(b".bss", 0x401000, 3), output(b".ldata", 0x402000, tail_flags)];
+            outputs[1].sh_type = 8;
+            outputs[1].size = 0x1000;
+            let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1), OutputSectionId::from_u32(2)];
+            let rules =
+                SegmentRules { separate_code: false, lld: LldSegments::when(lld, true, None), paging: Paging::Demand };
+            let predicted = bald_layout_script_segments::lld::header_loads(&outputs, &order, rules, &script);
+            let laid = layout(
+                &mut outputs,
+                &order,
+                0,
+                0x400000,
+                SegmentPolicy {
+                    anchors: &[],
+                    header_reserve: (0, 0),
+                    physical: &[],
+                    headerless: true,
+                    page: 4096,
+                    rules,
+                    load_headers: false,
+                    script: &script,
+                    regions: &[],
+                    assigned_regions: &[],
+                    relro_padding: None,
+                },
+            )
+            .unwrap();
+            let expected = if lld && tail_flags == 3 { 1 } else { 2 };
+            assert_eq!(laid.segments.len(), expected, "lld={lld} tail_flags={tail_flags}");
+            if lld {
+                assert_eq!(predicted, expected as u64 + 1);
+            }
+            if lld && tail_flags == 3 {
+                let segment = &laid.segments[0];
+                assert_eq!(segment.flags, 6);
+                assert_eq!(segment.filesz, segment.memsz);
+                for section in &outputs {
+                    assert!(section.addr + section.size <= segment.vaddr + segment.memsz);
+                    if !section.is_nobits() {
+                        assert_eq!(section.addr - segment.vaddr, section.offset.get() - segment.offset);
+                    }
+                }
+            }
+        }
+    }
+}

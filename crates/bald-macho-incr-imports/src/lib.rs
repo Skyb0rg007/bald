@@ -527,7 +527,6 @@ pub fn contents(
 
 /// New slot kinds must agree with the selected library, including a TLVP
 /// reference newly made to an import the image already reached through a GOT.
-#[expect(clippy::too_many_arguments)]
 pub fn validate_types(
     context: &InputContext<'_>,
     image: &OutputImage,

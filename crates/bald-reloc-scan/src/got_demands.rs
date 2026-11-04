@@ -2,29 +2,63 @@
 use bald_got_types::{GotEntry, GotTarget};
 
 pub(super) fn dense_addresses(items: &mut Vec<GotEntry>) -> bool {
-    let (mut first, mut last) = (usize::MAX, 0usize);
-    for entry in items.iter() {
-        let GotEntry::Addr(GotTarget::Global(global)) = entry else {
+    let complete = if let Some(GotEntry::Addr(GotTarget::Local(file, _))) = items.first().copied() {
+        classified(items, |entry| {
+            let GotEntry::Addr(GotTarget::Local(owner, symbol)) = entry else { return None };
+            (owner == file).then_some(symbol.index())
+        })
+    } else {
+        classified(items, |entry| {
+            let GotEntry::Addr(GotTarget::Global(global)) = entry else { return None };
+            Some(global.index())
+        })
+    };
+    // Prefix compaction can cross the caller's small-vector hash threshold.
+    if !complete && items.len() <= 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        items.retain(|entry| seen.insert(*entry));
+        return true;
+    }
+    complete
+}
+
+/// Adjacent repeats may be removed before a late mismatch: the caller's hash
+/// fallback still sees every distinct key in its original first-use order.
+#[inline]
+fn classified(items: &mut Vec<GotEntry>, index: impl Fn(GotEntry) -> Option<usize>) -> bool {
+    let length = items.len();
+    let (mut first, mut last, mut previous, mut written) = (usize::MAX, 0usize, 0usize, 0usize);
+    let mut monotone = true;
+    for read in 0..length {
+        let entry = items[read];
+        let Some(symbol) = index(entry) else {
+            items.copy_within(read.., written);
+            items.truncate(written + length - read);
             return false;
         };
-        first = first.min(global.index());
-        last = last.max(global.index());
+        monotone &= symbol >= last;
+        first = first.min(symbol);
+        last = last.max(symbol);
+        if written == 0 || symbol != previous {
+            items[written] = entry;
+            written += 1;
+        }
+        previous = symbol;
     }
-    let Some(span) = last.checked_sub(first).and_then(|n| n.checked_add(1)) else {
-        return false;
-    };
-    // Bound allocation by demand count, never by a sparse global namespace.
-    if span > items.len().saturating_mul(4) {
+    items.truncate(written);
+    if monotone {
+        return true;
+    }
+    let Some(span) = last.checked_sub(first).and_then(|n| n.checked_add(1)) else { return false };
+    // Bound allocation by the original demand count, never a sparse namespace.
+    if span > length.saturating_mul(4) {
         return false;
     }
     let mut seen = vec![0u64; span.div_ceil(64)];
     items.retain(|entry| {
-        let GotEntry::Addr(GotTarget::Global(global)) = entry else {
-            unreachable!("the complete demand stream was classified above");
-        };
-        let bit = global.index() - first;
-        let mask = 1u64 << (bit % 64);
+        let bit = index(*entry).expect("classified address stream") - first;
         let word = &mut seen[bit / 64];
+        let mask = 1u64 << (bit % 64);
         let fresh = *word & mask == 0;
         *word |= mask;
         fresh

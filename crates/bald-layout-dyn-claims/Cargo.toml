@@ -8,6 +8,7 @@ license-file.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-script-replay = { path = "../bald-layout-script-replay" }
 anyhow.workspace = true

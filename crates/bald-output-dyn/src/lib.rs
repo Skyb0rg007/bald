@@ -168,6 +168,7 @@ pub fn write_dynamic<'link>(
         deletions: layout.deletions,
     };
     let relocation_info = bald_output_dyn_records::context::RelocationInfo {
+        memtag: sections.memtag_globals.as_ref().map(|state| &state.tags),
         auth_relr: sections.auth_relr.as_ref().is_some_and(|state| state.section.is_some() && !state.fallback),
         rela_dyn_sec: sections.rela_dyn_sec,
         relr_dyn_sec: sections.relr_dyn_sec,
@@ -326,6 +327,7 @@ pub fn write_dynamic<'link>(
             mark_plt: layout.mark_plt,
             plt_protection: sections.plt.entries().map_or((false, false), |plt| (plt.header_ibt, plt.pac)),
             memtag: sections.memtag,
+            memtag_globals: sections.memtag_globals.as_ref().map(|state| state.section),
         },
     )?;
     if layout.arch.big_endian() {

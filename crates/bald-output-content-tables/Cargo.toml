@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
 bald-aarch64-pauth-got = { path = "../bald-aarch64-pauth-got" }
 bald-address-domains = { path = "../bald-address-domains" }
 bald-input-copy-hash = { path = "../bald-input-copy-hash" }

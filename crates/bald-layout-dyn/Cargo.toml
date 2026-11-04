@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-dynamic-inputs = { path = "../bald-layout-dynamic-inputs" }
+bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
 bald-layout-import-flags = { path = "../bald-layout-import-flags" }
 bald-layout-dyn-options = { path = "../bald-layout-dyn-options" }
 bald-layout-dyn-claims = { path = "../bald-layout-dyn-claims" }

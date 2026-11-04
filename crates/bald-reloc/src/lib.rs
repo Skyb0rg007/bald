@@ -3,6 +3,7 @@
 //! decisions (GOTPCREL, TLS GD/LD/DESC), preemptibility-aware target
 //! predicates, and GOT/IPLT/import demand collection. Shared by the layout
 //! and output crates so the counting and apply passes agree exactly.
+pub mod memtag;
 use anyhow::{Result, bail};
 use bald_elf_types::{
     Arch, R_386_PC32, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, R_X86_64_SIZE32, R_X86_64_SIZE64,
@@ -594,6 +595,7 @@ pub struct RelrLayout<'view, 'link> {
     pub arch: Arch,
     /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
     pub word: u64,
+    pub memtag: Option<&'view bald_aarch64_memtag::relocations::Tags>,
     pub deletions: &'view Deletions,
 }
 
@@ -684,6 +686,7 @@ pub fn relr_words(
             pie: layout.image.pie,
             arch: layout.target.arch,
             word,
+            memtag: dynamic.layout.memtag_globals.as_ref().map(|state| &state.tags),
             deletions: &layout.relocations.deletions,
         },
     )?;
@@ -691,10 +694,11 @@ pub fn relr_words(
 }
 // Select the deletion-aware loop once per link. Ordinary RELR tables can
 // contain millions of sites and must not probe the empty map at each one.
-fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
+fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: bool>(
     files: &[FileRef],
     resolution: &Resolution,
     layout: RelrLayout<'_, '_>,
+    tags: &bald_aarch64_memtag::relocations::Tags,
 ) -> Result<Vec<u64>> {
     let per_file = files
         .par_iter()
@@ -703,7 +707,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
             // Sparse objects keep the direct walk: grouping single-site
             // sections costs more than the metadata lookups it can save.
             if layout.abs64_sites[fi].len() <= obj.sections.len() {
-                return relr_sparse_addresses::<RELAXED, CAPPED>(fi, obj, resolution, layout);
+                return relr_sparse_addresses::<RELAXED, CAPPED, TAGGED>(fi, files, resolution, layout, tags);
             }
             let mut addrs = Vec::new();
             // Sites are in section order. Resolve each section's metadata once,
@@ -733,7 +737,15 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
                 for site in run {
                     let rela = &relas.at(site.relocation().index());
                     let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
-                    if relr_word_site(layout.arch, rela.rtype())
+                    if (!TAGGED
+                        || tags
+                            .size(
+                                files,
+                                resolution,
+                                InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())),
+                            )
+                            .is_none())
+                        && relr_word_site(layout.arch, rela.rtype())
                         && relr_packable(align, offset, layout.word)
                         && base_relative_site(
                             obj,
@@ -754,12 +766,14 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
     Ok(per_file.concat())
 }
 // A direct scan for objects with few relocation sites per input section.
-fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
+fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: bool>(
     fi: usize,
-    obj: &ObjectFile,
+    files: &[FileRef],
     resolution: &Resolution,
     layout: RelrLayout<'_, '_>,
+    tags: &bald_aarch64_memtag::relocations::Tags,
 ) -> Result<Vec<u64>> {
+    let obj = &files[fi];
     let mut addrs = Vec::new();
     for site in &layout.abs64_sites[fi] {
         let section = site.section();
@@ -777,7 +791,15 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
         } else {
             rela.r_offset
         };
-        if relr_word_site(layout.arch, rela.rtype())
+        if (!TAGGED
+            || tags
+                .size(
+                    files,
+                    resolution,
+                    InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())),
+                )
+                .is_none())
+            && relr_word_site(layout.arch, rela.rtype())
             && relr_packable(align, offset, layout.word)
             && base_relative_site(
                 obj,
@@ -804,15 +826,21 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
 /// `write_dynamic`, keeping only the site address: apply already wrote S+A in
 /// place, and the loader adds the bias.
 pub fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLayout<'_, '_>) -> Result<Vec<u64>> {
+    let empty = bald_aarch64_memtag::relocations::Tags::default();
+    let tags = layout.memtag.unwrap_or(&empty);
     let mut addrs = if !layout.pie {
         Vec::new()
     } else {
         let capped = layout.outsecs.iter().any(|section| section.script_input_policy.subalign().is_some());
-        match (layout.deletions.is_empty(), capped) {
-            (true, false) => relr_input_addresses::<false, false>(files, resolution, layout)?,
-            (true, true) => relr_input_addresses::<false, true>(files, resolution, layout)?,
-            (false, false) => relr_input_addresses::<true, false>(files, resolution, layout)?,
-            (false, true) => relr_input_addresses::<true, true>(files, resolution, layout)?,
+        match (layout.deletions.is_empty(), capped, tags.is_empty()) {
+            (true, false, true) => relr_input_addresses::<false, false, false>(files, resolution, layout, tags)?,
+            (true, true, true) => relr_input_addresses::<false, true, false>(files, resolution, layout, tags)?,
+            (false, false, true) => relr_input_addresses::<true, false, false>(files, resolution, layout, tags)?,
+            (false, true, true) => relr_input_addresses::<true, true, false>(files, resolution, layout, tags)?,
+            (true, false, false) => relr_input_addresses::<false, false, true>(files, resolution, layout, tags)?,
+            (true, true, false) => relr_input_addresses::<false, true, true>(files, resolution, layout, tags)?,
+            (false, false, false) => relr_input_addresses::<true, false, true>(files, resolution, layout, tags)?,
+            (false, true, false) => relr_input_addresses::<true, true, true>(files, resolution, layout, tags)?,
         }
     };
     // GOT `Addr` slots holding base-relative addresses (any PIC output).
@@ -826,13 +854,19 @@ pub fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLa
         let slot_at = layout.synthetic.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {
-                if !layout.glob_dat.contains(&gidx) && layout.global_flags[gidx.index()] & GF_BASE_REL != 0 {
+                if !layout.glob_dat.contains(&gidx)
+                    && layout.global_flags[gidx.index()] & GF_BASE_REL != 0
+                    && tags.global_size(files, resolution, gidx).is_none()
+                {
                     addrs.push(slot_at);
                 }
             }
             GotTarget::Local(f, sidx) => {
                 let sym = &files[f.index()].symbols[sidx.index()];
-                if !sym.is_abs() && !sym.is_undef() {
+                if !sym.is_abs()
+                    && !sym.is_undef()
+                    && tags.size(files, resolution, InputSymbolId::new(f, sidx)).is_none()
+                {
                     addrs.push(slot_at);
                 }
             }

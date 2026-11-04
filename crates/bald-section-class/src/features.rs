@@ -419,7 +419,11 @@ impl NameFlags {
         self
     }
     /// Parsed ordinary nonalloc relocation holders may disappear with GC.
+    pub fn memtag(self) -> bool {
+        self.0 & 64 != 0
+    }
     pub fn note_gc_metadata(&mut self, name: &[u8], kind: u32) {
+        self.0 |= u8::from(kind == 0x7000_0007) << 6;
         if Self::gc_metadata_name(name, kind) {
             self.0 |= 16;
         }

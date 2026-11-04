@@ -22,7 +22,7 @@ pub struct DynamicRelocCounts {
     pub first_textrel: Option<(usize, SectionRelocationId)>,
 }
 #[expect(clippy::too_many_arguments)]
-pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
+pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>(
     files: &[FileRef],
     resolution: &Resolution,
     dynamic_present: bool,
@@ -34,6 +34,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     placed: (&[OutputSection], &[&mut [Placement]]),
     (arch, lld): (bald_elf_types::Arch, bool),
     deletions: &Deletions,
+    tags: &bald_aarch64_memtag::relocations::Tags,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
         return Ok(DynamicRelocCounts::default());
@@ -82,7 +83,8 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                     counts.relative += 1;
                     if let Some(word) = relr_word {
                         counts.relative_unpackable += u64::from(
-                            !bald_reloc::relr_word_site(arch, rela.rtype())
+                            TAGGED && tags.size(files, resolution, target).is_some()
+                                || !bald_reloc::relr_word_site(arch, rela.rtype())
                                 || !bald_reloc::relr_packable(
                                     if SCRIPTED {
                                         bald_reloc::relr_input_alignment(
@@ -168,40 +170,6 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     }
     Ok(counts)
 }
-/// Refuse a dynamic relocation aimed at read-only bytes, as `-z text` (the
-/// default) asks. The wording follows ld.lld's.
-pub fn refuse_textrel(
-    files: &[FileRef],
-    first_textrel: Option<(usize, SectionRelocationId)>,
-    arch: bald_elf_types::Arch,
-) -> Result<()> {
-    let Some((file_idx, site)) = first_textrel else {
-        return Ok(());
-    };
-    let object = &files[file_idx];
-    let section = &object.sections[site.section().index()];
-    let (offset, rtype, target) = match object.relas_for(site.section().index()) {
-        Ok(relas) => {
-            let rela = &relas.at(site.relocation().index());
-            let symbol = &object.symbols[rela.sym() as usize];
-            let name = String::from_utf8_lossy(object.sym_name(symbol)).into_owned();
-            let target = if symbol.binding() != bald_elf_types::STB_LOCAL {
-                format!("symbol `{name}'")
-            } else if symbol.sym_type() == bald_elf_types::STT_SECTION || name.is_empty() {
-                "local symbol".to_owned()
-            } else {
-                format!("local symbol `{name}'")
-            };
-            (rela.r_offset, bald_elf_reloc_names::rtype_name(arch, rela.rtype()), target)
-        }
-        Err(_) => (0, String::from("a relocation"), String::from("a symbol")),
-    };
-    anyhow::bail!(
-        "{}:({}+{offset:#x}): relocation {rtype} cannot be used against {target} in read-only section; recompile with -fPIC, or pass -z notext to allow DT_TEXTREL",
-        object.name,
-        String::from_utf8_lossy(object.section_name(section)),
-    )
-}
 pub fn count_got_relative_relocations(
     files: &[FileRef],
     glob_dat: Option<&[GlobalId]>,
@@ -213,7 +181,9 @@ pub fn count_got_relative_relocations(
         return 0;
     }
     // Build membership once: large DSOs can have an import for every GOT slot.
-    let loader_slots = GlobalSet::from_slice(glob_dat.unwrap_or(&[]), global_flags.len());
+    let loader_slots = glob_dat
+        .filter(|imports| !imports.is_empty())
+        .map(|imports| GlobalSet::from_slice(imports, global_flags.len()));
     got.entries
         .iter()
         .filter(|&&(entry, _)| {
@@ -222,7 +192,7 @@ pub fn count_got_relative_relocations(
             };
             match target {
                 GotTarget::Global(gidx) => {
-                    let loader_fills_slot = loader_slots.contains(&gidx);
+                    let loader_fills_slot = loader_slots.as_ref().is_some_and(|slots| slots.contains(&gidx));
                     !loader_fills_slot && global_flags[gidx.index()] & GF_BASE_REL != 0
                 }
                 GotTarget::Local(file, symbol) => {
@@ -252,8 +222,11 @@ pub fn without_textrel(
     for (file, sites) in files.iter().zip(abs64_sites.iter_mut()) {
         sites.retain(|site| file.sections[site.section().index()].sh_flags & SHF_WRITE != 0);
     }
-    let count =
-        if scripted { count_abs64_dynamic_relocations::<true> } else { count_abs64_dynamic_relocations::<false> };
+    let count = if scripted {
+        count_abs64_dynamic_relocations::<true, false>
+    } else {
+        count_abs64_dynamic_relocations::<false, false>
+    };
     count(
         files,
         resolution,
@@ -266,5 +239,6 @@ pub fn without_textrel(
         placed,
         (arch, true),
         deletions,
+        &bald_aarch64_memtag::relocations::Tags::default(),
     )
 }

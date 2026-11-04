@@ -92,7 +92,10 @@ pub fn configure_dynamic_flags(
     if symbolic {
         flags |= DF_SYMBOLIC;
     }
-    if shared && got.entries.iter().any(|(entry, _)| matches!(entry, GotEntry::TpOff(_) | GotEntry::NegTpOff(_))) {
+    if shared
+        && !got.only_indexed_addresses()
+        && got.entries.iter().any(|(entry, _)| matches!(entry, GotEntry::TpOff(_) | GotEntry::NegTpOff(_)))
+    {
         flags |= DF_STATIC_TLS;
     }
     // `-z initfirst`, `-z nodelete` and `-z nodlopen` describe a library

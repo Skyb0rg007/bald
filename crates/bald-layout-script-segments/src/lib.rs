@@ -210,7 +210,7 @@ fn layout_retained(
                         // (lld, off a shared page, not under -N) a change of
                         // permissions; and (lld) the RELRO run's end.
                         let skips = ((next_page > last_lma && next_page <= o.lma.get()) && rules.lld.is_none())
-                            || (!last_loaded && loaded);
+                            || (!last_loaded && loaded && rules.lld.is_none());
                         let page_rules = paged
                             && ((rules.separate_code
                                 && rules.lld.is_none()

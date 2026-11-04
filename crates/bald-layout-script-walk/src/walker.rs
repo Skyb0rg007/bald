@@ -186,8 +186,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.dot = resume;
                 }
                 let before = self.section_resume.unwrap_or(self.dot);
-                if command.is_some_and(|c| matches!(&script.commands()[c], Command::Output(o) if o.addr.is_some()))
-                {
+                if command.is_some_and(|c| matches!(&script.commands()[c], Command::Output(o) if o.addr.is_some())) {
                     self.section_resume = None;
                 }
                 if !inputs.assign_addresses && self.outsecs[index].flags & SHF_ALLOC != 0 {
@@ -205,8 +204,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 } else if resumes {
                     self.section_resume.get_or_insert(self.ignored_dot.unwrap_or(before));
                 }
+                let output = &self.outsecs[index];
+                let stripped = inputs.stripped_output(index, output);
                 if inputs.lld {
-                    self.dot_sections.lld_current = Some(index);
+                    if !bald_layout_script_segments::lld::absent(output, script, &inputs.empty_retention)
+                        && (output.inputs.any() || output.inputs.boundary() || !stripped)
+                    {
+                        self.dot_sections.lld_current = Some(index);
+                    }
                 } else if inputs.relocatable
                     && self.outsecs[index].size == 0
                     && self.outsecs[index].flags & SHF_ALLOC == 0
@@ -214,12 +219,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 {
                     self.dot_sections.finish_pending(&mut self.symbol_sections);
                 }
-                self.dot_sections.note(
-                    index,
-                    &self.outsecs[index],
-                    inputs.stripped_output(index, &self.outsecs[index]),
-                    &mut self.symbol_sections,
-                );
+                self.dot_sections.note(index, &self.outsecs[index], stripped, &mut self.symbol_sections);
                 Ok(())
             }
         }

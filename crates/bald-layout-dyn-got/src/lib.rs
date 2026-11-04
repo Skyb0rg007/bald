@@ -150,6 +150,9 @@ pub fn count_tls_relocations(
     loader: bool,
     uses_dynsym: impl Fn(GotTarget) -> bool,
 ) -> u64 {
+    if got.only_indexed_addresses() {
+        return 0;
+    }
     got.entries
         .iter()
         .map(|&(entry, _)| match entry {

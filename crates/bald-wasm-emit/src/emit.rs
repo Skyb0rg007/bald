@@ -221,16 +221,29 @@ impl Final<'_, '_> {
         let mut first_seen = HashMap::new();
         let mut abi_used = [false; 6];
         let linker = |oi: usize| self.objects[oi].name.starts_with("<linker-");
+        // ABI definitions depend on live references. Alias-only retention
+        // supplies extra values locally, so require the original live value.
+        for &(oi, si) in symbols {
+            let symbol = &self.objects[oi].symbols[si];
+            // output_name only strips __real_; an ABI spelling and any
+            // alias that can produce it therefore already begin with __.
+            if !symbol.name.starts_with("__") || !self.active[oi] || linker(oi) || symbol.local() {
+                continue;
+            }
+            let output_name = wrap::output_name(self.opts, symbol.name);
+            if output_name.starts_with("__")
+                && let Some(i) = early.iter().position(|abi| *abi == Some(output_name))
+            {
+                abi_used[i] |= self.values.get(&(oi, si)).is_some();
+            }
+        }
         for (oi, object) in (self.objects.iter().enumerate()).filter(|&(oi, _)| self.active[oi] && !linker(oi)) {
             for (si, s) in object.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
                 let rank = object.symbol_rank(oi, si);
-                let output_name = wrap::output_name(self.opts, s.name);
-                if output_name.starts_with("__")
-                    && let Some(i) = early.iter().position(|abi| *abi == Some(output_name))
-                {
-                    abi_used[i] |= self.values.get(&(oi, si)).is_some();
-                }
-                first_seen.entry(output_name).and_modify(|old| *old = std::cmp::min(*old, rank)).or_insert(rank);
+                first_seen
+                    .entry(wrap::output_name(self.opts, s.name))
+                    .and_modify(|old| *old = std::cmp::min(*old, rank))
+                    .or_insert(rank);
             }
             // Legacy objects synthesize the ABI table while being read,
             // before symbols from the next input are inserted.

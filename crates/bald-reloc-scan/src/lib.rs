@@ -210,6 +210,7 @@ pub fn scan_eh_frame_absolute(
 /// Link-wide state shared by every per-file relocation scan.
 #[derive(Clone, Copy)]
 pub struct ScanContext<'a> {
+    pub memtag: bool,
     pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub arch: Arch,
     pub inputs: ScanInputs<'a>,

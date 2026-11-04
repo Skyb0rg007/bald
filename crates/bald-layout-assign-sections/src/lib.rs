@@ -610,7 +610,19 @@ pub fn prepare<'link>(
     let phnum = match (&script_plan, &ordered) {
         (Some(p), _) => p.phnum,
         (None, Some(o)) => o.phnum,
-        (None, None) => segments.len() as u64 + extra_phdrs + u64::from(headers_apart),
+        (None, None) => {
+            let loads = if !opts.lld && opts.script.is_none() {
+                bald_layout_segments::mapped_load_count(
+                    &segments,
+                    &outsecs,
+                    &order,
+                    opts.magic == Magic::Normal && !opts.headerless && !headers_apart,
+                )
+            } else {
+                segments.len()
+            };
+            loads as u64 + extra_phdrs + u64::from(headers_apart)
+        }
     };
     let spare_program_headers = if let Some(plan) = &script_plan {
         plan.spare_phdrs(extra_phdrs - opts.spare_program_headers)

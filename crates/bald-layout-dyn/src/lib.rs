@@ -301,10 +301,16 @@ pub fn build_dynamic_shape(
             &mut abs64_sites,
         )?;
     }
-    let count_absolute = if opts.script.is_some() {
-        count_abs64_dynamic_relocations::<true>
-    } else {
-        count_abs64_dynamic_relocations::<false>
+    let tags = bald_aarch64_memtag::relocations::Tags::new(
+        files,
+        access.get(),
+        relr.enabled && opts.output.memtag.is_some() && dynamic.metadata().is_some(),
+    )?;
+    let count_absolute = match (opts.script.is_some(), !tags.is_empty()) {
+        (true, true) => count_abs64_dynamic_relocations::<true, true>,
+        (true, false) => count_abs64_dynamic_relocations::<true, false>,
+        (false, true) => count_abs64_dynamic_relocations::<false, true>,
+        (false, false) => count_abs64_dynamic_relocations::<false, false>,
     };
     let mut counts = count_absolute(
         files,
@@ -318,6 +324,7 @@ pub fn build_dynamic_shape(
         (&outsecs.secs, placements),
         (opts.output.arch, opts.output.lld),
         deletions,
+        &tags,
     )?;
     if let Some(sites) = auth_data_sites.as_deref() {
         let authenticated = bald_pauth_data::count(
@@ -336,7 +343,8 @@ pub fn build_dynamic_shape(
     }
     if opts.output.text
         && dynamic.metadata().is_some()
-        && let Err(error) = relocations::refuse_textrel(files, counts.first_textrel, opts.output.arch)
+        && let Err(error) =
+            bald_layout_dynamic_inputs::diagnostics::refuse_textrel(files, counts.first_textrel, opts.output.arch)
     {
         bald_elf_error_policy::report(
             opts.info.diagnostics.filter(|_| opts.output.noinhibit_exec),
@@ -368,6 +376,22 @@ pub fn build_dynamic_shape(
         pic,
     );
     counts.relative += got_relative;
+    if relr.enabled && opts.output.arch.is_aarch64() {
+        for &(entry, _) in &got.entries {
+            let Some((target, _)) = got.address_entry(entry) else { continue };
+            let tagged = match target {
+                bald_got_types::GotTarget::Local(file, sym) => {
+                    tags.size(files, access.get(), bald_input_types::InputSymbolId::new(file, sym)).is_some()
+                }
+                bald_got_types::GotTarget::Global(global) => {
+                    global_flags[global.index()] & bald_reloc_scan::GF_BASE_REL != 0
+                        && !dynamic.metadata().is_some_and(|metadata| metadata.glob_dat.contains(&global))
+                        && tags.global_size(files, access.get(), global).is_some()
+                }
+            };
+            counts.relative_unpackable += u64::from(tagged);
+        }
+    }
     let ifunc_got = bald_reloc::ppc64_ifunc_got_count(opts.output.arch, files, &global_flags, &got);
     counts.relative -= if pic { ifunc_got } else { 0 };
     counts.symbolic += ifunc_got;
@@ -408,6 +432,16 @@ pub fn build_dynamic_shape(
             opts.output,
         )
     });
+    if opts.output.memtag.is_some()
+        && opts.output.arch.is_aarch64()
+        && let Some(info) = dyn_info.as_mut()
+    {
+        info.layout.memtag_globals = bald_aarch64_memtag::configure(files, access.get(), placements, outsecs)?;
+        if info.layout.memtag_globals.is_some() {
+            info.layout.dyn_count += 2;
+            outsecs.secs[info.layout.dynamic_sec].size += 32;
+        }
+    }
     let deferred_discard = script_plans.iter().any(|p| {
         p.items.iter().any(|i| {
             matches!(

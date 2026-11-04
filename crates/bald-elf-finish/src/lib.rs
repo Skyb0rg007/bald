@@ -317,11 +317,7 @@ pub fn finish_link_expanded<'link>(
         })?;
     }
     let icf_reuse = bald_relink_reuse::Session::open_derived(input_context.cache_read(), "elf-icf");
-    let icf_folds = rayon::scope(|scope| {
-        if let Some(plan) = rank_plan {
-            let replayed = &mut replayed;
-            scope.spawn(move |_| *replayed = Some(plan.replay()));
-        }
+    let mut apply_post_resolution = || {
         post_resolution::apply(
             diagnostics,
             post_resolution::PostResolutionRequest {
@@ -361,7 +357,19 @@ pub fn finish_link_expanded<'link>(
                 discarded: &mut discarded,
             },
         )
-    })?;
+    };
+    let icf_folds = if serial {
+        replayed = rank_plan.map(|plan| plan.replay());
+        apply_post_resolution()
+    } else {
+        rayon::scope(|scope| {
+            if let Some(plan) = rank_plan {
+                let replayed = &mut replayed;
+                scope.spawn(move |_| *replayed = Some(plan.replay()));
+            }
+            apply_post_resolution()
+        })
+    }?;
     if let Some(replayed) = replayed {
         resolution.lld_symbol_ranks = replayed.finish(&resolution);
     }
@@ -713,7 +721,7 @@ pub fn finish_link_expanded<'link>(
             stack_exec: layout.image.stack_exec,
             segments: &layout.image.segments,
             script_phdrs: layout.script.script_phdrs.as_deref(),
-            dynamic: layout.dynamic.info.as_ref(),
+            dynamic: layout.dynamic.info.as_deref(),
             link_warnings: &layout.sections.link_warnings,
             map: bald_elf_map::MapLayout {
                 order: &layout.sections.order,

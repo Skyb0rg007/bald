@@ -115,7 +115,7 @@ pub fn header_loads_prepared(
 
 /// Selectors for absent backend inputs do not create an LLD output section.
 /// Actual empty inputs and descriptions with symbols/address users still do.
-pub(super) fn absent(
+pub fn absent(
     output: &OutputSection,
     script: &bald_script_sections::Sections,
     retention: &bald_script_empty_policy::Retention,

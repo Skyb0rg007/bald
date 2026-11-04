@@ -44,7 +44,7 @@ use std::cell::Cell;
 /// keep their slots.
 pub fn scan_file_aarch64(
     context: &ScanInputs<'_>,
-    (pie, lld): (bool, bool),
+    (pie, lld, memtag): (bool, bool, bool),
     (relax, far_got): (bool, Option<&FxHashSet<GotTarget>>),
     file_idx: FileId,
     obj: &ObjectFile,
@@ -57,6 +57,7 @@ pub fn scan_file_aarch64(
             lld,
             relax,
             far_got,
+            tagged: (memtag && obj.name_flags.memtag()).then(|| bald_aarch64_memtag::symbol_bits(obj)).transpose()?,
             first_global_info: (obj.first_global as u64) << 32,
             direct_symbol: Cell::new(u32::MAX),
             direct_needed: Cell::new(false),
@@ -88,6 +89,7 @@ struct Aarch64<'a> {
     lld: bool,
     relax: bool,
     far_got: Option<&'a FxHashSet<GotTarget>>,
+    tagged: Option<Vec<bool>>,
     first_global_info: u64,
     // Relative words share the same binding requirements. Repeated fields
     // naming one label need only one check; IFUNC collection still runs.
@@ -474,6 +476,9 @@ impl RelocScan for Aarch64<'_> {
 impl Aarch64<'_> {
     /// Whether the scan relaxes this GOT load (bald-aarch64-got-relax).
     fn relaxed(&self, s: &Site<'_>) -> Result<bool> {
+        if self.tagged.as_ref().is_some_and(|tagged| tagged[s.si()]) {
+            return Ok(false);
+        }
         let direct = s.gidx().map(|_| {
             s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC | GF_INTERPOSABLE) == GF_RELAXABLE | GF_BASE_REL
         });

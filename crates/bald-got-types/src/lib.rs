@@ -1,6 +1,7 @@
 //! GOT keys and tables, with rare PPC64 addends kept off ordinary slot storage.
 #[cfg(test)]
 mod dense_tests;
+mod local;
 pub mod tls;
 use bald_elf_types::Arch;
 use bald_input_types::{FileId, GlobalId, SectionRelocationId, SymbolId};
@@ -123,8 +124,8 @@ impl GotEntry {
 pub struct GotTable {
     /// Byte offset of each entry within .got.
     offsets: FxHashMap<GotEntry, u64>,
-    #[expect(clippy::box_collection, reason = "ordinary tables retain only a nullable pointer")]
-    global_addr: Option<Box<Vec<u64>>>,
+    // Both global and local dense namespaces share one nullable index.
+    global_addr: Option<Box<local::Addresses>>,
     /// Entries with their offsets, in allocation order.
     pub entries: Vec<(GotEntry, u64)>,
     /// Total .got size in bytes.
@@ -199,7 +200,7 @@ impl GotTable {
             remap(offset);
         }
         if let Some(slots) = &mut self.global_addr {
-            for offset in slots.iter_mut().filter(|offset| **offset != NO_ADDRESS) {
+            for offset in slots.values_mut().iter_mut().filter(|offset| **offset != NO_ADDRESS) {
                 remap(offset);
             }
         }
@@ -217,17 +218,22 @@ impl GotTable {
         {
             // Four 8-byte cells use the same per-demand bound as two
             // 16-byte Option<u64> cells; sparse global spaces keep hashing.
-            self.global_addr = Some(Box::new(vec![NO_ADDRESS; num_globals]));
+            self.global_addr = Some(Box::new(local::Addresses::Global(vec![NO_ADDRESS; num_globals])));
+        } else if self.entries.is_empty()
+            && sample.len() >= 64
+            && let Some(slots) = local::Slots::new(sample)
+        {
+            self.global_addr = Some(Box::new(local::Addresses::Local(slots)));
         } else {
             self.offsets.reserve(sample.len());
         }
     }
     /// Sparse and rare slot kinds retain hashing; dense ordinary globals use
     /// their existing index without hashing the same address at every stage.
-    #[inline]
+    #[inline(always)]
     pub fn get(&self, entry: &GotEntry) -> Option<&u64> {
-        if let GotEntry::Addr(GotTarget::Global(global)) = entry
-            && let Some(slot) = self.global_addr.as_ref().and_then(|slots| slots.get(global.index()))
+        if let GotEntry::Addr(target) = entry
+            && let Some(slot) = self.global_addr.as_ref().and_then(|slots| slots.get(*target))
         {
             return (*slot != NO_ADDRESS).then_some(slot);
         }
@@ -243,7 +249,7 @@ impl GotTable {
             *offset += size;
         }
         if let Some(slots) = &mut self.global_addr {
-            for offset in slots.iter_mut().filter(|offset| **offset != NO_ADDRESS) {
+            for offset in slots.values_mut().iter_mut().filter(|offset| **offset != NO_ADDRESS) {
                 *offset += size;
             }
         }
@@ -256,8 +262,8 @@ impl GotTable {
     }
     #[inline]
     pub fn add(&mut self, entry: GotEntry) {
-        let inserted = if let GotEntry::Addr(GotTarget::Global(global)) = entry
-            && let Some(slot) = self.global_addr.as_mut().and_then(|slots| slots.get_mut(global.index()))
+        let inserted = if let GotEntry::Addr(target) = entry
+            && let Some(slot) = self.global_addr.as_mut().and_then(|slots| slots.get_mut(target))
         {
             if *slot != NO_ADDRESS {
                 false
@@ -278,6 +284,13 @@ impl GotTable {
             }
             self.size += entry.size(self.word);
         }
+    }
+    /// Full scan plus an exclusively indexed table proves there are no TLS,
+    /// authenticated, or addended entries: every such key enters `offsets`.
+    /// Default and manually assembled tables retain the conservative path.
+    #[inline]
+    pub fn only_indexed_addresses(&self) -> bool {
+        self.no_relaxable_addresses && self.global_addr.is_some() && self.offsets.is_empty()
     }
     pub fn authenticated(&self) -> &[(GotEntry, u64)] {
         self.authenticated.as_deref().map_or(&[], Vec::as_slice)
@@ -328,6 +341,7 @@ impl GotTable {
         addends.targets.insert(entry, (target, addend));
         self.add(entry);
     }
+    #[inline]
     pub fn address_entry(&self, entry: GotEntry) -> Option<(GotTarget, i64)> {
         match entry {
             GotEntry::Addr(target) => Some((target, 0)),
@@ -379,6 +393,7 @@ impl GotTable {
             matches!(self.address_entry(*entry), Some((GotTarget::Global(global), _)) if imports.contains(&global))
         }).count()
     }
+    #[inline(always)]
     pub fn address_offset(&self, target: GotTarget, addend: i64) -> anyhow::Result<u64> {
         if addend == 0 {
             return self.offset_of(GotEntry::Addr(target));
@@ -392,6 +407,7 @@ impl GotTable {
     /// Byte offset of an entry recorded during the scan. The scan skips
     /// non-allocated sections on most targets, so a GOT relocation in debug
     /// info finds no entry: that is malformed input.
+    #[inline(always)]
     pub fn offset_of(&self, entry: GotEntry) -> anyhow::Result<u64> {
         self.get(&entry).copied().ok_or_else(missing_got_entry)
     }
@@ -400,6 +416,9 @@ impl GotTable {
     /// per-relocation hash lookup for the common GOTPCREL-slot case.
     pub fn global_addr_offsets(&self, num_globals: usize) -> Option<Vec<Option<GotOffset>>> {
         let mut v = vec![None; num_globals];
+        if self.only_indexed_addresses() && matches!(self.global_addr.as_deref(), Some(local::Addresses::Local(_))) {
+            return Some(v);
+        }
         for (entry, off) in &self.entries {
             if let GotEntry::Addr(GotTarget::Global(g)) = entry {
                 v[g.index()] = Some(GotOffset::try_new(*off)?);

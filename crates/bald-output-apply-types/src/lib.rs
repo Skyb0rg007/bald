@@ -172,6 +172,8 @@ const _: [(); 8] = [(); std::mem::size_of::<JobGap>()];
 /// preemptible PLT targets.
 #[derive(Clone, Copy)]
 pub struct DynamicLayout<'a> {
+    /// Active MTE membership, shared with the final descriptor/relocation state.
+    pub memtag: Option<&'a bald_aarch64_memtag::relocations::Tags>,
     pub recovered_direct: Option<&'a bald_reloc_recovery_records::DirectSites>,
     arch: Arch,
     pub shared: bool,
@@ -325,6 +327,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             tls_vaddr: layout.synthetic.tls.map(|tls| tls.vaddr).unwrap_or(0),
             shared: layout.dynamic.shared,
             dynamic: layout.dynamic.info.as_ref().map(|dynamic| DynamicLayout {
+                memtag: dynamic.layout.memtag_globals.as_ref().map(|state| &state.tags),
                 recovered_direct: dynamic.metadata.recovered_direct.as_deref(),
                 arch: dynamic.metadata.arch,
                 shared: dynamic.metadata.shared,

@@ -140,3 +140,97 @@ fn ppc32_header_reordering_preserves_dense_and_sparse_offsets() {
     }
     assert_eq!(dense.get(&GotEntry::Addr(GotTarget::global(GlobalId::from_u32(200)))), None);
 }
+
+#[test]
+fn local_dense_slots_keep_namespace_gaps_fallback_and_header_transforms() {
+    let file = FileId::from_u32(7);
+    let keys: Vec<_> =
+        (0..64).map(|i| GotEntry::Addr(GotTarget::local(file, SymbolId::from_u32(1000 + i * 2)))).collect();
+    for arch in [Arch::Aarch64, Arch::Ppc32] {
+        let mut dense = GotTable::new(arch);
+        let mut sparse = GotTable::new(arch);
+        dense.reserve(&keys, 0);
+        assert!(matches!(dense.global_addr.as_deref(), Some(crate::local::Addresses::Local(_))));
+        let absent = GotEntry::Addr(GotTarget::local(file, SymbolId::from_u32(1001)));
+        assert_eq!(dense.get(&absent), None);
+        let fallback = [
+            GotEntry::Addr(GotTarget::local(FileId::from_u32(8), SymbolId::from_u32(1000))),
+            GotEntry::Addr(GotTarget::local(file, SymbolId::from_u32(999))),
+            GotEntry::Addr(GotTarget::global(GlobalId::from_u32(1000))),
+            GotEntry::TlsDesc(GotTarget::local(file, SymbolId::from_u32(1000))),
+        ];
+        for table in [&mut dense, &mut sparse] {
+            table.size = if arch == Arch::Ppc32 { 4 } else { 0 };
+            for key in keys.iter().chain(keys.iter().rev()).chain(&fallback) {
+                table.add(*key);
+            }
+            if arch == Arch::Ppc32 {
+                table.arrange_ppc32();
+            } else {
+                table.prepend(32);
+            }
+        }
+        assert_eq!(dense.size, sparse.size);
+        assert!(dense.entries == sparse.entries);
+        for key in keys.iter().chain(&fallback).chain([absent].iter()) {
+            assert_eq!(dense.get(key), sparse.get(key));
+        }
+        let clone = dense.clone();
+        for key in &keys {
+            assert_eq!(clone.get(key), dense.get(key));
+        }
+    }
+}
+
+#[test]
+fn indexed_address_proof_keeps_manual_and_mixed_tables_conservative() {
+    for local in [false, true] {
+        let keys: Vec<_> = (0..64)
+            .map(|i| {
+                GotEntry::Addr(if local {
+                    GotTarget::Local(FileId::from_u32(9), SymbolId::from_u32(i))
+                } else {
+                    GotTarget::Global(GlobalId::from_u32(i))
+                })
+            })
+            .collect();
+        let mut table = GotTable::new(Arch::Aarch64);
+        table.reserve(&keys, 70);
+        for &key in &keys {
+            table.add(key);
+        }
+        assert!(!table.only_indexed_addresses());
+        table.no_relaxable_addresses = true;
+        assert!(table.only_indexed_addresses());
+        table.prepend(24);
+        assert!(table.only_indexed_addresses());
+        if local {
+            assert_eq!(table.global_addr_offsets(70).unwrap(), vec![None; 70]);
+        }
+        let target = GotTarget::Global(GlobalId::from_u32(0));
+        for rare in [
+            GotEntry::TpOff(target),
+            GotEntry::TlsIndex(target),
+            GotEntry::TlsLdIndex,
+            GotEntry::TlsDesc(target),
+            GotEntry::AuthAddr(target),
+            GotEntry::AuthTlsDesc(target),
+            GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(1000))),
+        ] {
+            let mut mixed = table.clone();
+            mixed.add(rare);
+            assert!(!mixed.only_indexed_addresses());
+        }
+        let mut addended = table.clone();
+        addended.add_address_at(
+            GotEntry::AddrAt(FileId::from_u32(0), SectionRelocationId::from_usize_unchecked(2, 3)),
+            target,
+            17,
+        );
+        assert!(!addended.only_indexed_addresses());
+        let mut manual = GotTable::new(Arch::Aarch64);
+        manual.reserve(&keys, 70);
+        manual.entries.push((GotEntry::TlsLdIndex, 0));
+        assert!(!manual.only_indexed_addresses());
+    }
+}

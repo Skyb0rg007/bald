@@ -31,6 +31,7 @@ pub struct ScanPre {
 use bald_layout_gnu_got_exports::scan_globals;
 #[derive(Clone, Copy)]
 pub struct ScanPrepareOptions<'a> {
+    pub memtag: bool,
     pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub shared: bool,
     pub export_dynamic: bool,
@@ -106,6 +107,7 @@ pub fn scan_prepare(
     opts: ScanPrepareOptions<'_>,
 ) -> Result<ScanPrepare> {
     let ScanPrepareOptions {
+        memtag,
         diagnostics,
         shared,
         export_dynamic,
@@ -488,6 +490,17 @@ pub fn scan_prepare(
                 .find(|file| file.e_machine != 0)
                 .is_some_and(|file| matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64)),
     );
+    // MTE-tagged addresses must be fetched through loader-tagged GOT slots.
+    if memtag {
+        for (fi, file) in files.iter().enumerate().filter(|(_, file)| file.name_flags.memtag()) {
+            bald_aarch64_memtag::for_each_symbol(file, |si| {
+                if let Some(local) = si.checked_sub(file.first_global) {
+                    let id = resolution.file_globals[fi][local];
+                    gflags[id.index()] &= !bald_reloc_scan::GF_RELAXABLE;
+                }
+            })?;
+        }
+    }
     bald_layout_gnu_got_exports::waived::mark(
         resolution,
         &mut gflags,
@@ -553,6 +566,7 @@ pub fn scan_pre(
     // SAFETY: scan_pre's placement slices stay valid; only offsets may change concurrently.
     let eh = unsafe { bald_reloc_scan::EhInputs::new(files, placements) };
     let scan_context = ScanContext {
+        memtag: opts.prepare.memtag,
         diagnostics: opts.prepare.diagnostics,
         arch: opts.arch,
         lld: opts.prepare.lld_exports,

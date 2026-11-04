@@ -82,6 +82,7 @@ pub struct TableLayout<'a> {
     pub plt_protection: (bool, bool),
     /// `-z memtag-mode=`: the DT_AARCH64_MEMTAG_* values, as LLD 23 writes them.
     pub memtag: Option<[bool; 3]>,
+    pub memtag_globals: Option<OutputSectionId>,
 }
 
 #[inline]
@@ -270,6 +271,10 @@ pub fn write(
                 push(&mut entries, bald_aarch64_encoding::DT_AARCH64_PAC_PLT, 0);
             }
         }
+    }
+    if let Some(id) = layout.memtag_globals {
+        push(&mut entries, 0x7000_000d, section(id).addr);
+        push(&mut entries, 0x7000_000f, section(id).size);
     }
     for (tag, value) in (bald_args_elf_formats::DT_AARCH64_MEMTAG.into_iter()).zip(layout.memtag.into_iter().flatten())
     {

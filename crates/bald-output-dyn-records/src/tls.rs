@@ -13,6 +13,9 @@ pub fn write(
     dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) -> Result<()> {
+    if layout.got.only_indexed_addresses() {
+        return Ok(());
+    }
     let tls_base = layout.tls_base;
     for &(entry, got_offset) in &layout.got.entries {
         let address = layout.got_addr + got_offset;

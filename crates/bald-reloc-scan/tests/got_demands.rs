@@ -59,3 +59,59 @@ fn mixed_local_tls_addended_and_authenticated_keys_preserve_distinct_entries() {
     ];
     verify(entries.iter().copied().cycle().take(entries.len() * 3).collect());
 }
+
+#[test]
+fn local_dense_streams_keep_file_identity_sparse_fallback_and_first_order() {
+    for base in [0, 1_000_000, u32::MAX - 1024] {
+        let keys: Vec<_> = (0..512)
+            .map(|i| GotEntry::Addr(GotTarget::Local(FileId::from_u32(9), SymbolId::from_u32(base + (i * 197) % 512))))
+            .collect();
+        verify(keys.iter().copied().cycle().take(1536).collect());
+    }
+    verify(
+        (0..128)
+            .map(|i| GotEntry::Addr(GotTarget::Local(FileId::from_u32(9), SymbolId::from_u32((i % 13) * 1_000_000))))
+            .collect(),
+    );
+    verify(
+        (0..128)
+            .map(|i| GotEntry::Addr(GotTarget::Local(FileId::from_u32(i % 2), SymbolId::from_u32(i % 13))))
+            .collect(),
+    );
+}
+
+#[test]
+fn monotone_dense_sparse_and_boundary_demands_keep_exact_namespace_order() {
+    for ids in [vec![0, 1, 2, 3, 4], vec![0, 17, 1_000_000, u32::MAX - 1, u32::MAX]] {
+        for local in [false, true] {
+            let keys: Vec<_> = ids
+                .iter()
+                .copied()
+                .map(|id| {
+                    GotEntry::Addr(if local {
+                        GotTarget::Local(FileId::from_u32(9), SymbolId::from_u32(id))
+                    } else {
+                        GotTarget::Global(GlobalId::from_u32(id))
+                    })
+                })
+                .collect();
+            let repeated: Vec<_> = keys.iter().flat_map(|key| [*key; 3]).collect();
+            verify(repeated.clone());
+            // A late repeat of the first key must retain the bitmap/hash path.
+            verify(repeated.into_iter().chain([keys[0]]).collect());
+        }
+    }
+}
+
+#[test]
+fn compacted_prefix_and_late_namespace_mismatch_keep_the_untouched_tail() {
+    let global = |i| GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(i)));
+    let local = |file, i| GotEntry::Addr(GotTarget::Local(FileId::from_u32(file), SymbolId::from_u32(i)));
+    for prefix in [vec![global(0); 12], vec![local(2, 0); 12]] {
+        for late in [GotEntry::TlsLdIndex, global(17), local(2, 17), local(3, 17)] {
+            let mut keys = prefix.clone();
+            keys.extend([late, late, prefix[0], global(0), local(2, 0), late]);
+            verify(keys);
+        }
+    }
+}

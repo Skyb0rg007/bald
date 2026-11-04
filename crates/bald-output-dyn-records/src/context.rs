@@ -36,14 +36,21 @@ pub struct RelocationLayout<'view, 'link> {
     pub deletions: &'view Deletions,
 }
 impl RelocationLayout<'_, '_> {
-    #[inline]
+    #[inline(always)]
     pub fn put(&self, out: &mut [u8], offset: &mut usize, relocation: Rela) -> Result<()> {
-        let addends = Some((self.outsecs, self.addends));
-        Ok(put_reloc(out, self.arch, addends, offset, relocation)?)
+        if !self.arch.is_32bit() {
+            out[*offset..*offset + 24].copy_from_slice(bytemuck::bytes_of(&relocation));
+            *offset += 24;
+            Ok(())
+        } else {
+            let addends = Some((self.outsecs, self.addends));
+            Ok(put_reloc(out, self.arch, addends, offset, relocation)?)
+        }
     }
 }
 #[derive(Clone, Copy)]
 pub struct RelocationInfo<'a> {
+    pub memtag: Option<&'a bald_aarch64_memtag::relocations::Tags>,
     pub auth_relr: bool,
     pub rela_dyn_sec: Option<OutputSectionId>,
     pub relr_dyn_sec: Option<OutputSectionId>,

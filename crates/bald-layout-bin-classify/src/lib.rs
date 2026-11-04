@@ -23,14 +23,17 @@ use rayon::prelude::*;
 /// Metadata omitted from final output without consulting section names.
 #[inline(always)]
 pub fn dropped_final_metadata(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<bool> {
-    Ok(bald_elf_section_contracts::empty_arm_exidx(obj, index) || excluded_link_order(obj, index, lld)?)
+    Ok(bald_elf_section_contracts::empty_arm_exidx(obj, index) || excluded_final_metadata(obj, index, lld)?)
 }
 
-/// A final link cannot retain metadata whose SHF_EXCLUDE anchor is removed.
-/// GNU drops it; LLD diagnoses the invalid association. Partial links keep both.
+/// Final links consume AArch64 tag membership and cannot retain metadata
+/// whose SHF_EXCLUDE anchor is removed. Partial links keep both inputs.
 #[inline(always)]
-pub fn excluded_link_order(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<bool> {
+pub fn excluded_final_metadata(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<bool> {
     let section = &obj.sections[index];
+    if section.sh_type == 0x7000_0007 && obj.e_machine == bald_elf_types::EM_AARCH64 {
+        return Ok(true);
+    }
     if section.sh_flags & SHF_LINK_ORDER == 0 {
         return Ok(false);
     }
@@ -327,7 +330,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             }
             continue;
         }
-        if excluded_link_order(obj, shndx, naming.lld)?
+        if excluded_final_metadata(obj, shndx, naming.lld)?
             || bald_elf_section_contracts::discard_build_id(obj, shndx, false)
         {
             continue;
@@ -636,7 +639,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
             }
             continue;
         }
-        if excluded_link_order(obj, shndx, naming.lld)?
+        if excluded_final_metadata(obj, shndx, naming.lld)?
             || bald_elf_section_contracts::discard_build_id(obj, shndx, false)
         {
             continue;
