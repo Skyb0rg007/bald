@@ -24,7 +24,52 @@ pub fn partition(graph: &Graph, limits: Limits) -> Result<Partition> {
     partition_with_hasher(graph, limits, RandomState::new()).map(|(part, _)| part)
 }
 
+/// Exact local-shape classes retained across reference-only graph edits.
+/// Existing names, kinds, sizes, and void versus nonvoid slots must remain unchanged.
+/// Append a clone's original shape or a genuinely new shape before refinement.
+pub struct InitialShapes {
+    classes: Vec<usize>,
+    count: usize,
+}
+
+impl InitialShapes {
+    pub fn append_alias(&mut self, source: usize) -> Result<()> {
+        let class = *self.classes.get(source).ok_or_else(|| anyhow::anyhow!("CTF shape alias outside graph"))?;
+        self.classes.push(class);
+        Ok(())
+    }
+
+    pub fn append_unique(&mut self) {
+        self.classes.push(self.count);
+        self.count += 1;
+    }
+}
+
+/// Partition and preserve initial shapes for a later reference-only rewrite.
+pub fn partition_recording_shapes(graph: &Graph, limits: Limits) -> Result<(Partition, InitialShapes)> {
+    let (part, _, shapes) = partition_with_shapes(graph, limits, RandomState::new(), true)?;
+    Ok((part, shapes.expect("requested CTF initial shapes")))
+}
+
+/// Refine preserved local shapes against the complete current reference graph.
+/// The caller must preserve existing shapes and account for every appended node.
+pub fn partition_from_shapes(graph: &Graph, limits: Limits, shapes: &InitialShapes) -> Result<Partition> {
+    let incoming = incoming(graph, limits)?;
+    ensure!(shapes.classes.len() == graph.types.len(), "CTF initial shape count differs from graph");
+    let mut blocks = vec![Vec::new(); shapes.count];
+    for (node, &class) in shapes.classes.iter().enumerate() {
+        blocks[class].push(node);
+    }
+    Ok(refine(incoming, shapes.classes.clone(), blocks).0)
+}
+
 fn partition_with_hasher<S: BuildHasher>(graph: &Graph, limits: Limits, hasher: S) -> Result<(Partition, usize)> {
+    partition_with_shapes(graph, limits, hasher, false).map(|(part, visits, _)| (part, visits))
+}
+
+type Incoming = Vec<Vec<(usize, usize)>>;
+
+fn incoming(graph: &Graph, limits: Limits) -> Result<Incoming> {
     let n = graph.types.len();
     ensure!(n <= limits.max_types, "CTF graph exceeds type limit");
     ensure!(n <= u32::MAX as usize, "CTF graph exceeds type ID range");
@@ -56,6 +101,17 @@ fn partition_with_hasher<S: BuildHasher>(graph: &Graph, limits: Limits, hasher: 
         }
     }
 
+    Ok(incoming)
+}
+
+fn partition_with_shapes<S: BuildHasher>(
+    graph: &Graph,
+    limits: Limits,
+    hasher: S,
+    record: bool,
+) -> Result<(Partition, usize, Option<InitialShapes>)> {
+    let incoming = incoming(graph, limits)?;
+    let n = graph.types.len();
     // Hashing only indexes candidates: HashMap also compares every complete
     // shape for equality, so even deliberate hash collisions cannot merge types.
     let mut seeds = HashMap::with_hasher(hasher);
@@ -71,6 +127,13 @@ fn partition_with_hasher<S: BuildHasher>(graph: &Graph, limits: Limits, hasher: 
         blocks[block].push(class_of.len() - 1);
     }
     drop(seeds);
+    let shapes = record.then(|| InitialShapes { classes: class_of.clone(), count: blocks.len() });
+    let (part, visits) = refine(incoming, class_of, blocks);
+    Ok((part, visits, shapes))
+}
+
+fn refine(incoming: Incoming, mut class_of: Vec<usize>, blocks: Vec<Vec<usize>>) -> (Partition, usize) {
+    let n = incoming.len();
     // Every block is a range in one node permutation. Per-block Vec capacities
     // would retain removed nodes' storage after each split, accumulating memory
     // proportional to refinement work rather than to the graph itself.
@@ -150,7 +213,7 @@ fn partition_with_hasher<S: BuildHasher>(graph: &Graph, limits: Limits, hasher: 
         *block = canonical[*block];
         classes[*block].push(node);
     }
-    Ok((Partition { class_of, classes }, edge_visits))
+    (Partition { class_of, classes }, edge_visits)
 }
 
 #[cfg(test)]

@@ -242,14 +242,141 @@ def union_graph(graphs):
     return result
 
 
-def source_closure_proof(api, oracle, originals, native, output, actual_graph=None, constructor_owners=True):
-    """Exact independent proof when GNU intentionally weakens conflicting refs.
+def nominal_pointer_graphs(graphs):
+    """GNU contract: pointer referents cite conflicting tags by name.
 
-    A source graph is the specification. Named namespace collisions determine
-    which types cannot share a parent; exhaustive reachability determines every
-    dependent class. Private classes occur once per source unit, shared classes
-    once globally. This also checks exact complete reference graphs, bindings,
-    root flags (globally and per child), and physical type multiplicities.
+    Keep all original concrete records for by-value references and physical
+    visibility checks. Only pointer edges acquire a shared forward and copies
+    of their intervening typedef/qualifier chain. This independently constructs
+    the expected semantic graph before its exact source-ownership proof.
+    """
+    combined = union_graph(graphs)
+    classes = base.exact_partition(combined["nodes"])
+    candidates = {}
+    for node, (shape, _) in enumerate(combined["nodes"]):
+        parsed = json.loads(shape)
+        if parsed[0] in (6, 7, 8) and parsed[1] and parsed[-1] != "slice":
+            candidates.setdefault(tuple(parsed[:2]), set()).add(classes[node])
+    ambiguous = {tag for tag, identities in candidates.items() if len(identities) > 1}
+    if not ambiguous:
+        return graphs
+    graphs = copy.deepcopy(graphs)
+    for graph in graphs:
+        count = len(graph["nodes"])
+        visible = dict((node, root) for root, node in graph["roots"])
+        cache, forwards = {}, {}
+        for node, (shape, _) in enumerate(graph["nodes"]):
+            parsed = json.loads(shape)
+            if parsed[0] == 9:
+                forwards.setdefault((parsed[2], parsed[1]), node)
+
+        def append(shape, refs, root):
+            node = len(graph["nodes"])
+            graph["nodes"].append((shape, refs))
+            graph["roots"].append((root, node))
+            graph["scopes"][0]["roots"].append((root, node))
+            return node
+
+        def nominal(target):
+            path = []
+            while target is not None and target not in cache:
+                shape, refs = graph["nodes"][target]
+                parsed = json.loads(shape)
+                if parsed[0] in (10, 11, 12, 13):
+                    path.append(target)
+                    target = refs[0]
+                    continue
+                tag = tuple(parsed[:2])
+                replacement = target
+                if tag in ambiguous:
+                    if tag not in forwards:
+                        forward = json.dumps([9, parsed[1], parsed[0]], separators=(",", ":"))
+                        forwards[tag] = append(forward, [], True)
+                    replacement = forwards[tag]
+                cache[target] = replacement
+                break
+            replacement = cache.get(target, target)
+            for node in reversed(path):
+                shape, refs = graph["nodes"][node]
+                replacement = (node if refs == [replacement] else
+                               append(shape, [replacement], visible[node]))
+                cache[node] = replacement
+            return replacement
+
+        for node in range(count):
+            shape, refs = graph["nodes"][node]
+            if json.loads(shape)[0] == 3:
+                graph["nodes"][node] = (shape, [nominal(refs[0])])
+    # Replacing pointer edges can make intermediate recursive tags equivalent.
+    # Coalesce their now-unambiguous forwards too; all concrete layouts and
+    # by-value edges remain present. Source dictionaries used by this campaign
+    # carry the matching concrete tag alongside every synthesized forward.
+    while True:
+        combined = union_graph(graphs)
+        classes = base.exact_partition(combined["nodes"])
+        candidates = {}
+        for node, (shape, _) in enumerate(combined["nodes"]):
+            parsed = json.loads(shape)
+            if parsed[0] in (6, 7, 8) and parsed[1] and parsed[-1] != "slice":
+                candidates.setdefault(tuple(parsed[:2]), set()).add(classes[node])
+        unique = {tag for tag, identities in candidates.items() if len(identities) == 1}
+        changed = False
+        for graph in graphs:
+            concrete = {}
+            for node, (shape, _) in enumerate(graph["nodes"]):
+                parsed = json.loads(shape)
+                if tuple(parsed[:2]) in unique:
+                    concrete.setdefault(tuple(parsed[:2]), node)
+            aliases = {}
+            for node, (shape, _) in enumerate(graph["nodes"]):
+                parsed = json.loads(shape)
+                if parsed[0] == 9 and (parsed[2], parsed[1]) in concrete:
+                    aliases[node] = concrete[(parsed[2], parsed[1])]
+            if not aliases:
+                continue
+            changed = True
+            retained = {node: index for index, node in enumerate(node for node in range(len(graph["nodes"])) if node not in aliases)}
+            def remap(node):
+                return None if node is None else retained[aliases.get(node, node)]
+            roots = {}
+            for root, node in graph["roots"]:
+                target = remap(node)
+                roots[target] = roots.get(target, False) or root
+            graph["nodes"] = [(shape, [remap(ref) for ref in refs]) for node, (shape, refs) in enumerate(graph["nodes"]) if node not in aliases]
+            graph["roots"] = [(root, node) for node, root in roots.items()]
+            graph["bindings"] = [(kind, name, remap(node)) for kind, name, node in graph["bindings"]]
+            graph["scopes"][0]["roots"] = graph["roots"][:]
+            graph["scopes"][0]["bindings"] = graph["bindings"][:]
+        if not changed:
+            break
+    return graphs
+
+
+def nominal_typedef_pair(source, a, b):
+    shapes = [json.loads(source["nodes"][node][0]) for node in (a, b)]
+    if any(shape[0] != 10 for shape in shapes):
+        return False
+    terminals = []
+    for node in (a, b):
+        while True:
+            shape, refs = source["nodes"][node]
+            parsed = json.loads(shape)
+            if parsed[0] not in (10, 11, 12, 13) or refs[0] is None:
+                terminals.append(parsed)
+                break
+            node = refs[0]
+    a, b = terminals
+    tag = lambda shape: (shape[2], shape[1]) if shape[0] == 9 else tuple(shape[:2])
+    return (a[0] == 9 or b[0] == 9) and tag(a) == tag(b)
+
+
+def source_closure_proof(api, oracle, originals, native, output, actual_graph=None, constructor_owners=True):
+    """Exact ownership proof with GNU's nominal pointer-sharing contract.
+
+    Concrete by-value graphs remain the source specification. Named tag
+    conflicts give pointer referents shared forwards; exhaustive reachability
+    still retains every concrete by-value dependent in its source child.
+    Check complete graphs, bindings, visibility and physical multiplicities.
     """
     graphs = [oracle.graph(path) for path in originals]
     # GNU and native mergers canonicalize names on anonymous constructors.
@@ -260,6 +387,7 @@ def source_closure_proof(api, oracle, originals, native, output, actual_graph=No
             if parsed[0] in (3, 4, 5, 11, 12, 13):
                 parsed[1] = ""
                 graph["nodes"][node] = (json.dumps(parsed, sort_keys=True, separators=(",", ":")), refs)
+    graphs = nominal_pointer_graphs(graphs)
     source = union_graph(graphs)
     actual_graph = oracle.graph(native) if actual_graph is None else actual_graph
     expected, actual = [base.normalize_redundant_variables(facts) for facts in base.joint_facts([source, actual_graph])]
@@ -271,23 +399,39 @@ def source_closure_proof(api, oracle, originals, native, output, actual_graph=No
     representatives = {}
     for node, identity in enumerate(node_classes):
         representatives.setdefault(identity, node)
-    namespace = {}
+    namespace, enums = {}, []
     for identity, node in representatives.items():
         shape = json.loads(source["nodes"][node][0])
         kind, name = shape[:2]
-        if name and shape[-1] != "slice":
-            space = kind if kind in (6, 7, 8) else (shape[2] if kind == 9 else 0)
-            namespace.setdefault((space, name), set()).add(identity)
+        if name and kind != 9 and shape[-1] != "slice":
+            space = kind if kind in (6, 7, 8) else 0
+            namespace.setdefault((space, name), []).append(identity)
         if kind == 8 and shape[-1] != "slice":
-            for enum_name, _ in shape[3]:
-                namespace.setdefault((0, enum_name), set()).add(identity)
-    private = set().union(*(identities for identities in namespace.values() if len(identities) > 1))
-    while True:
-        new = {identity for identity, node in representatives.items()
-               if any(ref is not None and node_classes[ref] in private for ref in source["nodes"][node][1])}
-        if new <= private:
-            break
-        private |= new
+            enums.append((identity, shape[3]))
+    private = set()
+    for identities in namespace.values():
+        for index, left in enumerate(identities):
+            for right in identities[index + 1:]:
+                if not nominal_typedef_pair(source, representatives[left], representatives[right]):
+                    private.update((left, right))
+
+    def propagate():
+        while True:
+            new = {identity for identity, node in representatives.items()
+                   if any(ref is not None and node_classes[ref] in private for ref in source["nodes"][node][1])}
+            if new <= private:
+                return
+            private.update(new)
+
+    propagate()
+    claimed = {name: identities[0] for name, identities in namespace.items()}
+    for identity, values in enums:
+        if identity not in private:
+            if any((0, name) in claimed and claimed[(0, name)] != identity for name, _ in values):
+                private.add(identity)
+            else:
+                claimed.update(((0, name), identity) for name, _ in values)
+    propagate()
     expected_counts = Counter({identity: 1 for identity in representatives if identity not in private})
     offset = 0
     for graph in graphs:
@@ -357,8 +501,9 @@ def source_closure_proof(api, oracle, originals, native, output, actual_graph=No
         "originals": list(map(str, originals)), "native": str(native),
         "type_classes": len(expected["types"]), "private_classes": len(private),
         "physical_types": sum(actual_counts.values()), "bindings": len(actual["bindings"]),
-        "checks": ["exact complete type graph", "global root visibility", "per-child root visibility",
-                   "exact namespace-dependent type multiplicity", "all variable/object/function bindings"],
+        "checks": ["exact complete graph with GNU nominal pointer references", "concrete by-value source closure",
+                   "global root visibility", "per-child root visibility", "exact namespace-dependent type multiplicity",
+                   "first shared enumerator claimant", "all variable/object/function bindings"],
     }, indent=2) + "\n")
 
 
@@ -582,9 +727,13 @@ def main():
                         raise AssertionError("unexpected GNU difference: its source closure is intact") from difference
                     source_closure_proof(api, oracle, proof_inputs, native, prefix)
                     comparison = "exact-source-closure-after-proven-gnu-loss"
-                    if mode == 1 and stage == "merge" and not source_guards_checked:
-                        check_source_controls(api, oracle, proof_inputs, native, prefix)
-                        source_guards_checked = True
+                # Nominal sharing now matches GNU for ordinary layout
+                # conflicts; keep the independent source and mutation checks
+                # even when no GNU-difference fallback was needed.
+                if mode == 1 and stage == "merge" and not source_guards_checked:
+                    source_closure_proof(api, oracle, raws, native, prefix)
+                    check_source_controls(api, oracle, raws, native, prefix)
+                    source_guards_checked = True
                 passed.append({"seed": seed, "stage": stage, "comparison": comparison})
                 # Re-link independently serialized archives, reversed input
                 # ordering, and a merged archive combined with another CU.

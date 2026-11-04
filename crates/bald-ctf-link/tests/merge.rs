@@ -56,7 +56,7 @@ fn recursive_graphs_are_shared_without_recursive_walks() {
 }
 
 #[test]
-fn conflicting_recursive_types_and_their_dependencies_stay_in_children() {
+fn conflicting_layouts_stay_private_but_named_pointer_targets_are_shared() {
     let first = input(
         b"same.c",
         vec![int(4), structure(8, 3), ty(b"", Kind::Pointer(TypeId(2))), ty(b"N", Kind::Typedef(TypeId(2)))],
@@ -67,14 +67,18 @@ fn conflicting_recursive_types_and_their_dependencies_stay_in_children() {
     );
     let output = run(vec![first, second]);
     assert_eq!(output.entries.len(), 3);
-    assert_eq!(output.entries[0].dictionary.types, vec![int(4)]);
+    assert_eq!(output.entries[0].dictionary.types[0], int(4));
+    assert_eq!(output.entries[0].dictionary.types[1].kind, Kind::Pointer(TypeId(3)));
+    assert_eq!(output.entries[0].dictionary.types[2], ty(b"node", Kind::Forward { kind: 6 }));
     assert_eq!(output.entries[1].name, b"same.c");
     assert_eq!(output.entries[2].name, b"same.c#2");
     for entry in &output.entries[1..] {
         assert_eq!(entry.dictionary.parent.as_deref(), Some(b".ctf".as_slice()));
         assert_eq!(entry.dictionary.cu_name, b"same.c");
-        assert_eq!(entry.dictionary.types[1].kind, Kind::Pointer(TypeId(CHILD_BIT | 1)));
-        assert_eq!(entry.dictionary.types[2].kind, Kind::Typedef(TypeId(CHILD_BIT | 1)));
+        assert_eq!(entry.dictionary.types.len(), 2);
+        let Kind::Struct { members, .. } = &entry.dictionary.types[0].kind else { panic!() };
+        assert_eq!(members[0].ty, TypeId(2));
+        assert_eq!(entry.dictionary.types[1].kind, Kind::Typedef(TypeId(CHILD_BIT | 1)));
     }
 }
 
@@ -100,8 +104,9 @@ fn ambiguous_forward_and_tag_namespaces_are_preserved() {
         input(b"b", vec![ty(b"node", Kind::Struct { size: 4, members: vec![] })]),
         input(b"c", vec![ty(b"node", Kind::Struct { size: 8, members: vec![] })]),
     ]);
-    assert_eq!(output.entries[0].dictionary.types.len(), 1);
-    assert!(matches!(output.entries[0].dictionary.types[0].kind, Kind::Union { .. }));
+    assert_eq!(output.entries[0].dictionary.types.len(), 2);
+    assert!(matches!(output.entries[0].dictionary.types[0].kind, Kind::Forward { kind: 6 }));
+    assert!(matches!(output.entries[0].dictionary.types[1].kind, Kind::Union { .. }));
     assert!(output.entries.iter().flat_map(|e| &e.dictionary.types).any(|t| matches!(t.kind, Kind::Forward { .. })));
     assert_eq!(total_types(&output), 4);
 }
@@ -125,13 +130,14 @@ fn enum_storage_is_canonical_int_size_and_narrow_fields_keep_their_encoding() {
 }
 
 #[test]
-fn conflicting_enumerators_make_different_enum_names_private() {
+fn conflicting_enumerator_keeps_the_first_enum_shared() {
     let make = |name: &[u8], value| {
         ty(name, Kind::Enum { size: 4, values: vec![Enumerator { name: b"VALUE".to_vec(), value }] })
     };
     let output = run(vec![input(b"a", vec![make(b"a", 1)]), input(b"b", vec![make(b"b", 2)])]);
-    assert!(output.entries[0].dictionary.types.is_empty());
-    assert_eq!(output.entries.len(), 3);
+    assert_eq!(output.entries[0].dictionary.types[0].name, b"a");
+    assert_eq!(output.entries.len(), 2);
+    assert_eq!(output.entries[1].dictionary.types[0].name, b"b");
     assert_eq!(total_types(&output), 2);
 }
 
@@ -168,7 +174,7 @@ fn relinking_existing_children_keeps_local_and_parent_reference_spaces() {
     for child in &linked.entries[1..] {
         let Kind::Struct { members, .. } = &child.dictionary.types[0].kind else { panic!() };
         assert_eq!(members[0].ty, TypeId(1));
-        assert_eq!(child.dictionary.types[1].kind, Kind::Pointer(TypeId(CHILD_BIT | 1)));
+        assert_eq!(child.dictionary.types.len(), 1);
     }
 }
 
@@ -193,9 +199,9 @@ fn formerly_shared_parent_types_are_copied_into_existing_children() {
     };
     let output = run(vec![linked, input(b"new", vec![structure(8, 0)])]);
     let original = output.entries.iter().find(|e| e.dictionary.cu_name == b"original.c").unwrap();
-    assert_eq!(original.dictionary.types.len(), 2);
-    assert_eq!(original.dictionary.types[0].kind, Kind::Pointer(TypeId(CHILD_BIT | 2)));
-    assert!(matches!(original.dictionary.types[1].kind, Kind::Struct { size: 4, .. }));
+    assert_eq!(original.dictionary.types.len(), 1);
+    assert!(matches!(original.dictionary.types[0].kind, Kind::Struct { size: 4, .. }));
+    assert!(output.entries[0].dictionary.types.iter().any(|ty| matches!(ty.kind, Kind::Pointer(_))));
 }
 
 #[test]

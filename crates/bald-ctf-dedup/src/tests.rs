@@ -258,3 +258,46 @@ fn randomized_graphs_agree_with_exact_fixed_point_oracle() {
         }
     }
 }
+
+#[test]
+fn preserved_shapes_refine_exactly_after_reference_rewrites_and_appends() {
+    let mut graph = Graph {
+        types: vec![
+            integer(1),
+            integer(2),
+            ty(Kind::Pointer(TypeId(1))),
+            ty(Kind::Pointer(TypeId(2))),
+            ty(Kind::Const(TypeId(1))),
+        ],
+    };
+    let (_, mut shapes) = crate::partition_recording_shapes(&graph, Limits::default()).unwrap();
+    graph.types.push(Type { name: b"node".to_vec(), root: true, kind: Kind::Forward { kind: 6 } });
+    shapes.append_unique();
+    graph.types[2].kind = Kind::Pointer(TypeId(6));
+    graph.types[3].kind = Kind::Pointer(TypeId(6));
+    graph.types.push(ty(Kind::Const(TypeId(6))));
+    shapes.append_alias(4).unwrap();
+    let check = |graph: &Graph| {
+        let cached = crate::partition_from_shapes(graph, Limits::default(), &shapes).unwrap();
+        let fresh = partition(graph, Limits::default()).unwrap();
+        assert_eq!(cached.class_of, fresh.class_of);
+        assert_eq!(cached.classes, fresh.classes);
+    };
+    check(&graph);
+    graph.types[2].kind = Kind::Pointer(TypeId(3));
+    check(&graph);
+    let too_few = Limits { max_references: 3, ..Limits::default() };
+    assert!(crate::partition_from_shapes(&graph, too_few, &shapes).is_err());
+    graph.types[2].kind = Kind::Pointer(TypeId(99));
+    assert!(crate::partition_from_shapes(&graph, Limits::default(), &shapes).is_err());
+    assert!(shapes.append_alias(usize::MAX).is_err());
+}
+
+#[test]
+fn preserved_shape_counts_are_checked_and_empty_graphs_work() {
+    let mut graph = Graph::default();
+    let (_, shapes) = crate::partition_recording_shapes(&graph, Limits::default()).unwrap();
+    assert!(crate::partition_from_shapes(&graph, Limits::default(), &shapes).unwrap().classes.is_empty());
+    graph.types.push(integer(1));
+    assert!(crate::partition_from_shapes(&graph, Limits::default(), &shapes).is_err());
+}
