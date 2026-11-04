@@ -206,6 +206,10 @@ pub fn collect(
                         &mut scan.absolute_sites,
                     )?;
                 }
+                // Authenticated sites leave the list first; keep those inputs serial.
+                if tls_offset_words && !scan.has_auth_data && !scan.absolute_sites.is_empty() {
+                    bald_reloc_recovery::tls::retain(files, resolution, &global_flags, file, &mut scan.absolute_sites);
+                }
                 Ok(())
             })
             .collect()
@@ -229,21 +233,9 @@ pub fn collect(
                 .push((bald_input_types::FileId::from_usize_unchecked(file), authenticated));
         }
         relaxed_imports.extend(scan.relaxed_imports);
-        if tls_offset_words && !scan.absolute_sites.is_empty() {
-            let object = files[file];
-            scan.absolute_sites.retain(|site| {
-                let symbol =
-                    object.relas_for(site.section().index()).unwrap().at(site.relocation().index()).sym() as usize;
-                let tls = if symbol < object.first_global {
-                    object.symbols[symbol].sym_type() == bald_elf_types::STT_TLS
-                } else {
-                    let global = resolution.file_globals[file][symbol - object.first_global];
-                    global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE == 0
-                        && matches!(resolution.globals[global.index()].def, Definition::Section(origin)
-                            if files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_TLS)
-                };
-                !tls
-            });
+        // Inputs without authenticated data had TLS words dropped in parallel.
+        if tls_offset_words && scan.has_auth_data && !scan.absolute_sites.is_empty() {
+            bald_reloc_recovery::tls::retain(files, resolution, &global_flags, file, &mut scan.absolute_sites);
         }
         abs64_sites.push(scan.absolute_sites);
         has_pc_relative_imports |= scan.has_pc_relative_imports;
