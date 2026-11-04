@@ -10820,6 +10820,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-types",
+ "bald-rayon",
 ]
 
 [[package]]

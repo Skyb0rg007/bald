@@ -66,11 +66,10 @@ fn records<const N: usize, const WIDTH: usize, const BIG: bool>(bytes: &mut [u8]
     let (records, remainder) = bytes.as_chunks_mut::<N>();
     debug_assert!(remainder.is_empty());
     if !records.is_sorted_by_key(&key) {
-        if !order.lld || !order.combine {
-            records.sort_by_key(&key);
-        } else {
-            records.sort_unstable_by_key(&key);
-        }
+        // Each key reads the symbol table: compute it once per record, and
+        // sort in parallel. The sort is stable, as GNU ordering requires.
+        use rayon::prelude::*;
+        records.par_sort_by_cached_key(key);
     }
 }
 
