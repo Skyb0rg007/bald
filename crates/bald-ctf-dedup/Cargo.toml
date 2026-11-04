@@ -8,6 +8,7 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+hashbrown.workspace = true
 anyhow.workspace = true
 bald-ctf-types = { path = "../bald-ctf-types" }
 

@@ -1201,6 +1201,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-ctf-types",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]

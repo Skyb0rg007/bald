@@ -301,3 +301,81 @@ fn preserved_shape_counts_are_checked_and_empty_graphs_work() {
     graph.types.push(integer(1));
     assert!(crate::partition_from_shapes(&graph, Limits::default(), &shapes).is_err());
 }
+
+fn original_refinement(graph: &Graph) -> (Partition, Vec<usize>) {
+    let mut seeds = HashMap::new();
+    let mut blocks: Vec<Vec<usize>> = Vec::new();
+    let mut classes = Vec::new();
+    for (node, ty) in graph.types.iter().enumerate() {
+        let next = seeds.len();
+        let class = *seeds.entry(ty.shape()).or_insert(next);
+        if class == blocks.len() {
+            blocks.push(Vec::new());
+        }
+        blocks[class].push(node);
+        classes.push(class);
+    }
+    let incoming = crate::incoming(graph, Limits::default()).unwrap();
+    (crate::refine(incoming, classes.clone(), blocks).0, classes)
+}
+
+#[test]
+fn acyclic_hashcons_matches_original_refinement_with_reversed_ids_repeated_slots_and_void() {
+    let mut random = 123u64;
+    let mut draw = |max: u32| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random % u64::from(max)) as u32
+    };
+    for trial in 0..300 {
+        let n = draw(80) + 1;
+        let mut types = Vec::new();
+        for index in 0..n {
+            let a = TypeId(draw(index + 1));
+            let b = TypeId(draw(index + 1));
+            types.push(match draw(6) {
+                0 => integer(draw(3)),
+                1 => ty(Kind::Pointer(a)),
+                2 => ty(Kind::Const(a)),
+                3 => ty(Kind::Array { element: a, index: b, count: 3 }),
+                4 => ty(Kind::Function { returns: a, args: vec![b, a, TypeId(0)], variadic: false }),
+                _ => structure(&[a.0, a.0, b.0]),
+            });
+        }
+        if trial % 2 == 0 {
+            types.reverse();
+            for ty in &mut types {
+                ty.kind.map_refs(|id| if id.0 == 0 { id } else { TypeId(n + 1 - id.0) });
+            }
+        }
+        let graph = Graph { types };
+        let (expected, seeds) = original_refinement(&graph);
+        let incoming = crate::incoming(&graph, Limits::default()).unwrap();
+        let actual = crate::dag::partition(&graph, &incoming, &seeds).unwrap().0;
+        assert_eq!(actual.class_of, expected.class_of);
+        assert_eq!(actual.classes, expected.classes);
+        let public = partition(&graph, Limits::default()).unwrap();
+        assert_eq!(public.class_of, expected.class_of);
+        assert_eq!(public.classes, expected.classes);
+    }
+}
+
+#[test]
+fn a_disconnected_cycle_discards_the_entire_dag_result_and_uses_exact_refinement() {
+    let graph = Graph {
+        types: vec![
+            integer(1),
+            ty(Kind::Pointer(TypeId(1))),
+            ty(Kind::Pointer(TypeId(4))),
+            ty(Kind::Pointer(TypeId(3))),
+            ty(Kind::Function { returns: TypeId(1), args: vec![TypeId(2), TypeId(2), TypeId(0)], variadic: false }),
+        ],
+    };
+    let (expected, seeds) = original_refinement(&graph);
+    let incoming = crate::incoming(&graph, Limits::default()).unwrap();
+    assert!(crate::dag::partition(&graph, &incoming, &seeds).is_none());
+    let actual = partition(&graph, Limits::default()).unwrap();
+    assert_eq!(actual.class_of, expected.class_of);
+    assert_eq!(actual.classes, expected.classes);
+}

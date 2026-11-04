@@ -243,10 +243,10 @@ def union_graph(graphs):
 
 
 def nominal_pointer_graphs(graphs):
-    """GNU contract: pointer referents cite conflicting struct/union tags by name.
+    """Pointer/function referents cite conflicting struct/union tags by name.
 
     Keep all original concrete records for by-value references and physical
-    visibility checks. Only pointer edges acquire a shared forward and copies
+    visibility checks. Only pointer/function edges acquire forwards and copies
     of their intervening typedef/qualifier chain. This independently constructs
     the expected semantic graph before its exact source-ownership proof.
     """
@@ -263,6 +263,7 @@ def nominal_pointer_graphs(graphs):
     graphs = copy.deepcopy(graphs)
     for graph in graphs:
         count = len(graph["nodes"])
+        graph["source_count"] = count
         visible = dict((node, root) for root, node in graph["roots"])
         cache, forwards = {}, {}
         for node, (shape, _) in enumerate(graph["nodes"]):
@@ -305,8 +306,8 @@ def nominal_pointer_graphs(graphs):
 
         for node in range(count):
             shape, refs = graph["nodes"][node]
-            if json.loads(shape)[0] == 3:
-                graph["nodes"][node] = (shape, [nominal(refs[0])])
+            if json.loads(shape)[0] in (3, 5):
+                graph["nodes"][node] = (shape, [nominal(ref) for ref in refs])
     # Replacing pointer edges can make intermediate recursive tags equivalent.
     # Coalesce their now-unambiguous forwards too; all concrete layouts and
     # by-value edges remain present. Source dictionaries used by this campaign
@@ -371,10 +372,10 @@ def nominal_typedef_pair(source, a, b):
 
 
 def source_closure_proof(api, oracle, originals, native, output, actual_graph=None, constructor_owners=True):
-    """Exact ownership proof with GNU's nominal pointer-sharing contract.
+    """Exact ownership proof with nominal pointer/function citations.
 
     Concrete by-value graphs remain the source specification. Named tag
-    conflicts give pointer referents shared forwards; exhaustive reachability
+    conflicts give pointer/function referents forwards; exhaustive reachability
     still retains every concrete by-value dependent in its source child.
     Check complete graphs, bindings, visibility and physical multiplicities.
     """
@@ -408,12 +409,21 @@ def source_closure_proof(api, oracle, originals, native, output, actual_graph=No
             namespace.setdefault((space, name), []).append(identity)
         if kind == 8 and shape[-1] != "slice":
             enums.append((identity, shape[3]))
-    private = set()
-    for identities in namespace.values():
-        for index, left in enumerate(identities):
-            for right in identities[index + 1:]:
-                if not nominal_typedef_pair(source, representatives[left], representatives[right]):
-                    private.update((left, right))
+    frequency, offset = Counter(), 0
+    for graph in graphs:
+        frequency.update(node_classes[offset + node] for node in range(graph.get("source_count", len(graph["nodes"]))))
+        offset += len(graph["nodes"])
+    private, claimed = set(), {}
+    for name, identities in namespace.items():
+        if name[0] == 0:
+            winner = max(identities, key=frequency.__getitem__)
+            private.update(identity for identity in identities if identity != winner
+                           and not nominal_typedef_pair(source, representatives[winner], representatives[identity]))
+        else:
+            winner = identities[0]
+            if len(identities) > 1:
+                private.update(identities)
+        claimed[name] = winner
 
     def propagate():
         while True:
@@ -424,7 +434,6 @@ def source_closure_proof(api, oracle, originals, native, output, actual_graph=No
             private.update(new)
 
     propagate()
-    claimed = {name: identities[0] for name, identities in namespace.items()}
     for identity, values in enums:
         if identity not in private:
             if any((0, name) in claimed and claimed[(0, name)] != identity for name, _ in values):
@@ -501,9 +510,10 @@ def source_closure_proof(api, oracle, originals, native, output, actual_graph=No
         "originals": list(map(str, originals)), "native": str(native),
         "type_classes": len(expected["types"]), "private_classes": len(private),
         "physical_types": sum(actual_counts.values()), "bindings": len(actual["bindings"]),
-        "checks": ["exact complete graph with GNU nominal pointer references", "concrete by-value source closure",
+        "checks": ["exact complete graph with nominal pointer/function references", "concrete by-value source closure",
                    "global root visibility", "per-child root visibility", "exact namespace-dependent type multiplicity",
-                   "first shared enumerator claimant", "all variable/object/function bindings"],
+                   "most frequent ordinary definition, first on ties", "first shared enumerator claimant",
+                   "all variable/object/function bindings"],
     }, indent=2) + "\n")
 
 

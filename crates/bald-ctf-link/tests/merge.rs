@@ -353,14 +353,17 @@ fn mutually_dependent_concrete_candidates_can_resolve_together() {
 
 #[test]
 fn private_type_visibility_is_merged_within_each_translation_unit() {
-    let mut hidden = int(8);
+    let mut hidden = ty(b"int", Kind::Integer { size: 8, encoding: 0x0100_0040 });
     hidden.root = false;
-    let output = run(vec![input(b"a", vec![int(4), hidden]), input(b"b", vec![int(8)])]);
-    assert_eq!(output.entries.len(), 3);
-    assert!(output.entries[0].dictionary.types.is_empty());
+    let mut visible = hidden.clone();
+    visible.root = true;
+    let output = run(vec![input(b"a", vec![int(4), hidden]), input(b"b", vec![visible.clone()])]);
+    // GNU counts the hidden original too: the common 64-bit definition is
+    // shared, while a's visible 32-bit int shadows it in that child.
+    assert_eq!(output.entries.len(), 2);
+    assert_eq!(output.entries[0].dictionary.types, vec![visible]);
+    assert_eq!(output.entries[1].dictionary.types, vec![int(4)]);
     assert!(output.entries[1].dictionary.types[0].root);
-    assert!(!output.entries[1].dictionary.types[1].root);
-    assert!(output.entries[2].dictionary.types[0].root);
 }
 
 #[test]
@@ -444,12 +447,13 @@ fn redundant_variables_are_pruned_but_distinct_variable_types_are_preserved() {
     dict.variables.push(Binding { name: b"different".to_vec(), ty: TypeId(2) });
     dict.variables.push(Binding { name: b"variable-only".to_vec(), ty: TypeId(1) });
     let output = run(vec![source]);
-    let variables: Vec<_> = output
+    let mut variables: Vec<_> = output
         .entries
         .iter()
         .flat_map(|entry| &entry.dictionary.variables)
         .map(|binding| binding.name.as_slice())
         .collect();
+    variables.sort();
     assert_eq!(variables, vec![b"different".as_slice(), b"variable-only".as_slice()]);
 }
 
@@ -534,9 +538,9 @@ fn standalone_cu_names_do_not_create_empty_children_for_shared_types() {
 
 #[test]
 fn standalone_cu_names_are_preserved_when_types_require_children() {
-    let mut first = input(b"first.o", vec![int(4)]);
+    let mut first = input(b"first.o", vec![ty(b"s", Kind::Struct { size: 4, members: vec![] })]);
     first.container.entries[0].dictionary.cu_name = b"first.c".to_vec();
-    let mut second = input(b"second.o", vec![int(8)]);
+    let mut second = input(b"second.o", vec![ty(b"s", Kind::Struct { size: 8, members: vec![] })]);
     second.container.entries[0].dictionary.cu_name = b"second.c".to_vec();
     let output = run(vec![first, second]);
     assert_eq!(output.entries.len(), 3);

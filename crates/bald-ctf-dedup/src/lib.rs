@@ -7,6 +7,8 @@
 //! than rescanning the graph once per level of a deeply nested type.
 #![forbid(unsafe_code)]
 
+mod dag;
+
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 
@@ -56,6 +58,12 @@ pub fn partition_recording_shapes(graph: &Graph, limits: Limits) -> Result<(Part
 pub fn partition_from_shapes(graph: &Graph, limits: Limits, shapes: &InitialShapes) -> Result<Partition> {
     let incoming = incoming(graph, limits)?;
     ensure!(shapes.classes.len() == graph.types.len(), "CTF initial shape count differs from graph");
+    if shapes.count == graph.types.len() {
+        return Ok(singleton(graph.types.len()));
+    }
+    if let Some((partition, _)) = dag::partition(graph, &incoming, &shapes.classes) {
+        return Ok(partition);
+    }
     let mut blocks = vec![Vec::new(); shapes.count];
     for (node, &class) in shapes.classes.iter().enumerate() {
         blocks[class].push(node);
@@ -114,22 +122,32 @@ fn partition_with_shapes<S: BuildHasher>(
     let n = graph.types.len();
     // Hashing only indexes candidates: HashMap also compares every complete
     // shape for equality, so even deliberate hash collisions cannot merge types.
-    let mut seeds = HashMap::with_hasher(hasher);
-    let mut blocks: Vec<Vec<usize>> = Vec::new();
+    let mut seeds = HashMap::with_capacity_and_hasher(n, hasher);
     let mut class_of = Vec::with_capacity(n);
     for ty in &graph.types {
-        let next = blocks.len();
+        let next = seeds.len();
         let block = *seeds.entry(ty.shape()).or_insert(next);
-        if block == next {
-            blocks.push(Vec::new());
-        }
         class_of.push(block);
-        blocks[block].push(class_of.len() - 1);
     }
+    let count = seeds.len();
     drop(seeds);
-    let shapes = record.then(|| InitialShapes { classes: class_of.clone(), count: blocks.len() });
-    let (part, visits) = refine(incoming, class_of, blocks);
+    let shapes = record.then(|| InitialShapes { classes: class_of.clone(), count });
+    let (part, visits) = if count == n {
+        (singleton(n), 0)
+    } else if let Some(result) = dag::partition(graph, &incoming, &class_of) {
+        result
+    } else {
+        let mut blocks = vec![Vec::new(); count];
+        for (node, &class) in class_of.iter().enumerate() {
+            blocks[class].push(node);
+        }
+        refine(incoming, class_of, blocks)
+    };
     Ok((part, visits, shapes))
+}
+
+fn singleton(count: usize) -> Partition {
+    Partition { class_of: (0..count).collect(), classes: (0..count).map(|node| vec![node]).collect() }
 }
 
 fn refine(incoming: Incoming, mut class_of: Vec<usize>, blocks: Vec<Vec<usize>>) -> (Partition, usize) {
