@@ -34,9 +34,9 @@ pub struct Exports<'a> {
     /// Exported strong definitions replacing weak definitions in linked dylibs.
     pub strong_overrides: Vec<&'a [u8]>,
     pub exports: Vec<Export<'a>>,
-    /// MH_WEAK_DEFINES: the image exports a weak definition, or overrides
-    /// one a linked dylib exports, so dyld must coalesce against it.
-    pub weak_defines: bool,
+    /// The image exports weak definitions. Strong overrides also participate
+    /// in coalescing, but do not by themselves bind to weak definitions.
+    pub weak_exports: bool,
 }
 
 /// The image's exports. Executables export too: dyld resolves `dlsym`,
@@ -44,7 +44,7 @@ pub struct Exports<'a> {
 /// through its trie.
 pub fn collect<'a>(input: &ExportInputs<'a, '_>) -> Exports<'a> {
     if !input.mode.has_dyld() {
-        return Exports { exports: Vec::new(), strong_overrides: Vec::new(), weak_defines: false };
+        return Exports { exports: Vec::new(), strong_overrides: Vec::new(), weak_exports: false };
     }
     let mut exports = collect_exports(input);
     if !input.mode.is_dylib_like() {
@@ -72,8 +72,8 @@ pub fn collect<'a>(input: &ExportInputs<'a, '_>) -> Exports<'a> {
             .map(|export| export.name)
             .collect()
     };
-    let weak_defines = exports.iter().any(|export| export.weak) || !strong_overrides.is_empty();
-    Exports { strong_overrides, exports, weak_defines }
+    let weak_exports = exports.iter().any(|export| export.weak);
+    Exports { strong_overrides, exports, weak_exports }
 }
 
 fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {

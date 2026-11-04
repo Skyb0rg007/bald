@@ -39,6 +39,7 @@ fn replacing_an_input_definition_invalidates_cached_pdb_publics() {
     let mut symbols = Symbols {
         unresolved: FxHashSet::default(),
         local_import_publics: Vec::new(),
+        alias_publics: Vec::new(),
         absolutes: FxHashMap::default(),
         definitions: NameMap::from_groups(&[vec![(b"input".as_slice(), Def::from_input(1, out, 0, 1))]], |_, _| {}),
         local_rvas: vec![],

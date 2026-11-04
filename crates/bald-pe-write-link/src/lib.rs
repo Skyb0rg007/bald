@@ -431,6 +431,7 @@ fn link_output<'a>(
             import_slots: &import_addresses.slots,
             import_thunks: &import_addresses.thunks,
             symbols: opts.coff_symbols,
+            alias_publics: &symbols.alias_publics,
             referenced_only: !opts.gnu_symbols,
             discardable_long_names: !opts.gnu_symbols,
             warn_long_names: opts.warn_long_section_names,

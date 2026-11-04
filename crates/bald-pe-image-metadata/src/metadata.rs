@@ -598,7 +598,7 @@ fn import_publics(
         thunk_rvas: &imports.thunks,
     };
     let thunk_addresses = std::cell::OnceCell::<rustc_hash::FxHashSet<u64>>::new();
-    for &name in prepared.coff_weak_by_source.keys() {
+    for &name in prepared.coff_weak_by_source.keys().chain(symbols.alias_publics.iter()) {
         let source = symbols
             .definitions
             .get(name)

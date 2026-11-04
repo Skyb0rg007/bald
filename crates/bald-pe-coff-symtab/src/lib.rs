@@ -33,6 +33,8 @@ pub struct Inputs<'a> {
     /// The definitions resolution chose: an input's external symbol is
     /// listed only where it won, and the linker's own are listed too.
     pub definitions: &'a NameMap<'a, Def>,
+    /// Referenced /ALTERNATENAME symbols cloned from native fallback definitions.
+    pub alias_publics: &'a [&'a [u8]],
     pub absolutes: &'a FxHashMap<&'a [u8], u64>,
     pub unresolved: &'a FxHashSet<&'a [u8]>,
     /// Import address slots (`__imp_NAME`) and jump thunks (`NAME`) by name.
@@ -268,7 +270,7 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             })
             .collect()
     });
-    if aliases.is_empty() && paired_imports(inputs, table, referenced.as_ref()) {
+    if aliases.is_empty() && inputs.alias_publics.is_empty() && paired_imports(inputs, table, referenced.as_ref()) {
         return;
     }
     let mut linker: Vec<LinkerSymbol<'a>> = weak_symbols;
@@ -280,6 +282,14 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             linker.push((name, rva - base, number, kind));
         }
     };
+    for &name in inputs.alias_publics {
+        if aliases.insert(name)
+            && let Some(definition) = inputs.definitions.get(name)
+            && let Some((oi, si)) = definition.source()
+        {
+            place(Cow::Borrowed(name), definition.rva, Some(definition.out), inputs.objects[oi].symbols[si].sym_type);
+        }
+    }
     let synthetic: Vec<(&[u8], Def)> = inputs
         .definitions
         .par_iter()
@@ -316,7 +326,8 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     }
     if let Some(referenced) = &referenced {
         linker.retain(|(name, ..)| {
-            referenced.contains(name.as_ref())
+            aliases.contains(name.as_ref())
+                || referenced.contains(name.as_ref())
                 || name
                     .strip_prefix(b"__imp_")
                     .is_some_and(|bare| referenced.contains(bare) && inputs.import_thunks.contains_key(bare))
@@ -663,6 +674,7 @@ mod tests {
                 import_slots: &slots,
                 import_thunks: &thunks,
                 symbols: true,
+                alias_publics: &[],
                 referenced_only: case == 9,
                 discardable_long_names: false,
                 warn_long_names: warned,
@@ -760,6 +772,7 @@ mod tests {
             import_slots: &FxHashMap::default(),
             import_thunks: &FxHashMap::default(),
             symbols: true,
+            alias_publics: &[],
             referenced_only: false,
             discardable_long_names: false,
             warn_long_names: false,

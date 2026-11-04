@@ -97,6 +97,7 @@ fn main() {
         import_slots: &slots,
         import_thunks: &thunks,
         symbols: shape != "disabled",
+        alias_publics: &[],
         referenced_only: shape == "referenced",
         discardable_long_names: false,
         warn_long_names: false,

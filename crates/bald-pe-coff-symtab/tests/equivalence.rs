@@ -127,6 +127,7 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
             import_slots: &slots,
             import_thunks: &thunks,
             symbols: flags & 1 != 0,
+            alias_publics: &[],
             referenced_only: flags & 2 != 0,
             discardable_long_names: flags & 4 != 0,
             warn_long_names: flags & 8 != 0,

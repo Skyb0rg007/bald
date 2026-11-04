@@ -17,6 +17,8 @@ pub struct Symbols<'a> {
     pub public_sources: Option<Vec<Vec<usize>>>,
     /// Synthesized local IAT names that need publics but have no input section.
     pub local_import_publics: Vec<&'a [u8]>,
+    /// Referenced alternate names materialized at a native fallback definition.
+    pub alias_publics: Vec<&'a [u8]>,
     /// `/FORCE` diagnostics: duplicates and unresolved roots the link kept.
     pub warnings: Vec<String>,
 }
@@ -59,10 +61,15 @@ pub fn resolve_with_synthetics<'a>(
     let mut warnings = Vec::new();
     // Every object owns its local symbol slots; the ordered merge below
     // still resolves precedence and reproduces duplicate diagnostics.
+    let collect_aliases = (options.coff_symbols || prepared.debug_plan.as_ref().is_some_and(|p| p.has_pdb()))
+        && !prepared.directive_aliases.is_empty()
+        && objects.iter().any(|object| object.directive_values(b"alternatename").next().is_some());
     let pending: Vec<_> = objects
         .par_iter()
         .enumerate()
-        .map(|(index, object)| bald_pe_symbol_events::events(index, object, prepared, &options.command_absolute_values))
+        .map(|(index, object)| {
+            bald_pe_symbol_events::events(index, object, prepared, &options.command_absolute_values, collect_aliases)
+        })
         .collect();
     let groups: Vec<Vec<_>> = pending
         .par_iter()
@@ -103,13 +110,15 @@ pub fn resolve_with_synthetics<'a>(
                             return Some((index, first.source_object().unwrap()));
                         }
                     }
-                    Definition::Absolute(..) | Definition::Section(_) | Definition::Error(_) => {}
+                    Definition::Absolute(..) | Definition::Section(_) | Definition::Alias(_) | Definition::Error(_) => {
+                    }
                 }
                 None
             });
             (duplicate, publics)
         })
         .collect();
+    let mut alias_publics = Vec::new();
     let mut local_rvas = Vec::with_capacity(objects.len());
     let mut absolutes = FxHashMap::default();
     let command = objects.first().filter(|object| object.name == "<defsym>");
@@ -117,6 +126,7 @@ pub fn resolve_with_synthetics<'a>(
     for (object_index, (mut local, events)) in pending.into_iter().enumerate() {
         for (event_index, event) in events.into_iter().enumerate() {
             match event {
+                Definition::Alias(name) => alias_publics.push(name),
                 Definition::Error(error) => return Err(error),
                 Definition::Section(name) => {
                     if let Some(definition) = section_symbols::resolve(name, objects, prepared) {
@@ -219,6 +229,7 @@ pub fn resolve_with_synthetics<'a>(
     let mut symbols = Symbols {
         unresolved: FxHashSet::default(),
         local_import_publics: Vec::new(),
+        alias_publics,
         absolutes,
         definitions,
         local_rvas,
@@ -259,6 +270,25 @@ pub fn resolve_with_synthetics<'a>(
         &mut symbols.absolutes,
     );
     resolve_aliases(&mut symbols.definitions, &mut symbols.absolutes, prepared);
+    if collect_aliases {
+        let roots = std::iter::once(options.entry.as_bytes())
+            .chain(prepared.forced_symbols.iter().copied())
+            .chain(prepared.export_requests.iter().map(|request| request.target.as_slice()));
+        for root in roots {
+            if let Some((&name, _)) = prepared.alternate_by_source.get_key_value(root) {
+                symbols.alias_publics.push(name);
+            }
+        }
+        symbols.alias_publics.retain(|name| {
+            symbols
+                .definitions
+                .get(name)
+                .and_then(|d| d.source())
+                .is_some_and(|(oi, si)| objects[oi].symbol_name(&objects[oi].symbols[si]) != *name)
+        });
+        symbols.alias_publics.sort_unstable();
+        symbols.alias_publics.dedup();
+    }
     for &name in &prepared.forced_symbols {
         if !symbols.definitions.contains_key(name)
             && !symbols.absolutes.contains_key(name)

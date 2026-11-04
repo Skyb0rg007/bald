@@ -144,7 +144,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     // Addresses are final, so the exports are known now. Their trie is
     // mostly serial work, so it is encoded on its own thread while the
     // image is relocated and the other dyld blobs are built.
-    let Exports { strong_overrides, mut exports, mut weak_defines } = collect_exports(&ExportInputs {
+    let Exports { strong_overrides, mut exports, mut weak_exports } = collect_exports(&ExportInputs {
         objects: context.link.objects,
         placements: context.link.placements,
         sections: &image.out_secs,
@@ -173,7 +173,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         };
         let bytes = &context.link.names[name];
         let weak = dylib_weak_exports.contains(&context.link.names[target]);
-        weak_defines |= weak;
+        weak_exports |= weak;
         exports.push(bald_macho_dyld::Export {
             name: bytes,
             addr: ordinal.raw() as u64,
@@ -300,7 +300,8 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             symbols: EmitSymbols {
                 dyld,
                 export,
-                weak_defines,
+                weak_defines: weak_exports || !strong_overrides.is_empty(),
+                weak_exports,
                 common: &fixups.common_syms,
                 local_got_names: context.dynamic.local_got_names,
                 tlvp_names: context.dynamic.tlvp_names,

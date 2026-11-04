@@ -62,8 +62,10 @@ pub struct EmitSymbols<'a> {
     pub dyld: DyldBlobs,
     /// The encoded export trie.
     pub export: Vec<u8>,
-    /// MH_WEAK_DEFINES; see `bald_macho_exports::Exports::weak_defines`.
+    /// MH_WEAK_DEFINES: weak exports or strong overrides of dylib weak definitions.
     pub weak_defines: bool,
+    /// Weak exports also require MH_BINDS_TO_WEAK; strong overrides do not.
+    pub weak_exports: bool,
     pub common: &'a [CommonSymbol],
     pub local_got_names: &'a [NameId],
     pub tlvp_names: &'a [NameId],
@@ -297,6 +299,7 @@ fn emit_parts(
                 dyld,
                 export,
                 weak_defines,
+                weak_exports,
                 common,
                 local_got_names,
                 tlvp_names,
@@ -543,7 +546,7 @@ fn emit_parts(
                 install_name: &install_name,
                 dylib_uses,
                 weak_defines,
-                binds_to_weak: binds_to_weak || weak_defines,
+                binds_to_weak: binds_to_weak || weak_exports,
                 dylib_names: dylibs.iter().map(|dylib| dylib.install_name.clone()).collect(),
                 dylib_versions: dylibs
                     .iter()
