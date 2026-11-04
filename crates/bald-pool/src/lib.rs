@@ -149,6 +149,53 @@ pub fn effective_request(requested: Option<usize>) -> Option<usize> {
     requested.filter(|&n| std::thread::available_parallelism().map_or(true, |cpus| n < cpus.get()))
 }
 
+/// Whether the whole link is a few small relocatable objects and archives:
+/// one worker runs it faster than a pool, and with no pool to tear down,
+/// forking to hide teardown costs more than it saves. Reads at most 18 bytes
+/// of each of at most 8 inputs; anything else (libraries named by `-l`,
+/// shared objects, scripts, thin archives, bitcode) is not tiny.
+pub fn tiny_link(inputs: &[bald_args_common::Input<'_>]) -> bool {
+    use std::io::Read as _;
+    const ET_REL: u16 = 1;
+    if inputs.is_empty() || inputs.len() > PRODUCTION.tiny_link_max_inputs() {
+        return false;
+    }
+    let (mut total, mut loose) = (0u64, 0u64);
+    for input in inputs {
+        let path: &std::path::Path = match &input.kind {
+            bald_args_common::InputKind::File(path) => std::path::Path::new(path.as_ref()),
+            bald_args_common::InputKind::NativeFile(path) => path,
+            bald_args_common::InputKind::ScriptFile(_)
+            | bald_args_common::InputKind::Lib(_)
+            | bald_args_common::InputKind::Framework(_) => return false,
+        };
+        let Ok(mut file) = std::fs::File::open(path) else {
+            return false;
+        };
+        let Ok(metadata) = file.metadata() else {
+            return false;
+        };
+        let mut head = [0u8; 18];
+        if !metadata.is_file() || file.read_exact(&mut head).is_err() {
+            return false;
+        }
+        total = total.saturating_add(metadata.len());
+        if head.starts_with(b"!<arch>\n") {
+            continue;
+        }
+        let kind = if head[5] == 2 {
+            u16::from_be_bytes([head[16], head[17]])
+        } else {
+            u16::from_le_bytes([head[16], head[17]])
+        };
+        if !head.starts_with(b"\x7fELF") || kind != ET_REL {
+            return false;
+        }
+        loose = loose.saturating_add(metadata.len());
+    }
+    PRODUCTION.tiny_link(total, loose)
+}
+
 /// Workers to run the parallel phases with.
 pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) -> usize {
     if let Some(n) = requested {
