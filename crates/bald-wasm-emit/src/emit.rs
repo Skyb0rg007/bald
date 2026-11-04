@@ -129,11 +129,25 @@ pub struct Final<'a, 'b> {
     pub indirect_table: Option<u32>,
     /// The functions whose exports call them through a command wrapper.
     pub wrapper_ids: &'a HashMap<Ref, u32>,
+    /// Defined ABI helper indices, in pre-input symbol insertion order.
+    pub abi_exports: u8,
+    pub ctors_id: Option<u32>,
+    pub tls_id: Option<u32>,
     /// The constructors by priority, as `__wasm_call_ctors` calls them.
     pub constructors: &'a [(u32, Ref)],
 }
 impl Final<'_, '_> {
     pub fn append(&self, output: &mut Vec<u8>) -> Result<()> {
+        // The ABI definitions precede every input, whether their first use is
+        // an input relocation or an explicitly requested export.
+        let early = [
+            Some("__wasm_call_ctors"),
+            (!self.opts.pic()).then_some(self.opts.stack_pointer_name()),
+            self.opts.multithreaded().then_some(self.opts.tls_base_name()),
+            self.opts.multithreaded().then_some("__tls_size"),
+            self.opts.multithreaded().then_some("__tls_align"),
+            self.opts.multithreaded().then_some("__wasm_init_tls"),
+        ];
         let mut reader = Reader::new(output);
         reader.take(8)?;
         let mut sections = HashMap::new();
@@ -205,14 +219,18 @@ impl Final<'_, '_> {
         // As in wasm-ld, the global symbols come first, in the order their
         // names first appear in the inputs, then each input's local ones.
         let mut first_seen = HashMap::new();
+        let mut abi_used = [false; 6];
         let linker = |oi: usize| self.objects[oi].name.starts_with("<linker-");
         for (oi, object) in (self.objects.iter().enumerate()).filter(|&(oi, _)| self.active[oi] && !linker(oi)) {
             for (si, s) in object.symbols.iter().enumerate().filter(|(_, s)| !s.local()) {
                 let rank = object.symbol_rank(oi, si);
-                first_seen
-                    .entry(wrap::output_name(self.opts, s.name))
-                    .and_modify(|old| *old = std::cmp::min(*old, rank))
-                    .or_insert(rank);
+                let output_name = wrap::output_name(self.opts, s.name);
+                if output_name.starts_with("__")
+                    && let Some(i) = early.iter().position(|abi| *abi == Some(output_name))
+                {
+                    abi_used[i] |= self.values.get(&(oi, si)).is_some();
+                }
+                first_seen.entry(output_name).and_modify(|old| *old = std::cmp::min(*old, rank)).or_insert(rank);
             }
             // Legacy objects synthesize the ABI table while being read,
             // before symbols from the next input are inserted.
@@ -223,16 +241,26 @@ impl Final<'_, '_> {
             }
         }
         const TABLE: &str = "__indirect_function_table";
-        // These symbols are inserted before reading any input, even when
-        // the first reference occurs late in an object or archive member.
-        let early = [
-            Some("__wasm_call_ctors"),
-            (!self.opts.pic()).then_some(self.opts.stack_pointer_name()),
-            self.opts.multithreaded().then_some(self.opts.tls_base_name()),
-            self.opts.multithreaded().then_some("__tls_size"),
-            self.opts.multithreaded().then_some("__tls_align"),
-            self.opts.multithreaded().then_some("__wasm_init_tls"),
-        ];
+        for (i, abi) in early.iter().enumerate() {
+            let Some(abi) = abi else { continue };
+            if self.abi_exports & (1 << i) == 0 && !abi_used[i] {
+                continue;
+            }
+            let (kind, value) = match *abi {
+                "__wasm_call_ctors" => (0, self.ctors_id.map(u64::from)),
+                "__wasm_init_tls" => (0, self.tls_id.map(u64::from)),
+                _ => (2, self.synthetic_global_indices.get(*abi).copied()),
+            };
+            let Some(value) = value else { continue };
+            undefined_ids.insert((kind, *abi, value), count);
+            count += 1;
+            symtab.push(kind);
+            // wasm-ld's ABI definition owns visibility, independently of
+            // whether it is exported: only the stack pointer is default.
+            uint(&mut symtab, if *abi == self.opts.stack_pointer_name() { 0 } else { 4 });
+            uint(&mut symtab, value.try_into()?);
+            name(&mut symtab, abi);
+        }
         let rank = |r: &Ref| {
             let s = &self.objects[r.0].symbols[r.1];
             let name = wrap::output_name(self.opts, s.name);
@@ -256,10 +284,11 @@ impl Final<'_, '_> {
         // The linker's indirect function table, where an input names it, or
         // after the inputs' symbols.
         let table = self.indirect_table.filter(|_| {
-            !(symbols.iter()).any(|r| {
-                let s = &self.objects[r.0].symbols[r.1];
-                s.kind == 5 && s.name == TABLE
-            })
+            first_seen.contains_key(TABLE)
+                && !(symbols.iter()).any(|r| {
+                    let s = &self.objects[r.0].symbols[r.1];
+                    s.kind == 5 && s.name == TABLE
+                })
         });
         if table.is_some() {
             globals.push(None);

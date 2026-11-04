@@ -274,7 +274,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         emit_global_relocs,
         live_tags: &live_tags,
     })?;
-    let output_global_count = bald_wasm_image_sections::emit(bald_wasm_image_sections::Input {
+    let (output_global_count, abi_exports) = bald_wasm_image_sections::emit(bald_wasm_image_sections::Input {
         active: &active,
         features: &features,
         synthetic_globals,
@@ -769,6 +769,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             dynamic_got: &dynamic_got,
             indirect_table: tables.indirect,
             wrapper_ids: &wrapper_ids,
+            abi_exports,
+            ctors_id: emit_ctors.then_some(ctors_id),
+            tls_id,
             constructors: &constructors,
         }
         .append(&mut output)?;

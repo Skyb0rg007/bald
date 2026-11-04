@@ -205,3 +205,39 @@ fn emit_relocs_export_table_alone_adds_no_table_symbol() {
     assert_eq!(expected, ["0 0x4 add"]);
     assert_eq!(linking_symbols(&bald), expected);
 }
+
+/// ABI definitions must also exist when their only use is an output export.
+/// Shared-memory TLS helpers have the same pre-input ordering as constructors.
+#[test]
+fn emit_relocs_export_only_abi_definitions_follow_reference() {
+    let Some(temp) = setup() else { return };
+    for (index, options) in [
+        vec!["--export=__wasm_call_ctors", "--export=__stack_pointer"],
+        vec![
+            "--shared-memory",
+            "--no-check-features",
+            "--export=__tls_size",
+            "--export=__tls_align",
+            "--export=__wasm_init_tls",
+        ],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = temp.path().join(index.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let lib = compile(&dir, "lib", "int add(int a, int b) { return a + b; }\n");
+        let args = [vec!["--emit-relocs", "--no-entry"], options].concat();
+        let (reference, bald) = link_both(&dir, &args, &[lib]);
+        assert_eq!(linking_symbols(&bald), linking_symbols(&reference), "{args:?}");
+    }
+    let dir = temp.path().join("dead-reference");
+    std::fs::create_dir_all(&dir).unwrap();
+    let lib = compile(
+        &dir,
+        "lib",
+        "void __wasm_call_ctors(void); void unused(void) { __wasm_call_ctors(); }\nint add(int a, int b) { return a + b; }\n",
+    );
+    let (reference, bald) = link_both(&dir, &["--emit-relocs", "--no-entry", "--export=add"], &[lib]);
+    assert_eq!(linking_symbols(&bald), linking_symbols(&reference));
+}
