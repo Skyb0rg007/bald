@@ -4,7 +4,7 @@ pub mod write;
 use anyhow::{Result, bail};
 use bald_elf_types::{Arch, SHF_ALLOC, SHT_REL, SHT_RELA};
 use bald_input_types::{FileRef, InputSectionId, SectionRelocationId};
-use bald_layout_dynamic_inputs::{Group, Groups};
+use bald_layout_dynamic_inputs::{Group, Groups, Source};
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::{OutSecs, ScriptItem, ScriptSecPlan};
 use bald_layout_types::{AuthDataSites, DynInfo, IpltTable};
@@ -82,11 +82,17 @@ pub fn configure<'link>(
     let mut removed = 0;
     for source in sources {
         let object = files[source.file().index()];
-        let Some(selected) =
-            bald_script_relocation_inputs::placement(script, cx.arch, object, source.section().index(), files[0])
-        else {
-            continue;
+        let selected =
+            bald_script_relocation_inputs::placement(script, cx.arch, object, source.section().index(), files[0]);
+        let orphan_name = if selected.is_none() && info.metadata.no_combreloc {
+            let name = bald_script_relocation_inputs::name(cx.arch, object, source.section().index());
+            script.place(files[0].origin.source(files[0].name), &name, SHF_ALLOC).is_none().then_some(name)
+        } else {
+            None
         };
+        if selected.is_none() && orphan_name.is_none() {
+            continue;
+        }
         let mut subset = vec![Vec::new(); files.len()];
         subset[source.file().index()]
             .extend(cx.sites[source.file().index()].iter().copied().filter(|s| s.section() == source.section()));
@@ -139,7 +145,7 @@ pub fn configure<'link>(
             bail!("GNU per-input dynamic-relocation claims cannot mix with Android packed relocations");
         }
         let payload = match selected {
-            Place::Into { name, rank, .. } => {
+            Some(Place::Into { name, rank, .. }) => {
                 let plan = plans
                     .iter()
                     .find(|p| p.items.iter().any(|i| matches!(i, ScriptItem::RelocationSlot { spec } if *spec == rank)))
@@ -166,16 +172,57 @@ pub fn configure<'link>(
                 });
                 Some(id)
             }
-            Place::Discard => None,
+            Some(Place::Discard) => None,
+            None => {
+                let name = orphan_name.unwrap();
+                if let Some(group) = groups.groups.iter_mut().find(|group| {
+                    matches!(group.source, Source::Orphan(_))
+                        && group.section.is_some_and(|id| outsecs.secs[id].name.as_ref() == name.as_slice())
+                }) {
+                    let Source::Orphan(sources) = &mut group.source else { unreachable!() };
+                    sources.push(source);
+                    group.count += count;
+                    group.relative += relative;
+                    outsecs.secs[group.section.unwrap()].size += count * stride;
+                    removed += count;
+                    removed_relative += relative;
+                    continue;
+                }
+                let id = outsecs.add_unique(&name, SHF_ALLOC, if cx.arch.uses_rela() { SHT_RELA } else { SHT_REL });
+                outsecs.secs[id].size = count * stride;
+                outsecs.secs[id].entsize = stride;
+                outsecs.secs[id].set_generated_alignment(cx.arch.word_size());
+                groups.groups.push(Group { source: Source::Orphan(vec![source]), section: Some(id), count, relative });
+                removed += count;
+                removed_relative += relative;
+                continue;
+            }
         };
-        groups.groups.push(Group { source: Some(source), section: payload, count, relative });
+        groups.groups.push(Group { source: Source::Input(source), section: payload, count, relative });
         removed += count;
         removed_relative += relative;
     }
-    if let Some(group) = got::configure(script, files[0], outsecs, plans, &mut replacements, cx.got_counts)? {
-        removed += group.count;
-        removed_relative += group.relative;
-        groups.groups.push(group);
+    let copies = |readonly| {
+        info.metadata.copies.iter().filter(|c| !c.duplicate && c.readonly == readonly).count() as u64
+            + info
+                .metadata
+                .copy_aliases
+                .iter()
+                .filter(|a| a.copy_record && info.metadata.copies[a.copy.index()].readonly == readonly)
+                .count() as u64
+    };
+    for (source, count, relative) in [
+        (Source::Got, cx.got_counts.0, cx.got_counts.1),
+        (Source::Copy { readonly: false }, copies(false), 0),
+        (Source::Copy { readonly: true }, copies(true), 0),
+    ] {
+        if let Some(group) =
+            got::configure(script, files[0], outsecs, plans, &mut replacements, (cx.arch, source, count, relative))?
+        {
+            removed += group.count;
+            removed_relative += group.relative;
+            groups.groups.push(group);
+        }
     }
     if groups.groups.is_empty() {
         return Ok(());

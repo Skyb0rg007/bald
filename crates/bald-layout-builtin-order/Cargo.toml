@@ -15,3 +15,6 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-layout-section-init = { path = "../bald-layout-section-init" }

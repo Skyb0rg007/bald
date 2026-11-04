@@ -13,3 +13,24 @@ fn gnu_shared_and_executable_bound_sets_follow_target_scripts() {
         }
     }
 }
+
+#[test]
+fn replacing_gnu_scripts_must_provide_their_own_array_bounds() {
+    for lld in [false, true] {
+        for standard in [false, true] {
+            let policy = Policy { arch: Some(Arch::X86_64), lld, standard, tls: false };
+            for name in [
+                b"__preinit_array_start".as_slice(),
+                b"__preinit_array_end",
+                b"__init_array_start",
+                b"__init_array_end",
+                b"__fini_array_start",
+                b"__fini_array_end",
+            ] {
+                assert_eq!(policy.defines_image(name, false, false, false), lld || standard);
+                assert_eq!(policy.defines_image(name, true, true, true), lld);
+            }
+            assert!(policy.defines(b"_GLOBAL_OFFSET_TABLE_"));
+        }
+    }
+}

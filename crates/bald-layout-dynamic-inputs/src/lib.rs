@@ -3,10 +3,28 @@ pub mod diagnostics;
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::OutputSectionId;
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Source {
+    Input(InputSectionId),
+    /// Unmatched GNU nocombreloc inputs coalesced by generated section name.
+    Orphan(Vec<InputSectionId>),
+    Got,
+    Copy {
+        readonly: bool,
+    },
+}
+impl Source {
+    pub fn inputs(&self) -> &[InputSectionId] {
+        match self {
+            Self::Input(section) => std::slice::from_ref(section),
+            Self::Orphan(sections) => sections,
+            Self::Got | Self::Copy { .. } => &[],
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Group {
-    /// None identifies the linker's generated GOT relocation input.
-    pub source: Option<InputSectionId>,
+    pub source: Source,
     /// None for a discarded generated relocation input.
     pub section: Option<OutputSectionId>,
     pub count: u64,

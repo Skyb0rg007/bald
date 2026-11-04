@@ -313,6 +313,23 @@ pub fn positions(
             }
         }
         let mut at = insert_after(&list, commands, after, &statement_of);
+        // Loader relocation orphans extend the general relocation run. PLT
+        // records belong to DT_JMPREL, so they cannot split that run.
+        if class == Class::Rel
+            && o.size != 0
+            && !matches!(o.name.as_ref(), b".rela.plt" | b".rel.plt" | b".rela.iplt" | b".rel.iplt")
+            && let Some(plt) = list.iter().position(|entry| {
+                matches!(entry, Entry::Command(index) if matches!(&commands[*index],
+                    Command::Output(output) if matches!(output.name.as_bytes(), b".rela.plt" | b".rel.plt")))
+            })
+        {
+            let previous = list[..plt].iter().rev().copied().find(|entry| match entry {
+                Entry::Orphan(_) => true,
+                Entry::Command(index) => matches!(&commands[*index], Command::Output(_) | Command::Discard(_)),
+            });
+            at = at.min(insert_after(&list, commands, previous, &statement_of));
+        }
+
         // The named rodata hold precedes notes already orphaned into its
         // class, independently of which input object supplied them first.
         if o.name.as_ref() == b".rodata"

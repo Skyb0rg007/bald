@@ -5363,6 +5363,7 @@ dependencies = [
  "bald-layout-default-names",
  "bald-layout-insert-contract",
  "bald-layout-merge-types",
+ "bald-layout-section-init",
 ]
 
 [[package]]
@@ -5531,6 +5532,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-memtag",
  "bald-address-domains",
+ "bald-elf-arch-dynamic",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-bin-script",

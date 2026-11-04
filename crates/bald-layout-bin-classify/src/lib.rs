@@ -336,7 +336,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             continue;
         }
         let Some(in_name) =
-            classified_name(storage, obj, shndx, strip_debug, &mut stack_exec, naming, &mut warning_secs)?
+            classified_name(storage, obj, shndx, strip_debug, &mut stack_exec, (naming, script), &mut warning_secs)?
         else {
             continue;
         };
@@ -645,7 +645,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
             continue;
         }
         let Some(in_name) =
-            classified_name(storage, obj, shndx, strip_debug, &mut fb.stack_exec, naming, &mut warning_secs)?
+            classified_name(storage, obj, shndx, strip_debug, &mut fb.stack_exec, (naming, script), &mut warning_secs)?
         else {
             continue;
         };

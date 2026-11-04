@@ -62,6 +62,12 @@ impl Policy {
             b"_SDA_BASE_" => self.arch == Some(Arch::Ppc32),
             b".TOC." => self.arch.is_some_and(Arch::is_ppc64),
             b"__global_pointer$" => self.arch.is_some_and(Arch::is_riscv),
+            b"__init_array_start"
+            | b"__init_array_end"
+            | b"__fini_array_start"
+            | b"__fini_array_end"
+            | b"__preinit_array_start"
+            | b"__preinit_array_end" => self.lld || self.standard,
             b"__dso_handle" => self.lld,
             b"_TLS_MODULE_BASE_" => self.lld || self.tls,
             b"__etext" => !self.lld,

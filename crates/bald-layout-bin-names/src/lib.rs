@@ -810,7 +810,7 @@ pub fn classified_name<'link>(
     shndx: usize,
     strip_debug: DebugOutput,
     stack_exec: &mut bool,
-    naming: OrphanNaming,
+    (naming, script): (OrphanNaming, Option<&bald_script_sections::Sections>),
     warning_secs: &mut Vec<(SectionId, LinkWarning<'link>)>,
 ) -> Result<Option<&'link [u8]>> {
     let shdr = &obj.sections[shndx];
@@ -842,10 +842,29 @@ pub fn classified_name<'link>(
             if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
                 *stack_exec = true;
             }
-            return Ok(None);
+            if !explicit_stack_note(script, obj, shndx, naming.lld) {
+                return Ok(None);
+            }
         }
     }
     Ok(Some(in_name))
+}
+/// GNU scripts may explicitly collect the otherwise discarded stack marker.
+#[cold]
+pub fn explicit_stack_note(
+    script: Option<&bald_script_sections::Sections>,
+    object: &ObjectFile<'_>,
+    shndx: usize,
+    lld: bool,
+) -> bool {
+    !lld && object.sections[shndx].sh_flags & SHF_EXCLUDE == 0
+        && object.section_name(&object.sections[shndx]) == b".note.GNU-stack"
+        && script.is_some_and(|script| {
+            matches!(
+                script_place::<false>(script, object, b".note.GNU-stack", object.sections[shndx].sh_flags),
+                Some(bald_script_sections::Place::Into { .. })
+            )
+        })
 }
 /// GNU partial-link default-script classification.
 pub fn named_by_relocatable_script(name: &[u8]) -> bool {

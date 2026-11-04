@@ -45,10 +45,10 @@ pub fn emit<'link>(
     dynamic: RelocationInfo<'_>,
     groups: &Groups,
 ) -> Result<()> {
-    let claimed: FxHashSet<_> = groups.groups.iter().filter_map(|g| g.source).collect();
+    let claimed: FxHashSet<_> = groups.groups.iter().flat_map(|g| g.source.inputs().iter().copied()).collect();
     let sites = subset(layout.abs64_sites, |source| !claimed.contains(&source));
     let auth = auth_subset(layout.auth_data_sites, |source| !claimed.contains(&source));
-    if let Some(group) = groups.groups.iter().find(|g| g.source.is_none()) {
+    if groups.groups.iter().any(|g| g.source.inputs().is_empty()) {
         super::got::emit(
             out,
             files,
@@ -56,7 +56,6 @@ pub fn emit<'link>(
             RelocationLayout { abs64_sites: &sites, auth_data_sites: auth.as_ref(), ..layout },
             dynamic,
             groups,
-            group,
         )?;
     } else {
         bald_output_dyn_relocs::write_dynamic(
@@ -72,12 +71,25 @@ pub fn emit<'link>(
     shadow[groups.pool].sh_type =
         if layout.arch.uses_rela() { bald_elf_types::SHT_RELA } else { bald_elf_types::SHT_REL };
     for group in &groups.groups {
-        let Some(source) = group.source else { continue };
+        let sources = group.source.inputs();
+        if sources.is_empty() {
+            continue;
+        }
         let Some(id) = group.section.filter(|&id| !layout.outsecs[id].is_nobits()) else {
             continue;
         };
-        let sites = subset(layout.abs64_sites, |input| input == source);
-        let auth = auth_subset(layout.auth_data_sites, |input| input == source);
+        let (sites, auth) = if let [source] = sources {
+            (
+                subset(layout.abs64_sites, |input| input == *source),
+                auth_subset(layout.auth_data_sites, |input| input == *source),
+            )
+        } else {
+            let sources: FxHashSet<_> = sources.iter().copied().collect();
+            (
+                subset(layout.abs64_sites, |input| sources.contains(&input)),
+                auth_subset(layout.auth_data_sites, |input| sources.contains(&input)),
+            )
+        };
         let bytes = group.count * layout.arch.reloc_entry_size();
         shadow[groups.pool].size = bytes;
         let mut scratch = vec![0; usize::try_from(bytes)?];

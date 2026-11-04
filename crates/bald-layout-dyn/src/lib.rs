@@ -499,22 +499,23 @@ pub fn build_dynamic_shape(
         && !opts.output.lld
         && let Some(info) = dyn_info.as_mut()
     {
-        let got_counts = if opts.output.arch == bald_elf_types::Arch::X86 {
-            {
-                let relative = if relr.enabled { 0 } else { got_relative };
-                let tls = bald_layout_dyn_got::count_tls_relocations(
-                    &got,
-                    opts.output.shared,
-                    opts.output.shared || info.layout.interp_sec.is_some(),
-                    |target| {
-                        matches!(target, bald_got_types::GotTarget::Global(g)
-                            if global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
-                    },
-                );
-                (relative + got.import_slot_count(&info.metadata.glob_dat) as u64 + tls, relative)
-            }
-        } else {
+        // Authenticated and tagged/packed GOT records retain their existing
+        // architecture-specific pool until their ownership can be counted separately.
+        let got_counts = if !got.authenticated().is_empty() || relr.enabled && info.layout.memtag_globals.is_some() {
             (0, 0)
+        } else {
+            let relative = if relr.enabled { 0 } else { got_relative - if pic { ifunc_got } else { 0 } };
+            let tls = bald_layout_dyn_got::count_tls_relocations(
+                &got,
+                opts.output.shared,
+                (opts.output.shared || info.layout.interp_sec.is_some())
+                    && (opts.output.shared || !(opts.output.arch.is_riscv() || opts.output.arch.is_arm())),
+                |target| {
+                    matches!(target, bald_got_types::GotTarget::Global(g)
+                        if global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
+                },
+            );
+            (relative + got.import_slot_count(&info.metadata.glob_dat) as u64 + tls + ifunc_got, relative)
         };
         bald_layout_dyn_claims::configure(
             opts.script,

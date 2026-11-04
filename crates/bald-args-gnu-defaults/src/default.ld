@@ -16,8 +16,10 @@ SECTIONS
   .gnu.version : { *(.gnu.version) }
   .gnu.version_d : { *(.gnu.version_d) }
   .gnu.version_r : { *(.gnu.version_r) }
-  .rela.dyn : { *(.rela.*) }
-  .rel.dyn : { *(.rel.*) }
+  .rela.dyn : { *(.rela.init .rela.text .rela.text.* .rela.fini .rela.rodata .rela.rodata.* .rela.data.rel.ro* .rela.data .rela.data.* .rela.tdata* .rela.tbss* .rela.ctors .rela.dtors .rela.got .rela.bss* .rela.ifunc .rela.dyn) }
+  .rel.dyn : { *(.rel.init .rel.text .rel.text.* .rel.fini .rel.rodata .rel.rodata.* .rel.data.rel.ro* .rel.data .rel.data.* .rel.tdata* .rel.tbss* .rel.ctors .rel.dtors .rel.got .rel.bss* .rel.ifunc .rel.dyn) }
+  .rela.plt : { *(.rela.plt .rela.iplt) }
+  .rel.plt : { *(.rel.plt .rel.iplt) }
   . = ALIGN(CONSTANT(MAXPAGESIZE));
   .init : { KEEP(*(.init)) }
   .plt : { *(.plt .iplt) }
@@ -40,6 +42,7 @@ SECTIONS
   .fini_array : { PROVIDE_HIDDEN(__fini_array_start = .); KEEP(*(SORT_BY_INIT_PRIORITY(.fini_array.*) SORT_BY_INIT_PRIORITY(.dtors.*))) KEEP(*(.fini_array)) PROVIDE_HIDDEN(__fini_array_end = .); }
   .ctors : { KEEP(*(.ctors)) }
   .dtors : { KEEP(*(.dtors)) }
+  .jcr : { KEEP(*(.jcr)) }
   .data.rel.ro : { *(.data.rel.ro .data.rel.ro.*) }
   .dynamic : { *(.dynamic) }
   .got : { *(.got .igot) }
@@ -48,7 +51,7 @@ SECTIONS
   .data : { *(.data .data.* .gnu.linkonce.d.*) }
   _edata = .; PROVIDE(edata = .);
   __bss_start = .;
-  .bss : { *(.bss .bss.* .gnu.linkonce.b.*) *(COMMON) }
+  .bss : { *(.dynbss) *(.bss .bss.* .gnu.linkonce.b.*) *(COMMON) }
   . = ALIGN(8); _end = .; PROVIDE(end = .);
   . = DATA_SEGMENT_END(.);
   .comment 0 : { *(.comment) }

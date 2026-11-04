@@ -44,7 +44,7 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
     } else {
         u32::from(s.rank)
     };
-    (rank, nobits, abi_tie_rank(&s.name, s.flags, lld))
+    (rank, nobits, abi_tie_rank(s, lld))
 }
 
 /// The read-only unwind tables' order. GNU ld 2.44's default script lists
@@ -70,21 +70,22 @@ fn unwind_place(name: &[u8], lld: bool) -> Option<(u32, u8)> {
     })
 }
 
-fn abi_tie_rank(name: &[u8], flags: u64, lld: bool) -> u8 {
-    if flags & SHF_TLS != 0 {
+fn abi_tie_rank(section: &OutputSection, lld: bool) -> u8 {
+    if section.flags & SHF_TLS != 0 {
         // Initialized TLS follows the rank-29 unwind tables and precedes
         // .tbss.
         return 8;
     }
-    match name {
+    match section.name.as_ref() {
         // Keep the TOC directly after the GOT, within reach of GOT+0x8000.
         b".got" => 1,
         b".got2" => 2,
         b".toc" => 3,
         // lld makes its build ID, memtag, package and property notes after
-        // every input section, in that order: the property note last, so a
+        // every input section, in that order. Input package notes retain
+        // their input order; the property note is last, so a
         // glibc program's ABI tag and build ID share one PT_NOTE.
-        b".note.package" if lld => 1,
+        b".note.package" if lld && !section.inputs.any() => 1,
         b".note.gnu.property" if lld => 2,
         _ => 0,
     }
@@ -180,7 +181,28 @@ pub fn sort_execute_only(sections: &[OutputSection], order: &mut [OutputSectionI
 
 #[cfg(test)]
 mod tests {
-    use super::unwind_place;
+    use super::{sort, unwind_place};
+    use bald_layout_merge_types::OutputSectionId;
+
+    #[test]
+    fn input_package_notes_precede_generated_build_ids_but_synthetic_packages_follow() {
+        let mut notes: Vec<_> =
+            [b".note.ABI-tag".as_slice(), b".note.package", b".note.gnu.build-id", b".note.gnu.property"]
+                .into_iter()
+                .map(|name| {
+                    bald_layout_section_init::empty_section(name, bald_elf_types::SHF_ALLOC, bald_elf_types::SHT_NOTE)
+                })
+                .collect();
+        // Both ABI/package records came from the input files.
+        notes[0].inputs.add_ordinary();
+        notes[1].inputs.add_ordinary();
+        let mut order: Vec<_> = (0..notes.len()).map(OutputSectionId::from_usize_unchecked).collect();
+        sort(&notes, &mut order, true, false, bald_elf_types::EM_AARCH64);
+        assert_eq!(order.iter().map(|id| id.index()).collect::<Vec<_>>(), [0, 1, 2, 3]);
+        notes[1].inputs = notes[2].inputs;
+        sort(&notes, &mut order, true, false, bald_elf_types::EM_AARCH64);
+        assert_eq!(order.iter().map(|id| id.index()).collect::<Vec<_>>(), [0, 2, 1, 3]);
+    }
 
     #[test]
     fn unwind_tables_follow_each_personality() {
