@@ -2,6 +2,38 @@ use bald_env::WorkerConfig;
 use bald_pool::{sized_builder, threads};
 use bald_pool_policy::MAX_THREADS;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_one_worker_stays_explicit_on_a_single_cpu() {
+    // Affinity is thread-local on Linux. A disposable thread isolates this
+    // controlled one-CPU host view from the parallel test runner.
+    std::thread::spawn(|| {
+        // SAFETY: cpu_set_t is an integer bitset with a valid zero mask.
+        let mut allowed: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+        // SAFETY: allowed points to a writable cpu_set_t of the supplied size.
+        assert_eq!(unsafe { libc::sched_getaffinity(0, std::mem::size_of_val(&allowed), &mut allowed) }, 0);
+        let cpu = (0..libc::CPU_SETSIZE as usize)
+            // SAFETY: every candidate index is within cpu_set_t's bitset.
+            .find(|&cpu| unsafe { libc::CPU_ISSET(cpu, &allowed) })
+            .expect("the test thread has an allowed CPU");
+        // SAFETY: allowed is a valid initialized bitset and cpu is in range.
+        unsafe {
+            libc::CPU_ZERO(&mut allowed);
+            libc::CPU_SET(cpu, &mut allowed);
+        }
+        // SAFETY: pid 0 changes only this disposable thread's affinity.
+        assert_eq!(unsafe { libc::sched_setaffinity(0, std::mem::size_of_val(&allowed), &allowed) }, 0);
+        assert_eq!(std::thread::available_parallelism().unwrap().get(), 1);
+        let requested = bald_pool::effective_request(Some(1));
+        assert_eq!(requested, Some(1));
+        assert!(!bald_pool::allows_automatic_route(WorkerConfig::default(), requested));
+        assert_eq!(threads(WorkerConfig::default(), requested), 1);
+        assert_eq!(bald_pool::effective_request(Some(usize::MAX)), None);
+    })
+    .join()
+    .unwrap();
+}
+
 #[test]
 fn huge_embedding_requests_are_bounded_before_any_pool_allocation() {
     let config = WorkerConfig::default();

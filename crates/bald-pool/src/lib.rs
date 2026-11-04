@@ -145,8 +145,10 @@ pub fn allows_automatic_route(environment: bald_env::WorkerConfig, requested: Op
 /// router picks better per-phase widths than all CPUs (SMT siblings slow the
 /// memory-bound phases), never wider than requested: such a request routes
 /// automatically. Smaller requests, which limit CPU use, are kept exactly.
+/// One worker always stays explicit: automatic routing cannot use fewer, and
+/// checking host capacity would add unnecessary topology and cgroup probes.
 pub fn effective_request(requested: Option<usize>) -> Option<usize> {
-    requested.filter(|&n| std::thread::available_parallelism().map_or(true, |cpus| n < cpus.get()))
+    requested.filter(|&n| n == 1 || std::thread::available_parallelism().map_or(true, |cpus| n < cpus.get()))
 }
 
 /// Whether the whole link is a few small relocatable objects and archives:
