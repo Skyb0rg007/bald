@@ -82,9 +82,24 @@ pub(super) fn count<'link>(
     if layout.synthetic.eh_hdr_sec.is_none() || layout.synthetic.eh.table == Table::Omit {
         return Ok(None);
     }
+    let eh = bald_output_apply_eh::EhLayout::new(layout, resolution);
+    if layout.target.lld {
+        // LLD writes one row per distinct address. Collect them in walk
+        // order and count distinct ones by a parallel sort, rather than
+        // probing a set with every address on one thread.
+        let mut pcs = Vec::with_capacity(layout.synthetic.eh.fde_count);
+        bald_output_apply_eh::fde_locations(files, eh, |pc, _| {
+            pcs.push(pc);
+            Ok(())
+        })?;
+        use rayon::prelude::*;
+        pcs.par_sort_unstable();
+        pcs.dedup();
+        return Ok(Some(pcs.len()));
+    }
     let mut seen = FxHashSet::with_capacity_and_hasher(layout.synthetic.eh.fde_count, Default::default());
-    bald_output_apply_eh::fde_locations(files, bald_output_apply_eh::EhLayout::new(layout, resolution), |pc, _| {
-        if !seen.insert(pc) && !layout.target.lld {
+    bald_output_apply_eh::fde_locations(files, eh, |pc, _| {
+        if !seen.insert(pc) {
             bail!("overlapping FDEs in .eh_frame");
         }
         Ok(())
