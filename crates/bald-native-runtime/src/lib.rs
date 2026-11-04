@@ -186,7 +186,8 @@ fn run(
     // fork to hide: the fork would cost more than it saves.
     // A requested width is an upper bound: one worker is the fastest width
     // for a tiny link however many were asked for.
-    let tiny = one_shot && pool::tiny_link(&parsed.common.inputs);
+    let tiny =
+        one_shot && (parsed.common.threads != Some(1) || parsed.common.fork) && pool::tiny_link(&parsed.common.inputs);
     let tiny_unforked = tiny && parsed.common.fork;
     if tiny {
         parsed.common.fork = false;
