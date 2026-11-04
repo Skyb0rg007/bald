@@ -26,6 +26,7 @@ OPTIONS:
     --defsym <s=e>  Define symbol s as the script expression e (s = e;)
     --allow-multiple-definition  Keep the first of duplicated symbols
     --no-undefined, -z defs  Error on undefined symbols in -shared links
+    --no-demangle   Do not demangle symbol names
     --compress-debug-sections=[none|zlib|zlib-gabi|zstd]  Debug-section compression
     -z relro        Create a GNU_RELRO program header (default)
     -z norelro      Do not create a GNU_RELRO program header

@@ -6022,6 +6022,7 @@ name = "bald-layout-orphan-diagnostics"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-address-domains",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-elf-types",
@@ -6031,6 +6032,7 @@ dependencies = [
  "bald-layout-default-names",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-output-section-bits",
  "bald-script-sections",
 ]
 

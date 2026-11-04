@@ -73,11 +73,26 @@ pub fn report(
     } else {
         // Empty backend inputs depend on the target and output kind.
         let x86 = matches!(opts.arch, Arch::X86 | Arch::X86_64);
-        let pic_only = matches!(opts.arch, Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv32 | Arch::Riscv64);
+        let ppc64 = matches!(opts.arch, Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc64Be);
+        let pic_only = ppc64
+            || matches!(
+                opts.arch,
+                Arch::Aarch64
+                    | Arch::Aarch64Be
+                    | Arch::Riscv32
+                    | Arch::Riscv64
+                    | Arch::Riscv32Be
+                    | Arch::Riscv64Be
+                    | Arch::S390x
+            );
         // ARM creates GOT inputs only on demand; emitted ones are already
         // present in outsecs, unlike x86's unconditional backend inputs.
-        if (!pic_only || opts.pic) && opts.arch != Arch::Arm {
-            names.extend([b".got".as_slice(), b".got.plt"]);
+        if (!pic_only || opts.pic) && !matches!(opts.arch, Arch::Arm | Arch::ArmBe) {
+            names.push(b".got");
+            // PPC64's lazy slots live in .plt, never in .got.plt.
+            if !ppc64 {
+                names.push(b".got.plt");
+            }
             names.push(if opts.arch.uses_rela() { b".rela.got" } else { b".rel.got" });
         }
         if x86 && opts.pic {
@@ -86,6 +101,10 @@ pub fn report(
         if !pic_only && (!x86 || !opts.pic) {
             names.extend([b".iplt".as_slice(), b".igot.plt"]);
             names.push(if opts.arch.uses_rela() { b".rela.iplt" } else { b".rel.iplt" });
+        } else if ppc64 {
+            // Both PPC64 ABIs create these stub inputs even without IFUNCs,
+            // but no .igot.plt. s390x creates no empty IPLT inputs.
+            names.extend([b".iplt".as_slice(), b".rela.iplt"]);
         }
     }
     names.sort_unstable();
