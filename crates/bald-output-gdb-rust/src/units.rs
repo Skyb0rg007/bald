@@ -90,6 +90,7 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
             name: None,
             linkage: None,
             external: false,
+            main: false,
             scope: matches!(
                 tag,
                 gimli::DW_TAG_namespace
@@ -117,6 +118,9 @@ pub(super) fn decode<'a>(dwarf: &Dwarf<Read<'a>>, requested: &Unit) -> Result<Pa
                 gimli::DW_AT_name => node.name = Some(dwarf.attr_string(&unit, attr.value())?.slice()),
                 gimli::DW_AT_linkage_name | gimli::DW_AT_MIPS_linkage_name => {
                     node.linkage = Some(dwarf.attr_string(&unit, attr.value())?.slice());
+                }
+                gimli::DW_AT_main_subprogram => {
+                    node.main = attr.value() == AttributeValue::Flag(true);
                 }
                 gimli::DW_AT_external => {
                     let AttributeValue::Flag(value) = attr.value() else {

@@ -9,6 +9,14 @@ impl LinkStorage {
             .unwrap_or_else(|e| e.into_inner())
             .push(bald_input_origin::native::register(name, bytes, archive_len));
     }
+    pub fn note_thin_member(&self, name: &str, bytes: Vec<u8>, archive_len: usize, path: Vec<u8>) {
+        self.parse
+            .native_names
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(bald_input_origin::native::register_thin_member(name, bytes, archive_len, path));
+    }
     /// Preserve an archive's physical coordinate without changing its display name.
     pub fn note_lto_archive_member(&self, name: &str, archive_len: usize, offset: usize) {
         self.parse

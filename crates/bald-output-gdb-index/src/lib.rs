@@ -80,6 +80,7 @@ pub struct Index<'a> {
     sym_offset: usize,
     pool_offset: usize,
     size: usize,
+    main: Option<(u32, Vec<u8>)>,
 }
 
 impl Index<'_> {
@@ -97,14 +98,51 @@ impl Index<'_> {
         out
     }
 
+    /// GDB version 9 records the source-language entry point. A nonempty
+    /// version-7 symbol table otherwise hides DW_AT_main_subprogram from
+    /// GDB's startup scan and makes Rust `start` break in its C main shim.
+    /// Keep the existing version-7 encoding for indexes without this shortcut.
+    pub fn with_main(mut self, language: u32, name: &[u8]) -> Result<Self> {
+        anyhow::ensure!(self.main.is_none(), ".gdb_index main shortcut already assigned");
+        u32::try_from(self.plan.pool_size()).map_err(|e| int_context(e, ".gdb_index main name offset exceeds u32"))?;
+        self.sym_offset = self.sym_offset.checked_add(4).context("GDB shortcut offset overflow")?;
+        self.pool_offset = self.pool_offset.checked_add(12).context("GDB shortcut offset overflow")?;
+        self.size =
+            self.size.checked_add(13).and_then(|n| n.checked_add(name.len())).context("GDB main name size overflow")?;
+        u32::try_from(self.size).map_err(|e| int_context(e, ".gdb_index size exceeds u32"))?;
+        self.units.splice(24..24, [0; 4]);
+        for (slot, value) in self.units[..24].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let previous = u32::from_le_bytes(*value);
+            let next = if slot == 0 { 9 } else { previous.checked_add(4).context("GDB header offset overflow")? };
+            value.copy_from_slice(&next.to_le_bytes());
+        }
+        // Header field5 is now the shortcut offset, field6 the constant pool.
+        self.units[20..24].copy_from_slice(&u32::try_from(self.pool_offset - 8)?.to_le_bytes());
+        self.units[24..28].copy_from_slice(&u32::try_from(self.pool_offset)?.to_le_bytes());
+        self.main = Some((language, name.to_vec()));
+        Ok(self)
+    }
+
     /// Serialize into `out`, exactly [`Self::len`] bytes, whatever it held.
     pub fn write(self, out: &mut [u8]) {
-        let Index { units, address_batches, symbols, plan, sym_offset, pool_offset, size } = self;
+        let Index { units, address_batches, symbols, plan, sym_offset, pool_offset, size, main } = self;
         assert_eq!(out.len(), size, ".gdb_index buffer has the wrong size");
         let (units_out, rest) = out.split_at_mut(units.len());
         units_out.copy_from_slice(&units);
         let (addresses_out, rest) = rest.split_at_mut(sym_offset - units.len());
-        let (table_out, pool_out) = rest.split_at_mut(pool_offset - sym_offset);
+        let (table_out, rest) = rest.split_at_mut(plan.table_size() * 8);
+        let pool_out = if let Some((language, name)) = &main {
+            let (shortcut, rest) = rest.split_at_mut(8);
+            shortcut[..4].copy_from_slice(&language.to_le_bytes());
+            shortcut[4..].copy_from_slice(&(plan.pool_size() as u32).to_le_bytes());
+            let (pool, tail) = rest.split_at_mut(plan.pool_size());
+            tail[..name.len()].copy_from_slice(name);
+            tail[name.len()] = 0;
+            pool
+        } else {
+            debug_assert_eq!(pool_offset - sym_offset, table_out.len());
+            rest
+        };
         let mut address_parts = Vec::with_capacity(address_batches.len());
         let mut remaining = addresses_out;
         for batch in &address_batches {
@@ -280,7 +318,7 @@ pub fn prepare_reusing<'a>(
         put(&unit.type_signature.unwrap_or(0).to_le_bytes());
     }
     debug_assert_eq!(units.len(), addr_offset);
-    Ok(Some(Index { units, address_batches, symbols, plan, sym_offset, pool_offset, size: total_size }))
+    Ok(Some(Index { units, address_batches, symbols, plan, sym_offset, pool_offset, size: total_size, main: None }))
 }
 
 #[cfg(test)]
@@ -301,6 +339,31 @@ mod tests {
             &none,
         )
         .map(drop)
+    }
+
+    #[test]
+    fn version9_main_shortcut_preserves_tables_and_initializes_all_bytes() {
+        let info = [8, 0, 0, 0, 4, 0, 0, 0, 0, 0, 8, 0];
+        let sections = DebugSections { info: &info, ..DebugSections::default() };
+        let base = prepare(&sections, None, &|_| {}).unwrap().unwrap().into_vec();
+        let index = prepare(&sections, None, &|_| {}).unwrap().unwrap().with_main(0x1c, b"app::entry").unwrap();
+        let mut encoded = vec![0xff; index.len()];
+        index.write(&mut encoded);
+        let word = |bytes: &[u8], at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        assert_eq!(word(&encoded, 0), 9);
+        for at in [4, 8, 12, 16] {
+            assert_eq!(word(&encoded, at), word(&base, at) + 4);
+        }
+        let shortcut = word(&encoded, 20);
+        let pool = word(&encoded, 24);
+        let old_pool = word(&base, 20);
+        assert_eq!(shortcut, old_pool + 4);
+        assert_eq!(pool, shortcut + 8);
+        assert_eq!(&encoded[28..shortcut], &base[24..old_pool]);
+        assert_eq!(word(&encoded, shortcut), 0x1c);
+        let name = word(&encoded, shortcut + 4);
+        assert_eq!(&encoded[pool..pool + name], &base[old_pool..]);
+        assert_eq!(&encoded[pool + name..], b"app::entry\0");
     }
 
     #[test]

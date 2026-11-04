@@ -28,21 +28,12 @@ pub(super) fn plan(
     objects: &[CoffObject<'_>],
     source_imports: &[ShortImport],
     opts: SyntheticOptions<'_>,
+    thunk_size: u64,
     sections: &mut SectionPlan<'_>,
     (imports, exports): (&ImportPlan<'_>, &ExportPlan),
     unresolved: bald_pe_range_thunks::Unresolved<'_>,
 ) -> Result<SyntheticPlan> {
-    let (mut thunk_base, mut text_idx) = reserve_import_thunks(
-        sections,
-        &imports.thunk_syms,
-        if opts.guard_cf {
-            16
-        } else if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
-            12
-        } else {
-            6
-        },
-    );
+    let (mut thunk_base, mut text_idx) = reserve_import_thunks(sections, &imports.thunk_syms, thunk_size, opts);
     let idata_section = add_idata_section(sections, imports);
     let edata_idx = add_edata_section(sections, exports);
     let debug_plan = add_debug_section(objects, source_imports, sections, opts)?;
@@ -99,7 +90,7 @@ pub(super) fn plan(
         };
         Some(crate::DelayLayout { data, writable, writable_off, text, text_off, pdata, pdata_off, xdata, xdata_off })
     };
-    let mut order = output_order(&sections.outsecs);
+    let mut order = output_order_with_text(&sections.outsecs, text_idx);
     // lld-link's layoutSections: the listed sections first, in the file's
     // order, the rest after them in their own.
     if !opts.section_layout.is_empty() {
@@ -124,6 +115,7 @@ fn reserve_import_thunks(
     sections: &mut SectionPlan<'_>,
     thunk_symbols: &[BString],
     thunk_size: u64,
+    opts: SyntheticOptions<'_>,
 ) -> (u64, Option<OutputSectionId>) {
     let mut text_idx = sections.out_index.get(b".text".as_slice()).copied();
     if thunk_symbols.is_empty() {
@@ -139,7 +131,15 @@ fn reserve_import_thunks(
             true,
         )
     });
-    let base = align_up(sections.outsecs[index.index()].size, 16);
+    let padding = u64::from(opts.function_pad_min);
+    let alignment = if padding == 0 || opts.guard_cf {
+        16
+    } else if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
+        4
+    } else {
+        1
+    };
+    let base = align_up(sections.outsecs[index.index()].size + padding, alignment);
     sections.outsecs[index.index()].size = base + thunk_symbols.len() as u64 * thunk_size;
     sections.outsecs[index.index()].has_raw = true;
     sections.outsecs[index.index()].initialized_size = None;
@@ -293,6 +293,15 @@ fn add_output_section(
     index
 }
 pub fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
+    output_order_with_text(outsecs, None)
+}
+
+pub fn output_order_with_text(outsecs: &[OutSec], text: Option<OutputSectionId>) -> Vec<OutputSectionId> {
+    // A rename preserves the original textSec position. An actual merge
+    // leaves a shadow `.text` output and instead uses the destination order.
+    let renamed_text = text
+        .filter(|id| outsecs[id.index()].name != b".text")
+        .filter(|_| !outsecs.iter().any(|section| section.name == b".text"));
     let order_key = |name: &[u8]| match name {
         b".text" => 0,
         b".rdata" | b".edata" | b".cvinfo" | b".buildid" => 1,
@@ -311,7 +320,7 @@ pub fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
         .collect();
     order.sort_by_key(|&index| {
         let name = &outsecs[index.index()].name;
-        (order_key(name), dwarf_rank(name), index)
+        (if renamed_text == Some(index) { 0 } else { order_key(name) }, dwarf_rank(name), index)
     });
     order
 }

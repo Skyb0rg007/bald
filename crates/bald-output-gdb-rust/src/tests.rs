@@ -100,10 +100,28 @@ fn qualified_types_forward_origins_and_visibility_survive_all_encodings() {
                 ] {
                     assert_eq!(names.get(name), Some(&flags));
                 }
-                assert_eq!(names.len(), 8);
+                assert_eq!(names.len(), 5);
+                for unqualified in [b"Widget".as_slice(), b"probe", b"STATIC"] {
+                    assert!(!names.contains_key(unqualified));
+                }
             }
         }
     }
+}
+
+#[test]
+fn main_subprogram_uses_its_resolved_rust_namespace() {
+    let (info, mut abbrev, _) = fixture(4, false, Endian::Little);
+    let start = abbrev.windows(3).position(|bytes| bytes == [4, 0x2e, 0]).unwrap();
+    let end = start + 9; // Before the subprogram's attribute-list terminator.
+    abbrev.splice(end..end, [0x6a, 0x19]); // DW_AT_main_subprogram, DW_FORM_flag_present.
+    let sections = DebugSections { info: &info, abbrev: &abbrev, ..DebugSections::default() };
+    let missing = units(&info, false, Endian::Little).unwrap();
+    let strings = Strings { strings: &[], offsets: &[], line_strings: &[], lines: &[] };
+    let Discovery::Complete(contributions) = discover(&sections, &strings, &missing).unwrap() else {
+        panic!("complete Rust main discovery");
+    };
+    assert_eq!(contributions[0].main.as_deref(), Some(b"fixture::probe".as_slice()));
 }
 
 #[test]

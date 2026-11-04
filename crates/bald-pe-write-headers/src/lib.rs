@@ -20,6 +20,8 @@ pub struct HeaderInputs<'a> {
     pub dos_stub: Option<&'a [u8]>,
     pub output_sections: &'a [OutSec],
     pub section_order: &'a [OutputSectionId],
+    /// The output that inherited `.text`, including /MERGE renames.
+    pub text_section: Option<OutputSectionId>,
     pub entry_rva: u64,
     pub image_end: u64,
     pub headers_size: u64,
@@ -167,6 +169,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         dos_stub,
         output_sections: outsecs,
         section_order: order,
+        text_section,
         entry_rva,
         image_end,
         headers_size,
@@ -238,7 +241,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         })?;
         let aligned_size = checked_align_up(os.raw_size(), file_align, "section")?;
         let total = if os.chars & IMAGE_SCN_CNT_CODE != 0 {
-            if opts.gnu_ld || os.name == b".text" {
+            if opts.gnu_ld || text_section == Some(index) {
                 if base_of_code == 0 {
                     base_of_code = os.rva;
                 }
@@ -607,6 +610,10 @@ mod tests {
             options,
             output_sections,
             section_order,
+            text_section: output_sections
+                .iter()
+                .position(|section| section.name == b".text")
+                .map(OutputSectionId::from_usize_unchecked),
             entry_rva: 0x1000,
             image_end: 0x2000,
             headers_size: 0x200,
@@ -706,7 +713,9 @@ mod tests {
         let error = write_headers(
             &mut vec![0u8; 0x200],
             &inputs(
-                options,
+                // GNU aggregates all code outputs. LLD has one canonical
+                // text output, so duplicate names are not multiple textSec's.
+                HeaderOptions { gnu_ld: true, ..options },
                 &sections,
                 &[OutputSectionId::from_usize_unchecked(0), OutputSectionId::from_usize_unchecked(1)],
             ),

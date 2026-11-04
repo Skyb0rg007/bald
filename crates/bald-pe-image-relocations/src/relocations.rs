@@ -174,6 +174,25 @@ fn apply_section(
             )
         })?;
         let mut target = match resolve_target(object, symbol, reloc.symbol, &context, discarded_local) {
+            // A GC-collected target has no address. GNU clears debug
+            // relocation fields including their in-place addends, just as
+            // for a discarded COMDAT, rather than leaving stale addresses.
+            Err(_)
+                if dwarf
+                    && symbol.section_number > 0
+                    && placements.get(symbol.section_number as usize - 1).is_some_and(|p| p.dropped) =>
+            {
+                bald_pe_relocation_routing::discarded::field(
+                    file,
+                    reloc,
+                    opts.machine,
+                    opts.gnu,
+                    true,
+                    site_rva,
+                    base_relocations,
+                )?;
+                continue;
+            }
             // GCC retains ordinary jump tables and unwind sections belonging
             // to losing COMDAT copies. Their dead edges keep their input
             // fields, as with lld-link's MinGW mode and GNU ld.

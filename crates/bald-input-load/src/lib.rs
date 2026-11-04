@@ -38,6 +38,7 @@ pub struct InputContext<'a> {
     dependencies: bald_input_cache_notes::dependencies::Ledger,
     record_dependencies: bool,
     archive_reports: Option<Box<bald_input_cache_notes::archives::Archives>>,
+    report_names: bool,
     /// Script search paths in source order, also used for DT_NEEDED entries.
     search_dirs: Mutex<Vec<(u32, usize, PathBuf)>>,
     native_sources: bald_input_cache_notes::native_paths::Registry,
@@ -88,6 +89,7 @@ impl<'a> InputContext<'a> {
             dependencies: bald_input_cache_notes::dependencies::Ledger::new(record_dependencies),
             record_dependencies,
             archive_reports: None,
+            report_names: false,
             search_dirs: Mutex::new(Vec::new()),
             native_sources: bald_input_cache_notes::native_paths::Registry::default(),
             verbose,
@@ -116,6 +118,14 @@ impl<'a> InputContext<'a> {
     pub fn with_cache_paths(mut self, paths: Option<bald_cache_path_policy::CachePaths>) -> Self {
         self.cache_paths = paths.map(Box::new);
         self
+    }
+    /// Preserve cold personality-specific input names only for requested reports.
+    pub fn with_report_names(mut self, enabled: bool) -> Self {
+        self.report_names = enabled;
+        self
+    }
+    pub fn report_names(&self) -> bool {
+        self.report_names
     }
     pub fn with_archive_reports(mut self, enabled: bool) -> Self {
         self.archive_reports = enabled.then(Box::default);

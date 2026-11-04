@@ -112,6 +112,30 @@ impl<'a> Source<'a> {
         (bald_input_file_name::decode(archive), member.map(bald_input_file_name::decode))
     }
 
+    /// Borrow cold GNU report spellings while their registry owner is live.
+    /// Maps print a member once per section; cloning its path at every row
+    /// would make GNU thin-archive maps pay repeatedly for the same name.
+    pub fn with_gnu_display_bytes<R>(self, print: impl FnOnce(&[u8]) -> R) -> R {
+        if self.origin.archive_name_len() != 0
+            && let Some(native) = native::get(self.name)
+            && let Some(path) = &native.gnu_thin_name
+        {
+            return print(path);
+        }
+        print(&self.display_bytes())
+    }
+
+    /// GNU displays a thin member by its opened path rather than archive(member).
+    /// This cold lookup is confined to requested reports, never link planning.
+    pub fn gnu_display_bytes(self) -> Cow<'a, [u8]> {
+        if let Some(native) = native::get(self.name)
+            && let Some(path) = &native.gnu_thin_name
+        {
+            return Cow::Owned(path.clone());
+        }
+        self.display_bytes()
+    }
+
     /// The bytes GNU ld and LLD print for this input, `archive(member)` for
     /// a member, never the link-internal encoding of a native name.
     pub fn display_bytes(self) -> Cow<'a, [u8]> {

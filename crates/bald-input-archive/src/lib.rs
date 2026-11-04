@@ -222,6 +222,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
     let archive_parent = archive_path.as_deref().and_then(Path::parent).unwrap_or_else(|| Path::new("."));
     let archive_bytes = source_path.map_or(archive_name.as_bytes(), |path| path.as_os_str().as_encoded_bytes());
     let native_archive = source_path.is_some_and(|path| path.to_str().is_none());
+    let report_thin = thin && joined_thin_names && !context.lld() && context.report_names();
     let one = |&(pos, size): &(usize, usize)| -> Result<Member<'link>> {
         let hdr = &data[pos..pos + 60];
         let body_start = pos.checked_add(60).ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))?;
@@ -245,7 +246,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
             .checked_add(bsd_name_len)
             .ok_or_else(|| msg(format!("{archive_name}: member offset overflow")))?;
         let size = size.saturating_sub(bsd_name_len);
-        let (data, name) = if thin {
+        let (data, name, report_path) = if thin {
             // Thin archives store no member data; the name is a path
             // relative to the archive's directory. mmap_input_meta so the
             // member lands in the null-link ledger — thin members are real
@@ -259,33 +260,30 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
                         .0
                 }
             };
-            let name = if joined_thin_names {
-                Cow::Owned(bald_input_file_name::encode(member_path.as_os_str().as_encoded_bytes()).into_owned())
-            } else {
-                name
-            };
-            (data, name)
+            (data, name, report_thin.then_some(member_path))
         } else {
             // Member bytes may be misaligned (ar guarantees only 2-byte
             // alignment); realignment happens in the parallel parse stage.
-            (member_body(data, body_start, size, archive_name)?, name)
+            (member_body(data, body_start, size, archive_name)?, name, None)
         };
         let name = join_member_name(context.storage(), archive_name, &name, UNIQUE_NAMES.then_some(pos));
-        if native_member || native_archive {
-            let member_bytes = if thin && joined_thin_names {
-                archive_parent
-                    .join(bald_script_text::native_path(raw_name).map_err(|e| anyhow!(e))?)
-                    .as_os_str()
-                    .as_encoded_bytes()
-                    .to_vec()
-            } else {
-                raw_name.to_vec()
-            };
-            let mut bytes = archive_bytes.to_vec();
+        if native_member || native_archive || report_thin {
+            let mut bytes = Vec::with_capacity(archive_bytes.len() + raw_name.len() + 2);
+            bytes.extend_from_slice(archive_bytes);
             bytes.push(b'(');
-            bytes.extend_from_slice(&member_bytes);
+            bytes.extend_from_slice(raw_name);
             bytes.push(b')');
-            context.storage().note_native_name(name, bytes, archive_bytes.len());
+            if report_thin {
+                let path = report_path.expect("thin report retains its opened member path");
+                context.storage().note_thin_member(
+                    name,
+                    bytes,
+                    archive_bytes.len(),
+                    path.into_os_string().into_encoded_bytes(),
+                );
+            } else {
+                context.storage().note_native_name(name, bytes, archive_bytes.len());
+            }
         }
         if LTO_IDENTIFIERS
             && !UNIQUE_NAMES

@@ -158,19 +158,12 @@ pub(super) fn apply<'a>(
         let destination = if let Some(&id) = plan.out_index.get(to) {
             id
         } else {
-            let id = OutputSectionId::from_usize_unchecked(plan.outsecs.len());
-            plan.outsecs.push(OutSec {
-                name: to.to_vec(),
-                chars: plan.outsecs[source.index()].chars,
-                align: 1,
-                size: 0,
-                rva: 0,
-                file_off: 0,
-                has_raw: false,
-                initialized_size: None,
-            });
-            plan.out_index.insert(to, id);
-            id
+            // LLD renames an output when its destination does not exist.
+            // Keep its identity and contribution order instead of creating
+            // a new empty output and moving every input into it.
+            plan.outsecs[source.index()].name = to.to_vec();
+            plan.out_index.insert(to, source);
+            continue;
         };
         ensure!(source != destination, "cyclic /MERGE output sections");
         let &OutSec { align: source_align, size: source_size, chars: source_chars, has_raw: source_raw, .. } =

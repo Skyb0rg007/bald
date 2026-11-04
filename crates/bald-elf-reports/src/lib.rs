@@ -101,9 +101,10 @@ pub fn warn_backward_references<'a>(
 pub fn render_archive_members<'a>(why: &[WhyExtract], name_of: &dyn Fn(input::FileId) -> Source<'a>) -> Vec<u8> {
     let mut out = b"Archive member included to satisfy reference by file (symbol)\n\n".to_vec();
     for record in why {
-        let member = name_of(record.member).display_bytes();
-        out.extend_from_slice(&member);
-        let mut column = member.len();
+        let mut column = name_of(record.member).with_gnu_display_bytes(|member| {
+            out.extend_from_slice(member);
+            member.len()
+        });
         if column >= 29 {
             out.push(b'\n');
             column = 0;
@@ -111,7 +112,7 @@ pub fn render_archive_members<'a>(why: &[WhyExtract], name_of: &dyn Fn(input::Fi
         out.extend(std::iter::repeat_n(b' ', 30 - column));
         match record.referrer {
             WhyReferrer::CommandLine => out.extend_from_slice(b"--undefined"),
-            WhyReferrer::File(file) => out.extend_from_slice(&name_of(file).display_bytes()),
+            WhyReferrer::File(file) => name_of(file).with_gnu_display_bytes(|name| out.extend_from_slice(name)),
         }
         out.extend_from_slice(b" (");
         out.extend_from_slice(record.symbol);
@@ -224,7 +225,13 @@ fn render_trace<'a>(
                 if is_live && lld {
                     out.extend_from_slice(&[&bytes[..], b"(", &member, b")\n"].concat());
                 } else if is_live && trace > 1 {
-                    out.extend_from_slice(&[b"(", &bytes[..], b")", &member, b"\n"].concat());
+                    let gnu_name = source.gnu_display_bytes();
+                    if gnu_name.as_ref() != source.display_bytes().as_ref() {
+                        out.extend_from_slice(&gnu_name);
+                        out.push(b'\n');
+                    } else {
+                        out.extend_from_slice(&[b"(", &bytes[..], b")", &member, b"\n"].concat());
+                    }
                 }
             }
             (_, None) => {

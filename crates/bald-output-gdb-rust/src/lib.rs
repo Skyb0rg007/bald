@@ -29,6 +29,8 @@ pub struct Contribution {
     pub unit_offset: u64,
     pub names: Vec<u8>,
     pub types: Vec<u8>,
+    /// Qualified DW_AT_main_subprogram name for GDB's version-9 shortcut.
+    pub main: Option<Vec<u8>>,
 }
 
 /// An all-or-nothing supplement, or the precise reason it was declined.
@@ -45,6 +47,7 @@ struct Node<'a> {
     name: Option<&'a [u8]>,
     linkage: Option<&'a [u8]>,
     external: bool,
+    main: bool,
     scope: bool,
     namespace: bool,
     kind: Option<u8>,

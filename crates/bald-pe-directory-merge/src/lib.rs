@@ -129,7 +129,10 @@ fn apply_impl<const BATCH: bool>(prepared: &mut Prepared<'_>, section_layout: &[
             }
         }
     }
-    prepared.order = bald_pe_write_prepare::synthetics::output_order(&prepared.outsecs);
+    prepared.order = bald_pe_write_prepare::synthetics::output_order_with_text(
+        &prepared.outsecs,
+        prepared.out_index.get(b".text".as_slice()).copied(),
+    );
     prepared.order.retain(|section| prepared.merged[section.index()].is_none());
     if !section_layout.is_empty() {
         prepared.order.sort_by_key(|section| {

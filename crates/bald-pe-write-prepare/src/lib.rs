@@ -98,6 +98,19 @@ impl Prepared<'_> {
     pub fn original_size(&self, out: OutputSectionId) -> u64 {
         self.original_sizes.get(out.index()).copied().unwrap_or(self.outsecs[out.index()].size)
     }
+    /// LLD's original textSec survives a rename. An actual merge into an
+    /// existing output leaves an empty textSec, so its header fields stay zero.
+    pub fn header_text_section(&self) -> Option<OutputSectionId> {
+        let alias = *self.out_index.get(b".text".as_slice())?;
+        if self.outsecs[alias.index()].name == b".text" {
+            return Some(alias);
+        }
+        self.outsecs
+            .iter()
+            .position(|section| section.name == b".text")
+            .map(OutputSectionId::from_usize_unchecked)
+            .or(Some(alias))
+    }
     pub fn canonical(&self, out: OutputSectionId) -> OutputSectionId {
         self.merged.get(out.index()).copied().flatten().map_or(out, |merged| merged.target)
     }
@@ -143,6 +156,7 @@ pub struct SyntheticOptions<'a> {
     /// `/NODBGDIRMERGE`: the debug directory in its own `.cvinfo` section.
     pub separate_debug_directory: bool,
     pub guard_cf: bool,
+    pub function_pad_min: u32,
     pub timestamp: u32,
     pub machine: u16,
     pub section_alignment: u32,
@@ -189,6 +203,17 @@ pub fn prepare_timed<'a>(
     let (file_align, sect_align, arm64, mut thunk_size) = validate_options(objects, source_imports, opts.validation)?;
     if opts.discovery.guard_cf {
         thunk_size = 16;
+    }
+    if opts.synthetics.function_pad_min != 0 {
+        let alignment = if opts.discovery.guard_cf {
+            16
+        } else if arm64 {
+            4
+        } else {
+            1
+        };
+        thunk_size =
+            bald_arithmetic::align_up_pow2(thunk_size + u64::from(opts.synthetics.function_pad_min), alignment);
     }
     let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     // GC and safe ICF must see the same COFF targets as the export table, including decorated names that resolve through weak/alternate aliases.
@@ -315,6 +340,7 @@ pub fn prepare_timed<'a>(
         objects,
         source_imports,
         opts.synthetics,
+        thunk_size,
         &mut sections,
         (&imports, &exports),
         (force_unresolved || arm64 && !symbols.absolute_names.is_empty())

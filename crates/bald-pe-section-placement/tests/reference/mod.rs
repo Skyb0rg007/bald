@@ -4,7 +4,6 @@ use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::OutSec;
-use bald_pe_write_types::OutputSectionId;
 use std::collections::BTreeMap;
 
 pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a>) -> Result<()> {
@@ -71,19 +70,11 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
         let destination = if let Some(&id) = plan.out_index.get(to) {
             id
         } else {
-            let id = OutputSectionId::from_usize_unchecked(plan.outsecs.len());
-            plan.outsecs.push(OutSec {
-                name: to.to_vec(),
-                chars: plan.outsecs[source.index()].chars,
-                align: 1,
-                size: 0,
-                rva: 0,
-                file_off: 0,
-                has_raw: false,
-                initialized_size: None,
-            });
-            plan.out_index.insert(to, id);
-            id
+            // Corrected reference rule: LLD renames in place when the
+            // destination does not exist, preserving section identity.
+            plan.outsecs[source.index()].name = to.to_vec();
+            plan.out_index.insert(to, source);
+            continue;
         };
         ensure!(source != destination, "cyclic /MERGE output sections");
         let &OutSec { align: source_align, size: source_size, chars: source_chars, has_raw: source_raw, .. } =

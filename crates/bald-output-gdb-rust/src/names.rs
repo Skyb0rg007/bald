@@ -182,7 +182,12 @@ pub(super) fn encode(
     let mut qualified = Vec::new();
     let mut contributions: Vec<_> = missing
         .iter()
-        .map(|unit| Contribution { unit_offset: unit.offset, names: header(unit, endian), types: header(unit, endian) })
+        .map(|unit| Contribution {
+            unit_offset: unit.offset,
+            names: header(unit, endian),
+            types: header(unit, endian),
+            main: None,
+        })
         .collect();
     let units: FxHashMap<_, _> = missing.iter().enumerate().map(|(index, unit)| (unit.offset, index)).collect();
     for (index, node) in nodes.iter().enumerate() {
@@ -194,7 +199,6 @@ pub(super) fn encode(
             )));
         };
         let unit = *units.get(&node.unit).context("missing Rust name unit")?;
-        let output = if kind == 1 { &mut contributions[unit].types } else { &mut contributions[unit].names };
         let flags = kind << 4 | if value.external { 0 } else { 0x80 };
         let die =
             node.offset.checked_sub(node.unit).filter(|&offset| offset != 0).context("invalid Rust DIE offset")?;
@@ -204,14 +208,17 @@ pub(super) fn encode(
                 return Ok(Discovery::Unsupported(format!("Rust DIE {:#x}: cyclic or over-budget scope", node.offset)));
             }
             qualified.extend_from_slice(name);
-            entry(output, die, flags, &qualified, endian);
-            // Extra unqualified hints can select additional CUs; full DWARF
-            // lookup still decides lexical scope after a CU is selected.
-            if qualified != name {
-                entry(output, die, flags, name, endian)
+            if node.main {
+                contributions[unit].main = Some(qualified.clone());
             }
+            let output = if kind == 1 { &mut contributions[unit].types } else { &mut contributions[unit].names };
+            entry(output, die, flags, &qualified, endian);
+            // Rust namespace members have only their qualified source name.
+            // An unqualified `main` entry makes GDB select the C shim rather
+            // than the Rust main when resolving `start`.
         }
         if let Some(linkage) = value.linkage {
+            let output = if kind == 1 { &mut contributions[unit].types } else { &mut contributions[unit].names };
             entry(output, die, flags, linkage, endian)
         }
     }

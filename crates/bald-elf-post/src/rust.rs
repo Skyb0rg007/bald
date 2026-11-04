@@ -60,6 +60,7 @@ pub(super) fn supplement<'a>(
             return Ok(Supplement::Declined(reason));
         }
     };
+    let main = extra.iter().find_map(|unit| unit.main.as_deref()).map(<[u8]>::to_vec);
     // The link owner keeps these names alive through direct serialization to
     // the output mapping. No self-reference or leaked allocation is needed.
     let extra = storage.retain(extra);
@@ -75,7 +76,10 @@ pub(super) fn supplement<'a>(
         pubs.types.push(PubUnit { bytes: &unit.types, unit_offset: unit.unit_offset });
     }
     // No retained plan can omit these additional string-section dependencies.
-    let index = bald_output_gdb_index::prepare(sections, Some(&pubs), hint)?
+    let mut index = bald_output_gdb_index::prepare(sections, Some(&pubs), hint)?
         .context("Rust supplement has no compilation units")?;
+    if let Some(main) = main {
+        index = index.with_main(0x1c, &main)?; // DW_LANG_Rust
+    }
     Ok(Supplement::Complete(Box::new(index)))
 }

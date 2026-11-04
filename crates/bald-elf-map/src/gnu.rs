@@ -90,7 +90,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             }
             let size = object.section_geometry(si).0 - layout.deletions.map_or(0, |d| d.total(input));
             let _ = write!(out, "{:#0width$x} {:#10x} ", section.addr + placement.offset, size);
-            out.extend_from_slice(&object.origin.source(object.name).display_bytes());
+            object.origin.source(object.name).with_gnu_display_bytes(|name| out.extend_from_slice(name));
             out.push(b'\n');
         }
         for &(address, name) in &symbols[id.index()] {
