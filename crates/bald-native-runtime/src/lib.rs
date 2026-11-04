@@ -182,17 +182,6 @@ fn run(
     let arena_counter = capture_resources.then(|| std::sync::Arc::new(bald_arena_counter::ArenaCounter::new()));
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
-    // A tiny link runs on one worker, which leaves no pool teardown for a
-    // fork to hide: the fork would cost more than it saves.
-    // A requested width is an upper bound: one worker is the fastest width
-    // for a tiny link however many were asked for.
-    let tiny =
-        one_shot && (parsed.common.threads != Some(1) || parsed.common.fork) && pool::tiny_link(&parsed.common.inputs);
-    let tiny_unforked = tiny && parsed.common.fork;
-    if tiny {
-        parsed.common.fork = false;
-        parsed.common.threads = Some(1);
-    }
     let done_fd = if parsed.common.fork { subprocess::fork_early_exit(&parsed.common.output) } else { None };
     if done_fd.is_some() {
         bald_input_cache_io::output_digest::note_forked();
@@ -684,8 +673,7 @@ fn run(
                 // Working files of earlier links of these outputs killed outright.
                 // Off the caller's path in the forked child; Windows asks the file
                 // system for matching names only.
-                // A tiny link that skipped its fork still sweeps, synchronously.
-                if done_fd.is_some() || tiny_unforked || cfg!(windows) {
+                if done_fd.is_some() || cfg!(windows) {
                     bald_output_stage::cleanup::sweep_leftovers(&outputs);
                 }
                 // Delete the renamed-aside previous output only after the parent
