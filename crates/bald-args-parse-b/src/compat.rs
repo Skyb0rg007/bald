@@ -16,15 +16,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // -fuse-ld/-flto leaking through, debug flags ld also ignores.
         | "-g" | "-Qy" | "-qmagic"
         | "--map-whole-files" | "--no-map-whole-files"
-        | "--no-ctf-variables"
+        | "--no-ctf-variables" | "--ctf-variables"
         | "--no-print-map-locals"
         | "--no-print-map-discarded" => {}
         s if s.starts_with("--max-cache-size=")
             || s.starts_with("-flto")
             || s.starts_with("-fuse-ld=")
             => {}
-        "--ctf-share-types" | "--ctf-variables"
-        | "--print-map-locals" | "--print-map-discarded" => bail!(
+        "--ctf-share-types" => ctf_sharing(next(arg)?)?,
+        value if value.starts_with("--ctf-share-types=") => ctf_sharing(&value[18..])?,
+        "--print-map-locals" | "--print-map-discarded" => bail!(
             "{arg} is not implemented: silently accepting it would change output layout or requested diagnostics"
         ),
         "--error-handling-script" => bail!(
@@ -81,4 +82,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+fn ctf_sharing(method: &str) -> Result<()> {
+    if method != "share-unconflicted" {
+        bail!("--ctf-share-types={method} is not implemented: supported method is share-unconflicted");
+    }
+    Ok(())
 }
