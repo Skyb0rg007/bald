@@ -391,16 +391,7 @@ fn plan_spaced(
                 .checked_sub(osec.addr)
                 .ok_or_else(|| bald_error::internal("aarch64 branch site precedes its output section"))?;
             // Prefer a forward boundary within reach.
-            let reach = first_offset.saturating_add(leading_reach);
-            let mut group_position = boundaries
-                .below(reach)
-                .filter(|&position| position > first_offset)
-                .or_else(|| {
-                    layout
-                        .arm
-                        .and_then(|_| boundaries.below(first_offset.saturating_add(1)))
-                        .filter(|&position| first_offset - position < leading_reach)
-                })
+            let mut group_position = group_boundary(first_offset, leading_reach, |limit| boundaries.below(limit))
                 .ok_or_else(|| {
                     anyhow::anyhow!(
                         "{arch} branch at {:#x} to {:#x} is out of range and no thunk \
@@ -410,8 +401,11 @@ fn plan_spaced(
                         first.target & !(1u64 << 63),
                     )
                 })?;
-            let mut batch_end =
-                if layout.arm.is_some() { group_position.saturating_add(leading_reach) } else { group_position };
+            let mut batch_end = if layout.arm.is_some() || group_position <= first_offset {
+                group_position.saturating_add(leading_reach)
+            } else {
+                group_position
+            };
             let (needed_calls, count, keys) = loop {
                 // All calls in a batch see the same already-finalized groups, so
                 // their relocation decisions are data-parallel.
@@ -464,11 +458,36 @@ fn plan_spaced(
                 };
                 // Pads between the batch's first call and its group lengthen
                 // that branch as much as the group's own entries.
-                let pads_between =
-                    pads.shift(output, group_position, false).saturating_sub(pads.shift(output, first_offset, true));
+                let backward = group_position <= first_offset;
+                let pads_between = if backward {
+                    pads.shift(output, batch_end.saturating_sub(1), true).saturating_sub(pads.shift(
+                        output,
+                        group_position,
+                        false,
+                    ))
+                } else {
+                    pads.shift(output, group_position, false).saturating_sub(pads.shift(output, first_offset, true))
+                };
                 let bytes = group_bytes(group_position | section.phase, count, stride) + pads_between;
                 if bytes <= margin {
                     break (needed_calls, count, keys);
+                }
+                if backward {
+                    // A group before an oversized input moves all its calls
+                    // forward. Bound the furthest call, including the group's
+                    // own bytes and intervening landing pads, before batching.
+                    let reachable_end = group_position.saturating_add(range.saturating_sub(bytes));
+                    if batch_end <= reachable_end {
+                        break (needed_calls, count, keys);
+                    }
+                    if reachable_end > first_offset {
+                        batch_end = reachable_end;
+                        continue;
+                    }
+                    return Err(anyhow::anyhow!(
+                        "{arch} thunk group at {:#x} needs {bytes} bytes and cannot reach its first call",
+                        osec.addr + group_position,
+                    ));
                 }
                 // A dense batch can need more stubs than its reserved gap.
                 let midpoint = first_offset + group_position.saturating_sub(first_offset) / 2;
@@ -517,6 +536,16 @@ fn plan_spaced(
         routes: planned_routes,
     }))
 }
+
+/// Prefer a following input boundary. A call near the start of a single
+/// oversized input can instead reach a group placed before that input.
+#[inline]
+fn group_boundary(first: u64, reach: u64, mut below: impl FnMut(u64) -> Option<u64>) -> Option<u64> {
+    below(first.saturating_add(reach))
+        .filter(|&position| position > first)
+        .or_else(|| below(first.saturating_add(1)).filter(|&position| first.saturating_sub(position) < reach))
+}
+
 /// Exact routing result for a concrete layout.
 pub struct Route {
     ppc64: bald_elf_ppc64::ThunkPolicy,
@@ -831,4 +860,35 @@ fn group_routes(
         .collect();
     group_veneers.sort_unstable_by_key(|veneer| veneer.target);
     Ok((redirects, group_veneers))
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::group_boundary;
+
+    fn select(first: u64, reach: u64, boundaries: &[u64]) -> Option<u64> {
+        group_boundary(first, reach, |limit| boundaries.iter().copied().filter(|&at| at < limit).max())
+    }
+
+    #[test]
+    fn oversized_powerpc_and_aarch64_inputs_can_use_their_leading_boundary() {
+        for range in [1 << 25, 1 << 27] {
+            let reach = range - (1 << 20);
+            let boundaries = [0, range + 4096];
+            assert_eq!(select(0, reach, &boundaries), Some(0));
+            assert_eq!(select(4, reach, &boundaries), Some(0));
+            assert_eq!(select(range, reach, &boundaries), Some(range + 4096));
+            assert_eq!(select(range / 2, reach, &[0, range * 2]), Some(0));
+            assert_eq!(select(range, reach, &[0, range * 2]), None);
+        }
+    }
+
+    #[test]
+    fn normal_forward_preference_and_strict_reach_are_unchanged() {
+        assert_eq!(select(100, 100, &[0, 80, 120, 160, 200]), Some(160));
+        assert_eq!(select(100, 100, &[0]), None);
+        assert_eq!(select(100, 100, &[1]), Some(1));
+        assert_eq!(select(0, 100, &[]), None);
+        assert_eq!(select(u64::MAX - 8, 16, &[u64::MAX - 12]), Some(u64::MAX - 12));
+    }
 }

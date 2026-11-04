@@ -10,6 +10,7 @@ edition.workspace = true
 bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
 bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
 bald-reloc = { path = "../bald-reloc" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-error = { path = "../bald-error" }
 bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }

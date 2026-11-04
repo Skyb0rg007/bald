@@ -166,9 +166,7 @@ pub fn drop_unneeded_exports(
             explicit_ver,
         );
     }
-    if exports.len() != export_count
-        && files.iter().any(|file| matches!(file.e_machine, bald_elf_types::EM_X86_64 | bald_elf_types::EM_386))
-    {
+    if exports.len() != export_count && files.iter().any(|file| executable_tls_backend(file.e_machine).is_some()) {
         localize_dropped_tls(exports, resolution.globals.len(), dynamic_weak, bindings);
     }
 }
@@ -197,8 +195,59 @@ fn localize_dropped_tls(
     imports.retain(|id| !localized.contains(id));
 }
 
-pub fn gnu_executable_tls(files: &[bald_input_types::FileRef], executable: bool, loader: bool) -> bool {
-    executable
-        && loader
-        && files.iter().any(|file| matches!(file.e_machine, bald_elf_types::EM_X86_64 | bald_elf_types::EM_386))
+/// Which executable TLS definitions need symbolic slots: exported definitions,
+/// and separately undefined weak references. GNU s390x keeps the latter local.
+pub fn gnu_executable_tls(files: &[bald_input_types::FileRef], executable: bool, loader: bool) -> (bool, bool) {
+    if !executable || !loader {
+        return (false, false);
+    }
+    files
+        .iter()
+        .find_map(|file| executable_tls_backend(file.e_machine))
+        .map_or((false, false), |undefined_weak| (true, undefined_weak))
+}
+
+fn executable_tls_backend(machine: u16) -> Option<bool> {
+    match machine {
+        bald_elf_types::EM_X86_64 | bald_elf_types::EM_386 => Some(true),
+        bald_elf_types::EM_S390 => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{executable_tls_backend, localize_dropped_tls};
+    use bald_elf_types::{EM_386, EM_AARCH64, EM_ARM, EM_PPC64, EM_S390, EM_X86_64};
+    use bald_input_types::GlobalId;
+    use bald_layout_types::GlobalSet;
+    use bald_reloc_scan::{GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK};
+
+    #[test]
+    fn exported_executable_tls_requires_the_backends_symbolic_got_binding() {
+        for machine in [EM_386, EM_X86_64] {
+            assert_eq!(executable_tls_backend(machine), Some(true));
+        }
+        assert_eq!(executable_tls_backend(EM_S390), Some(false));
+        for machine in [EM_ARM, EM_AARCH64, EM_PPC64] {
+            assert_eq!(executable_tls_backend(machine), None);
+        }
+    }
+
+    #[test]
+    fn removed_dso_tls_nominations_localize_but_exports_and_dynamic_weak_remain() {
+        let ids = [0, 1, 2].map(GlobalId::from_u32);
+        for dynamic_weak in [false, true] {
+            let mut preemptible = GlobalSet::from_indices(ids.to_vec(), 3);
+            let mut flags = [GF_INTERPOSABLE, GF_INTERPOSABLE, GF_INTERPOSABLE | GF_UNDEFINED_WEAK];
+            let mut imports = ids.to_vec();
+            localize_dropped_tls(&ids[..1], 3, dynamic_weak, (&mut preemptible, &mut flags, &mut imports));
+            assert!(preemptible.contains(&ids[0]));
+            assert!(!preemptible.contains(&ids[1]));
+            assert_eq!(preemptible.contains(&ids[2]), dynamic_weak);
+            assert_eq!(flags[0], GF_INTERPOSABLE);
+            assert_eq!(flags[1], GF_RELAXABLE);
+            assert_eq!(imports, if dynamic_weak { vec![ids[0], ids[2]] } else { vec![ids[0]] });
+        }
+    }
 }

@@ -41,6 +41,7 @@ fn malformed_ranges_fail_before_writing() {
     for entries in [vec![entry(0, 8)], vec![entry(0, u64::MAX - 7), entry(1, 0)]] {
         let mut output = [0xa5; 8];
         assert!(write_addresses(&mut output, &entries, |_| Ok(3)).is_err());
+        assert!(super::address_slots(&mut output, entries[0].1, entries.len()).is_err());
         assert_eq!(output, [0xa5; 8]);
     }
 }

@@ -72,3 +72,33 @@ fn duplicates_and_last_index_leave_other_flags_clear() {
 fn dense_construction_still_rejects_out_of_bounds_indices() {
     GlobalSet::from_slice(&vec![GlobalId::from_u32(1); 4096], 1);
 }
+
+#[test]
+fn bounded_sets_preserve_membership_across_density_and_size_boundaries() {
+    for count in [63, 64, 65] {
+        for globals in [count * 2, count * 2 + 2, count * 16] {
+            for repeated in [false, true] {
+                let indices: Vec<_> = (0..count)
+                    .rev()
+                    .map(|index| GlobalId::from_usize_unchecked(if repeated { 7 } else { index * 2 }))
+                    .collect();
+                let sparse = GlobalSet::from_slice(&indices, globals);
+                let bounded = GlobalSet::from_bounded_slice(&indices, globals);
+                let consumed = GlobalSet::from_indices(indices, globals);
+                assert_eq!(matches!(&bounded, GlobalSet::Dense(_)), count >= 64 && count >= globals / 2);
+                for index in 0..globals {
+                    let global = GlobalId::from_usize_unchecked(index);
+                    assert_eq!(bounded.contains(&global), sparse.contains(&global));
+                    assert_eq!(consumed.contains(&global), sparse.contains(&global));
+                }
+                let sorted = |set: &GlobalSet| {
+                    let mut ids: Vec<_> = set.iter().collect();
+                    ids.sort_unstable_by_key(|id| id.get());
+                    ids
+                };
+                assert_eq!(sorted(&bounded), sorted(&sparse));
+                assert_eq!(sorted(&consumed), sorted(&sparse));
+            }
+        }
+    }
+}

@@ -424,10 +424,16 @@ impl Default for GlobalSet {
 
 impl GlobalSet {
     pub fn from_indices(indices: Vec<GlobalId>, globals: usize) -> Self {
-        if indices.len() >= 256 && indices.len() >= globals / 2 {
-            Self::dense_from_slice(&indices, globals)
+        Self::from_bounded_slice(&indices, globals)
+    }
+
+    /// Prefer an index when its byte span is bounded by the member count.
+    /// This also avoids allocating a hash table for moderately sized sets.
+    pub fn from_bounded_slice(indices: &[GlobalId], globals: usize) -> Self {
+        if indices.len() >= 64 && indices.len() >= globals / 2 {
+            Self::dense_from_slice(indices, globals)
         } else {
-            Self::from_slice(&indices, globals)
+            Self::from_slice(indices, globals)
         }
     }
 

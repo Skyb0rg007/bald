@@ -162,16 +162,20 @@ impl RelocScan for S390x {
             // Initial-exec: the TP offset from a GOT slot the loader
             // fills for a thread-local it places.
             R_390_TLS_GOTIE12 | R_390_TLS_GOTIE20 | R_390_TLS_GOTIE32 | R_390_TLS_GOTIE64 | R_390_TLS_IEENT => {
-                out.tp_offset(s)
+                tp_offset(s, out)
             }
             R_390_TLS_IE32 | R_390_TLS_IE64 => {
-                out.tp_offset(s);
+                tp_offset(s, out);
                 if pic {
                     out.absolute.push(bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index));
                 }
             }
             R_390_TLS_GD32 | R_390_TLS_GD64 => {
-                out.general_dynamic(s);
+                if executable_tls_export(s) {
+                    out.got.push(GotEntry::TpOff(s.got_target()));
+                } else {
+                    out.general_dynamic(s);
+                }
             }
             R_390_TLS_LDM32 | R_390_TLS_LDM64 => {
                 if shared {
@@ -208,6 +212,26 @@ impl RelocScan for S390x {
             R_390_PC64 | R_390_PC32 => EhField::PcRelative,
             _ => EhField::Other,
         })
+    }
+}
+
+/// An executable's exported TLS definition already has its dynamic symbol.
+/// Its symbolic GOT slot needs no import classification or DSO demand.
+#[inline(always)]
+fn executable_tls_export(s: &Site<'_>) -> bool {
+    !s.shared()
+        && !s.cx.common.lld
+        && s.flags()
+            & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_DYNAMIC | bald_reloc_scan::GF_UNDEFINED_WEAK)
+            == bald_reloc_scan::GF_INTERPOSABLE
+}
+
+#[inline(always)]
+fn tp_offset(s: &Site<'_>, out: &mut Demands) {
+    if executable_tls_export(s) {
+        out.got.push(GotEntry::TpOff(s.got_target()));
+    } else {
+        out.tp_offset(s);
     }
 }
 

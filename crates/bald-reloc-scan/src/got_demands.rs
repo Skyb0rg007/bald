@@ -1,11 +1,15 @@
-//! Dense ordinary GOT demands need bits instead of a second hash table.
+//! Dense address and initial-exec GOT demands need bits instead of hashing.
 use bald_got_types::{GotEntry, GotTarget};
-
 pub(super) fn dense_addresses(items: &mut Vec<GotEntry>) -> bool {
     let complete = if let Some(GotEntry::Addr(GotTarget::Local(file, _))) = items.first().copied() {
         classified(items, |entry| {
             let GotEntry::Addr(GotTarget::Local(owner, symbol)) = entry else { return None };
             (owner == file).then_some(symbol.index())
+        })
+    } else if matches!(items.first(), Some(GotEntry::TpOff(GotTarget::Global(_)))) {
+        classified(items, |entry| {
+            let GotEntry::TpOff(GotTarget::Global(global)) = entry else { return None };
+            Some(global.index())
         })
     } else {
         classified(items, |entry| {
@@ -21,7 +25,6 @@ pub(super) fn dense_addresses(items: &mut Vec<GotEntry>) -> bool {
     }
     complete
 }
-
 /// Adjacent repeats may be removed before a late mismatch: the caller's hash
 /// fallback still sees every distinct key in its original first-use order.
 #[inline]
@@ -64,4 +67,30 @@ fn classified(items: &mut Vec<GotEntry>, index: impl Fn(GotEntry) -> Option<usiz
         fresh
     });
     true
+}
+#[cfg(test)]
+mod tests {
+    use super::dense_addresses;
+    use bald_got_types::{GotEntry, GotTarget};
+    use bald_input_types::GlobalId;
+    fn tp(index: u32) -> GotEntry {
+        GotEntry::TpOff(GotTarget::Global(GlobalId::from_u32(index)))
+    }
+    #[test]
+    fn tls_demands_keep_first_reference_order_with_repeats() {
+        let mut entries = vec![tp(4), tp(4), tp(2), tp(7), tp(2), tp(4), tp(3)];
+        assert!(dense_addresses(&mut entries));
+        assert!(entries == [tp(4), tp(2), tp(7), tp(3)]);
+        let mut sorted = vec![tp(1), tp(1), tp(3), tp(3), tp(10000)];
+        assert!(dense_addresses(&mut sorted));
+        assert!(sorted == [tp(1), tp(3), tp(10000)]);
+    }
+
+    #[test]
+    fn mixed_slot_kinds_keep_distinct_tls_and_address_demands() {
+        let addr = GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(4)));
+        let mut entries = vec![tp(4), tp(4), addr, tp(4)];
+        assert!(dense_addresses(&mut entries));
+        assert!(entries == [tp(4), addr]);
+    }
 }

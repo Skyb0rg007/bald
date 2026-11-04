@@ -236,6 +236,12 @@ pub fn apply_section<'link>(
         if local_tls && matches!(rtype, R_PPC_GOT_TPREL16 | R_PPC_GOT_TLSGD16 | R_PPC_TLS | R_PPC_TLSGD) {
             let v = if weak_undef() { a as u64 } else { (s + a - tp) as u64 };
             let at = off & !3;
+            // Inline PLT sequences mark each instruction, unlike the direct
+            // `bl` this relaxation replaces. Do not turn their loads/mtctr
+            // into repeated TP-offset additions.
+            if rtype == R_PPC_TLSGD && !direct_gd_call(read32_be(dst, at)) {
+                return Err(err("marks an unsupported inline-PLT TLS relaxation; a direct bl is required"));
+            }
             match rtype {
                 R_PPC_GOT_TLSGD16 => write32_be(dst, at, 0x3c62_0000 | u32::from(ha(v))),
                 R_PPC_TLSGD => write32_be(dst, at, 0x3863_0000 | u32::from(lo(v))),
@@ -494,4 +500,23 @@ fn ppc_tls_d_form(insn: u32) -> Option<u32> {
         _ => return None,
     };
     Some(opcode << 26)
+}
+
+fn direct_gd_call(insn: u32) -> bool {
+    insn & 0xfc00_0003 == 0x4800_0001
+}
+
+#[cfg(test)]
+mod tests {
+    use super::direct_gd_call;
+
+    #[test]
+    fn gd_relaxation_accepts_relative_calls_not_inline_plt_or_tail_branches() {
+        for instruction in [0x4800_0001, 0x4bff_fffd, 0x49ff_fffd] {
+            assert!(direct_gd_call(instruction));
+        }
+        for instruction in [0x3d7e_0000, 0x816b_0000, 0x7d69_03a6, 0x4e80_0421, 0x4800_0000, 0x4800_0003] {
+            assert!(!direct_gd_call(instruction));
+        }
+    }
 }

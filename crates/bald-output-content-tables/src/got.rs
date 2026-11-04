@@ -8,7 +8,6 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::GlobalSet;
 use bald_output_apply_types::{RelocationLayout, UnappliedPlaces};
 use bald_resolve_types::{Definition, Resolution};
-
 #[derive(Clone, Copy)]
 pub struct GotLayout<'view, 'link> {
     arch: Arch,
@@ -33,7 +32,6 @@ pub struct GotLayout<'view, 'link> {
     arm_plt: bool,
     memtag: Option<&'view bald_aarch64_memtag::relocations::Tags>,
 }
-
 impl<'view, 'link> GotLayout<'view, 'link> {
     pub fn of(relocation: RelocationLayout<'view, 'link>, got_sec: Option<OutputSectionId>) -> Self {
         let dynamic = relocation.dynamic.as_ref();
@@ -60,7 +58,6 @@ impl<'view, 'link> GotLayout<'view, 'link> {
             arm_plt: relocation.arch.is_arm() && dynamic.is_some_and(|dynamic| dynamic.plt_sec.is_some()),
         }
     }
-
     #[inline(always)]
     fn tagged_size(&self, resolution: &Resolution<'_>, target: GotTarget) -> Option<u64> {
         self.memtag.and_then(|tags| match target {
@@ -212,6 +209,14 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         if zeroed {
             return Ok(());
         }
+    }
+    if word == 8
+        && layout.got.entries.len() >= 64
+        && let Some((first, count)) = layout.got.thread_offset_span(|target| layout.shared || loader_bound(target))
+    {
+        // Preserve the generic writer's no-write behavior, including reused bytes.
+        address_slots(&mut output[section_start..section_end], first, count)?;
+        return Ok(());
     }
     let imports = layout.unapplied.map(|unapplied| GlobalSet::from_slice(unapplied.glob_dat, resolution.globals.len()));
     // Fixed-width ordinary slots need one range check, including local targets.

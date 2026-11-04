@@ -47,11 +47,16 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     let global = (sym_idx >= obj.first_global)
         .then(|| resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]);
-    let interposable = layout.dynamic.is_some() && layout.tls_loader_bound(obj, resolution, target_id);
+    let interposable = layout.dynamic.is_some()
+        && global.is_some_and(|global| layout.global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0);
     let tls = tls_form(layout.shared, interposable);
     let ld_relaxed = !layout.shared;
-    let slot_of =
-        |entry: fn(GotTarget) -> GotEntry| -> Result<u64> { layout.got_slot(obj, resolution, target_id, entry) };
+    // The target-neutral loop validated the symbol, and its global index was
+    // resolved above. Reuse it for each slot instead of looking it up again.
+    let target = bald_reloc_scan::target_of(global, target_id);
+    let slot_of = |entry: fn(GotTarget) -> GotEntry| -> Result<u64> {
+        Ok(layout.got_addr + layout.got.offset_of(entry(target))?)
+    };
     let got_slot = match rtype {
         R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64 | R_390_GOTPLT12 | R_390_GOTPLT16
         | R_390_GOTPLT20 | R_390_GOTPLT32 | R_390_GOTPLT64 | R_390_GOTENT | R_390_GOTPLTENT => {

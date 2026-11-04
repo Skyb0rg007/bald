@@ -40,7 +40,7 @@ pub(super) fn build(
 ) -> Result<BuiltSymbols> {
     let exports = inputs.exports;
     let copy_set: FxHashSet<GlobalId> = inputs.copies.iter().map(|copy| copy.global).collect();
-    let export_set = GlobalSet::from_slice(exports, resolution.globals.len());
+    let export_set = GlobalSet::from_bounded_slice(exports, resolution.globals.len());
     let mut undefined_imports = Vec::new();
     let mut canonical_imports = Vec::new();
     for &global in inputs.import_order {
@@ -216,7 +216,7 @@ fn build_small(
     )?;
     symbols.dynsyms.reserve(order.len());
     symbols.name_offsets.reserve(order.len());
-    symbols.map.reserve(order.len());
+    reserve_map(&mut symbols.map, order.len(), resolution.globals.len());
     for global in order {
         let index = symbols.dynsyms.len() as u32 + 1;
         symbols.map.insert(global, DynamicSymbolId::from_u32(index));
@@ -259,9 +259,51 @@ fn insert_participating(
     if cached_hashes {
         symbols.map.make_dense(resolution.globals.len());
     } else {
-        symbols.map.reserve(symbols.dynsyms.len());
+        reserve_map(&mut symbols.map, symbols.dynsyms.len(), resolution.globals.len());
     }
     for (index, &global) in symbols.dynsyms.iter().enumerate() {
         symbols.map.insert(global, DynamicSymbolId::from_u32(index as u32 + 1));
+    }
+}
+
+/// Dense symbol IDs use four bytes per global instead of a hashed key/value.
+/// Keep sparse global namespaces and tiny tables on their existing path.
+fn reserve_map(map: &mut DynsymMap, entries: usize, globals: usize) {
+    if entries >= 64 && globals <= entries.saturating_mul(2) {
+        map.make_dense(globals);
+    } else {
+        map.reserve(entries);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reserve_map;
+    use bald_input_types::{DynamicSymbolId, GlobalId};
+    use bald_layout_types::DynsymMap;
+
+    #[test]
+    fn dense_and_sparse_symbol_maps_preserve_ids_holes_and_replacements() {
+        for count in [63, 64, 65] {
+            for globals in [count * 2, count * 2 + 1, count * 16] {
+                let mut indexed = DynsymMap::default();
+                reserve_map(&mut indexed, count, globals);
+                let mut hashed = DynsymMap::default();
+                for index in (0..count).rev().chain([0, count - 1]) {
+                    let global = GlobalId::from_usize_unchecked(index * 2);
+                    let dynamic = DynamicSymbolId::from_u32(index as u32 + 7);
+                    indexed.insert(global, dynamic);
+                    hashed.insert(global, dynamic);
+                }
+                for index in 0..globals {
+                    let global = GlobalId::from_usize_unchecked(index);
+                    assert_eq!(indexed.get(global), hashed.get(global));
+                    if hashed.get(global).is_some() {
+                        assert_eq!(indexed.index(global), hashed.index(global));
+                    }
+                }
+                assert_eq!(matches!(indexed, DynsymMap::Dense(_)), count >= 64 && globals <= count * 2);
+            }
+        }
     }
 }

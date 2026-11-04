@@ -124,7 +124,7 @@ impl GotEntry {
 pub struct GotTable {
     /// Byte offset of each entry within .got.
     offsets: FxHashMap<GotEntry, u64>,
-    // Both global and local dense namespaces share one nullable index.
+    // Address and TLS dense namespaces share one nullable index.
     global_addr: Option<Box<local::Addresses>>,
     /// Entries with their offsets, in allocation order.
     pub entries: Vec<(GotEntry, u64)>,
@@ -224,6 +224,12 @@ impl GotTable {
             && let Some(slots) = local::Slots::new(sample)
         {
             self.global_addr = Some(Box::new(local::Addresses::Local(slots)));
+        } else if self.entries.is_empty()
+            && sample.len() >= 64
+            && num_globals <= sample.len().saturating_mul(4)
+            && sample.iter().all(|key| matches!(key, GotEntry::TpOff(GotTarget::Global(_))))
+        {
+            self.global_addr = Some(Box::new(local::Addresses::ThreadOffsets(vec![NO_ADDRESS; num_globals])));
         } else {
             self.offsets.reserve(sample.len());
         }
@@ -234,6 +240,11 @@ impl GotTable {
     pub fn get(&self, entry: &GotEntry) -> Option<&u64> {
         if let GotEntry::Addr(target) = entry
             && let Some(slot) = self.global_addr.as_ref().and_then(|slots| slots.get(*target))
+        {
+            return (*slot != NO_ADDRESS).then_some(slot);
+        }
+        if let GotEntry::TpOff(GotTarget::Global(global)) = entry
+            && let Some(slot) = self.global_addr.as_ref().and_then(|slots| slots.thread_offset(*global))
         {
             return (*slot != NO_ADDRESS).then_some(slot);
         }
@@ -262,9 +273,24 @@ impl GotTable {
     }
     #[inline]
     pub fn add(&mut self, entry: GotEntry) {
-        let inserted = if let GotEntry::Addr(target) = entry
-            && let Some(slot) = self.global_addr.as_mut().and_then(|slots| slots.get_mut(target))
-        {
+        let indexed = match entry {
+            GotEntry::Addr(target) => self.global_addr.as_mut().and_then(|slots| slots.get_mut(target)),
+            GotEntry::TpOff(GotTarget::Global(global)) => {
+                self.global_addr.as_mut().and_then(|slots| slots.thread_offset_mut(global))
+            }
+            GotEntry::AddrAt(..)
+            | GotEntry::TpOff(GotTarget::Local(..))
+            | GotEntry::TpOffAt(..)
+            | GotEntry::NegTpOff(_)
+            | GotEntry::TlsIndex(_)
+            | GotEntry::TlsLdIndex
+            | GotEntry::TlsDesc(_)
+            | GotEntry::DtpOff(_)
+            | GotEntry::DtpOffAt(..)
+            | GotEntry::AuthAddr(_)
+            | GotEntry::AuthTlsDesc(_) => None,
+        };
+        let inserted = if let Some(slot) = indexed {
             if *slot != NO_ADDRESS {
                 false
             } else {
@@ -285,12 +311,27 @@ impl GotTable {
             self.size += entry.size(self.word);
         }
     }
-    /// Full scan plus an exclusively indexed table proves there are no TLS,
-    /// authenticated, or addended entries: every such key enters `offsets`.
+    /// Full scan plus an exclusively indexed address table proves there are
+    /// no TLS, authenticated, or addended entries.
     /// Default and manually assembled tables retain the conservative path.
     #[inline]
     pub fn only_indexed_addresses(&self) -> bool {
-        self.no_relaxable_addresses && self.global_addr.is_some() && self.offsets.is_empty()
+        self.no_relaxable_addresses
+            && matches!(self.global_addr.as_deref(), Some(local::Addresses::Global(_) | local::Addresses::Local(_)))
+            && self.offsets.is_empty()
+    }
+    /// A homogeneous contiguous TP-offset span whose slots the loader fills.
+    /// The caller must still validate the returned range against its buffer.
+    pub fn thread_offset_span(&self, loader_bound: impl Fn(GotTarget) -> bool) -> Option<(u64, usize)> {
+        let first = self.entries.first()?.1;
+        self.entries
+            .iter()
+            .enumerate()
+            .all(|(index, &(entry, offset))| {
+                matches!(entry, GotEntry::TpOff(target) if loader_bound(target))
+                    && offset == first.wrapping_add(index as u64 * self.word)
+            })
+            .then_some((first, self.entries.len()))
     }
     pub fn authenticated(&self) -> &[(GotEntry, u64)] {
         self.authenticated.as_deref().map_or(&[], Vec::as_slice)

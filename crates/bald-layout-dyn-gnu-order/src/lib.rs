@@ -68,6 +68,13 @@ pub fn order(tables: DynsymTables<'_>, gnu_hash_emitted: bool, sysv_hash_emitted
     let tail_globals = globals - first;
     let index_of = |k: usize| DynamicSymbolId::from_usize_unchecked(first + 1 + k);
     match map.dense_mut() {
+        Some(dense) if rayon::current_num_threads() == 1 => {
+            for (k, &position) in entries.iter().enumerate() {
+                if let Some(&global) = old_global(dynsyms, first, tail_globals, position) {
+                    dense[global.index()] = index_of(k);
+                }
+            }
+        }
         Some(dense) => {
             let dense = SharedMut::new(dense);
             entries.par_iter().enumerate().for_each(|(k, &position)| {

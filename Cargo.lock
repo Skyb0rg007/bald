@@ -10231,6 +10231,7 @@ dependencies = [
  "bald-output-plt",
  "bald-relink-reuse",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "bytemuck",
 ]

@@ -5,7 +5,7 @@ use bald_layout_types::{CopyAlias, CopyRelocationId, DynStringOffset, DynamicSym
 
 #[test]
 fn aliases_prefixes_hash_ties_and_parallel_tables_match_stable_reference() {
-    for count in [0usize, 1, 7, 8, 32, 256, 1027, 1028] {
+    for count in [0usize, 1, 7, 8, 32, 63, 64, 65, 256, 1027, 1028] {
         for cached in [false, true] {
             for dense in [false, true] {
                 let prefix = 3;

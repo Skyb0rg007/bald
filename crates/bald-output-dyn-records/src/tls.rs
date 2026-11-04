@@ -1,10 +1,11 @@
 //! Loader TLS records use the same context as the ordinary dynamic writer.
 use crate::context::{RelocationInfo, RelocationLayout};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_elf_abi::Rela;
 use bald_elf_arch_dynamic::{r_dtpmod, r_dtpoff, r_tlsdesc, r_tpoff64};
 use bald_error::InternalErrorExt as _;
-use bald_got_types::GotEntry;
+use bald_got_types::{GotEntry, GotTable, GotTarget};
+use bald_layout_types::DynsymMap;
 use bald_resolve_types::Resolution;
 pub fn write(
     out: &mut [u8],
@@ -14,6 +15,19 @@ pub fn write(
     offset: &mut usize,
 ) -> Result<()> {
     if layout.got.only_indexed_addresses() {
+        return Ok(());
+    }
+    if !layout.arch.is_32bit()
+        && layout.got.entries.len() >= 64
+        && symbolic_tpoff(
+            out,
+            layout.got,
+            layout.global_flags,
+            dynamic.dynsym_map,
+            (layout.got_addr, r_tpoff64(layout.arch)),
+            offset,
+        )?
+    {
         return Ok(());
     }
     let tls_base = layout.tls_base;
@@ -130,4 +144,119 @@ pub fn write(
         }
     }
     Ok(())
+}
+
+/// A homogeneous symbolic IE table has one fixed-width record per slot.
+/// Check its entire destination once before writing native records; the final
+/// ELF byte-order pass treats these like the generic writer's records.
+fn symbolic_tpoff(
+    out: &mut [u8],
+    got: &GotTable,
+    flags: &[u8],
+    dynsyms: &DynsymMap,
+    (got_addr, relocation_type): (u64, u32),
+    offset: &mut usize,
+) -> Result<bool> {
+    if got.word != 8
+        || got
+            .thread_offset_span(|target| {
+                matches!(target, GotTarget::Global(global)
+                    if flags.get(global.index()).is_some_and(|flag| flag & bald_reloc_scan::GF_INTERPOSABLE != 0))
+            })
+            .is_none()
+    {
+        return Ok(false);
+    }
+    let bytes = got.entries.len().checked_mul(24).context("TLS relocation table size overflows usize")?;
+    let end = offset.checked_add(bytes).context("TLS relocation table offset overflows usize")?;
+    let records = out.get_mut(*offset..end).context("TLS relocation table exceeds output buffer")?;
+    for (&(entry, got_offset), record) in got.entries.iter().zip(records.as_chunks_mut::<24>().0) {
+        let GotEntry::TpOff(GotTarget::Global(global)) = entry else { unreachable!() };
+        record.copy_from_slice(bytemuck::bytes_of(&Rela {
+            r_offset: got_addr + got_offset,
+            r_info: (u64::from(dynsyms.index(global).get()) << 32) | u64::from(relocation_type),
+            r_addend: 0,
+        }));
+    }
+    *offset = end;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::symbolic_tpoff;
+    use bald_elf_abi::Rela;
+    use bald_got_types::{GotEntry, GotTable, GotTarget};
+    use bald_input_types::{DynamicSymbolId, FileId, GlobalId, SectionRelocationId, SymbolId};
+    use bald_layout_types::DynsymMap;
+    use bald_reloc_scan::GF_INTERPOSABLE;
+
+    fn table() -> (GotTable, DynsymMap) {
+        let mut got = GotTable::default();
+        got.word = 8;
+        let mut map = DynsymMap::default();
+        map.make_dense(2);
+        for index in 0..2 {
+            let global = GlobalId::from_u32(index);
+            got.entries.push((GotEntry::TpOff(GotTarget::Global(global)), 24 + u64::from(index) * 8));
+            map.insert(global, DynamicSymbolId::from_u32(index + 3));
+        }
+        (got, map)
+    }
+
+    #[test]
+    fn symbolic_records_preserve_offsets_ids_addends_and_surrounding_bytes() {
+        let (got, map) = table();
+        let mut output = [0xa5; 64];
+        let mut offset = 8;
+        assert!(symbolic_tpoff(&mut output, &got, &[GF_INTERPOSABLE; 2], &map, (0x4000, 0x38), &mut offset).unwrap());
+        assert_eq!(offset, 56);
+        assert_eq!(&output[..8], &[0xa5; 8]);
+        assert_eq!(&output[56..], &[0xa5; 8]);
+        for index in 0..2 {
+            let record: Rela = bytemuck::pod_read_unaligned(&output[8 + index * 24..32 + index * 24]);
+            assert_eq!(
+                (record.r_offset, record.r_info, record.r_addend),
+                (0x4018 + index as u64 * 8, ((index as u64 + 3) << 32) | 0x38, 0)
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_local_unbound_and_addended_slots_keep_the_generic_writer() {
+        let (got, map) = table();
+        for second in [
+            GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(1))),
+            GotEntry::TpOff(GotTarget::Local(FileId::from_u32(0), SymbolId::from_u32(1))),
+            GotEntry::NegTpOff(GotTarget::Global(GlobalId::from_u32(1))),
+            GotEntry::TpOffAt(FileId::from_u32(0), SectionRelocationId::from_usize_unchecked(1, 2)),
+        ] {
+            let mut mixed = got.clone();
+            mixed.entries[1].0 = second;
+            let mut output = [0xa5; 64];
+            let mut offset = 8;
+            assert!(!symbolic_tpoff(&mut output, &mixed, &[GF_INTERPOSABLE; 2], &map, (0, 0x38), &mut offset).unwrap());
+            assert_eq!(output, [0xa5; 64]);
+            assert_eq!(offset, 8);
+        }
+        let mut output = [0xa5; 64];
+        assert!(!symbolic_tpoff(&mut output, &got, &[0; 2], &map, (0, 0x38), &mut 8).unwrap());
+        assert_eq!(output, [0xa5; 64]);
+        let mut narrow = got.clone();
+        narrow.word = 4;
+        assert!(!symbolic_tpoff(&mut output, &narrow, &[GF_INTERPOSABLE; 2], &map, (0, 0x38), &mut 8).unwrap());
+        assert_eq!(output, [0xa5; 64]);
+    }
+
+    #[test]
+    fn malformed_record_ranges_fail_before_writing() {
+        let (got, map) = table();
+        for start in [0, 8, usize::MAX] {
+            let mut output = [0xa5; 47];
+            let mut offset = start;
+            assert!(symbolic_tpoff(&mut output, &got, &[GF_INTERPOSABLE; 2], &map, (0, 0x38), &mut offset).is_err());
+            assert_eq!(output, [0xa5; 47]);
+            assert_eq!(offset, start);
+        }
+    }
 }

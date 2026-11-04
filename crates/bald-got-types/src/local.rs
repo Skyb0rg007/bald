@@ -43,6 +43,7 @@ impl Slots {
 pub(super) enum Addresses {
     Global(Vec<u64>),
     Local(Slots),
+    ThreadOffsets(Vec<u64>),
 }
 impl Addresses {
     #[inline(always)]
@@ -61,16 +62,30 @@ impl Addresses {
             _ => None,
         }
     }
+    #[inline(always)]
+    pub fn thread_offset(&self, global: crate::GlobalId) -> Option<&u64> {
+        match self {
+            Self::ThreadOffsets(values) => values.get(global.index()),
+            Self::Global(_) | Self::Local(_) => None,
+        }
+    }
+    #[inline]
+    pub fn thread_offset_mut(&mut self, global: crate::GlobalId) -> Option<&mut u64> {
+        match self {
+            Self::ThreadOffsets(values) => values.get_mut(global.index()),
+            Self::Global(_) | Self::Local(_) => None,
+        }
+    }
     pub fn values_mut(&mut self) -> &mut Vec<u64> {
         match self {
-            Self::Global(values) => values,
+            Self::Global(values) | Self::ThreadOffsets(values) => values,
             Self::Local(slots) => &mut slots.values,
         }
     }
     #[cfg(test)]
     pub fn len(&self) -> usize {
         match self {
-            Self::Global(values) => values.len(),
+            Self::Global(values) | Self::ThreadOffsets(values) => values.len(),
             Self::Local(slots) => slots.values.len(),
         }
     }

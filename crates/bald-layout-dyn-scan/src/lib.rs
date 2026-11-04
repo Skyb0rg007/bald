@@ -136,7 +136,7 @@ pub fn scan_prepare(
             script_defined.remove(resolution.globals[id.index()].name);
         }
     }
-    let gnu_executable_tls =
+    let (gnu_executable_tls, gnu_weak_executable_tls) =
         bald_layout_gnu_got_exports::gnu_executable_tls(files, !lld_exports && !shared, pie_loader || !dsos.is_empty());
     let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
@@ -199,7 +199,7 @@ pub fn scan_prepare(
                     matches!(g.visibility(), 0 | 3)
                 }
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
-                Definition::WeakUndef if gnu_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 => {
+                Definition::WeakUndef if gnu_weak_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 => {
                     matches!(g.visibility(), 0 | 3)
                 }
                 Definition::LinkerDefined
@@ -390,7 +390,7 @@ pub fn scan_prepare(
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
                 // DSO nominations give weak TLS a dynamic index too.
                 Definition::WeakUndef => {
-                    gnu_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 && g.visibility() == 0
+                    gnu_weak_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 && g.visibility() == 0
                 }
                 Definition::DeferredUndef | Definition::Dynamic { .. } => false,
             };
@@ -450,7 +450,7 @@ pub fn scan_prepare(
                 || gnu_executable_tls
                     && matches!(resolution.globals[gidx.index()].def,
                     Definition::Section(r) if files[r.file.index()].symbols[r.sym.index()].sym_type() == bald_elf_types::STT_TLS)
-                || gnu_executable_tls
+                || gnu_weak_executable_tls
                     && resolution.globals[gidx.index()].is_undefined_weak()
                     && resolution.globals[gidx.index()].tls & bald_resolve_types::TLS_REFERENCE != 0
         };

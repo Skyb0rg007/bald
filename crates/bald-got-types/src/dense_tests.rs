@@ -234,3 +234,63 @@ fn indexed_address_proof_keeps_manual_and_mixed_tables_conservative() {
         assert!(!manual.only_indexed_addresses());
     }
 }
+
+#[test]
+fn indexed_tls_slots_stay_separate_from_addresses_and_sparse_fallbacks() {
+    let keys: Vec<_> = (0..64).map(|i| GotEntry::TpOff(GotTarget::Global(GlobalId::from_u32(i)))).collect();
+    let mut dense = GotTable::new(Arch::S390x);
+    let mut sparse = GotTable::new(Arch::S390x);
+    dense.reserve(&keys, 70);
+    assert!(matches!(dense.global_addr.as_deref(), Some(crate::local::Addresses::ThreadOffsets(_))));
+    dense.no_relaxable_addresses = true;
+    assert!(!dense.only_indexed_addresses());
+    let target = GotTarget::Global(GlobalId::from_u32(3));
+    let fallback = [
+        GotEntry::Addr(target),
+        GotEntry::NegTpOff(target),
+        GotEntry::TlsIndex(target),
+        GotEntry::TpOff(GotTarget::Global(GlobalId::from_u32(1000))),
+        GotEntry::TpOff(GotTarget::Local(FileId::from_u32(3), SymbolId::from_u32(3))),
+    ];
+    for table in [&mut dense, &mut sparse] {
+        for &key in keys.iter().chain(keys.iter().rev()).chain(&fallback) {
+            table.add(key);
+        }
+        table.prepend(24);
+    }
+    assert_eq!(dense.size, sparse.size);
+    assert!(dense.entries == sparse.entries);
+    assert_ne!(dense.get(&GotEntry::Addr(target)), dense.get(&GotEntry::TpOff(target)));
+    assert_eq!(dense.get(&GotEntry::TpOff(GotTarget::Global(GlobalId::from_u32(69)))), None);
+    for key in keys.iter().chain(&fallback) {
+        assert_eq!(dense.get(key), sparse.get(key));
+    }
+    let cloned = dense.clone();
+    for key in keys.iter().chain(&fallback) {
+        assert_eq!(dense.get(key), cloned.get(key));
+    }
+    let mut mixed = GotTable::new(Arch::S390x);
+    let mut sample = keys;
+    sample[0] = GotEntry::Addr(target);
+    mixed.reserve(&sample, 70);
+    assert!(mixed.global_addr.is_none());
+}
+
+#[test]
+fn loader_offset_spans_validate_kind_binding_and_contiguous_offsets() {
+    let target = GotTarget::Global(GlobalId::from_u32(3));
+    let tp = GotEntry::TpOff(target);
+    let mut got = GotTable::new(Arch::S390x);
+    for entries in [
+        vec![(tp, 24), (tp, 32)],
+        vec![(tp, 24), (GotEntry::Addr(target), 32)],
+        vec![(tp, 24), (tp, 40)],
+        vec![(tp, 24), (tp, 24)],
+    ] {
+        got.entries = entries;
+        assert_eq!(got.thread_offset_span(|_| true), (got.entries == [(tp, 24), (tp, 32)]).then_some((24, 2)));
+        assert_eq!(got.thread_offset_span(|_| false), None);
+    }
+    got.entries = vec![(tp, u64::MAX - 7), (tp, 0)];
+    assert_eq!(got.thread_offset_span(|_| true), Some((u64::MAX - 7, 2)));
+}
