@@ -294,16 +294,19 @@ pub fn finish_link_expanded<'link>(
     )?;
     bald_elf_partial_policy::validate(args, &resolution, &undefined, arch)?;
     resolution.lazy_definitions = lazy_definitions;
-    if args.elf.linking.ld_lld {
-        resolution.lld_symbol_ranks = bald_symbol_insertion::insertion_ranks(
+    // The LLD rank replay reads no resolution state, and the passes below
+    // keep the global identities and file maps it finishes from: overlap it.
+    let rank_plan = args.elf.linking.ld_lld.then(|| {
+        bald_symbol_insertion::plan(
             &resolution,
             (args.elf.diagnostics.trace_symbols.iter().map(|s| s.as_bytes()))
                 .chain(undefined.iter().map(|s| s.as_ref())),
             &lld_symbol_names,
             &lld_member_names,
             undefined.iter().map(|s| s.as_ref()),
-        );
-    }
+        )
+    });
+    let mut replayed = None;
     if let Some(comdat_discarded) = &comdat_discarded {
         bald_elf_reports::dependencies::print_dependencies(bald_elf_reports::dependencies::DependencyInputs {
             files: &files,
@@ -314,45 +317,54 @@ pub fn finish_link_expanded<'link>(
         })?;
     }
     let icf_reuse = bald_relink_reuse::Session::open_derived(input_context.cache_read(), "elf-icf");
-    let icf_folds = post_resolution::apply(
-        diagnostics,
-        post_resolution::PostResolutionRequest {
-            options: post_resolution::PostResolutionOptions {
-                no_define_common: args.elf.linking.no_define_common,
-                why_live: post_resolution::WhyLiveOptions {
-                    symbols: &args.elf.diagnostics.why_live,
-                    gc_sections: args.elf.layout.gc_sections,
-                    entry: args.common.entry_name(),
+    let icf_folds = rayon::scope(|scope| {
+        if let Some(plan) = rank_plan {
+            let replayed = &mut replayed;
+            scope.spawn(move |_| *replayed = Some(plan.replay()));
+        }
+        post_resolution::apply(
+            diagnostics,
+            post_resolution::PostResolutionRequest {
+                options: post_resolution::PostResolutionOptions {
+                    no_define_common: args.elf.linking.no_define_common,
+                    why_live: post_resolution::WhyLiveOptions {
+                        symbols: &args.elf.diagnostics.why_live,
+                        gc_sections: args.elf.layout.gc_sections,
+                        entry: args.common.entry_name(),
+                    },
+                    symbol_counts: args.elf.diagnostics.print_symbol_counts.as_deref(),
+                    icf: post_resolution::IcfOptions {
+                        binding: BindingPolicy::from_args(args.elf, &excluded_lto_symbols),
+                        reuse: icf_reuse.as_deref(),
+                        merge_prescan: pre_core.as_ref().and_then(bald_layout_bin_types::PreLayout::merge_prescan),
+                        prescan: pre_core.as_ref().and_then(bald_layout_bin_types::PreLayout::class),
+                        stats: args.common.stats,
+                        mode: args.common.icf,
+                        relocatable: args.elf.output_kind.is_relocatable(),
+                        keep_unique: &args.elf.layout.keep_unique,
+                        ignore_data_address_equality: args.elf.layout.ignore_data_address_equality,
+                        exports_all: args.elf.output_kind.is_shared() || args.elf.exports_dynamic(!dsos.is_empty()),
+                        version_script: args.elf.dynamic.version_script.as_ref(),
+                        dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, !dsos.is_empty()),
+                        print_sections: args.elf.layout.print_icf_sections,
+                        script: args.elf.script.script_sections.as_deref(),
+                    },
                 },
-                symbol_counts: args.elf.diagnostics.print_symbol_counts.as_deref(),
-                icf: post_resolution::IcfOptions {
-                    binding: BindingPolicy::from_args(args.elf, &excluded_lto_symbols),
-                    reuse: icf_reuse.as_deref(),
-                    merge_prescan: pre_core.as_ref().and_then(bald_layout_bin_types::PreLayout::merge_prescan),
-                    prescan: pre_core.as_ref().and_then(bald_layout_bin_types::PreLayout::class),
-                    stats: args.common.stats,
-                    mode: args.common.icf,
-                    relocatable: args.elf.output_kind.is_relocatable(),
-                    keep_unique: &args.elf.layout.keep_unique,
-                    ignore_data_address_equality: args.elf.layout.ignore_data_address_equality,
-                    exports_all: args.elf.output_kind.is_shared() || args.elf.exports_dynamic(!dsos.is_empty()),
-                    version_script: args.elf.dynamic.version_script.as_ref(),
-                    dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, !dsos.is_empty()),
-                    print_sections: args.elf.layout.print_icf_sections,
-                    script: args.elf.script.script_sections.as_deref(),
-                },
+                timer,
+                output_transaction,
+                files: &files,
+                dsos: &dsos,
+                needed: &needed.libraries,
+                archive_counts: &archive_counts,
+                arch,
+                resolution: &mut resolution,
+                discarded: &mut discarded,
             },
-            timer,
-            output_transaction,
-            files: &files,
-            dsos: &dsos,
-            needed: &needed.libraries,
-            archive_counts: &archive_counts,
-            arch,
-            resolution: &mut resolution,
-            discarded: &mut discarded,
-        },
-    )?;
+        )
+    })?;
+    if let Some(replayed) = replayed {
+        resolution.lld_symbol_ranks = replayed.finish(&resolution);
+    }
     let edit_stabs = args.elf.layout.gc_sections
         && !args.elf.linking.ld_lld
         && !args.elf.output_kind.is_relocatable()

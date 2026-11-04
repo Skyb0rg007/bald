@@ -86,6 +86,30 @@ pub fn insertion_ranks<'a>(
     members: &[(usize, FileRef<'a>)],
     roots: impl Iterator<Item = &'a [u8]>,
 ) -> Vec<usize> {
+    plan(resolution, leading, names, members, roots).replay().finish(resolution)
+}
+/// `insertion_ranks` with its name lookups done: what the serial member
+/// replay needs, which reads no resolution state, so it can run alongside
+/// later passes that leave the global identities and file maps alone.
+pub struct RankPlan<'m, 'a> {
+    table: Table,
+    keys: Vec<u32>,
+    names: &'m [Name<'a>],
+    members: &'m [(usize, FileRef<'a>)],
+    /// Each member's global keys, or `None` when no member replay is needed.
+    member_keys: Option<Vec<Vec<u32>>>,
+}
+/// Ranks assigned by the replay; `finish` ranks the remaining globals.
+pub struct Replayed {
+    table: Table,
+}
+pub fn plan<'m, 'a>(
+    resolution: &bald_resolve_types::Resolution<'_>,
+    leading: impl Iterator<Item = &'a [u8]>,
+    names: &'m [Name<'a>],
+    members: &'m [(usize, FileRef<'a>)],
+    roots: impl Iterator<Item = &'a [u8]>,
+) -> RankPlan<'m, 'a> {
     use rayon::prelude::*;
     let globals = resolution.globals.len();
     let id = |name: &[u8]| resolution.lookup_idx(name).map_or(NONE, |id| id.index() as u32);
@@ -105,46 +129,57 @@ pub fn insertion_ranks<'a>(
         false
     };
     if members.is_empty() || single_lazy(members) {
-        keys.into_iter().for_each(|key| table.rank(key));
-    } else {
-        let mut member_keys: Vec<Vec<u32>> = members
-            .par_iter()
-            .map(|(_, file)| file.symbols[file.first_global..].iter().map(|s| id(file.sym_name(s))).collect())
-            .collect();
-        let mut extra: FxHashMap<&'a [u8], u32> = FxHashMap::default();
-        for ((_, file), keys) in members.iter().zip(&member_keys) {
-            for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
-                if key == NONE && !symbol.is_undef() {
-                    let next = (globals + extra.len()) as u32;
-                    extra.entry(file.sym_name(symbol)).or_insert(next);
-                }
+        return RankPlan { table, keys, names, members, member_keys: None };
+    }
+    let mut member_keys: Vec<Vec<u32>> = members
+        .par_iter()
+        .map(|(_, file)| file.symbols[file.first_global..].iter().map(|s| id(file.sym_name(s))).collect())
+        .collect();
+    let mut extra: FxHashMap<&'a [u8], u32> = FxHashMap::default();
+    for ((_, file), keys) in members.iter().zip(&member_keys) {
+        for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
+            if key == NONE && !symbol.is_undef() {
+                let next = (globals + extra.len()) as u32;
+                extra.entry(file.sym_name(symbol)).or_insert(next);
             }
         }
-        let interned = |key: u32, name: &[u8]| if key == NONE { extra.get(name).copied().unwrap_or(NONE) } else { key };
-        if !extra.is_empty() {
-            keys.par_iter_mut().zip(names).for_each(|(key, &(_, name, _))| *key = interned(*key, name));
-            member_keys.par_iter_mut().zip(members).for_each(|(keys, (_, file))| {
-                for (key, symbol) in keys.iter_mut().zip(&file.symbols[file.first_global..]) {
-                    *key = interned(*key, file.sym_name(symbol));
-                }
-            });
-        }
-        table.slots.resize(globals + extra.len(), Slot::EMPTY);
-        for (index, ((_, file), keys)) in members.iter().zip(&member_keys).enumerate() {
-            for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
-                if key != NONE && !symbol.is_undef() && table.slots[key as usize].definition == NONE {
-                    table.slots[key as usize].definition = index as u32;
-                }
+    }
+    let interned = |key: u32, name: &[u8]| if key == NONE { extra.get(name).copied().unwrap_or(NONE) } else { key };
+    if !extra.is_empty() {
+        keys.par_iter_mut().zip(names).for_each(|(key, &(_, name, _))| *key = interned(*key, name));
+        member_keys.par_iter_mut().zip(members).for_each(|(keys, (_, file))| {
+            for (key, symbol) in keys.iter_mut().zip(&file.symbols[file.first_global..]) {
+                *key = interned(*key, file.sym_name(symbol));
+            }
+        });
+    }
+    table.slots.resize(globals + extra.len(), Slot::EMPTY);
+    for (index, ((_, file), keys)) in members.iter().zip(&member_keys).enumerate() {
+        for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
+            if key != NONE && !symbol.is_undef() && table.slots[key as usize].definition == NONE {
+                table.slots[key as usize].definition = index as u32;
             }
         }
+    }
+    for root in roots {
+        let key = interned(id(root), root);
+        if key != NONE {
+            table.slots[key as usize].demanded = true;
+        }
+    }
+    RankPlan { table, keys, names, members, member_keys: Some(member_keys) }
+}
+impl RankPlan<'_, '_> {
+    /// Insert `names` in LLD's order, expanding members as their lazy
+    /// definitions load them.
+    pub fn replay(self) -> Replayed {
+        let RankPlan { mut table, keys, names, members, member_keys } = self;
+        let Some(member_keys) = member_keys else {
+            keys.into_iter().for_each(|key| table.rank(key));
+            return Replayed { table };
+        };
         let mut replay =
             IdReplay { members, member_keys: &member_keys, emitted: vec![false; members.len()], pending: Vec::new() };
-        for root in roots {
-            let key = interned(id(root), root);
-            if key != NONE {
-                table.slots[key as usize].demanded = true;
-            }
-        }
         let mut next_member = 0;
         for (&(position, _, kind), &key) in names.iter().zip(&keys) {
             while next_member < members.len() && members[next_member].0 < position {
@@ -159,18 +194,26 @@ pub fn insertion_ranks<'a>(
             replay.expand(index);
             replay.drain(usize::MAX, &mut table);
         }
+        Replayed { table }
     }
-    let mut next = table.next as usize;
-    let mut ranks: Vec<usize> = (table.slots[..globals].par_iter())
-        .map(|slot| if slot.rank == NONE { usize::MAX } else { slot.rank as usize })
-        .collect();
-    for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
-        if ranks[id.index()] == usize::MAX {
-            ranks[id.index()] = next;
-            next += 1;
+}
+impl Replayed {
+    /// Every global's rank: the replay's, then every remaining global in file order.
+    pub fn finish(self, resolution: &bald_resolve_types::Resolution<'_>) -> Vec<usize> {
+        use rayon::prelude::*;
+        let table = self.table;
+        let mut next = table.next as usize;
+        let mut ranks: Vec<usize> = (table.slots[..table.globals].par_iter())
+            .map(|slot| if slot.rank == NONE { usize::MAX } else { slot.rank as usize })
+            .collect();
+        for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
+            if ranks[id.index()] == usize::MAX {
+                ranks[id.index()] = next;
+                next += 1;
+            }
         }
+        ranks
     }
-    ranks
 }
 /// What the ranking and the member replay know of one global (or interned)
 /// identity, kept together so each replayed name touches one slot.
