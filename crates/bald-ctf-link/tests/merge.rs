@@ -107,6 +107,24 @@ fn ambiguous_forward_and_tag_namespaces_are_preserved() {
 }
 
 #[test]
+fn enum_storage_is_canonical_int_size_and_narrow_fields_keep_their_encoding() {
+    let make = |size| {
+        vec![
+            ty(b"E", Kind::Enum { size, values: vec![Enumerator { name: b"VALUE".to_vec(), value: 7 }] }),
+            ty(b"", Kind::Slice { size: 2, base: TypeId(1), offset: 1, bits: 9 }),
+        ]
+    };
+    let output = run(vec![input(b"gcc-short-enums", make(2)), input(b"gnu-partial", make(4))]);
+    assert_eq!(output.entries.len(), 1);
+    assert_eq!(total_types(&output), 2);
+    assert!(matches!(output.entries[0].dictionary.types[0].kind, Kind::Enum { size: 4, .. }));
+    assert_eq!(
+        output.entries[0].dictionary.types[1].kind,
+        Kind::Slice { size: 2, base: TypeId(1), offset: 1, bits: 9 }
+    );
+}
+
+#[test]
 fn conflicting_enumerators_make_different_enum_names_private() {
     let make = |name: &[u8], value| {
         ty(name, Kind::Enum { size: 4, values: vec![Enumerator { name: b"VALUE".to_vec(), value }] })

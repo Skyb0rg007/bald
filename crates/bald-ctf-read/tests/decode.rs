@@ -162,16 +162,14 @@ fn legacy_headers_ids_and_inline_function_records() {
             put32(&mut data, 0x0100_0020);
             let strings = data.len() as u32;
             data.extend_from_slice(b"\0parent\0int\0");
-            let mut bytes = vec![0; if version == 1 { 36 } else { 40 }];
+            let mut bytes = vec![0; 40];
             bytes[..4].copy_from_slice(&match endian {
                 Endian::Little => [0xf2, 0xdf, version, 0],
                 Endian::Big => [0xdf, 0xf2, version, 0],
             });
             word(&mut bytes, 8, 1, endian); // parent dictionary
-            if version == 3 {
-                word(&mut bytes, 24, types, endian);
-            }
-            let at = if version == 1 { 24 } else { 28 };
+            word(&mut bytes, 24, types, endian);
+            let at = 28;
             word(&mut bytes, at, types, endian);
             word(&mut bytes, at + 4, strings, endian);
             word(&mut bytes, at + 8, 12, endian);
@@ -269,17 +267,131 @@ fn oversized_archive_member_name_has_a_bounded_diagnostic() {
 
 #[test]
 fn malformed_v1_label_ids_do_not_truncate_high_bits() {
-    let mut bytes = vec![0; 36 + 8 + 12 + 1];
+    let mut bytes = vec![0; 40 + 8 + 12 + 1];
     bytes[..4].copy_from_slice(&[0xf2, 0xdf, 1, 0]);
-    for at in [16, 20, 24] {
+    for at in [16, 20, 24, 28] {
         word(&mut bytes, at, 8, Endian::Little);
     }
-    word(&mut bytes, 28, 20, Endian::Little);
-    word(&mut bytes, 32, 1, Endian::Little);
-    word(&mut bytes, 40, 0x0001_8001, Endian::Little);
-    bytes[48..50].copy_from_slice(&((1_u16 << 11) | (1 << 10)).to_le_bytes());
-    bytes[50..52].copy_from_slice(&4_u16.to_le_bytes());
-    word(&mut bytes, 52, 0x0100_0020, Endian::Little);
+    word(&mut bytes, 32, 20, Endian::Little);
+    word(&mut bytes, 36, 1, Endian::Little);
+    word(&mut bytes, 44, 0x0001_8001, Endian::Little);
+    bytes[52..54].copy_from_slice(&((1_u16 << 11) | (1 << 10)).to_le_bytes());
+    bytes[54..56].copy_from_slice(&4_u16.to_le_bytes());
+    word(&mut bytes, 56, 0x0100_0020, Endian::Little);
     let error = read(&bytes, ReadContext::default(), Limits::default()).unwrap_err();
     assert!(error.to_string().contains("16 bits"));
+}
+
+#[test]
+fn independent_gnu_wire1_header_variables_labels_and_exact_usage() {
+    let little = include_bytes!("fixtures/gnu-wire1-label-variable.ctf");
+    let big = include_bytes!("fixtures/wire1-be-label-variable.ctf");
+    let mut dictionaries = Vec::new();
+    for (fixture, endian) in [(little.as_slice(), Endian::Little), (big.as_slice(), Endian::Big)] {
+        let (decoded, usage) = read_with_usage(fixture, ReadContext::default(), Limits::default()).unwrap();
+        bald_ctf_validate::validate(&decoded, Limits::default()).unwrap();
+        assert_eq!(usage.expanded_bytes, fixture.len());
+        assert_eq!(usage.types, 5);
+        assert_eq!(usage.dictionaries, 1);
+        let dictionary = &decoded.entries[0].dictionary;
+        assert_eq!(dictionary.endian, endian);
+        assert_eq!(dictionary.labels[0].name, b"full");
+        assert_eq!(dictionary.labels[0].last_type, TypeId(5));
+        assert_eq!(dictionary.variables[0].name, b"legacy_variable");
+        assert_eq!(dictionary.variables[0].ty, TypeId(3));
+        assert!(matches!(dictionary.types[1].kind, Kind::Pointer(TypeId(3))));
+        assert!(matches!(dictionary.types[4].kind, Kind::Array { element: TypeId(2), index: TypeId(1), count: 3 }));
+        for end in 0..fixture.len() {
+            assert!(read(&fixture[..end], ReadContext::default(), Limits::default()).is_err());
+        }
+        let exact = Limits { max_bytes: fixture.len(), ..Limits::default() };
+        assert!(read(fixture, ReadContext::default(), exact).is_ok());
+        assert!(read(fixture, ReadContext::default(), Limits { max_bytes: fixture.len() - 1, ..exact }).is_err());
+        let mut compressed = fixture[..40].to_vec();
+        compressed[3] |= 1;
+        compressed.extend(miniz_oxide::deflate::compress_to_vec_zlib(&fixture[40..], 6));
+        let (again, compressed_usage) = read_with_usage(&compressed, ReadContext::default(), exact).unwrap();
+        assert_eq!(again, decoded);
+        assert_eq!(compressed_usage.expanded_bytes, fixture.len());
+        let total = fixture.len() * 2 - 1;
+        let remaining = Limits { max_bytes: total - compressed_usage.expanded_bytes, ..Limits::default() };
+        assert!(read_with_usage(&compressed, ReadContext::default(), remaining).is_err());
+        dictionaries.push(dictionary.clone());
+    }
+    assert_eq!(dictionaries[0].types, dictionaries[1].types);
+    assert_eq!(dictionaries[0].labels, dictionaries[1].labels);
+    assert_eq!(dictionaries[0].variables, dictionaries[1].variables);
+}
+
+fn v1_with_symbol_table(endian: Endian, ids: &[u16], functions: bool) -> Vec<u8> {
+    let mut bytes = vec![0; 40];
+    bytes[..4].copy_from_slice(&match endian {
+        Endian::Little => [0xf2, 0xdf, 1, 0],
+        Endian::Big => [0xdf, 0xf2, 1, 0],
+    });
+    let count = u32::try_from(ids.len() * 2).unwrap();
+    for at in [20, 24, 28] {
+        word(&mut bytes, at, count, endian);
+    }
+    if functions {
+        word(&mut bytes, 20, 0, endian);
+    }
+    word(&mut bytes, 32, count + 12, endian);
+    word(&mut bytes, 36, 1, endian);
+    for id in ids {
+        bytes.extend_from_slice(&match endian {
+            Endian::Little => id.to_le_bytes(),
+            Endian::Big => id.to_be_bytes(),
+        });
+    }
+    bytes.extend_from_slice(&[0; 12]);
+    let at = 40 + count as usize;
+    bytes[at + 4..at + 6].copy_from_slice(&match endian {
+        Endian::Little => 0x0c00_u16.to_le_bytes(),
+        Endian::Big => 0x0c00_u16.to_be_bytes(),
+    });
+    bytes[at + 6..at + 8].copy_from_slice(&match endian {
+        Endian::Little => 4_u16.to_le_bytes(),
+        Endian::Big => 4_u16.to_be_bytes(),
+    });
+    word(&mut bytes, at + 8, 0x0100_0020, endian);
+    bytes.push(0);
+    bytes
+}
+
+#[test]
+fn v1_final_zero_alignment_does_not_require_an_extra_symbol() {
+    let objects = [Symbol { name: b"object", kind: SymbolKind::Object, defined: true, value: 1 }];
+    let functions = [
+        Symbol { name: b"function", kind: SymbolKind::Function, defined: true, value: 1 },
+        Symbol { name: b"untyped", kind: SymbolKind::Function, defined: true, value: 2 },
+    ];
+    for endian in [Endian::Little, Endian::Big] {
+        let context = ReadContext { symbols: &objects, ..ReadContext::default() };
+        let bytes = v1_with_symbol_table(endian, &[1, 0], false);
+        let parsed = read(&bytes, context, Limits::default()).unwrap();
+        assert_eq!(parsed.entries[0].dictionary.objects.len(), 1);
+        assert_eq!(parsed.entries[0].dictionary.objects[0].name, b"object");
+        for ids in [&[1, 1][..], &[1, 0, 0, 0][..]] {
+            assert!(read(&v1_with_symbol_table(endian, ids, false), context, Limits::default()).is_err());
+        }
+        let context = ReadContext { symbols: &functions, ..ReadContext::default() };
+        let bytes = v1_with_symbol_table(endian, &[5 << 11, 1, 0, 0], true);
+        let parsed = read(&bytes, context, Limits::default()).unwrap();
+        assert_eq!(parsed.entries[0].dictionary.functions.len(), 1);
+        assert_eq!(parsed.entries[0].dictionary.functions[0].name, b"function");
+        assert_eq!(parsed.entries[0].dictionary.types.len(), 2); // synthetic function appended
+        let missing = ReadContext { symbols: &functions[..1], ..ReadContext::default() };
+        assert!(read(&bytes, missing, Limits::default()).is_err()); // an interior zero still has a symbol
+    }
+}
+
+#[test]
+fn v1_original_ids_cannot_overlap_the_parent_child_bit() {
+    let mut bytes = vec![0; 40 + 32768 * 8 + 1];
+    bytes[..4].copy_from_slice(&[0xf2, 0xdf, 1, 0]);
+    word(&mut bytes, 32, 32768 * 8, Endian::Little);
+    word(&mut bytes, 36, 1, Endian::Little);
+    let error = read(&bytes, ReadContext::default(), Limits::default()).unwrap_err();
+    assert!(error.to_string().contains("15 bits"));
 }

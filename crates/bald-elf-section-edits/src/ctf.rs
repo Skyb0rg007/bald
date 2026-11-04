@@ -10,11 +10,16 @@ pub fn merge<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'link>]) -
     if !files.iter().any(|file| file.name_flags.ctf()) {
         return Ok(());
     }
-    let limits = limits_with(|name| std::env::var_os(name))?;
+    let limits = ctf_limits()?;
     let mut sections = Vec::new();
     for (fi, file) in files.iter().enumerate().filter(|(_, file)| file.name_flags.ctf()) {
         for (si, header) in file.sections.iter().enumerate() {
             if file.section_name(header) == b".ctf" && header.sh_flags & bald_elf_types::SHF_EXCLUDE == 0 {
+                // Partial links can leave empty .ctf sections alongside the
+                // merged dictionary; these carry no metadata to decode.
+                if file.section_bytes(si)?.is_empty() {
+                    continue;
+                }
                 ensure!(sections.len() < limits.max_dictionaries, "CTF section count limit exceeded");
                 sections.push((fi, si));
             }
@@ -53,10 +58,15 @@ pub fn merge<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'link>]) -
         };
         let (mut container, used) = read_with_usage(file.section_bytes(si)?, context, remaining)
             .with_context(|| format!("{}: cannot decode CTF", file.name))?;
-        // Raw dictionaries inherit their data model from the containing ELF.
-        if container.model == 0 {
-            container.model = if file.elf32 { 1 } else { 2 };
-        }
+        // Raw dictionaries inherit the ELF model. An archive's explicit model
+        // must agree with its ELF, or implicit pointer sizes would be wrong.
+        let model = if file.elf32 { 1 } else { 2 };
+        ensure!(
+            container.model == 0 || container.model == model,
+            "{}: CTF data model disagrees with ELF class",
+            file.name
+        );
+        container.model = model;
         remaining.max_bytes =
             remaining.max_bytes.checked_sub(used.expanded_bytes).context("CTF aggregate byte limit exceeded")?;
         remaining.max_strings =
@@ -101,7 +111,7 @@ fn symbol_kind(kind: u8) -> SymbolKind {
     }
 }
 
-fn limits_with(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>) -> Result<Limits> {
+fn ctf_limits() -> Result<Limits> {
     let mut limits = Limits::default();
     for (name, target) in [
         ("BALD_CTF_MAX_BYTES", &mut limits.max_bytes),
@@ -110,7 +120,7 @@ fn limits_with(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>) -> Resul
         ("BALD_CTF_MAX_REFERENCES", &mut limits.max_references),
         ("BALD_CTF_MAX_DICTIONARIES", &mut limits.max_dictionaries),
     ] {
-        if let Some(value) = get(name) {
+        if let Some(value) = std::env::var_os(name) {
             let value = value.to_str().with_context(|| format!("{name} must be a positive integer"))?;
             *target = value.parse().with_context(|| format!("{name} must be a positive integer that fits usize"))?;
             ensure!(*target != 0, "{name} must be a positive integer");
@@ -181,20 +191,4 @@ fn word(bytes: &[u8], at: usize, big: bool) -> Result<u32> {
 fn half(bytes: &[u8], at: usize, big: bool) -> Result<u16> {
     let value: [u8; 2] = bytes.get(at..at + 2).context("truncated CTF ELF symbol")?.try_into()?;
     Ok(if big { u16::from_be_bytes(value) } else { u16::from_le_bytes(value) })
-}
-#[cfg(test)]
-mod tests {
-    use super::limits_with;
-    #[test]
-    fn ctf_budget_overrides_are_independent_and_checked() {
-        let defaults = limits_with(|_| None).unwrap();
-        let larger = limits_with(|name| (name == "BALD_CTF_MAX_TYPES").then(|| "2000000".into())).unwrap();
-        assert_eq!(larger.max_types, 2_000_000);
-        assert_eq!(larger.max_bytes, defaults.max_bytes);
-        assert_eq!(larger.max_strings, defaults.max_strings);
-        for value in ["", "0", "-1", "NaN", "2147483648", "999999999999999999999999"] {
-            assert!(limits_with(|name| (name == "BALD_CTF_MAX_TYPES").then(|| value.into())).is_err());
-        }
-        assert!(limits_with(|name| (name == "BALD_CTF_MAX_BYTES").then(|| "0".into())).is_err());
-    }
 }

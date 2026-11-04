@@ -99,6 +99,12 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
             graph.types.append(&mut dictionary.types);
             dictionary.types = Vec::new();
             for &node in &nodes {
+                // CTF enums have the data model's int size (4 in ILP32/LP64).
+                // GCC can leave -fshort-enums sizes in this wire field; GNU
+                // canonicalizes it too. Narrow enum fields use slices.
+                if let Kind::Enum { size, .. } = &mut graph.types[node].kind {
+                    *size = 4;
+                }
                 graph.types[node].kind.map_refs(map);
                 // These constructors are anonymous in CTF. Function symbol
                 // and bitfield names belong to bindings and members instead.

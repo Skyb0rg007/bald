@@ -139,11 +139,7 @@ impl State<'_> {
     fn dictionary(&mut self, bytes: &[u8]) -> Result<Dictionary> {
         self.dictionaries_left = self.dictionaries_left.checked_sub(1).context("CTF dictionary limit exceeded")?;
         let h = Header::read(bytes, Limits { max_bytes: self.bytes_left, ..self.limits })?;
-        let header_len = match h.version {
-            1 => 36,
-            3 => 40,
-            _ => 52,
-        };
+        let header_len = if h.version == 4 { 52 } else { 40 };
         self.bytes_left = self
             .bytes_left
             .checked_sub(h.payload.len() + header_len)
@@ -232,10 +228,22 @@ impl State<'_> {
         );
         let mut eligible = symbols.iter().filter(|s| eligible_symbol(s, SymbolKind::Function));
         let mut bindings = vector(ids.len())?;
-        for ty in ids {
+        let id_count = ids.len();
+        for (position, ty) in ids.into_iter().enumerate() {
             let name = if index.is_empty() {
-                strings
-                    .copy(eligible.next().context("CTF legacy function table requires matching ELF symbols")?.name)?
+                let Some(symbol) = eligible.next() else {
+                    // An odd number of 16-bit unknown-function entries can
+                    // require one final zero word before aligned tables.
+                    ensure!(
+                        h.version == 1
+                            && position + 1 == id_count
+                            && ty.0 == 0
+                            && h.section(2)?.len().is_multiple_of(4),
+                        "CTF legacy function table requires matching ELF symbols"
+                    );
+                    break;
+                };
+                strings.copy(symbol.name)?
             } else {
                 strings.get(names.u32()?)?
             };
@@ -289,9 +297,18 @@ impl State<'_> {
             }
         } else {
             let mut eligible = symbols.iter().filter(|s| eligible_symbol(s, kind));
-            for _ in 0..n {
+            for position in 0..n {
                 let ty = read_id(&mut ids, h.version)?;
-                let symbol = eligible.next().context("CTF unindexed symbol table requires matching ELF symbols")?;
+                let Some(symbol) = eligible.next() else {
+                    // A v1 object table has 16-bit IDs. Its final zero word
+                    // may align the next naturally 32-bit table; it does not
+                    // require a nonexistent second ELF symbol.
+                    ensure!(
+                        h.version == 1 && position + 1 == n && ty.0 == 0 && bytes.len().is_multiple_of(4),
+                        "CTF unindexed symbol table requires matching ELF symbols"
+                    );
+                    break;
+                };
                 if ty != TypeId(0) {
                     result.push(Binding { name: strings.copy(symbol.name)?, ty });
                 }

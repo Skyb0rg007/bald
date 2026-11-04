@@ -8,7 +8,16 @@ use bald_test_support_base::bald_executable;
 
 #[test]
 fn native_ctf_matches_gnu_without_loading_libctf() {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/test-native-ctf.py");
+    run_script("test-native-ctf.py");
+}
+
+#[test]
+fn native_ctf_budget_overrides_and_archive_models() {
+    run_script("test-native-ctf-limits.py");
+}
+
+fn run_script(name: &str) {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts").join(name);
     let output = match Command::new("python3").arg(script).arg("--bald").arg(bald_executable()).output() {
         Ok(output) => output,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

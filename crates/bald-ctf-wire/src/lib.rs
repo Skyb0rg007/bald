@@ -169,11 +169,10 @@ impl<'a> Header<'a> {
         let flags = preamble[3];
         ensure!(flags & !0xf == 0, "unsupported CTF flags {flags:#x}");
         ensure!(version == 4 || flags & !1 == 0, "unsupported flags on legacy CTF dictionary");
-        let header_len = match version {
-            1 => 36,
-            3 => 40,
-            _ => 52,
-        };
+        // Both historical GNU layouts use ctf_header_v2 (40 bytes),
+        // including cth_varoff. Version 1 only narrows the type records/IDs;
+        // the 36-byte Solaris header is a different dialect.
+        let header_len = if version == 4 { 52 } else { 40 };
         let mut c = Cursor::new(range(bytes, 4, header_len - 4)?, endian);
         let parent_label = c.u32()?;
         let parent_name = c.u32()?;
@@ -183,7 +182,7 @@ impl<'a> Header<'a> {
         let function = c.u32()? as usize;
         let object_index = if version == 4 { c.u32()? as usize } else { function };
         let function_index = if version == 4 { c.u32()? as usize } else { function };
-        let variable = if version >= 3 { c.u32()? as usize } else { 0 };
+        let variable = c.u32()? as usize;
         let types = c.u32()? as usize;
         let strings = c.u32()? as usize;
         let string_len = c.u32()? as usize;
@@ -191,21 +190,9 @@ impl<'a> Header<'a> {
             label,
             object,
             function,
-            if version == 4 {
-                object_index
-            } else if version == 1 {
-                types
-            } else {
-                variable
-            },
-            if version == 4 {
-                function_index
-            } else if version == 1 {
-                types
-            } else {
-                variable
-            },
-            if version == 1 { types } else { variable },
+            if version == 4 { object_index } else { variable },
+            if version == 4 { function_index } else { variable },
+            variable,
             types,
             strings,
             strings.checked_add(string_len).context("CTF string table end overflow")?,
@@ -260,6 +247,7 @@ pub fn read_types(
     let mut types = Vec::new();
     while c.remaining() > 0 {
         ensure!(types.len() < type_limit, "CTF type limit exceeded");
+        ensure!(version != 1 || types.len() < 0x7fff, "CTF v1 original type index exceeds 15 bits");
         let name = strings.get(c.u32()?)?;
         let info = if version == 1 { u32::from(c.u16()?) } else { c.u32()? };
         let raw = if version == 1 { u32::from(c.u16()?) } else { c.u32()? };

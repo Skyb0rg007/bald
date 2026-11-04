@@ -816,7 +816,8 @@ their own sections below.
   Output symbol/type indexes use internal strings and remain independent of
   ELF symbol order. Input type bindings are retained, including bindings GNU
   drops when filtering against final dynamic symbols; distinct variable-only
-  metadata is retained too. Archives
+  metadata is retained too. Enum descriptors use the CTF data model's int size;
+  narrow enum bitfields retain their slice encodings. Archives
   support a parent and its children; nested parents, incompatible data models,
   unsupported formats (including the rare upgraded-v1 wire version 2) and
   malformed metadata produce diagnostics. Aggregate limits bound expanded
