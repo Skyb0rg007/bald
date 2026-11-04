@@ -54,9 +54,9 @@ fn snapshot(s: &Step<'_>) -> [u64; 12] {
         u64::from(s.tbss_cursor.is_some()),
     ]
 }
-fn legacy_key(s: &Step<'_>) -> [u8; 16] {
+fn current_key(s: &Step<'_>) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-address-step-v4");
+    k.bytes(b"elf-address-step-v5");
     k.bytes(format!("{:?}", s.magic).as_bytes());
     for n in [
         s.page,
@@ -123,7 +123,7 @@ fn run(
         15 => *step.tbss_cursor = Some(0),
         _ => {}
     }
-    let key = legacy_key(&step);
+    let key = current_key(&step);
     let result = place(
         Step {
             section: step.section,
@@ -145,7 +145,7 @@ fn run(
     (result, snapshot(&step), key)
 }
 #[test]
-fn original_keys_replay_all_words_and_dependency_changes_miss() {
+fn versioned_keys_replay_all_words_and_dependency_changes_miss() {
     let temp = tempfile::tempdir().unwrap();
     // Noncanonical true words also retain the original boolean normalization.
     let saved = [71, 72, 73, 74, 75, 0, 6, 77, 8, 9, 0, 11];

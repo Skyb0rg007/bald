@@ -375,7 +375,7 @@ fn resolve_input<'arg: 'link, 'link>(
             }
             let resolved =
                 libraries.find(input_context, &name, input.link_static || (static_mode && input_context.lld()))?;
-            searched_library(input_context.storage(), &name, resolved)
+            searched_library(input_context.storage(), &name, resolved, input_context.lld())
         }
         InputKind::ScriptFile(file) => (retain_file_path(input_context.storage(), file.path.clone()), None),
         InputKind::Framework(name) => {
@@ -582,7 +582,7 @@ fn expand_input_script<'link>(
                 lib,
                 link_static || (context.static_mode && context.input.lld()),
             )?;
-            let (path, identity) = searched_library(storage, &lib.to_string_lossy(), found);
+            let (path, identity) = searched_library(storage, &lib.to_string_lossy(), found, context.input.lld());
             (path, identity)
         } else {
             let direct = context.input.script_input_path(path.as_path(), &entry.path);
@@ -622,7 +622,7 @@ fn expand_input_script<'link>(
                 context.input.check_not_output(&entry.path.to_string_lossy(), &resolved)?;
             }
             if searched && context.input.lld() {
-                searched_library(storage, "", resolved)
+                searched_library(storage, "", resolved, true)
             } else {
                 (retain_file_path(storage, resolved), None)
             }

@@ -432,6 +432,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 if magic == Magic::NMagic
                     && !control.ld_lld
                     && !wrote_writable
+                    && outsecs[sec].size != 0
                     && outsecs[sec].flags & SHF_WRITE != 0
                     && (relro_enabled || ld_relro || control.nmagic_relro)
                 {

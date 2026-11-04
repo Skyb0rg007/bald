@@ -65,8 +65,9 @@ pub fn searched_library<'link>(
     storage: &'link LinkStorage,
     name: &str,
     resolved: PathBuf,
+    lld: bool,
 ) -> (FilePath<'link>, Option<&'link str>) {
-    let identity = name.strip_prefix(':').map_or_else(
+    let identity = name.strip_prefix(':').filter(|_| !lld).map_or_else(
         || {
             resolved
                 .file_name()

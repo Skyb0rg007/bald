@@ -44,7 +44,7 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
     let key = session.map(|_| {
         // Two byte fields and seventeen words have a fixed 184-byte encoding.
         let mut k = Key::with_capacity(184);
-        k.bytes(b"elf-address-step-v4");
+        k.bytes(b"elf-address-step-v5");
         k.bytes(match s.magic {
             Magic::Normal => b"Normal",
             Magic::NMagic => b"NMagic",
@@ -87,7 +87,7 @@ pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
         session.accept_plan("address-regions", key, bytes);
         return Some(());
     }
-    if s.magic == Magic::NMagic && !*s.wrote_writable && s.section.flags & SHF_WRITE != 0 {
+    if s.magic == Magic::NMagic && !*s.wrote_writable && s.section.flags & SHF_WRITE != 0 && s.section.size != 0 {
         *s.wrote_writable = true;
         // GNU's unpaged data transition keeps dot's within-page offset.
         let gap = if s.address.is_multiple_of(s.page) { 0 } else { s.page };

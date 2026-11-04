@@ -74,7 +74,9 @@ pub fn report(
         // Empty backend inputs depend on the target and output kind.
         let x86 = matches!(opts.arch, Arch::X86 | Arch::X86_64);
         let pic_only = matches!(opts.arch, Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv32 | Arch::Riscv64);
-        if !pic_only || opts.pic {
+        // ARM creates GOT inputs only on demand; emitted ones are already
+        // present in outsecs, unlike x86's unconditional backend inputs.
+        if (!pic_only || opts.pic) && opts.arch != Arch::Arm {
             names.extend([b".got".as_slice(), b".got.plt"]);
             names.push(if opts.arch.uses_rela() { b".rela.got" } else { b".rel.got" });
         }

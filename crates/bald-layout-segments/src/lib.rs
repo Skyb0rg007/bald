@@ -28,6 +28,7 @@ pub fn build_load_segments(
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
             if outsecs[i].flags & SHF_ALLOC == 0
+                || !lld && magic == bald_args_elf::Magic::NMagic && outsecs[i].size == 0
                 || !lld
                     && scriptless
                     && outsecs[i].size == 0
