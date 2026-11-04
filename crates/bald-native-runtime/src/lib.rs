@@ -74,6 +74,7 @@ fn run(
         }
         Err(error) => return Err(error.into()),
     };
+    parsed.common.threads = pool::effective_request(parsed.common.threads);
     if invocation.program().is_some_and(bald_args_spelling::names_ld_lld) {
         if let Some(error) = parsed.elf.linking.lld_bracket_error {
             return Err(CliFailure::categorized(ErrorKind::InvalidInvocation, anyhow::anyhow!("{error}"), 1));
