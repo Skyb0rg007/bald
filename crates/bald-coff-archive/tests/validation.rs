@@ -44,7 +44,12 @@ fn short_imports_require_their_signature() {
     bytes.extend_from_slice(b"foo\0a.dll\0");
     assert!(parse_short_import(&bytes).is_err());
     bytes[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
-    assert_eq!(parse_short_import(&bytes).unwrap().name, "foo");
+    let mut import = parse_short_import(&bytes).unwrap();
+    assert_eq!(import.name, "foo");
+    assert_eq!(import.identity_name_type().to_le_bytes(), [1, 0]);
+    import.direct_dll = true;
+    assert_eq!(import.identity_name_type().to_le_bytes(), [1, 1]);
+    assert_eq!(import.name_type, 1);
 }
 
 #[test]
@@ -178,4 +183,9 @@ fn final_odd_member_may_end_without_an_alignment_byte() {
     assert!(matches!(archive.members[0].1, Member::Coff(b"object!")));
     bytes.pop();
     assert!(Archive::parse(&bytes).is_err());
+}
+
+#[test]
+fn selected_import_provenance_keeps_the_compact_record_size() {
+    assert_eq!(std::mem::size_of::<bald_coff_archive::ShortImport>(), 120);
 }

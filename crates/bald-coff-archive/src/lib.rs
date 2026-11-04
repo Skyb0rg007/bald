@@ -32,7 +32,9 @@ pub struct ShortImport {
     pub name: BString,
     pub import_name: BString,
     pub import_type: u16,
-    pub name_type: u16,
+    pub name_type: u8,
+    /// The provider was a directly linked DLL, rather than an import archive.
+    pub direct_dll: bool,
     pub ordinal_or_hint: u16,
     /// The import library that provided it, as the link named it; empty
     /// until extraction selects the member.
@@ -40,6 +42,14 @@ pub struct ShortImport {
     /// Where the link found it: the library's input index and the member's
     /// offset. lld-link meets import members in this order.
     pub member: (usize, u64),
+}
+
+impl ShortImport {
+    /// Stable cache/GUID identity, including the provider's ordering policy.
+    /// Ordinary import records retain their original two-byte encoding.
+    pub fn identity_name_type(&self) -> u16 {
+        u16::from(self.name_type) | (u16::from(self.direct_dll) << 8)
+    }
 }
 
 pub enum Member<'a> {
@@ -355,7 +365,8 @@ pub fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
         name: import.name.to_owned(),
         import_name: import.import_name.to_owned(),
         import_type: import.import_type,
-        name_type: import.name_type,
+        name_type: import.name_type as u8,
+        direct_dll: false,
         ordinal_or_hint: import.ordinal_or_hint,
         library: String::new(),
         member: (0, 0),

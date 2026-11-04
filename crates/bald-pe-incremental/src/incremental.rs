@@ -175,7 +175,7 @@ pub fn record(
             import.name.as_slice(),
             import.import_name.as_slice(),
             &import.import_type.to_le_bytes(),
-            &import.name_type.to_le_bytes(),
+            &import.identity_name_type().to_le_bytes(),
             &import.ordinal_or_hint.to_le_bytes(),
         ] {
             blob(&mut out, bytes);

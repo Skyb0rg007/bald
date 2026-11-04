@@ -403,6 +403,7 @@ fn pseudo_reloc_input_brackets_table_and_precedes_following_inputs() {
     opts.runtime_pseudo_reloc = true;
     opts.auto_import_symbols.push("dv".into());
     let imports = [bald_coff_archive::ShortImport {
+        direct_dll: false,
         machine: 0x8664,
         dll: "data.dll".into(),
         name: "dv".into(),
@@ -468,5 +469,72 @@ fn insert_accepts_empty_default_descriptions_for_both_pe_emulations() {
                 }
             }
         }
+    }
+}
+
+fn direct_import(dll: &str, symbol: &str, library: &str) -> bald_coff_archive::ShortImport {
+    bald_coff_archive::ShortImport {
+        machine: 0x8664,
+        dll: dll.into(),
+        name: symbol.into(),
+        import_name: symbol.into(),
+        import_type: 0,
+        name_type: 1,
+        direct_dll: true,
+        ordinal_or_hint: 0,
+        library: library.into(),
+        member: (0, 0),
+    }
+}
+fn import_dlls(image: &[u8]) -> Vec<String> {
+    let (rva, file, _) = section(image, b".idata");
+    let mut result = Vec::new();
+    for descriptor in image[file..].as_chunks::<20>().0 {
+        let name = u32::from_le_bytes(descriptor[12..16].try_into().unwrap()) as u64;
+        if name == 0 {
+            break;
+        }
+        let at = file + usize::try_from(name - rva).unwrap();
+        let end = image[at..].iter().position(|&b| b == 0).unwrap();
+        result.push(String::from_utf8(image[at..at + end].to_vec()).unwrap());
+    }
+    result
+}
+#[test]
+fn direct_dll_order_uses_the_sanitized_synthetic_object_name() {
+    let bytes = object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: call alpha\ncall zeta\nret\n");
+    let objects = [CoffObject::parse("input.o", &bytes).unwrap()];
+    let imports = [direct_import("zeta.dll", "zeta", "a/zeta.dll"), direct_import("alpha.dll", "alpha", "z/alpha.dll")];
+    let mut opts = PeOptions { gnu_ld: true, ..PeOptions::default() };
+    for script in
+        [None, bald_script_parse::parse("SECTIONS { .text : { *(.text) } .idata : { *(.idata$*) } }").unwrap().sections]
+    {
+        opts.script_sections = script;
+        let mut timer = bald_timing::Timer::new(false, false, std::time::Instant::now(), None, None);
+        let image = bald_pe_write_link::link_with_pdb_timed(&objects, &imports, &opts, &mut timer, None).unwrap().image;
+        assert_eq!(import_dlls(&image), ["alpha.dll", "zeta.dll"]);
+    }
+}
+#[test]
+fn scripted_mixed_imports_keep_native_and_synthetic_reservations() {
+    let bytes = object_from(
+        ".text\n.globl mainCRTStartup\nmainCRTStartup: call extra\nret\n.section .idata$2,\"dw\"\n.rva ilt\n.long 0,0\n.rva dllname,iat\n.section .idata$4,\"dw\"\nilt: .rva hint\n.long 0\n.quad 0\n.section .idata$5,\"dw\"\niat: .rva hint\n.long 0\n.quad 0\n.section .idata$6,\"dw\"\nhint: .short 0\n.asciz \"native\"\n.section .idata$7,\"dw\"\ndllname: .asciz \"native.dll\"\n",
+    );
+    let objects = [CoffObject::parse("lib2.a(native.o)", &bytes).unwrap()];
+    let imports = [direct_import("lib.dll", "extra", "z/lib.dll")];
+    for padding in ["", "LONG(0x12345678)"] {
+        let opts = options(&format!(
+            "SECTIONS {{ .text : {{ *(.text) }} .idata : {{ {padding} KEEP(SORT(*)(.idata$2)) KEEP(SORT(*)(.idata$3)) LONG(0); LONG(0); LONG(0); LONG(0); LONG(0); . = ALIGN(8); KEEP(SORT(*)(.idata$4)) __IAT_start__ = .; SORT(*)(.idata$5) __IAT_end__ = .; KEEP(SORT(*)(.idata$6)) KEEP(SORT(*)(.idata$7)) }} }}"
+        ));
+        let mut timer = bald_timing::Timer::new(false, false, std::time::Instant::now(), None, None);
+        let image = bald_pe_write_link::link_with_pdb_timed(&objects, &imports, &opts, &mut timer, None).unwrap().image;
+        let (rva, file, _) = section(&image, b".idata");
+        let shift = if padding.is_empty() { 0 } else { 4 };
+        let first = u32::from_le_bytes(image[file + shift + 12..file + shift + 16].try_into().unwrap()) as u64;
+        let at = file + (first - rva) as usize;
+        assert_eq!(&image[at..at + 11], b"native.dll\0");
+        let second = u32::from_le_bytes(image[file + shift + 32..file + shift + 36].try_into().unwrap()) as u64;
+        let at = file + (second - rva) as usize;
+        assert_eq!(&image[at..at + 8], b"lib.dll\0");
     }
 }

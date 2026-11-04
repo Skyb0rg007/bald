@@ -50,7 +50,7 @@ pub fn fields(imports: &[ShortImport]) -> Vec<Vec<u8>> {
                 i.name.as_slice().to_vec(),
                 i.import_name.as_slice().to_vec(),
                 i.import_type.to_le_bytes().to_vec(),
-                i.name_type.to_le_bytes().to_vec(),
+                i.identity_name_type().to_le_bytes().to_vec(),
                 i.ordinal_or_hint.to_le_bytes().to_vec(),
             ]
         })

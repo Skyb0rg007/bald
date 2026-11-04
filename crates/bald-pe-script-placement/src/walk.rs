@@ -166,6 +166,7 @@ pub fn run<'a>(
                         continue;
                     }
                     let section = &p.outsecs[id.index()];
+                    let mixed_import = matches!(p.idata_section, Some(bald_pe_write_prepare::IdataSection::Mixed(owner)) if owner == id);
                     let repeated = cursors.contains_key(&id);
                     let alignment = output
                         .align
@@ -293,12 +294,28 @@ pub fn run<'a>(
                                             objects[oi].sections[si].characteristics,
                                         )
                                     });
-                                    let next = bald_pe_script_plan::environment::align(start + end, alignment)? - start;
+                                    // Import planning has inserted the implied descriptors and
+                                    // IAT beside native .idata$N members. Their merged offsets
+                                    // already include those gaps; compacting them drops imports.
+                                    let next = if mixed_import {
+                                        p.placements[oi][si].off
+                                    } else {
+                                        bald_pe_script_plan::environment::align(start + end, alignment)? - start
+                                    };
                                     program.offsets.push((oi, si, next));
                                     packed.push((next, next + size));
                                     end = next + size;
                                 }
                                 let mut ranges = packed;
+                                if mixed_import {
+                                    if spec.matches("<linker>".into(), b".idata$2", 0) {
+                                        ranges.extend(p.idata_plan.descriptor_ranges());
+                                    }
+                                    if spec.matches("<linker>".into(), b".idata$5", 0) {
+                                        ranges
+                                            .push((p.idata_plan.iat_off, p.idata_plan.iat_off + p.idata_plan.iat_size));
+                                    }
+                                }
                                 let tables = [
                                     p.runtime_pseudo_reloc.map(|t| (b".rdata_runtime_pseudo_reloc".as_slice(), t)),
                                     p.edata_idx
@@ -339,6 +356,10 @@ pub fn run<'a>(
                         }
                     }
                     let mut size = cursor;
+                    if mixed_import {
+                        // Lookup tables and strings occupy the merged tail after native input.
+                        size = size.max(p.idata_plan.size);
+                    }
                     for (oi, object) in objects.iter().enumerate() {
                         for (si, h) in object.sections.iter().enumerate() {
                             let pl = p.placements[oi][si];

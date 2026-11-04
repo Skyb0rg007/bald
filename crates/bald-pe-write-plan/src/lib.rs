@@ -523,7 +523,7 @@ pub fn codeview_guid_and_digests(objects: &[CoffObject], imports: &[ShortImport]
             import.name.as_slice(),
             import.import_name.as_slice(),
             import.import_type.to_le_bytes().as_slice(),
-            import.name_type.to_le_bytes().as_slice(),
+            import.identity_name_type().to_le_bytes().as_slice(),
             import.ordinal_or_hint.to_le_bytes().as_slice(),
         ]);
     }
@@ -670,7 +670,7 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
                     symbol: BString::from(base),
                     name: import.import_name.clone(),
                     hint: import.ordinal_or_hint,
-                    by_ordinal: import.name_type == IMPORT_NAME_ORDINAL,
+                    by_ordinal: u16::from(import.name_type) == IMPORT_NAME_ORDINAL,
                 });
             }
             // A bare code reference (no __imp_ prefix) needs a thunk. A forced

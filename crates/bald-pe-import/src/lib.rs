@@ -70,6 +70,11 @@ impl Idata {
     pub fn set_descriptor_offset(&mut self, index: usize, offset: u64) {
         self.dlls[index].descriptor_off = offset;
     }
+
+    /// Descriptor payloads exclude the shared directory's null terminator.
+    pub fn descriptor_ranges(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.dlls.iter().map(|dll| (dll.descriptor_off, dll.descriptor_off + 20))
+    }
 }
 
 struct DllPlan {

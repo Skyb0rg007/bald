@@ -266,7 +266,7 @@ fn import_candidates(
         }
         let spec = bald_pe_write_plan::ImportSpec {
             dll: import.dll,
-            name: (import.name_type != bald_coff_archive::IMPORT_NAME_ORDINAL).then_some(import.import_name),
+            name: (u16::from(import.name_type) != bald_coff_archive::IMPORT_NAME_ORDINAL).then_some(import.import_name),
             hint: import.ordinal_or_hint,
             library: library.to_owned(),
         };

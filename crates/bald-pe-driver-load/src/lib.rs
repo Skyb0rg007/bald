@@ -272,6 +272,7 @@ pub fn load<'link>(
     let mut object_modes = Vec::with_capacity(datas.len());
     let mut seen_archives = rustc_hash::FxHashMap::default();
     let mut dlls = Vec::new();
+    let mut direct_dll_paths = rustc_hash::FxHashSet::default();
     let mut type_server_inputs = Vec::new();
     let mut dll_cdecl = rustc_hash::FxHashSet::default();
     let mut resource_paths = Vec::new();
@@ -324,6 +325,7 @@ pub fn load<'link>(
         dlls.reverse();
     }
     for (_, path, archive) in dlls {
+        direct_dll_paths.insert(bald_input_file_name::of_path(&path).into_owned());
         object_paths.push(path);
         object_datas.push(archive);
         object_modes.push(InputMode::default());
@@ -775,6 +777,12 @@ pub fn load<'link>(
         paths.push(path);
         datas.push(data);
     };
+    let mut imports = imports;
+    if !direct_dll_paths.is_empty() {
+        for import in &mut imports {
+            import.direct_dll = direct_dll_paths.contains(&import.library);
+        }
+    }
     let subsystem = if pe_args.lld_mingw && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
         Some(if dll { SUBSYSTEM_GUI } else { SUBSYSTEM_CONSOLE })
     } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {

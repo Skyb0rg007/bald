@@ -18,7 +18,7 @@ fn library_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 pub(super) struct Key<'a>(pub &'a ShortImport);
 impl Ord for Key<'_> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        library_cmp(&self.0.library, &other.0.library)
+        provider_cmp(self.0, other.0)
             .then_with(|| self.0.dll.cmp(&other.0.dll))
             .then_with(|| self.0.member.cmp(&other.0.member))
     }
@@ -34,6 +34,29 @@ impl PartialEq for Key<'_> {
     }
 }
 impl Eq for Key<'_> {}
+
+fn provider(import: &ShortImport) -> std::borrow::Cow<'_, [u8]> {
+    if import.direct_dll {
+        std::borrow::Cow::Borrowed(import.dll.as_slice())
+    } else {
+        bald_input_file_name::decode(&import.library)
+    }
+}
+fn name_bytes(bytes: &[u8], direct: bool) -> impl Iterator<Item = u8> + '_ {
+    bytes
+        .iter()
+        .copied()
+        .map(move |byte| if direct && !byte.is_ascii_alphanumeric() { b'_' } else { byte })
+        .chain(if direct { b"_d000000.o".as_slice() } else { b"" }.iter().copied())
+}
+fn provider_cmp(a: &ShortImport, b: &ShortImport) -> std::cmp::Ordering {
+    if !a.direct_dll && !b.direct_dll {
+        return library_cmp(&a.library, &b.library);
+    }
+    // GNU's implied import descriptor is a standalone <sanitized-dll>_d000000.o,
+    // rather than a member whose archive identity is the physical DLL path.
+    name_bytes(&provider(a), a.direct_dll).cmp(name_bytes(&provider(b), b.direct_dll))
+}
 
 enum Descriptor {
     Native(usize, usize),
@@ -80,7 +103,7 @@ pub(super) fn arrange(
         entries.push((
             {
                 let import = available[import.symbol.as_slice()];
-                (bald_input_file_name::decode(&import.library).into_owned(), import.dll.to_vec())
+                (name_bytes(&provider(import), import.direct_dll).collect(), import.dll.to_vec())
             },
             Descriptor::Short(index),
         ));
