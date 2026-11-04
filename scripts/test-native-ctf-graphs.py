@@ -243,7 +243,7 @@ def union_graph(graphs):
 
 
 def nominal_pointer_graphs(graphs):
-    """GNU contract: pointer referents cite conflicting tags by name.
+    """GNU contract: pointer referents cite conflicting struct/union tags by name.
 
     Keep all original concrete records for by-value references and physical
     visibility checks. Only pointer edges acquire a shared forward and copies
@@ -255,7 +255,7 @@ def nominal_pointer_graphs(graphs):
     candidates = {}
     for node, (shape, _) in enumerate(combined["nodes"]):
         parsed = json.loads(shape)
-        if parsed[0] in (6, 7, 8) and parsed[1] and parsed[-1] != "slice":
+        if parsed[0] in (6, 7) and parsed[1] and parsed[-1] != "slice":
             candidates.setdefault(tuple(parsed[:2]), set()).add(classes[node])
     ambiguous = {tag for tag, identities in candidates.items() if len(identities) > 1}
     if not ambiguous:

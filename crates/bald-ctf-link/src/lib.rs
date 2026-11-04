@@ -330,6 +330,7 @@ fn pointer_forwards(
         }
         if target.0 != 0
             && let Some(tag) = graph.types[target.0 as usize - 1].tag()
+            && matches!(tag.0, 6 | 7)
         {
             needed.insert(tag);
         }

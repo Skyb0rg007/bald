@@ -147,3 +147,49 @@ fn nominal_pointer_edges_can_make_an_intermediate_recursive_tag_concrete_again()
     let again = merge(vec![Input { name: b"again".to_vec(), container: output.clone() }], Limits::default()).unwrap();
     assert_eq!(again, output);
 }
+
+#[test]
+fn pointers_to_conflicted_enums_keep_complete_variants_and_functions_in_children() {
+    let make = |name: &[u8], value| Input {
+        name: name.to_vec(),
+        container: Container {
+            model: 2,
+            entries: vec![Entry {
+                name: b".ctf".to_vec(),
+                dictionary: Dictionary {
+                    types: vec![
+                        ty(
+                            b"e",
+                            Kind::Enum {
+                                size: 4,
+                                values: vec![bald_ctf_types::Enumerator { name: b"V".to_vec(), value }],
+                            },
+                        ),
+                        ty(b"", Kind::Pointer(TypeId(1))),
+                        ty(b"", Kind::Function { returns: TypeId(4), args: vec![TypeId(2)], variadic: false }),
+                        ty(b"int", Kind::Integer { size: 4, encoding: 0x0100_0020 }),
+                    ],
+                    functions: vec![Binding { name: name.to_vec(), ty: TypeId(3) }],
+                    ..Dictionary::default()
+                },
+            }],
+        },
+    };
+    let output = merge(vec![make(b"f1", 0), make(b"f2", 5)], Limits::default()).unwrap();
+    let parent = &output.entries[0].dictionary;
+    assert!(parent.functions.is_empty());
+    assert!(
+        !parent
+            .types
+            .iter()
+            .any(|ty| matches!(ty.kind, Kind::Enum { .. } | Kind::Forward { kind: 8 } | Kind::Pointer(_)))
+    );
+    assert_eq!(output.entries.len(), 3);
+    for child in &output.entries[1..] {
+        assert_eq!(child.dictionary.functions.len(), 1);
+        assert!(child.dictionary.types.iter().any(|ty| matches!(ty.kind, Kind::Enum { .. })));
+        assert!(child.dictionary.types.iter().any(|ty| matches!(ty.kind, Kind::Pointer(id) if id.0 & CHILD_BIT != 0)));
+    }
+    let again = merge(vec![Input { name: b"again.o".to_vec(), container: output.clone() }], Limits::default()).unwrap();
+    assert_eq!(again, output);
+}
