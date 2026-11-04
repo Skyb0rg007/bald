@@ -1,6 +1,6 @@
 //! Version-matched LLVM shared helper for controls absent from libLTO.
 //! The caller supplies selected modules and per-symbol resolutions.
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::runtime::Runtime;
 use bald_llvm_lto_types::{Module, NativeSymbols};
@@ -407,7 +407,7 @@ pub fn split_named(output: &[u8]) -> (&[u8], &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{INSTALL_BUILD_TOOL, helper_message};
+    use super::{helper_message, INSTALL_BUILD_TOOL};
     use std::path::Path;
 
     #[test]
