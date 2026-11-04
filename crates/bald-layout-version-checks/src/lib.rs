@@ -34,6 +34,19 @@ fn versioned_local(script: &VersionScript, node: &VersionNode, name: &[u8], has:
     named(node, b"@") || script.nodes.iter().any(|n| named(n, b"@@"))
 }
 
+/// `name` before its first `@@`, if it has one.
+fn default_version_base(name: &[u8]) -> Option<&[u8]> {
+    let mut from = 0;
+    while let Some(at) = bald_byte_search::find(b'@', &name[from..]) {
+        let at = from + at;
+        if name.get(at + 1) == Some(&b'@') {
+            return Some(&name[..at]);
+        }
+        from = at + 1;
+    }
+    None
+}
+
 pub fn check(
     script: &VersionScript,
     resolution: &Resolution<'_>,
@@ -47,18 +60,21 @@ pub fn check(
     let lazy = std::cell::OnceCell::new();
     let lazy_contains = |name: &[u8]| {
         use rayon::prelude::*;
-        let sorted: &Vec<&[u8]> = lazy.get_or_init(|| {
-            let mut names: Vec<&[u8]> = (resolution.lazy_definitions.par_iter())
-                .flat_map_iter(|&name| {
-                    let base = name.windows(2).position(|bytes| bytes == b"@@").map(|at| &name[..at]);
-                    std::iter::once(name).chain(base)
-                })
+        use std::hash::BuildHasher as _;
+        let hash = |name: &[u8]| rustc_hash::FxBuildHasher.hash_one(name);
+        // Sorted by hash, not by bytes: integer comparisons sort millions of
+        // names cheaply, and a lookup compares bytes only on a hash match.
+        let index: &Vec<(u64, &[u8])> = lazy.get_or_init(|| {
+            let mut names: Vec<(u64, &[u8])> = (resolution.lazy_definitions.par_iter())
+                .flat_map_iter(|&name| std::iter::once(name).chain(default_version_base(name)))
+                .map(|name| (hash(name), name))
                 .collect();
-            names.par_sort_unstable();
-            names.dedup();
+            names.par_sort_unstable_by_key(|&(hash, _)| hash);
             names
         });
-        sorted.binary_search(&name).is_ok()
+        let wanted = hash(name);
+        let start = index.partition_point(|&(hash, _)| hash < wanted);
+        index[start..].iter().take_while(|&&(hash, _)| hash == wanted).any(|&(_, candidate)| candidate == name)
     };
     let has =
         |name: &[u8]| resolution.lookup(name).is_some_and(|g| defined(g.def)) || (script.lld && lazy_contains(name));
