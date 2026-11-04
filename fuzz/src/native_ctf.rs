@@ -6,7 +6,7 @@ use bald_ctf_types::{Container, Limits, ReadContext};
 use bald_ctf_validate::validate;
 use bald_ctf_write::write;
 
-const LIMITS: Limits = Limits {
+pub(crate) const LIMITS: Limits = Limits {
     max_bytes: 1024 * 1024,
     max_types: 4096,
     max_references: 16 * 1024,
@@ -17,7 +17,13 @@ const LIMITS: Limits = Limits {
 /// Return the number of completed round trips (one input and duplicate inputs).
 /// Malformed input and resource-limit rejections are ordinary fuzz outcomes.
 pub fn exercise(data: &[u8]) -> usize {
-    let Ok(container) = read(data, ReadContext::default(), LIMITS) else {
+    exercise_with_context(data, ReadContext::default())
+}
+
+/// Exercise legacy unindexed symbol tables or externally stored string names.
+/// The caller supplies bounded, borrowed ELF metadata separately from the wire.
+pub fn exercise_with_context(data: &[u8], context: ReadContext<'_>) -> usize {
+    let Ok(container) = read(data, context, LIMITS) else {
         return 0;
     };
     if validate(&container, LIMITS).is_err() {
@@ -38,7 +44,7 @@ pub fn exercise(data: &[u8]) -> usize {
     completed
 }
 
-fn round_trip(container: &Container) -> bool {
+pub(crate) fn round_trip(container: &Container) -> bool {
     let Ok(bytes) = write(container, LIMITS) else {
         // Encoded archive framing can exceed the semantic graph's byte budget.
         return false;

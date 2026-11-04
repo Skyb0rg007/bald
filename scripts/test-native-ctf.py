@@ -7,18 +7,18 @@ No Python packages or libctf development headers are needed. Exit 77 means tools
 are unavailable. Artifacts and complete commands are retained in --work.
 
 The native linker intentionally retains valid metadata from selected CTF inputs,
-including bindings GNU omits from final outputs. Types, roots and multiplicity
-must match GNU exactly. GNU bindings must all survive; additional bindings must
+including bindings GNU omits from final outputs. Types and roots must match
+GNU exactly. Native multiplicity may be lower when it deduplicates GNU copies,
+but must never add equivalent copies. GNU bindings must all survive; additional bindings must
 match an independent GNU -r --ctf-variables merge of the explicitly selected
 original object inputs. Only exact variable duplicates of object/function
 bindings are normalized away. A variable-only fixture checks real preservation.
 """
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict, deque
 import ctypes as C
 import ctypes.util
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -54,13 +54,70 @@ class Function(C.Structure):
     _fields_ = [("returns", C.c_ulong), ("argc", C.c_uint32), ("flags", C.c_uint32)]
 
 
+def elf_ctf_model(path):
+    """Infer raw-dictionary model from its containing ELF, independently of GNU.
+
+    Raw CTF has no model field. GNU defaults to the caller's LP64 model for
+    some ELF32 DYNSTR outputs lacking a dynamic symbol table. Archive models,
+    however, are explicit metadata: validate them before any model override.
+    """
+    with Path(path).open("rb") as stream:
+        header = stream.read(64)
+        if header[:4] != b"\x7fELF":
+            return None
+        assert header[4] in (1, 2) and header[5] in (1, 2), "invalid oracle ELF identification"
+        elf32, endian = header[4] == 1, "<" if header[5] == 1 else ">"
+        model = 1 if elf32 else 2
+        shoff = struct.unpack_from(endian + ("I" if elf32 else "Q"), header, 32 if elf32 else 40)[0]
+        stride, count, names_index = struct.unpack_from(endian + "HHH", header, 46 if elf32 else 58)
+        assert stride >= (40 if elf32 else 64), "invalid oracle ELF section stride"
+        stream.seek(shoff)
+        first = stream.read(stride)
+        if count == 0:
+            count = struct.unpack_from(endian + ("I" if elf32 else "Q"), first, 20 if elf32 else 32)[0]
+        if names_index == 0xffff:
+            names_index = struct.unpack_from(endian + "I", first, 24 if elf32 else 40)[0]
+        assert 0 <= names_index < count <= 1000000, "invalid oracle ELF section count"
+        stream.seek(shoff)
+        sections = stream.read(stride * count)
+        assert len(sections) == stride * count, "truncated oracle ELF sections"
+        def section(index):
+            row = memoryview(sections)[index * stride:(index + 1) * stride]
+            offset, size = struct.unpack_from(endian + ("II" if elf32 else "QQ"), row, 16 if elf32 else 24)
+            return row, offset, size
+        _, offset, size = section(names_index)
+        stream.seek(offset)
+        names = stream.read(size)
+        for index in range(count):
+            row, offset, size = section(index)
+            name = struct.unpack_from(endian + "I", row)[0]
+            end = names.find(b"\0", name)
+            assert end != -1, "unterminated oracle ELF section name"
+            if names[name:end] != b".ctf":
+                continue
+            stream.seek(offset)
+            prefix = stream.read(min(size, 40))
+            flags = struct.unpack_from(endian + ("I" if elf32 else "Q"), row, 8)[0]
+            if flags & 0x800:  # SHF_COMPRESSED wraps the CTF dictionary/archive.
+                compression = struct.unpack_from(endian + "I", prefix)[0]
+                assert compression == 1, "oracle model guard requires zlib ELF compression"
+                compression_header = 12 if elf32 else 24
+                stream.seek(offset + compression_header)
+                prefix = zlib.decompressobj().decompress(stream.read(size - compression_header), 40)
+            if prefix[:8] == struct.pack("<Q", 0x8b47f2a4d7623eeb):
+                encoded = struct.unpack_from("<Q", prefix, 8)[0]
+                assert encoded in (0, model), f"CTF archive model {encoded} contradicts ELF model {model} in {path}"
+            return model
+        raise AssertionError(f"missing CTF section in oracle ELF input {path}")
+
+
 class Oracle:
     """Use GNU's public API, including parent imports and hidden types.
 
-    Graph fingerprints include every field, bit offset, enum value, encoding,
-    qualifier, array bound and function argument. Repeated refinement makes
-    them independent of type IDs and dictionary placement, including cycles.
-    This intentionally compares semantic sets, not GNU's ordering decisions.
+    Decoding is iterative and parent references are canonicalized through GNU.
+    Comparisons refine the disjoint union of all input graphs to an exact stable
+    partition. No hash equality, fixed unfolding depth, or recursive traversal
+    determines equivalence. IDs and dictionary placement are immaterial.
     """
 
     def __init__(self):
@@ -75,6 +132,9 @@ class Oracle:
             "close": (None, [ptr]), "dict_close": (None, [ptr]),
             "archive_next": (ptr, [ptr, nextp, namep, integer, C.POINTER(integer)]),
             "type_next": (ulong, [ptr, nextp, C.POINTER(integer), integer]),
+            "parent_dict": (ptr, [ptr]), "type_isparent": (integer, [ptr, ulong]),
+            "cuname": (string, [ptr]), "parent_name": (string, [ptr]),
+            "setmodel": (integer, [ptr, integer]),
             "type_name_raw": (string, [ptr, ulong]),
             "type_kind": (integer, [ptr, ulong]),
             "type_kind_forwarded": (integer, [ptr, ulong]),
@@ -110,27 +170,45 @@ class Oracle:
         assert message == b"End of iteration.", f"GNU oracle iteration failed: {message!r}"
 
     def facts(self, path):
+        """JSON summary; class numbers are local to this standalone graph.
+
+        Use compare() for equality between files: it assigns shared class IDs
+        from their disjoint union, including any selected-input source proof.
+        """
+        return joint_facts([self.graph(path)])[0]
+
+    def graph(self, path):
+        model = elf_ctf_model(path)
         error = C.c_int()
         archive = self.open(os.fsencode(path), None, C.byref(error))
         if not archive:
             raise AssertionError(f"GNU cannot open {path}: {self.errmsg(error.value)!r}")
-        dictionaries = []
-        # key=(dictionary pointer, type ID); parent references are resolved by
-        # GNU through this dictionary, so their physical placement is irrelevant.
-        nodes, roots, bindings = {}, [], []
+        dictionaries, scopes, scope_parents = [], [], []
+        # Canonicalizing inherited references avoids replicating the complete
+        # shared parent graph once for every archive child. All GNU dictionary
+        # handles remain live until the iterative decode queue is exhausted.
+        nodes, roots, bindings, indexes, pending = [], [], [], {}, deque()
 
         def node(dictionary, identifier):
             if identifier == 0:
                 return None
             if identifier == self.bad_id:
                 raise AssertionError("invalid CTF reference")
+            parent = self.parent_dict(dictionary)
+            while parent and self.type_isparent(dictionary, identifier):
+                dictionary = parent
+                parent = self.parent_dict(dictionary)
             key = (dictionary, identifier)
-            if key in nodes:
-                return key
-            nodes[key] = None  # cycles
+            if key not in indexes:
+                indexes[key] = len(nodes)
+                nodes.append(None)
+                pending.append((dictionary, identifier, indexes[key]))
+            return indexes[key]
+
+        def decode(dictionary, identifier):
             kind = self.checked(self.type_kind(dictionary, identifier), dictionary)
             rawname = self.type_name_raw(dictionary, identifier) or b""
-            shape = [kind, rawname.decode("utf8", "backslashreplace")]
+            shape = [kind, rawname.decode("utf8", "surrogateescape")]
             refs = []
             if kind in (1, 2):
                 encoding = Encoding()
@@ -143,6 +221,8 @@ class Oracle:
                     shape.append("slice")
                     refs.append(node(dictionary, base))
             elif kind in (3, 10, 11, 12, 13):
+                if kind == 3:
+                    shape.append(self.checked(self.type_size(dictionary, identifier), dictionary))
                 refs.append(node(dictionary, self.type_reference(dictionary, identifier)))
             elif kind == 4:
                 array = Array()
@@ -165,7 +245,7 @@ class Oracle:
                     if offset < 0:
                         self.iteration_end(dictionary)
                         break
-                    members.append([(name.value or b"").decode(), offset])
+                    members.append([(name.value or b"").decode("utf8", "surrogateescape"), offset])
                     refs.append(node(dictionary, member.value))
                 shape.append(members)
             elif kind == 8:
@@ -176,14 +256,19 @@ class Oracle:
                     if name is None:
                         self.iteration_end(dictionary)
                         break
-                    values.append([name.decode(), value.value])
+                    values.append([name.decode("utf8", "surrogateescape"), value.value])
                 shape += [self.type_size(dictionary, identifier), sorted(values)]
+                base = self.type_reference(dictionary, identifier)
+                if base != self.bad_id:
+                    encoding = Encoding()
+                    self.checked(self.type_encoding(dictionary, identifier, C.byref(encoding)), dictionary)
+                    shape += [encoding.format, encoding.offset, encoding.bits, "slice"]
+                    refs.append(node(dictionary, base))
             elif kind == 9:
                 shape.append(self.type_kind_forwarded(dictionary, identifier))
             elif kind != 0:
                 raise AssertionError(f"unhandled GNU CTF kind {kind}")
-            nodes[key] = (shape, refs)
-            return key
+            return (json.dumps(shape, sort_keys=True, separators=(",", ":")), refs)
 
         try:
             iterator = C.c_void_p()
@@ -194,6 +279,26 @@ class Oracle:
                     self.iteration_end(error=error.value)
                     break
                 dictionaries.append(dictionary)
+                if model is not None:
+                    # Parent-first ordering also covers GNU handles imported
+                    # before the archive iterator yields their physical entry.
+                    lineage, ancestor = [], dictionary
+                    while ancestor:
+                        lineage.append(ancestor)
+                        ancestor = self.parent_dict(ancestor)
+                    for ancestor in reversed(lineage):
+                        self.checked(self.setmodel(ancestor, model), ancestor)
+                parent_name = self.parent_name(dictionary)
+                scope = {
+                    "name": (name.value or b"").decode("utf8", "surrogateescape"),
+                    "cuname": (self.cuname(dictionary) or b"").decode("utf8", "surrogateescape"),
+                    "parent_name": None if parent_name is None else parent_name.decode("utf8", "surrogateescape"),
+                    "parent": None,
+                    "roots": [],
+                    "bindings": [],
+                }
+                scopes.append(scope)
+                scope_parents.append(self.parent_dict(dictionary))
                 types = C.c_void_p()
                 while True:
                     root = C.c_int()
@@ -203,6 +308,7 @@ class Oracle:
                         break
                     key = node(dictionary, identifier)
                     roots.append((bool(root.value), key))
+                    scope["roots"].append((bool(root.value), key))
                 for category in ("variables", "objects", "functions"):
                     binding_iterator = C.c_void_p()
                     while True:
@@ -215,26 +321,101 @@ class Oracle:
                         if identifier == self.bad_id:
                             self.iteration_end(dictionary)
                             break
-                        bindings.append((category, (binding_name.value or b"").decode(), node(dictionary, identifier)))
-            # 64 levels exceed all fixture paths; recursion is compared through
-            # the same bounded unfoldings on both independently decoded graphs.
-            fingerprints = {key: "type" for key in nodes}
-            for _ in range(64):
-                fingerprints = {
-                    key: hashlib.sha256(json.dumps([shape, [fingerprints[ref] if ref else "void" for ref in refs]], separators=(",", ":")).encode()).hexdigest()
-                    for key, (shape, refs) in nodes.items()
-                }
-            return {
-                "types": sorted(set(fingerprints.values())),
-                "roots": sorted({fingerprints[key] for root, key in roots if root}),
-                "type_multiplicity": sorted(Counter(fingerprints[key] for _, key in roots).items()),
-                "bindings": sorted({(category, name, fingerprints[key] if key else "void") for category, name, key in bindings}),
-                "descriptions": sorted({json.dumps(shape, sort_keys=True) for shape, _ in nodes.values()}),
-            }
+                        binding = (category, (binding_name.value or b"").decode("utf8", "surrogateescape"), node(dictionary, identifier))
+                        bindings.append(binding)
+                        scope["bindings"].append(binding)
+            while pending:
+                dictionary, identifier, index = pending.popleft()
+                nodes[index] = decode(dictionary, identifier)
+            by_dictionary = {dictionary: index for index, dictionary in enumerate(dictionaries)}
+            for scope, parent_dictionary in zip(scopes, scope_parents):
+                if parent_dictionary in by_dictionary:
+                    scope["parent"] = by_dictionary[parent_dictionary]
+                elif scope["parent_name"] is not None:
+                    candidates = [index for index, candidate in enumerate(scopes) if candidate["name"] == scope["parent_name"] and candidate["parent_name"] is None]
+                    if len(candidates) == 1:
+                        scope["parent"] = candidates[0]
+            return {"nodes": nodes, "roots": roots, "bindings": bindings, "scopes": scopes}
         finally:
             for dictionary in dictionaries:
                 self.dict_close(dictionary)
             self.close(archive)
+
+
+def exact_partition(nodes):
+    """Textbook labeled-transition partition refinement, independently in sets.
+
+    Shapes are full JSON strings compared for equality. Slot numbers label
+    edges; void slots are part of the initial shape. Each splitter divides
+    predecessor blocks, with a smaller-side worklist for O(E log V) edge visits.
+    Python sets express intersections and differences directly; this oracle
+    neither imports nor reproduces the native Rust partition implementation.
+    """
+    seeds = {}
+    blocks, classes = [], []
+    incoming = [[] for _ in nodes]
+    for source, (shape, refs) in enumerate(nodes):
+        key = (shape, tuple(target is None for target in refs))
+        block = seeds.get(key)
+        if block is None:
+            block = len(blocks)
+            seeds[key] = block
+            blocks.append(set())
+        blocks[block].add(source)
+        classes.append(block)
+        for slot, target in enumerate(refs):
+            if target is not None:
+                assert 0 <= target < len(nodes), "oracle graph reference out of range"
+                incoming[target].append((slot, source))
+    queue, scheduled = deque(range(len(blocks))), set(range(len(blocks)))
+    while queue:
+        splitter = queue.popleft()
+        scheduled.remove(splitter)
+        by_slot = defaultdict(set)
+        for target in blocks[splitter]:
+            for slot, source in incoming[target]:
+                by_slot[slot].add(source)
+        for sources in by_slot.values():
+            affected = defaultdict(set)
+            for source in sources:
+                affected[classes[source]].add(source)
+            for block, intersection in affected.items():
+                if len(intersection) == len(blocks[block]):
+                    continue
+                fresh = len(blocks)
+                blocks[block].difference_update(intersection)
+                blocks.append(intersection)
+                for source in intersection:
+                    classes[source] = fresh
+                choice = fresh if block in scheduled or len(intersection) <= len(blocks[block]) else block
+                if choice not in scheduled:
+                    scheduled.add(choice)
+                    queue.append(choice)
+    # First occurrence numbering is deterministic for this joint graph. Shared
+    # class IDs allow exact summaries to be compared across different files.
+    canonical = {}
+    return [canonical.setdefault(block, len(canonical)) for block in classes]
+
+
+def joint_facts(graphs):
+    """Assign exact shared equivalence IDs to independently decoded graphs."""
+    nodes, bases = [], []
+    for graph in graphs:
+        base = len(nodes)
+        bases.append(base)
+        nodes.extend((shape, [None if ref is None else base + ref for ref in refs]) for shape, refs in graph["nodes"])
+    classes = exact_partition(nodes)
+    facts = []
+    for graph, base in zip(graphs, bases):
+        identity = lambda node: "void" if node is None else f"class:{classes[base + node]}"
+        facts.append({
+            "types": sorted({identity(node) for node in range(len(graph["nodes"]))}),
+            "roots": sorted({identity(node) for root, node in graph["roots"] if root}),
+            "type_multiplicity": sorted(Counter(identity(node) for _, node in graph["roots"]).items()),
+            "bindings": sorted({(category, name, identity(node)) for category, name, node in graph["bindings"]}),
+            "descriptions": sorted({shape for shape, _ in graph["nodes"]}),
+        })
+    return facts
 
 
 SOURCES = {
@@ -327,12 +508,14 @@ def normalize_redundant_variables(facts):
 
 
 def compare(oracle, reference, candidate, output, source_proof=None):
-    expected, actual = oracle.facts(reference), oracle.facts(candidate)
+    paths = [reference, candidate] + ([] if source_proof is None else [source_proof])
+    facts = joint_facts([oracle.graph(path) for path in paths])
+    expected, actual = facts[:2]
     output.with_suffix(".gnu.raw.json").write_text(json.dumps(expected, indent=2) + "\n")
     output.with_suffix(".native.raw.json").write_text(json.dumps(actual, indent=2) + "\n")
     expected, actual = normalize_redundant_variables(expected), normalize_redundant_variables(actual)
     if source_proof is not None:
-        proof = normalize_redundant_variables(oracle.facts(source_proof))
+        proof = normalize_redundant_variables(facts[2])
         output.with_suffix(".source-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
         expected_bindings = set(expected["bindings"])
         retained = set(actual["bindings"]) - expected_bindings
@@ -342,6 +525,17 @@ def compare(oracle, reference, candidate, output, source_proof=None):
         # This removes only individually proven retained bindings. Missing GNU
         # bindings remain absent and fail the exact comparison below.
         actual["bindings"] = [binding for binding in actual["bindings"] if binding not in retained]
+    # GNU sometimes retains several exactly equivalent orphan function types.
+    # Stronger native deduplication is valid; introducing extra equivalent copies
+    # is not. Types/root/binding sets still compare exactly below. Raw summaries
+    # retain the original counts, while this comparison normalizes only proven
+    # reductions within the same exact joint-graph equivalence class.
+    expected_counts, actual_counts = dict(expected["type_multiplicity"]), dict(actual["type_multiplicity"])
+    extra_copies = {key: (count, expected_counts.get(key, 0)) for key, count in actual_counts.items() if count > expected_counts.get(key, 0)}
+    assert not extra_copies, f"native retained extra duplicate types for {output.name}: {extra_copies}"
+    reductions = {key: (count, expected_counts[key]) for key, count in actual_counts.items() if 1 <= count < expected_counts[key]}
+    output.with_suffix(".deduplicated.json").write_text(json.dumps(reductions, indent=2) + "\n")
+    actual["type_multiplicity"] = [(key, expected_counts[key]) for key, count in actual["type_multiplicity"] if count >= 1]
     output.with_suffix(".gnu.json").write_text(json.dumps(expected, indent=2) + "\n")
     output.with_suffix(".native.json").write_text(json.dumps(actual, indent=2) + "\n")
     if actual != expected:
@@ -527,6 +721,10 @@ long function_{index}(struct common *node, long n) {{
 
 
 def suite(args, work, oracle):
+    # Keep the independent oracle's own regressions in the ordinary Cargo
+    # integration path, rather than relying on a manually remembered command.
+    run([sys.executable, Path(__file__).with_name("test-native-ctf-oracle.py")])
+    print("PASS 14 exact-oracle regression tests", flush=True)
     probe = run([args.cc, "-gctf", "-c", "-x", "c", "/dev/null", "-o", work / "probe.o"], check=False)
     if probe.returncode:
         raise Unavailable(f"GCC -gctf is unavailable: {probe.stderr}")

@@ -1,0 +1,143 @@
+{
+  "date": "2026-11-04",
+  "binary_sha256": "222e0246b4bd09948b147b94af0d8034ecc234c4a0975d25c492980448debc84",
+  "workspace_base_revision": "acf6f05987e0b420282cf71e7d7ecf434974577d",
+  "generator": "scripts/test-native-ctf-generated.py",
+  "generator_sha256": "c06086266360c03aa1ca23a8740e1cbcc229550faaddfc86e84a4b325bb209e6",
+  "oracle_sha256": "98f3a635a71c0a9f4b19cbe02e732a4956fde5d8bc3782f50297c63caa069d5e",
+  "cases_passed": 2640,
+  "failures": [],
+  "method": "Deterministic real GCC -gctf compiler outputs. GNU ld/libctf independently produces and decodes references; exact joint graph refinement compares complete ordered references, type shapes, roots and bindings without hash equality or a depth cutoff. Native may contain fewer exact duplicate physical types than GNU, but never more. Per-CU source proofs independently check namespace-dependent multiplicity, imported references, visibility and binding ownership.",
+  "compiler": "gcc (Debian 14.2.0-19) 14.2.0",
+  "reference": "GNU ld (GNU Binutils for Debian) 2.44",
+  "modes": [
+    "combined",
+    "reversed",
+    "compressed",
+    "partial",
+    "partial-plus-input",
+    "gnu-partial-plus-input",
+    "relink",
+    "relink-twice",
+    "relink-plus-input",
+    "gnu-output-relink",
+    "archive-whole",
+    "archive-extraction"
+  ],
+  "features": [
+    "3-to-15-node recursive graphs with independently varied second edges",
+    "1-to-11-level qualified typedef chains",
+    "scalar, struct, union, anonymous, flexible-array and multidimensional-array layouts",
+    "signed and unsigned integer bitfields, zero-width gaps, enum bitfields of14/15/16bits",
+    "shared and conflicting struct/enum spellings and enumerator values",
+    "forward declarations with unique concrete completion",
+    "function pointers, variadic functions, static same-name binding conflicts",
+    "GCC -fshort-enums, -funsigned-char and -fpack-struct=1 variants in the LP64 corpus",
+    "zlib-compressed inputs, GNU-produced archive consumption, partial links, repeated relinks and additional inputs"
+  ],
+  "campaigns": [
+    {
+      "name": "LP64",
+      "seeds": 200,
+      "start_seed": 0,
+      "translation_units_per_seed": 4,
+      "strict_differential_cases": 2400,
+      "per_cu_source_proofs": 133,
+      "binary_sha256": "222e0246b4bd09948b147b94af0d8034ecc234c4a0975d25c492980448debc84",
+      "generator_sha256": "c06086266360c03aa1ca23a8740e1cbcc229550faaddfc86e84a4b325bb209e6",
+      "initial_oracle_sha256": "98f3a635a71c0a9f4b19cbe02e732a4956fde5d8bc3782f50297c63caa069d5e",
+      "elapsed_seconds_initial_run": 486.242,
+      "artifacts": "/workspace/tmp/native-ctf-generated-closed64",
+      "failures": []
+    },
+    {
+      "name": "ILP32",
+      "seeds": 20,
+      "start_seed": 0,
+      "translation_units_per_seed": 4,
+      "strict_differential_cases": 240,
+      "per_cu_source_proofs": 13,
+      "binary_sha256": "222e0246b4bd09948b147b94af0d8034ecc234c4a0975d25c492980448debc84",
+      "generator_sha256": "c06086266360c03aa1ca23a8740e1cbcc229550faaddfc86e84a4b325bb209e6",
+      "initial_oracle_sha256": "98f3a635a71c0a9f4b19cbe02e732a4956fde5d8bc3782f50297c63caa069d5e",
+      "elapsed_seconds_initial_run": 116.457,
+      "artifacts": "/workspace/tmp/native-ctf-generated-closed32",
+      "failures": []
+    }
+  ],
+  "ilp32_reference": "GNU ld defaults CTF to the host LP64 model even for ELF32. Its ELF is preserved while CTF is replaced by GNU public-API linking with model1 explicitly applied, including internal ctf_create calls through a test-only hook in an isolated GNU worker. The unmodified default-model GNU outputs are retained. The strict ILP32 corpus uses unconflicted tags, 8-byte doubles, rounded union storage and default enum layout; packed ILP32 layout is independently checked below.",
+  "native_libctf_denial": "Every native subprocess runs with LD_PRELOAD dlopen/dlmopen denial; a positive-control Python libctf load exits98. ELF DT_NEEDED is checked for libctf absence. The model1 constructor hook is used exclusively in separate GNU reference processes.",
+  "normative_enum_semantics": "CTF enum ctt_size is the data model int size,4bytes in ILP32/LP64 (CTF specification Enums section). GCC may leave a noncanonical short-enum size. Semantic linking canonicalizes it before partitioning; the reader/writer remain lossless codecs. Ordinary enum size is interpreted using GNU public API semantics, while enum-slice size/encoding/offset/width/base are compared exactly.",
+  "source_provenance": {
+    "bulk_cases_passed": 146,
+    "known_cases": [
+      {
+        "name": "ambiguous-concrete-pointers",
+        "native_source_proof": "pass",
+        "gnu_source_information_loss_reproduced": true,
+        "tampered_member_rejected": true
+      },
+      {
+        "name": "packed-ilp32-layout",
+        "native_source_proof": "pass",
+        "gnu_source_information_loss_reproduced": true,
+        "tampered_member_rejected": true
+      }
+    ],
+    "checks": [
+      "complete source type/reference graph after normative anonymous-constructor canonicalization",
+      "global and per-child root visibility",
+      "exact namespace-dependent physical multiplicity",
+      "all variable/object/function bindings and per-CU association",
+      "GNU source-information loss demonstrated independently",
+      "intentionally changed member offset must be rejected"
+    ]
+  },
+  "protocol_recovery": {
+    "campaigns": [
+      {
+        "name": "closed64",
+        "cases": 2400,
+        "source_proofs": 133,
+        "seeds": 200,
+        "failures": []
+      },
+      {
+        "name": "closed32",
+        "cases": 240,
+        "source_proofs": 13,
+        "seeds": 20,
+        "failures": []
+      }
+    ],
+    "protocol_note": "The original LP64 launcher had no final footer after all 2400 recorded case passes; no process remained. Its exit status/reason were unavailable. Every preserved GNU/native pair was independently decoded again in a separate process per seed; no result was inferred from the missing footer.",
+    "known_source_controls": [
+      {
+        "name": "ambiguous-concrete-pointers",
+        "native_source_proof": "pass",
+        "gnu_source_information_loss_reproduced": true,
+        "tampered_member_rejected": true
+      },
+      {
+        "name": "packed-ilp32-layout",
+        "native_source_proof": "pass",
+        "gnu_source_information_loss_reproduced": true,
+        "tampered_member_rejected": true
+      }
+    ],
+    "elapsed_seconds": 38.804,
+    "oracle_sha256": "98f3a635a71c0a9f4b19cbe02e732a4956fde5d8bc3782f50297c63caa069d5e",
+    "recovery_log": "/workspace/tmp/ctf-generated-qualification-recovery.log",
+    "recovery_report": "/workspace/tmp/ctf-generated-qualification-recovery.json"
+  },
+  "reproduce": [
+    "python3 scripts/test-native-ctf-generated.py --bald PATH --work /tmp/ctf-generated64 --seeds 200",
+    "python3 scripts/test-native-ctf-generated.py --bald PATH --work /tmp/ctf-generated32 --seeds 20 --ilp32"
+  ],
+  "checks": {
+    "python_py_compile": "pass",
+    "actual_failed_cases": 0,
+    "missing_cases": 0,
+    "gnu_known_loss_is_not_treated_as_native_failure": true
+  }
+}

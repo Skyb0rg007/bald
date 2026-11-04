@@ -1,0 +1,107 @@
+{
+  "date_utc": "2026-11-04T07:36:40.845749+00:00",
+  "binary_sha256": "222e0246b4bd09948b147b94af0d8034ecc234c4a0975d25c492980448debc84",
+  "immutable_snapshot": "/workspace/tmp/native-ctf-graphs-release/bald-tested",
+  "repository_source_revision_before_evidence_commit": "7d360dae7389a9f81621c0b670bc87358a07e2fe",
+  "constructor_script_sha256": "5610025b9b0dfef1318e889af2e98323ede266cb9d6efc98a7b6cbbf6393f2da",
+  "oracle_script_sha256": "98f3a635a71c0a9f4b19cbe02e732a4956fde5d8bc3782f50297c63caa069d5e",
+  "gnu_library": "/usr/lib/x86_64-linux-gnu/libctf.so.0.0.0",
+  "gnu_library_sha256": "bdcd09af9314ef2a40dd137882523e7cb5944189220980257c5ebcc1fe0c9b5b",
+  "commands": [
+    "python3 scripts/test-native-ctf-graphs.py --bald /workspace/audit8-opt-target/ci-test/bald --seeds 256 --stop-on-failure --work /workspace/tmp/native-ctf-graphs-release",
+    "cargo test --profile ci-test -p bald --test native_ctf_graphs -j4",
+    "cargo test -p bald-ctf-read -p bald-ctf-wire -j2",
+    "cargo clippy -p bald-ctf-read -p bald-ctf-wire --all-targets -j2 -- -D warnings"
+  ],
+  "checks_passed": 1029,
+  "failures": [],
+  "comparison_counts": {
+    "gnu-exact": 589,
+    "exact-source-closure-after-proven-gnu-loss": 439,
+    "gnu-exact-LE-equivalent-for-BE-wire1-after-GNU-reader-failure": 1
+  },
+  "corpus": {
+    "seeds": 256,
+    "seed_range": [
+      0,
+      255
+    ],
+    "merge_modes": [
+      "direct merge",
+      "relink output archive",
+      "reverse original inputs",
+      "relink archive with duplicated original CU"
+    ],
+    "construction": "GNU public ctf_create/add_*/write_mem APIs, independent GNU ctf_link(flags0x10) reference. Native objects embed independently serialized CTF in ELF and run with libctf dlopen/dlmopen denied.",
+    "coverage": [
+      "all CTF kinds0..14",
+      "cyclic/recursive and shared graphs",
+      "struct/union/enum forward targets and ambiguity",
+      "non-root/root visibility changes across CUs",
+      "qualifier/array/function/varargs graphs",
+      "anonymous aggregate members",
+      "integer and enum slices",
+      "compressed input dictionaries",
+      "variables, objects and functions without ELF symbol dependence",
+      "duplicate CU names with conflicting private graphs",
+      "declared sizes above4GiB and member offsets above32bits",
+      "historical wire1/wire3, LE/BE"
+    ]
+  },
+  "targeted_source_proof": {
+    "reason": "GNU weakens some conflicting concrete references to shared forwards and loses root visibility depending on input order. Native retains the complete source graph. These cases are reported separately from exact GNU comparisons.",
+    "checks": [
+      "exact full source type/reference graph by independently decoded joint bisimulation",
+      "namespace conflicts and exhaustive dependent closure",
+      "exact physical class multiplicities per source CU",
+      "exact parent/child root visibility",
+      "CU identity and private type membership",
+      "same-name conflicting binding association inside each CU",
+      "exact parent/global binding set"
+    ],
+    "mutation_guards": [
+      "member-offset",
+      "concrete-reference",
+      "swap-conflicting-CU-bindings"
+    ],
+    "mutation_guard_method": "Mutate decoded exact graphs; the CU-binding swap preserves global type/root/binding sets and must fail the CU association check. GNU output itself must fail the source invariant before this alternate proof is accepted."
+  },
+  "legacy_reader_regression": {
+    "defect_fixed": "GNU wire1 uses a40-byte ctf_header_v2 including cth_varoff; the previous36-byte assumption rejected independently GNU-accepted input.",
+    "fixtures": [
+      "crates/bald-ctf-read/tests/fixtures/gnu-wire1-le.ctf",
+      "crates/bald-ctf-read/tests/fixtures/gnu-wire1-label-variable.ctf",
+      "crates/bald-ctf-read/tests/fixtures/wire1-be-label-variable.ctf"
+    ],
+    "tests": [
+      "independent recursive graph and variables/label endpoints",
+      "both byte orders",
+      "every truncation prefix",
+      "zlib round trips and cumulative expanded-byte budgets",
+      "original type indexes cannot cross the15-bit parent/child boundary",
+      "one terminal16-bit zero alignment word accepted only when the matching ELF symbol iterator is exhausted; interior/nonzero mismatches remain errors"
+    ],
+    "gnu_BE1_limitation": {
+      "returncode": -6,
+      "stderr": "python3: ../../libctf/ctf-open.c:641: upgrade_types_v1: Assertion `(size_t) t2p - (size_t) fp->ctf_buf == cth->cth_stroff' failed.\n",
+      "reference": "equivalent public-layout little-endian wire1 graph"
+    },
+    "limitation_handling": "The known GNU BE wire1 upgrade abort is isolated in a subprocess and requires SIGABRT plus the specific upgrade_types_v1 diagnostic. Native BE results are compared exactly with the equivalent independently GNU-decoded LE graph. It is not counted as a direct GNU BE1 parse comparison."
+  },
+  "artifacts": "/workspace/tmp/native-ctf-graphs-release",
+  "production_source_sha256": {
+    "crates/bald-ctf-read/src/lib.rs": "bc791702b131106d3c7260c977e9e5ef714442e89ebb5075baa57924a766ebae",
+    "crates/bald-ctf-types/src/lib.rs": "3d91f72a739ee41829c94f1dfafaccb0bdad55f2b42e1ac4362bcbe3c8e7ceea",
+    "crates/bald-ctf-write/src/lib.rs": "362be1010ece1cc4cbe8e892da0eb961614e86c7c732d972e763bc1523fcf533",
+    "crates/bald-ctf-dedup/src/lib.rs": "e02e4515e96d6bcccfcb0c0971a8cb91f2d819e4ba5f7e2ad0b423a9588c3798",
+    "crates/bald-ctf-validate/src/lib.rs": "5b275c8eb8db41515894a7c87ae9846199ab4038c95998eddd10a60530ed6045",
+    "crates/bald-ctf-link/src/lib.rs": "1d27560d37715c7842c9e85a993d5130b4b4d7174c78cd1fe7982a7f39abc370",
+    "crates/bald-ctf-wire/src/lib.rs": "d28aa9849e5669409ab8cdd09570371671c25a6ec511e3e1f461687604c91f7e"
+  },
+  "cargo_harness": {
+    "command": "CARGO_TARGET_DIR=/workspace/audit8-opt-target CARGO_INCREMENTAL=0 CARGO_PROFILE_CI_TEST_DEBUG=0 cargo test --profile ci-test -p bald --test native_ctf_graphs -j4",
+    "checks": 69,
+    "status": "passed",
+    "log": "/workspace/tmp/native-ctf-graphs-cargo-final.log"
+  }
+}

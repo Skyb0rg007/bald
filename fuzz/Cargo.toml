@@ -63,6 +63,20 @@ bald-wasm-frontend = { path = "../crates/bald-wasm-frontend", features = ["fuzzi
 wasmparser = { path = "../third-party/wasmparser" }
 
 [[bin]]
+name = "native_ctf_legacy"
+path = "fuzz_targets/native_ctf_legacy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "native_ctf_structured"
+path = "fuzz_targets/native_ctf_structured.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "native_ctf"
 path = "fuzz_targets/native_ctf.rs"
 test = false

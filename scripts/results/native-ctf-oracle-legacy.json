@@ -1,0 +1,218 @@
+{
+  "binary_sha256": "222e0246b4bd09948b147b94af0d8034ecc234c4a0975d25c492980448debc84",
+  "oracle_sha256": "98f3a635a71c0a9f4b19cbe02e732a4956fde5d8bc3782f50297c63caa069d5e",
+  "legacy_builder_sha256": "6865e2dd592b35c6585620bfe7bf49b26a097f6981fbc5f140c2ae7e0de14756",
+  "oracle_regressions": {
+    "passed": 14,
+    "failed": 0,
+    "tests": [
+      "test_random_graphs_match_independent_whole_graph_fixed_point",
+      "test_deep_difference_propagates_beyond_64_unfoldings",
+      "test_delayed_root_binding_mutation_old_64_rounds_cannot_detect",
+      "test_directional_duplicate_counts_keep_shape_root_and_binding_checks",
+      "test_bisimilar_cycles_can_have_different_physical_lengths",
+      "test_delayed_cyclic_difference_and_reference_slots",
+      "test_hash_collisions_do_not_establish_equality",
+      "test_joint_graph_summaries_are_independent_of_type_order",
+      "test_plain_enum_uses_int_model_size_despite_nonconforming_wire_field",
+      "test_enum_slice_offset_and_width_are_observable",
+      "test_pointer_width_distinguishes_identical_target_graphs",
+      "test_elf_model_inference_cannot_mask_contradictory_archives",
+      "test_dictionary_scopes_retain_private_associations",
+      "test_deep_reordered_gnu_ctf_decodes_without_python_recursion"
+    ],
+    "log": "/workspace/tmp/native-ctf-final-oracle-regressions.log"
+  },
+  "ordinary_gnu_suite": {
+    "semantic_cases_passed": 23,
+    "malformed_cases_passed": 12,
+    "failures": [],
+    "cases": [
+      "all-kinds",
+      "variable-only",
+      "enum-storage",
+      "short-enums",
+      "large-storage",
+      "dedup",
+      "conflicts",
+      "forward-only",
+      "forward-complete",
+      "complete-forward",
+      "conflicts-reversed",
+      "combined",
+      "relink",
+      "relink-twice",
+      "relink-new-input",
+      "compressed",
+      "executable",
+      "shared",
+      "gc",
+      "archive-extraction",
+      "archive-relocatable",
+      "archive-whole",
+      "ilp32",
+      "malformed-and-truncated"
+    ],
+    "artifacts": "/workspace/tmp/native-ctf-final-oracle-qualified"
+  },
+  "legacy_matrix": {
+    "passed": 48,
+    "failed": 0,
+    "dimensions": {
+      "wire_versions": [
+        1,
+        3
+      ],
+      "dictionary_byte_order": [
+        "little",
+        "big"
+      ],
+      "function_arguments": [
+        1,
+        2,
+        3
+      ],
+      "compression": [
+        "none",
+        "zlib"
+      ],
+      "ELF_class": [
+        32,
+        64
+      ]
+    },
+    "coverage": [
+      "all legacy type kinds 0 through 13",
+      "recursive pointer/struct graph",
+      "array element/index 16-bit IDs in wire1, 32-bit counts 70000 and 4294967295",
+      "signed enumerator extremes -2147483648 and 2147483647",
+      "legacy integer encoding offset 3 and width 5",
+      "wire1 member-layout boundary sizes 8191 and 8192",
+      "wire1 short-size/sentinel boundary sizes 65534 and 65535",
+      "extended size beyond 4GiB and member offset beyond 32 bits",
+      "nonzero ignored 16-bit long-member padding",
+      "odd and even function argument padding, including variadic sentinel"
+    ],
+    "comparison": "Native legacy input output is compared with GNU/libctf decoding of a separately encoded equivalent wire-version-3 dictionary. This does not claim GNU directly accepts every rich wire1 fixture.",
+    "scope": "Type-table qualification; legacy object/function/variable/label table regressions are tracked separately in decoder and graph tests.",
+    "cases": [
+      "wire1-le-args1-z0-elf64",
+      "wire1-le-args1-z0-elf32",
+      "wire1-le-args1-z1-elf64",
+      "wire1-le-args1-z1-elf32",
+      "wire1-le-args2-z0-elf64",
+      "wire1-le-args2-z0-elf32",
+      "wire1-le-args2-z1-elf64",
+      "wire1-le-args2-z1-elf32",
+      "wire1-le-args3-z0-elf64",
+      "wire1-le-args3-z0-elf32",
+      "wire1-le-args3-z1-elf64",
+      "wire1-le-args3-z1-elf32",
+      "wire1-be-args1-z0-elf64",
+      "wire1-be-args1-z0-elf32",
+      "wire1-be-args1-z1-elf64",
+      "wire1-be-args1-z1-elf32",
+      "wire1-be-args2-z0-elf64",
+      "wire1-be-args2-z0-elf32",
+      "wire1-be-args2-z1-elf64",
+      "wire1-be-args2-z1-elf32",
+      "wire1-be-args3-z0-elf64",
+      "wire1-be-args3-z0-elf32",
+      "wire1-be-args3-z1-elf64",
+      "wire1-be-args3-z1-elf32",
+      "wire3-le-args1-z0-elf64",
+      "wire3-le-args1-z0-elf32",
+      "wire3-le-args1-z1-elf64",
+      "wire3-le-args1-z1-elf32",
+      "wire3-le-args2-z0-elf64",
+      "wire3-le-args2-z0-elf32",
+      "wire3-le-args2-z1-elf64",
+      "wire3-le-args2-z1-elf32",
+      "wire3-le-args3-z0-elf64",
+      "wire3-le-args3-z0-elf32",
+      "wire3-le-args3-z1-elf64",
+      "wire3-le-args3-z1-elf32",
+      "wire3-be-args1-z0-elf64",
+      "wire3-be-args1-z0-elf32",
+      "wire3-be-args1-z1-elf64",
+      "wire3-be-args1-z1-elf32",
+      "wire3-be-args2-z0-elf64",
+      "wire3-be-args2-z0-elf32",
+      "wire3-be-args2-z1-elf64",
+      "wire3-be-args2-z1-elf32",
+      "wire3-be-args3-z0-elf64",
+      "wire3-be-args3-z0-elf32",
+      "wire3-be-args3-z1-elf64",
+      "wire3-be-args3-z1-elf32"
+    ],
+    "artifacts": "/workspace/tmp/native-ctf-final-legacy-qualified"
+  },
+  "direct_gnu_legacy_probes": [
+    {
+      "case": "wire1-le-args1-z0-elf64",
+      "returncode": -6,
+      "diagnostic": "python3: ../../libctf/ctf-open.c:632: upgrade_types_v1: Assertion `vbytes == v2bytes' failed.\n"
+    },
+    {
+      "case": "wire1-le-args2-z0-elf64",
+      "returncode": -6,
+      "diagnostic": "python3: ../../libctf/ctf-open.c:632: upgrade_types_v1: Assertion `vbytes == v2bytes' failed.\n"
+    },
+    {
+      "case": "wire1-le-args3-z0-elf64",
+      "returncode": -6,
+      "diagnostic": "python3: ../../libctf/ctf-open.c:632: upgrade_types_v1: Assertion `vbytes == v2bytes' failed.\n"
+    },
+    {
+      "case": "wire1-be-args1-z0-elf64",
+      "returncode": 1,
+      "diagnostic": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"/workspace/bald/scripts/test-native-ctf.py\", line 185, in graph\n    raise AssertionError(f\"GNU cannot open {path}: {self.errmsg(error.value)!r}\")\nAssertionError: GNU cannot open /workspace/tmp/native-ctf-final-legacy-qualified/wire1-be-args1-z0-elf64.o: b'File data structure corruption detected.'\n"
+    },
+    {
+      "case": "wire1-be-args2-z0-elf64",
+      "returncode": 1,
+      "diagnostic": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"/workspace/bald/scripts/test-native-ctf.py\", line 185, in graph\n    raise AssertionError(f\"GNU cannot open {path}: {self.errmsg(error.value)!r}\")\nAssertionError: GNU cannot open /workspace/tmp/native-ctf-final-legacy-qualified/wire1-be-args2-z0-elf64.o: b'File data structure corruption detected.'\n"
+    },
+    {
+      "case": "wire1-be-args3-z0-elf64",
+      "returncode": 1,
+      "diagnostic": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n  File \"/workspace/bald/scripts/test-native-ctf.py\", line 185, in graph\n    raise AssertionError(f\"GNU cannot open {path}: {self.errmsg(error.value)!r}\")\nAssertionError: GNU cannot open /workspace/tmp/native-ctf-final-legacy-qualified/wire1-be-args3-z0-elf64.o: b'File data structure corruption detected.'\n"
+    },
+    {
+      "case": "wire3-le-args1-z0-elf64",
+      "returncode": 0,
+      "diagnostic": ""
+    },
+    {
+      "case": "wire3-le-args2-z0-elf64",
+      "returncode": 0,
+      "diagnostic": ""
+    },
+    {
+      "case": "wire3-le-args3-z0-elf64",
+      "returncode": 0,
+      "diagnostic": ""
+    },
+    {
+      "case": "wire3-be-args1-z0-elf64",
+      "returncode": 0,
+      "diagnostic": ""
+    },
+    {
+      "case": "wire3-be-args2-z0-elf64",
+      "returncode": 0,
+      "diagnostic": ""
+    },
+    {
+      "case": "wire3-be-args3-z0-elf64",
+      "returncode": 0,
+      "diagnostic": ""
+    }
+  ],
+  "gnu_legacy_quirks": "All six direct wire3 probes passed. Current GNU libctf rejects or aborts upgrading the six rich wire1 probes; failures are isolated in subprocesses and recorded as upstream limitations, not native successes.",
+  "reproduce": [
+    "python3 scripts/test-native-ctf-oracle.py",
+    "python3 scripts/test-native-ctf.py --bald BALD --work /tmp/ctf-oracle",
+    "python3 scripts/test-native-ctf-legacy.py --bald BALD --work /tmp/ctf-legacy --probe-gnu-legacy"
+  ]
+}

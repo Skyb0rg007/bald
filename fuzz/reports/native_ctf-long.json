@@ -1,0 +1,178 @@
+{
+  "date": "2026-11-04",
+  "scope": "Local native Rust CTF decoder/graph linker/writer correctness campaigns; no remote target. These round-trip and sanitizer contracts complement the separate independent GNU/libctf differential suites.",
+  "source": {
+    "captured_utc": "2026-11-04T00:03:39Z",
+    "git_head": "c8af5b73cc49e163156aada89949df4bdda2f92d",
+    "source_sha256": {
+      "fuzz/src/lib.rs": "18ebf96d121383f23758ac3eefe9ef8b7a1283533dc57073eb84083fef718364",
+      "fuzz/src/native_ctf.rs": "025ab1f7b6fc4111904c19eb34fce535ea2cfcb15879dbf07bbbcfc30da3df56",
+      "fuzz/src/native_ctf_structured.rs": "1be3308c1bf53b2b94746b30afb786176b7d18e12493eac935b8ca53a17b3092",
+      "fuzz/fuzz_targets/native_ctf.rs": "4432105065d3345254404a2e0343b883feff4dfa0075f396291905ff257507e2",
+      "fuzz/fuzz_targets/native_ctf_structured.rs": "60e443aed100c3691914bc150496f2cdc7e4088df2b82d92eab29f86bc66b002",
+      "crates/bald-ctf-types/src/lib.rs": "3d91f72a739ee41829c94f1dfafaccb0bdad55f2b42e1ac4362bcbe3c8e7ceea",
+      "crates/bald-ctf-wire/src/lib.rs": "c24945e0a80e0b63abb5b9f94616f267fb9c47497708aeb9f844a74ad756c39e",
+      "crates/bald-ctf-read/src/lib.rs": "a09f9bd2d67118ba057ab2ecf5d099cf00977f4bebec0d44a00a91a57c426a4b",
+      "crates/bald-ctf-validate/src/lib.rs": "5b275c8eb8db41515894a7c87ae9846199ab4038c95998eddd10a60530ed6045",
+      "crates/bald-ctf-validate/src/tests.rs": "4849f64f28b7a16d72614ac7cc760727dfea8867ce1dd1241626eaf3b4e9c738",
+      "crates/bald-ctf-dedup/src/lib.rs": "e02e4515e96d6bcccfcb0c0971a8cb91f2d819e4ba5f7e2ad0b423a9588c3798",
+      "crates/bald-ctf-dedup/src/tests.rs": "a0d7ca05527aba4d9c776608b2fc02247e93611fd169447982301e0ff3a1b0fb",
+      "crates/bald-ctf-link/src/lib.rs": "b63331b25fcbc58e7af4326e258956b60c2949bfd6c01a5a15c0631af43dc6c4",
+      "crates/bald-ctf-write/src/lib.rs": "362be1010ece1cc4cbe8e892da0eb961614e86c7c732d972e763bc1523fcf533",
+      "crates/bald-ctf-write/src/tests.rs": "4ad590490b5c3bd216bd388c433fd9941ceed83b4b3fb72d6e68e37d77a5764d"
+    },
+    "temporary_package_sha256": {
+      "Cargo.toml": "232c1c83efb699c04210284bbeb3f05be7d7513012e87a78b05f57827d1067e6",
+      "Cargo.lock": "d48b2d2574f1505067986c73f8896275022fb48488557029817ea93514cb0726",
+      "src/lib.rs": "18ebf96d121383f23758ac3eefe9ef8b7a1283533dc57073eb84083fef718364",
+      "src/main.rs": "4432105065d3345254404a2e0343b883feff4dfa0075f396291905ff257507e2",
+      "src/native_ctf.rs": "025ab1f7b6fc4111904c19eb34fce535ea2cfcb15879dbf07bbbcfc30da3df56",
+      "src/native_ctf_structured.rs": "1be3308c1bf53b2b94746b30afb786176b7d18e12493eac935b8ca53a17b3092",
+      "src/structured.rs": "971257c87e36ed71e4e8f38f2c8c4c3ffa5946fda6d131ec4d4dee8970467d29"
+    },
+    "binary_sha256": {
+      "native-ctf-asan": "78e6b9babf584044f80f77a74affa29890a2a24478fe7e0035b7eaa733c8f69a",
+      "native-ctf-structured-asan": "60897b8ea48735568ca47846f7831e6cab5ab2b2fa306fb0981b8b04d0241366"
+    },
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)"
+  },
+  "campaign_method": "Two concurrent final-core ASan/SanCov libFuzzer campaigns, each with -max_total_time=650 and its own fixed seed. Final core includes the GNU large-aggregate header fix and move-based input flattening. Earlier exploratory cohorts are excluded from final-core totals.",
+  "asan_options": "detect_leaks=0 (address checking enabled; leak detection disabled)",
+  "compiler_flags": [
+    "RUSTC_BOOTSTRAP=1",
+    "CARGO_INCREMENTAL=0",
+    "--target=x86_64-unknown-linux-gnu",
+    "-Zsanitizer=address",
+    "-Cpasses=sancov-module",
+    "-Cllvm-args=-sanitizer-coverage-level=4",
+    "-Cllvm-args=-sanitizer-coverage-inline-8bit-counters",
+    "-Cllvm-args=-sanitizer-coverage-pc-table",
+    "-Cllvm-args=-sanitizer-coverage-trace-compares"
+  ],
+  "libfuzzer_common_flags": [
+    "-max_total_time=650",
+    "-rss_limit_mb=1536",
+    "-timeout=10",
+    "-print_final_stats=1"
+  ],
+  "wire_max_len": 1048576,
+  "structured_max_len": 4096,
+  "build_method": "cargo-fuzz was unavailable. A minimal temporary Cargo package links the same seven production CTF crates and libfuzzer-sys0.4.13, avoiding unrelated fuzz-workspace dependencies. All three shared contract modules are byte-identical to repository sources; wrapper entrypoints invoke the same functions and both wrapper hashes are recorded.",
+  "contracts": {
+    "wire": "Decode with an empty external ReadContext and bounded limits; validate; merge as one input and two duplicates when budgets permit; validate; serialize deterministically; read native output without external metadata; validate and require byte-identical reserialization.",
+    "structured": "Generate <=32 types per dictionary, both endians, optional parent/child archives, labels, all15kinds, random cycles and bindings; run one-input, duplicate-input and distinct-input merging. Every small valid graph MUST merge and round-trip; errors cannot be silently counted as resource-limit outcomes. Declared aggregate sizes16/512MiB-1/512MiB/512MiB+1/4GiB and wide offsets exercise boundary layouts without allocating object storage."
+  },
+  "bounds": {
+    "wire_bytes": 1048576,
+    "graph_types": 4096,
+    "graph_references": 16384,
+    "string_bytes": 262144,
+    "dictionaries": 64,
+    "canonical_output_reader_extra_enumerator_events": 131072
+  },
+  "seed_corpus": {
+    "structured_generator": "fuzz/examples/native_ctf_seeds.rs; deterministic512distinct byte inputs",
+    "native_wire_generator": "1024validated outputs,865distinct encoded contents; bothendians/archives/labels/allkinds; final-size-boundary variants injected into live wire corpus",
+    "independent_wire_sources": "Existing GNU fixture corpus, extracted GCC and GNU-link output sections from the native CTF differential corpus, and8independently encoded legacy-wire1/3 LE/BE compressed/plain scalar dictionaries. Evolved exploratory corpus carried forward."
+  },
+  "final_core_campaigns": [
+    {
+      "target": "native_ctf",
+      "seed": 2026110402,
+      "runs": 161683,
+      "seconds": 651,
+      "initial_corpus": {
+        "files": 2362,
+        "minimum_bytes": 1,
+        "maximum_bytes": 2613,
+        "total_bytes": 2135996
+      },
+      "initial_coverage_counters": 10271,
+      "final_coverage_counters": 11780,
+      "final_features": 48813,
+      "statistics": {
+        "number_of_executed_units": 161683,
+        "average_exec_per_sec": 248,
+        "new_units_added": 292,
+        "slowest_unit_time_sec": 0,
+        "peak_rss_mb": 498
+      },
+      "log": "/workspace/tmp/native-ctf-final-core-wire.log",
+      "log_sha256": "3c30fb3366731c29b2fb0725c43269c2d54b82b155fa144174f3dba6b672dc57",
+      "findings": []
+    },
+    {
+      "target": "native_ctf_structured",
+      "seed": 2026110401,
+      "runs": 7234,
+      "seconds": 651,
+      "initial_corpus": {
+        "files": 1313,
+        "minimum_bytes": 3,
+        "maximum_bytes": 264,
+        "total_bytes": 281014
+      },
+      "initial_coverage_counters": 9930,
+      "final_coverage_counters": 10302,
+      "final_features": 47636,
+      "statistics": {
+        "number_of_executed_units": 7234,
+        "average_exec_per_sec": 11,
+        "new_units_added": 244,
+        "slowest_unit_time_sec": 0,
+        "peak_rss_mb": 484
+      },
+      "log": "/workspace/tmp/native-ctf-final-core-structured.log",
+      "log_sha256": "b73a2a87e77c2bf7b8562d4c6e2afe908f35115b48819c207f0fe93116fa8bd3",
+      "findings": []
+    }
+  ],
+  "final_core_total_executions": 168917,
+  "completed_pre_fix_exploration": {
+    "target": "native_ctf",
+    "seed": 2026110301,
+    "runs": 209521,
+    "seconds": 651,
+    "initial_corpus": {
+      "files": 296,
+      "minimum_bytes": 1,
+      "maximum_bytes": 2463,
+      "total_bytes": 172375
+    },
+    "initial_coverage_counters": 10290,
+    "final_coverage_counters": 11795,
+    "final_features": 48364,
+    "statistics": {
+      "number_of_executed_units": 209521,
+      "average_exec_per_sec": 321,
+      "new_units_added": 1446,
+      "slowest_unit_time_sec": 0,
+      "peak_rss_mb": 507
+    },
+    "log": "/workspace/tmp/native-ctf-long-wire.log",
+    "log_sha256": "e33d5430ddacad4b49c1d586a3771c0c88b68d655c61e11a91f3ea7bbd64cb30",
+    "findings": []
+  },
+  "excluded_exploration": "Three earlier structured runs deliberately interrupted to tighten graph contracts and then rebuild on frozen final core; their counters are not included in final-core totals. Logs retained locally.",
+  "validation": {
+    "ordinary_contract_tests": 6,
+    "asan_contract_tests": 6,
+    "locked_target_check": "pass",
+    "clippy_D_warnings": "pass",
+    "rustfmt": "pass",
+    "crash_artifacts": 0
+  },
+  "reproduce": [
+    "cargo run --manifest-path fuzz/Cargo.toml --locked --example native_ctf_seeds -- /tmp/native-ctf-seeds",
+    "cargo +nightly fuzz run native_ctf /tmp/native-ctf-seeds/wire -- -max_len=1048576 -max_total_time=650 -rss_limit_mb=1536 -timeout=10 -seed=2026110402 -print_final_stats=1",
+    "cargo +nightly fuzz run native_ctf_structured /tmp/native-ctf-seeds/structured -- -max_len=4096 -max_total_time=650 -rss_limit_mb=1536 -timeout=10 -seed=2026110401 -print_final_stats=1"
+  ],
+  "logs": {
+    "native-ctf-final-asan-build.log": "/workspace/tmp/native-ctf-final-asan-build.log",
+    "native-ctf-final-core-asan-contracts.log": "/workspace/tmp/native-ctf-final-core-asan-contracts.log",
+    "native-ctf-structured-contracts-final.log": "/workspace/tmp/native-ctf-structured-contracts-final.log",
+    "native-ctf-final-core-fuzz-clippy.log": "/workspace/tmp/native-ctf-final-core-fuzz-clippy.log",
+    "native-ctf-long-fuzz-check.log": "/workspace/tmp/native-ctf-long-fuzz-check.log"
+  },
+  "limitations": "Bounded campaigns are finite and do not prove complete format compatibility or absence of defects. Independent GNU comparisons and real-workload limits testing are reported separately."
+}

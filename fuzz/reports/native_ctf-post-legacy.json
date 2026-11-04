@@ -1,0 +1,124 @@
+{
+  "started_utc": "2026-11-04T07:37:36.160394+00:00",
+  "source_sha256": {
+    "crates/bald-ctf-types/src/lib.rs": "3d91f72a739ee41829c94f1dfafaccb0bdad55f2b42e1ac4362bcbe3c8e7ceea",
+    "crates/bald-ctf-wire/src/lib.rs": "d28aa9849e5669409ab8cdd09570371671c25a6ec511e3e1f461687604c91f7e",
+    "crates/bald-ctf-read/src/lib.rs": "bc791702b131106d3c7260c977e9e5ef714442e89ebb5075baa57924a766ebae",
+    "crates/bald-ctf-validate/src/lib.rs": "5b275c8eb8db41515894a7c87ae9846199ab4038c95998eddd10a60530ed6045",
+    "crates/bald-ctf-validate/src/tests.rs": "4849f64f28b7a16d72614ac7cc760727dfea8867ce1dd1241626eaf3b4e9c738",
+    "crates/bald-ctf-dedup/src/lib.rs": "e02e4515e96d6bcccfcb0c0971a8cb91f2d819e4ba5f7e2ad0b423a9588c3798",
+    "crates/bald-ctf-dedup/src/tests.rs": "a0d7ca05527aba4d9c776608b2fc02247e93611fd169447982301e0ff3a1b0fb",
+    "crates/bald-ctf-link/src/lib.rs": "1d27560d37715c7842c9e85a993d5130b4b4d7174c78cd1fe7982a7f39abc370",
+    "crates/bald-ctf-write/src/lib.rs": "362be1010ece1cc4cbe8e892da0eb961614e86c7c732d972e763bc1523fcf533",
+    "crates/bald-ctf-write/src/tests.rs": "4ad590490b5c3bd216bd388c433fd9941ceed83b4b3fb72d6e68e37d77a5764d",
+    "fuzz/src/native_ctf_structured.rs": "1be3308c1bf53b2b94746b30afb786176b7d18e12493eac935b8ca53a17b3092",
+    "fuzz/src/native_ctf.rs": "ec5823c89f6eca88b4b821ac31e2a6a96552be071861726e800378ccdf54d80b",
+    "fuzz/src/native_ctf_legacy.rs": "906bd881404e8649b1b1b8b555ce4f410b51f6e34aa5cc70485fcfbb5054caa6",
+    "fuzz/fuzz_targets/native_ctf_structured.rs": "60e443aed100c3691914bc150496f2cdc7e4088df2b82d92eab29f86bc66b002",
+    "fuzz/fuzz_targets/native_ctf.rs": "4432105065d3345254404a2e0343b883feff4dfa0075f396291905ff257507e2",
+    "fuzz/fuzz_targets/native_ctf_legacy.rs": "f9657f965bd331b8c4392f78c3f0ffda34b623f8cd3d35d8bc96797dd88fa5da"
+  },
+  "asan_options": "detect_leaks=0",
+  "scope": "Post-legacy-decoder and enum-normalization source; mixed wire and separate bounded ELF-metadata legacy targets. Local sanitizer/round-trip correctness checks.",
+  "campaigns": [
+    {
+      "target": "wire",
+      "command": [
+        "/workspace/tmp/native-ctf-asan/target/x86_64-unknown-linux-gnu/debug/native-ctf-asan",
+        "/workspace/tmp/native-ctf-post-legacy/wire",
+        "-max_len=1048576",
+        "-max_total_time=650",
+        "-rss_limit_mb=1536",
+        "-timeout=10",
+        "-seed=2026110403",
+        "-print_final_stats=1",
+        "-artifact_prefix=/workspace/tmp/native-ctf-post-legacy/wire-artifacts/"
+      ],
+      "binary_sha256": "cb35a5e6474b1280718fc9c754f77250123f9ebd3c8828d276ac3f7e01838eba",
+      "elapsed_seconds": 683.129,
+      "returncode": 0,
+      "stats": {
+        "number_of_executed_units": 2391,
+        "average_exec_per_sec": 3,
+        "new_units_added": 0,
+        "slowest_unit_time_sec": 0,
+        "peak_rss_mb": 467
+      },
+      "artifacts": 0,
+      "log": "/workspace/tmp/native-ctf-post-legacy/wire.log",
+      "classification": "Saved-corpus replay only: seed initialization exhausted the 650-second budget; zero new mutations. Do not count it as a randomized mutation campaign.",
+      "seed_files": 2390
+    },
+    {
+      "target": "legacy",
+      "command": [
+        "/workspace/tmp/native-ctf-asan/target/x86_64-unknown-linux-gnu/debug/native-ctf-legacy-asan",
+        "/workspace/tmp/native-ctf-post-legacy/legacy",
+        "-max_len=1048576",
+        "-max_total_time=650",
+        "-rss_limit_mb=1536",
+        "-timeout=10",
+        "-seed=2026110404",
+        "-print_final_stats=1",
+        "-artifact_prefix=/workspace/tmp/native-ctf-post-legacy/legacy-artifacts/"
+      ],
+      "binary_sha256": "c99b5df3b9360ebd1b1e7c74e2b9e478ca7a79826ae272f4c48049b68287b44b",
+      "elapsed_seconds": 651.237,
+      "returncode": 0,
+      "stats": {
+        "number_of_executed_units": 343005,
+        "average_exec_per_sec": 526,
+        "new_units_added": 190,
+        "slowest_unit_time_sec": 0,
+        "peak_rss_mb": 356
+      },
+      "artifacts": 0,
+      "log": "/workspace/tmp/native-ctf-post-legacy/legacy.log",
+      "classification": "Randomized mutation campaign with bounded separate ELF strings and symbols; valid legacy inline-function/object/variable paths proved reachable by 16 fixture contracts."
+    }
+  ],
+  "source_unchanged": true,
+  "implementation_revision": "acf6f05987e0b420282cf71e7d7ecf434974577d",
+  "supplemental_mixed_mutation": {
+    "target": "native_ctf",
+    "returncode": 0,
+    "elapsed_seconds": 181,
+    "stats": {
+      "number_of_executed_units": 36905,
+      "average_exec_per_sec": 203,
+      "new_units_added": 957,
+      "slowest_unit_time_sec": 0,
+      "peak_rss_mb": 469
+    },
+    "artifacts": 0,
+    "command": [
+      "native-ctf-asan",
+      "/workspace/tmp/native-ctf-post-legacy/mixed-small",
+      "-max_len=1048576",
+      "-max_total_time=180",
+      "-rss_limit_mb=1536",
+      "-timeout=10",
+      "-seed=2026110405",
+      "-print_final_stats=1"
+    ],
+    "log": "/workspace/tmp/native-ctf-post-legacy/mixed-small.log",
+    "classification": "Small mixed corpus deliberately leaves time for mutations after initialization."
+  },
+  "validation": {
+    "ordinary_contract_tests": 7,
+    "asan_contract_tests": 7,
+    "clippy_D_warnings": "pass",
+    "source_unchanged": true,
+    "leak_detection_enabled": false
+  },
+  "build_method": "Direct libFuzzer/ASan executable from a minimal temporary Cargo package with byte-identical shared contract and target sources, using production CTF path dependencies. cargo-fuzz was unavailable; all flags and source/binary hashes are retained.",
+  "limitations": [
+    "AddressSanitizer enabled; leak detection disabled.",
+    "These are local correctness campaigns, not an exhaustive proof.",
+    "The preceding 651-second structured-graph campaign is separately recorded in native_ctf-long.json with its earlier source hashes; no stale-source executions are relabeled here."
+  ],
+  "reproduce": [
+    "cargo +nightly fuzz run native_ctf_legacy fuzz/corpus/native_ctf_legacy -- -max_len=1048576 -max_total_time=650 -rss_limit_mb=1536 -timeout=10 -seed=2026110404 -print_final_stats=1",
+    "cargo +nightly fuzz run native_ctf /tmp/mixed-small-corpus -- -max_len=1048576 -max_total_time=180 -rss_limit_mb=1536 -timeout=10 -seed=2026110405 -print_final_stats=1"
+  ]
+}
