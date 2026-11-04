@@ -214,7 +214,7 @@ fn preflight(name: &[u8], dict: &Dictionary, limits: Limits, budget: &mut Usage)
             }
             Kind::Struct { size, members } | Kind::Union { size, members } => {
                 ensure!(members.len() <= MAX_VLEN, "CTF member count exceeds vlen field");
-                if *size > MAX_SIZE {
+                if *size >= LARGE_MEMBERS {
                     budget.bytes(8, limits)?;
                 }
                 budget.records(members.len(), if *size >= LARGE_MEMBERS { 16 } else { 12 }, limits)?;

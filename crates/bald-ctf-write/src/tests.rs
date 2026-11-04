@@ -218,6 +218,69 @@ fn gnu_objdump_accepts_native_archive() {
         assert!(text.contains("t8"), "{text}");
         assert!(text.contains("minus"), "{text}");
         assert!(text.contains("g -> 0x10"), "{text}");
+        assert!(text.contains("[0x100000000] far: ID 0x2"), "{text}");
+    }
+}
+
+#[test]
+fn gnu_member_iteration_reads_long_layout_threshold_in_both_endians() {
+    if ["/usr/bin/objdump", "/usr/bin/objcopy", "/usr/bin/cc"].iter().any(|tool| !std::path::Path::new(tool).exists()) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("input.c");
+    let object = temp.path().join("input.o");
+    let ctf = temp.path().join("native.ctf");
+    std::fs::write(&source, "int anchor;\n").unwrap();
+    assert!(Command::new("/usr/bin/cc").arg("-c").arg(&source).arg("-o").arg(&object).status().unwrap().success());
+    let mut first = true;
+    for endian in [Endian::Little, Endian::Big] {
+        for size in [(1 << 29) - 1, 1 << 29, (1 << 29) + 4, u64::from(u32::MAX) - 1] {
+            for union in [false, true] {
+                let offset = if union || size < 1 << 29 { 0 } else { (size - 4) * 8 };
+                let members = vec![Member { name: b"tail".to_vec(), ty: TypeId(1), offset }];
+                let kind = if union { Kind::Union { size, members } } else { Kind::Struct { size, members } };
+                let container = Container {
+                    model: 0,
+                    entries: vec![Entry {
+                        name: b".ctf".to_vec(),
+                        dictionary: Dictionary {
+                            endian,
+                            types: vec![
+                                Type {
+                                    name: b"int".to_vec(),
+                                    root: true,
+                                    kind: Kind::Integer { size: 4, encoding: 0x0100_0020 },
+                                },
+                                Type { name: b"boundary".to_vec(), root: true, kind },
+                            ],
+                            ..Dictionary::default()
+                        },
+                    }],
+                };
+                let bytes = write(&container, Limits::default()).unwrap();
+                assert_eq!(decode(&bytes), container);
+                std::fs::write(&ctf, bytes).unwrap();
+                let flag = if first { "--add-section" } else { "--update-section" };
+                first = false;
+                assert!(
+                    Command::new("/usr/bin/objcopy")
+                        .arg(flag)
+                        .arg(format!(".ctf={}", ctf.display()))
+                        .arg(&object)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+                let output = Command::new("/usr/bin/objdump").arg("--ctf=.ctf").arg(&object).output().unwrap();
+                let text = String::from_utf8_lossy(&output.stdout);
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                assert!(
+                    text.contains(&format!("[0x{offset:x}] tail: ID 0x1")),
+                    "{endian:?} size={size} union={union}\n{text}"
+                );
+            }
+        }
     }
 }
 

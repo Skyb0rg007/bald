@@ -56,17 +56,15 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
         );
         let mut bases = Vec::with_capacity(input.container.entries.len());
         let mut roots = HashMap::new();
+        let mut next = graph.types.len();
         for (index, entry) in input.container.entries.iter().enumerate() {
-            bases.push(graph.types.len());
+            bases.push(next);
             ensure!(
-                graph
-                    .types
-                    .len()
-                    .checked_add(entry.dictionary.types.len())
+                next.checked_add(entry.dictionary.types.len())
                     .is_some_and(|n| n <= limits.max_types && n < CHILD_BIT as usize),
                 "too many CTF input types"
             );
-            graph.types.extend(entry.dictionary.types.iter().cloned());
+            next += entry.dictionary.types.len();
             if entry.dictionary.parent.is_none() {
                 roots.insert(entry.name.clone(), index);
             }
@@ -94,6 +92,12 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
                 TypeId((base + (id.0 & !CHILD_BIT) as usize) as u32)
             };
             let nodes: Vec<_> = (local..local + dictionary.types.len()).collect();
+            let visibility = dictionary.types.iter().map(|ty| ty.root).collect();
+            // Move decoded types into the shared graph. Cloning here retains
+            // a second type buffer in every unit and duplicates all member
+            // names before their originals are released.
+            graph.types.append(&mut dictionary.types);
+            dictionary.types = Vec::new();
             for &node in &nodes {
                 graph.types[node].kind.map_refs(map);
                 // These constructors are anonymous in CTF. Function symbol
@@ -116,8 +120,6 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
             {
                 binding.ty = map(binding.ty);
             }
-            let visibility = dictionary.types.iter().map(|ty| ty.root).collect();
-            dictionary.types.clear();
             units.push(Unit {
                 identity,
                 dictionary,

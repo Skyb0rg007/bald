@@ -822,6 +822,14 @@ their own sections below.
   malformed metadata produce diagnostics. Aggregate limits bound expanded
   metadata/output to 256 MiB, types to 1,000,000,
   references to 8,000,000, string bytes to 128 MiB and dictionaries to 65,536.
+  Large links can set positive decimal budget overrides with
+  `BALD_CTF_MAX_BYTES`, `BALD_CTF_MAX_TYPES`, `BALD_CTF_MAX_REFERENCES`,
+  `BALD_CTF_MAX_STRINGS` and `BALD_CTF_MAX_DICTIONARIES`. Byte budgets are in
+  bytes, including expanded compressed input. Type/reference/string budgets
+  count all inputs before deduplication; raising a budget permits greater
+  memory use. For example, `BALD_CTF_MAX_TYPES=2000000` permits two million
+  input types while keeping the other defaults. Type counts must remain below
+  2,147,483,648, as required by the wire type ID space.
 - Non-alloc sections (`.debug_*`, `.comment`) are emitted. SHF_COMPRESSED
   (`-gz` zlib/zstd) and legacy `.zdebug` inputs are decompressed, under `-r`
   too (the output is compressed again only for `--compress-debug-sections`). `-S`/`-s`

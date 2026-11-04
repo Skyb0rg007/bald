@@ -10,7 +10,7 @@ pub fn merge<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'link>]) -
     if !files.iter().any(|file| file.name_flags.ctf()) {
         return Ok(());
     }
-    let limits = Limits::default();
+    let limits = limits_with(|name| std::env::var_os(name))?;
     let mut sections = Vec::new();
     for (fi, file) in files.iter().enumerate().filter(|(_, file)| file.name_flags.ctf()) {
         for (si, header) in file.sections.iter().enumerate() {
@@ -101,6 +101,25 @@ fn symbol_kind(kind: u8) -> SymbolKind {
     }
 }
 
+fn limits_with(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>) -> Result<Limits> {
+    let mut limits = Limits::default();
+    for (name, target) in [
+        ("BALD_CTF_MAX_BYTES", &mut limits.max_bytes),
+        ("BALD_CTF_MAX_STRINGS", &mut limits.max_strings),
+        ("BALD_CTF_MAX_TYPES", &mut limits.max_types),
+        ("BALD_CTF_MAX_REFERENCES", &mut limits.max_references),
+        ("BALD_CTF_MAX_DICTIONARIES", &mut limits.max_dictionaries),
+    ] {
+        if let Some(value) = get(name) {
+            let value = value.to_str().with_context(|| format!("{name} must be a positive integer"))?;
+            *target = value.parse().with_context(|| format!("{name} must be a positive integer that fits usize"))?;
+            ensure!(*target != 0, "{name} must be a positive integer");
+        }
+    }
+    ensure!(limits.max_types < 0x8000_0000, "BALD_CTF_MAX_TYPES exceeds the CTF type ID range");
+    Ok(limits)
+}
+
 #[derive(Default)]
 struct Dynamic<'a> {
     strings: Option<&'a [u8]>,
@@ -162,4 +181,20 @@ fn word(bytes: &[u8], at: usize, big: bool) -> Result<u32> {
 fn half(bytes: &[u8], at: usize, big: bool) -> Result<u16> {
     let value: [u8; 2] = bytes.get(at..at + 2).context("truncated CTF ELF symbol")?.try_into()?;
     Ok(if big { u16::from_be_bytes(value) } else { u16::from_le_bytes(value) })
+}
+#[cfg(test)]
+mod tests {
+    use super::limits_with;
+    #[test]
+    fn ctf_budget_overrides_are_independent_and_checked() {
+        let defaults = limits_with(|_| None).unwrap();
+        let larger = limits_with(|name| (name == "BALD_CTF_MAX_TYPES").then(|| "2000000".into())).unwrap();
+        assert_eq!(larger.max_types, 2_000_000);
+        assert_eq!(larger.max_bytes, defaults.max_bytes);
+        assert_eq!(larger.max_strings, defaults.max_strings);
+        for value in ["", "0", "-1", "NaN", "2147483648", "999999999999999999999999"] {
+            assert!(limits_with(|name| (name == "BALD_CTF_MAX_TYPES").then(|| value.into())).is_err());
+        }
+        assert!(limits_with(|name| (name == "BALD_CTF_MAX_BYTES").then(|| "0".into())).is_err());
+    }
 }

@@ -238,12 +238,17 @@ fn write_type(out: &mut Output, strings: &Strings, ty: &Type) -> Result<()> {
     ensure!(vlen <= MAX_VLEN, "CTF type variable length exceeds wire limit");
     out.u32(strings.get(&ty.name))?;
     out.u32((u32::from(ty.kind.code()) << 26) | (u32::from(ty.root) << 25) | vlen as u32)?;
+    // GNU member iterators use the extended header sentinel to select the
+    // long-member layout. Force it at the member threshold even when the
+    // byte size itself would still fit in a compact header.
+    let long_members =
+        matches!(&ty.kind, Kind::Struct { size, .. } | Kind::Union { size, .. } if *size >= LARGE_MEMBER);
     match &ty.kind {
         Kind::Integer { size, .. }
         | Kind::Float { size, .. }
         | Kind::Struct { size, .. }
         | Kind::Union { size, .. }
-        | Kind::Enum { size, .. } => write_size(out, *size)?,
+        | Kind::Enum { size, .. } => write_size(out, *size, long_members)?,
         Kind::Pointer(id) | Kind::Typedef(id) | Kind::Volatile(id) | Kind::Const(id) | Kind::Restrict(id) => {
             out.u32(id.0)?
         }
@@ -308,8 +313,8 @@ fn write_type(out: &mut Output, strings: &Strings, ty: &Type) -> Result<()> {
     Ok(())
 }
 
-fn write_size(out: &mut Output, size: u64) -> Result<()> {
-    if size >= u64::from(u32::MAX) {
+fn write_size(out: &mut Output, size: u64, force_extended: bool) -> Result<()> {
+    if force_extended || size >= u64::from(u32::MAX) {
         out.u32(u32::MAX)?;
         out.u32((size >> 32) as u32)?;
         out.u32(size as u32)
