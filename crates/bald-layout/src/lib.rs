@@ -161,10 +161,14 @@ fn compute_untyped<'link>(
         let layout = finish_with(prepared, false, resolution)?;
         return settle(diagnostics, cache, &plan, resolution, layout, Some(relr));
     }
-    let l0 = compute_inner(diagnostics, cache, &plan, resolution, pre, Hints::NONE)?;
+    let mut reuse = None;
+    let l0 = compute_inner(diagnostics, cache, &plan, resolution, pre, Hints::NONE, &mut reuse)?;
     let relr = (l0.dynamic.info.as_ref()).and_then(|d| d.layout.relr_dyn_sec);
     let relr = relr.filter(|_| pack_relative_relocs);
-    settle(diagnostics, cache, &plan, resolution, l0, relr)
+    let (files, word) = (plan.build_inputs.files, plan.retry.arch.word_size());
+    bald_layout_settle::settle(files, resolution, l0, (relr, word), |res, hints| {
+        compute_inner(diagnostics, cache, &plan, res, None, hints, &mut reuse)
+    })
 }
 fn settle<'link>(
     diagnostics: &Diagnostics,
@@ -176,9 +180,13 @@ fn settle<'link>(
 ) -> Result<Layout<'link>> {
     let (files, word) = (plan.build_inputs.files, plan.retry.arch.word_size());
     bald_layout_settle::settle(files, resolution, layout, (relr, word), |res, hints| {
-        compute_inner(diagnostics, cache, plan, res, None, hints)
+        compute_inner(diagnostics, cache, plan, res, None, hints, &mut None)
     })
 }
+/// A copy of the state `prepare_base` produced under these hints, kept when
+/// settling may recount the `.eh_frame_hdr` rows.
+type Reuse<'link> = Option<(Hints, Prepared<'link>)>;
+
 fn compute_inner<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -186,23 +194,34 @@ fn compute_inner<'link>(
     resolution: &mut Resolution<'link>,
     pre: Option<PreLayout<'link>>,
     hints: Hints,
+    reuse: &mut Reuse<'link>,
 ) -> Result<Layout<'link>> {
-    let prepared = prepare(
-        diagnostics,
-        cache,
-        &plan.build_inputs,
-        &plan.build_options,
-        resolution,
-        &Deletions::default(),
-        pre,
-        hints,
-    )?;
     let retry = plan.retry;
-    if !retry.arch.calls_need_thunks()
+    let direct = !retry.arch.calls_need_thunks()
         && !retry.arch.is_riscv()
         && retry.loongarch.is_none()
-        && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps)
-    {
+        && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps);
+    let (inputs, options) = (&plan.build_inputs, &plan.build_options);
+    // Only the row count feeds `prepare_tail`; with every other hint
+    // unchanged, a relayout replays the tail on a copy of the earlier base.
+    let same_base = |old: &Hints| Hints { eh_count: None, ..*old } == Hints { eh_count: None, ..hints };
+    let prepared = match reuse.as_ref().filter(|(old, _)| direct && same_base(old)) {
+        Some((_, base)) => {
+            let base = replayable_copy(base, inputs.storage);
+            prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)?
+        }
+        None => {
+            *reuse = None;
+            let deletions = Deletions::default();
+            let base = prepare_base(diagnostics, cache, inputs, options, resolution, &deletions, pre, hints)?;
+            // Incremental recording observes each pass; keep it on the full path.
+            if direct && !bald_input_cache_state::incremental_enabled(cache.read()) && may_recount(&base) {
+                *reuse = Some((hints, replayable_copy(&base, inputs.storage)));
+            }
+            prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)?
+        }
+    };
+    if direct {
         return finish(
             diagnostics,
             cache,
@@ -215,6 +234,21 @@ fn compute_inner<'link>(
         );
     }
     compute_retry(diagnostics, cache, plan, resolution, prepared, hints)
+}
+/// A copy `finish` can turn into the output: `duplicate` leaves out the
+/// merged-section write plan, which only the output needs.
+fn replayable_copy<'link>(base: &Prepared<'link>, storage: &'link bald_input_storage::LinkStorage) -> Prepared<'link> {
+    let mut copy = base.duplicate(storage);
+    copy.bin.merge_writes = base.bin.merge_writes.clone();
+    copy
+}
+/// Whether settling may recount the `.eh_frame_hdr` rows from final
+/// addresses: a table with ambiguous rows, or one recounted exactly.
+fn may_recount(base: &Prepared<'_>) -> bool {
+    let eh = &base.shape.eh;
+    eh.table != bald_eh_frame_policy::Table::Omit
+        && (eh.table == bald_eh_frame_policy::Table::Unique
+            || eh.header_proof.as_ref().is_some_and(|proof| proof.exact || !proof.spans.is_empty()))
 }
 #[inline(never)]
 fn compute_retry<'link>(
@@ -558,6 +592,21 @@ fn prepare<'link>(
     pre: Option<PreLayout<'link>>,
     hints: Hints,
 ) -> Result<Prepared<'link>> {
+    let base = prepare_base(diagnostics, cache, inputs, options, resolution, deletions, pre, hints)?;
+    prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)
+}
+/// `prepare` up to the `.eh_frame_hdr` row count, which it leaves unapplied.
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
+fn prepare_base<'link>(
+    diagnostics: &Diagnostics,
+    cache: CacheRecorder<'link>,
+    inputs: &BuildInputs<'_, 'link>,
+    options: &BuildOptions<'_>,
+    resolution: &mut Resolution<'link>,
+    deletions: &Deletions,
+    pre: Option<PreLayout<'link>>,
+    hints: Hints,
+) -> Result<Prepared<'link>> {
     bald_layout_dyn_version_nodes::reset(resolution);
     let BuildInputs { storage, output_transaction, files, dsos, discarded, merge_roots, folds } = *inputs;
     let bin_core = options.bin_core;
@@ -722,8 +771,24 @@ fn prepare<'link>(
         )?;
     }
     let jump_sites = jump_sites?;
+    shape.eh = eh;
+    Ok(Prepared { bin, shape, jump_sites })
+}
+/// The rest of `prepare` from the `.eh_frame_hdr` row count on: the only
+/// part a settled count changes, so a relayout can replay it on a copy.
+fn prepare_tail<'link>(
+    diagnostics: &Diagnostics,
+    inputs: &BuildInputs<'_, 'link>,
+    options: &BuildOptions<'_>,
+    resolution: &Resolution<'link>,
+    prepared: Prepared<'link>,
+    eh_count: Option<usize>,
+) -> Result<Prepared<'link>> {
+    let Prepared { mut bin, mut shape, jump_sites } = prepared;
+    let files = inputs.files;
+    let mut eh = std::mem::take(&mut shape.eh);
     (shape.eh_sec, shape.eh_hdr_sec) =
-        attach_eh_frame(&mut bin.outsecs, &mut eh, eh_frame_hdr, resolution, hints.eh_count);
+        attach_eh_frame(&mut bin.outsecs, &mut eh, options.eh_frame_hdr, resolution, eh_count);
     bald_eh_dynamic::trim(&mut shape, &mut bin.outsecs, &eh, files, &bin.placements, diagnostics)?;
     let plt = (shape.dyn_info.as_ref()).and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
     if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
