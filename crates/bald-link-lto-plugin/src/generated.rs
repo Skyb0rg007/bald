@@ -11,6 +11,8 @@ pub struct Objects<'link> {
     pub metadata: Option<Box<Metadata<'link>>>,
 }
 pub struct Metadata<'link> {
+    /// End of the original scan, where compiler-added references are first read.
+    pub library_rescan: Option<usize>,
     /// Names claimed IR referenced strongly.
     pub references: Vec<String>,
     /// Those names no claimed IR defines.
@@ -19,6 +21,10 @@ pub struct Metadata<'link> {
     pub version_definitions: Vec<&'link [u8]>,
 }
 impl<'link> Objects<'link> {
+    #[inline]
+    pub fn library_rescan(&self) -> Option<usize> {
+        self.metadata.as_ref().and_then(|m| m.library_rescan)
+    }
     #[inline]
     pub fn references(&self) -> &[String] {
         self.metadata.as_ref().map_or(&[], |m| &m.references)

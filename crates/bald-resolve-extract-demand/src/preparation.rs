@@ -86,3 +86,18 @@ mod tests {
         }
     }
 }
+
+/// Compiler-only helper references become visible at the plugin's trailing
+/// library rescan. IR references retain their original input positions.
+#[derive(Clone)]
+pub(super) struct PluginRescan {
+    pub inputs: std::ops::Range<usize>,
+    pub boundary: usize,
+    pub names: Vec<(u64, usize)>,
+    pub original: rustc_hash::FxHashSet<usize>,
+}
+impl PluginRescan {
+    pub fn bind(&mut self, slots: &rustc_hash::FxHashMap<(u64, usize), usize>) {
+        self.original = self.names.iter().filter_map(|name| slots.get(name).copied()).collect();
+    }
+}

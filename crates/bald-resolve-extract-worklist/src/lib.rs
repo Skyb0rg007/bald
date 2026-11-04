@@ -179,7 +179,9 @@ pub fn drop_defined_command_line_seeds(
         (file_seeds.iter().enumerate())
             .flat_map(|(file, seed)| seed.queue.iter().map(move |entry| (file, entry)))
             .filter(|(file, entry)| {
-                candidates.contains(&entry.entry.key()) && shadows.needed_by_object(entry, *file, lazy.order())
+                !file_seeds[*file].dso
+                    && candidates.contains(&entry.entry.key())
+                    && shadows.needed_by_object(entry, *file, lazy.order())
             })
             .map(|(_, entry)| entry.entry.key())
             .collect()

@@ -393,7 +393,12 @@ fn walk_occurrences<'link>(
                 (state.unresolved.iter()).any(|(name, demand)| dso.definition(name).is_some_and(|s| answers(demand, s)))
             };
             let demanded_directly = demanded_directly
-                || (!lld && dso.as_needed && bald_dso_selection_policy::forced::self_demand(dso))
+                || (!lld
+                    && dso.as_needed
+                    && bald_dso_selection_policy::forced::self_demand(dso, |name| {
+                        regular_definition_available(name, position, resolution, order, state, schedule)
+                            || defined_by(dsos, &state.used_dsos, name)
+                    }))
                 || defaults.iter().any(|name| {
                     state
                         .unresolved

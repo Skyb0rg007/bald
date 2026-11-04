@@ -307,7 +307,8 @@ pub fn collect(
             .copied()
             .filter(|id| {
                 let global = &resolution.globals[id.index()];
-                global.visibility() == 0
+                !global.version_alias
+                    && global.visibility() == 0
                     && matches!(
                         global.def,
                         Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { weak: true, .. }

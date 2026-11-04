@@ -272,6 +272,8 @@ pub struct Roots<'a> {
 }
 #[derive(Clone, Copy, Default)]
 pub struct LtoObjects<'a> {
+    /// End of the original scan, before compiler-generated references are read.
+    pub library_rescan: Option<usize>,
     pub start: usize,
     pub count: usize,
     pub references: &'a [String],

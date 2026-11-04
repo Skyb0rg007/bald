@@ -126,6 +126,28 @@ impl DsoShadows {
             })
     }
 
+    /// Compiler-added references first read the plugin's library list after
+    /// the original scan. Passed, unneeded DSOs are not scanned again, even
+    /// when their input script grouped them with a rescanned archive.
+    pub fn hides_plugin_reference(&self, entry: &QueueEntry<'_>, boundary: usize) -> bool {
+        if entry.upgrade_common {
+            return false;
+        }
+        let key = entry.entry.key();
+        let before = |input: usize| input < boundary || input < entry.target();
+        if entry.local {
+            return self.regular.get(&key).copied().is_some_and(before);
+        }
+        self.first.get(&key).copied().is_some_and(before)
+            || self.after_group.get(&key).copied().is_some_and(before)
+            || self.needed.get(&key).is_some_and(|providers| {
+                providers
+                    .libraries
+                    .iter()
+                    .any(|&library| self.is_active(library) || library >= boundary && library < entry.target())
+            })
+    }
+
     /// Conditional providers need an activation decision for DSO references;
     /// a shared reference alone may not keep a provider named in DT_NEEDED.
     pub fn has_conditional(&self) -> bool {

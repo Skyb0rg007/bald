@@ -139,7 +139,29 @@ fn select_archive_ir<'link>(
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
+    let mut claimed_members = FxHashMap::default();
     for (index, ((unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
+        // GNU's archive scan can rediscover a COMMON-bearing IR member at a
+        // repeated archive listing, but hands its immutable bytes to the
+        // plugin only once. Keep positions aligned before batching claims.
+        if live
+            && let RawInput::Lto(member) = &unit
+            && member.archive_name_len != 0
+        {
+            // Small inputs can be copied into separate arena allocations on
+            // each read. The archive spelling and header offset identify a
+            // repeated member; compare bytes only on that collision so a
+            // positional remap to different contents remains distinct.
+            match claimed_members.entry((member.name, member.archive_offset)) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(member.data);
+                }
+                std::collections::hash_map::Entry::Occupied(entry) if member.lazy && *entry.get() == member.data => {
+                    continue;
+                }
+                std::collections::hash_map::Entry::Occupied(_) => {}
+            }
+        }
         if live || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
             kept.push(unit);
             kept_selection.live.push(live);
@@ -428,7 +450,12 @@ impl<'link> RunOutput<'link> {
             excluded_symbols: ExcludedLtoSymbols::default(),
             lto_objects: GeneratedObjects {
                 metadata: (!version_definitions.is_empty()).then(|| {
-                    Box::new(GeneratedMetadata { references: Vec::new(), undefined: Vec::new(), version_definitions })
+                    Box::new(GeneratedMetadata {
+                        library_rescan: None,
+                        references: Vec::new(),
+                        undefined: Vec::new(),
+                        version_definitions,
+                    })
                 }),
                 ..Default::default()
             },
@@ -706,6 +733,8 @@ pub fn run<'link: 'options, 'options>(
         generated.library_paths.extend(output.library_paths);
     }
     let generated_count = generated.objects.len();
+    let library_rescan =
+        (!options.symbols.extraction.ld_lld && generated_count != 0).then_some(kept.len() + generated_count);
     if generated_count != 0 || !generated.libraries.is_empty() {
         bald_input_rank::rescan_after_plugin(&kept, generated_at, claimed_member);
     }
@@ -759,6 +788,7 @@ pub fn run<'link: 'options, 'options>(
             start: generated_at,
             count: generated_count + held,
             metadata: Some(Box::new(GeneratedMetadata {
+                library_rescan: library_rescan.map(|at| at + held),
                 references: lto_references.into_iter().map(text).collect(),
                 undefined: lto_undefined.into_iter().map(Into::into).collect(),
                 version_definitions,

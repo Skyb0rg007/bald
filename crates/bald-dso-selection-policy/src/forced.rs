@@ -58,10 +58,12 @@ pub fn script_definitions<'a, 'link>(
 }
 
 /// GNU wrapping can redirect an undefined reference onto a DSO's own export.
-pub fn self_demand(dso: &bald_dynamic::SharedObject<'_>) -> bool {
-    dso.refs
-        .iter()
-        .any(|reference| reference.kind == bald_dynamic::DsoRefKind::Strong && dso.definition(reference.name).is_some())
+pub fn self_demand(dso: &bald_dynamic::SharedObject<'_>, mut defined_before: impl FnMut(&[u8]) -> bool) -> bool {
+    dso.refs.iter().any(|reference| {
+        reference.kind == bald_dynamic::DsoRefKind::Strong
+            && dso.definition(reference.name).is_some()
+            && !defined_before(reference.name)
+    })
 }
 
 pub fn script_events<'a, 'link>(

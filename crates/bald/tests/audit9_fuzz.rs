@@ -61,8 +61,8 @@ fn bald_dir(t: &TestDir, name: &str) -> PathBuf {
 /// `.gnu.version_r`), an interposable dynamic import GNU ld never creates.
 /// F1492's repair covers gcc's C order (`-lgcc` before `--as-needed
 /// -lgcc_s`) but not g++'s, where the unneeded as-needed DSO comes first.
-/// (Without the pass-through options, e.g. `-nodefaultlibs` plus the same
-/// explicit libraries, both linkers bind `libgcc_s.so.1`.) Every
+/// GNU also rescans the archives without pass-through options. A preceding
+/// `--no-as-needed` library instead remains the helper's provider. Every
 /// `g++ -flto` program that needs a libgcc helper is affected.
 #[test]
 fn gnu_cxx_lto_libcall_prefers_libgcc_archive_over_unneeded_libgcc_s() {
@@ -105,6 +105,34 @@ fn gnu_cxx_lto_libcall_prefers_libgcc_archive_over_unneeded_libgcc_s() {
         "GNU ld links __udivti3 from libgcc.a; bald imports it from libgcc_s.so.1:\n{}\n{versions}",
         imported.join("\n")
     );
+    // After code generation, GNU rescans archives without a pass-through
+    // list too; a DSO explicitly retained before that still supplies helpers.
+    for (mode, dynamic) in [("-Wl,--as-needed", false), ("-Wl,--no-as-needed", true)] {
+        for (label, driver) in [("reference", None), ("bald", Some(&dir))] {
+            let mut command = Command::new("g++");
+            if let Some(dir) = driver {
+                command.arg(format!("-B{}/", dir.display()));
+            }
+            let exe = t.path(&format!("{mode}-{label}"));
+            ok(
+                command
+                    .args(["-O2", "-flto", "-nodefaultlibs"])
+                    .arg(&obj)
+                    .arg(mode)
+                    .args(["-lgcc_s", "-lgcc", "-lc"])
+                    .arg("-o")
+                    .arg(&exe),
+                "kept-library link",
+            );
+            let dynsym = ok(Command::new("readelf").args(["-W", "--dyn-syms"]).arg(&exe), "readelf");
+            assert_eq!(
+                dynsym.lines().any(|line| line.contains("UND __udivti3@GCC_3.0")),
+                dynamic,
+                "{mode}/{label}: {dynsym}"
+            );
+            assert_eq!(ok(&mut Command::new(exe), "run").trim(), "0");
+        }
+    }
 }
 
 /// Severity: wrong-output. Input: compiler-generated.

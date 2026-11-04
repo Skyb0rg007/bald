@@ -1,3 +1,4 @@
+mod deferred;
 mod dense;
 mod prepared;
 pub mod tracking;
@@ -7,6 +8,7 @@ use bald_resolve_extract_types::ExtractionInput;
 use bald_resolve_group_growing::{EagerName, SEEN, WEAK_ONLY, note_definition, note_reference};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
+use deferred::Deferred;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 #[derive(Clone, Default)]
@@ -15,6 +17,7 @@ pub struct GroupPasses<'link> {
     eager: Vec<(Visit, EagerName<'link>, u8)>,
     read: usize,
     changed: FxHashSet<(u32, u32)>,
+    deferred: Option<Deferred<'link>>,
 }
 
 impl<'link> GroupPasses<'link> {
@@ -28,9 +31,13 @@ impl<'link> GroupPasses<'link> {
     ) {
         self.flags.extend(roots.iter().map(|root| (Cow::Owned(root.as_bytes().to_vec()), SEEN)));
         self.eager = bald_resolve_group_growing::eager::collect(files, order, keys, rename);
+        self.deferred = Some(Deferred::default());
     }
 
     pub fn allows(&mut self, visit: Visit) -> bool {
+        if self.defer_until_rescan(visit) {
+            return true;
+        }
         while let Some((at, name, kind)) = self.eager.get_mut(self.read) {
             if *at > visit {
                 break;
@@ -62,6 +69,9 @@ impl<'link> GroupPasses<'link> {
         entries: &[Option<EntryRef<'_>>],
         rename: &R,
     ) {
+        if self.defer_extracted(lazy, visit, symbols, entries, rename) {
+            return;
+        }
         for symbol in symbols {
             if let LazySym::WeakUndef(name) = symbol {
                 let name = rename(name).unwrap_or(name);

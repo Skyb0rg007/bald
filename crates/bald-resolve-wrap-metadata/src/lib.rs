@@ -155,9 +155,18 @@ pub fn transfer<'a>(
     for name in &wrapped {
         if !references.contains_key(name)
             && let Some(id) = lookup_gidx(shards, keys, name)
-            && globals[id.index()].rank == RANK_UNDEF
+            && matches!(
+                globals[id.index()].def,
+                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
+            )
+            && !matches!(globals[id.index()].strong_ref, Some(StrongReference::Forced | StrongReference::Expression))
         {
+            // All original-name uses were redirected to the wrapper. Without
+            // a real alias or option root this is a redundant spelling, not
+            // a weak import: leave it out of classification and output tables.
             globals[id.index()].strong_ref = None;
+            globals[id.index()].def = Definition::WeakUndef;
+            globals[id.index()].version_alias = true;
         }
     }
     for (name, reference) in references {

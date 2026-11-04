@@ -9,6 +9,7 @@
 
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 use bald_dynamic::{DsoRef, DsoRefKind, DsoSym, SharedObject};
 use bald_elf_types::STB_WEAK;
@@ -44,6 +45,7 @@ pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
         name_hash_keys,
         files,
         live,
+        plugin_rescan: cache.as_ref().and_then(|scan| scan.plugin_rescan.clone()),
         known: cache
             .as_ref()
             .map(|scan| scan.kept.iter().map(|&library| (library, true)).collect())
@@ -76,6 +78,7 @@ pub fn as_needed_libraries_demanded_at_read<'link, T: ExtractionInput<'link>>(
         name_hash_keys: keys,
         files,
         live,
+        plugin_rescan: cache.as_ref().and_then(|scan| scan.plugin_rescan.clone()),
         known: FxHashMap::default(),
         shared: (0..files.len())
             .filter(|&index| matches!(files[index].extraction_view(), ExtractionView::Dso(_)))
@@ -181,9 +184,30 @@ pub struct DemandScan {
     scanned: Vec<bool>,
     /// The --as-needed libraries found needed so far.
     kept: Vec<usize>,
+    plugin_rescan: Option<Arc<preparation::PluginRescan>>,
 }
 
 impl DemandScan {
+    /// Preserve the compiler's original IR reference positions while generated
+    /// library calls are first read at its requested library rescan.
+    pub fn plugin_rescan(
+        &mut self,
+        keys: &NameHashKeys,
+        inputs: std::ops::Range<usize>,
+        references: &[String],
+        boundary: usize,
+    ) {
+        let names = references
+            .iter()
+            .map(|name| {
+                let raw = (name_confirm(keys, name.as_bytes()), name.len());
+                self.interest.renames.get(&raw).copied().unwrap_or(raw)
+            })
+            .collect();
+        let mut policy = preparation::PluginRescan { inputs, boundary, names, original: FxHashSet::default() };
+        policy.bind(&self.interest.slots);
+        self.plugin_rescan = Some(Arc::new(policy));
+    }
     /// Command-line extraction roots retain archive DSOs, even though they
     /// do not retain ordinary --as-needed libraries.
     pub fn force_archive_roots<'link, T: ExtractionInput<'link>>(
@@ -237,6 +261,7 @@ impl DemandScan {
         libraries: Vec<usize>,
         dsos: &[&SharedObject<'link>],
         renames: FxHashMap<(u64, usize), (u64, usize)>,
+        plugin_rescan: Option<Arc<preparation::PluginRescan>>,
     ) -> Self {
         let (mut interest, slots) = Interest::new(demand.name_hash_keys, dsos);
         interest.renames = renames;
@@ -254,7 +279,12 @@ impl DemandScan {
             slots,
             scanned: vec![false; limit],
             kept: Vec::new(),
+            plugin_rescan: None,
         };
+        scan.plugin_rescan = plugin_rescan;
+        if let Some(policy) = &mut scan.plugin_rescan {
+            Arc::make_mut(policy).bind(&scan.interest.slots);
+        }
         scan.update(demand);
         scan
     }
@@ -288,6 +318,7 @@ impl DemandScan {
             },
             scanned: vec![false; self.scanned.len()],
             kept: Vec::new(),
+            plugin_rescan: self.plugin_rescan.clone(),
         }
     }
 
@@ -299,6 +330,7 @@ impl DemandScan {
         files: &[T],
         lazy: &LazyTable,
         renames: &bald_resolve_types::WrapRenames<'_>,
+        plugin_libraries: bool,
     ) -> Option<Self> {
         if lazy.order().is_lld() {
             return None;
@@ -320,7 +352,11 @@ impl DemandScan {
                 dsos.push(dso);
             }
         }
-        let limit = group_limit(files, *libraries.last()?);
+        let limit = match libraries.last() {
+            Some(&last) => group_limit(files, last),
+            None if plugin_libraries => 0,
+            None => return None,
+        };
         let (mut interest, slots) = Interest::new(name_hash_keys, &dsos);
         interest.renames = renames
             .iter()
@@ -341,6 +377,7 @@ impl DemandScan {
             slots,
             scanned: vec![false; limit],
             kept: Vec::new(),
+            plugin_rescan: None,
         })
     }
 
@@ -365,6 +402,13 @@ impl DemandScan {
     }
 
     fn merge(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
+        if self.plugin_rescan.is_some() {
+            self.merge_impl::<true>(hits);
+        } else {
+            self.merge_impl::<false>(hits);
+        }
+    }
+    fn merge_impl<const LATE: bool>(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
         for (file, hits) in hits.enumerate() {
             for (slot, kind) in hits {
                 let first = if matches!(kind, DemandKind::Reference) {
@@ -372,7 +416,19 @@ impl DemandScan {
                 } else {
                     &mut self.seen.definition[slot]
                 };
-                *first = (*first).min(file);
+                let at = if LATE {
+                    self.plugin_rescan
+                        .as_ref()
+                        .filter(|policy| {
+                            matches!(kind, DemandKind::Reference)
+                                && policy.inputs.contains(&file)
+                                && !policy.original.contains(&slot)
+                        })
+                        .map_or(file, |policy| policy.boundary)
+                } else {
+                    file
+                };
+                *first = (*first).min(at);
                 let first = match kind {
                     DemandKind::Common => &mut self.seen.common[slot],
                     DemandKind::StrongDefinition => &mut self.seen.strong_definition[slot],
@@ -392,6 +448,7 @@ struct Demand<'a, T> {
     name_hash_keys: &'a NameHashKeys,
     files: &'a [T],
     live: &'a [bool],
+    plugin_rescan: Option<Arc<preparation::PluginRescan>>,
     known: FxHashMap<usize, bool>,
     /// The shared libraries' input indices, ascending.
     shared: Vec<usize>,
@@ -497,10 +554,12 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 tracked.sort_unstable();
                 tracked.dedup();
                 let tracked_dsos: Vec<_> = tracked.iter().filter_map(|&library| self.dso(library)).collect();
+                let plugin_rescan =
+                    cache.as_ref().and_then(|scan| scan.plugin_rescan.clone()).or_else(|| self.plugin_rescan.clone());
                 let mut scan = if tracked_dsos.len() == tracked.len() {
-                    DemandScan::new(self, tracked, &tracked_dsos, renames)
+                    DemandScan::new(self, tracked, &tracked_dsos, renames, plugin_rescan)
                 } else {
-                    DemandScan::new(self, asked.clone(), &dsos, renames)
+                    DemandScan::new(self, asked.clone(), &dsos, renames, plugin_rescan)
                 };
                 scan.asked = asked.clone();
                 *cache = Some(scan);
@@ -585,8 +644,22 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     }
 
     /// Whether a kept shared library before `library` defines `name`.
-    fn shared_definition_before(&self, library: usize, name: &[u8]) -> bool {
-        self.shared_before(library).any(|(index, dso)| self.kept(index, dso) && dso.defs.contains_key(name))
+    fn shared_definition_before(&mut self, library: usize, name: &[u8]) -> bool {
+        // A preceding provider can be needed even when none of its references
+        // extracts an archive member, so the ordinary candidate scan never
+        // asked about it. Resolve only the providers of this queried name.
+        let mut unasked = Vec::new();
+        for (index, dso) in self.shared_before(library) {
+            if self.known.get(&index) == Some(&false) || !dso.defs.contains_key(name) {
+                continue;
+            }
+            if self.kept(index, dso) {
+                return true;
+            }
+            unasked.push(index);
+        }
+        self.evaluate(&unasked, None);
+        unasked.into_iter().any(|index| self.known.get(&index) == Some(&true))
     }
 
     /// For each name, the shared libraries (ascending) that strongly

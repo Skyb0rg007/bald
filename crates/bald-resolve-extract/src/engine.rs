@@ -124,7 +124,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if keep_commons {
         lazy.keep_commons();
     }
-    let mut scan = DemandScan::for_candidates(name_hash_keys, files, &lazy, &wrap_rename);
+    let mut scan = DemandScan::for_candidates(name_hash_keys, files, &lazy, &wrap_rename, lto.library_rescan.is_some());
     let common_names = bald_resolve_extract_shadows::common_names::potential(name_hash_keys, files, &lazy);
     let mut file_seeds = collect_eager_seeds(
         name_hash_keys,
@@ -162,6 +162,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         }
     }
     if let Some(scan) = &mut scan {
+        if let Some(boundary) = lto.library_rescan {
+            scan.plugin_rescan(name_hash_keys, lto.start..lto.start + lto.count, lto.references, boundary);
+        }
         let hits = file_seeds.iter_mut().map(|seed| std::mem::take(&mut seed.demand_hits));
         scan.absorb(hits, &live);
     }
@@ -217,7 +220,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                     if why.is_some() {
                         seed.names.push(names[slot]);
                     }
-                } else if !shadows.hides(&entry, index, lazy.order()) {
+                } else if !lto.library_rescan.map_or_else(
+                    || shadows.hides(&entry, index, lazy.order()),
+                    |boundary| shadows.hides_plugin_reference(&entry, boundary),
+                ) {
                     entry.after_provider = true;
                     codegen.queue.push(entry);
                     codegen.causes.push((
@@ -369,7 +375,17 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                     shadows: &activated,
                 },
             );
-            let replay = Link { shadows: &activated, resolved: &rebound, scan: &activation_scan, ..link };
+            // Activating definitions must retain the first-read decisions that
+            // exposed them: an already-needed DSO's references precede later
+            // regular inputs, even when its archive provider overrides it.
+            let live = selected.live.clone();
+            let replay = Link {
+                demand_live: Some(&live),
+                shadows: &activated,
+                resolved: &rebound,
+                scan: &activation_scan,
+                ..link
+            };
             chosen = ordered_gnu();
             selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
             // The next question starts over: the replay may drop members.
@@ -546,10 +562,10 @@ where
             continue;
         }
         if !chosen.needs_restart() && !released && !wrap.is_empty() {
-            let mut roots = real_roots.demand(files, &worklist.live, wrap);
-            roots.extend(real_roots.wrappers(undefined, files, &worklist.live, wrap, |name| {
+            let mut roots = real_roots.wrappers(undefined, files, &worklist.live, wrap, |name| {
                 lazy.entry_by_name(name_hash_keys, name).is_some()
-            }));
+            });
+            roots.extend(real_roots.demand(files, &worklist.live, wrap));
             if let Some(late_reads) = late_reads.take() {
                 roots.extend(bald_resolve_extract_types::wrap::unresolved_roots(files, &worklist.live, late_reads));
             }
