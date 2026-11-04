@@ -24,6 +24,7 @@ pub struct TargetOptions {
     pub x86_call_nop: bald_args_elf::CallNop,
     pub x86_no_reloc_overflow: bool,
     pub arm: bald_args_elf::ArmOptions,
+    pub no_warn_mismatch: bool,
     /// Placement uses the effective maximum; only an explicit maximum raises
     /// the advertised LOAD alignment independently of natural section alignment.
     pub max_page_size_explicit: bool,

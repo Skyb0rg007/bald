@@ -138,7 +138,13 @@ fn parse(data: &[u8], big: bool, vendors: &mut object_attributes::Vendors) -> Re
 /// Merge one input's file attributes into `out`, GNU ld's way.
 /// `first_input` tracks minimum-valued promises independently of CPU/FP
 /// declarations: default-only attributes can leave `out` empty.
-fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str, first_input: bool) -> Result<()> {
+fn merge_for(
+    out: &mut BTreeMap<u64, Value>,
+    input: BTreeMap<u64, Value>,
+    name: &str,
+    first_input: bool,
+    no_warn_mismatch: bool,
+) -> Result<()> {
     let first = out.is_empty();
     let declared_arch = |attrs: &BTreeMap<u64, Value>| {
         let arch = int(attrs, TAG_CPU_ARCH);
@@ -171,18 +177,23 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
     // floating point leaves a "compatible" output alone.
     let (a, b) = (int(out, TAG_ABI_VFP_ARGS), int(&input, TAG_ABI_VFP_ARGS));
     let input_fp = int(&input, TAG_ABI_FP_NUMBER_MODEL) != 0;
-    let vfp_args =
-        if first || a == b || int(out, TAG_ABI_FP_NUMBER_MODEL) == 0 || (a == VFP_ARGS_COMPATIBLE && input_fp) {
-            b
-        } else if !input_fp || b == VFP_ARGS_COMPATIBLE {
-            a
-        } else {
-            let (uses, other) = if b == VFP_ARGS_VFP { ("uses", "does not") } else { ("does not use", "does") };
-            return Err(bald_error::implementation::message(format!(
-                "{name} {uses} VFP register arguments and earlier inputs {other}; \
+    let vfp_args = if no_warn_mismatch
+        && !first
+        && (out.contains_key(&TAG_ABI_VFP_ARGS) || int(out, TAG_ABI_FP_NUMBER_MODEL) != 0)
+        && a != VFP_ARGS_COMPATIBLE
+    {
+        a
+    } else if first || a == b || int(out, TAG_ABI_FP_NUMBER_MODEL) == 0 || (a == VFP_ARGS_COMPATIBLE && input_fp) {
+        b
+    } else if !input_fp || b == VFP_ARGS_COMPATIBLE {
+        a
+    } else {
+        let (uses, other) = if b == VFP_ARGS_VFP { ("uses", "does not") } else { ("does not use", "does") };
+        return Err(bald_error::implementation::message(format!(
+            "{name} {uses} VFP register arguments and earlier inputs {other}; \
              hard-float and soft-float code cannot be linked together"
-            )));
-        };
+        )));
+    };
     // GNU handles HardFP_use together with FP_arch: zero means the full
     // architecture when FP hardware is declared, but no FP requirement otherwise.
     let (out_fp, in_fp) = (int(out, TAG_FP_ARCH), int(&input, TAG_FP_ARCH));
@@ -294,7 +305,7 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
 pub fn merge_attributes_for(
     files: &[FileRef],
     inputs: &[InputSectionId],
-    lld: bool,
+    (lld, no_warn_mismatch): (bool, bool),
     warn: impl Fn(&str, &anyhow::Error),
 ) -> Result<Vec<u8>> {
     let mut file = BTreeMap::new();
@@ -323,7 +334,12 @@ pub fn merge_attributes_for(
         if lld {
             merge_lld(&mut file, parsed, obj.name)?;
         } else {
-            merge(&mut file, parsed, obj.name, first)?;
+            // GNU lang_check ignores failed ABI merges under --no-warn-mismatch.
+            // Merge validates before mutating, preserving the earlier contract.
+            let result = merge_for(&mut file, parsed, obj.name, first, no_warn_mismatch);
+            if !no_warn_mismatch {
+                result?;
+            }
         }
     }
     // Tag_conformance leads, as the ABI asks.
@@ -458,10 +474,11 @@ pub struct Summary {
 pub fn merge_output(
     files: &[FileRef],
     inputs: &[InputSectionId],
-    lld: bool,
+    policy: (bool, bool),
     warn: impl Fn(&str, &anyhow::Error),
 ) -> Result<(Vec<u8>, Summary)> {
-    let merged = merge_attributes_for(files, inputs, lld, warn)?;
+    let (lld, _) = policy;
+    let merged = merge_attributes_for(files, inputs, policy, warn)?;
     let big = inputs.first().is_some_and(|s| files[s.file().index()].big_endian);
     let thumb = thumb_only(&merged, big);
     let m_profile = is_m_profile(&merged, big);
@@ -490,11 +507,28 @@ pub fn merge_output(
 }
 
 #[cfg(test)]
+fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str, first: bool) -> Result<()> {
+    merge_for(out, input, name, first, false)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use bald_binary_write::write_uleb128;
 
     const TAG_CPU_UNALIGNED_ACCESS: u64 = 34;
+
+    #[test]
+    fn waived_float_mismatch_keeps_the_first_explicit_contract() {
+        for (first, fp_model) in [(0, 3), (1, 0)] {
+            let mut out = BTreeMap::new();
+            let initial = BTreeMap::from([(6, Value::Int(10)), (23, Value::Int(fp_model)), (28, Value::Int(first))]);
+            merge_for(&mut out, initial, "first.o", true, false).unwrap();
+            let input = BTreeMap::from([(6, Value::Int(10)), (23, Value::Int(3)), (28, Value::Int(1 - first))]);
+            merge_for(&mut out, input, "later.o", false, true).unwrap();
+            assert_eq!(int(&out, TAG_ABI_VFP_ARGS), first);
+        }
+    }
 
     fn section(attrs: &[(u64, u64)]) -> Vec<u8> {
         let mut body = Vec::new();

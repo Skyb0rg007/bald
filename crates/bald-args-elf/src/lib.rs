@@ -544,8 +544,8 @@ pub struct DiagnosticsArgs {
     pub warn_execstack: bool,
     pub warn_execstack_explicit: bool,
     pub error_execstack: bool,
-    /// `--warn-textrel`: report an output that needs DT_TEXTREL.
-    pub warn_textrel: bool,
+    /// `--warn-textrel`: None selects the target's default for DT_TEXTREL.
+    pub warn_textrel: Option<bool>,
     /// `--warn-common`: report merged or overridden common symbols.
     pub warn_common: bool,
     pub warn_rwx_segments: bool,

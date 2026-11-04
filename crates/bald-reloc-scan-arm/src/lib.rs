@@ -200,7 +200,19 @@ impl RelocScan for Arm {
             R_ARM_TLS_IE32 => out.tp_offset(s),
             // TLS descriptors. The literal word (GOTDESC) anchors the slot;
             // the call names the same one.
-            R_ARM_TLS_GOTDESC => out.tls_descriptor(s),
+            R_ARM_TLS_GOTDESC => {
+                // GNU's undefweak resolver yields a null address. A TP-offset
+                // slot instead yields TP, so this descriptor cannot relax.
+                if !s.cx.common.lld
+                    && s.interposable().is_some()
+                    && s.dso().is_none()
+                    && s.gidx().is_some_and(|id| s.cx.common.resolution.globals[id.index()].is_undefined_weak())
+                {
+                    out.slot(GotEntry::TlsDesc(s.got_target()), s.interposable(), ImportKind::Tls);
+                } else {
+                    out.tls_descriptor(s);
+                }
+            }
             R_ARM_TLS_LE32 if shared => {
                 return Err(bald_error::unsupported(format!(
                     "{}: R_ARM_TLS_LE32 against `{}` cannot be used in a shared \

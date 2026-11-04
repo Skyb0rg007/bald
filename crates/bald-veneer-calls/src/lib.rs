@@ -4,6 +4,7 @@
 use bald_elf_arm::branch::{is_thunk_reloc, place_state, thunk_target};
 use bald_elf_arm::{R_ARM_CALL, R_ARM_JUMP24, R_ARM_PC24, R_ARM_PLT32};
 use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
+use bald_got_types::{GotEntry, GotTarget};
 use bald_id::NonMaxU32;
 use bald_input_types::{FileRef, SymbolId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -175,7 +176,7 @@ impl<'view, 'link> SharedPlt<'view, 'link> {
 #[derive(Clone, Copy)]
 pub struct WeakPlt<'view, 'link> {
     resolution: &'view Resolution<'link>,
-    dynamic: &'view DynInfo,
+    layout: &'view Layout<'link>,
 }
 
 impl<'view, 'link> WeakPlt<'view, 'link> {
@@ -183,7 +184,8 @@ impl<'view, 'link> WeakPlt<'view, 'link> {
         if !(layout.target.arch.is_aarch64() || layout.target.arch.is_arm()) || layout.dynamic.shared {
             return None;
         }
-        Some(Self { resolution, dynamic: layout.dynamic.info.as_ref()? })
+        layout.dynamic.info.as_ref()?;
+        Some(Self { resolution, layout })
     }
 
     #[cold]
@@ -192,7 +194,12 @@ impl<'view, 'link> WeakPlt<'view, 'link> {
         if !self.resolution.globals.get(global.index())?.is_unbound_weak() {
             return None;
         }
-        self.dynamic.plt_addr(outsecs, global)
+        self.layout.dynamic.info.as_ref()?.plt_addr(outsecs, global)
+    }
+
+    fn kept_tlsdesc(&self, file: usize, symbol: usize) -> bool {
+        let global = self.resolution.file_globals[file][symbol];
+        self.layout.synthetic.got.get(&GotEntry::TlsDesc(GotTarget::Global(global))).is_some()
     }
 }
 
@@ -384,6 +391,14 @@ pub fn file_calls(
                             let global = resolution.file_globals[file_idx][sym - obj.first_global];
                             resolution.globals[global.index()].is_unbound_weak()
                         });
+                    let mut arm = arm;
+                    if !arm.shared
+                        && undef_weak
+                        && matches!(rela.rtype(), bald_elf_arm::R_ARM_TLS_CALL | bald_elf_arm::R_ARM_THM_TLS_CALL)
+                    {
+                        arm.shared =
+                            layout.weak_plt.is_some_and(|weak| weak.kept_tlsdesc(file_idx, sym - obj.first_global));
+                    }
                     let Some(target) = thunk_target(arm, rela.rtype(), value, rela.r_addend, place, undef_weak) else {
                         continue;
                     };

@@ -690,7 +690,11 @@ pub fn finish_link_expanded<'link>(
                     warn: args.elf.diagnostics.warn_execstack && !args.elf.linking.z_flags.execstack_if_needed,
                     error: args.elf.diagnostics.error_execstack,
                 },
-                warn_textrel: args.elf.diagnostics.warn_textrel,
+                warn_textrel: args.elf.diagnostics.warn_textrel.unwrap_or(
+                    !args.elf.linking.ld_lld
+                        && matches!(arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
+                        && args.elf.linking.z_flags.notext != Some(true),
+                ),
                 rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
                     warn: args.elf.diagnostics.warn_rwx_segments
                         && (args.elf.script.script_sections.is_none()

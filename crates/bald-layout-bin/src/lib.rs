@@ -28,6 +28,7 @@ pub struct BinFinishOptions<'a> {
     pub linker_version: bool,
     pub relocatable: bool,
     pub lld: bool,
+    pub no_warn_mismatch: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub build_id: Option<&'a bald_args_elf::BuildId>,
     pub symbol_order: &'a [Vec<u8>],
@@ -488,12 +489,16 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             let merged = bald_gnu_properties::aarch64_attributes(&gnu_properties, big);
             (merged, b".ARM.attributes".as_slice())
         } else if machine == bald_elf_types::EM_ARM {
-            let (merged, summary) =
-                bald_arm_attributes::merge_output(files, &riscv_attribute_inputs, opts.lld, |name, error| {
+            let (merged, summary) = bald_arm_attributes::merge_output(
+                files,
+                &riscv_attribute_inputs,
+                (opts.lld, opts.no_warn_mismatch),
+                |name, error| {
                     if opts.lld {
                         diagnostics.warn(format_args!("{name}: invalid .ARM.attributes: {error}"));
                     }
-                })?;
+                },
+            )?;
             arm_attributes = Some(summary);
             (merged, b".ARM.attributes".as_slice())
         } else if matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64) {

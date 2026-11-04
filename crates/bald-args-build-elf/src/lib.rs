@@ -336,7 +336,7 @@ pub fn build_elf_args(
             warn_execstack,
             warn_execstack_explicit,
             error_execstack,
-            warn_textrel: warn_textrel.unwrap_or(false),
+            warn_textrel,
             warn_common,
             warn_rwx_segments,
             warn_rwx_explicit,

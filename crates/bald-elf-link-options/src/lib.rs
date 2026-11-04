@@ -404,6 +404,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         x86_call_nop: args.elf.linking.z_flags.call_nop,
         x86_no_reloc_overflow: args.elf.linking.z_flags.no_reloc_overflow,
         arm: args.elf.optimization.arm,
+        no_warn_mismatch: args.elf.linking.z_flags.no_warn_mismatch && !args.elf.linking.ld_lld,
         max_page_size_explicit: args.elf.layout.max_page_size.is_some(),
         page_size,
         common_page_size,

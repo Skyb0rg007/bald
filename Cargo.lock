@@ -16202,6 +16202,7 @@ dependencies = [
  "bald-elf-ppc32",
  "bald-elf-ppc64",
  "bald-elf-types",
+ "bald-got-types",
  "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",

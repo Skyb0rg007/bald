@@ -1,10 +1,10 @@
 use anyhow::Result;
 use bald_elf_abi::Rela;
-use bald_got_types::GotEntry;
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_output_apply_errors::reloc_err;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 
 pub(super) struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
@@ -59,7 +59,15 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     let global = (sym_idx >= obj.first_global)
         .then(|| resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]);
     let tls_desc = match rtype {
-        R_ARM_TLS_GOTDESC | R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL if layout.shared => {
+        R_ARM_TLS_GOTDESC | R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL
+            if layout.shared
+                || (!layout.lld
+                    && global.is_some_and(|id| {
+                        !matches!(resolution.globals[id.index()].def, Definition::Dynamic { source, .. } if source.dso().is_some())
+                            && resolution.globals[id.index()].is_undefined_weak()
+                            && layout.got.get(&GotEntry::TlsDesc(GotTarget::Global(id))).is_some()
+                    })) =>
+        {
             TlsDesc::Keep(slot_of(GotEntry::TlsDesc)?)
         }
         R_ARM_TLS_GOTDESC | R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL

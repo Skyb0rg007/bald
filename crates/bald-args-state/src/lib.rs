@@ -437,7 +437,6 @@ impl ParseState<'_> {
 
     pub fn finish_options(&mut self) -> Result<(), &'static str> {
         self.macho.finish_syslibroots();
-        self.diagnostics.warn_textrel.get_or_insert(!self.common.lld && self.elf_link.z.flags.notext != Some(true));
         if self.common.lld && self.common.shared && self.elf_layout.pie {
             return Err("-shared and -pie may not be used together");
         }
