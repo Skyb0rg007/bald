@@ -746,6 +746,10 @@ fn scan_merge_sections_large_pipelined<'link>(
     })
 }
 
+fn has_extracted_member(files: &[FileRef], merge_inputs: &[InputSectionId]) -> bool {
+    merge_inputs.iter().any(|section| files[section.file().index()].origin.extraction_order() != 0)
+}
+
 fn merge_input_bytes(files: &[FileRef], merge_inputs: &[InputSectionId]) -> u64 {
     merge_inputs.iter().map(|&section| files[section.file().index()].sections[section.section().index()].sh_size).sum()
 }
@@ -759,7 +763,10 @@ pub fn scan_merge_sections_dispatch<'link>(
     validate_merge_id_capacity(merge_inputs.len())?;
     let policy = bald_performance_policy::merge::PRODUCTION;
     let bytes = merge_input_bytes(files, merge_inputs);
-    if policy.large_shards(bytes) {
+    // The shard regime decides merge order. Extracted archive members keep
+    // the large regime archive pipelining scans them in, so a link lays out
+    // the same whether or not its scans came from the pipeline.
+    if policy.large_shards(bytes) || has_extracted_member(files, merge_inputs) {
         scan_merge_sections::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
             storage,
             cache_session,
@@ -790,16 +797,10 @@ pub fn scan_merge_sections_dispatch_pipelined<'link>(
 ) -> Result<ScannedSectionsAny<'link>> {
     validate_merge_id_capacity(merge_inputs.len())?;
     // No extracted member contributes a merge section. Any populated slots
-    // then describe discarded speculative work; keep the ordinary small route.
-    if merge_inputs.iter().all(|section| files[section.file().index()].origin.extraction_order() == 0) {
-        return scan_merge_sections::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
-            storage,
-            cache_session,
-            files,
-            merge_inputs,
-            false,
-        )
-        .map(ScannedSectionsAny::Small);
+    // then describe discarded speculative work; take the ordinary route,
+    // which picks the regime as a link without pipelining does.
+    if !has_extracted_member(files, merge_inputs) {
+        return scan_merge_sections_dispatch(storage, cache_session, files, merge_inputs);
     }
     // Pipeline availability follows the current archive population. Its filled
     // slots do not: retained selection bypasses speculative parsing, and an
