@@ -184,11 +184,11 @@ fn run(
     // the moment the output is written; teardown happens in the child.
     // A tiny link runs on one worker, which leaves no pool teardown for a
     // fork to hide: the fork would cost more than it saves.
-    let tiny_unforked = parsed.common.fork
-        && one_shot
-        && pool::allows_automatic_route(worker_environment, parsed.common.threads)
-        && pool::tiny_link(&parsed.common.inputs);
-    if tiny_unforked {
+    // A requested width is an upper bound: one worker is the fastest width
+    // for a tiny link however many were asked for.
+    let tiny = one_shot && pool::tiny_link(&parsed.common.inputs);
+    let tiny_unforked = tiny && parsed.common.fork;
+    if tiny {
         parsed.common.fork = false;
         parsed.common.threads = Some(1);
     }
