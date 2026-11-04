@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use anyhow::{Context, Result, ensure};
 use bald_ctf_dedup::partition;
 use bald_ctf_types::{Binding, CHILD_BIT, Container, Dictionary, Entry, Graph, Kind, Limits, Partition, Type, TypeId};
-use bald_ctf_validate::{validate, validate_many};
+use bald_ctf_validate::{usage_many, validate};
 
 pub struct Input {
     pub name: Vec<u8>,
@@ -25,7 +25,12 @@ struct Unit {
 /// Merge independent CTF graphs, retaining conflicting definitions in their
 /// translation units. No reference ever crosses between output children.
 pub fn merge(inputs: Vec<Input>, limits: Limits) -> Result<Container> {
-    validate_many(inputs.iter().map(|input| &input.container), limits).context("invalid CTF linker inputs")?;
+    merge_with_usage(inputs, limits).map(|(output, _)| output)
+}
+
+/// Merge and retain resource totals from the existing input validation pass.
+pub fn merge_with_usage(inputs: Vec<Input>, limits: Limits) -> Result<(Container, bald_ctf_validate::Usage)> {
+    let usage = usage_many(inputs.iter().map(|input| &input.container), limits).context("invalid CTF linker inputs")?;
     let (mut graph, mut units, model) = flatten(inputs, limits)?;
     resolve_forwards(&mut graph, &mut units, limits)?;
     let (mut partition, mut shapes) = if graph.types.iter().any(|ty| matches!(ty.kind, Kind::Pointer(_))) {
@@ -66,7 +71,7 @@ pub fn merge(inputs: Vec<Input>, limits: Limits) -> Result<Container> {
     let conflicts = binding_conflicts(&units, &partition);
     let output = emit(&graph, &units, &partition, &roots, &private, &conflicts, model, limits)?;
     validate(&output, limits).context("invalid merged CTF graph")?;
-    Ok(output)
+    Ok((output, usage))
 }
 
 fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)> {

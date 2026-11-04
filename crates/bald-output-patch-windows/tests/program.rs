@@ -92,6 +92,7 @@ fn fixture() -> (Vec<u8>, PatchPlan, Vec<u8>) {
         originals: Vec::new(),
         repairs: Vec::new(),
         code_rewrites: Vec::new(),
+        metadata: None,
         files,
         build_id: None,
     };

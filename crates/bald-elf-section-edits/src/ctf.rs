@@ -1,90 +1,20 @@
-//! Native CTF metadata linking. Ordinary links allocate no CTF state.
-use anyhow::{Context, Result, ensure};
-use bald_ctf_link::Input;
-use bald_ctf_read::read_with_usage;
-use bald_ctf_types::{Limits, ReadContext, Symbol, SymbolKind};
-use bald_input_storage::LinkStorage;
+//! Apply the native CTF merger to full-link input storage.
+use anyhow::Result;
+use bald_input_load::InputContext;
 use bald_input_types::FileRef;
 
-pub fn merge<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'link>]) -> Result<()> {
+pub fn merge<'link>(context: &InputContext<'link>, files: &mut [FileRef<'link>]) -> Result<()> {
     if !files.iter().any(|file| file.name_flags.ctf()) {
         return Ok(());
     }
-    let limits = ctf_limits()?;
-    let mut sections = Vec::new();
-    for (fi, file) in files.iter().enumerate().filter(|(_, file)| file.name_flags.ctf()) {
-        for (si, header) in file.sections.iter().enumerate() {
-            if file.section_name(header) == b".ctf" && header.sh_flags & bald_elf_types::SHF_EXCLUDE == 0 {
-                // Partial links can leave empty .ctf sections alongside the
-                // merged dictionary; these carry no metadata to decode.
-                if file.section_bytes(si)?.is_empty() {
-                    continue;
-                }
-                ensure!(sections.len() < limits.max_dictionaries, "CTF section count limit exceeded");
-                sections.push((fi, si));
-            }
-        }
-    }
-    if sections.is_empty() {
+    let Some(merged) = bald_elf_ctf::merged(files, context.cache_recorder().is_enabled())? else {
+        let _ = bald_elf_ctf::relink::record(context, files, &[], None);
         return Ok(());
-    }
-    let mut remaining = limits;
-    let mut metadata_names_left = limits.max_strings;
-    let mut inputs = Vec::with_capacity(sections.len());
-    for &(fi, si) in &sections {
-        let file = files[fi];
-        ensure!(file.symbols.len() <= limits.max_references, "{}: too many ELF symbols for CTF", file.name);
-        ensure!(file.strtab.len() <= limits.max_strings, "CTF ELF string table limit exceeded");
-        let symbols: Vec<_> = file
-            .symbols
-            .iter()
-            .map(|symbol| {
-                let name = file.sym_name(symbol);
-                charge_name(&mut metadata_names_left, name)?;
-                Ok(Symbol {
-                    name,
-                    kind: symbol_kind(symbol.sym_type()),
-                    defined: !symbol.is_undef(),
-                    value: symbol.st_value,
-                })
-            })
-            .collect::<Result<_>>()?;
-        let dynamic = dynamic_metadata(file, limits, &mut metadata_names_left)?;
-        let context = ReadContext {
-            strings: Some(file.strtab),
-            symbols: &symbols,
-            dynamic_strings: dynamic.strings,
-            dynamic_symbols: &dynamic.symbols,
-        };
-        let (mut container, used) = read_with_usage(file.section_bytes(si)?, context, remaining)
-            .with_context(|| format!("{}: cannot decode CTF", file.name))?;
-        // Raw dictionaries inherit the ELF model. An archive's explicit model
-        // must agree with its ELF, or implicit pointer sizes would be wrong.
-        let model = if file.elf32 { 1 } else { 2 };
-        ensure!(
-            container.model == 0 || container.model == model,
-            "{}: CTF data model disagrees with ELF class",
-            file.name
-        );
-        container.model = model;
-        remaining.max_bytes =
-            remaining.max_bytes.checked_sub(used.expanded_bytes).context("CTF aggregate byte limit exceeded")?;
-        remaining.max_strings =
-            remaining.max_strings.checked_sub(used.copied_strings).context("CTF aggregate string limit exceeded")?;
-        remaining.max_types =
-            remaining.max_types.checked_sub(used.types).context("CTF aggregate type limit exceeded")?;
-        remaining.max_references =
-            remaining.max_references.checked_sub(used.references).context("CTF aggregate reference limit exceeded")?;
-        remaining.max_dictionaries = remaining
-            .max_dictionaries
-            .checked_sub(used.dictionaries)
-            .context("CTF aggregate dictionary limit exceeded")?;
-        inputs.push(Input { name: file.name.as_bytes().to_vec(), container });
-    }
-    let merged = bald_ctf_link::merge(inputs, limits).context("cannot merge CTF dictionaries")?;
-    let output = bald_ctf_write::write(&merged, limits).context("cannot serialize merged CTF")?;
-    let bytes = storage.with_arena(|arena| arena.copy_slice(&output));
-    for (index, &(fi, si)) in sections.iter().enumerate() {
+    };
+    let _ = bald_elf_ctf::relink::record(context, files, &merged.sections, merged.labels.as_deref());
+    let storage = context.storage();
+    let bytes = storage.with_arena(|arena| arena.copy_slice(&merged.bytes));
+    for (index, &(fi, si)) in merged.sections.iter().enumerate() {
         let mut object = (*files[fi]).clone();
         let mut headers = object.sections.to_vec();
         let replacement: &'link [u8] = if index == 0 { bytes } else { &[] };
@@ -101,94 +31,4 @@ pub fn merge<'link>(storage: &'link LinkStorage, files: &mut [FileRef<'link>]) -
         }
     }
     Ok(())
-}
-
-fn symbol_kind(kind: u8) -> SymbolKind {
-    match kind {
-        bald_elf_types::STT_OBJECT => SymbolKind::Object,
-        bald_elf_types::STT_FUNC => SymbolKind::Function,
-        _ => SymbolKind::Other,
-    }
-}
-
-fn ctf_limits() -> Result<Limits> {
-    let mut limits = Limits::default();
-    for (name, target) in [
-        ("BALD_CTF_MAX_BYTES", &mut limits.max_bytes),
-        ("BALD_CTF_MAX_STRINGS", &mut limits.max_strings),
-        ("BALD_CTF_MAX_TYPES", &mut limits.max_types),
-        ("BALD_CTF_MAX_REFERENCES", &mut limits.max_references),
-        ("BALD_CTF_MAX_DICTIONARIES", &mut limits.max_dictionaries),
-    ] {
-        if let Some(value) = std::env::var_os(name) {
-            let value = value.to_str().with_context(|| format!("{name} must be a positive integer"))?;
-            *target = value.parse().with_context(|| format!("{name} must be a positive integer that fits usize"))?;
-            ensure!(*target != 0, "{name} must be a positive integer");
-        }
-    }
-    ensure!(limits.max_types < 0x8000_0000, "BALD_CTF_MAX_TYPES exceeds the CTF type ID range");
-    Ok(limits)
-}
-
-#[derive(Default)]
-struct Dynamic<'a> {
-    strings: Option<&'a [u8]>,
-    symbols: Vec<Symbol<'a>>,
-}
-
-fn charge_name(left: &mut usize, name: &[u8]) -> Result<()> {
-    *left = left.checked_sub(name.len().saturating_add(1)).context("CTF ELF symbol name budget exceeded")?;
-    Ok(())
-}
-
-fn dynamic_metadata<'a>(file: FileRef<'a>, limits: Limits, names_left: &mut usize) -> Result<Dynamic<'a>> {
-    let Some((index, header)) = file.sections.iter().enumerate().find(|(_, h)| h.sh_type == bald_elf_types::SHT_DYNSYM)
-    else {
-        return Ok(Dynamic::default());
-    };
-    let string_index = header.sh_link as usize;
-    ensure!(
-        file.sections.get(string_index).is_some_and(|h| h.sh_type == bald_elf_types::SHT_STRTAB),
-        "invalid CTF dynamic string table"
-    );
-    let strings = file.section_bytes(string_index)?;
-    ensure!(strings.len() <= limits.max_strings, "CTF dynamic string table limit exceeded");
-    let data = file.section_bytes(index)?;
-    let elf32 = file.elf32;
-    let big = file.big_endian;
-    let size = if elf32 { 16 } else { 24 };
-    let stride = usize::try_from(header.sh_entsize).context("CTF dynamic symbol stride overflow")?;
-    ensure!(stride >= size && data.len().is_multiple_of(stride), "invalid CTF dynamic symbol table");
-    ensure!(data.len() / stride <= limits.max_references, "too many dynamic symbols for CTF");
-    let mut symbols = Vec::with_capacity(data.len() / stride);
-    for row in data.chunks_exact(stride) {
-        let name = word(row, 0, big)? as usize;
-        let tail = strings.get(name..).context("CTF dynamic symbol name is out of bounds")?;
-        let end = tail.iter().position(|&byte| byte == 0).context("CTF dynamic symbol name is unterminated")?;
-        charge_name(names_left, &tail[..end])?;
-        let (info, shndx, value) = if elf32 {
-            (row[12], half(row, 14, big)?, u64::from(word(row, 4, big)?))
-        } else {
-            let lo = word(row, 8, big)?;
-            let hi = word(row, 12, big)?;
-            let value = if big { (u64::from(lo) << 32) | u64::from(hi) } else { u64::from(lo) | (u64::from(hi) << 32) };
-            (row[4], half(row, 6, big)?, value)
-        };
-        symbols.push(Symbol {
-            name: &tail[..end],
-            kind: symbol_kind(info & 0xf),
-            defined: shndx != bald_elf_types::SHN_UNDEF,
-            value,
-        });
-    }
-    Ok(Dynamic { strings: Some(strings), symbols })
-}
-
-fn word(bytes: &[u8], at: usize, big: bool) -> Result<u32> {
-    let value: [u8; 4] = bytes.get(at..at + 4).context("truncated CTF ELF symbol")?.try_into()?;
-    Ok(if big { u32::from_be_bytes(value) } else { u32::from_le_bytes(value) })
-}
-fn half(bytes: &[u8], at: usize, big: bool) -> Result<u16> {
-    let value: [u8; 2] = bytes.get(at..at + 2).context("truncated CTF ELF symbol")?.try_into()?;
-    Ok(if big { u16::from_be_bytes(value) } else { u16::from_le_bytes(value) })
 }

@@ -9,6 +9,7 @@ use bald_input_load::InputContext;
 use bald_output_io::OutputTransaction;
 use bald_timing::Timer;
 
+mod ctf;
 mod gdb;
 mod icf;
 mod map;
@@ -38,7 +39,24 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     if matches!(verdict, FastVerdict::Patch(_)) && bald_elf_replace_relink::active(cache) {
         verdict = FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
     }
+    let renamed = match &verdict {
+        FastVerdict::Null(plan) => plan.rename.as_ref(),
+        FastVerdict::Patch(plan) => plan.cache.rename.as_ref(),
+        FastVerdict::Full(_) => None,
+    };
+    if !args.elf.linking.ld_lld
+        && let Some(rename) = renamed
+        && ctf::prepare(context, &rename.renamed).is_err()
+    {
+        verdict = FastVerdict::Full(FastRelinkMiss::InputProofFailed);
+    }
     names::prepare(cache, &mut verdict);
+    if let FastVerdict::Patch(plan) = &mut verdict
+        && !args.elf.linking.ld_lld
+        && bald_elf_ctf::relink::prepare(context, &mut plan.output).is_err()
+    {
+        verdict = FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
+    }
     if let FastVerdict::Patch(plan) = &mut verdict {
         plan.output.lld = args.elf.linking.ld_lld;
     }

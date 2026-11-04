@@ -2,6 +2,7 @@
 //! objects changed, where they are in the image now, and the commit.
 mod capacity;
 mod complete;
+mod ctf;
 pub mod verified;
 use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options};
@@ -268,8 +269,16 @@ pub fn run(
             attempt.miss
         );
     }
+    if attempt.lld {
+        ctf::unchanged(&parsed.elf, loaded, &changed)?;
+    }
     let options = Options { gc: attempt.gc, relax: attempt.relax, lld: attempt.lld, unused };
-    let patched = bald_elf_replace::patch(image, state.clone(), &changed, &options, loaded.generation)?;
+    let mut patched = bald_elf_replace::patch(image, state.clone(), &changed, &options, loaded.generation)?;
+    if !attempt.lld {
+        let ctf_inputs: Vec<_> = changed.iter().map(|input| (input.key.as_str(), input.object.elf.data)).collect();
+        bald_elf_ctf::relink::replace(context, &parsed.elf, &ctf_inputs, &mut patched)
+            .map_err(|error| error.to_string())?;
+    }
     timer.phase("replace-plan");
     drop(changed);
     drop(map);

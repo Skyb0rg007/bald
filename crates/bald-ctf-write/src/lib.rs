@@ -28,15 +28,37 @@ pub fn write(container: &Container, limits: Limits) -> Result<Vec<u8>> {
     archive(container, limits)
 }
 
+/// Name references projected during the ordinary validated dictionary write.
+pub struct NameProjection {
+    pub slots: Vec<u32>,
+    pub usage: bald_ctf_validate::Usage,
+}
+
+/// Record a name-slot program for a single plain little-endian dictionary.
+/// Other containers retain their normal encoding and decline specialization.
+pub fn write_recording_names(container: &Container, limits: Limits) -> Result<(Vec<u8>, Option<NameProjection>)> {
+    let usage = bald_ctf_validate::usage(container, limits)?;
+    if let [entry] = container.entries.as_slice()
+        && entry.name == b".ctf"
+        && entry.dictionary.parent.is_none()
+    {
+        let record = entry.dictionary.endian == Endian::Little;
+        let (bytes, slots) = dictionary_names(&entry.dictionary, limits, record)?;
+        return Ok((bytes, slots.map(|slots| NameProjection { slots, usage })));
+    }
+    Ok((archive(container, limits)?, None))
+}
+
 struct Output {
     bytes: Vec<u8>,
     endian: Endian,
     max: usize,
+    names: Option<Vec<u32>>,
 }
 
 impl Output {
     fn new(endian: Endian, max: usize) -> Self {
-        Self { bytes: Vec::new(), endian, max }
+        Self { bytes: Vec::new(), endian, max, names: None }
     }
     fn extend(&mut self, bytes: &[u8]) -> Result<()> {
         let len = self.bytes.len().checked_add(bytes.len()).context("CTF output size overflow")?;
@@ -44,6 +66,12 @@ impl Output {
         self.bytes.try_reserve(bytes.len()).context("allocating CTF output")?;
         self.bytes.extend_from_slice(bytes);
         Ok(())
+    }
+    fn name(&mut self, strings: &Strings, name: &[u8]) -> Result<()> {
+        if let Some(slots) = &mut self.names {
+            slots.push(u32::try_from(self.bytes.len())?);
+        }
+        self.u32(strings.get(name))
     }
     fn u16(&mut self, value: u16) -> Result<()> {
         self.extend(&match self.endian {
@@ -156,12 +184,17 @@ fn sorted(bindings: &[Binding]) -> Vec<&Binding> {
 }
 
 fn dictionary(dict: &Dictionary, limits: Limits) -> Result<Vec<u8>> {
+    dictionary_names(dict, limits, false).map(|(bytes, _)| bytes)
+}
+
+fn dictionary_names(dict: &Dictionary, limits: Limits, record: bool) -> Result<(Vec<u8>, Option<Vec<u32>>)> {
     let strings = Strings::new(dict, limits)?;
     let max_body = limits.max_bytes.checked_sub(HEADER_SIZE).context("CTF byte limit smaller than header")?;
     let mut body = Output::new(dict.endian, max_body);
+    body.names = record.then(Vec::new);
     let labels = body.offset()?;
     for label in &dict.labels {
-        body.u32(strings.get(&label.name))?;
+        body.name(&strings, &label.name)?;
         body.u32(label.last_type.0)?;
     }
     let objects = sorted(&dict.objects);
@@ -176,15 +209,15 @@ fn dictionary(dict: &Dictionary, limits: Limits) -> Result<Vec<u8>> {
     }
     let object_index = body.offset()?;
     for binding in &objects {
-        body.u32(strings.get(&binding.name))?;
+        body.name(&strings, &binding.name)?;
     }
     let function_index = body.offset()?;
     for binding in &functions {
-        body.u32(strings.get(&binding.name))?;
+        body.name(&strings, &binding.name)?;
     }
     let variable_off = body.offset()?;
     for binding in sorted(&dict.variables) {
-        body.u32(strings.get(&binding.name))?;
+        body.name(&strings, &binding.name)?;
         body.u32(binding.ty.0)?;
     }
     let type_off = body.offset()?;
@@ -194,12 +227,13 @@ fn dictionary(dict: &Dictionary, limits: Limits) -> Result<Vec<u8>> {
     let string_off = body.offset()?;
     body.extend(&strings.bytes)?;
     let mut output = Output::new(dict.endian, limits.max_bytes);
+    output.names = record.then(Vec::new);
     output.u16(0xdff2)?;
     output.extend(&[4, 0x02 | 0x04])?; // CTF_VERSION_3, NEWFUNCINFO | IDXSORTED.
+    output.name(&strings, &dict.parent_label)?;
+    output.name(&strings, dict.parent.as_deref().unwrap_or_default())?;
+    output.name(&strings, &dict.cu_name)?;
     for value in [
-        strings.get(&dict.parent_label),
-        dict.parent.as_deref().map_or(0, |name| strings.get(name)),
-        strings.get(&dict.cu_name),
         labels,
         object_off,
         function_off,
@@ -213,7 +247,22 @@ fn dictionary(dict: &Dictionary, limits: Limits) -> Result<Vec<u8>> {
         output.u32(value)?;
     }
     output.extend(&body.bytes)?;
-    Ok(output.bytes)
+    let names = match (output.names, body.names) {
+        (Some(mut slots), Some(body)) => {
+            let mut supported = true;
+            for slot in body {
+                if let Some(slot) = slot.checked_add(HEADER_SIZE as u32) {
+                    slots.push(slot);
+                } else {
+                    supported = false;
+                    break;
+                }
+            }
+            supported.then_some(slots)
+        }
+        (Some(_) | None, None) | (None, Some(_)) => None,
+    };
+    Ok((output.bytes, names))
 }
 
 fn write_type(out: &mut Output, strings: &Strings, ty: &Type) -> Result<()> {
@@ -236,7 +285,7 @@ fn write_type(out: &mut Output, strings: &Strings, ty: &Type) -> Result<()> {
         | Kind::Slice { .. } => 0,
     };
     ensure!(vlen <= MAX_VLEN, "CTF type variable length exceeds wire limit");
-    out.u32(strings.get(&ty.name))?;
+    out.name(strings, &ty.name)?;
     out.u32((u32::from(ty.kind.code()) << 26) | (u32::from(ty.root) << 25) | vlen as u32)?;
     // GNU member iterators use the extended header sentinel to select the
     // long-member layout. Force it at the member threshold even when the
@@ -280,7 +329,7 @@ fn write_type(out: &mut Output, strings: &Strings, ty: &Type) -> Result<()> {
         }
         Kind::Struct { size, members } | Kind::Union { size, members } => {
             for member in members {
-                out.u32(strings.get(&member.name))?;
+                out.name(strings, &member.name)?;
                 if *size >= LARGE_MEMBER {
                     out.u32((member.offset >> 32) as u32)?;
                     out.u32(member.ty.0)?;
@@ -293,7 +342,7 @@ fn write_type(out: &mut Output, strings: &Strings, ty: &Type) -> Result<()> {
         }
         Kind::Enum { values, .. } => {
             for value in values {
-                out.u32(strings.get(&value.name))?;
+                out.name(strings, &value.name)?;
                 out.u32(value.value as u32)?;
             }
         }

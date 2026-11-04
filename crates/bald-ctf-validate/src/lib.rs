@@ -72,6 +72,11 @@ pub fn usage(container: &Container, limits: Limits) -> Result<Usage> {
     validate_many_usage(std::iter::once(container), limits)
 }
 
+/// Validate independent inputs and retain their already-computed aggregate usage.
+pub fn usage_many<'a>(containers: impl IntoIterator<Item = &'a Container>, limits: Limits) -> Result<Usage> {
+    validate_many_usage(containers, limits)
+}
+
 fn validate_many_usage<'a>(containers: impl IntoIterator<Item = &'a Container>, limits: Limits) -> Result<Usage> {
     let mut budget = Usage::default();
     for container in containers {

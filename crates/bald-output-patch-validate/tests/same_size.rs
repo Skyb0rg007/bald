@@ -30,6 +30,7 @@ fn plan(section: PatchSec) -> PatchPlan {
 
         originals: Vec::new(),
         code_rewrites: Vec::new(),
+        metadata: None,
         build_id: None,
         files: vec![PatchFile {
             protected_tails: Vec::new(),

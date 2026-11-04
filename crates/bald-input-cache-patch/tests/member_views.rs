@@ -34,6 +34,7 @@ fn archive_selectors_use_each_members_own_path_names_flags_and_ids() {
         originals: Vec::new(),
         repairs: Vec::new(),
         code_rewrites: Vec::new(),
+        metadata: None,
         build_id: None,
         files: vec![PatchFile {
             protected_tails: Vec::new(),

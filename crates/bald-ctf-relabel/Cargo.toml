@@ -1,0 +1,22 @@
+[package]
+name = "bald-ctf-relabel"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+memchr.workspace = true
+bald-ctf-types = { path = "../bald-ctf-types" }
+bald-ctf-read = { path = "../bald-ctf-read" }
+bald-ctf-validate = { path = "../bald-ctf-validate" }
+
+[dev-dependencies]
+bald-ctf-link = { path = "../bald-ctf-link" }
+bald-ctf-write = { path = "../bald-ctf-write" }

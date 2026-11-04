@@ -1,0 +1,34 @@
+[package]
+name = "bald-elf-ctf"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-ctf-relabel = { path = "../bald-ctf-relabel" }
+memmap2.workspace = true
+bald-elf64-view = { path = "../bald-elf64-view" }
+bald-atomic-write = { path = "../bald-atomic-write" }
+bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
+bald-elf-replace = { path = "../bald-elf-replace" }
+bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-storage = { path = "../bald-input-storage" }
+anyhow.workspace = true
+bald-ctf-types = { path = "../bald-ctf-types" }
+bald-ctf-read = { path = "../bald-ctf-read" }
+bald-ctf-link = { path = "../bald-ctf-link" }
+bald-ctf-write = { path = "../bald-ctf-write" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

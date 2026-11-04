@@ -1225,6 +1225,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-ctf-relabel"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-ctf-link",
+ "bald-ctf-read",
+ "bald-ctf-types",
+ "bald-ctf-validate",
+ "bald-ctf-write",
+ "memchr",
+]
+
+[[package]]
 name = "bald-ctf-types"
 version = "1.0.0"
 
@@ -1731,6 +1744,33 @@ dependencies = [
  "bald-script-sections",
  "bald-script-symbol-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-ctf"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-atomic-write",
+ "bald-ctf-link",
+ "bald-ctf-read",
+ "bald-ctf-relabel",
+ "bald-ctf-types",
+ "bald-ctf-write",
+ "bald-elf-archive-patch",
+ "bald-elf-replace",
+ "bald-elf-replace-elf",
+ "bald-elf-types",
+ "bald-elf64-view",
+ "bald-input-cache-format",
+ "bald-input-cache-io",
+ "bald-input-cache-patch",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-input-parse",
+ "bald-input-storage",
+ "bald-input-types",
+ "memmap2",
 ]
 
 [[package]]
@@ -2551,6 +2591,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-chroot",
+ "bald-elf-ctf",
  "bald-elf-image-headers",
  "bald-elf-incr-endbr",
  "bald-elf-incr-errata",
@@ -2812,6 +2853,7 @@ dependencies = [
  "bald-atomic-write",
  "bald-elf-archive-patch",
  "bald-elf-archive-units",
+ "bald-elf-ctf",
  "bald-elf-replace",
  "bald-elf-replace-churn",
  "bald-elf-replace-demand",
@@ -2985,13 +3027,11 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
- "bald-ctf-link",
- "bald-ctf-read",
- "bald-ctf-types",
- "bald-ctf-write",
  "bald-elf-abi",
+ "bald-elf-ctf",
  "bald-elf-types",
  "bald-error",
+ "bald-input-load",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
@@ -10566,6 +10606,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-image-headers",
  "bald-elf-types",
+ "bald-elf64-view",
  "bald-error",
  "bald-input-cache-patch",
  "bald-input-patch-relocs",

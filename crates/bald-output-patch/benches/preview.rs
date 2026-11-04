@@ -41,6 +41,7 @@ fn plan(size: usize, windows: Vec<PatchWindow>) -> PatchPlan {
         repairs: Vec::new(),
         originals: Vec::new(),
         code_rewrites: Vec::new(),
+        metadata: None,
         build_id: None,
         files: vec![PatchFile {
             protected_tails: Vec::new(),

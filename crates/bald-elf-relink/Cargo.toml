@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-ctf = { path = "../bald-elf-ctf" }
 bald-relink-lazy-patch = { path = "../bald-relink-lazy-patch" }
 bald-elf-replace-relink = { path = "../bald-elf-replace-relink" }
 bald-relink-state-map = { path = "../bald-relink-state-map" }

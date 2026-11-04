@@ -45,6 +45,7 @@ fn prepare_renamed(cache: CacheRead<'_>, verdict: &mut FastVerdict) {
                     repairs,
                     originals: Vec::new(),
                     code_rewrites: Vec::new(),
+                    metadata: None,
                     files: Vec::new(),
                     build_id: (loaded.bid_kind == 1)
                         .then_some(BuildIdDescriptor { output_offset: loaded.bid_off, len: loaded.bid_len }),

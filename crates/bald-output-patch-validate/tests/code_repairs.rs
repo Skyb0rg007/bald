@@ -24,6 +24,7 @@ fn empty_plan() -> PatchPlan {
 
         originals: Vec::new(),
         code_rewrites: Vec::new(),
+        metadata: None,
         files: Vec::new(),
         build_id: None,
     }
@@ -147,6 +148,7 @@ fn original_and_final_writes_are_ordered_and_build_id_never_overlaps() {
             value: 0xfa1e0ff3,
             width: 4,
         }],
+        metadata: None,
         code_rewrites: vec![std::sync::Arc::new(bald_code_rewrite::LandingPads {
             sites: vec![(0x200, true)],
             kind: bald_code_rewrite::Kind::X64,
@@ -240,6 +242,7 @@ fn instruction_repairs_cannot_overwrite_any_byte_of_a_loader_field() {
             width: 4,
         }],
         code_rewrites: Vec::new(),
+        metadata: None,
         files: Vec::new(),
         build_id: None,
     };

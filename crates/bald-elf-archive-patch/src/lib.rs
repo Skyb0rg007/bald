@@ -297,13 +297,13 @@ pub fn build(
         } else {
             member.offset
         };
-        if !file.drifted.is_empty() {
-            member_drifts.push(bald_elf_drift::Member {
-                data: base..base.checked_add(file.data.len())?,
-                path: key,
-                sections: std::mem::take(&mut file.drifted),
-            });
-        }
+        // Retain every changed selected member, including metadata-only
+        // edits whose synthesized sections have no ordinary copy job.
+        member_drifts.push(bald_elf_drift::Member {
+            data: base..base.checked_add(file.data.len())?,
+            path: key,
+            sections: std::mem::take(&mut file.drifted),
+        });
         for sec in &mut file.secs {
             sec.src_off = sec.src_off.checked_add(base)?;
         }

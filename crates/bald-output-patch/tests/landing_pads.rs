@@ -34,6 +34,7 @@ fn output_executor_observes_every_alias_before_rewriting_any_alias() {
 
             originals: Vec::new(),
             code_rewrites: groups.clone(),
+            metadata: None,
             files: Vec::new(),
             build_id: None,
         };

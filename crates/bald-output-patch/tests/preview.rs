@@ -100,6 +100,7 @@ fn bounded_reads_match_native_window_gap_and_resize_execution() {
                     width: 4,
                 }],
                 code_rewrites: Vec::new(),
+                metadata: None,
                 files: vec![file(mode, 12)],
                 build_id: None,
             };
@@ -161,6 +162,7 @@ fn window_queries_match_native_execution_at_dense_and_empty_boundaries() {
                 width: 4,
             }],
             code_rewrites: Vec::new(),
+            metadata: None,
             files: vec![patch],
             build_id: None,
         };

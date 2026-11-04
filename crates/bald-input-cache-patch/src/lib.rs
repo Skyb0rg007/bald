@@ -202,8 +202,17 @@ impl PatchFile {
     }
 }
 
+/// One regenerated CTF dictionary, with an independently validated output section.
+pub struct Metadata {
+    pub section: usize,
+    pub offset: u64,
+    pub bytes: Vec<u8>,
+}
+
 pub struct PatchPlan {
     pub lld: bool,
+    /// Regenerated non-allocated CTF bytes, bounded by the existing section.
+    pub metadata: Option<Box<Metadata>>,
     /// Pre-transformation code bytes needed by relocation-window restoration.
     pub originals: Vec<FieldWrite>,
     /// Proven instruction repairs applied after native copies and relocations.

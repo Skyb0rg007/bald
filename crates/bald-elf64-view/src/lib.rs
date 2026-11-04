@@ -362,6 +362,16 @@ impl<'a> Elf64View<'a> {
         let len = rest.iter().position(|&byte| byte == 0)?;
         Some(&rest[..len])
     }
+
+    /// Compare one complete section name without scanning an unrelated name.
+    #[inline]
+    pub fn section_name_eq(self, section: SectionHeader<'a>, name: &[u8]) -> bool {
+        let start = section.name_offset() as usize;
+        let Some(end) = start.checked_add(name.len()) else { return false };
+        !name.contains(&0)
+            && self.section_names.get(start..end) == Some(name)
+            && self.section_names.get(end) == Some(&0)
+    }
 }
 
 /// Choose the companion linked to the first symbol table, even if companions

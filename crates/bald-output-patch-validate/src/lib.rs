@@ -432,6 +432,21 @@ pub fn validate_patch_plan<'a>(
             }
         }
     }
+    if let Some(metadata) = plan.metadata.as_deref() {
+        let output = section_output(Some(metadata.offset), metadata.bytes.len() as u64, map.len())?
+            .context("missing metadata output")?;
+        anyhow::ensure!(
+            metadata_section(map, metadata, output)?,
+            "metadata patch must replace one non-allocated CTF section exactly"
+        );
+        destinations.push(output.as_range());
+        operations.push(ValidatedPatchOperation::Window(ValidatedWindowPatch {
+            output,
+            input: &metadata.bytes,
+            windows: WindowView::Explicit(&[]),
+            slot: output,
+        }));
+    }
     let build_id = plan
         .build_id
         .map(|descriptor| -> Result<_> {
@@ -463,6 +478,38 @@ pub fn validate_patch_plan<'a>(
     operations.extend(repairs.into_iter().map(ValidatedPatchOperation::FieldWrite));
     operations.extend(plan.code_rewrites.iter().map(|rewrite| ValidatedPatchOperation::CodeRewrites(rewrite)));
     Ok(ValidatedPatchPlan { operations, build_id })
+}
+
+/// Check the claimed section independently of the metadata producer. ELF64
+/// little-endian images borrow the already bounded table without allocating it.
+fn metadata_section(map: &[u8], metadata: &bald_input_cache_patch::Metadata, output: ValidatedRange) -> Result<bool> {
+    if map.get(4..6) == Some(&[2, 1]) {
+        let elf = bald_elf64_view::Elf64View::parse(map)?;
+        let Some(section) = elf.section(metadata.section) else {
+            return Ok(false);
+        };
+        return Ok(section.section_type() == SHT_PROGBITS
+            && section.flags() & bald_elf_types::SHF_ALLOC == 0
+            && section.file_range(map.len()) == Some(output.as_range())
+            && elf.section_name_eq(section, b".ctf"));
+    }
+    let (header, sections) = section_table(map)?;
+    let name_index = if header.names_index == SHN_XINDEX {
+        sections.first().context("missing extended name index")?.sh_link as usize
+    } else {
+        usize::from(header.names_index)
+    };
+    let strings = sections.get(name_index).context("missing metadata section names")?;
+    let start = usize::try_from(strings.sh_offset)?;
+    let end = start.checked_add(usize::try_from(strings.sh_size)?).context("metadata names overflow")?;
+    let names = map.get(start..end).context("invalid metadata section names")?;
+    Ok(sections.get(metadata.section).is_some_and(|section| {
+        section.sh_type == SHT_PROGBITS
+            && names.get(section.sh_name as usize..).is_some_and(|name| name.starts_with(b".ctf\0"))
+            && section.sh_flags & bald_elf_types::SHF_ALLOC == 0
+            && section.sh_offset == metadata.offset
+            && section.sh_size == metadata.bytes.len() as u64
+    }))
 }
 
 /// Validate a placed section once, before mode-specific input checks.
