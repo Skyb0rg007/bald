@@ -54,6 +54,60 @@ fn load(offset: u64) -> Segment {
 const ORDER: [OutputSectionId; 1] = [OutputSectionId::from_u32(0)];
 
 #[test]
+fn implicit_processor_headers_follow_the_target_not_shared_section_numbers() {
+    use bald_elf_types::Arch;
+    let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1), OutputSectionId::from_u32(2)];
+    for arch in [Arch::Arm, Arch::ArmBe, Arch::Riscv32, Arch::Riscv64, Arch::Aarch64, Arch::X86_64] {
+        for lld in [false, true] {
+            let sections = script("text PT_LOAD;", ":text", lld);
+            let mut attributes = output(8192);
+            attributes.name = b".processor.attributes".to_vec().into_boxed_slice();
+            attributes.sh_type = 0x7000_0003;
+            attributes.flags = 0;
+            attributes.script_command = None;
+            let mut exidx = output(4108);
+            exidx.name = b".ARM.exidx".to_vec().into_boxed_slice();
+            exidx.sh_type = bald_elf_arm::SHT_ARM_EXIDX;
+            exidx.flags = 2;
+            exidx.script_command = None;
+            let mut outputs = [output(4096), attributes, exidx];
+            let count = phdr_count(&sections, &outputs, &order, arch).unwrap();
+            let mut headers = declared_phdrs(&DeclaredPhdrInputs {
+                anchors: &[],
+                sections: &sections,
+                output_sections: &outputs,
+                order: &order,
+                load_segments: &[load(4096)],
+                symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
+                object_symbols: &Default::default(),
+                headers_size: 176,
+                page_size: 4096,
+                arch,
+                lld,
+                relro: None,
+            })
+            .unwrap()
+            .0;
+            let expected = if arch.is_arm() {
+                vec![1, bald_elf_arm::PT_ARM_EXIDX]
+            } else if arch.is_riscv() {
+                vec![1, 0x7000_0003]
+            } else {
+                vec![1]
+            };
+            assert_eq!(headers.iter().map(|header| header.p_type).collect::<Vec<_>>(), expected);
+            assert_eq!(headers.len() as u64, count);
+            outputs[1].offset = FileOffset::new(12288);
+            bald_layout_script_phdr::refresh_nonallocated(arch, Some(&sections), &outputs, &order, Some(&mut headers))
+                .unwrap();
+            if arch.is_riscv() {
+                assert_eq!(headers.last().unwrap().p_offset, 12288);
+            }
+        }
+    }
+}
+
+#[test]
 fn duplicate_gnu_names_hold_members_and_keep_separate_file_ranges() {
     let sections = script("text PT_LOAD FLAGS(5); text PT_LOAD FLAGS(7);", ":text", false);
     let outputs = [output(8192)];
@@ -87,7 +141,7 @@ fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
         let sections = script(declarations, ":text", true);
         let outputs = [output(4096)];
         assert_eq!(phdr_members(&sections, &outputs, &ORDER).unwrap(), [vec![0], vec![]]);
-        assert_eq!(phdr_count(&sections, &outputs, &ORDER).unwrap(), 2);
+        assert_eq!(phdr_count(&sections, &outputs, &ORDER, bald_elf_types::Arch::X86_64).unwrap(), 2);
         let phdrs = declared_phdrs(&DeclaredPhdrInputs {
             anchors: &[],
             sections: &sections,
@@ -113,7 +167,7 @@ fn lld_uses_first_duplicate_name_and_omits_unused_loads() {
 fn lld_last_load_controls_placement_without_discarding_any_membership() {
     let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":a :meta :b", true);
     assert_eq!(phdr_members(&sections, &[output(4096)], &ORDER).unwrap(), [vec![0], vec![0], vec![0]]);
-    assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 3);
+    assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER, bald_elf_types::Arch::X86_64).unwrap(), 3);
     for (tags, owner) in [(":a :meta :b", 2), (":b :meta :a", 0), (":a :b :a", 0), (":b :a :b", 2)] {
         let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", tags, true);
         let groups = bald_layout_script_phdr::load_groups(&sections, &[output(4096)], &ORDER, &[]).unwrap();
@@ -544,7 +598,7 @@ fn only_gnu_inherits_load_at_for_overlapping_null_segment() {
 fn lld_last_load_owns_bytes_without_discarding_declared_membership() {
     let sections = script("a PT_LOAD; meta PT_NULL; b PT_LOAD;", ":a :meta :b", true);
     assert_eq!(phdr_members(&sections, &[output(4096)], &ORDER).unwrap(), [vec![0], vec![0], vec![0]]);
-    assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER).unwrap(), 3);
+    assert_eq!(phdr_count(&sections, &[output(4096)], &ORDER, bald_elf_types::Arch::X86_64).unwrap(), 3);
     let owners = bald_layout_script_phdr_members::load_members_with_anchors(&sections, &[output(4096)], &ORDER, &[])
         .unwrap()
         .owners;

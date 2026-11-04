@@ -100,6 +100,7 @@ impl<'a> RelocationOptions<'a> {
             bare_metal,
             fix_v4bx,
             long_plt,
+            pic_veneer,
             merge_exidx,
             fix_arm1176,
             fix_cortex_a8,
@@ -127,7 +128,8 @@ impl<'a> RelocationOptions<'a> {
                 | fix_cortex_a8.map_or(0, |v| u64::from(v) + 1) << 9
                 | (vfp11 as u64) << 11
                 | (stm32l4xx as u64) << 13
-                | arm_cpu_arch.min(23) << 16,
+                | arm_cpu_arch.min(23) << 16
+                | u64::from(pic_veneer) << 21,
         ]
     }
 }

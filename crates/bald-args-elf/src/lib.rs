@@ -770,6 +770,8 @@ pub struct ArmOptions {
     pub fix_v4bx: FixV4bx,
     /// `--long-plt`: four-instruction PLT entries that reach any `.got.plt`.
     pub long_plt: bool,
+    /// `--pic-veneer`: use relative ARM thunk targets even in a fixed image.
+    pub pic_veneer: bool,
     /// `--[no-]merge-exidx-entries`: fold an unwind-index entry into the one
     /// before when they say the same (ld's default).
     pub merge_exidx: bool,

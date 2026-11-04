@@ -22,6 +22,9 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-version-script = { path = "../bald-version-script" }
 rustc-hash.workspace = true
 
+[dev-dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+
 [lints]
 workspace = true
 

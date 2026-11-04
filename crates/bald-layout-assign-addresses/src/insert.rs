@@ -58,8 +58,13 @@ pub(super) fn assign(
 ) -> Result<AssignedAddresses> {
     let script = input.script.expect("INSERT reflow has a script");
     let provided = bald_layout_script_imports::provided(script, input.resolution, input.early_defined);
-    let geometry =
-        bald_layout_script_pass::prepare_replay(input.arch, script, outputs, input.script_plans, placements)?;
+    let geometry = bald_layout_script_pass::prepare_replay(
+        (input.arch, input.magic == bald_args_elf::Magic::OMagic),
+        script,
+        outputs,
+        input.script_plans,
+        placements,
+    )?;
     let bss = (!script.lld)
         .then(|| outputs.iter().position(|s| s.name.as_ref() == b".bss" && s.script_index().is_none()))
         .flatten();

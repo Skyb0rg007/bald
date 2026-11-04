@@ -362,6 +362,14 @@ impl OutSecs {
                 self.secs[index].script_name_primary = false;
                 index
             }
+            Some(previous) if self.secs[previous].flags & SHF_GROUP != 0 => {
+                // A preserved COMDAT member cannot also own ordinary script
+                // inputs: discarding its group would discard those inputs too.
+                let index = self.add_unique(name, flags & !SHF_GROUP, array_type(name, sh_type));
+                self.secs[previous].script_name_primary = false;
+                *self.by_name.get_mut(name).unwrap() = index;
+                index
+            }
             Some(previous) => previous,
             None => self.get_sec(name, flags, sh_type),
         };
@@ -801,6 +809,7 @@ pub fn lld_empty_header(
     outsecs: &mut [OutputSection],
     made: &[LinkerMade],
     script: &bald_script_sections::Sections,
+    order: &[OutputSectionId],
 ) {
     let output = &outsecs[plan.out_sec];
     if output.backend_metadata.produced()
@@ -814,16 +823,24 @@ pub fn lld_empty_header(
     let Some(command) = output.script_index() else {
         return;
     };
-    let flags = outsecs
-        .iter()
-        .filter(|section| {
-            section.script_index().is_some_and(|index| index < command)
-                && ((section.size != 0 && section.flags & SHF_ALLOC != 0)
-                    || section.inputs.any()
-                    || section.backend_metadata.produced())
-        })
-        .max_by_key(|section| section.script_index())
-        .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE));
+    let eligible = |section: &&OutputSection| {
+        (section.size != 0 && section.flags & SHF_ALLOC != 0)
+            || section.inputs.any()
+            || section.backend_metadata.produced()
+    };
+    let predecessor = if script.insert().is_some() {
+        // INSERT descriptions are interleaved with builtin outputs, which have
+        // no script command index. Their predecessor is in the final order.
+        let end = order.iter().position(|&id| id == plan.out_sec).unwrap_or(0);
+        order[..end].iter().rev().map(|&id| &outsecs[id]).find(eligible)
+    } else {
+        outsecs
+            .iter()
+            .filter(|section| section.script_index().is_some_and(|index| index < command))
+            .filter(eligible)
+            .max_by_key(|section| section.script_index())
+    };
+    let flags = predecessor.map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE));
     let output = &mut outsecs[plan.out_sec];
     let Some(description) = output_description(script, output) else {
         return;
@@ -844,10 +861,10 @@ pub fn update_output(
     made: &[LinkerMade],
     (relocatable, lld): (bool, bool),
     script: &bald_script_sections::Sections,
-    synthetic_padding: u64,
+    (synthetic_padding, order): (u64, &[OutputSectionId]),
 ) {
     update_output_size(plan, &mut outsecs[plan.out_sec], size, made, relocatable, script, synthetic_padding);
     if lld {
-        lld_empty_header(plan, outsecs, made, script);
+        lld_empty_header(plan, outsecs, made, script, order);
     }
 }

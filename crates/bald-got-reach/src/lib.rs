@@ -58,6 +58,10 @@ pub fn extend_far_targets(
         || !long_image(layout, reach)
             && !(layout.target.arch == Arch::X86_64
                 && layout.symbols.symbol_flags.iter().any(|flags| wide_addresses(flags)))
+            // HWASan section aliases carry their tag in st_value, even in a
+            // small image. Reuse parsing's per-object fact; ordinary A64
+            // objects need neither symbol marking nor a relocation walk.
+            && !(layout.target.arch.is_aarch64() && files.iter().any(|file| file.symbol_features.has_large_offset()))
     {
         return Ok(false);
     }
@@ -157,10 +161,7 @@ fn file_far_targets(
                 if got.get(&GotEntry::Addr(target)).is_some() {
                     continue;
                 }
-                value.is_some_and(|value| {
-                    let pages = (value as i64 & !0xfff) - (place & !0xfff);
-                    pages.unsigned_abs() < (reach - MARGIN) as u64
-                })
+                value.is_some_and(|value| aarch64_in_reach(value, place, reach))
             } else {
                 let flags = gidx.map(|g| layout.relocations.global_flags[g.index()]);
                 if !gotpcrel_relaxable(flags, symbol, pic, !layout.synthetic.iplt.keys.is_empty()) {
@@ -194,4 +195,26 @@ fn file_far_targets(
 /// The GOT loads the scan may relax.
 fn gotpcrel(rtype: u32) -> bool {
     matches!(rtype, R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX | R_X86_64_CODE_4_GOTPCRELX)
+}
+
+#[inline]
+fn aarch64_in_reach(value: u64, place: i64, reach: i64) -> bool {
+    let pages = (value as i64 & !0xfff).wrapping_sub(place & !0xfff);
+    pages.unsigned_abs() < (reach - MARGIN) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tagged_aliases_keep_slots_without_signed_overflow() {
+        let reach = 1i64 << 32;
+        assert!(super::aarch64_in_reach(0x210000, 0x200000, reach));
+        for tag in 1u64..=255 {
+            assert!(!super::aarch64_in_reach((tag << 56) | 0x210000, 0x200000, reach));
+        }
+        assert!(super::aarch64_in_reach(u64::MAX - 0xfff, 0x1000, reach));
+        let edge = (reach - super::MARGIN) as u64;
+        assert!(super::aarch64_in_reach(edge - 0x1000, 0, reach));
+        assert!(!super::aarch64_in_reach(edge, 0, reach));
+    }
 }

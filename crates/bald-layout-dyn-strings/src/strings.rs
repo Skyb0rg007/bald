@@ -52,13 +52,17 @@ pub fn append_loader_strings(
         }
         needed_dsos.sort_by_key(|dso| ranks.get(dso.soname.as_slice()).copied().unwrap_or(usize::MAX));
     }
-    // GNU ld inherits audits even from a dropped as-needed DSO. Merge the
-    // colon-separated names in encounter order without duplicates.
-    let inherited = dsos.iter().any(|dso| !dso.audit.is_empty()).then(|| {
+    // GNU ld inherits audits from command-line DSOs, including a dropped
+    // as-needed DSO, but not their dependencies. Preserve order and deduplicate.
+    let inherited = dsos.iter().any(|dso| !dso.audit.is_empty() && !dso.indirect).then(|| {
         let mut seen = FxHashSet::default();
         let mut joined = Vec::new();
         let explicit = strings.depaudit.into_iter().flat_map(|text| text.as_bytes().split(|&b| b == b':'));
-        let inherited = dsos.iter().flat_map(|dso| &dso.audit).flat_map(|text| text.split(|&b| b == b':'));
+        let inherited = dsos
+            .iter()
+            .filter(|dso| !dso.indirect)
+            .flat_map(|dso| &dso.audit)
+            .flat_map(|text| text.split(|&b| b == b':'));
         for name in explicit.chain(inherited).filter(|name| !name.is_empty()) {
             if seen.insert(name) {
                 if !joined.is_empty() {

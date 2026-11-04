@@ -1081,6 +1081,8 @@ fn arm_load_erratum_options_take_gnu_ld_values() {
     assert_eq!(arm("--fix-stm32l4xx-629360").stm32l4xx, Stm32l4xxFix::Default);
     assert_eq!(arm("--fix-stm32l4xx-629360=all").stm32l4xx, Stm32l4xxFix::All);
     assert!(ok(&["--long-plt", "a.o"]).elf.optimization.arm.long_plt);
+    assert!(ok(&["--pic-veneer", "a.o"]).elf.optimization.arm.pic_veneer);
+    assert!(!ok(&["a.o"]).elf.optimization.arm.pic_veneer);
     let undone = ok(&["--long-plt", "--no-long-plt", "a.o"]);
     assert!(!undone.elf.optimization.arm.long_plt);
     assert!(p(&["--vfp11-denorm-fix=both", "a.o"]).is_err());

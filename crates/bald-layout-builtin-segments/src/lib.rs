@@ -574,7 +574,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
     // The loader wants the LOADs in ascending address order, which an orphan placed below the image breaks in layout order.
     segments.sort_by_key(|seg| (address_first && headers_apart && seg.first <= seg.last, seg.vaddr));
     if !headerless && magic == Magic::Normal && script_addresses.is_none() {
-        user_placement::check_pages(outsecs, order, segments, page)?;
+        user_placement::check_pages(outsecs, order, segments, page, control.ld_lld)?;
     }
     Ok(())
 }

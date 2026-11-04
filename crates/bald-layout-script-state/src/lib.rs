@@ -722,7 +722,7 @@ impl PassInputs<'_> {
             self.linker_made,
             (self.relocatable, self.lld),
             self.layout.sections,
-            replay.synthetic_padding,
+            (replay.synthetic_padding, self.layout.order),
         );
     }
     pub fn empty_backend_orphan(&self, output: &OutputSection) -> bool {

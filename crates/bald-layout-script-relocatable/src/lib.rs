@@ -77,7 +77,7 @@ pub fn assign_reusing(
     for plan in &mut bin.script_plans {
         bald_layout_script_types::partial_noload_array(plan, &mut outsecs[plan.out_sec]);
         if plan.items.iter().any(|item| matches!(item, bald_layout_script_types::ScriptItem::Synthetic { .. })) {
-            bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, (true, sc.lld));
+            bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, (true, sc.lld, false));
         }
         if plan.name_derived_note()
             && bald_layout_script_types::restore_script_only_note_type(plan, &mut outsecs[plan.out_sec], &linker_made)

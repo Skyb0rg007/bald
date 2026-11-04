@@ -431,7 +431,8 @@ pub fn apply_script_order(
                 .by_name
                 .get(os.name.as_bytes())
                 .copied()
-                .filter(|index| !sc.default_precedes && sc.insert().is_none() && outsecs.secs[*index].script_index().is_none())
+                .filter(|index| !sc.default_precedes && sc.insert().is_none() && outsecs.secs[*index].script_index().is_none()
+                    && (!relocatable || lld || outsecs.secs[*index].flags & bald_elf_types::SHF_GROUP == 0))
         }) {
             Some(i) => i,
             None if empty_sets.contains(os.name.as_bytes()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC, bald_elf_types::SHT_PROGBITS, ci),
@@ -770,7 +771,7 @@ pub fn apply_backend_inputs(
     linker_made: &[bald_layout_script_types::LinkerMade],
     outsecs: &mut [OutputSection],
     sc: &Sections,
-    (relocatable, lld): (bool, bool),
+    (relocatable, lld, omagic): (bool, bool, bool),
 ) {
     if !plan.items.iter().any(|item| matches!(item, ScriptItem::Input { .. } | ScriptItem::Commons { size: 1.., .. })) {
         let mut flags = None;
@@ -851,6 +852,11 @@ pub fn apply_backend_inputs(
             plan.items.iter().any(|item| matches!(item, ScriptItem::Data { .. })),
             lld,
         );
+    }
+    // GNU's special .text output remains read-only after generated inputs
+    // contribute their flags, just as it does after ordinary input binning.
+    if !relocatable && !lld && !sc.lld && !omagic && outsecs[plan.out_sec].name.as_ref() == b".text" {
+        outsecs[plan.out_sec].flags &= !bald_elf_types::SHF_WRITE;
     }
 }
 /// GNU rounds output alignment; LLD rejects non-power-of-two values.

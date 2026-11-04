@@ -177,8 +177,13 @@ pub fn check_pages(
     order: &[OutputSectionId],
     segments: &[Segment],
     page: u64,
+    lld: bool,
 ) -> anyhow::Result<()> {
-    let mut loads: Vec<&Segment> = segments.iter().filter(|seg| seg.memsz > 0).collect();
+    // LLD allows explicitly placed payload to overlay mapped ELF headers.
+    // Exclude only the header-only mapping: it must not hide a conflicting
+    // pair of payload LOADs when its own end extends beyond the first one.
+    let mut loads: Vec<&Segment> =
+        segments.iter().filter(|seg| seg.memsz > 0 && !(lld && seg.first > seg.last && seg.offset == 0)).collect();
     loads.sort_unstable_by_key(|seg| seg.vaddr);
     let Some((&first, rest)) = loads.split_first() else {
         return Ok(());

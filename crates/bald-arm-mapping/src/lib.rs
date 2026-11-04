@@ -69,7 +69,7 @@ pub fn map_stubs<'link>(
     let style = ThunkStyle::new(
         layout.target.arm_cpu_arch,
         layout.target.arm_m_profile,
-        layout.image.pie || layout.dynamic.shared,
+        layout.image.pie || layout.dynamic.shared || layout.target.arm.pic_veneer,
     )
     .without_literals(layout.sections.outsecs.iter().any(|s| s.flags & 0x2000_0000 != 0));
     for veneer in &layout.relocations.veneers {

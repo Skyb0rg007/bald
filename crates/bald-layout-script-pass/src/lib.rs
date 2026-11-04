@@ -83,7 +83,13 @@ pub fn assign_refined(
                 return Ok(assigned);
             }
             if geometry.is_none() {
-                geometry = Some(prepare_replay(arch, inputs.sections, outsecs, plans, placements)?);
+                geometry = Some(prepare_replay(
+                    (arch, inputs.segments.paging == bald_layout_placement::Paging::OMagic),
+                    inputs.sections,
+                    outsecs,
+                    plans,
+                    placements,
+                )?);
             }
             let geometry = geometry.as_ref().unwrap();
             if !bald_script_class_spill::spill(inputs.sections, &assigned.plan.regions, outsecs, plans, placements) {
@@ -228,13 +234,18 @@ pub fn assign(
     let dots = dot_offsets(script_dots);
     let bounds = linker_bounds(sc, outsecs, base, &objsyms);
     objsyms.extend(bounds);
-    let ReplayGeometry { linker_made, injected_tails, initial_nonempty } =
-        prepare_replay(arch, sc, outsecs, plans, placements)?;
+    let ReplayGeometry { linker_made, injected_tails, initial_nonempty } = prepare_replay(
+        (arch, segments.paging == bald_layout_placement::Paging::OMagic),
+        sc,
+        outsecs,
+        plans,
+        placements,
+    )?;
     let fixed_extras = extras
         .checked_sub(planned_attributes + u64::from(relro_phdr))
         .context("attribute program-header count exceeds planned extras")?;
     let mut extras = extras;
-    let mut declared = (!sc.phdrs().is_empty()).then(|| phdr_count(sc, outsecs, order)).transpose()?;
+    let mut declared = (!sc.phdrs().is_empty()).then(|| phdr_count(sc, outsecs, order, arch)).transpose()?;
     let mut nseg = order.iter().filter(|section| outsecs[**section].flags & SHF_ALLOC != 0).count().clamp(1, 8) as u64;
     let mut prev: FxHashMap<Vec<u8>, SectionSnapshot> = FxHashMap::default();
     let mut last: Option<SettledState> = None;
@@ -344,7 +355,7 @@ pub fn assign(
         let actual_extras = fixed_extras + attribute_phdrs(outsecs, arch) + u64::from(has_relro);
         let sections: Vec<(u64, u64)> = outsecs.iter().map(|section| (section.addr, section.lma.get())).collect();
         let next_relro = if lld { None } else { relro_adjuster.next(pass.relro, outsecs, order) };
-        let next_declared = declared.map(|_| phdr_count(sc, outsecs, order)).transpose()?;
+        let next_declared = declared.map(|_| phdr_count(sc, outsecs, order, arch)).transpose()?;
         let settled = next_dropped_header_load == dropped_header_load
             && next_declared == declared
             && next_relro == prev_relro_len
@@ -504,7 +515,7 @@ pub struct ReplayGeometry {
     pub initial_nonempty: Vec<bool>,
 }
 pub fn prepare_replay(
-    arch: bald_elf_types::Arch,
+    (arch, omagic): (bald_elf_types::Arch, bool),
     sc: &Sections,
     outsecs: &mut [OutputSection],
     plans: &[ScriptSecPlan],
@@ -521,7 +532,7 @@ pub fn prepare_replay(
                 empty_inputs_added = true;
             }
             backend(plan, &outsecs[plan.out_sec], &linker_made, sc.lld)?;
-            apply_backend_inputs(plan, &linker_made, outsecs, sc, (false, sc.lld));
+            apply_backend_inputs(plan, &linker_made, outsecs, sc, (false, sc.lld, omagic));
         }
         let provisional = replay_script_section(plan, 0, &linker_made, placements, None)?.size;
         let section = plan.out_sec.index();
@@ -720,6 +731,7 @@ pub fn prepare_note_types(
     plans: &[ScriptSecPlan],
     outsecs: &mut [OutputSection],
     made: &[bald_layout_script_types::LinkerMade],
+    omagic: bool,
 ) {
     let Some(script) = script else {
         return;
@@ -736,7 +748,7 @@ pub fn prepare_note_types(
                 && made.iter().any(|input| input.name == *name))
         });
         let saved = (outsecs[section].flags, outsecs[section].sh_type);
-        apply_backend_inputs(plan, made, outsecs, script, (false, false));
+        apply_backend_inputs(plan, made, outsecs, script, (false, false, omagic));
         // Replay determines padding later, but a generated payload already
         // makes its host nonempty for orphan placement and PT_NOTE counting.
         for item in &plan.items {

@@ -17,8 +17,6 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
                      plugin, so LLVM's own options go to it with -plugin-opt="
             )
         }
-        // 32-bit ARM: bald's thunks are position-independent already.
-        "--pic-veneer" => Ok(true),
         _ => powerpc_option(arg),
     }
 }

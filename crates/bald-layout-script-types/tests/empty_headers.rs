@@ -34,10 +34,10 @@ fn repeated_class_keeps_its_header_and_is_a_real_predecessor() {
     out.secs[class].align = 8;
     out.secs[class].backend_metadata = BackendMetadata::metadata(8, false);
     let tail = out.get_script_sec(b".tail", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 2);
-    lld_empty_header(&plan(class), &mut out.secs, &[], &script);
+    lld_empty_header(&plan(class), &mut out.secs, &[], &script, &[]);
     assert_eq!(out.secs[class].flags, SHF_ALLOC | SHF_EXECINSTR);
     assert_eq!(out.secs[class].align, 8);
-    lld_empty_header(&plan(tail), &mut out.secs, &[], &script);
+    lld_empty_header(&plan(tail), &mut out.secs, &[], &script, &[]);
     assert_eq!(out.secs[tail].flags, SHF_ALLOC);
 }
 
@@ -58,8 +58,46 @@ fn data_only_info_does_not_replace_the_last_real_host() {
     let info = out.get_script_sec(b".info", SHF_WRITE, SHT_PROGBITS, 1);
     out.secs[info].size = 1;
     let tail = out.get_script_sec(b".tail", SHF_WRITE, SHT_PROGBITS, 2);
-    lld_empty_header(&plan(info), &mut out.secs, &[], &script);
+    lld_empty_header(&plan(info), &mut out.secs, &[], &script, &[]);
     assert!(!out.secs[info].backend_metadata.produced());
-    lld_empty_header(&plan(tail), &mut out.secs, &[], &script);
+    lld_empty_header(&plan(tail), &mut out.secs, &[], &script, &[]);
     assert_eq!(out.secs[tail].flags, SHF_ALLOC);
+}
+
+#[test]
+fn insert_uses_real_predecessor_including_builtin_outputs() {
+    let script = bald_script_parse::parse_linking_for(
+        "SECTIONS { .heap (NOLOAD) : { . += 64; } } INSERT AFTER .data;",
+        None,
+        false,
+        true,
+    )
+    .unwrap()
+    .sections
+    .unwrap();
+    let mut out = OutSecs::default();
+    let ro = out.get_sec(b".rodata", SHF_ALLOC, SHT_PROGBITS);
+    out.secs[ro].inputs.add_ordinary();
+    let data = out.get_sec(b".data", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    out.secs[data].inputs.add_ordinary();
+    let heap = out.get_script_sec(b".heap", SHF_ALLOC, SHT_PROGBITS, 0);
+    for (order, flags) in [([ro, data, heap], SHF_ALLOC | SHF_WRITE), ([ro, heap, data], SHF_ALLOC)] {
+        lld_empty_header(&plan(heap), &mut out.secs, &[], &script, &order);
+        assert_eq!(out.secs[heap].flags, flags);
+        assert_eq!(out.secs[heap].sh_type, bald_elf_types::SHT_NOBITS);
+    }
+}
+
+#[test]
+fn script_description_cannot_adopt_a_preserved_comdat_member() {
+    use bald_elf_types::SHF_GROUP;
+    let mut out = OutSecs::default();
+    let grouped = out.add_unique(b"records", SHF_ALLOC | SHF_WRITE | SHF_GROUP, SHT_PROGBITS);
+    out.by_name.insert(b"records".as_slice().into(), grouped);
+    let ordinary = out.get_script_sec(b"records", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 0);
+    assert_ne!(grouped, ordinary);
+    assert_eq!(out.secs[grouped].flags, SHF_ALLOC | SHF_WRITE | SHF_GROUP);
+    assert_eq!(out.secs[ordinary].flags, SHF_ALLOC | SHF_WRITE);
+    assert_eq!(out.by_name[b"records".as_slice()], ordinary);
+    assert_eq!(out.get_script_sec(b"records", SHF_ALLOC, SHT_PROGBITS, 0), ordinary);
 }

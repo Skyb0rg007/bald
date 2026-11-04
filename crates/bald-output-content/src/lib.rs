@@ -83,7 +83,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 arm_thunks: bald_elf_arm::branch::ThunkStyle::new(
                     layout.target.arm_cpu_arch,
                     layout.target.arm_m_profile,
-                    layout.image.pie || layout.dynamic.shared,
+                    layout.image.pie || layout.dynamic.shared || layout.target.arm.pic_veneer,
                 )
                 .without_literals(layout.sections.outsecs.iter().any(|s| s.flags & 0x2000_0000 != 0)),
             },

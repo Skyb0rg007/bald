@@ -359,7 +359,7 @@ pub fn prepare<'link>(
             || metadata.riscv_attributes.is_some())
     {
         let made = bald_layout_bin_script::linker_made(&outsecs);
-        script::prepare_note_types(opts.script, &script_plans, &mut outsecs, &made);
+        script::prepare_note_types(opts.script, &script_plans, &mut outsecs, &made, opts.magic == OMagic);
     }
     let input_types = if opts.script.is_some() && !opts.lld {
         bald_layout_script_order::unwind::input_types(
@@ -699,7 +699,7 @@ pub fn prepare<'link>(
     validate_elf_program_header_count(phnum)?;
     let slack = opts.incremental && opts.script.is_none();
     let file_data_end = bald_layout_unloaded::add_room(slack, &mut outsecs, &order, file_data_end);
-    bald_layout_script_phdr::refresh_nonallocated(opts.script, &outsecs, &order, script.script_phdrs.as_mut())?;
+    bald_layout_script_phdr::refresh_nonallocated(arch, opts.script, &outsecs, &order, script.script_phdrs.as_mut())?;
     let base = headers_addr.unwrap_or(base);
     if !opts.lld && opts.script.is_none() && requested_image_base != base {
         script_syms.insert(b"__executable_start".to_vec(), requested_image_base);
