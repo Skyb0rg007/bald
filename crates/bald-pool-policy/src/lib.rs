@@ -424,19 +424,6 @@ impl RoutingPolicy {
 
     /// Select the fallback single-pool width for a known full width.
     #[inline]
-    /// The most command-line inputs a tiny link has.
-    pub const fn tiny_link_max_inputs(self) -> usize {
-        8
-    }
-
-    /// A few MiB of archives around small loose objects: musl's libc.a
-    /// (2.5 MiB) with a hello-world object linked in 3.5 ms on one worker
-    /// without a fork, against 4.1 ms with the pool and fork; 3 MiB of
-    /// loose objects (W1) already needs the pool.
-    pub const fn tiny_link(self, total_bytes: u64, loose_object_bytes: u64) -> bool {
-        total_bytes <= 4 << 20 && loose_object_bytes <= 512 << 10
-    }
-
     pub fn single_workers(self, shape: SinglePoolWorkload, full: usize) -> usize {
         let Workload { command_inputs: inputs, estimated_bytes: bytes } = shape.workload;
         if inputs == 2 && shape.two_direct_files && bytes.is_some_and(|value| value < self.pre.small_link_bytes / 2) {
