@@ -125,9 +125,19 @@ struct ParallelWriteMode {
     reused: bool,
     prepared_covers_output: bool,
     retained_merge_bytes: u64,
-    ordered_chunk_bytes: Option<usize>,
-    streaming_write: bool,
-    giant_write: bool,
+    /// Set when the output is written in output order by a streaming pool;
+    /// its chunk size and the giant-output choice exist only then.
+    streaming: Option<StreamingWriteRoute>,
+}
+
+impl ParallelWriteMode {
+    fn streaming_write(self) -> bool {
+        self.streaming.is_some()
+    }
+
+    fn giant_write(self) -> bool {
+        self.streaming.is_some_and(|route| route.giant)
+    }
 }
 
 struct ParallelWriteRequest<'a, 'link> {
@@ -194,7 +204,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         .as_ref()
         .and_then(|d| d.layout.auth_relr.as_ref())
         .is_some_and(|state| state.section.is_some());
-    let early_digest_discard = hash_id && mode.streaming_write && !image_edits.outside_code() && !auth_edits;
+    let early_digest_discard = hash_id && mode.streaming_write() && !image_edits.outside_code() && !auth_edits;
     let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard {
         (0..boundary_chunk).map(|_| std::sync::Mutex::new(None)).collect()
     } else {
@@ -268,7 +278,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         jobs: content_plan.jobs,
                         spans: content_plan.spans,
                         job_gaps: content_plan.job_gaps,
-                        ordered_chunk_bytes: mode.ordered_chunk_bytes,
+                        ordered_chunk_bytes: mode.streaming.map(|route| route.ordered_chunk_bytes),
                     },
                     mode: bald_output_content::CopyMode {
                         compare_reused,
@@ -314,8 +324,8 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     compare_reused,
                     hash_id,
                     tail_chunk,
-                    streaming_write: mode.streaming_write,
-                    giant_write: mode.giant_write,
+                    streaming_write: mode.streaming_write(),
+                    giant_write: mode.giant_write(),
                     prepared_covers_output: mode.prepared_covers_output,
                 },
             },
@@ -756,9 +766,7 @@ fn write_inner(
                 reused,
                 prepared_covers_output,
                 retained_merge_bytes,
-                ordered_chunk_bytes,
-                streaming_write,
-                giant_write,
+                streaming: route,
             },
             population,
         })?;
