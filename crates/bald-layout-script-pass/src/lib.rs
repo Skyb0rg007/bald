@@ -67,7 +67,18 @@ pub fn assign_refined(
     arch: bald_elf_types::Arch,
     (files, merge): (&[bald_input_types::FileRef], bool),
 ) -> Result<Assigned> {
-    if inputs.lld && inputs.sections.classes.is_some() {
+    if inputs.lld
+        && let Some(classes) = inputs.sections.classes.as_deref()
+    {
+        // Each spill moves an input one output on along its class's list,
+        // so a list without repeats settles within this many; one with
+        // repeats could trade inputs back and forth for ever.
+        let inputs_placed: usize = plans
+            .iter()
+            .map(|plan| plan.items.iter().filter(|item| matches!(item, ScriptItem::Input { .. })).count())
+            .sum();
+        let longest = classes.values().map(|class| class.outputs.len()).max().unwrap_or(0);
+        let mut spills = inputs_placed.saturating_mul(longest).saturating_add(1);
         let mut geometry = None;
         loop {
             let assigned = assign(
@@ -92,10 +103,13 @@ pub fn assign_refined(
                 )?);
             }
             let geometry = geometry.as_ref().unwrap();
-            if !bald_script_class_spill::spill(inputs.sections, &assigned.plan.regions, outsecs, plans, placements) {
+            if spills == 0
+                || !bald_script_class_spill::spill(inputs.sections, &assigned.plan.regions, outsecs, plans, placements)
+            {
                 bald_layout_script_regions::check_spent(&assigned.plan.regions)?;
                 return Ok(assigned);
             }
+            spills -= 1;
             for plan in plans.iter() {
                 outsecs[plan.out_sec].size = replay_script_section(plan, 0, &geometry.linker_made, placements, None)?
                     .size
