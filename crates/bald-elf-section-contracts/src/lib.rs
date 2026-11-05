@@ -139,7 +139,17 @@ fn compatible(
     use rayon::prelude::*;
     (files.par_iter().enumerate())
         .try_fold(OutputKinds::default, |mut names, (fi, file)| {
+            // Parse-time classes skip most headers unread: metadata sections
+            // are exactly the unnamed class, and a section that is neither
+            // allocated nor kept cannot fail any check below.
+            let classes = (file.sec_class.len() == file.sections.len()).then_some(file.sec_class);
+            let mask = discarded[fi].as_deref();
             for (si, section) in file.sections.iter().enumerate() {
+                if let Some(class) = classes.map(|classes| classes[si])
+                    && (!class.named() || !class.alloc() && mask.is_some_and(|mask| mask[si]))
+                {
+                    continue;
+                }
                 if section.sh_type >= 0x8000_0000 && section.sh_flags & SHF_ALLOC != 0 {
                     return None;
                 }
