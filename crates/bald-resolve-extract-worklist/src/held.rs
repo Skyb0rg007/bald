@@ -2,8 +2,9 @@
 use crate::{HeldReferences, Worklist, keeps_seed};
 use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
-use bald_resolve_extract_queue::{COMMON_DEF, QueueEntry};
+use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::LazyTable;
 use rustc_hash::FxHashMap;
 
@@ -11,7 +12,7 @@ pub fn keeps(lazy: &LazyTable, entry: &QueueEntry<'_>, commons: &FxHashMap<usize
     keeps_seed(lazy, entry)
         || !entry.after_provider
             && !entry.blocked
-            && entry.entry.definition_state(lazy) == COMMON_DEF
+            && entry.entry.definition_state(lazy) == Definition::Common
             && commons.get(&entry.entry.key()).is_some_and(|&input| input > entry.target())
 }
 
@@ -24,10 +25,9 @@ pub fn commons<'link, T: ExtractionInput<'link>>(
     let lazy = worklist.lazy;
     let mut commons = FxHashMap::default();
     if !held.iter().any(|h| {
-        h.seed
-            .queue
-            .iter()
-            .any(|entry| !entry.after_provider && !entry.blocked && entry.entry.definition_state(lazy) == COMMON_DEF)
+        h.seed.queue.iter().any(|entry| {
+            !entry.after_provider && !entry.blocked && entry.entry.definition_state(lazy) == Definition::Common
+        })
     }) {
         return commons;
     }

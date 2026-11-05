@@ -1,5 +1,5 @@
 //! Local GOT/TLV identities include the source object, not just the spelling.
-use super::{NewSlots, take};
+use super::{Got, LocalSlot, LocalSource, NewSlots, take};
 use bald_macho_core::{Arch, Def, ImportRef};
 use bald_macho_ids::{InputSymbolId, ObjectId, SymbolId};
 use bald_macho_incr_place::place::Mini;
@@ -87,21 +87,12 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
         } else {
             mini.imports.local_got_symbol.insert(id, slot);
         }
-        result.push(NewSlots {
-            name: Vec::new(),
-            ordinal: 0,
-            weak: false,
-            stub: None,
-            got: slot,
-            new_got,
-            known: true,
-            local: Some(target),
-            local_owner: Some(owner),
-            local_new,
-            tlv,
+        result.push(NewSlots::Local(LocalSlot {
+            got: Got { at: slot, new: new_got },
+            target,
             rebased,
-            objc: None,
-        });
+            source: LocalSource::Symbol { owner, tlv, new_cell: local_new },
+        }));
     }
     Ok(result)
 }

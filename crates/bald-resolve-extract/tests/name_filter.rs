@@ -1,6 +1,6 @@
 use bald_input_name::NameHashContext;
 use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
-use bald_resolve_extract_queue::REAL_DEF;
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::{build_lazy_table, raise_definition_state};
 use bald_resolve_types::{name_confirm, name_hash};
 
@@ -35,9 +35,9 @@ fn route_filter_collisions_still_require_keyed_name_identity() {
     let table = build_lazy_table(keys, &files, &[(&metadata, 1)]);
     assert!(table.may_contain(hash));
     let hit = table.find_name(keys, &first).unwrap();
-    raise_definition_state(hit.state, REAL_DEF);
+    raise_definition_state(hit.state, Definition::Real);
     let cached = table.find(hash, confirm, first.len()).unwrap();
-    assert_eq!(cached.state.load(std::sync::atomic::Ordering::Relaxed), REAL_DEF);
+    assert_eq!(Definition::load(cached.state), Definition::Real);
     assert!(table.find_name(keys, &collision).is_none());
     assert!(table.find_name(keys, b"unrelated").is_none());
 }

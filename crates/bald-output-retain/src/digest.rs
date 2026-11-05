@@ -1,6 +1,7 @@
 //! Retained snapshots may reuse a digest already computed for a build ID.
 use std::path::Path;
 pub fn retain_recorded(context: &bald_input_load::InputContext<'_>, output: &Path, cache: &Path) {
+    let seal = bald_input_cache_state::published_seal(context.cache_read(), output);
     #[cfg(target_os = "linux")]
     if !bald_input_cache_io::output_digest::forked()
         && let Some(expected) = bald_input_cache_state::settled_output(context.cache_read())
@@ -13,7 +14,7 @@ pub fn retain_recorded(context: &bald_input_load::InputContext<'_>, output: &Pat
             let kept = super::path_beside(cache);
             if !bald_retained_build_id::refresh(output, &kept, expected) {
                 bald_retained_build_id::invalidate(&kept);
-                super::retain(output, cache);
+                super::keep(output, &kept, seal);
                 bald_retained_build_id::remember(output, &kept, expected);
             }
         });
@@ -21,5 +22,5 @@ pub fn retain_recorded(context: &bald_input_load::InputContext<'_>, output: &Pat
     }
     #[cfg(not(target_os = "linux"))]
     let _ = context;
-    super::retain(output, cache);
+    super::keep(output, &super::path_beside(cache), seal);
 }

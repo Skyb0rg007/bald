@@ -97,9 +97,9 @@ pub fn build(
     // naming it, one symbol used at +300 and -8 needs two import records.
     let mut import_records: Vec<(ImportId, i64)> = Vec::new();
     let mut import_record_index: FxHashMap<(ImportId, i64), ImportRecordId> = FxHashMap::default();
-    // Parallel to the bind fixups, in sorted fixup order.
-    let mut bind_records: Vec<ImportRecordId> = Vec::new();
-    for fixup in fixups.iter() {
+    // Each bind fixup's record, by its index in the sorted fixups.
+    let mut bind_records: Vec<Option<ImportRecordId>> = vec![None; fixups.len()];
+    for (fixup, bind_record) in fixups.iter().zip(&mut bind_records) {
         let FixupKind::Bind { import, addend } = fixup.kind else {
             continue;
         };
@@ -131,7 +131,7 @@ pub fn build(
                 record
             }
         };
-        bind_records.push(record);
+        *bind_record = Some(record);
     }
     // --- chain the slots, one chain per page, and write them in ------------
     // Walk sorted non-overlapping segments and sorted fixups together, in one
@@ -143,7 +143,6 @@ pub fn build(
     let next_limit = if arm64e { 0x7FF } else { 0xFFF };
     let mut seg_pages: Vec<Option<Vec<u16>>> = vec![None; segments.len()];
     let mut fixup_cursor = 0usize;
-    let mut bind_cursor = 0usize;
     for &segment_index in &segment_order {
         let seg = &segments[segment_index];
         if seg.size == 0 {
@@ -223,10 +222,8 @@ pub fn build(
                 let prepared = match f.kind {
                     FixupKind::Rebase { target } => PreparedFixupKind::Rebase { target },
                     FixupKind::Bind { addend, .. } => {
-                        let record = *bind_records
-                            .get(bind_cursor)
-                            .ok_or_else(|| invariant("missing prepared chained-import record"))?;
-                        bind_cursor += 1;
+                        let record =
+                            bind_records[k].ok_or_else(|| invariant("missing prepared chained-import record"))?;
                         PreparedFixupKind::Bind {
                             record,
                             addend: if inline_bind_addend_fits(arm64e, f.auth, addend) { addend } else { 0 },
@@ -258,9 +255,6 @@ pub fn build(
             fixups.len() - fixup_cursor,
             fixups.len()
         )));
-    }
-    if bind_cursor != bind_records.len() {
-        return Err(invariant("unused prepared chained-import records"));
     }
 
     // --- imports table and its strings -------------------------------------

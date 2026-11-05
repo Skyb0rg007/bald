@@ -176,8 +176,9 @@ impl Acc {
         // MEMORY without SECTIONS lays the image out as an empty SECTIONS
         // command would: every section an orphan, placed in the regions by
         // their attributes, as GNU ld does.
-        let memory_only = !self.saw_sections && !self.regions.is_empty();
-        if self.saw_sections || memory_only || !self.commands.is_empty() {
+        let saw_sections = self.sections.any();
+        let memory_only = !saw_sections && !self.regions.is_empty();
+        if saw_sections || memory_only || !self.commands.is_empty() {
             // Assignments without SECTIONS: a script that only defines
             // symbols. Nothing is placed, so it behaves like an INSERT with
             // no anchor — the layout is the linker's, and the values come
@@ -186,7 +187,7 @@ impl Acc {
                 .commands
                 .iter()
                 .any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan));
-            let inserts = if self.saw_sections || memory_only || overwrite_only || !self.inserts.is_empty() {
+            let inserts = if saw_sections || memory_only || overwrite_only || !self.inserts.is_empty() {
                 self.inserts
             } else {
                 vec![Insert { start: 0, after: true, section: Default::default(), end: self.commands.len() }]
@@ -210,7 +211,7 @@ impl Acc {
             if seed_unchanged {
                 sections.seed_assignments(st.overlay_selection);
             }
-            if st.lld && self.replacing_sections || gnu_replacing {
+            if st.lld && self.sections.replacing() || gnu_replacing {
                 if st.defer_inserts {
                     sections.pending_inserts = true;
                 } else {
@@ -219,7 +220,7 @@ impl Acc {
             }
             sections.classes = (!st.classes.is_empty()).then(|| Box::new(std::mem::take(&mut st.classes)));
             sections.lld = st.lld;
-            sections.default_precedes = overwrite_only && !self.saw_sections && !memory_only;
+            sections.default_precedes = overwrite_only && !saw_sections && !memory_only;
             sections.check_assignment_arithmetic = st.check_assignment_arithmetic;
             if self.sane_expr {
                 sections.set_sane_expr();
@@ -244,7 +245,7 @@ impl Acc {
         if !self.inserts.is_empty() {
             return Err("OVERWRITE_SECTIONS cannot be combined with INSERT".into());
         }
-        bald_script_overwrite::apply(&mut self.commands, std::mem::take(&mut self.overwrite), self.saw_sections);
+        bald_script_overwrite::apply(&mut self.commands, std::mem::take(&mut self.overwrite), self.sections.any());
         // The replaced descriptions' specs are gone and the new ones were
         // numbered after everything: number them again in document order.
         self.renumber_specs(spec_flags);
@@ -329,6 +330,18 @@ pub struct Parser<'a> {
     pub output_address: bool,
 }
 
+/// The input format a script's `TARGET` selects.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum InputTarget {
+    /// Object files, as without `TARGET`.
+    #[default]
+    Objects,
+    /// `TARGET(binary)`: the files are data, as `-b binary` makes them.
+    Binary,
+    /// A target bald cannot read; naming a file under it is diagnosed.
+    Unsupported,
+}
+
 #[derive(Default)]
 pub struct State {
     pub search_dirs: Option<std::rc::Rc<std::cell::RefCell<Vec<std::path::PathBuf>>>>,
@@ -347,7 +360,7 @@ pub struct State {
     /// An arithmetic operator needs the reference pre-placement diagnostic pass.
     pub check_assignment_arithmetic: bool,
     pub lld: bool,
-    pub unsupported_target: bool,
+    /// An input file was named while an unsupported `TARGET` was in force.
     pub unsupported_target_used: bool,
     pub invalid_filename_token: bool,
     /// The scanner skipped invalid script syntax, independently of warnings.
@@ -357,9 +370,8 @@ pub struct State {
     pub lex_warnings: Vec<String>,
     /// Active INCLUDE nesting, shared by nested parsers.
     pub include_depth: usize,
-    /// `TARGET(binary)` is in force: the files INPUT and GROUP name next
-    /// are data, as `-b binary` makes them.
-    pub binary_inputs: bool,
+    /// The `TARGET` in force for the files INPUT and GROUP name next.
+    pub input_target: InputTarget,
     /// The last `ENTRY(symbol)`, at top level or inside SECTIONS, where GNU
     /// ld takes it too.
     pub entry: Option<bald_script_name::Name>,
@@ -383,6 +395,25 @@ pub struct State {
     pub expr_depth: u32,
 }
 
+/// The SECTIONS commands a script has given so far.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum SectionsSeen {
+    #[default]
+    None,
+    /// Only ld.lld's `SECTIONS { ... } INSERT`, which adds to the default layout.
+    Inserting,
+    /// A SECTIONS command that replaces the default layout.
+    Replacing,
+}
+impl SectionsSeen {
+    pub fn any(self) -> bool {
+        self != Self::None
+    }
+    pub fn replacing(self) -> bool {
+        self == Self::Replacing
+    }
+}
+
 /// Everything a script accumulates, so an INCLUDEd file adds to the same
 /// accumulators as the file that included it.
 #[derive(Default)]
@@ -394,8 +425,7 @@ pub struct Acc {
     pub phdrs: Vec<PhdrDecl>,
     /// `REGION_ALIAS("alias", "region")` pairs.
     pub aliases: FxHashMap<Box<[u8]>, Box<[u8]>>,
-    pub saw_sections: bool,
-    pub replacing_sections: bool,
+    pub sections: SectionsSeen,
     /// `LD_FEATURE("SANE_EXPR")`.
     pub sane_expr: bool,
     /// `OVERWRITE_SECTIONS` descriptions, in order.

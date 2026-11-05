@@ -7,7 +7,7 @@ fn memory_type(p: &mut Vec<u8>, opts: &bald_wasm_options::Options, initial: u64,
     uint(
         p,
         u32::from(maximum.is_some())
-            | (u32::from(opts.shared_memory) << 1)
+            | (u32::from(opts.shared_memory()) << 1)
             | (u32::from(memory64) << 2)
             | (u32::from(opts.page_size != 65536) << 3),
     );
@@ -94,7 +94,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut p = vec![];
     // Like wasm-ld, a non-PIC link that leaves symbols to the loader still
     // describes itself to it, with no relocatable memory of its own.
-    if opts.pic() || opts.import_dynamic || !libraries.is_empty() {
+    if opts.pic() || opts.import_dynamic() || !libraries.is_empty() {
         let alignment = data
             .iter()
             .map(|&(oi, di)| objects[oi].data[di].alignment())

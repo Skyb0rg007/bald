@@ -13,12 +13,11 @@ fn object(name: &str, refs: &[&str], weak: &[&str]) -> ObjectState {
     }
 }
 fn import(name: &str) -> ImportState {
-    ImportState { name: name.into(), ordinal: 1, weak: true, stub: 16, got: 32, tlv: 0, objc_stub: 0, objc: None }
+    ImportState { name: name.into(), ordinal: 1, weak: true, stub: Some(16), got: Some(32), tlv: None, objc: None }
 }
 #[test]
 fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
     let mut selector = import("_selector");
-    selector.objc_stub = 16;
     selector.objc = Some(ObjcSlot { stub: 16, selref: 32, string: 48, span: 16, users: 1 });
     let state = IncrState {
         optional_dylibs: vec![1],

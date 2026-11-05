@@ -16,7 +16,7 @@ pub(crate) fn permits(cache: CacheRead<'_>, snapshot: &Snapshot, file: &FileReco
     let MemberKind::Linked(object) = &member.kind else {
         return true;
     };
-    if file.archive || object.structure == 0 {
+    if file.archive || object.structure.is_none() {
         return true;
     }
     // The plain proof hashes the complete input length into its structure:

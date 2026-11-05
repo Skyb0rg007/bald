@@ -1,10 +1,10 @@
 use bald_cache_codec::Cursor;
 use bald_pe_guard_proof::{Proof, Rows};
-use bald_pe_incr_synthetic::{Guard, Table};
+use bald_pe_incr_synthetic::{Guard, Policies, Table};
 
 fn fixture() -> Guard<'static> {
     let mut guard = Guard {
-        active: 31,
+        active: Policies::new(Some((true, true)), true),
         owned: 2047,
         flags: 0x410500,
         cf_owners: vec![0, 3, 7],
@@ -90,4 +90,19 @@ fn retiring_iat_cells_preserves_surviving_ranges_and_rejects_invalid_cells() {
         }
         assert!(guard.slots.is_empty());
     }
+}
+
+#[test]
+fn policies_keep_the_stored_bit_layout() {
+    assert_eq!(Policies::new(None, false).bits(), 0);
+    assert_eq!(Policies::new(Some((false, false)), false).bits(), 3);
+    assert_eq!(Policies::new(Some((true, false)), false).bits(), 7);
+    assert_eq!(Policies::new(Some((false, true)), true).bits(), 27);
+    assert_eq!(Policies::new(Some((true, true)), true).bits(), 31);
+    let mut no_seh = Policies::new(None, true);
+    no_seh.force_no_seh();
+    assert_eq!(no_seh.bits(), 48);
+    assert!(no_seh.no_seh() && no_seh.table(Policies::SAFESEH) && !no_seh.cf());
+    assert_eq!(Policies::from_bits(63).map(Policies::bits), Some(63));
+    assert_eq!(Policies::from_bits(64), None);
 }

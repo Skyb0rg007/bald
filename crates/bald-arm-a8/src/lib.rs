@@ -76,6 +76,17 @@ pub fn branch(insn: u32) -> Option<Branch> {
     }
 }
 
+/// The instruction before the one being scanned.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Previous {
+    /// A 16-bit instruction, or none.
+    Narrow,
+    /// A 32-bit instruction that is no branch.
+    Wide,
+    /// A 32-bit branch.
+    WideBranch,
+}
+
 /// Visit the offset of every branch in the Thumb code `start..end` of
 /// `bytes` (first byte at `address`; big-endian under `big`) that meets the
 /// erratum's conditions but the target's.
@@ -84,17 +95,20 @@ pub fn scan(bytes: &[u8], address: u64, (start, end): (usize, usize), big: bool,
     if (address + start as u64) & !0xfff == (address + end as u64) & !0xfff {
         return;
     }
-    let (mut last_32bit, mut last_branch) = (false, false);
+    let mut previous = Previous::Narrow;
     let mut at = start;
     while at + 2 <= end {
         let first = halfword(bytes, at, big);
         let wide = is_32bit(first) && at + 4 <= end;
         let kind = wide.then(|| branch(first << 16 | halfword(bytes, at + 2, big))).flatten();
-        if (address + at as u64) & 0xfff == 0xffe && kind.is_some() && last_32bit && !last_branch {
+        if (address + at as u64) & 0xfff == 0xffe && kind.is_some() && previous == Previous::Wide {
             f(at);
         }
-        last_32bit = wide;
-        last_branch = kind.is_some();
+        previous = match (wide, kind) {
+            (false, _) => Previous::Narrow,
+            (true, None) => Previous::Wide,
+            (true, Some(_)) => Previous::WideBranch,
+        };
         at += if wide { 4 } else { 2 };
     }
 }

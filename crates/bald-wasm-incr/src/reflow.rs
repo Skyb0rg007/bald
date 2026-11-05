@@ -77,7 +77,7 @@ pub fn finish(
             // These sections contain code/file positions. Unknown custom
             // sections are opaque too: their absence of addresses is unproven.
             if !matches!(name, b"name" | b"producers" | b"target_features" | b"build_id")
-                && !(opts.emit_relocs || opts.relocatable)
+                && !(opts.emit_relocs || opts.relocatable())
                 && snapshot.customs.binary_search(&bald_input_fingerprint::probe_hash(name)).is_err()
             {
                 return Err("capability: CODE resizing needs rewritten custom-section addresses".into());

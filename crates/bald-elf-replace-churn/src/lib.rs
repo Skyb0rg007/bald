@@ -67,8 +67,7 @@ pub fn churned(cache: CacheRead<'_>, previous: Option<Record>, inputs: &[Input<'
     let previous = previous.ok_or("no record of the cached link's arguments")?;
     if args.churn_args_hash() == 0
         || args.rename_args_hash() == 0
-        || loaded.args_hash == 0
-        || previous.strict != loaded.args_hash
+        || loaded.recorded_command().strict() != Some(previous.strict)
         || previous.churn != args.churn_args_hash()
     {
         return Err("the command line changed in more than its codegen units".into());

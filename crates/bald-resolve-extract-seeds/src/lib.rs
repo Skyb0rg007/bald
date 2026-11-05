@@ -10,11 +10,12 @@ use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_extract_demand::DemandScan;
-use bald_resolve_extract_queue::{COMMON_DEF, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
+use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_shadows::common_names::Names;
 use bald_resolve_extract_types::demand::{Kind as DemandKind, plugin_references};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_providers::MemberIndex;
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::{EntryRef, LazyMatch, LazyTable, raise_definition_state};
 use bald_resolve_types::{name_confirm, name_hash};
 use rayon::prelude::*;
@@ -24,15 +25,15 @@ pub struct DefinitionSeed<'table> {
     symbol: u32,
     reference: bool,
     target: &'table std::sync::atomic::AtomicU8,
-    state: u8,
+    state: Definition,
 }
 impl<'table> DefinitionSeed<'table> {
-    pub fn new(target: LazyMatch<'table>, state: u8) -> Self {
+    pub fn new(target: LazyMatch<'table>, state: Definition) -> Self {
         Self { symbol: 0, reference: false, target: target.state, state }
     }
     /// A shared library's definition, which only default-visibility
     /// references bind to.
-    fn shared(lazy: &'table LazyTable, target: EntryRef<'table>, state: u8) -> Self {
+    fn shared(lazy: &'table LazyTable, target: EntryRef<'table>, state: Definition) -> Self {
         Self { symbol: 0, reference: false, target: target.shared_state(lazy), state }
     }
     pub fn read_at(&self, input: usize) -> bald_resolve_extract_queue::ReadDefinition<'table> {
@@ -182,7 +183,8 @@ where
                             seed.queue.push(dso_reference(lazy, target, file_index));
                             if lld {
                                 seed.ordered_dso.push(
-                                    DefinitionSeed::new(target.as_match(lazy), NO_DEF).ordered(symbol_index, true),
+                                    DefinitionSeed::new(target.as_match(lazy), Definition::None)
+                                        .ordered(symbol_index, true),
                                 );
                             }
                             if want_why {
@@ -497,7 +499,7 @@ fn define_default_versions<'table>(
         let Some(target) = lazy.entry_by_name(name_hash_keys, &name[..at]) else {
             continue;
         };
-        let state = if symbol.binding() == STB_WEAK { WEAK_DEF } else { REAL_DEF };
+        let state = if symbol.binding() == STB_WEAK { Definition::Weak } else { Definition::Real };
         define(lazy, file_index, target, state, seed);
     }
 }
@@ -538,7 +540,7 @@ fn record_object_hit<'link, 'table, const SPARC: bool>(
     } else if symbol.is_common() {
         common(lazy, file_index, target, name, want_why, seed);
     } else {
-        let state = if symbol.binding() == STB_WEAK { WEAK_DEF } else { REAL_DEF };
+        let state = if symbol.binding() == STB_WEAK { Definition::Weak } else { Definition::Real };
         define(lazy, file_index, target, state, seed);
     }
 }
@@ -565,11 +567,11 @@ fn define<'table>(
     lazy: &'table LazyTable,
     file_index: usize,
     target: EntryRef<'table>,
-    state: u8,
+    state: Definition,
     seed: &mut FileSeed<'_, 'table>,
 ) {
     let target_match = target.as_match(lazy);
-    if state == REAL_DEF && lazy.order().upgrades_commons() {
+    if state == Definition::Real && lazy.order().upgrades_commons() {
         seed.strong_shadows.push(target);
     }
     if file_index < target_match.member.index() {
@@ -606,7 +608,7 @@ fn upgrade_common<'link, 'table>(
     want_why: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
-    let definition = DefinitionSeed::new(target.as_match(lazy), COMMON_DEF);
+    let definition = DefinitionSeed::new(target.as_match(lazy), Definition::Common);
     let mut upgrade = QueueEntry::new(lazy, target, true);
     if member.is_some() {
         upgrade.member = member;
@@ -656,7 +658,7 @@ fn collect_summary_seed<'link, 'table, R>(
             continue;
         }
         let (name, state, upgrade) = match *symbol {
-            LazySym::StrongUndef(name) => (name, NO_DEF, false),
+            LazySym::StrongUndef(name) => (name, Definition::None, false),
             LazySym::WeakUndef(name) => {
                 if seed.track_weak
                     && let Some(target) = lazy.entry(meta.h, meta.c, name.len())
@@ -665,9 +667,9 @@ fn collect_summary_seed<'link, 'table, R>(
                 }
                 continue;
             }
-            LazySym::Common(name) => (name, COMMON_DEF, true),
-            LazySym::Def(name) => (name, WEAK_DEF, false),
-            LazySym::StrongDef(name) => (name, REAL_DEF, false),
+            LazySym::Common(name) => (name, Definition::Common, true),
+            LazySym::Def(name) => (name, Definition::Weak, false),
+            LazySym::StrongDef(name) => (name, Definition::Real, false),
         };
         let Some(target) = lazy.entry(meta.h, meta.c, name.len()) else {
             continue;
@@ -676,7 +678,7 @@ fn collect_summary_seed<'link, 'table, R>(
         // that a real definition may still upgrade, queues a lookup.
         if upgrade {
             common(lazy, file_index, target, name, want_why, seed);
-        } else if state != NO_DEF {
+        } else if state != Definition::None {
             define(lazy, file_index, target, state, seed);
         } else {
             seed.queue.push(QueueEntry::reference_from(lazy, target, file_index));
@@ -702,7 +704,7 @@ fn collect_dso_definitions<'link, 'table>(
     let mut record = |target: EntryRef<'table>, name: &[u8], symbol: Option<&bald_dynamic::DsoSym<'link>>| {
         if ordered {
             seed.ordered_dso.push(
-                DefinitionSeed::shared(lazy, target, REAL_DEF)
+                DefinitionSeed::shared(lazy, target, Definition::Real)
                     .ordered(dso.definition_index(symbol.unwrap_or_else(|| dso.defs[name])), false),
             );
             return;
@@ -721,7 +723,11 @@ fn collect_dso_definitions<'link, 'table>(
         if (!dso.as_needed || lld) && file_index < target.as_match(lazy).member.index() {
             // Ordinary DSO references are settled by any shared definition.
             // COMMON upgrades use the visibility/activation-aware sidecar.
-            seed.definitions.push(DefinitionSeed::shared(lazy, target, if lld { REAL_DEF } else { WEAK_DEF }));
+            seed.definitions.push(DefinitionSeed::shared(
+                lazy,
+                target,
+                if lld { Definition::Real } else { Definition::Weak },
+            ));
         } else if !dso.as_needed || lld {
             seed.shadows.push(target);
         } else {

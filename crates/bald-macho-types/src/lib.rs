@@ -9,6 +9,8 @@
 
 use bytemuck::{Pod, Zeroable};
 
+pub mod pairs;
+
 // --- Magic and CPU types ---------------------------------------------------
 
 pub const MH_MAGIC_64: u32 = 0xfeed_facf;
@@ -545,7 +547,7 @@ impl Nlist64 {
 /// A relocation entry. The second word packs a C bitfield; on the
 /// little-endian targets we support, the fields sit at fixed bit offsets.
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq, Eq)]
 pub struct RelocationInfo {
     pub r_address: i32,
     pub r_info: u32,

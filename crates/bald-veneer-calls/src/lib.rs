@@ -1,7 +1,7 @@
 //! The branch relocations of a laid-out image that range-extension thunks
 //! may serve: each one's site and target, found again in another layout.
 
-use bald_elf_arm::branch::{is_thunk_reloc, place_state, thunk_target};
+use bald_elf_arm::branch::{ThunkTarget, is_thunk_reloc, place_state, thunk_target};
 use bald_elf_arm::{R_ARM_CALL, R_ARM_JUMP24, R_ARM_PC24, R_ARM_PLT32};
 use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
 use bald_got_types::{GotEntry, GotTarget};
@@ -404,7 +404,13 @@ pub fn file_calls(
                     };
                     // Direct untyped branches retain the caller's state. A range
                     // thunk in LLD uses the symbol VA's state instead.
-                    let target = if layout.lld && place.is_some() { (target & !1) | (value & 1) } else { target };
+                    let target = match target {
+                        ThunkTarget::Branch { dest, forced } if layout.lld && place.is_some() => {
+                            ThunkTarget::Branch { dest: (dest & !1) | (value & 1), forced }
+                        }
+                        ThunkTarget::Branch { .. } | ThunkTarget::TlsDesc => target,
+                    }
+                    .encode();
                     let wide = matches!(rela.rtype(), R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PC24 | R_ARM_PLT32);
                     calls(Call {
                         index: 0,

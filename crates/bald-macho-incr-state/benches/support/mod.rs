@@ -35,10 +35,9 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
                 name: format!("_import_{i:06}"),
                 ordinal: 1 + (i % 3) as i64,
                 weak: i % 2 == 0,
-                stub,
-                got: stub + 8,
-                tlv: 0,
-                objc_stub: if selector { stub } else { 0 },
+                stub: Some(stub),
+                got: Some(stub + 8),
+                tlv: None,
                 objc: selector.then_some(ObjcSlot {
                     stub,
                     selref: stub + 0x8000,
@@ -163,7 +162,7 @@ pub fn run() {
             .iter()
             .filter_map(|name| {
                 let index = view.import_index(name)?;
-                (view.import_at(index).objc_stub == 0).then(|| (index, object.weak_refs.binary_search(name).is_ok()))
+                view.import_at(index).objc.is_none().then(|| (index, object.weak_refs.binary_search(name).is_ok()))
             })
             .collect();
         assert_eq!(view.refs(i).collect::<Vec<_>>(), globals);

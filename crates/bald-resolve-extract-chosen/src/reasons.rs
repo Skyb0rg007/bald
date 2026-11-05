@@ -80,7 +80,8 @@ impl<'link> crate::Chosen<'link> {
         if self.lld_omit_member_causes || self.causal_only {
             return cause;
         }
-        let read_at = if self.lld_order { self.read_at } else { member };
+        let read_at = if self.lld_order() { self.read_at } else { member };
+        let lld = self.lld_order() || self.lld_watch();
         members(member)
             .and_then(|symbols| {
                 self.reasons.get_or_insert_with(Default::default).cause(
@@ -89,7 +90,7 @@ impl<'link> crate::Chosen<'link> {
                     symbols,
                     queue,
                     causes,
-                    (read_at, self.lld_order || self.lld_watch, position),
+                    (read_at, lld, position),
                 )
             })
             .or(cause)

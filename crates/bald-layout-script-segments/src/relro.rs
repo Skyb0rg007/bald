@@ -21,9 +21,17 @@ pub fn lld_relro(o: &OutputSection, now: bool, got: bool) -> bool {
 
 /// The RELRO sections seen so far, in the order the segments take them.
 #[derive(Default)]
-pub struct Run {
-    span: Option<RelroBounds>,
-    ended: bool,
+pub struct Run(State);
+
+#[derive(Default)]
+enum State {
+    /// No RELRO section yet.
+    #[default]
+    Before,
+    /// RELRO sections so far, the last one the last section seen.
+    Open(RelroBounds),
+    /// A section past the run has been seen: the run is final.
+    Ended(RelroBounds),
 }
 
 impl Run {
@@ -32,31 +40,41 @@ impl Run {
     /// after that get a PT_GNU_RELRO each from lld 23, of which the loader
     /// honours one; bald protects the first run alone.
     pub fn step(&mut self, o: &OutputSection, now: bool, got: bool) -> bool {
-        if o.flags & SHF_TLS != 0 && o.is_nobits() || self.ended {
+        if o.flags & SHF_TLS != 0 && o.is_nobits() {
             return false;
         }
-        if !lld_relro(o, now, got) {
-            self.ended = self.span.is_some();
-            return self.ended;
-        }
+        let relro = lld_relro(o, now, got);
         let end = o.addr.saturating_add(o.size);
-        let span = self.span.get_or_insert(RelroBounds {
-            start: o.addr,
-            content_end: end,
-            prefix_end: end,
-            region_end: end,
-            align: 1,
-        });
-        (span.content_end, span.prefix_end, span.region_end) = (end, end, end);
-        span.align = span.align.max(o.align);
-        false
+        match &mut self.0 {
+            State::Ended(_) => false,
+            State::Before if !relro => false,
+            State::Open(span) if !relro => {
+                self.0 = State::Ended(*span);
+                true
+            }
+            State::Before => {
+                self.0 = State::Open(RelroBounds {
+                    start: o.addr,
+                    content_end: end,
+                    prefix_end: end,
+                    region_end: end,
+                    align: o.align.max(1),
+                });
+                false
+            }
+            State::Open(span) => {
+                (span.content_end, span.prefix_end, span.region_end) = (end, end, end);
+                span.align = span.align.max(o.align);
+                false
+            }
+        }
     }
 
     /// lld's `.relro_padding` from `from` to the page end `to`, placed after
     /// the RELRO sections: it carries a run in progress to the page.
     pub fn pad(&mut self, from: u64, to: u64) {
-        if !self.ended
-            && let Some(span) = self.span.as_mut().filter(|span| span.content_end <= from)
+        if let State::Open(span) = &mut self.0
+            && span.content_end <= from
         {
             (span.content_end, span.prefix_end, span.region_end) = (to, to, to);
         }
@@ -65,7 +83,10 @@ impl Run {
     /// The PT_GNU_RELRO region: from the first RELRO section to the end of
     /// the last.
     pub fn bounds(self) -> Option<RelroBounds> {
-        self.span
+        match self.0 {
+            State::Before => None,
+            State::Open(span) | State::Ended(span) => Some(span),
+        }
     }
 }
 
@@ -86,4 +107,53 @@ pub fn got_host(outputs: &[OutputSection], script: &bald_script_sections::Sectio
                 })
                 .unwrap_or(index)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Run;
+    use bald_address_domains::{FileOffset, Lma};
+    use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_INIT_ARRAY, SHT_PROGBITS};
+    use bald_layout_merge_types::OutputSection;
+
+    fn output(sh_type: u32, addr: u64, flags: u64) -> OutputSection {
+        OutputSection {
+            mbind_node: 0,
+            name: b".x".to_vec().into_boxed_slice(),
+            flags,
+            sh_type,
+            script_command: None,
+            align: 8,
+            size: 0x10,
+            entsize: 0,
+            addr,
+            lma: Lma::new(addr),
+            offset: FileOffset::new(0),
+            rank: 0,
+            inputs: bald_output_section_bits::HostedInputs::ORDINARY,
+            script_name_primary: true,
+            backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
+            script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        }
+    }
+
+    #[test]
+    fn the_first_run_alone_is_protected_and_padded() {
+        let rw = SHF_ALLOC | SHF_WRITE;
+        let relro = |addr| output(SHT_INIT_ARRAY, addr, rw);
+        let data = |addr| output(SHT_PROGBITS, addr, rw);
+        let mut run = Run::default();
+        assert!(!run.step(&data(0x100), false, false));
+        assert!(!run.step(&relro(0x200), false, false));
+        assert!(!run.step(&relro(0x210), false, false));
+        run.pad(0x220, 0x1000);
+        assert!(run.step(&data(0x1000), false, false));
+        // Past the run nothing changes it: a later RELRO section, padding.
+        assert!(!run.step(&relro(0x2000), false, false));
+        assert!(!run.step(&data(0x2010), false, false));
+        run.pad(0x2020, 0x3000);
+        let bounds = run.bounds().unwrap();
+        assert_eq!((bounds.start, bounds.content_end, bounds.region_end, bounds.align), (0x200, 0x1000, 0x1000, 8));
+        assert!(Run::default().bounds().is_none());
+    }
 }

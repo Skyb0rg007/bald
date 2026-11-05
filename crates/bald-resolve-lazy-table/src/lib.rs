@@ -13,14 +13,41 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-#[cfg(test)]
-const NO_DEF: u8 = 0;
 const BLOOM_WORDS: usize = 1 << 13;
+
+/// How a name is defined so far, in the order a definition overrides
+/// another. Stored in an `AtomicU8` per name and table side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum Definition {
+    None = 0,
+    Weak = 1,
+    Common = 2,
+    Real = 3,
+}
+
+impl Definition {
+    #[inline]
+    pub fn load(state: &AtomicU8) -> Self {
+        match state.load(Ordering::Relaxed) {
+            0 => Self::None,
+            1 => Self::Weak,
+            2 => Self::Common,
+            _ => Self::Real,
+        }
+    }
+
+    #[inline]
+    pub fn is_defined(self) -> bool {
+        self != Self::None
+    }
+}
+
 #[inline]
-pub fn raise_definition_state(target: &AtomicU8, state: u8) {
+pub fn raise_definition_state(target: &AtomicU8, state: Definition) {
     let current = target.load(Ordering::Relaxed);
-    if state > current {
-        target.store(state, Ordering::Relaxed);
+    if state as u8 > current {
+        target.store(state as u8, Ordering::Relaxed);
     }
 }
 struct LazyEntry {
@@ -51,7 +78,7 @@ impl<'table> EntryRef<'table> {
     }
     /// Settle both lookup spellings of a default-version definition.
     #[inline]
-    pub fn raise_definition(self, table: &'table LazyTable, state: u8) {
+    pub fn raise_definition(self, table: &'table LazyTable, state: Definition) {
         raise_definition_state(self.state(table), state);
         if let Some(ordinal) = table.default_plain.get(&self.key()) {
             raise_definition_state(&table.slots.state(ordinal.index()).regular, state);
@@ -62,18 +89,18 @@ impl<'table> EntryRef<'table> {
         &table.slots.state(self.ordinal.index()).shared
     }
     #[inline]
-    pub fn definition_state(self, table: &LazyTable) -> u8 {
+    pub fn definition_state(self, table: &LazyTable) -> Definition {
         let pair = table.slots.state(self.ordinal.index());
-        pair.regular.load(Ordering::Relaxed).max(pair.shared.load(Ordering::Relaxed))
+        Definition::load(&pair.regular).max(Definition::load(&pair.shared))
     }
     #[inline]
-    pub fn state_and_members(self, table: &LazyTable) -> (u8, MemberIndex, Option<MemberIndex>) {
+    pub fn state_and_members(self, table: &LazyTable) -> (Definition, MemberIndex, Option<MemberIndex>) {
         let meta = table.slots.metadata(self.ordinal.index());
         (self.definition_state(table), meta.any_member, meta.real_member)
     }
     #[inline]
-    pub fn regular_state(self, table: &LazyTable) -> u8 {
-        table.slots.state(self.ordinal.index()).regular.load(Ordering::Relaxed)
+    pub fn regular_state(self, table: &LazyTable) -> Definition {
+        Definition::load(&table.slots.state(self.ordinal.index()).regular)
     }
     #[inline(always)]
     pub fn prefetch(self, table: &LazyTable) {
@@ -261,7 +288,7 @@ impl LazyTable {
         hash: u64,
         confirm: u64,
         name_len: usize,
-    ) -> Option<(u8, MemberIndex, Option<MemberIndex>)> {
+    ) -> Option<(Definition, MemberIndex, Option<MemberIndex>)> {
         // Drain work is hit-heavy; a Bloom check only adds a load here.
         self.probe(hash, confirm, name_len).map(|entry| EntryRef::new(entry).state_and_members(self))
     }
@@ -703,7 +730,7 @@ mod tests {
             for name in [b"x".as_slice(), b"y"] {
                 let (state, any, real) =
                     table.state_and_members(name_hash(name), name_confirm(keys.keys(), name), name.len()).unwrap();
-                assert_eq!(state, NO_DEF);
+                assert_eq!(state, Definition::None);
                 assert_eq!(any.index(), 0);
                 assert_eq!(real.unwrap().index(), 1);
                 // Each input is an archive of its own.
@@ -756,15 +783,18 @@ mod tests {
             for (i, name) in aliases.iter().enumerate() {
                 let entry = moved.entry_by_name(keys, name.as_bytes()).unwrap();
                 assert_eq!(entry.key(), ids[i]);
-                assert_eq!(entry.regular_state(&moved), (i % 4) as u8);
-                assert_eq!(entry.definition_state(&moved), ((i % 4) as u8).max((i % 3) as u8));
+                assert_eq!(entry.regular_state(&moved) as u8, (i % 4) as u8);
+                assert_eq!(entry.definition_state(&moved) as u8, ((i % 4) as u8).max((i % 3) as u8));
                 let hit = entry.as_match(&moved);
                 assert_eq!(hit.member.index(), 0);
                 assert_eq!(hit.state.load(Ordering::Relaxed), (i % 4) as u8);
             }
             moved.reset_states();
             for name in &aliases {
-                assert_eq!(moved.entry_by_name(keys, name.as_bytes()).unwrap().definition_state(&moved), 0);
+                assert_eq!(
+                    moved.entry_by_name(keys, name.as_bytes()).unwrap().definition_state(&moved),
+                    Definition::None
+                );
             }
         }
     }

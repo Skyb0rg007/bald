@@ -6,7 +6,7 @@ use bald_input_cache_state::CacheRead;
 use bald_pe_incr_model::ObjectState;
 use bald_pe_incr_namespace::{self as namespace, semantic};
 use bald_pe_incr_record_types::Inputs;
-use bald_pe_incr_roots::order::Order;
+use bald_pe_incr_roots::order::{Form, Order};
 use bald_pe_incr_selection::Selected;
 use bald_pe_incr_source_state::Pending;
 use bald_pe_incr_state::state::State;
@@ -124,7 +124,7 @@ fn record_present(
             native_order_independent,
         )
     {
-        return Some(Box::new(Order { root: [0; 16], inline, owners: None }));
+        return Some(Box::new(Order { form: Form::Inline(inline), owners: None }));
     }
     let strong_root = if shared {
         bald_relink_state_map::empty()
@@ -147,7 +147,7 @@ fn record_present(
             (10, vec![u8::from(shared_marked)]),
         ],
     )?;
-    Some(Box::new(Order { root, inline: Vec::new(), owners: None }))
+    Some(Box::new(Order { form: Form::Tree(root), owners: None }))
 }
 fn directory<'a>(session: &'a Session, root: Id, generation: Id) -> Option<Tree<'a>> {
     let tree = Tree::new(session, root)?;
@@ -159,9 +159,18 @@ fn directory<'a>(session: &'a Session, root: Id, generation: Id) -> Option<Tree<
 fn id(tree: &Tree<'_>, key: u128) -> Option<Id> {
     tree.get(key)??.as_ref().try_into().ok()
 }
+/// Which form an active order takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Active {
+    Inline,
+    Tree(Id),
+}
 #[inline(always)]
-fn active(state: &State<'_>) -> Option<Id> {
-    state.roots.as_ref()?.selection_order.as_ref().filter(|o| o.active()).map(|o| o.root)
+fn active(state: &State<'_>) -> Option<Active> {
+    state.roots.as_ref()?.selection_order.as_ref().filter(|o| o.active()).map(|o| match o.form {
+        Form::Inline(_) => Active::Inline,
+        Form::Tree(root) => Active::Tree(root),
+    })
 }
 fn archive<'a>(name: &'a str, state: &'a State<'_>) -> Option<&'a str> {
     state.archives.iter().find_map(|(path, _)| name.strip_prefix(path)?.starts_with('(').then_some(path.as_str()))
@@ -175,7 +184,7 @@ fn dirty_owners(
     objects: &[(usize, CoffObject<'_>)],
     needs_guid_order: bool,
 ) -> Result<(bool, bool), String> {
-    let retired = objects.iter().any(|(oi, _)| state.objects[*oi].name == "<removed>");
+    let retired = objects.iter().any(|(oi, _)| state.objects[*oi].is_removed());
     if retired && needs_guid_order {
         return Err("archive selection dependencies changed: GUID owner retirement needs current selection".into());
     }
@@ -196,7 +205,7 @@ fn admit_owner(
     ceiling: u64,
     needs_guid_order: bool,
 ) -> Result<(), String> {
-    let new_cgu = state.objects[oi].digest == [0; 16] && object.name.ends_with(".rcgu.o");
+    let new_cgu = state.objects[oi].is_unrecorded() && object.name.ends_with(".rcgu.o");
     let new_member = archive(&object.name, state).is_some() && state.objects[oi].digest == digest;
     if (oi as u64) < ceiling
         || !(new_cgu || new_member)
@@ -227,20 +236,21 @@ fn begin_present(
     selected: Option<&Selected>,
     needs_guid_order: bool,
 ) -> Result<(), String> {
-    let Some(root) = active(state) else {
+    let Some(active) = active(state) else {
         return Ok(());
     };
     if selected.is_none() && !needs_guid_order {
         return Ok(());
     }
-    let (prior, commutative) = if root == [0; 16] {
-        small::prior(state).ok_or("inline selected order membership changed")?
-    } else {
-        let session = Session::open_proven(cache, "pe").ok_or("selected order session is unavailable")?;
-        let tree = directory(&session, root, state.generation).ok_or("selected order directory is unavailable")?;
-        let prior = decode(&tree.get(4).flatten().ok_or("selected order is absent")?, state)
-            .ok_or("selected order membership changed")?;
-        (prior, tree.get(6).flatten().as_deref() == Some(&[1]))
+    let (prior, commutative) = match active {
+        Active::Inline => small::prior(state).ok_or("inline selected order membership changed")?,
+        Active::Tree(root) => {
+            let session = Session::open_proven(cache, "pe").ok_or("selected order session is unavailable")?;
+            let tree = directory(&session, root, state.generation).ok_or("selected order directory is unavailable")?;
+            let prior = decode(&tree.get(4).flatten().ok_or("selected order is absent")?, state)
+                .ok_or("selected order membership changed")?;
+            (prior, tree.get(6).flatten().as_deref() == Some(&[1]))
+        }
     };
     let owners = if let Some(selected) = selected {
         let names: BTreeMap<_, _> = state
@@ -301,7 +311,7 @@ pub fn prepare(
     if active(state).is_none() {
         return Ok(());
     }
-    if active(state) == Some([0; 16])
+    if active(state) == Some(Active::Inline)
         && small::prepare(state, objects, cache, selection_proven, needs_guid_order, pending)?
     {
         return Ok(());
@@ -317,10 +327,13 @@ fn prepare_present(
     needs_guid_order: bool,
     pending: &mut Option<Pending>,
 ) -> Result<(), String> {
-    let Some(root) = active(state) else {
+    let Some(active) = active(state) else {
         return Ok(());
     };
     let session = Pending::ensure(cache, pending).ok_or("selected order publication session is unavailable")?;
+    let Active::Tree(root) = active else {
+        return Err("selected order directory is unavailable".into());
+    };
     let mut tree = directory(&session, root, state.generation).ok_or("selected order directory is unavailable")?;
     let mut owners = Tree::new(&session, id(&tree, 2).ok_or("selected owners root is absent")?)
         .ok_or("selected owners are absent")?;
@@ -430,7 +443,7 @@ fn prepare_present(
         tree.set(5, Some(&[u8::from(order == physical.as_slice())]))
             .ok_or("selected order identity publication failed")?;
     }
-    state.roots.as_mut().unwrap().selection_order.as_mut().unwrap().root = tree.root();
+    state.roots.as_mut().unwrap().selection_order.as_mut().unwrap().form = Form::Tree(tree.root());
     Ok(())
 }
 

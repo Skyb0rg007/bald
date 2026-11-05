@@ -202,7 +202,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             }
             state.elf_link.relocatable_constructors |= arg == "-Ur";
             state.common.relocatable = true;
-            state.common.relocatable_seen = true;
         }
         "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
         "--defsym" => push_defsym(

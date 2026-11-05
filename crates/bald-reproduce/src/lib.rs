@@ -195,16 +195,13 @@ pub fn write(
         response.push(rule);
         binary_copies.entry(source.as_path()).or_default().push(copy);
     }
-    let mut name_only = false;
-    // GNU `-R FILE`, unlike `-R DIR`, is --just-symbols: a file the link
-    // read, which the replay must find at its copy.
-    let mut just_symbols_value = false;
     // Use the selected frontend even when PE's output name was defaulted.
     let windows = cfg!(windows) || pe;
     if pe && !argv.iter().any(|arg| bald_response::names_lld_link_output(arg.as_bytes())) {
         response.push(format!("/out:{}", file_name(&output.to_string_lossy())));
     }
-    let mut skip_value = false;
+    // The next argument is the value of an option that keeps it.
+    let mut kept_value = None;
     let mut skip_reproduce_value = false;
     let mut original = argv.to_vec();
     let mut native = bald_native_argv::Parse::prepare(&mut original);
@@ -238,12 +235,11 @@ pub fn write(
             skip_reproduce_value = false;
             continue;
         }
-        if skip_value {
-            skip_value = false;
-            let value = match rewritten.get(*arg) {
-                Some(replacement) if just_symbols_value => replacement.as_str(),
-                _ if name_only => file_name(arg),
-                _ => arg,
+        if let Some(kept) = kept_value.take() {
+            let value = match (kept, rewritten.get(*arg)) {
+                (KeptValue::JustSymbols, Some(replacement)) => replacement.as_str(),
+                (KeptValue::FileName, _) => file_name(arg),
+                (KeptValue::Verbatim, _) | (KeptValue::JustSymbols, None) => arg,
             };
             response.push(value.to_string());
             continue;
@@ -289,9 +285,13 @@ pub fn write(
                 )
         };
         if keeps_value(arg) {
-            skip_value = true;
-            name_only = names_a_report(arg);
-            just_symbols_value = *arg == "-R";
+            kept_value = Some(if *arg == "-R" {
+                KeptValue::JustSymbols
+            } else if names_a_report(arg) {
+                KeptValue::FileName
+            } else {
+                KeptValue::Verbatim
+            });
             response.push((*arg).to_string());
             continue;
         }
@@ -492,6 +492,17 @@ pub fn write(
 /// An option whose value is a file the link writes, which ld.lld's
 /// reproduction names without its directories: the replay's tar holds no
 /// empty directories to write into.
+/// How the replay stores the value of an option that keeps it.
+#[derive(Clone, Copy)]
+enum KeptValue {
+    Verbatim,
+    /// A report's path: only its file name, written beside the replay.
+    FileName,
+    /// GNU `-R FILE`, unlike `-R DIR`, is --just-symbols: a file the link
+    /// read, which the replay must find at its copy.
+    JustSymbols,
+}
+
 fn names_a_report(flag: &str) -> bool {
     matches!(
         flag,

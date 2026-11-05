@@ -51,19 +51,26 @@ pub struct Resolution<'a> {
 /// An LTO input's name and its symbols with libLTO's flags.
 pub type NamedInput<'b, 'a> = (&'b str, &'b [(Cow<'a, [u8]>, u32)]);
 
+/// libLTO and the helper processes opened beside it, all or none.
+struct Opened {
+    session: Session,
+    metadata_reader: bald_llvm_wasm_metadata::wasm_metadata::Reader,
+    compiler: bald_llvm_lto_bridge::Compiler,
+}
+
 #[derive(Default)]
 pub struct Lto<'a> {
     pub rounds: Vec<crate::replay::Round>,
-    session: Option<Session>,
-    metadata_reader: Option<bald_llvm_wasm_metadata::wasm_metadata::Reader>,
-    compiler: Option<bald_llvm_lto_bridge::Compiler>,
+    opened: Option<Opened>,
     memory64: Option<bool>,
     inputs: Vec<(&'a [u8], Metadata<'a>)>,
     names: Vec<String>,
     extraction_symbols: bald_archive_extract::IdState,
     extraction_pending: HashSet<usize>,
     extraction_processed: usize,
-    pub dirty: bool,
+    /// The generated code is stale: an input came or went since the last
+    /// compilation, or a native object can change what bitcode resolves to.
+    dirty: bool,
     pub generated: Vec<usize>,
     pub winning_bitcode: HashSet<String>,
     pub winning_comdats: HashSet<String>,
@@ -83,9 +90,9 @@ impl<'a> Lto<'a> {
         }
     }
     /// Opens libLTO for the first bitcode file, `bytes`, and the inputs noted.
-    fn session(&mut self, opts: &crate::Options, bytes: &[u8]) -> Result<&Session> {
+    fn session(&mut self, opts: &crate::Options, bytes: &[u8]) -> Result<&Opened> {
         Session::require_support()?;
-        if self.session.is_none() {
+        if self.opened.is_none() {
             #[cfg(target_os = "linux")]
             bald_loader_host::prepare_optional_handoff(opts.lto_threads.or(opts.threads) == Some(1), || {
                 // Avoid another frontend startup on tiny LTO. This runs only
@@ -131,8 +138,8 @@ impl<'a> Lto<'a> {
             if let Some(level) = opts.lto_optimization {
                 args.push(format!("-O{level}"));
             }
-            self.session = Some(Session::open_with_options(&path, &args)?);
-            let runtime = self.session.as_ref().unwrap().runtime();
+            let session = Session::open_with_options(&path, &args)?;
+            let runtime = session.runtime();
             let helper = if let Some(backend) = backend {
                 backend.validate(runtime)?;
                 if opts.verbose {
@@ -151,23 +158,21 @@ impl<'a> Lto<'a> {
                 }
                 helper
             };
-            self.metadata_reader = Some(bald_llvm_wasm_metadata::wasm_metadata::Reader::open(&helper, runtime)?);
-            self.compiler = Some(bald_llvm_lto_bridge::Compiler::open(&helper, runtime)?);
+            let metadata_reader = bald_llvm_wasm_metadata::wasm_metadata::Reader::open(&helper, runtime)?;
+            let compiler = bald_llvm_lto_bridge::Compiler::open(&helper, runtime)?;
+            self.opened = Some(Opened { session, metadata_reader, compiler });
         }
-        Ok(self.session.as_ref().unwrap())
+        Ok(self.opened.as_ref().expect("opened above"))
     }
     pub fn metadata(&mut self, bytes: &'a [u8], opts: &crate::Options) -> Result<Metadata<'a>> {
-        let session = self.session(opts, bytes)?;
-        let version = session.runtime().version().to_owned();
+        let opened = self.session(opts, bytes)?;
+        let version = opened.session.runtime().version().to_owned();
         let read = || -> Result<Metadata<'a>> {
-            let cached = self.metadata_reader.as_ref().map(|reader| reader.read(bytes)).transpose()?.flatten();
-            Ok(match cached {
+            Ok(match opened.metadata_reader.read(bytes)? {
                 Some(metadata) => metadata,
                 None => {
-                    let mut metadata: Metadata<'a> =
-                        self.session.as_ref().unwrap().metadata(bytes)?.map_names(Cow::Owned);
-                    let comdats: HashSet<_> =
-                        self.metadata_reader.as_ref().unwrap().comdats(bytes)?.into_iter().collect();
+                    let mut metadata: Metadata<'a> = opened.session.metadata(bytes)?.map_names(Cow::Owned);
+                    let comdats: HashSet<_> = opened.metadata_reader.comdats(bytes)?.into_iter().collect();
                     for (name, flags) in &mut metadata.symbols {
                         if comdats.contains(name.as_ref()) {
                             *flags |= bald_llvm_wasm_metadata::wasm_metadata::COMDAT;
@@ -251,6 +256,24 @@ impl<'a> Lto<'a> {
         self.dirty = true;
         self.inputs.remove(index).1
     }
+    /// Whether the generated code is stale.
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+    /// A native object changed what bitcode resolves to: compile again.
+    pub fn invalidate(&mut self) {
+        self.dirty = true;
+    }
+    /// Once every bitcode input is returned, nothing is left to compile and
+    /// nothing is stale. Yields the generated objects to deactivate.
+    pub fn retire_generated(&mut self) -> std::vec::Drain<'_, usize> {
+        debug_assert_eq!(self.input_count(), 0);
+        self.dirty = false;
+        self.generated.drain(..)
+    }
+    fn compiled(&self) -> Result<&bald_llvm_lto_bridge::Compiler> {
+        Ok(&self.opened.as_ref().context("LTO compiles only after libLTO reads an input")?.compiler)
+    }
     pub fn has_symbol(&self, name: &str) -> bool {
         self.inputs.iter().any(|(_, m)| m.symbols.iter().any(|(n, _)| n.as_ref() == name.as_bytes()))
     }
@@ -280,8 +303,8 @@ impl<'a> Lto<'a> {
         self.extraction_symbols.is_defined(id)
     }
     pub fn runtime_libcalls(&self, first_input: Option<usize>) -> Result<Vec<String>> {
-        match (self.metadata_reader.as_ref(), self.inputs.first()) {
-            (Some(reader), Some((_, metadata))) => reader.runtime_libcalls(
+        match (self.opened.as_ref(), self.inputs.first()) {
+            (Some(Opened { metadata_reader: reader, .. }), Some((_, metadata))) => reader.runtime_libcalls(
                 &metadata.triple,
                 &first_input.map_or_else(Vec::new, |first| {
                     self.inputs[first..].iter().map(|(bytes, _)| *bytes).collect::<Vec<_>>()
@@ -361,7 +384,7 @@ impl<'a> Lto<'a> {
             metadata.symbols.iter().any(|(_, flags)| flags & bald_llvm_wasm_metadata::wasm_metadata::COMDAT != 0)
         }) {
             crate::comdat::select(
-                self.compiler.as_ref().unwrap(),
+                self.compiled()?,
                 &self
                     .names
                     .iter()
@@ -386,7 +409,7 @@ impl<'a> Lto<'a> {
             .collect();
         let mut adapter = opts.lto_adapter.clone();
         adapter.stage_wasm_temps = opts.saved_lto.is_some();
-        adapter.preserve_relocation_model = opts.relocatable;
+        adapter.preserve_relocation_model = opts.relocatable();
         adapter.discarded_comdats.extend(groups.discarded.iter().cloned());
         let output = {
             // Lookup-only tables: symbol/input traversal, not hash iteration,
@@ -492,7 +515,7 @@ impl<'a> Lto<'a> {
                         }
                     }
                     let public = !matches!(flags & 0x3800, 0x800 | 0x1000);
-                    let visible = opts.relocatable
+                    let visible = opts.relocatable()
                         || opts.export_all
                         || resolution.visible.contains(name)
                         || ((opts.export_dynamic || (opts.pic() && kind == 0x300)) && public)
@@ -511,7 +534,7 @@ impl<'a> Lto<'a> {
                 worker_modules.push(bald_llvm_lto_types::Module { identifier: &compiler_names[i], bytes, resolutions });
             }
             bald_llvm_lto_adapter::adapter::compile(
-                self.compiler.as_ref().unwrap(),
+                self.compiled()?,
                 bald_llvm_lto_adapter::adapter::Request {
                     options: &adapter,
                     modules: &worker_modules,
@@ -522,7 +545,7 @@ impl<'a> Lto<'a> {
                     // Like wasm-ld, --unresolved-symbols=import-dynamic
                     // compiles PIC too, so code reaches imports through the
                     // GOT.
-                    pic: opts.pic() || opts.import_dynamic,
+                    pic: opts.pic() || opts.import_dynamic(),
                     cache: opts.lto_cache.as_deref(),
                     llvm_args: &opts.llvm_args,
                 },

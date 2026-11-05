@@ -4,8 +4,9 @@ mod revisit;
 mod skipped;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
-use bald_resolve_extract_queue::{NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
+use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::{EntryRef, LazyTable, raise_definition_state};
 use bald_resolve_scan_order::Visit;
 use rayon::prelude::*;
@@ -242,9 +243,9 @@ impl MapWalk {
                     && self.commons.as_ref().is_none_or(|names| names.contains(&entry.key()))
                 {
                     let state = entry.definition_state(lazy);
-                    if matches!(state, WEAK_DEF | REAL_DEF) {
+                    if matches!(state, Definition::Weak | Definition::Real) {
                         self.skipped.insert(entry.key(), member, false);
-                    } else if state == NO_DEF && self.references.weak_at(entry.key(), visit) {
+                    } else if state == Definition::None && self.references.weak_at(entry.key(), visit) {
                         self.skipped.insert(entry.key(), member, true);
                     }
                 }

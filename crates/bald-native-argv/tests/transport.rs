@@ -84,3 +84,13 @@ fn native_path_options_keep_handoff_bytes_free_of_nuls() {
     }
     parse.finish().unwrap();
 }
+
+#[test]
+fn path_options_after_double_dash_are_inputs() {
+    let args = transport(vec!["--".into(), "-rpath".into(), raw(b"lib\xff")]).unwrap();
+    let mut argv: Vec<_> = args.iter().map(String::as_str).collect();
+    let mut parse = Parse::prepare(&mut argv);
+    assert_eq!(argv[..2], ["--", "-rpath"]);
+    assert_eq!(parse.file(argv[2]).unwrap().unwrap().as_os_str().as_bytes(), b"lib\xff");
+    parse.finish().unwrap();
+}

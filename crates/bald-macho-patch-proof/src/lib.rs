@@ -202,10 +202,10 @@ fn patch_object<'input>(
     object: &MachoObject<'input>,
     pages: &mut Pages<'_, 'input>,
 ) -> Result<(), String> {
-    if record.structure == 0 || !supported(object) {
+    let Some(recorded) = record.structure.filter(|_| supported(object)) else {
         return Err("a changed object is of a kind a patch cannot rewrite".into());
-    }
-    if structure(object) != record.structure || object.sections.len() != record.sections.len() {
+    };
+    if structure(object) != recorded.get() || object.sections.len() != record.sections.len() {
         return Err("a changed object's symbols, relocations or section shapes changed".into());
     }
     for (section, recorded) in object.sections.iter().zip(&mut record.sections) {

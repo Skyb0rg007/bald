@@ -1,6 +1,7 @@
 //! Remove address records and lexical scopes owned by discarded code/data.
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
+use bald_pdb_model::scope::{ScopeEdge, scope_edge};
 use bald_pe_write_plan::Placement;
 
 use super::{c13_subsection_at, checked_range};
@@ -63,11 +64,12 @@ pub(super) fn prune(debug: &[u8], dead: &[usize]) -> Result<Vec<u8>> {
                 let kind = u16::from_le_bytes(record[2..4].try_into().unwrap());
                 let mut drop =
                     scopes.last().copied().unwrap_or(false) || intersects(start + record_at, start + record_at + len);
-                match kind {
-                    0x1102 | 0x1103 | 0x110f | 0x1110 | 0x1132 | 0x1146 | 0x1147 | 0x114d | 0x1155 | 0x1156
-                    | 0x115d => scopes.push(drop),
-                    0x0006 | 0x114e | 0x114f => drop |= scopes.pop().context("unbalanced CodeView scope during GC")?,
-                    _ => {}
+                match scope_edge(kind) {
+                    Some(ScopeEdge::Opens(_)) => scopes.push(drop),
+                    Some(ScopeEdge::Closes(_)) => {
+                        drop |= scopes.pop().context("unbalanced CodeView scope during GC")?;
+                    }
+                    None => {}
                 }
                 if !drop {
                     filtered.extend_from_slice(record);

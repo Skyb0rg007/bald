@@ -21,9 +21,23 @@ pub struct Resolution {
 }
 struct Variant {
     ty: Ref,
-    definition: Option<Ref>,
-    directly_called: bool,
+    binding: Binding,
     refs: Vec<Ref>,
+}
+/// What fixes a variant's type: nothing yet, a direct call, or a definition.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Binding {
+    Declared,
+    Called,
+    Defined(Ref),
+}
+impl Binding {
+    fn definition(self) -> Option<Ref> {
+        match self {
+            Self::Defined(r) => Some(r),
+            Self::Declared | Self::Called => None,
+        }
+    }
 }
 fn replace(
     objects: &[Object],
@@ -108,8 +122,13 @@ pub fn analyze(
             if variants.is_empty() {
                 variants.push(Variant {
                     ty,
-                    definition: (!symbol.undefined()).then_some(r),
-                    directly_called: direct,
+                    binding: if !symbol.undefined() {
+                        Binding::Defined(r)
+                    } else if direct {
+                        Binding::Called
+                    } else {
+                        Binding::Declared
+                    },
                     refs: vec![r],
                 });
                 continue;
@@ -118,7 +137,7 @@ pub fn analyze(
             if symbol.undefined() {
                 let mut target = primary;
                 if direct && !same_function_type(objects, p.ty, ty)? {
-                    if p.definition.is_none() && !p.directly_called {
+                    if p.binding == Binding::Declared {
                         variants[primary].ty = ty;
                     } else if let Some(index) =
                         variants.iter().position(|v| same_function_type(objects, v.ty, ty).unwrap_or(false))
@@ -126,47 +145,47 @@ pub fn analyze(
                         target = index;
                     } else {
                         target = variants.len();
-                        variants.push(Variant { ty, definition: None, directly_called: true, refs: vec![] });
+                        variants.push(Variant { ty, binding: Binding::Called, refs: vec![] });
                     }
                 }
-                if variants[primary].definition.is_none() {
-                    variants[primary].directly_called |= direct;
+                if direct && variants[primary].binding == Binding::Declared {
+                    variants[primary].binding = Binding::Called;
                 }
                 variants[target].refs.push(r);
             } else {
-                let mismatch = (p.definition.is_some() || p.directly_called) && !same_function_type(objects, p.ty, ty)?;
+                let mismatch = p.binding != Binding::Declared && !same_function_type(objects, p.ty, ty)?;
                 let mut target = primary;
                 if mismatch {
                     if let Some(index) =
                         variants.iter().position(|v| same_function_type(objects, v.ty, ty).unwrap_or(false))
                     {
                         target = index;
-                        if replace(objects, variants[primary].definition, r, opts, warnings)? {
-                            variants[target].definition = Some(r);
+                        if replace(objects, variants[primary].binding.definition(), r, opts, warnings)? {
+                            variants[target].binding = Binding::Defined(r);
                         }
                     } else {
                         target = variants.len();
-                        variants.push(Variant { ty, definition: Some(r), directly_called: false, refs: vec![] });
+                        variants.push(Variant { ty, binding: Binding::Defined(r), refs: vec![] });
                     }
                     primary = target;
-                } else if replace(objects, p.definition, r, opts, warnings)? {
-                    variants[target].definition = Some(r);
+                } else if replace(objects, p.binding.definition(), r, opts, warnings)? {
+                    variants[target].binding = Binding::Defined(r);
                     variants[target].ty = ty;
                 }
                 variants[target].refs.push(r);
             }
         }
-        let winner = variants.iter().position(|v| v.definition.is_some()).expect("group has definitions");
+        let winner = variants.iter().position(|v| v.binding.definition().is_some()).expect("group has definitions");
         result.insert(
             name.into(),
             Resolution {
-                selected: variants[winner].definition.unwrap(),
+                selected: variants[winner].binding.definition().unwrap(),
                 primary_loses: primary != winner,
                 stubs: variants
                     .into_iter()
                     .enumerate()
                     .filter(|(i, _)| *i != winner)
-                    .map(|(_, v)| (v.definition.unwrap_or(v.ty), v.refs))
+                    .map(|(_, v)| (v.binding.definition().unwrap_or(v.ty), v.refs))
                     .collect(),
             },
         );

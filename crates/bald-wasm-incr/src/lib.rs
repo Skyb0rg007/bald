@@ -228,7 +228,7 @@ fn patch_object(patch: &mut Patch<'_>, record: &mut ObjectRecord, object: &Objec
     {
         return Err("a changed object's symbols, relocations or data sizes changed".into());
     }
-    let padded = padded(object, patch.opts.incremental && !patch.opts.relocatable);
+    let padded = padded(object, patch.opts.incremental && !patch.opts.relocatable());
     for (index, (chunk, recorded)) in object.code.iter().zip(&mut record.code).enumerate() {
         patch_code(patch, object, index, chunk, recorded, &record.segments, padded)?;
     }
@@ -334,7 +334,7 @@ fn patch_chunk(
             // change the generated initializer and every later passive index.
             // Test the bytes a patch would actually leave, including retained
             // relocation fields, before accepting the old segment plan.
-            if !patch.opts.relocatable
+            if !patch.opts.relocatable()
                 && !patch.opts.emit_relocs
                 && !bytes.is_empty()
                 && !chunk.tls

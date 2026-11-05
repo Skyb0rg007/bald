@@ -16,7 +16,7 @@ pub struct TwoStagePlan {
 }
 
 pub struct PreparedLink<'link> {
-    pub lld_symbol_names: Vec<(u32, &'link [u8], u8, Option<&'link input::GsymMeta>)>,
+    pub lld_symbol_names: Vec<bald_symbol_insertion::Name<'link>>,
     pub lld_member_names: Vec<(usize, input::FileRef<'link>)>,
     pub lto_undefined: Vec<bald_script_name::Name>,
     pub lto_ir: Option<Box<bald_lto_abi::IrFacts>>,

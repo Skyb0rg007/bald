@@ -2,7 +2,7 @@ use super::*;
 use bald_input_name::NameHashContext;
 use bald_input_types::{LoadedFile, MemberUnit};
 use bald_resolve_extract_chosen::Chosen;
-use bald_resolve_extract_queue::{NO_DEF, REAL_DEF, WEAK_DEF};
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::{build_lazy_table, raise_definition_state};
 
 #[test]
@@ -85,7 +85,7 @@ fn recording_multiply_provided_definitions_preserves_states_and_symbol_order() {
         table.reset_states();
         let claim = fused.ordered_claim(&table, &reference, member);
         raise_and_record_definitions(&table, symbols, |entry, state| {
-            if entry.multi() || (entry.dup() && state == WEAK_DEF) {
+            if entry.multi() || (entry.dup() && state == Definition::Weak) {
                 fused.claim_ordered_name(table.order(), member, entry.key(), claim);
             }
         })
@@ -178,8 +178,8 @@ fn on_demand_member_resolution_matches_eager_across_state_reset() {
     assert_eq!(first[3], keys_of(eager.member(1))[1]);
 
     for entry in eager.member(1).iter().flatten() {
-        raise_definition_state(entry.state(&table), REAL_DEF);
-        raise_definition_state(entry.shared_state(&table), REAL_DEF);
+        raise_definition_state(entry.state(&table), Definition::Real);
+        raise_definition_state(entry.shared_state(&table), Definition::Real);
     }
     // A lookup first performed while definitions are raised has the same
     // identity as a cached one. Neither may capture the mutable state.
@@ -191,8 +191,8 @@ fn on_demand_member_resolution_matches_eager_across_state_reset() {
     for resolved in [&eager, &on_demand, &while_defined] {
         assert_eq!(keys_of(resolved.member(0)), first);
         for entry in resolved.member(1).iter().flatten() {
-            assert_eq!(entry.regular_state(&table), NO_DEF);
-            assert_eq!(entry.state_and_members(&table).0, NO_DEF);
+            assert_eq!(entry.regular_state(&table), Definition::None);
+            assert_eq!(entry.state_and_members(&table).0, Definition::None);
         }
     }
 }
@@ -346,7 +346,7 @@ fn fused_walk_settles_a_forward_wrapped_self_reference() {
 #[test]
 fn gnu_definition_walk_skips_only_proven_unused_names() {
     use crate::symbols::{raise_and_record_definitions, raise_definitions};
-    use bald_resolve_extract_queue::COMMON_DEF;
+    use bald_resolve_lazy_table::Definition;
     use bald_resolve_lazy_table::build_lazy_table_query;
     use bald_resolve_queries::NameQueries;
     let context = NameHashContext::default();
@@ -407,12 +407,12 @@ fn gnu_definition_walk_skips_only_proven_unused_names() {
     raise_definitions(&lazy, symbols).unwrap();
     let live = lazy.entry_by_name(keys, b"live").unwrap();
     let common = lazy.entry_by_name(keys, b"common").unwrap();
-    assert_eq!(live.regular_state(&lazy), REAL_DEF);
-    assert_eq!(common.regular_state(&lazy), COMMON_DEF);
+    assert_eq!(live.regular_state(&lazy), Definition::Real);
+    assert_eq!(common.regular_state(&lazy), Definition::Common);
     lazy.reset_states();
     raise_and_record_definitions(&lazy, symbols, |_, _| {}).unwrap();
-    assert_eq!(live.regular_state(&lazy), REAL_DEF);
-    assert_eq!(common.regular_state(&lazy), COMMON_DEF);
+    assert_eq!(live.regular_state(&lazy), Definition::Real);
+    assert_eq!(common.regular_state(&lazy), Definition::Common);
     let mut missing = resolved.member(0).to_vec();
     missing[16_384] = None;
     let invalid = (syms.as_slice(), metadata.as_slice(), missing.as_slice());

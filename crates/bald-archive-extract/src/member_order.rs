@@ -1,5 +1,5 @@
 //! Archive-map walks: newly referenced forward members join the current pass.
-use crate::{Frontier, IdState, SymbolIds, mark};
+use crate::{DEFINED, Frontier, IdState, REFERENCED, SymbolIds, mark};
 use anyhow::Result;
 use rustc_hash::FxHashSet;
 use std::cmp::Reverse;
@@ -27,14 +27,14 @@ where
     anyhow::ensure!(previous.can_extend(), "cannot extend unresolved archive claims");
     let mut state = previous.bits;
     for id in defined {
-        mark(&mut state, id, 1)?;
+        mark(&mut state, id, DEFINED)?;
     }
     let mut queue: BinaryHeap<Reverse<(Key, bool)>> = BinaryHeap::new();
     let mut initial = Vec::new();
     let mut pending = Vec::new();
     for (id, force) in roots {
-        if mark(&mut state, id, 2)?
-            && (force || state[id] & 1 == 0)
+        if mark(&mut state, id, REFERENCED)?
+            && (force || state[id] & DEFINED == 0)
             && let Some((archive, offset)) = definer(id)
         {
             initial.push(((archive, 0, offset, id), force));
@@ -51,12 +51,12 @@ where
             queue.pop().map(|Reverse(entry)| entry)
         };
         let Some(((archive, pass, offset, name), force)) = next else { break };
-        if !force && state[name] & 1 != 0 {
+        if !force && state[name] & DEFINED != 0 {
             continue;
         }
         let member = (archive, offset);
         if !pulled.insert(member) {
-            if state[name] & 1 == 0 {
+            if state[name] & DEFINED == 0 {
                 unresolved_claims.push(name);
             }
             continue;
@@ -64,14 +64,14 @@ where
         let frontier = Frontier { queue: &pending, state: &state };
         let symbols = load(member, &name, &frontier)?;
         for &id in symbols.defined() {
-            mark(&mut state, id, 1)?;
+            mark(&mut state, id, DEFINED)?;
         }
-        if state[name] & 1 == 0 {
+        if state[name] & DEFINED == 0 {
             unresolved_claims.push(name);
         }
         for &id in symbols.undefined() {
-            if mark(&mut state, id, 2)?
-                && state[id] & 1 == 0
+            if mark(&mut state, id, REFERENCED)?
+                && state[id] & DEFINED == 0
                 && let Some((next_archive, next_offset)) = definer(id)
             {
                 let next_pass = if next_archive == archive { pass + usize::from(next_offset < offset) } else { 0 };

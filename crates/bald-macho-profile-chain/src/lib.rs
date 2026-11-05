@@ -7,6 +7,17 @@ pub fn present(objects: &[MachoObject]) -> bool {
     objects.iter().any(|o| o.sections.iter().any(|s| s.segname == "__LLVM" && s.sectname == "__cg_profile"))
 }
 
+/// Where an atom stands in the profile's call paths.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Atom {
+    /// Not a code atom being ordered: edges to it are ignored.
+    Excluded,
+    /// A code atom being ordered, on no path yet.
+    Candidate,
+    /// On an accepted path, so placed by it.
+    OnPath,
+}
+
 /// C3 necessarily merges each equal-sized monotone path fitting the cap.
 /// Forward, non-overlapping input indices also preserve profile discovery
 /// order for head-density ties. Other inputs return before changing `visit`.
@@ -20,12 +31,13 @@ pub fn order(object: &MachoObject<'_>, visit: &mut [AtomId], prefix: usize, cap:
     if !data.len().is_multiple_of(16) {
         return None;
     }
-    let mut state = vec![0u8; object.sections.len()];
+    let mut state = vec![Atom::Excluded; object.sections.len()];
     for atom in &visit[prefix..] {
         if atom.object().index() != 0 {
             return None;
         }
-        state[atom.section().index()] = u8::from(object.sections[atom.section().index()].is_code());
+        let code = object.sections[atom.section().index()].is_code();
+        state[atom.section().index()] = if code { Atom::Candidate } else { Atom::Excluded };
     }
     let mut nodes = Vec::with_capacity(data.len() / 16 + 1);
     let mut paths = Vec::new();
@@ -33,7 +45,7 @@ pub fn order(object: &MachoObject<'_>, visit: &mut [AtomId], prefix: usize, cap:
     for record in data.as_chunks::<16>().0 {
         let from = target(object, u32::from_le_bytes(record[..4].try_into().unwrap()))?;
         let to = target(object, u32::from_le_bytes(record[4..8].try_into().unwrap()))?;
-        if state[from] == 0 || state[to] == 0 {
+        if state[from] == Atom::Excluded || state[to] == Atom::Excluded {
             continue;
         }
         let weight = u64::from_le_bytes(record[8..].try_into().unwrap());
@@ -65,8 +77,8 @@ pub fn order(object: &MachoObject<'_>, visit: &mut [AtomId], prefix: usize, cap:
         sum = sum.checked_add(weight)?;
         previous = weight;
         nodes.push(AtomId::from_indices_unchecked(0, to));
-        state[from] = 2;
-        state[to] = 2;
+        state[from] = Atom::OnPath;
+        state[to] = Atom::OnPath;
         tail = Some(to);
     }
     let last = tail?;
@@ -74,7 +86,8 @@ pub fn order(object: &MachoObject<'_>, visit: &mut [AtomId], prefix: usize, cap:
     // Path order by tail equals head order because accepted paths are disjoint
     // and forward. This is the same discovery-index tie used by general C3.
     paths.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    let fallback: Vec<_> = visit[prefix..].iter().copied().filter(|atom| state[atom.section().index()] != 2).collect();
+    let fallback: Vec<_> =
+        visit[prefix..].iter().copied().filter(|atom| state[atom.section().index()] != Atom::OnPath).collect();
     let mut at = prefix;
     for (_, _, range) in paths {
         visit[at..at + range.len()].copy_from_slice(&nodes[range.clone()]);

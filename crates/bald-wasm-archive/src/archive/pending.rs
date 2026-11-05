@@ -87,12 +87,14 @@ impl<T> Pending<T> {
     }
 }
 
+/// Runs `operation` in a FIFO scope of `pool`, if there is one, handing it
+/// the pool and the scope together.
 pub fn scoped<'scope, R>(
     pool: Option<&rayon::ThreadPool>,
-    operation: impl FnOnce(Option<&rayon::ScopeFifo<'scope>>) -> R,
+    operation: impl FnOnce(Option<(&rayon::ThreadPool, &rayon::ScopeFifo<'scope>)>) -> R,
 ) -> R {
     match pool {
-        Some(pool) => pool.in_place_scope_fifo(|scope| operation(Some(scope))),
+        Some(pool) => pool.in_place_scope_fifo(|scope| operation(Some((pool, scope)))),
         None => operation(None),
     }
 }
@@ -106,7 +108,7 @@ mod tests {
         let gate = Arc::new(std::sync::Barrier::new(3));
         let mut pending = Pending::new(2);
         scoped(Some(&pool), |scope| {
-            let scope = scope.unwrap();
+            let scope = scope.unwrap().1;
             let first_gate = gate.clone();
             assert!(pending.insert(scope, 10, move || {
                 first_gate.wait();
@@ -128,7 +130,7 @@ mod tests {
         assert_eq!(pending.available(), 2);
         // A completed speculative error can be discarded without reporting it.
         scoped(Some(&pool), |scope| {
-            assert!(pending.insert(scope.unwrap(), 40, || Err("unselected")));
+            assert!(pending.insert(scope.unwrap().1, 40, || Err("unselected")));
         });
         assert_eq!(pending.available(), 2);
         drop(pending);
@@ -147,8 +149,8 @@ mod tests {
         pool.install(|| {
             let mut pending = Pending::new(2);
             scoped(Some(&pool), |scope| {
-                assert!(pending.insert(scope.unwrap(), 0, || 10));
-                assert!(pending.insert(scope.unwrap(), 1, || 20));
+                assert!(pending.insert(scope.unwrap().1, 0, || 10));
+                assert!(pending.insert(scope.unwrap().1, 1, || 20));
                 assert_eq!(pending.remove(&1), Some(20));
                 assert_eq!(pending.remove(&0), Some(10));
             });
@@ -162,7 +164,7 @@ mod tests {
         let mut pending = Pending::<()>::new(2);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             scoped(Some(&pool), |scope| {
-                assert!(pending.insert(scope.unwrap(), 0, || panic!("worker failure")));
+                assert!(pending.insert(scope.unwrap().1, 0, || panic!("worker failure")));
                 pending.remove(&0);
             });
         }));

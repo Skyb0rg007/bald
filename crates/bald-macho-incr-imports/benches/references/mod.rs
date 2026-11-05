@@ -4,7 +4,7 @@ use bald_input_storage::LinkStorage;
 use bald_macho_core::Arch;
 use bald_macho_incr_image::image::{Dysymtab, LinkeditData, OutputImage, Symtab};
 use bald_macho_incr_imports::{DylibSearch, validate_types};
-use bald_macho_incr_slots::NewSlots;
+use bald_macho_incr_slots::{Got, ImportSlots, LocalSlot, LocalSource, NewSlots};
 use bald_macho_incr_state::{IncrState, StateView};
 use rustc_hash::FxHashMap;
 use std::{hint::black_box, time::Instant};
@@ -36,20 +36,19 @@ pub fn run() {
             } else {
                 format!("_slot_{i:08x}").into_bytes()
             };
-            NewSlots {
-                name,
-                ordinal: 0,
-                weak: false,
-                stub: None,
-                got: 0,
-                new_got: true,
-                known: false,
-                local: (shape == "local").then_some(42),
-                local_owner: None,
-                local_new: false,
-                tlv: i % 2 == 0,
-                rebased: false,
-                objc: None,
+            let got = Got { at: 0, new: true };
+            if shape == "local" {
+                NewSlots::Local(LocalSlot { got, target: 42, rebased: false, source: LocalSource::Name(name) })
+            } else {
+                NewSlots::Import(ImportSlots {
+                    name,
+                    ordinal: 0,
+                    weak: false,
+                    known: false,
+                    stub: None,
+                    got,
+                    tlv: i % 2 == 0,
+                })
             }
         })
         .collect();

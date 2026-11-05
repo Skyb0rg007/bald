@@ -424,7 +424,6 @@ fn build_common_args<'arg>(
         llvm_grammar: _,
         cross_driver_options: _,
         information: _,
-        relocatable_seen: _,
     } = state;
     CommonArgs {
         inputs,
@@ -522,7 +521,6 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
         link_static,
         binary_format: _,
         lazy_objects: _,
-        in_group: _,
         group_depth: _,
         groups: _,
         lld_in_lib: _,

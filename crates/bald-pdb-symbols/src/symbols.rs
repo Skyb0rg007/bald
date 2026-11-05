@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use bald_error::implementation::integer_context as int_context;
+use bald_pdb_model::scope::{Nesting, ScopeEdge, scope_edge};
 use rustc_hash::FxHashMap;
 
 fn references(bytes: &mut [u8], map: &Map, at: usize, count: usize, space: Space) -> Result<()> {
@@ -148,7 +149,7 @@ pub fn append(
     let mut patches = patches.into_iter().peekable();
     let own_name = has_object_name(module);
     for (chunk_index, chunk) in module.codeview_symbols.iter().enumerate() {
-        let mut scopes: Vec<(usize, u16)> = Vec::new();
+        let mut scopes: Vec<(usize, Nesting)> = Vec::new();
         let mut input_at = 0;
         for record in types::record_iter(chunk) {
             let record = record?;
@@ -176,8 +177,8 @@ pub fn append(
             let kind = u16_at(&bytes, 2)?;
             let global_only = matches!(kind, 0x110d | 0x1113) || scopes.is_empty() && matches!(kind, 0x1107 | 0x1108);
             let here = out.len();
-            match kind {
-                0x1102 | 0x1103 | 0x110f | 0x1110 | 0x1132 | 0x114d | 0x1155 | 0x115d => {
+            match scope_edge(kind) {
+                Some(ScopeEdge::Opens(nesting)) => {
                     u32_at(&bytes, 8)?;
                     put32(&mut bytes, 4, u32::try_from(scopes.last().map_or(0, |&(at, _)| at))?);
                     put32(&mut bytes, 8, 0);
@@ -185,17 +186,14 @@ pub fn append(
                         u32_at(&bytes, 12)?;
                         put32(&mut bytes, 12, 0);
                     }
-                    scopes.push((here, kind));
+                    scopes.push((here, nesting));
                 }
-                0x0006 | 0x114e => {
+                Some(ScopeEdge::Closes(nesting)) => {
                     let (start, opener) = scopes.pop().context("unbalanced CodeView symbol scope end")?;
-                    ensure!(
-                        (kind == 0x114e) == matches!(opener, 0x114d | 0x115d),
-                        "mismatched CodeView symbol scope end"
-                    );
+                    ensure!(nesting == opener, "mismatched CodeView symbol scope end");
                     put32(out, start + 8, u32::try_from(here)?);
                 }
-                _ => {}
+                None => {}
             }
             while !bytes.len().is_multiple_of(4) {
                 bytes.push(0);

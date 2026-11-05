@@ -9,6 +9,7 @@ use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_linkedit::linkedit::SymbolOptions;
 use bald_macho_incr_place::place::Split;
+use bald_macho_incr_slots::{LocalSlot, LocalSource, NewSlots};
 use bald_macho_incr_state::StateView;
 use bald_macho_patch_snapshot::{MemberKind, MemberRecord, ObjectRecord, Snapshot};
 use bald_output_io::OutputTransaction;
@@ -218,22 +219,17 @@ pub fn patch(
             Err(bald_macho_incr_place::place::Refusal::More { pull, mut imports }) => {
                 // A member an archive gained is selected by what it defines.
                 for candidate in &mut candidates {
-                    if candidate.object.index != usize::MAX
-                        || !(candidate.defines.iter()).any(|name| imports.contains(name))
-                    {
+                    if candidate.linked.is_some() || !(candidate.defines.iter()).any(|name| imports.contains(name)) {
                         continue;
                     }
                     selected_first(&snapshot, &archives, &candidate.defines, &imports)?;
                     let dylibs = (request.context, &image, &request.dylibs);
                     bald_macho_incr_imports::unexported(dylibs, &candidate.defines, &imports)?;
                     imports.retain(|name| !candidate.defines.contains(name));
-                    candidate.object.index = state.object_count()
+                    let index = state.object_count()
                         + (changed.iter()).filter(|object| object.index >= state.object_count()).count();
-                    changed.push(Changed {
-                        index: candidate.object.index,
-                        name: candidate.object.name.clone(),
-                        data: candidate.object.data,
-                    });
+                    candidate.linked = Some(index);
+                    changed.push(Changed { index, name: candidate.name.clone(), data: candidate.data });
                     archives[candidate.archive].1[candidate.member].unlinked = None;
                 }
                 if let Some(name) = imports.iter().find(|name| unlinked_defines.contains(*name)) {
@@ -280,13 +276,9 @@ pub fn patch(
         }
     };
     if let Some(candidate) =
-        (candidates.iter()).find(|candidate| candidate.object.index == usize::MAX && candidate.selection_unknown)
+        (candidates.iter()).find(|candidate| candidate.linked.is_none() && candidate.selection_unknown)
     {
-        return Err(format!(
-            "whether a full link selects {}, which nothing needs, is not known",
-            candidate.object.name
-        )
-        .into());
+        return Err(format!("whether a full link selects {}, which nothing needs, is not known", candidate.name).into());
     }
     bald_macho_incr_objc::prepare(&mut mini, &state, &new_imports)?;
     if let Some((requested, selected)) = request.entry.zip(entry.as_deref()) {
@@ -400,7 +392,10 @@ pub fn patch(
     let (writes, fixups) = bald_macho_incr_imports::contents(&slots, &image)?;
     let mut replaced_fixups =
         bald_macho_incr_body::repair(&mini, &state, &image, &mut relocated, entry_target, init_target)?;
-    replaced_fixups.extend(slots.iter().filter(|slot| slot.local_owner.is_some()).map(|slot| (slot.got, slot.got + 8)));
+    replaced_fixups.extend(slots.iter().filter_map(|slot| match slot {
+        NewSlots::Local(LocalSlot { source: LocalSource::Symbol { .. }, got, .. }) => Some((got.at, got.at + 8)),
+        NewSlots::Local(_) | NewSlots::Import(_) | NewSlots::Objc { .. } => None,
+    }));
     let fixup_ranges = if replaced_fixups.is_empty() {
         std::borrow::Cow::Borrowed(&mini.old_ranges)
     } else {
@@ -408,7 +403,7 @@ pub fn patch(
         ranges.extend(replaced_fixups);
         std::borrow::Cow::Owned(ranges)
     };
-    if slots.iter().any(|slot| slot.objc.is_some()) {
+    if slots.iter().any(|slot| slot.objc().is_some()) {
         relocated.writes.extend(bald_macho_incr_objc::emit::geometry(&mini, &image)?);
     }
     relocated.writes.extend(writes);
@@ -501,8 +496,10 @@ pub fn patch(
             }
         }
         for slot in &mut slots {
-            if weak_imports.contains(&slot.name) {
-                slot.ordinal = -3;
+            if let NewSlots::Import(import) = slot
+                && weak_imports.contains(&import.name)
+            {
+                import.ordinal = -3;
             }
         }
         for name in &weak_imports {
@@ -661,7 +658,7 @@ pub fn patch(
     // plain-byte atom coordinates are no longer a proof of this layout.
     for member in snapshot.files.iter_mut().flat_map(|file| &mut file.members) {
         if let MemberKind::Linked(object) = &mut member.kind {
-            object.structure = 0;
+            object.structure = None;
         }
     }
     update_snapshot(&mut snapshot, changes, &archives, &renamed);
@@ -732,8 +729,9 @@ fn update_snapshot(
                         member.recorded.and_then(|index| was.get_mut(index)?.take()).map(|recorded| recorded.kind);
                     let kind = match member.unlinked {
                         Some(symbols) => MemberKind::Unlinked { symbols },
-                        None => previous
-                            .unwrap_or_else(|| MemberKind::Linked(ObjectRecord { structure: 0, sections: Vec::new() })),
+                        None => previous.unwrap_or_else(|| {
+                            MemberKind::Linked(ObjectRecord { structure: None, sections: Vec::new() })
+                        }),
                     };
                     MemberRecord {
                         name: member.name.clone(),

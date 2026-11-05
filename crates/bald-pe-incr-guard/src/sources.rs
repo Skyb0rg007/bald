@@ -50,12 +50,12 @@ pub fn update_kind(
     let initial = guard.proof.table(kind).ok_or("guard contributor directory is malformed")?;
     let mut changes = BTreeMap::new();
     for (((oi, object), layout), rows) in objects.iter().zip(layouts).zip(metadata) {
-        let mut values = if guard.active & (1 << kind) != 0 {
+        let mut values = if guard.active.table(kind) {
             metadata::values(state, object, layout, &rows[kind], kind, guard)?
         } else {
             Vec::new()
         };
-        if kind == 0 && guard.active & 1 != 0 {
+        if kind == 0 && guard.active.cf() {
             for iat in metadata::values(state, object, layout, &rows[1], 1, guard)? {
                 if let Ok(at) = guard.delay.binary_search_by_key(&iat, |row| row.0) {
                     values.push(guard.delay[at].1);
@@ -78,7 +78,7 @@ pub fn update_kind(
         }
     }
     if kind == 0
-        && guard.active & 1 != 0
+        && guard.active.cf()
         && let Some(roots) = &state.roots
     {
         let mut values = Vec::new();

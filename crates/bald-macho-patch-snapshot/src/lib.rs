@@ -60,8 +60,9 @@ pub enum MemberKind {
 }
 
 pub struct ObjectRecord {
-    /// [`fingerprint::structure`]; zero when the object cannot be patched.
-    pub structure: u64,
+    /// [`fingerprint::structure`]; None when the object cannot be patched,
+    /// which the snapshot records as 0.
+    pub structure: Option<std::num::NonZeroU64>,
     pub sections: Vec<SectionRecord>,
 }
 
@@ -146,7 +147,9 @@ impl Snapshot {
                     }
                     MemberKind::Linked(object) => {
                         out.extend_from_slice(
-                            [object.structure, object.sections.len() as u64].map(u64::to_le_bytes).as_flattened(),
+                            [object.structure.map_or(0, std::num::NonZeroU64::get), object.sections.len() as u64]
+                                .map(u64::to_le_bytes)
+                                .as_flattened(),
                         );
                         for section in &object.sections {
                             out.extend_from_slice(
@@ -210,7 +213,7 @@ impl Snapshot {
                         MemberKind::Unlinked { symbols }
                     }
                     1 => {
-                        let structure = input.word()?;
+                        let structure = std::num::NonZeroU64::new(input.word()?);
                         let sections = input.list(32, |input| {
                             let content = input.word()?;
                             let windows = input.word()?;
@@ -273,7 +276,7 @@ mod tests {
                         loading: loading::Loading::UNKNOWN,
                         providers: providers::Providers::default(),
                         kind: MemberKind::Linked(ObjectRecord {
-                            structure: 1,
+                            structure: std::num::NonZeroU64::new(1),
                             sections: vec![SectionRecord {
                                 content: 2,
                                 windows: 3,

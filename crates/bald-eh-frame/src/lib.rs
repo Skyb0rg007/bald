@@ -35,7 +35,7 @@ struct CieKey<'link> {
     relocs: Vec<(u64, GotTarget, i64)>,
 }
 fn cie_fragment(_key: &CieKey<'_>, rec: &Rec) -> Result<FragKind> {
-    let relative_at = if rec.is_cie & 2 != 0 { u32::MAX } else { 0 };
+    let relative_at = if rec.kind == RecKind::RelativeCie { u32::MAX } else { 0 };
     Ok(FragKind::Cie { relative_at })
 }
 /// One parsed record, in input order. Everything here is derivable from the
@@ -53,9 +53,34 @@ struct Rec {
     payload: u32,
     /// FDE pointer encoding, parsed once at its CIE.
     pc_enc: u8,
-    is_cie: u8,
+    kind: RecKind,
 }
 const _: [(); 16] = [(); std::mem::size_of::<Rec>()];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RecKind {
+    Fde,
+    Cie,
+    /// A CIE whose FDEs' absolute pointers are converted to PC-relative.
+    RelativeCie,
+}
+impl Rec {
+    #[inline(always)]
+    fn is_cie(&self) -> bool {
+        self.kind != RecKind::Fde
+    }
+}
+/// What parsing one section found, folded over every section.
+#[derive(Clone, Copy, Default)]
+struct Found {
+    /// Its relocations were out of order and had to be sorted.
+    unsorted: bool,
+    /// Input CFI, counted before pruning.
+    cfi: bool,
+    /// A CIE whose FDE pointers are converted to PC-relative.
+    relative: bool,
+    /// Unparsable, kept whole as GNU ld does.
+    opaque: bool,
+}
 /// Parse and lay out all input .eh_frame sections.
 ///
 /// Record parsing is per-section and runs in parallel; CIE dedup, fragment
@@ -102,9 +127,15 @@ pub fn collect_with_policy<'link>(
                 Err(_) if !policy.lld => {
                     let bytes = obj.section_bytes(section.section().index())?;
                     Ok((
-                        vec![Rec { in_off: 0, len: u32::try_from(bytes.len())?, payload: 0, pc_enc: 0, is_cie: 1 }],
+                        vec![Rec {
+                            in_off: 0,
+                            len: u32::try_from(bytes.len())?,
+                            payload: 0,
+                            pc_enc: 0,
+                            kind: RecKind::Cie,
+                        }],
                         vec![CieKey { bytes, relocs: Vec::new(), opaque: Some(section) }],
-                        8,
+                        Found { opaque: true, ..Found::default() },
                         None,
                     ))
                 }
@@ -114,15 +145,17 @@ pub fn collect_with_policy<'link>(
         .collect();
     let parsed = parsed.into_iter().collect::<Result<Vec<_>>>()?;
     let unsorted = (sections.iter().zip(&parsed))
-        .filter(|(_, (_, _, flags, _))| flags & 1 != 0)
+        .filter(|(_, (_, _, found, _))| found.unsorted)
         .map(|(&section, _)| section)
         .collect();
     let mut header = policy.header.then(Box::<bald_eh_frame_policy::HeaderPlanBuilder>::default);
-    let mut input = 0u8;
+    let mut input = Found::default();
     let parsed: Vec<_> = parsed
         .into_iter()
-        .map(|(recs, keys, flags, proof)| {
-            input |= flags & 14;
+        .map(|(recs, keys, found, proof)| {
+            input.cfi |= found.cfi;
+            input.relative |= found.relative;
+            input.opaque |= found.opaque;
             if let Some(proof) = proof {
                 header.as_mut().unwrap().append((*proof).finish());
             }
@@ -150,13 +183,13 @@ pub fn collect_with_policy<'link>(
             .map_or(bald_elf_types::SHT_PROGBITS, |s| files[s.file().index()].sections[s.section().index()].sh_type)
     };
     eh.unsorted = unsorted;
-    eh.input = bald_eh_frame_policy::input(usize::from(input & 2 != 0), policy.lld);
-    if input & 8 != 0 {
+    eh.input = bald_eh_frame_policy::input(usize::from(input.cfi), policy.lld);
+    if input.opaque {
         eh.table = bald_eh_frame_policy::Table::Omit;
     } else if policy.header {
         bald_eh_frame_plan::plan(diagnostics, &mut eh, *header.unwrap())?;
     }
-    if input & 4 != 0 {
+    if input.relative {
         bald_eh_frame_convert::prepare(files, &mut eh)?;
     }
     Ok(eh)
@@ -178,7 +211,7 @@ fn collect_parallel<'link>(
         .map(|(recs, _)| {
             let mut counts = Counts { fdes: 0, fde_bytes: 0, before_cies: Vec::new() };
             for rec in recs {
-                if rec.is_cie != 0 {
+                if rec.is_cie() {
                     counts.before_cies.push(counts.fdes);
                 } else {
                     counts.fdes += 1;
@@ -206,7 +239,7 @@ fn collect_parallel<'link>(
             let mut firsts = FxHashMap::default();
             for (offset, (recs, keys)) in part.iter().enumerate() {
                 let section = index * chunk + offset;
-                for (ordinal, rec) in recs.iter().filter(|rec| rec.is_cie != 0).enumerate() {
+                for (ordinal, rec) in recs.iter().filter(|rec| rec.is_cie()).enumerate() {
                     firsts.entry(cie_key(keys, rec)?).or_insert((section, ordinal));
                 }
             }
@@ -224,7 +257,7 @@ fn collect_parallel<'link>(
         .enumerate()
         .map(|(section, (recs, keys))| -> Result<(Vec<usize>, u64)> {
             let (mut ordinals, mut bytes) = (Vec::new(), 0u64);
-            for (ordinal, rec) in recs.iter().filter(|rec| rec.is_cie != 0).enumerate() {
+            for (ordinal, rec) in recs.iter().filter(|rec| rec.is_cie()).enumerate() {
                 if firsts[cie_key(keys, rec)?] == (section, ordinal) {
                     ordinals.push(ordinal);
                     bytes += u64::from(rec.len);
@@ -258,7 +291,7 @@ fn collect_parallel<'link>(
             let (ordinals, _) = &emitted[section];
             let cies = recs
                 .iter()
-                .filter(|rec| rec.is_cie != 0)
+                .filter(|rec| rec.is_cie())
                 .enumerate()
                 .map(|(ordinal, rec)| {
                     let emits = ordinals.binary_search(&ordinal).is_ok();
@@ -291,7 +324,7 @@ fn collect_parallel<'link>(
         .map(|(((slot, &section), (recs, keys)), plan)| -> Result<()> {
             let (mut at, mut out_off, mut seen_cies) = (0usize, plan.out_off, 0usize);
             for rec in recs {
-                let kind = if rec.is_cie != 0 {
+                let kind = if rec.is_cie() {
                     let (_, emits) = plan.cies[seen_cies];
                     seen_cies += 1;
                     if !emits {
@@ -342,7 +375,7 @@ fn collect_serial<'link>(sections: &[InputSectionId], parsed: Vec<(Vec<Rec>, Vec
         let mut keys: Vec<Option<CieKey<'link>>> = keys.into_iter().map(Some).collect();
         local_cies.clear();
         for rec in recs {
-            let kind = if rec.is_cie != 0 {
+            let kind = if rec.is_cie() {
                 let key = keys
                     .get_mut(rec.payload as usize)
                     .and_then(Option::take)
@@ -381,7 +414,6 @@ fn collect_serial<'link>(sections: &[InputSectionId], parsed: Vec<(Vec<Rec>, Vec
 }
 /// Parse one .eh_frame section into records, in input order. Pure: touches
 /// only this section, so sections can be parsed in parallel.
-/// Parsed flags retain unsorted relocations (bit 0) and input CFI before pruning (bit 1).
 fn parse_section<'link, const HEADER: bool>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
@@ -391,20 +423,21 @@ fn parse_section<'link, const HEADER: bool>(
     policy: bald_eh_frame_policy::Policy,
 ) -> Result<Parsed<'link>> {
     let relas = obj.relas_for(section.section().index())?;
-    let mut flags = 0;
-    let parse =
-        |relas, flags: &mut u8| parse_records::<HEADER>(files, resolution, placements, section, relas, policy, flags);
-    if let Some((recs, keys, proof)) = parse(relas, &mut flags)? {
-        return Ok((recs, keys, flags, proof));
+    let mut found = Found::default();
+    let parse = |relas, found: &mut Found| {
+        parse_records::<HEADER>(files, resolution, placements, section, relas, policy, found)
+    };
+    if let Some((recs, keys, proof)) = parse(relas, &mut found)? {
+        return Ok((recs, keys, found, proof));
     }
     let sorted = sorted_relas(obj, section.section().index())?;
-    flags = 1;
-    let (recs, keys, proof) = parse(&Relocations::Full(&sorted), &mut flags)?
+    found = Found { unsorted: true, ..Found::default() };
+    let (recs, keys, proof) = parse(&Relocations::Full(&sorted), &mut found)?
         .ok_or_else(|| missing("sorted relocations read as unsorted"))?;
-    Ok((recs, keys, flags, proof))
+    Ok((recs, keys, found, proof))
 }
 type ParsedRecords<'link> = (Vec<Rec>, Vec<CieKey<'link>>, Option<Box<bald_eh_frame_plan::Tracker>>);
-type Parsed<'link> = (Vec<Rec>, Vec<CieKey<'link>>, u8, Option<Box<bald_eh_frame_plan::Tracker>>);
+type Parsed<'link> = (Vec<Rec>, Vec<CieKey<'link>>, Found, Option<Box<bald_eh_frame_plan::Tracker>>);
 // No-header inputs retain only one empty optional pointer beyond the old result.
 const _: () = assert!(std::mem::size_of::<ParsedRecords<'static>>() <= 56);
 const _: () = assert!(std::mem::size_of::<Parsed<'static>>() <= 64);
@@ -417,12 +450,12 @@ fn parse_records<'link, const HEADER: bool>(
     section: InputSectionId,
     relas: &Relocations<'_>,
     policy: bald_eh_frame_policy::Policy,
-    flags: &mut u8,
+    found: &mut Found,
 ) -> Result<Option<ParsedRecords<'link>>> {
     let obj = files[section.file().index()];
     let data = obj.section_bytes(section.section().index())?;
-    *flags |= u8::from(!policy.lld && data.len() > 8) << 1;
-    let unsorted = *flags & 1 != 0;
+    found.cfi |= !policy.lld && data.len() > 8;
+    let unsorted = found.unsorted;
     let context = HEADER
         .then(|| bald_eh_frame_plan::Context::new(files, resolution, placements, section, data, policy, unsorted));
     // The end of the records walked so far. In offset order, every
@@ -489,7 +522,7 @@ fn parse_records<'link, const HEADER: bool>(
             let raw = encoding.fde();
             let relative =
                 policy.pic && !policy.lld && raw & 0x70 == 0 && matches!(raw & 15, 0 | 2 | 3 | 4 | 8 | 10 | 11 | 12);
-            *flags |= u8::from(relative) << 2;
+            found.relative |= relative;
             let pc_enc = if !relative {
                 raw
             } else if raw & 0x7f == 0 {
@@ -518,7 +551,7 @@ fn parse_records<'link, const HEADER: bool>(
                 len: record_len,
                 payload: key_index,
                 pc_enc,
-                is_cie: 1 | (u8::from(relative) << 1),
+                kind: if relative { RecKind::RelativeCie } else { RecKind::Cie },
             });
             local_cies.insert(in_off, record_index);
             let info = (in_off, key_index, pc_enc, relative);
@@ -541,7 +574,7 @@ fn parse_records<'link, const HEADER: bool>(
                     .get(&cie_off_u32)
                     .ok_or_else(|| missing_message(format!("FDE at {pos}: CIE not found at offset {cie_off}")))?;
                 let cie = &out[record as usize];
-                (cie.payload, cie.pc_enc, cie.is_cie & 2 != 0)
+                (cie.payload, cie.pc_enc, cie.kind == RecKind::RelativeCie)
             };
             // Drop FDEs whose function landed in a discarded section.
             let pc_start = pos.checked_add(8).ok_or_else(|| missing("FDE pc_begin offset overflows usize"))?;
@@ -597,7 +630,7 @@ fn parse_records<'link, const HEADER: bool>(
             if let Some(proof) = &mut proof {
                 proof.observe(context.as_ref().unwrap(), pc_start as u64, pc_enc, converted, pc_rela, *record_relas);
             }
-            out.push(Rec { in_off, len: record_len, payload: cie_index, pc_enc, is_cie: 0 });
+            out.push(Rec { in_off, len: record_len, payload: cie_index, pc_enc, kind: RecKind::Fde });
         }
     }
     // Anything left must lie past the records (after a terminator), in
@@ -606,8 +639,8 @@ fn parse_records<'link, const HEADER: bool>(
     if rest.first().is_some_and(|r| (r.r_offset as usize) < walked_end) || !rest.is_sorted_by_key(|r| r.r_offset) {
         return Ok(None);
     }
-    *flags |= u8::from(!out.is_empty()) << 1;
-    if dropped_fde && out.iter().all(|record| record.is_cie != 0) {
+    found.cfi |= !out.is_empty();
+    if dropped_fde && out.iter().all(Rec::is_cie) {
         out.clear();
         keys.clear();
     }
@@ -721,10 +754,10 @@ mod tests {
 mod fragment_tests {
     use super::*;
     fn cie(in_off: u32, len: u32, key: u32) -> Rec {
-        Rec { in_off, len, payload: key, pc_enc: 0, is_cie: 1 }
+        Rec { in_off, len, payload: key, pc_enc: 0, kind: RecKind::Cie }
     }
     fn fde(in_off: u32, len: u32, cie_index: u32, pc_enc: u8) -> Rec {
-        Rec { in_off, len, payload: cie_index, pc_enc, is_cie: 0 }
+        Rec { in_off, len, payload: cie_index, pc_enc, kind: RecKind::Fde }
     }
     fn key(bytes: &'static [u8]) -> CieKey<'static> {
         CieKey { bytes, opaque: None, relocs: Vec::new() }

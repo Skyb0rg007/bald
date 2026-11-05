@@ -49,12 +49,15 @@ fn archive_preflight_is_a_refusal_filter_and_skips_unselected_bodies() {
         };
         // Unselected bytes still need the authoritative selection/loading proof.
         assert!(fits_archive(&record, &data));
-        record.members[0].kind = MemberKind::Linked(ObjectRecord { structure: shape, sections: Vec::new() });
-        assert!(fits_archive(&record, &data));
         record.members[0].kind =
-            MemberKind::Linked(ObjectRecord { structure: shape.wrapping_add(1).max(1), sections: Vec::new() });
+            MemberKind::Linked(ObjectRecord { structure: std::num::NonZeroU64::new(shape), sections: Vec::new() });
+        assert!(fits_archive(&record, &data));
+        record.members[0].kind = MemberKind::Linked(ObjectRecord {
+            structure: std::num::NonZeroU64::new(shape.wrapping_add(1).max(1)),
+            sections: Vec::new(),
+        });
         assert!(!fits_archive(&record, &data));
-        record.members[0].kind = MemberKind::Linked(ObjectRecord { structure: 0, sections: Vec::new() });
+        record.members[0].kind = MemberKind::Linked(ObjectRecord { structure: None, sections: Vec::new() });
         assert!(fits_archive(&record, &data));
         record.members[0].name = "renamed.o".into();
         // Name churn belongs to the full proof's positional/unit matching.

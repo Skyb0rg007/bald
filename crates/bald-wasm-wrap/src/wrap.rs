@@ -117,7 +117,7 @@ pub fn apply<'a>(
     }
     // The original symbol keeps its insertion slot when --wrap redirects its
     // references. Partial links retain that original import through __real_.
-    if opts.relocatable && objects.iter().all(|object| object.symbol_ranks.is_empty()) {
+    if opts.relocatable() && objects.iter().all(|object| object.symbol_ranks.is_empty()) {
         let mut ranks = hashbrown::HashMap::new();
         for (object, &active) in objects.iter_mut().zip(active.iter()) {
             if !active {
@@ -150,7 +150,7 @@ pub fn apply<'a>(
             // calls an arbitrary function; a call to it traps here instead,
             // as to a missing weak function.
             let real = format!("__real_{name}");
-            let final_link = !opts.relocatable;
+            let final_link = !opts.relocatable();
             for (object, _) in (objects.iter_mut().zip(&*active)).filter(|(_, a)| **a && final_link) {
                 for s in &mut object.symbols {
                     if s.kind == 0 && s.undefined() && !s.local() && s.name == real {

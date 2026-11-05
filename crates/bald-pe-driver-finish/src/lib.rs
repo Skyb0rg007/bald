@@ -3,7 +3,7 @@ use bald_coff as coff;
 use bald_input_file_name::of_path as native_name;
 use bald_input_load::{InputContext, mmap_input};
 use bald_pe_driver_directives as directives;
-use bald_pe_driver_types::LinkRequest;
+use bald_pe_driver_types::{GnuBuildId, LinkRequest};
 use bald_pe_driver_types::{LoadedInputs, subsystem_id};
 use bald_pe_implib::{driver_definition_file, lld_link_definition_file, lld_link_import_library};
 use bald_pe_incr_files as relink_files;
@@ -374,7 +374,7 @@ pub fn finish<'link>(
         order: pe_args.order.clone(),
         separate_debug_directory: pe_args.no_dbg_dir_merge,
         build_id: pe_args.build_id || (!pe_args.lld_link && gnu_build_id.is_some()),
-        build_id_guid: gnu_build_id.flatten().filter(|_| !pe_args.lld_link && !ld_lld),
+        build_id_guid: gnu_build_id.and_then(GnuBuildId::guid).filter(|_| !pe_args.lld_link && !ld_lld),
         gnu_debug_directory: !pe_args.lld_link || pe_args.lld_mingw,
         debug_record: (ld_lld && (!strip_all && !strip_debug || pe_args.pdb.is_some() || gnu_build_id.is_some()))
             || (pe_args.lld_link && pe_args.debug_directory),

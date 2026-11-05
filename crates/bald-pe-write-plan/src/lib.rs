@@ -794,6 +794,14 @@ pub struct Placement {
     pub local_only: bool,
 }
 
+impl Placement {
+    /// Dropped by COMDAT selection or as a droppable section, rather than
+    /// collected by /OPT:REF: it has no address, and its definitions lost.
+    pub fn discarded(&self) -> bool {
+        self.dropped && !self.collected
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Def {
     pub rva: u64,

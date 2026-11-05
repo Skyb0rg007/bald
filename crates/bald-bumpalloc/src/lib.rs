@@ -79,8 +79,36 @@ fn bucket_size(class: usize) -> usize {
     if class <= STEP_CLASSES { class << 4 } else { 1 << (class - 117) }
 }
 
-/// 0 = uninitialized, 1 = initializing, 2 = ready, 3 = unavailable.
-static STATE: AtomicUsize = AtomicUsize::new(0);
+/// Lifecycle of the shared region, stored in `STATE`. `BASE`, `END` and `TOP`
+/// are valid only once `Ready` is published.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum RegionState {
+    Uninitialized = 0,
+    Initializing = 1,
+    Ready = 2,
+    Unavailable = 3,
+}
+
+impl RegionState {
+    #[inline]
+    fn load() -> Self {
+        match STATE.load(Ordering::Acquire) {
+            0 => Self::Uninitialized,
+            1 => Self::Initializing,
+            2 => Self::Ready,
+            _ => Self::Unavailable,
+        }
+    }
+
+    #[inline]
+    fn publish(self) {
+        STATE.store(self as usize, Ordering::Release);
+    }
+}
+
+/// Holds a `RegionState` discriminant.
+static STATE: AtomicUsize = AtomicUsize::new(RegionState::Uninitialized as usize);
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static END: AtomicUsize = AtomicUsize::new(0);
 /// Shared carve pointer; monotonically increasing within [BASE, END].
@@ -306,7 +334,15 @@ fn commit_chunk(base: usize) -> bool {
 
 #[cold]
 fn init_slow() -> bool {
-    if STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+    if STATE
+        .compare_exchange(
+            RegionState::Uninitialized as usize,
+            RegionState::Initializing as usize,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+    {
         let mut size = REGION;
         loop {
             let base = reserve_region(size);
@@ -314,32 +350,32 @@ fn init_slow() -> bool {
                 BASE.store(base, Ordering::Relaxed);
                 END.store(base + size, Ordering::Relaxed);
                 TOP.store(base, Ordering::Relaxed);
-                STATE.store(2, Ordering::Release);
+                RegionState::Ready.publish();
                 return true;
             }
             size /= 2;
             if size < REGION_MIN {
-                STATE.store(3, Ordering::Release);
+                RegionState::Unavailable.publish();
                 return false;
             }
         }
     }
     // Another thread is initializing; wait for its verdict.
     loop {
-        match STATE.load(Ordering::Acquire) {
-            2 => return true,
-            3 => return false,
-            _ => std::hint::spin_loop(),
+        match RegionState::load() {
+            RegionState::Ready => return true,
+            RegionState::Unavailable => return false,
+            RegionState::Uninitialized | RegionState::Initializing => std::hint::spin_loop(),
         }
     }
 }
 
 #[inline]
 fn ready() -> bool {
-    match STATE.load(Ordering::Acquire) {
-        2 => true,
-        3 => false,
-        _ => init_slow(),
+    match RegionState::load() {
+        RegionState::Ready => true,
+        RegionState::Unavailable => false,
+        RegionState::Uninitialized | RegionState::Initializing => init_slow(),
     }
 }
 
@@ -347,7 +383,7 @@ fn ready() -> bool {
 fn in_region(ptr: *mut u8) -> bool {
     // Publish the complete window before using either its bounds or bitmap.
     // During initialization only outside allocations can have escaped.
-    if STATE.load(Ordering::Acquire) != 2 {
+    if RegionState::load() != RegionState::Ready {
         return false;
     }
     let base = BASE.load(Ordering::Relaxed);

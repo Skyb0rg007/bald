@@ -5,7 +5,7 @@ pub mod tracking;
 use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::ExtractionInput;
-use bald_resolve_group_growing::{EagerName, SEEN, WEAK_ONLY, note_definition, note_reference};
+use bald_resolve_group_growing::{EagerEvent, Reference, SEEN, WEAK_ONLY, note_definition, note_reference};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 use deferred::Deferred;
@@ -14,7 +14,7 @@ use std::borrow::Cow;
 #[derive(Clone, Default)]
 pub struct GroupPasses<'link> {
     flags: FxHashMap<Cow<'link, [u8]>, u8>,
-    eager: Vec<(Visit, EagerName<'link>, u8)>,
+    eager: Vec<EagerEvent<'link>>,
     read: usize,
     changed: FxHashSet<(u32, u32)>,
     deferred: Option<Deferred<'link>>,
@@ -43,9 +43,7 @@ impl<'link> GroupPasses<'link> {
                 break;
             }
             let (at, name, kind) = (*at, std::mem::take(name).bytes, *kind);
-            if kind == 2 || kind == 4 {
-                self.definition(name, kind == 4);
-            } else if self.reference(name, kind) {
+            if kind.note(self.flags.entry(Cow::Borrowed(name)).or_default()) {
                 self.changed.insert(at.group_pass());
             }
             self.read += 1;
@@ -57,7 +55,7 @@ impl<'link> GroupPasses<'link> {
     fn definition(&mut self, name: &'link [u8], weak: bool) {
         note_definition(self.flags.entry(Cow::Borrowed(name)).or_default(), weak);
     }
-    fn reference(&mut self, name: &'link [u8], kind: u8) -> bool {
+    fn reference(&mut self, name: &'link [u8], kind: Reference) -> bool {
         note_reference(self.flags.entry(Cow::Borrowed(name)).or_default(), kind)
     }
 
@@ -75,7 +73,7 @@ impl<'link> GroupPasses<'link> {
         for symbol in symbols {
             if let LazySym::WeakUndef(name) = symbol {
                 let name = rename(name).unwrap_or(name);
-                self.reference(name, 3);
+                self.reference(name, Reference::Weak);
             }
         }
         for (symbol, entry) in symbols.iter().zip(entries) {
@@ -86,8 +84,11 @@ impl<'link> GroupPasses<'link> {
             };
             if (matches!(symbol, LazySym::Common(_))
                 || self.flags.get(name).is_some_and(|flags| flags & WEAK_ONLY != 0)
-                || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
-                && self.reference(name, u8::from(matches!(symbol, LazySym::Common(_))))
+                || entry.is_none_or(|entry| !entry.definition_state(lazy).is_defined()))
+                && self.reference(
+                    name,
+                    if matches!(symbol, LazySym::Common(_)) { Reference::Common } else { Reference::Strong },
+                )
             {
                 self.changed.insert(visit.group_pass());
             }
@@ -103,6 +104,7 @@ impl<'link> GroupPasses<'link> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_resolve_group_growing::{EagerName, Event};
 
     #[test]
     fn eager_events_keep_borrowed_input_spellings() {
@@ -110,7 +112,10 @@ mod tests {
         let reference = EagerName { bytes: b"reference", confirm: 0 };
         let pointers = [definition.bytes.as_ptr(), reference.bytes.as_ptr()];
         let mut passes = GroupPasses {
-            eager: vec![(Visit::default(), definition, 2), (Visit::default(), reference, 0)],
+            eager: vec![
+                (Visit::default(), definition, Event::StrongDefinition),
+                (Visit::default(), reference, Event::StrongReference),
+            ],
             ..Default::default()
         };
         assert!(passes.allows(Visit::default()));
@@ -134,7 +139,7 @@ mod tests {
         assert_eq!(passes.flags.len(), 2);
         assert_eq!(passes.changed.len(), 1);
         assert!(passes.flags.keys().all(|name| matches!(name, Cow::Borrowed(_))));
-        assert!(!passes.reference(b"need", 0));
-        assert!(passes.reference(b"different", 0));
+        assert!(!passes.reference(b"need", Reference::Strong));
+        assert!(passes.reference(b"different", Reference::Strong));
     }
 }

@@ -390,7 +390,7 @@ fn incremental_links_record_where_every_name_is() {
     assert!(atom.addr >= section.addr && atom.addr + atom.slot <= section.addr + section.cursor);
     assert!(section.cursor < section.size, "no reserve past the cursor");
     assert_eq!(state.global("_scale").unwrap().addr, atom.addr);
-    assert!(state.import("_printf").is_some_and(|import| import.stub != 0));
+    assert!(state.import("_printf").is_some_and(|import| import.stub.is_some()));
 }
 
 /// Link `inputs` incrementally to `dir/app`, with chained fixups (a macOS

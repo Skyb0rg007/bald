@@ -188,12 +188,12 @@ impl Final<'_, '_> {
             }
             index += 1;
         }
-        let combined = self.opts.pic() && !self.opts.shared_memory;
+        let combined = self.opts.pic() && !self.opts.shared_memory();
         let segment_index = segments::AddressIndex::new(self.segments);
         let data_location = |value: u64| -> Option<(u32, u64)> {
             // Cooperative threading's TLS templates stay segments of their
             // own in PIC output.
-            let template = (self.opts.cooperative_threading)
+            let template = (self.opts.cooperative_threading())
                 .then(|| segment_index.containing_or_end(value))
                 .flatten()
                 .map(|index| &self.segments[index])
@@ -485,10 +485,10 @@ impl Final<'_, '_> {
         if combined && data_offsets.len() > self.passive_data.len() {
             // The one segment at __memory_base is as aligned as its data;
             // cooperative threading's TLS templates follow it.
-            name(&mut info, segments::combined_name(self.segments, self.opts.cooperative_threading));
+            name(&mut info, segments::combined_name(self.segments, self.opts.cooperative_threading()));
             uint(&mut info, alignments[self.passive_data.len()]);
             uint(&mut info, 0);
-            for segment in (self.segments.iter()).filter(|s| self.opts.cooperative_threading && s.runtime.tls) {
+            for segment in (self.segments.iter()).filter(|s| self.opts.cooperative_threading() && s.runtime.tls) {
                 if let Some(index) = segment.runtime.index {
                     name(&mut info, &segment.name);
                     uint(&mut info, alignments[index as usize]);

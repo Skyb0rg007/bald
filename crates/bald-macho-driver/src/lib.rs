@@ -605,7 +605,7 @@ fn link_inner(
         rpaths,
         ast_paths: &macho_args.ast_paths,
         dead_strip: macho_args.dead_strip,
-        undefined_dynamic: macho_args.undefined_dynamic,
+        undefined_dynamic: macho_args.undefined.dynamic(),
         flat_namespace: macho_args.flat_namespace,
         compatibility_version: macho_args.compatibility_version,
         current_version: macho_args.current_version,

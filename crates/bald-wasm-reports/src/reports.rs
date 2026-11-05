@@ -219,7 +219,7 @@ pub fn synthetic_garbage_collection<'a>(
     provided: impl Fn(&str) -> bool,
     collected_tls: &[&'a str],
 ) {
-    if !opts.print_gc || !opts.gc || opts.relocatable {
+    if !opts.print_gc || !opts.gc || opts.relocatable() {
         return;
     }
     let undefined = || {

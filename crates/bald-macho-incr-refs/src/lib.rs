@@ -14,11 +14,12 @@ use bald_macho_incr_state::GlobalState;
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
+use bald_macho_types::pairs::{Pairing, paired_relocations};
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26, ARM64_RELOC_PAGE21,
-    ARM64_RELOC_PAGEOFF12, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_TYPE_ARM64, RelocationInfo,
-    X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1,
-    X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV, X86_64_RELOC_UNSIGNED,
+    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26, ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12,
+    ARM64_RELOC_UNSIGNED, CPU_TYPE_ARM64, RelocationInfo, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD,
+    X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV,
+    X86_64_RELOC_UNSIGNED,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -39,16 +40,10 @@ pub fn displaced(
             }
             let metadata = matches!(section.sectname.as_str(), "__eh_frame" | "__compact_unwind");
             let bytes = object.section_bytes(section);
-            let mut pending = 0;
-            let mut difference = false;
-            for &r in &section.relocs {
-                if arm && r.r_type() == ARM64_RELOC_ADDEND {
-                    pending = r.arm64_addend();
-                    continue;
-                }
-                let addend = std::mem::take(&mut pending);
-                let paired = std::mem::take(&mut difference);
-                difference = r.r_type() == if arm { ARM64_RELOC_SUBTRACTOR } else { X86_64_RELOC_SUBTRACTOR };
+            for entry in paired_relocations(&section.relocs, object.cputype) {
+                let (r, addend) = (entry.reloc, entry.addend());
+                let paired = entry.pairing == Pairing::Minuend;
+                let difference = matches!(entry.pairing, Pairing::Subtrahend(_));
                 if !r.is_extern() {
                     continue;
                 }

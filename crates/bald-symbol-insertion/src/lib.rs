@@ -2,22 +2,43 @@
 use bald_input_types::{FileRef, GsymMeta, LazySym, RawInput};
 use rustc_hash::{FxHashMap, FxHashSet};
 mod epochs;
-const DEFINED: u8 = 0;
-const LAZY: u8 = 1;
-const STRONG_UNDEF: u8 = 2;
-const WEAK_UNDEF: u8 = 3;
-fn kind(undefined: bool, weak: bool) -> u8 {
+/// How an input inserts a name into lld's symbol table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Insertion {
+    Defined = 0,
+    /// An archive member's definition, available to extract.
+    Lazy = 1,
+    StrongUndef = 2,
+    WeakUndef = 3,
+}
+impl Insertion {
+    /// The steering bit this insertion sets on its name (see `Slot`).
+    fn steering(self) -> u8 {
+        match self {
+            Self::Lazy => AVAILABLE,
+            Self::StrongUndef => DEMANDED,
+            Self::Defined | Self::WeakUndef => 0,
+        }
+    }
+}
+/// Steering bits: a name loads its first defining member once it is both
+/// available lazily and demanded by a strong reference.
+const AVAILABLE: u8 = 1;
+const DEMANDED: u8 = 2;
+const LOADS: u8 = AVAILABLE | DEMANDED;
+fn kind(undefined: bool, weak: bool) -> Insertion {
     if !undefined {
-        DEFINED
+        Insertion::Defined
     } else if weak {
-        WEAK_UNDEF
+        Insertion::WeakUndef
     } else {
-        STRONG_UNDEF
+        Insertion::StrongUndef
     }
 }
 /// (input position, name, insertion kind, the name's parse-time hashes);
 /// a 32-bit position keeps millions of these at 32 bytes.
-pub type Name<'a> = (u32, &'a [u8], u8, Option<&'a GsymMeta>);
+pub type Name<'a> = (u32, &'a [u8], Insertion, Option<&'a GsymMeta>);
 pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'a>]) -> Vec<Name<'a>> {
     use rayon::prelude::*;
     // Only the first member of an indexed archive contributes, with the
@@ -55,7 +76,7 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
         .map(|(position, unit, source)| match (unit, source) {
             (_, Source::Skip) => Vec::new(),
             (_, Source::Index(archive)) => (storage.archive_symbols(archive).into_iter().flatten())
-                .map(|name| (position, name, LAZY, None))
+                .map(|name| (position, name, Insertion::Lazy, None))
                 .collect(),
             (RawInput::Object(file), Source::Own) => {
                 let symbols = &file.symbols[file.first_global..];
@@ -69,7 +90,7 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
                 (member.syms.iter().enumerate())
                     .filter_map(|(at, s)| match s {
                         LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) => {
-                            Some((position, *n, LAZY, meta(at)))
+                            Some((position, *n, Insertion::Lazy, meta(at)))
                         }
                         LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
                     })
@@ -82,7 +103,7 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
                 // names without steering archive extraction during replay.
                 names.extend(dso.refs.iter().filter(|r| r.symbol_index != 0).map(|r| (r.symbol_index, r.name)));
                 names.sort_unstable_by_key(|&(index, _)| index);
-                names.into_iter().map(|(_, name)| (position, name, DEFINED, None)).collect()
+                names.into_iter().map(|(_, name)| (position, name, Insertion::Defined, None)).collect()
             }
             (RawInput::Lto(_), Source::Own) => Vec::new(),
         })
@@ -154,9 +175,9 @@ pub fn plan<'m, 'a>(
             && !symbol.is_undef()
         {
             let defined = file.sym_name(symbol);
-            return names
-                .iter()
-                .any(|&(position, name, kind, _)| kind == LAZY && position as usize <= *at && name == defined);
+            return names.iter().any(|&(position, name, kind, _)| {
+                kind == Insertion::Lazy && position as usize <= *at && name == defined
+            });
         }
         false
     };
@@ -223,7 +244,7 @@ pub fn plan<'m, 'a>(
     for root in roots {
         let key = interned(id(root), root);
         if key != NONE {
-            table.slots[key as usize].demanded = true;
+            table.slots[key as usize].steering |= DEMANDED;
         }
     }
     RankPlan { table, keys, names, members, member_keys: Some(member_keys) }
@@ -309,11 +330,11 @@ struct Slot {
     rank: u32,
     /// The first member defining it, or `NONE`.
     definition: u32,
-    available: bool,
-    demanded: bool,
+    /// `AVAILABLE` and `DEMANDED` bits, as the parallel replay folds them.
+    steering: u8,
 }
 impl Slot {
-    const EMPTY: Self = Self { rank: NONE, definition: NONE, available: false, demanded: false };
+    const EMPTY: Self = Self { rank: NONE, definition: NONE, steering: 0 };
 }
 struct Table {
     slots: Vec<Slot>,
@@ -335,7 +356,7 @@ struct IdReplay<'m, 'a> {
     members: &'m [(usize, FileRef<'a>)],
     member_keys: &'m [Vec<u32>],
     emitted: Vec<bool>,
-    pending: Vec<(u32, u8)>,
+    pending: Vec<(u32, Insertion)>,
 }
 impl IdReplay<'_, '_> {
     fn expand(&mut self, index: usize, table: &mut Table) {
@@ -359,13 +380,9 @@ impl IdReplay<'_, '_> {
                 continue;
             }
             let slot = &mut table.slots[key as usize];
-            if kind == LAZY {
-                slot.available = true;
-            }
-            if kind == STRONG_UNDEF {
-                slot.demanded = true;
-            }
-            if (kind == LAZY || kind == STRONG_UNDEF) && slot.available && slot.demanded {
+            let bit = kind.steering();
+            slot.steering |= bit;
+            if bit != 0 && slot.steering == LOADS {
                 let index = slot.definition;
                 if index != NONE && self.members[index as usize].0 <= position {
                     self.expand(index as usize, table);

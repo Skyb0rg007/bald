@@ -7,10 +7,20 @@ use bald_input_types::{FileRef, GlobalId, InputSectionId};
 use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
 
+/// How many live references a marker has seen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    Unseen,
+    /// The first, which GNU ld ignores.
+    Ignored,
+    /// A second: the marker's owner is retained.
+    Retained,
+}
+
 /// Cold marker state; ordinary GC records retain their compact representation.
 pub struct References<'a, 'link> {
     pending: Vec<InputSectionId>,
-    markers: FxHashMap<GlobalId, (Option<InputSectionId>, u8)>,
+    markers: FxHashMap<GlobalId, (Option<InputSectionId>, Seen)>,
     retained: Vec<InputSectionId>,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
@@ -32,7 +42,7 @@ impl<'a, 'link> References<'a, 'link> {
             markers: markers
                 .markers
                 .iter()
-                .map(|&(global, name)| (global, (markers.targets[name as usize].first().copied(), 0)))
+                .map(|&(global, name)| (global, (markers.targets[name as usize].first().copied(), Seen::Unseen)))
                 .collect(),
             retained: Vec::new(),
             files,
@@ -65,19 +75,21 @@ impl<'a, 'link> References<'a, 'link> {
                 else {
                     continue;
                 };
-                let Some((owner, count)) = markers.get_mut(global) else {
+                let Some((owner, seen)) = markers.get_mut(global) else {
                     continue;
                 };
-                if *count < 2 {
-                    *count += 1;
-                    if *count == 2
-                        && let Some(owner) = *owner
-                    {
-                        retained.push(owner);
-                        if mark(owner) {
-                            newly_live.push(owner);
+                match *seen {
+                    Seen::Unseen => *seen = Seen::Ignored,
+                    Seen::Ignored => {
+                        *seen = Seen::Retained;
+                        if let Some(owner) = *owner {
+                            retained.push(owner);
+                            if mark(owner) {
+                                newly_live.push(owner);
+                            }
                         }
                     }
+                    Seen::Retained => {}
                 }
             }
             false

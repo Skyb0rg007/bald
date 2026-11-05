@@ -23,7 +23,7 @@ pub fn hashed(state: &State) -> Option<[u8; 16]> {
         let owners = order.owners.as_deref()?;
         let mut selected = 0;
         for original in &state.objects {
-            if original.name == "<removed>" {
+            if original.is_removed() {
                 continue;
             }
             let object = if matches!(original.name.as_str(), "<auto-import>" | "<incremental>") {
@@ -39,7 +39,7 @@ pub fn hashed(state: &State) -> Option<[u8; 16]> {
             return None;
         }
     } else {
-        for object in state.objects.iter().filter(|o| o.name != "<removed>") {
+        for object in state.objects.iter().filter(|o| !o.is_removed()) {
             hash.object(&object.name, &object.digest);
         }
     }

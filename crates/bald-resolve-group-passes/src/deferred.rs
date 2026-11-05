@@ -1,7 +1,7 @@
 //! First visits always qualify; replay name flags only when a group rescans.
 use super::GroupPasses;
 use bald_input_types::LazySym;
-use bald_resolve_group_growing::{WEAK_ONLY, note_definition, note_reference};
+use bald_resolve_group_growing::{Event, Reference, WEAK_ONLY, note_reference};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
 use std::borrow::Cow;
@@ -12,7 +12,16 @@ mod tests;
 #[derive(Clone, Default)]
 pub(super) struct Deferred<'link> {
     frontier: usize,
-    events: Vec<(usize, Visit, &'link [u8], u8)>,
+    events: Vec<(usize, Visit, &'link [u8], Replayed)>,
+}
+
+/// An event replayed once a group rescans.
+#[derive(Clone, Copy)]
+enum Replayed {
+    Eager(Event),
+    /// A strong reference whose name was already defined when its member
+    /// was extracted: it grows the list only for a name seen weakly so far.
+    DefinedReference,
 }
 
 impl<'link> GroupPasses<'link> {
@@ -47,16 +56,18 @@ impl<'link> GroupPasses<'link> {
         while self.read < frontier {
             let (at, name, kind) = &mut self.eager[self.read];
             let (at, name, kind) = (*at, std::mem::take(name).bytes, *kind);
-            self.replay_event(at, name, kind);
+            self.replay_event(at, name, Replayed::Eager(kind));
             self.read += 1;
         }
     }
 
-    fn replay_event(&mut self, at: Visit, name: &'link [u8], kind: u8) {
+    fn replay_event(&mut self, at: Visit, name: &'link [u8], kind: Replayed) {
         let flags = self.flags.entry(Cow::Borrowed(name)).or_default();
-        if kind == 2 || kind == 4 {
-            note_definition(flags, kind == 4);
-        } else if (kind != 5 || *flags & WEAK_ONLY != 0) && note_reference(flags, if kind == 5 { 0 } else { kind }) {
+        let grows = match kind {
+            Replayed::Eager(event) => event.note(flags),
+            Replayed::DefinedReference => *flags & WEAK_ONLY != 0 && note_reference(flags, Reference::Strong),
+        };
+        if grows {
             self.changed.insert(at.group_pass());
         }
     }
@@ -73,18 +84,23 @@ impl<'link> GroupPasses<'link> {
             return false;
         };
         let mut add = |name, kind| deferred.events.push((deferred.frontier, visit, name, kind));
+        let event = Replayed::Eager;
         for symbol in symbols {
             if let LazySym::WeakUndef(name) = symbol {
-                add(rename(name).unwrap_or(name), 3);
+                add(rename(name).unwrap_or(name), event(Event::WeakReference));
             }
         }
         for (symbol, entry) in symbols.iter().zip(entries) {
             match symbol {
-                LazySym::Common(name) => add(name, 1),
+                LazySym::Common(name) => add(name, event(Event::Common)),
                 LazySym::StrongUndef(name) => {
                     // Freeze the lazy state at extraction time. Weak-only
                     // promotion still depends on the preceding replayed flags.
-                    let kind = if entry.is_none_or(|entry| entry.definition_state(lazy) == 0) { 0 } else { 5 };
+                    let kind = if entry.is_none_or(|entry| !entry.definition_state(lazy).is_defined()) {
+                        event(Event::StrongReference)
+                    } else {
+                        Replayed::DefinedReference
+                    };
                     add(rename(name).unwrap_or(name), kind);
                 }
                 LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => {}
@@ -92,7 +108,14 @@ impl<'link> GroupPasses<'link> {
         }
         for symbol in symbols {
             if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol {
-                add(name, if matches!(symbol, LazySym::Def(_)) { 4 } else { 2 });
+                add(
+                    name,
+                    event(if matches!(symbol, LazySym::Def(_)) {
+                        Event::WeakDefinition
+                    } else {
+                        Event::StrongDefinition
+                    }),
+                );
             }
         }
         true

@@ -129,7 +129,7 @@ fn publish(
         return Ok(());
     }
     if let Some(staged) = staged {
-        debug_assert!(opts.build_id.is_none() && !opts.relocatable);
+        debug_assert!(opts.build_id.is_none() && !opts.relocatable());
         return staged.finish(&bytes, &opts.output);
     }
     if opts.output.as_os_str() == "-" {

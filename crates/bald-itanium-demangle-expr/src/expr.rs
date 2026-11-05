@@ -1,7 +1,7 @@
 //! Expressions: template arguments, `decltype`, array bounds and literals.
 
 use bald_itanium_demangle_ast::{Id, Kind, NULLPTR, operator_info};
-use bald_itanium_demangle_parse::{Parser, R};
+use bald_itanium_demangle_parse::{Parser, R, UnresolvedSpelling};
 
 use crate::mangled_name;
 
@@ -98,10 +98,10 @@ fn unresolved_name(p: &mut Parser<'_>) -> R<Id> {
     }
     let c = p.peek();
     let scope = if !p.llvm
-        && p.unresolved_state != 0
+        && p.unresolved_spelling != UnresolvedSpelling::Old
         && (c.is_ascii_digit() || c.is_ascii_lowercase() || matches!(c, b'C' | b'U' | b'L'))
     {
-        p.unresolved_state = -1;
+        p.unresolved_spelling = UnresolvedSpelling::CurrentUsed;
         // libiberty goes on without a scope when the prefix fails.
         let prefix = p.prefix(false);
         p.check(b'E');

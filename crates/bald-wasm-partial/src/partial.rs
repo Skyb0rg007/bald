@@ -11,7 +11,7 @@ pub fn link<'a>(
     defs: &bald_wasm_definitions::definitions::Definitions<'a>,
     roots: &[String],
 ) -> Result<bald_wasm_output::output::Linked> {
-    if opts.cooperative_threading {
+    if opts.cooperative_threading() {
         for (object, _) in objects.iter().zip(active).filter(|(_, live)| **live) {
             ensure!(
                 !object.symbols.iter().any(|s| s.kind == 2
@@ -81,7 +81,7 @@ fn check_position_independence(
     active: &[bool],
     defs: &bald_wasm_definitions::definitions::Definitions<'_>,
 ) -> Result<()> {
-    if !(opts.shared || opts.import_dynamic) {
+    if !(opts.shared() || opts.import_dynamic()) {
         return Ok(());
     }
     let mut errors = Vec::new();
@@ -100,7 +100,7 @@ fn check_position_independence(
                 let symbol = &object.symbols[rel.index()];
                 let undefined = symbol.undefined()
                     && (defs.get(symbol.name)).is_none_or(|&(o, s)| objects[o].symbols[s].undefined());
-                if opts.shared || undefined {
+                if opts.shared() || undefined {
                     errors.push(format!(
                         "{}: relocation R_WASM_{kind} cannot be used against symbol `{}`; \
                          recompile with -fPIC",

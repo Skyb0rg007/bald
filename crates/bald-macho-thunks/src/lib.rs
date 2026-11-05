@@ -13,7 +13,8 @@ use bald_macho_core::{MachoPlacements, OutSec};
 use bald_macho_ids::{AtomId, InputSymbolId, ObjectId, OutputSectionId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
-use bald_macho_types::{ARM64_RELOC_ADDEND, ARM64_RELOC_BRANCH26};
+use bald_macho_types::ARM64_RELOC_BRANCH26;
+use bald_macho_types::pairs::paired_relocations;
 
 pub const THUNK_SIZE: u64 = 12;
 
@@ -112,14 +113,9 @@ struct Site {
 
 fn sites(object: &MachoObject, object_names: &ObjectNames, atom: AtomId) -> Vec<Site> {
     let mut sites = Vec::new();
-    let mut addend = 0;
     let section = &object.sections[atom.section().index()];
-    for (index, relocation) in section.relocs.iter().enumerate() {
-        if relocation.r_type() == ARM64_RELOC_ADDEND {
-            addend = relocation.arm64_addend();
-            continue;
-        }
-        let addend = std::mem::take(&mut addend);
+    for paired in paired_relocations(&section.relocs, object.cputype) {
+        let (index, relocation, addend) = (paired.index, paired.reloc, paired.addend());
         if relocation.r_type() != ARM64_RELOC_BRANCH26 {
             continue;
         }

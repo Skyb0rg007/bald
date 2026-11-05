@@ -13,13 +13,13 @@ use bald_macho_names::{NameId, ObjectNames};
 use bald_macho_reloc_target::{
     RelocTargetContext, check_literal_target, own_reloc_target, reloc_target, section_in_addr,
 };
+use bald_macho_types::pairs::{Pairing, paired_relocations};
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21,
+    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21,
     ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT,
-    ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED,
-    CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED,
-    X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV,
-    X86_64_RELOC_UNSIGNED,
+    ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED, CPU_TYPE_X86_64,
+    RelocationInfo, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED,
+    X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, X86_64_RELOC_UNSIGNED,
 };
 
 /// Link-wide tables shared by every per-section relocation job.
@@ -237,34 +237,29 @@ pub fn apply_relocs_arm64(
     let out_base = out_secs[pl.out_sec.index()].offset as u64 + pl.offset;
     let out_addr = out_secs[pl.out_sec.index()].addr + pl.offset;
 
-    // ARM64_RELOC_ADDEND carries an explicit addend for the *next* relocation.
-    let mut pending_addend: i64 = 0;
-
     // Process in FILE order: a pair's pseudo-entry (ADDEND, SUBTRACTOR)
-    // precedes its partner in array order, not by address.
-    let relocs = &sec.relocs;
-    let mut idx = 0;
-    while idx < relocs.len() {
-        let r = relocs[idx];
+    // precedes its partner in array order, not by address. An
+    // ARM64_RELOC_ADDEND carries an explicit addend for the *next* relocation.
+    for paired in paired_relocations(&sec.relocs, obj.cputype) {
+        let (idx, r) = (paired.index, paired.reloc);
         let rtype = r.r_type();
-
-        if rtype == ARM64_RELOC_ADDEND {
-            pending_addend = r.arm64_addend();
-            idx += 1;
-            continue;
-        }
+        let pending_addend = paired.addend();
+        let minuend = match paired.pairing {
+            Pairing::Single => None,
+            Pairing::Subtrahend(minuend) => Some(minuend),
+            // Applied with its SUBTRACTOR.
+            Pairing::Minuend => continue,
+        };
 
         if r.is_extern()
             && obj.sym_name(&obj.symbols[r.symbolnum() as usize]).starts_with(b"___dtrace_")
             && dtrace(out, (out_base as i64 + r.r_address as i64) as usize, obj, r, true)?
         {
-            pending_addend = 0;
-            idx += 1;
             continue;
         }
         // ARM64_RELOC_SUBTRACTOR is a pair: (SUBTRACTOR from, UNSIGNED to).
-        if rtype == ARM64_RELOC_SUBTRACTOR {
-            let r2 = *relocs.get(idx + 1).context("ARM64_RELOC_SUBTRACTOR without its paired relocation")?;
+        if let Some(minuend) = minuend {
+            let r2 = minuend.context("ARM64_RELOC_SUBTRACTOR without its paired relocation")?;
             let span = subtractor_span(&target_context, oi, sec, r, r2)?;
             let field = (out_base as i64 + r.r_address as i64) as usize;
             // The pair's addend lives IN the field. An FDE's pc_begin, for
@@ -276,8 +271,6 @@ pub fn apply_relocs_arm64(
                 w => bail!("{}: SUBTRACTOR width {w}", obj.name),
             }
             context.apply_subtractor(out, field, oi, (r, r2), span, pending_addend)?;
-            pending_addend = 0;
-            idx += 2;
             continue;
         }
 
@@ -294,8 +287,6 @@ pub fn apply_relocs_arm64(
             }
             (Some(_), ARM64_RELOC_UNSIGNED | ARM64_RELOC_AUTHENTICATED_POINTER) => {
                 // Bound by dyld; leave the field (dyld writes symbol + addend).
-                pending_addend = 0;
-                idx += 1;
                 continue;
             }
             _ => None,
@@ -352,7 +343,6 @@ pub fn apply_relocs_arm64(
             None => reloc_target(&target_context, oi, r)?,
         };
         let addend = pending_addend;
-        pending_addend = 0;
         let field = (out_base as i64 + r.r_address as i64) as usize;
         let p = out_addr + r.r_address as u64; // address of the field being patched
         // `symbol + addend` is resolved through the atom that actually holds
@@ -473,7 +463,6 @@ pub fn apply_relocs_arm64(
                 return Err(bald_error::unsupported(format!("{}: unsupported arm64 reloc type {other}", obj.name)));
             }
         }
-        idx += 1;
     }
     Ok(())
 }
@@ -494,28 +483,29 @@ pub fn apply_relocs_x86_64(
     let out_base = out_secs[pl.out_sec.index()].offset as u64 + pl.offset;
     let out_addr = out_secs[pl.out_sec.index()].addr + pl.offset;
     // File order, for the pairing reason documented in apply_relocs_arm64.
-    let relocs = &sec.relocs;
-
-    let mut idx = 0;
-    while idx < relocs.len() {
-        let r = relocs[idx];
+    for paired in paired_relocations(&sec.relocs, obj.cputype) {
+        let r = paired.reloc;
         let rtype = r.r_type();
         let field = (out_base as i64 + r.r_address as i64) as usize;
+        let minuend = match paired.pairing {
+            Pairing::Single => None,
+            Pairing::Subtrahend(minuend) => Some(minuend),
+            // Applied with its SUBTRACTOR.
+            Pairing::Minuend => continue,
+        };
 
         if r.is_extern()
             && obj.sym_name(&obj.symbols[r.symbolnum() as usize]).starts_with(b"___dtrace_")
             && dtrace(out, field, obj, r, false)?
         {
-            idx += 1;
             continue;
         }
         // SUBTRACTOR pair (SUBTRACTOR from, then UNSIGNED to): to - from.
-        if rtype == X86_64_RELOC_SUBTRACTOR {
-            let r2 = *relocs.get(idx + 1).context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
+        if let Some(minuend) = minuend {
+            let r2 = minuend.context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
             let span = subtractor_span(&target_context, oi, sec, r, r2)?;
             unsigned_width(r, &obj.name)?;
             context.apply_subtractor(out, field, oi, (r, r2), span, 0)?;
-            idx += 2;
             continue;
         }
 
@@ -531,7 +521,6 @@ pub fn apply_relocs_x86_64(
             (Some(n), X86_64_RELOC_BRANCH) if zero_branch_addend => Some(imports.stub[&n]),
             (Some(n), X86_64_RELOC_GOT_LOAD | X86_64_RELOC_GOT) => Some(imports.got[&n]),
             (Some(_), X86_64_RELOC_UNSIGNED) => {
-                idx += 1;
                 continue; // bound by dyld
             }
             _ => None,
@@ -674,7 +663,6 @@ pub fn apply_relocs_x86_64(
                 return Err(bald_error::unsupported(format!("{}: unsupported x86-64 reloc type {other}", obj.name)));
             }
         }
-        idx += 1;
     }
     Ok(())
 }

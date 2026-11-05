@@ -117,34 +117,48 @@ fn decode(insn: u32, mask: &mut u32, regs: &mut [u32; 3], count: &mut usize) -> 
     }
 }
 
+/// Where the scan is: between sequences, or after the FMAC/DS instruction
+/// at `first`, watching for an instruction that overwrites its inputs.
+#[derive(Clone, Copy)]
+enum Window {
+    Idle,
+    /// Vector mode: two more instructions to watch.
+    Vector {
+        first: usize,
+    },
+    /// The last instruction to watch.
+    Last {
+        first: usize,
+    },
+}
+
 /// Call `f` with each offset in the ARM code `bytes[start..end]` whose
 /// instruction needs a veneer, as GNU ld's state machine finds them.
 pub fn scan(bytes: &[u8], (start, end): (usize, usize), vector: bool, big: bool, mut f: impl FnMut(usize)) {
     let end = end.min(bytes.len());
-    let (mut state, mut first, mut regs, mut count) = (0, 0, [0; 3], 0);
+    let (mut window, mut regs, mut count) = (Window::Idle, [0; 3], 0);
     let mut i = start;
     while i + 4 <= end {
         let insn = word(bytes, i, big);
         let mut next = i + 4;
         let mut mask = 0;
         let (mut other, mut other_count) = ([0; 3], 0);
-        match state {
-            0 => {
+        match window {
+            Window::Idle => {
                 let pipe = decode(insn, &mut mask, &mut regs, &mut count);
                 if matches!(pipe, Pipe::Fmac | Pipe::Ds) {
-                    state = if vector { 1 } else { 2 };
-                    first = i;
+                    window = if vector { Window::Vector { first: i } } else { Window::Last { first: i } };
                 }
             }
-            _ => {
+            Window::Vector { first } | Window::Last { first } => {
                 let pipe = decode(insn, &mut mask, &mut other, &mut other_count);
                 if pipe != Pipe::Bad && antidependency(mask, &regs[..count]) {
                     f(first);
-                    state = 0;
-                } else if state == 1 {
-                    state = 2;
+                    window = Window::Idle;
+                } else if let Window::Vector { first } = window {
+                    window = Window::Last { first };
                 } else {
-                    state = 0;
+                    window = Window::Idle;
                     next = first + 4;
                 }
             }

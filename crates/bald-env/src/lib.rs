@@ -3,7 +3,7 @@
 //! Bald snapshots ordinary controls at process entry and passes those values
 //! through the linker.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Eq, PartialEq)]
@@ -63,23 +63,33 @@ pub fn layout() -> LayoutConfig {
     LayoutConfig { aarch64_branch_range: aarch64_branch_range() }
 }
 
+/// What `RAYON_NUM_THREADS` asks for.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct WorkerConfig {
-    threads: Option<usize>,
-    configured: bool,
+pub struct WorkerConfig(Workers);
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Workers {
+    #[default]
+    Unset,
+    /// Set, but not to a positive count.
+    Invalid,
+    Threads(usize),
 }
 
 impl WorkerConfig {
     pub fn threads(self) -> Option<usize> {
-        self.threads
+        match self.0 {
+            Workers::Threads(threads) => Some(threads),
+            Workers::Unset | Workers::Invalid => None,
+        }
     }
 
     pub fn configured(self) -> bool {
-        self.configured
+        self.0 != Workers::Unset
     }
 
     pub fn invalid(self) -> bool {
-        self.configured && self.threads.is_none()
+        self.0 == Workers::Invalid
     }
 }
 
@@ -88,10 +98,11 @@ pub fn workers() -> WorkerConfig {
 }
 
 fn worker_config_value(raw: Option<OsString>) -> WorkerConfig {
-    let configured = raw.is_some();
-    let threads =
-        raw.as_deref().and_then(OsStr::to_str).and_then(|value| value.parse().ok()).filter(|&threads| threads > 0);
-    WorkerConfig { threads, configured }
+    let Some(raw) = raw else {
+        return WorkerConfig(Workers::Unset);
+    };
+    let threads = raw.to_str().and_then(|value| value.parse().ok()).filter(|&threads| threads > 0);
+    WorkerConfig(threads.map_or(Workers::Invalid, Workers::Threads))
 }
 
 /// The AArch64 `b`/`bl` reach. Tests may narrow it to force veneers and
@@ -182,10 +193,7 @@ mod tests {
     #[test]
     fn worker_count_requires_a_valid_positive_integer() {
         assert_eq!(worker_config_value(None), WorkerConfig::default());
-        assert_eq!(
-            worker_config_value(Some(OsString::from("12"))),
-            WorkerConfig { threads: Some(12), configured: true }
-        );
+        assert_eq!(worker_config_value(Some(OsString::from("12"))), WorkerConfig(Workers::Threads(12)));
         for invalid in ["", "not-a-number", "0", "-4"] {
             assert!(worker_config_value(Some(OsString::from(invalid))).invalid());
         }

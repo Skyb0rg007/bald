@@ -30,10 +30,75 @@ pub struct Table {
     pub capacity: u32,
 }
 
+/// The guard policies a link enabled: one per table of `Guard::tables`,
+/// in its order, and whether SafeSEH was forced off. The state file stores
+/// them as one byte, bit `kind` for each table and bit 5 for no-SEH.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Policies(u8);
+
+impl Policies {
+    pub const FIDS: usize = 0;
+    pub const IAT: usize = 1;
+    pub const LONGJMP: usize = 2;
+    pub const EHCONT: usize = 3;
+    pub const SAFESEH: usize = 4;
+    const NO_SEH: u8 = 1 << 5;
+    const TABLES: u8 = (1 << 5) - 1;
+
+    /// Control flow guard enables the FID and IAT tables, and with them
+    /// optionally the longjmp and EH continuation tables.
+    pub fn new(cf: Option<(bool, bool)>, safe_seh: bool) -> Self {
+        let tables = [
+            (cf.is_some(), Self::FIDS),
+            (cf.is_some(), Self::IAT),
+            (cf.is_some_and(|(longjmp, _)| longjmp), Self::LONGJMP),
+            (cf.is_some_and(|(_, ehcont)| ehcont), Self::EHCONT),
+            (safe_seh, Self::SAFESEH),
+        ];
+        Self(tables.into_iter().filter(|&(on, _)| on).fold(0, |bits, (_, kind)| bits | 1 << kind))
+    }
+
+    /// Decode the stored byte, rejecting unknown bits.
+    pub fn from_bits(bits: u8) -> Option<Self> {
+        (bits & !(Self::TABLES | Self::NO_SEH) == 0).then_some(Self(bits))
+    }
+
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// Whether table `kind` (`Policies::FIDS`..=`Policies::SAFESEH`) is enabled.
+    pub fn table(self, kind: usize) -> bool {
+        self.0 & (1 << kind) != 0
+    }
+
+    /// Whether control flow guard is on: its FID table is enabled.
+    pub fn cf(self) -> bool {
+        self.table(Self::FIDS)
+    }
+
+    pub fn any_table(self) -> bool {
+        self.0 & Self::TABLES != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether the link forced SafeSEH off.
+    pub fn no_seh(self) -> bool {
+        self.0 & Self::NO_SEH != 0
+    }
+
+    pub fn force_no_seh(&mut self) {
+        self.0 |= Self::NO_SEH;
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guard<'a> {
-    /// Enabled policies: FIDs, IAT, longjmp, EH continuation, SafeSEH.
-    pub active: u8,
+    /// Enabled policies.
+    pub active: Policies,
     /// Table/count globals owned by the linker, plus GuardFlags bit 10.
     pub owned: u16,
     pub flags: u32,
@@ -107,7 +172,7 @@ impl<'a> Guard<'a> {
         let Some(value) = value else {
             return;
         };
-        out.push(value.active);
+        out.push(value.active.bits());
         out.extend_from_slice(&value.owned.to_le_bytes());
         out.extend_from_slice(&value.flags.to_le_bytes());
         for table in value.tables {
@@ -168,10 +233,10 @@ impl<'a> Guard<'a> {
         if !c.flag()? {
             return Some(None);
         }
-        let active = c.array::<1>()?[0];
+        let active = Policies::from_bits(c.array::<1>()?[0])?;
         let owned = u16::from_le_bytes(c.array()?);
         let flags = u32::from_le_bytes(c.array()?);
-        if active & !63 != 0 || owned & !2047 != 0 {
+        if owned & !2047 != 0 {
             return None;
         }
         let mut tables = [Table::default(); 5];

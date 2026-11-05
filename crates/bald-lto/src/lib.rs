@@ -820,6 +820,9 @@ impl<'link> LtoPlugin<'link> {
         });
         self.onload_complete = false;
 
+        // The hooks point into the library about to be unloaded: a later
+        // `claim` or `finish` must fail rather than call into unmapped code.
+        self.hooks = Hooks::default();
         let dl = std::mem::replace(&mut self.dl, ptr::null_mut());
         // SAFETY: `dl` is the non-null handle uniquely owned by this plugin;
         // it was replaced before closing to make teardown idempotent.

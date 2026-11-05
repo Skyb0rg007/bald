@@ -24,3 +24,13 @@ fn yaml_document_names_are_found_even_after_targets() {
     assert!(!policy.matches("[x86_64-macos]", 1));
     assert!(!policy.matches("[arm64-macos]", 0));
 }
+
+#[test]
+fn yaml_document_names_ignore_leading_blank_and_comment_lines() {
+    // The parser skips blank records, so a leading comment does not open a
+    // document of its own: `---` still starts document 0.
+    let text =
+        "# a comment\n\n--- !tapi-tbd\ntargets: [arm64-macos]\ninstall-name: /usr/lib/system/libsystem_kernel.dylib\n";
+    let policy = Yaml::new(text, Some("arm64-ios"), false);
+    assert!(policy.matches("[arm64-macos]", 0));
+}

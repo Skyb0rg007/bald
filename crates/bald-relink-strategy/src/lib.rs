@@ -2,6 +2,7 @@
 //! never substitute for the relink cache's input/output correctness proofs.
 use bald_args_types::Args;
 use bald_cache_path_policy::{CachePaths, opened::Inputs as OpenedInputs};
+use bald_input_cache_format::recorded::RecordedCommand;
 use bald_input_cache_notes::DecodedCacheNotes;
 use bald_input_cache_state::{CacheCommit, CacheHandles};
 use bald_input_format::InputFormat;
@@ -30,6 +31,26 @@ impl Snapshot {
     }
 }
 
+/// How this link is executed and what its teardown records.
+enum Route {
+    /// A full link that refreshes the primary cache.
+    Full,
+    /// A full link after a skipped refresh: teardown also counts a recovery.
+    Recovery,
+    /// Cache preparation deferred: the link records a compact null proof
+    /// and the inputs it read, for the next link's census.
+    Cold { inputs: Vec<inputs::Record> },
+}
+
+impl Route {
+    fn cold(&self) -> bool {
+        match self {
+            Self::Cold { .. } => true,
+            Self::Full | Self::Recovery => false,
+        }
+    }
+}
+
 pub struct Strategy<'link> {
     cache: CacheCommit<'link>,
     path: Option<PathBuf>,
@@ -40,12 +61,10 @@ pub struct Strategy<'link> {
     before_null: Option<u64>,
     rebound: Option<(u64, u64)>,
     work: u64,
-    cold: bool,
+    route: Route,
     capture_layout: bool,
-    recovery: bool,
     fast: bool,
     previous_fast: bool,
-    cold_inputs: Option<Vec<inputs::Record>>,
     opened: OpenedInputs<'link>,
 }
 impl<'link> Strategy<'link> {
@@ -67,15 +86,13 @@ impl<'link> Strategy<'link> {
             before_null: None,
             rebound: None,
             work: 0,
-            cold: false,
+            route: Route::Full,
             capture_layout: args.elf.layout.build_id.is_none()
                 && !args.elf.layout.content.zero_to_bss
                 && !args.elf.optimization.balanced_order.enabled()
                 && args.elf.layout.section_order == bald_args_elf::SectionOrder::Input,
-            recovery: false,
             fast: false,
             previous_fast: false,
-            cold_inputs: None,
             opened: Default::default(),
         };
         if let Some(continuation) = continuation
@@ -86,9 +103,8 @@ impl<'link> Strategy<'link> {
             strategy.started = Some(continuation.started);
             strategy.inspection = continuation.inspection;
             strategy.work = continuation.work;
-            strategy.cold_inputs = Some(continuation.records);
+            strategy.route = Route::Cold { inputs: continuation.records };
             strategy.opened = continuation.opened;
-            strategy.cold = true;
             if args.common.stats {
                 eprintln!(
                     "bald: relink strategy: cold execution; cache preparation deferred (measured cold continuation)"
@@ -105,7 +121,7 @@ impl<'link> Strategy<'link> {
                 ..History::default()
             });
             strategy.work = recovery.work;
-            strategy.recovery = true;
+            strategy.route = Route::Recovery;
             strategy.started = Some(Snapshot::now());
             return strategy;
         }
@@ -159,11 +175,12 @@ impl<'link> Strategy<'link> {
         let mut history = read_history(strategy.path.as_ref().unwrap(), &fresh).unwrap_or(fresh);
         // A newer successful preparation makes any surviving skipped-refresh
         // advice stale (for example, if its replacement could not be written).
-        if history.skipped && (loaded.args_hash != 0 || loaded.rename_args_hash != 0) {
+        let recorded = loaded.recorded_command();
+        if history.skipped && recorded != RecordedCommand::Unrecorded {
             history = fresh_history(cache);
         }
         if history.skip_pays(work, history.probe_cost(work), 0)
-            && (loaded.args_hash == history.arguments || (history.skipped && loaded.args_hash == 0))
+            && (loaded.args_hash == history.arguments || (history.skipped && recorded.strict().is_none()))
         {
             let probe = Snapshot::now();
             let previous = history
@@ -189,8 +206,7 @@ impl<'link> Strategy<'link> {
                 && history.skip_pays(current_work, probe_cost, unchanged_work)
                 && bald_input_cache_store::disown_output(cache).is_ok()
             {
-                strategy.cold = true;
-                strategy.cold_inputs = Some(current);
+                strategy.route = Route::Cold { inputs: current };
                 strategy.opened = opened;
                 if args.common.stats {
                     eprintln!(
@@ -209,23 +225,25 @@ impl<'link> Strategy<'link> {
                 }
             }
             // An unprofitable probe is not repeated on every following link.
-            if !strategy.cold {
+            if !strategy.route.cold() {
                 history.defer_probe();
             }
         }
-        strategy.recovery = history.skipped && !strategy.cold;
+        if history.skipped && !strategy.route.cold() {
+            strategy.route = Route::Recovery;
+        }
         strategy.history = Some(history);
         strategy
     }
 
     pub fn handles(&self, original: CacheHandles<'link>) -> CacheHandles<'link> {
-        if self.cold
+        if self.route.cold()
             && cfg!(unix)
             && self.work <= 64 << 20
             && self.cache.read().loaded().is_some_and(|l| l.out_size <= 64 << 20)
         {
             if self.capture_layout { original.inputs_and_placements() } else { original.inputs_only() }
-        } else if self.cold {
+        } else if self.route.cold() {
             CacheHandles::new(None)
         } else {
             original
@@ -308,7 +326,7 @@ impl<'link> Strategy<'link> {
         let result = bald_input_cache_state::finish_recording(cache, direct_inputs);
         let result = match result {
             Ok(finalized) => {
-                if self.cold {
+                if self.route.cold() {
                     let _ = bald_relink_null::publish::publish(finalized);
                 } else {
                     bald_input_cache_store::persist_best_effort(
@@ -331,7 +349,7 @@ impl<'link> Strategy<'link> {
         }
         if let Some(history) = &mut self.history {
             history.cold_inputs = 0;
-            if let Some(records) = &self.cold_inputs
+            if let Route::Cold { inputs: records } = &self.route
                 && let Some(data) = self.cache.output_path().and_then(|output| inputs::encode(records, output))
                 && let Some(path) = &self.path
                 && write_advice(&inputs::path(path), &data).is_ok()
@@ -341,13 +359,17 @@ impl<'link> Strategy<'link> {
             if !self.previous_fast {
                 history.observe(
                     self.work,
-                    if self.cold { self.execution.plus(refresh.as_ref().unwrap().elapsed()) } else { self.execution },
+                    if self.route.cold() {
+                        self.execution.plus(refresh.as_ref().unwrap().elapsed())
+                    } else {
+                        self.execution
+                    },
                     refresh.unwrap().elapsed(),
                     self.fast,
-                    self.cold,
+                    self.route.cold(),
                 );
             }
-            if self.recovery {
+            if matches!(self.route, Route::Recovery) {
                 history.record_recovery();
             }
             if let Some(path) = &self.path {

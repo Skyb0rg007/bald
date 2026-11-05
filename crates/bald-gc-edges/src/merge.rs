@@ -1,6 +1,10 @@
 //! Compact local/global fragment roots, retaining the source through ICF.
 use bald_input_types::{FileId, GlobalId, InputSectionId, SectionId};
 
+/// A root into a mergeable section, packed to 16 bytes since there is one
+/// per reference. A reserved `source_section` of `u32::MAX` tags the forms
+/// other than a local reference (see `Kind`); build roots with the
+/// constructors and read the form with `kind`.
 #[derive(Clone, Copy)]
 pub struct MergeRoot {
     pub file: FileId,
@@ -8,12 +12,31 @@ pub struct MergeRoot {
     pub target_section: SectionId,
     pub offset: u32,
 }
+/// What a `MergeRoot` roots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Offset `offset` of `target_section`, referenced from `source_section`.
+    Local,
+    /// All of `target_section`.
+    Whole,
+    /// The global `symbol`, referenced from section `source` of `file`.
+    Global { source: SectionId, symbol: GlobalId },
+    /// Every live raw relocation source of `file`.
+    GlobalScan,
+}
+const TAGGED: u32 = u32::MAX;
 impl MergeRoot {
-    /// A reserved source index discriminates whole-input roots from globals.
+    /// Offset `offset` of `target`, referenced from `source` (a validated
+    /// section index, so below the reserved one).
+    pub fn local(file: FileId, source: SectionId, target: SectionId, offset: u32) -> Self {
+        debug_assert!(source.get() != TAGGED);
+        Self { file, source_section: source, target_section: target, offset }
+    }
+    /// A whole input section.
     pub fn whole(section: InputSectionId) -> Self {
         Self {
             file: section.file(),
-            source_section: SectionId::from_u32(u32::MAX),
+            source_section: SectionId::from_u32(TAGGED),
             target_section: section.section(),
             offset: 0,
         }
@@ -22,7 +45,7 @@ impl MergeRoot {
     pub fn global(source: InputSectionId, symbol: GlobalId) -> Self {
         Self {
             file: source.file(),
-            source_section: SectionId::from_u32(u32::MAX),
+            source_section: SectionId::from_u32(TAGGED),
             target_section: SectionId::from_u32(symbol.get()),
             offset: source.section().get() + 1,
         }
@@ -32,23 +55,39 @@ impl MergeRoot {
     pub fn global_scan(file: FileId) -> Self {
         Self {
             file,
-            source_section: SectionId::from_u32(u32::MAX),
-            target_section: SectionId::from_u32(u32::MAX),
+            source_section: SectionId::from_u32(TAGGED),
+            target_section: SectionId::from_u32(TAGGED),
             offset: 0,
         }
     }
+    #[inline]
+    pub fn kind(&self) -> Kind {
+        match (self.source_section.get(), self.offset, self.target_section.get()) {
+            (TAGGED, 0, TAGGED) => Kind::GlobalScan,
+            (TAGGED, 0, _) => Kind::Whole,
+            (TAGGED, source, symbol) => {
+                Kind::Global { source: SectionId::from_u32(source - 1), symbol: GlobalId::from_u32(symbol) }
+            }
+            _ => Kind::Local,
+        }
+    }
     pub fn needs_global_scan(&self) -> bool {
-        self.source_section.get() == u32::MAX && self.offset == 0 && self.target_section.get() == u32::MAX
+        self.kind() == Kind::GlobalScan
     }
     pub fn is_whole(&self) -> bool {
-        self.source_section.get() == u32::MAX && self.offset == 0 && !self.needs_global_scan()
+        self.kind() == Kind::Whole
     }
     pub fn global_symbol(&self) -> Option<GlobalId> {
-        (self.source_section.get() == u32::MAX && self.offset != 0)
-            .then(|| GlobalId::from_u32(self.target_section.get()))
+        match self.kind() {
+            Kind::Global { symbol, .. } => Some(symbol),
+            Kind::Local | Kind::Whole | Kind::GlobalScan => None,
+        }
     }
     pub fn source(&self) -> SectionId {
-        if self.global_symbol().is_some() { SectionId::from_u32(self.offset - 1) } else { self.source_section }
+        match self.kind() {
+            Kind::Global { source, .. } => source,
+            Kind::Local | Kind::Whole | Kind::GlobalScan => self.source_section,
+        }
     }
 }
 const _: [(); 16] = [(); std::mem::size_of::<MergeRoot>()];
@@ -69,6 +108,9 @@ mod tests {
         let fallback = MergeRoot::global_scan(source.file());
         assert!(fallback.needs_global_scan() && !fallback.is_whole());
         assert!(fallback.global_symbol().is_none());
+        let local = MergeRoot::local(source.file(), source.section(), SectionId::from_u32(3), 12);
+        assert_eq!(local.kind(), Kind::Local);
+        assert_eq!(local.source(), source.section());
         let last = MergeRoot::global(InputSectionId::from_u32(1, u32::MAX - 1), GlobalId::from_u32(u32::MAX - 1));
         assert_eq!(last.source().get(), u32::MAX - 1);
         assert_eq!(last.global_symbol().unwrap().get(), u32::MAX - 1);

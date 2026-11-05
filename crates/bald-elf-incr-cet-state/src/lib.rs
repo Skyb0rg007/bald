@@ -19,8 +19,12 @@ pub struct Target {
     pub raw: bool,
 }
 impl Target {
+    /// No reference needs the landing pad: a raw one is rewritten.
+    pub fn unreferenced(self) -> bool {
+        !self.hard && self.count == 0
+    }
     pub fn rewritten(self) -> bool {
-        self.raw && !self.hard && self.count == 0
+        self.raw && self.unreferenced()
     }
     pub fn encode(self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(9);

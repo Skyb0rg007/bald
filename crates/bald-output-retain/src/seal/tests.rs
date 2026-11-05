@@ -1,4 +1,4 @@
-use super::{PUBLISHED, capture_at, verifies};
+use super::{capture_at, verifies};
 use std::fs::File;
 use std::os::unix::fs::FileExt as _;
 
@@ -14,13 +14,12 @@ fn cargo_uplifts_retain_exact_bytes_but_same_mtime_edits_cannot() {
         bytes[at..at + 20].copy_from_slice(&digest);
         std::fs::write(&source, &bytes).unwrap();
         let seal = capture_at(&source, at as u64).unwrap();
-        *PUBLISHED.lock().unwrap() = Some((source.clone(), seal));
         let before = std::fs::metadata(&source).unwrap();
         let mtime = before.modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::hard_link(&source, dir.path().join(format!("cargo-{len}"))).unwrap();
         let cache = dir.path().join(format!("cache-{len}"));
-        crate::retain(&source, &cache);
+        crate::keep(&source, &crate::path_beside(&cache), Some(seal));
         assert_eq!(std::fs::read(crate::path_beside(&cache)).unwrap(), bytes);
         let id_only = dir.path().join(format!("bad-id-{len}"));
         let mut changed_id = bytes.clone();
@@ -39,9 +38,8 @@ fn cargo_uplifts_retain_exact_bytes_but_same_mtime_edits_cannot() {
         std::fs::copy(&source, &corrupt).unwrap();
         assert!(!verifies(&before, &writer.metadata().unwrap(), &File::open(&corrupt).unwrap(), Some(seal)));
         let rejected = dir.path().join(format!("rejected-{len}"));
-        crate::retain(&source, &rejected);
+        crate::keep(&source, &crate::path_beside(&rejected), Some(seal));
         assert!(!crate::path_beside(&rejected).exists());
         assert_eq!(std::fs::read(crate::path_beside(&cache)).unwrap(), bytes);
     }
-    *PUBLISHED.lock().unwrap() = None;
 }

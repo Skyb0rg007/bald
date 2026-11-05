@@ -14,11 +14,41 @@ use crate::{
 /// Branch reach used to plan thunks: the Thumb range, less mold's margin,
 /// for both instruction sets.
 pub const THUNK_RANGE: i64 = (1 << 24) - 32;
-/// Set in a planned target to demand a thunk whatever the distance: the
-/// state change B and B.W cannot make. The thunk jumps to the target
-/// without this bit.
-pub const FORCED: u64 = 1 << 63;
+/// Set in an encoded target to demand a thunk whatever the distance: no
+/// branch reaches an address this high.
+const FORCED: u64 = 1 << 63;
+/// The encoded target of the TLS descriptor trampoline.
 pub const TLSDESC_TRAMPOLINE: u64 = u64::MAX;
+/// What a planned thunk jumps to. The veneer planner keys and measures
+/// thunks by a plain address, so a target travels encoded (`encode`): a
+/// forced one sets bit 63, out of every branch's reach, and the trampoline
+/// is `u64::MAX`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThunkTarget {
+    /// The TLS descriptor trampoline.
+    TlsDesc,
+    /// A branch destination, bit 0 set for a Thumb one. `forced` demands
+    /// the thunk whatever the distance: the state change B and B.W cannot
+    /// make.
+    Branch { dest: u64, forced: bool },
+}
+impl ThunkTarget {
+    #[inline]
+    pub fn decode(raw: u64) -> Self {
+        if raw == TLSDESC_TRAMPOLINE {
+            Self::TlsDesc
+        } else {
+            Self::Branch { dest: raw & !FORCED, forced: raw & FORCED != 0 }
+        }
+    }
+    #[inline]
+    pub fn encode(self) -> u64 {
+        match self {
+            Self::TlsDesc => TLSDESC_TRAMPOLINE,
+            Self::Branch { dest, forced } => dest | if forced { FORCED } else { 0 },
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BranchContext {
     pub plt: (u64, u64),
@@ -127,7 +157,7 @@ pub fn place_state<const BE: bool>(bytes: &[u8], offset: usize, rtype: u32) -> b
     encoded_call_thumb::<BE>(bytes, offset, rtype).unwrap_or_else(|| is_thumb_reloc(rtype))
 }
 
-/// The planned target of a branch relocation, or `None` for a relocation
+/// The planned thunk target of a branch relocation, or `None` for a relocation
 /// that is no branch or a weak call to nothing (which becomes a NOP). The
 /// destination is the symbol plus the addend with the pipeline bias the
 /// assembler folded into it removed, so it names the function itself.
@@ -138,12 +168,12 @@ pub fn thunk_target(
     addend: i64,
     place: Option<bool>,
     undef_weak: bool,
-) -> Option<u64> {
+) -> Option<ThunkTarget> {
     let thumb = is_thumb_reloc(rtype);
     // An old-style ARM branch (B, BL, conditional) is a JUMP24, as in lld.
     let rtype = if rtype == crate::R_ARM_PC24 { R_ARM_JUMP24 } else { rtype };
     if matches!(rtype, R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL) {
-        return ctx.shared.then_some(TLSDESC_TRAMPOLINE);
+        return ctx.shared.then_some(ThunkTarget::TlsDesc);
     }
     if !is_thunk_reloc(rtype) {
         return None;
@@ -164,7 +194,7 @@ pub fn thunk_target(
     };
     // A place's destination carries its state explicitly.
     let dest = if place.is_some() { (dest & !1) | u64::from(to_thumb) } else { dest };
-    Some(if forced { dest | FORCED } else { dest })
+    Some(ThunkTarget::Branch { dest, forced })
 }
 
 /// Relocations whose branch or TLS call can request a range-extension thunk.
@@ -185,7 +215,7 @@ pub fn is_thunk_reloc(rtype: u32) -> bool {
 }
 /// Bytes of the thunk `thunk_code` writes for `target`.
 pub fn thunk_len(target: u64, style: ThunkStyle) -> u64 {
-    if target == TLSDESC_TRAMPOLINE {
+    if ThunkTarget::decode(target) == ThunkTarget::TlsDesc {
         return 16;
     }
     match style {
@@ -200,7 +230,7 @@ pub fn thunk_len(target: u64, style: ThunkStyle) -> u64 {
 /// The mapping symbols of the thunk `thunk_code` writes for `target`:
 /// `(offset, name)` for each run of ARM code, Thumb code and literal data.
 pub fn thunk_mapping(target: u64, style: ThunkStyle) -> &'static [(u64, &'static [u8])] {
-    if target == TLSDESC_TRAMPOLINE {
+    if ThunkTarget::decode(target) == ThunkTarget::TlsDesc {
         return &[(0, b"$a")];
     }
     match style {
@@ -212,10 +242,10 @@ pub fn thunk_mapping(target: u64, style: ThunkStyle) -> &'static [(u64, &'static
     }
 }
 
-/// lld's Thumb-only thunks at `at` to `target`, which they enter in Thumb
+/// lld's Thumb-only thunks at `at` to `dest`, which they enter in Thumb
 /// state: there is no other.
-fn thumb_thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -> Vec<u8> {
-    let target = (target & !FORCED) as u32 | 1;
+fn thumb_thunk_code(at: u64, dest: u64, big_endian: bool, style: ThunkStyle) -> Vec<u8> {
+    let target = dest as u32 | 1;
     // Each PC-relative form reads `pc` 12 bytes in.
     let delta = target.wrapping_sub(at as u32 + 12);
     let data = |word: u32| {
@@ -269,13 +299,23 @@ fn thumb_thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -
 /// little-endian in a big-endian (BE8) image too; its literal is data.
 /// `style` picks the instructions, `thunk_len` bytes of them.
 pub fn thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -> Vec<u8> {
-    if style.thumb_only() && target != TLSDESC_TRAMPOLINE {
+    let target = match ThunkTarget::decode(target) {
+        ThunkTarget::TlsDesc => {
+            let mut code = Vec::with_capacity(16);
+            for word in [0xe08e_0000u32, 0xe590_1004, 0xe12f_ff11, 0xe320_f000] {
+                // add r0, lr, r0; ldr r1, [r0, #4]; bx r1; nop
+                code.extend_from_slice(&word.to_le_bytes());
+            }
+            return code;
+        }
+        ThunkTarget::Branch { dest, .. } => dest,
+    };
+    if style.thumb_only() {
         return thumb_thunk_code(at, target, big_endian, style);
     }
-    if style == ThunkStyle::PreV7 && target != TLSDESC_TRAMPOLINE {
+    if style == ThunkStyle::PreV7 {
         // .thumb: bx pc; nop — .arm: ldr ip, 1f; add ip, ip, pc; bx ip;
         // 1: .word — `bx` changes state on every core that has Thumb.
-        let target = target & !FORCED;
         let mut code = vec![0x78, 0x47, 0xc0, 0x46];
         for word in [0xe59f_c004u32, 0xe08c_c00f, 0xe12f_ff1c] {
             code.extend_from_slice(&word.to_le_bytes());
@@ -285,14 +325,6 @@ pub fn thunk_code(at: u64, target: u64, big_endian: bool, style: ThunkStyle) -> 
         return code;
     }
     let mut code = vec![0u8; 16];
-    if target == TLSDESC_TRAMPOLINE {
-        for (i, word) in [0xe08e_0000u32, 0xe590_1004, 0xe12f_ff11, 0xe320_f000].iter().enumerate() {
-            // add r0, lr, r0; ldr r1, [r0, #4]; bx r1; nop
-            code[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
-        }
-        return code;
-    }
-    let target = target & !FORCED;
     // .thumb: bx pc; nop — .arm: ldr ip, 1f; add pc, ip, pc; 1: .word
     // In ARM state an ALU write to pc interworks, so the low bit of the
     // loaded offset picks the target's state.
@@ -346,9 +378,24 @@ mod tests {
         assert!(place_state::<false>(&thumb_bl, 0, R_ARM_THM_CALL));
         let ctx = BranchContext::default();
         let place = Some(place_state::<false>(&blx, 0, R_ARM_CALL));
-        assert_eq!(thunk_target(ctx, R_ARM_CALL, 0x1000, -8, place, false), Some(0x1001));
+        let target = thunk_target(ctx, R_ARM_CALL, 0x1000, -8, place, false);
+        assert_eq!(target, Some(ThunkTarget::Branch { dest: 0x1001, forced: false }));
         // Without a place, the value's Thumb bit decides.
         assert!(target_is_thumb(0x1001, None) && !target_is_thumb(0x1000, None));
         assert!(target_is_thumb(0x1000, Some(true)));
+    }
+
+    /// The encoding the veneer planner keys thunks by round-trips.
+    #[test]
+    fn thunk_targets_round_trip_their_encoding() {
+        for target in [
+            ThunkTarget::TlsDesc,
+            ThunkTarget::Branch { dest: 0x1001, forced: false },
+            ThunkTarget::Branch { dest: 0x1000, forced: true },
+        ] {
+            assert_eq!(ThunkTarget::decode(target.encode()), target);
+        }
+        assert_eq!(ThunkTarget::Branch { dest: 0x1000, forced: true }.encode(), 0x1000 | 1 << 63);
+        assert_eq!(ThunkTarget::TlsDesc.encode(), TLSDESC_TRAMPOLINE);
     }
 }

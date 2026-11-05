@@ -3,7 +3,7 @@ use bald_script_expr::{ConstEnv, Expr};
 use bald_script_operators::BinOp;
 use bald_script_parse_expr::ExprParser;
 use bald_script_parse_policy::phdr_type;
-use bald_script_parse_state::{Acc, Parser, Result};
+use bald_script_parse_state::{Acc, InputTarget, Parser, Result};
 use bald_script_types::NoCrossRefs;
 
 // LD_FEATURE("SANE_EXPR") makes ld treat numbers outside output sections as
@@ -259,10 +259,9 @@ pub fn parse_target(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     let name = parser.word()?;
     parser.expect(")")?;
     acc.script.invalid_target = None;
-    parser.st.unsupported_target = false;
-    parser.st.binary_inputs = match name.as_str() {
-        "binary" => true,
-        "default" if !parser.st.lld => false,
+    let target = match name.as_str() {
+        "binary" => InputTarget::Binary,
+        "default" if !parser.st.lld => InputTarget::Objects,
         name if name.starts_with("elf") || !parser.st.lld => {
             if !parser.st.lld
                 && !known_elf_target(name)
@@ -282,13 +281,15 @@ pub fn parse_target(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
                 )
             {
                 acc.script.invalid_target = Some(name.to_owned());
-                parser.st.unsupported_target = true;
+                InputTarget::Unsupported
+            } else {
+                InputTarget::Objects
             }
-            false
         }
         other => return Err(format!("TARGET({other}): unsupported input format").into()),
     };
-    acc.script.input_target = Some(parser.st.binary_inputs);
+    parser.st.input_target = target;
+    acc.script.input_target = Some(target == InputTarget::Binary);
     Ok(())
 }
 

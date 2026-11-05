@@ -1,4 +1,4 @@
-use super::{Snapshot, Strategy};
+use super::{Route, Snapshot, Strategy};
 use bald_input_cache_state::CacheHandles;
 use bald_relink_cost::{Cost, History};
 use std::path::PathBuf;
@@ -18,12 +18,10 @@ fn execution_observations_exclude_separately_charged_inspection() {
         before_null: None,
         rebound: None,
         work: 1,
-        cold: false,
+        route: Route::Full,
         capture_layout: false,
-        recovery: false,
         fast: false,
         previous_fast: false,
-        cold_inputs: None,
         opened: Default::default(),
     };
     strategy.linked(cache);

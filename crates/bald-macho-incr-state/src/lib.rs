@@ -76,15 +76,16 @@ impl GlobalState {
     pub const COMMON: u8 = 32;
 }
 
-/// A name bound to a dylib, with the image's slots for it (0 for none).
+/// A name bound to a dylib, with the image's slots for it. The state
+/// records a slot it does not have as 0.
 pub struct ImportState {
     pub name: String,
     pub ordinal: i64,
     pub weak: bool,
-    pub stub: u64,
-    pub got: u64,
-    pub tlv: u64,
-    pub objc_stub: u64,
+    pub stub: Option<u64>,
+    pub got: Option<u64>,
+    pub tlv: Option<u64>,
+    /// A selector stub's slots, which make this a pseudo-import.
     pub objc: Option<objc_slots::ObjcSlot>,
 }
 
@@ -220,7 +221,7 @@ impl IncrState {
         // Selector dependencies use numeric stub addresses, so their pseudo
         // names never enter an object's ordinary import-reference table.
         let mut import_of = rustc_hash::FxHashMap::with_capacity_and_hasher(imports_sorted.len(), Default::default());
-        for (index, import) in imports_sorted.iter().enumerate().filter(|(_, i)| i.objc_stub == 0) {
+        for (index, import) in imports_sorted.iter().enumerate().filter(|(_, i)| i.objc.is_none()) {
             import_of.insert(import.name.as_str(), index as u32);
         }
         let mut import_users = vec![(0u32, 0u32); imports_sorted.len()];
@@ -241,10 +242,10 @@ impl IncrState {
             for value in [
                 meta.map_or(import.ordinal as u64, |slot| slot.span),
                 meta.map_or(u64::from(import.weak), |slot| slot.selref),
-                meta.map_or(import.stub, |slot| slot.string),
-                import.got,
-                import.tlv,
-                import.objc_stub,
+                meta.map_or(import.stub.unwrap_or(0), |slot| slot.string),
+                import.got.unwrap_or(0),
+                import.tlv.unwrap_or(0),
+                meta.map_or(0, |slot| slot.stub),
                 meta.map_or(packed_users, |slot| slot.users),
             ] {
                 imports.extend_from_slice(&value.to_le_bytes());
@@ -396,10 +397,10 @@ pub struct Import<'a> {
     pub name: &'a str,
     pub ordinal: i64,
     pub weak: bool,
-    pub stub: u64,
-    pub got: u64,
-    pub tlv: u64,
-    pub objc_stub: u64,
+    pub stub: Option<u64>,
+    pub got: Option<u64>,
+    pub tlv: Option<u64>,
+    /// A selector stub's slots, which make this a pseudo-import.
     pub objc: Option<objc_slots::ObjcSlot>,
 }
 
@@ -653,10 +654,9 @@ impl<'a> StateView<'a> {
             name: self.name(record),
             ordinal: if stub == 0 { u64_at(record, 8) as i64 } else { 0 },
             weak: stub == 0 && u64_at(record, 16) != 0,
-            stub: if stub == 0 { u64_at(record, 24) } else { 0 },
-            got: u64_at(record, 32),
-            tlv: u64_at(record, 40),
-            objc_stub: stub,
+            stub: Some(u64_at(record, 24)).filter(|&slot| stub == 0 && slot != 0),
+            got: Some(u64_at(record, 32)).filter(|&slot| slot != 0),
+            tlv: Some(u64_at(record, 40)).filter(|&slot| slot != 0),
             objc,
         }
     }

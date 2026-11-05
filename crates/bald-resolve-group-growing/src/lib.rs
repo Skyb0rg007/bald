@@ -26,16 +26,53 @@ pub fn note_definition(flags: &mut u8, weak: bool) {
     }
 }
 
-/// Eager-event kinds: 0 is strong undefined, 1 COMMON, 3 weak undefined.
+/// How a symbol refers to a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reference {
+    Strong,
+    Common,
+    Weak,
+}
+
+/// A symbol an eager input reads, in the group-rescan order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Event {
+    StrongReference = 0,
+    Common = 1,
+    StrongDefinition = 2,
+    WeakReference = 3,
+    WeakDefinition = 4,
+}
+
+impl Event {
+    /// Record the event in `flags`: whether it grows GNU's undefined list.
+    #[inline]
+    pub fn note(self, flags: &mut u8) -> bool {
+        match self {
+            Self::StrongReference => note_reference(flags, Reference::Strong),
+            Self::Common => note_reference(flags, Reference::Common),
+            Self::WeakReference => note_reference(flags, Reference::Weak),
+            Self::StrongDefinition => {
+                note_definition(flags, false);
+                false
+            }
+            Self::WeakDefinition => {
+                note_definition(flags, true);
+                false
+            }
+        }
+    }
+}
+
 /// A COMMON after a weak reference does not grow GNU's undefined list;
 /// a strong reference does, even when the name was observed weakly first.
 #[inline]
-pub fn note_reference(flags: &mut u8, kind: u8) -> bool {
-    debug_assert!(matches!(kind, 0 | 1 | 3));
-    if *flags & DEFINED != 0 || kind != 1 && *flags & WEAK_DEFINED != 0 {
+pub fn note_reference(flags: &mut u8, kind: Reference) -> bool {
+    if *flags & DEFINED != 0 || kind != Reference::Common && *flags & WEAK_DEFINED != 0 {
         return false;
     }
-    if kind == 1 {
+    if kind == Reference::Common {
         let promoted = *flags & WEAK_DEFINED != 0;
         *flags = (*flags | COMMON) & !WEAK_DEFINED;
         if promoted {
@@ -43,11 +80,11 @@ pub fn note_reference(flags: &mut u8, kind: u8) -> bool {
             return false;
         }
     }
-    if kind == 3 {
+    if kind == Reference::Weak {
         if *flags & SEEN == 0 {
             *flags |= SEEN | WEAK_ONLY;
         }
-    } else if *flags & SEEN == 0 || kind == 0 && *flags & WEAK_ONLY != 0 {
+    } else if *flags & SEEN == 0 || kind == Reference::Strong && *flags & WEAK_ONLY != 0 {
         *flags = (*flags | SEEN) & !WEAK_ONLY;
         return true;
     }
@@ -85,7 +122,7 @@ impl<'link> EagerName<'link> {
         Self { bytes, confirm: name_confirm(keys, bytes) }
     }
 }
-type EagerEvent<'link> = (Visit, EagerName<'link>, u8);
+pub type EagerEvent<'link> = (Visit, EagerName<'link>, Event);
 
 #[derive(Clone)]
 pub struct GrowingPasses<'link> {
@@ -143,9 +180,7 @@ impl<'link> GrowingPasses<'link> {
             }
             let (at, name, kind) = (*at, std::mem::take(name), *kind);
             let flags = self.state(name.confirm, Cow::Borrowed(name.bytes));
-            if kind == 2 || kind == 4 {
-                note_definition(flags, kind == 4);
-            } else if note_reference(flags, kind) {
+            if kind.note(flags) {
                 self.changed.insert(at.group_pass());
             }
             self.read += 1;
@@ -181,7 +216,7 @@ impl<'link> GrowingPasses<'link> {
                 let hash = hash(index, name, renamed.is_some());
                 if lazy.may_query(hash) {
                     let flags = self.state(hash, Cow::Borrowed(name));
-                    note_reference(flags, 3);
+                    note_reference(flags, Reference::Weak);
                 }
             }
         }
@@ -197,8 +232,10 @@ impl<'link> GrowingPasses<'link> {
             let hash = hash(index, name, renamed);
             if lazy.may_query(hash) {
                 let flags = self.state(hash, Cow::Borrowed(name));
-                if (common || *flags & WEAK_ONLY != 0 || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
-                    && note_reference(flags, u8::from(common))
+                if (common
+                    || *flags & WEAK_ONLY != 0
+                    || entry.is_none_or(|entry| !entry.definition_state(lazy).is_defined()))
+                    && note_reference(flags, if common { Reference::Common } else { Reference::Strong })
                 {
                     self.changed.insert(visit.group_pass());
                 }
@@ -212,7 +249,7 @@ impl<'link> GrowingPasses<'link> {
             !lazy.filters_definitions()
                 || symbols.iter().zip(entries).enumerate().all(|(i, (s, e))| {
                     !matches!(s, LazySym::Def(_) | LazySym::StrongDef(_))
-                        || e.is_some_and(|e| e.regular_state(lazy) != 0)
+                        || e.is_some_and(|e| e.regular_state(lazy).is_defined())
                         || metadata.get(i).is_some_and(|m| lazy.definition_is_unused(m))
                 })
         );

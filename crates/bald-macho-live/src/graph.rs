@@ -1,7 +1,8 @@
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::{NameTable, ObjectNames};
-use bald_macho_types::{ARM64_RELOC_ADDEND, CPU_TYPE_X86_64, RelocationInfo};
+use bald_macho_types::pairs::paired_relocations;
+use bald_macho_types::{CPU_TYPE_X86_64, RelocationInfo};
 use bald_ragged_table::RaggedTable;
 
 use crate::unwind;
@@ -195,13 +196,9 @@ fn add_section_dependencies(
     // ARM64_RELOC_ADDEND is no relocation of its own: it carries the next
     // entry's addend in the field a section-based relocation uses for its
     // section, and must not be read as a section ordinal.
-    let mut addend = 0;
-    for (index, reloc) in source.relocs.iter().enumerate() {
-        if arm64 && reloc.r_type() == ARM64_RELOC_ADDEND {
-            addend = reloc.arm64_addend();
-            continue;
-        }
-        let offset = std::mem::take(&mut addend);
+    for paired in paired_relocations(&source.relocs, object.cputype) {
+        let (index, reloc) = (paired.index, &paired.reloc);
+        let offset = paired.addend();
         if reloc.is_extern() {
             let symbol_id = SymbolId::from_raw(reloc.symbolnum());
             let Some(symbol) = object.symbols.get(symbol_id.index()) else {

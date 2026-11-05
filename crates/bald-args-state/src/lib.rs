@@ -85,7 +85,7 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
     }
     /// Enter (`true`) or leave a group; the previous state.
     pub fn set_in_group(&mut self, inside: bool) -> bool {
-        let previous = self.input.in_group;
+        let previous = self.input.in_group();
         if inside {
             if self.input.group_depth == 0 {
                 self.input.groups += 1;
@@ -94,7 +94,6 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
         } else {
             self.input.group_depth = self.input.group_depth.saturating_sub(1);
         }
-        self.input.in_group = self.input.group_depth > 0;
         previous
     }
 }
@@ -109,8 +108,7 @@ pub struct InputState<'arg> {
     pub link_static: bool,
     pub binary_format: bool,
     pub lazy_objects: bool,
-    /// Inside `--start-group` ... `--end-group`.
-    pub in_group: bool,
+    /// How deeply `--start-group` ... `--end-group` brackets are open.
     pub group_depth: u32,
     /// How many groups have started.
     pub groups: u32,
@@ -124,8 +122,12 @@ pub struct InputState<'arg> {
     pub default_dirlist: Option<String>,
 }
 impl InputState<'_> {
+    /// Inside `--start-group` ... `--end-group`.
+    pub fn in_group(&self) -> bool {
+        self.group_depth > 0
+    }
     pub fn group(&self) -> u32 {
-        if self.in_group { self.groups } else { 0 }
+        if self.in_group() { self.groups } else { 0 }
     }
     pub fn finish_default_dirlist(&mut self) {
         if let Some(list) = self.default_dirlist.take() {
@@ -177,7 +179,7 @@ impl<'arg> InputState<'arg> {
             link_static: self.link_static,
             binary: self.binary_format,
             lazy: self.lazy_objects,
-            group: if self.in_group || self.lazy_objects { self.groups } else { 0 },
+            group: if self.in_group() || self.lazy_objects { self.groups } else { 0 },
         }
     }
     #[inline]
@@ -235,7 +237,6 @@ pub struct CommonState {
     pub thumb_entry: bool,
     pub entry_from_script: bool,
     pub relocatable: bool,
-    pub relocatable_seen: bool,
     pub chroot: Option<PathBuf>,
     /// `-v`/`-V`: print the version, then link any inputs named.
     pub print_version: bool,
@@ -722,7 +723,6 @@ impl Default for CommonState {
             entry_from_script: false,
             entry_native: None,
             relocatable: false,
-            relocatable_seen: false,
             chroot: None,
             print_version: false,
             lld: false,

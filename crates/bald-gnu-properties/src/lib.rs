@@ -124,7 +124,13 @@ pub fn merge(
         } else {
             Vec::new()
         };
-    for (&section, properties) in property_inputs.iter().zip(parsed) {
+    // The folds count each file once, so one file's notes must be merged
+    // together, whatever order its sections were listed in.
+    let mut parsed: Vec<_> = property_inputs.iter().copied().zip(parsed).collect();
+    if !parsed.is_sorted_by_key(|(section, _)| section.file()) {
+        parsed.sort_by_key(|(section, _)| section.file());
+    }
+    for (section, properties) in parsed {
         debug_assert!(section.file().get() < u32::MAX);
         // SAFETY: finish_link_expanded bounds the finalized file count to
         // u32::MAX, so every zero-based FileId is at most u32::MAX - 1.
@@ -232,13 +238,13 @@ pub fn merge(
     let Merged { and_props, or_and_props, or_props } = merged;
     let mut props: FxHashMap<u32, u32> = and_props
         .into_iter()
-        .map(|(kind, (all, count, file, current))| (kind, (all & current, count, file)))
-        .chain(or_and_props)
+        .map(|(kind, fold)| (kind, fold.finish()))
+        .chain(or_and_props.into_iter().map(|(kind, fold)| (kind, (fold.value, fold.files))))
         // An object without the property contributes all-zeroes; only
         // properties present in every input object survive the AND. An
         // OR_AND property survives at zero too: every input saying it uses
         // nothing is still said (GNU ld keeps it).
-        .filter(|&(kind, (v, n, _))| n == code_files && (v != 0 || x86 && is_or_and_property(kind)))
+        .filter(|&(kind, (v, n))| n == code_files && (v != 0 || x86 && is_or_and_property(kind)))
         .map(|(kind, (value, ..))| (kind, value))
         .chain(or_props)
         .collect();
@@ -329,13 +335,50 @@ impl Target {
     }
 }
 
-/// The AND, OR_AND and OR properties merged so far: (value, distinct-file
-/// count, last file counted) for the first two.
+/// The AND, OR_AND and OR properties merged so far.
 #[derive(Default)]
 struct Merged {
-    and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>, u32)>,
-    or_and_props: FxHashMap<u32, (u32, usize, Option<std::num::NonZeroU32>)>,
+    and_props: FxHashMap<u32, AndFold>,
+    or_and_props: FxHashMap<u32, OrAndFold>,
     or_props: FxHashMap<u32, u32>,
+}
+
+/// An AND property: the AND over the files before the current one, the
+/// distinct files counted, and the current file with the OR of its notes.
+/// Files arrive one after another (`merge` orders them).
+struct AndFold {
+    earlier: u32,
+    files: usize,
+    current: Option<(std::num::NonZeroU32, u32)>,
+}
+
+impl AndFold {
+    fn add(&mut self, fi: std::num::NonZeroU32, value: u32) {
+        match &mut self.current {
+            Some((file, bits)) if *file == fi => *bits |= value,
+            current => {
+                if let Some((_, bits)) = *current {
+                    self.earlier &= bits;
+                }
+                self.files += 1;
+                *current = Some((fi, value));
+            }
+        }
+    }
+
+    /// The value over every file so far, and how many there were.
+    fn finish(&self) -> (u32, usize) {
+        (self.earlier & self.current.map_or(0, |(_, bits)| bits), self.files)
+    }
+}
+
+/// An OR_AND property: the OR of every value, the distinct files counted,
+/// and the last file counted.
+#[derive(Default)]
+struct OrAndFold {
+    value: u32,
+    files: usize,
+    last: Option<std::num::NonZeroU32>,
 }
 
 /// What an input's property added that its caller tracks per input.
@@ -362,35 +405,21 @@ impl Merged {
             return Contribution::Other;
         }
         if is_and_property(kind) || (riscv && kind == 0xc000_0000) {
-            let e = self.and_props.entry(kind).or_insert((u32::MAX, 0, None, 0));
-            if e.2 == Some(fi) {
-                e.3 |= value;
-            } else {
-                if e.2.is_some() {
-                    e.0 &= e.3;
-                }
-                e.1 += 1;
-                e.2 = Some(fi);
-                e.3 = value;
-            }
+            let fold = self.and_props.entry(kind).or_insert(AndFold { earlier: u32::MAX, files: 0, current: None });
+            fold.add(fi, value);
             return Contribution::And(kind, value);
         }
         if is_or_and_property(kind) {
-            let e = self.or_and_props.entry(kind).or_insert((0, 0, None));
-            e.0 |= value;
-            count_file(e, fi);
+            let fold = self.or_and_props.entry(kind).or_default();
+            fold.value |= value;
+            if fold.last != Some(fi) {
+                fold.files += 1;
+                fold.last = Some(fi);
+            }
         } else if is_or_property(kind) {
             *self.or_props.entry(kind).or_insert(0) |= value;
         }
         Contribution::Other
-    }
-}
-
-/// Count file `fi` once towards a property's distinct-file count.
-fn count_file(entry: &mut (u32, usize, Option<std::num::NonZeroU32>), fi: std::num::NonZeroU32) {
-    if entry.2 != Some(fi) {
-        entry.1 += 1;
-        entry.2 = Some(fi);
     }
 }
 
@@ -756,7 +785,6 @@ mod repeated_properties {
         merged.add(one, GNU_PROPERTY_X86_FEATURE_1_AND, 2, (true, false, false));
         merged.add(two, GNU_PROPERTY_X86_FEATURE_1_AND, 3, (true, false, false));
         merged.add(two, GNU_PROPERTY_X86_FEATURE_1_AND, 1, (true, false, false));
-        let (previous, count, _, current) = merged.and_props[&GNU_PROPERTY_X86_FEATURE_1_AND];
-        assert_eq!((previous & current, count), (3, 2));
+        assert_eq!(merged.and_props[&GNU_PROPERTY_X86_FEATURE_1_AND].finish(), (3, 2));
     }
 }

@@ -91,6 +91,29 @@ pub struct ObjectState {
     pub ranges: Vec<(u32, u64, u64)>,
 }
 
+impl ObjectState {
+    /// The name a patch gives the slot of an object it removed. The state
+    /// file stores it as the slot's name.
+    pub const REMOVED: &str = "<removed>";
+    /// The digest of a codegen unit a patch adds, until it is recorded.
+    pub const UNRECORDED: [u8; 16] = [0; 16];
+
+    /// Whether a patch removed this slot's object.
+    pub fn is_removed(&self) -> bool {
+        self.name == Self::REMOVED
+    }
+
+    /// Mark this slot's object removed.
+    pub fn remove(&mut self) {
+        self.name = Self::REMOVED.into();
+    }
+
+    /// Whether this slot is a codegen unit the patch added.
+    pub fn is_unrecorded(&self) -> bool {
+        self.digest == Self::UNRECORDED
+    }
+}
+
 pub struct ObjectDetail {
     pub sections: Vec<SectionState>,
     pub pinned: Vec<Pinned>,

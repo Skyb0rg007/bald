@@ -123,7 +123,7 @@ pub fn rebuild(
     });
     let mut tables = BTreeMap::new();
     let mut addends = BTreeMap::new();
-    if opts.emit_relocs || opts.relocatable {
+    if opts.emit_relocs || opts.relocatable() {
         for r in offsets {
             ensure!(
                 addends.insert((r.body, r.previous_delta), r.delta).is_none_or(|old| old == r.delta),
@@ -131,7 +131,7 @@ pub fn rebuild(
             );
         }
     }
-    let retained_functions = if !offsets.is_empty() && (opts.emit_relocs || opts.relocatable) {
+    let retained_functions = if !offsets.is_empty() && (opts.emit_relocs || opts.relocatable()) {
         Some(targets::functions(image, opts.memory64.unwrap_or(false))?)
     } else {
         None

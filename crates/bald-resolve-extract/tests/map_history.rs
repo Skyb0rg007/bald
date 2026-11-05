@@ -1,6 +1,6 @@
 use bald_input_name::NameHashContext;
 use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
-use bald_resolve_extract_queue::WEAK_DEF;
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::{build_lazy_table, raise_definition_state};
 use bald_resolve_types::{name_confirm, name_hash};
 
@@ -51,7 +51,7 @@ fn map_history_includes_commons_in_unselected_members() {
     let mut filtered = bald_resolve_map_walk::MapWalk::default();
     filtered.track_commons(keys, &files, &table, &|_| None);
     for entry in entries.iter().flatten() {
-        raise_definition_state(entry.state(&table), WEAK_DEF);
+        raise_definition_state(entry.state(&table), Definition::Weak);
     }
     for map in [&mut full, &mut filtered] {
         map.advance(&table, &member_symbols, (table.order().read(0), 0, 0), &[]);
@@ -63,7 +63,7 @@ fn map_history_includes_commons_in_unselected_members() {
     entries[0]
         .unwrap()
         .state(&table)
-        .store(bald_resolve_extract_queue::COMMON_DEF, std::sync::atomic::Ordering::Relaxed);
+        .store(bald_resolve_lazy_table::Definition::Common as u8, std::sync::atomic::Ordering::Relaxed);
     for map in [&mut full, &mut filtered] {
         map.advance(&table, &member_symbols, (table.order().read(0), 1, 0), &[]);
         assert!(map.skipped(watched, 0));

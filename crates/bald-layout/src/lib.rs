@@ -399,6 +399,14 @@ fn compute_retry<'link>(
     Ok(layout)
 }
 /// Add range-extension thunks and `patches` to the possibly stripped planning layout.
+/// Which thunk plan `thunk_layout` is trying to route.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ThunkAttempt {
+    /// Plan only branches that are not comfortably in range.
+    SkipNear,
+    /// Plan every branch; the last attempt.
+    Full,
+}
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn thunk_layout<'link>(
     diagnostics: &Diagnostics,
@@ -417,8 +425,12 @@ fn thunk_layout<'link>(
     } else {
         plan.retry.aarch64_branch_range
     };
-    let mut skip_near = true;
+    // Planning first skips branches that are comfortably in range; if routing
+    // that plan fails, one retry plans every branch. The inputs are unchanged
+    // between attempts, so a second failure would repeat forever.
+    let mut attempt = ThunkAttempt::SkipNear;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
+        let skip_near = attempt == ThunkAttempt::SkipNear;
         let stub_ends = patches.stub_ends(files, &planning.sections.placements);
         let Some(veneer_plan) =
             veneer::plan(files, bald_layout_veneer_view::of(&planning, resolution), range, skip_near, &stub_ends)?
@@ -454,7 +466,12 @@ fn thunk_layout<'link>(
         if let Some(route) = veneer::route(files, view, range, &veneer_plan, &islands)? {
             break (veneer_plan, islands, layout, route);
         }
-        skip_near = false;
+        attempt = match attempt {
+            ThunkAttempt::SkipNear => ThunkAttempt::Full,
+            ThunkAttempt::Full => {
+                return Err(bald_error::internal("aarch64 thunks could not route a plan covering every branch"));
+            }
+        };
     };
     drop(planning);
     if let Some(shrunk) = islands.shrink_to(&route)?

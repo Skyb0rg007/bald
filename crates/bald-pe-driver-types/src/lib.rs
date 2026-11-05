@@ -110,8 +110,8 @@ pub struct LinkRequest<'view, 'arg> {
     pub defsyms: &'view [(String, u64)],
     pub defsym_aliases: &'view [(String, String)],
     /// GNU `--build-id`: a CodeView record without a PDB, as GNU ld writes
-    /// it; the GUID the style fixes (`0x<hex>`, `uuid`), else a hash.
-    pub gnu_build_id: Option<Option<[u8; 16]>>,
+    /// it.
+    pub gnu_build_id: Option<GnuBuildId>,
     /// GNU `-x`, `--retain-symbols-file` and `-N`: no local symbols in the
     /// COFF symbol table, only the listed names in it, a writable `.text`.
     pub discard_locals: bool,
@@ -202,4 +202,23 @@ pub fn with_implicit_assignments(
         });
     }
     script_sections
+}
+
+/// The GUID of GNU `--build-id`'s CodeView record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GnuBuildId {
+    /// A hash of the output.
+    Hashed,
+    /// The GUID the style fixes (`0x<hex>`, `uuid`).
+    Fixed([u8; 16]),
+}
+
+impl GnuBuildId {
+    /// The GUID the style fixes, if it fixes one.
+    pub fn guid(self) -> Option<[u8; 16]> {
+        match self {
+            Self::Hashed => None,
+            Self::Fixed(guid) => Some(guid),
+        }
+    }
 }

@@ -21,7 +21,7 @@ use bald_layout_types::{PLT_ENTRY_SIZE, PltSlotId};
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{GF_IFUNC, GF_INTERPOSABLE};
 use bald_reloc_scan_ppc64::calls::{CallPlan, CallSite, plan_call};
-use bald_reloc_scan_ppc64::{TlsForm, gd_form, ld_form, marker_insn, section_has_tls_markers};
+use bald_reloc_scan_ppc64::{RelaxedCall, section_has_tls_markers};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 
@@ -281,25 +281,18 @@ impl<'a, 'link> Calls<'a, 'link> {
     ) -> Result<()> {
         let values = self.values[file];
         let mut markers = None;
-        let mut relaxed_call = None;
+        let mut relaxed_call = RelaxedCall::default();
         for rela in relas {
             let rtype = rela.rtype();
             let sym = SymbolId::from_u32(rela.sym()).index();
             if sym >= obj.symbols.len() {
                 continue;
             }
-            let mut markers = || *markers.get_or_insert_with(|| section_has_tls_markers(obj, relas));
+            let markers = || *markers.get_or_insert_with(|| section_has_tls_markers(obj, relas));
             match rtype {
-                R_PPC64_TLSGD => {
+                R_PPC64_TLSGD | R_PPC64_TLSLD => {
                     let interposable = self.flags(file, obj, sym) & GF_INTERPOSABLE != 0;
-                    if gd_form(self.shared, interposable, markers()) != TlsForm::Keep {
-                        relaxed_call = Some(marker_insn(rela.r_offset));
-                    }
-                }
-                R_PPC64_TLSLD => {
-                    if ld_form(self.shared, markers()) != TlsForm::Keep {
-                        relaxed_call = Some(marker_insn(rela.r_offset));
-                    }
+                    relaxed_call.marker(rtype, rela.r_offset, self.shared, interposable, markers);
                 }
                 R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
                     let Some(value) = values[sym].get(self.symbol_flags[file][sym]) else {
@@ -314,7 +307,7 @@ impl<'a, 'link> Calls<'a, 'link> {
                     }
                     push(rela.r_offset, target, false, true);
                 }
-                R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC if relaxed_call != Some(rela.r_offset) => {
+                R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC if !relaxed_call.take(rela.r_offset) => {
                     let Some(value) = values[sym].get(self.symbol_flags[file][sym]) else {
                         continue;
                     };

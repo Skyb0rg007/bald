@@ -35,10 +35,10 @@ fn first_rescan_replays_operational_frontiers_and_original_lazy_states() {
     let lazy = bald_resolve_lazy_table::build_lazy_table(keys.keys(), &files, &[(metadata.as_slice(), 2), (&[], 0)]);
     let w = lazy.entry_by_name(keys.keys(), b"w").unwrap();
     let z = lazy.entry_by_name(keys.keys(), b"z").unwrap();
-    w.raise_definition(&lazy, 2);
+    w.raise_definition(&lazy, bald_resolve_lazy_table::Definition::Common);
     let eager = vec![
-        (order.read(1), EagerName { bytes: b"a", confirm: 0 }, 2),
-        (order.read(1), EagerName { bytes: b"w", confirm: 0 }, 3),
+        (order.read(1), EagerName { bytes: b"a", confirm: 0 }, Event::StrongDefinition),
+        (order.read(1), EagerName { bytes: b"w", confirm: 0 }, Event::WeakReference),
     ];
     let mut immediate = GroupPasses { eager: eager.clone(), ..Default::default() };
     let mut deferred = GroupPasses { eager, deferred: Some(Deferred::default()), ..Default::default() };
@@ -62,7 +62,7 @@ fn first_rescan_replays_operational_frontiers_and_original_lazy_states() {
     assert_eq!(deferred.read, 0);
     // A state settled after extraction must not retroactively suppress the
     // earlier z reference. The already-settled w still promotes weak demand.
-    z.raise_definition(&lazy, 2);
+    z.raise_definition(&lazy, bald_resolve_lazy_table::Definition::Common);
     let rescan = order.read(0).next_group_pass();
     assert_eq!(immediate.allows(rescan), deferred.allows(rescan));
     assert!(deferred.deferred.is_none());

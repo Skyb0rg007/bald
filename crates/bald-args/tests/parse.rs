@@ -1248,9 +1248,9 @@ fn bare_undefined_keeps_macho_treatments_and_gnu_symbol_roots() {
     let gnu = ok(&["-undefined", "foo", "input.o"]);
     assert_eq!(gnu.elf.dynamic.undefined, ["foo"]);
     let macho = ok(&["-undefined", "dynamic_lookup", "input.o"]);
-    assert!(macho.macho.undefined_dynamic);
+    assert!(macho.macho.undefined.dynamic());
     let macho = ok(&["-undefined", "error", "-demangle", "input.o"]);
-    assert!(!macho.macho.undefined_dynamic);
+    assert!(!macho.macho.undefined.dynamic());
     assert!(macho.macho.demangle);
 }
 

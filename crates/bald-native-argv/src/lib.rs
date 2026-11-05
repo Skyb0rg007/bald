@@ -51,8 +51,9 @@ pub fn transport(arguments: Vec<OsString>) -> Result<Vec<String>, String> {
     for argument in arguments {
         match argument.into_string() {
             Ok(text) => {
-                path_value =
-                    matches!(text.as_str(), "-rpath" | "--rpath" | "-rpath-link" | "--rpath-link" | "-oso_prefix");
+                // After `--` every argument is an input, as for joined paths.
+                path_value = !literal
+                    && matches!(text.as_str(), "-rpath" | "--rpath" | "-rpath-link" | "--rpath-link" | "-oso_prefix");
                 if marker(&text).is_some() {
                     result.push(format!("{LITERAL}{text}"));
                 } else {

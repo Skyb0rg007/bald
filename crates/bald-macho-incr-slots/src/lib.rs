@@ -10,26 +10,73 @@ use bald_macho_names::NameId;
 
 use rustc_hash::FxHashSet;
 
-/// An import that gained a stub or GOT entry in this patch.
-pub struct NewSlots {
+/// Entries a name gained in this patch.
+pub enum NewSlots {
+    Import(ImportSlots),
+    Local(LocalSlot),
+    /// A selector stub. `known`: the image imported its name before.
+    Objc {
+        known: bool,
+        added: bald_macho_incr_objc::Added,
+    },
+}
+
+impl NewSlots {
+    pub fn import(&self) -> Option<&ImportSlots> {
+        match self {
+            Self::Import(import) => Some(import),
+            Self::Local(_) | Self::Objc { .. } => None,
+        }
+    }
+
+    pub fn objc(&self) -> Option<&bald_macho_incr_objc::Added> {
+        match self {
+            Self::Objc { added, .. } => Some(added),
+            Self::Import(_) | Self::Local(_) => None,
+        }
+    }
+}
+
+/// A GOT entry: its address, and whether this patch made it.
+#[derive(Clone, Copy)]
+pub struct Got {
+    pub at: u64,
+    pub new: bool,
+}
+
+/// An import that gained a stub or GOT entry, or a TLV cell.
+pub struct ImportSlots {
     pub name: Vec<u8>,
     pub ordinal: i64,
     pub weak: bool,
-    /// Its new stub's address, if it gained one.
-    pub stub: Option<u64>,
-    /// Its GOT entry's address, and whether it is new.
-    pub got: u64,
-    pub new_got: bool,
     /// Whether the image imported it before this patch.
     pub known: bool,
-    /// For a GOT entry of a name this image defines, the address it holds:
-    /// rebased, not bound, and named LOCAL in the indirect table.
-    pub local: Option<u64>,
-    pub local_owner: Option<u32>,
-    pub local_new: bool,
+    /// Its new stub's address, if it gained one.
+    pub stub: Option<u64>,
+    pub got: Got,
+    /// The GOT entry is the name's TLV descriptor cell.
     pub tlv: bool,
+}
+
+/// A GOT entry of a name this image defines, holding `target`: rebased
+/// (not when `rebased` is false, for an absolute value), not bound, and
+/// named LOCAL in the indirect table.
+pub struct LocalSlot {
+    pub got: Got,
+    pub target: u64,
     pub rebased: bool,
-    pub objc: Option<bald_macho_incr_objc::Added>,
+    pub source: LocalSource,
+}
+
+/// Which table a local GOT entry is recorded in.
+pub enum LocalSource {
+    /// The image's local GOT table, by its global name.
+    Name(Vec<u8>),
+    /// The per-object table, for object `owner` (its state index): a
+    /// non-external symbol's GOT entry or TLV cell (`tlv`). `new_cell`:
+    /// the table did not hold this cell for `owner`, so the next state
+    /// records it.
+    Symbol { owner: u32, tlv: bool, new_cell: bool },
 }
 
 /// Give each import a placed atom calls or loads through the GOT the
@@ -151,21 +198,15 @@ pub fn allocate(
             mini.imports.stub.insert(name, slot);
         }
         let spelled = mini.names.get(name).to_vec();
-        added.push(NewSlots {
+        added.push(NewSlots::Import(ImportSlots {
             known: known(&spelled),
             name: spelled,
             ordinal: mini.import_ordinal.get(&name).map_or(0, |ordinal| ordinal.raw()),
             weak: mini.weak_imports.contains(&name),
             stub: stub_slot,
-            got: got_slot,
-            new_got,
-            local: None,
-            local_owner: None,
-            local_new: false,
+            got: Got { at: got_slot, new: new_got },
             tlv: false,
-            rebased: true,
-            objc: None,
-        });
+        }));
     }
     // TLVP relocations need a cell holding a descriptor pointer. Dyld binds
     // that pointer normally; its descriptor/template, not the cell's section,
@@ -179,21 +220,15 @@ pub fn allocate(
         mini.imports.tlv.insert(name, slot);
         mini.imports.got.entry(name).or_insert(slot);
         let spelled = mini.names.get(name).to_vec();
-        added.push(NewSlots {
+        added.push(NewSlots::Import(ImportSlots {
             known: known(&spelled),
             name: spelled,
             ordinal: mini.import_ordinal.get(&name).map_or(0, |ordinal| ordinal.raw()),
             weak: mini.weak_imports.contains(&name),
             stub: None,
-            got: slot,
-            new_got,
-            local: None,
-            local_owner: None,
-            local_new: false,
+            got: Got { at: slot, new: new_got },
             tlv: true,
-            rebased: true,
-            objc: None,
-        });
+        }));
     }
     for name in local_loads {
         let slot = take(mini, got, 8)?;
@@ -208,38 +243,15 @@ pub fn allocate(
                 (target, !matches!(def, bald_macho_core::Def::Absolute { .. }))
             }
         };
-        added.push(NewSlots {
-            name: mini.names.get(name).to_vec(),
-            ordinal: 0,
-            weak: false,
-            stub: None,
-            got: slot,
-            new_got: true,
-            known: true,
-            local: Some(target),
-            local_owner: None,
-            local_new: false,
-            tlv: false,
+        added.push(NewSlots::Local(LocalSlot {
+            got: Got { at: slot, new: true },
+            target,
             rebased,
-            objc: None,
-        });
+            source: LocalSource::Name(mini.names.get(name).to_vec()),
+        }));
     }
     for objc in bald_macho_incr_objc::allocate(mini, &objc_calls)? {
-        added.push(NewSlots {
-            known: known(&objc.name),
-            name: objc.name.clone(),
-            ordinal: 0,
-            weak: false,
-            stub: None,
-            got: 0,
-            new_got: false,
-            local: None,
-            local_owner: None,
-            local_new: false,
-            tlv: false,
-            rebased: false,
-            objc: Some(objc),
-        });
+        added.push(NewSlots::Objc { known: known(&objc.name), added: objc });
     }
     Ok(added)
 }

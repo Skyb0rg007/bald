@@ -15,9 +15,29 @@ const HEAP_CHUNK: usize = 64 << 20;
 /// in that span takes.
 const TABLE_SPAN: usize = 1 << 30;
 const MAX_WORKERS: usize = 16;
-const HEAP_WAIT: usize = 0;
-const HEAP_GO: usize = 1;
-const HEAP_SKIP: usize = 2;
+
+/// The exiting thread's verdict on the allocator region, which workers wait
+/// for once the arena chunks are done.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum HeapPhase {
+    /// Not decided yet.
+    Wait = 0,
+    /// Every other thread is asleep: discard the region.
+    Go = 1,
+    /// Leave the region to the kernel's exit path.
+    Skip = 2,
+}
+
+impl HeapPhase {
+    fn load(state: &AtomicUsize) -> Self {
+        match state.load(Ordering::Acquire) {
+            0 => Self::Wait,
+            1 => Self::Go,
+            _ => Self::Skip,
+        }
+    }
+}
 
 /// Lives on the exiting thread's stack, and its chunk table in the C heap,
 /// so no worker reads memory that the discard can reach.
@@ -27,6 +47,7 @@ struct Discard {
     next: AtomicUsize,
     heap: (usize, usize),
     heap_next: AtomicUsize,
+    /// Holds a `HeapPhase` discriminant.
     heap_state: AtomicUsize,
     threads: AtomicUsize,
     started: AtomicUsize,
@@ -63,11 +84,11 @@ extern "C" fn worker(arg: *mut libc::c_void) -> *mut libc::c_void {
         advise(address, len);
     }
     loop {
-        match discard.heap_state.load(Ordering::Acquire) {
+        match HeapPhase::load(&discard.heap_state) {
             // SAFETY: sched_yield has no preconditions.
-            HEAP_WAIT => unsafe { libc::sched_yield() },
-            HEAP_GO => break,
-            _ => return std::ptr::null_mut(),
+            HeapPhase::Wait => unsafe { libc::sched_yield() },
+            HeapPhase::Go => break,
+            HeapPhase::Skip => return std::ptr::null_mut(),
         };
     }
     let (start, end) = discard.heap;
@@ -139,7 +160,7 @@ pub(crate) unsafe fn discard_and_exit(
         next: AtomicUsize::new(0),
         heap: heap.unwrap_or((0, 0)),
         heap_next: AtomicUsize::new(0),
-        heap_state: AtomicUsize::new(HEAP_WAIT),
+        heap_state: AtomicUsize::new(HeapPhase::Wait as usize),
         threads: AtomicUsize::new(workers.clamp(1, MAX_WORKERS)),
         started: AtomicUsize::new(0),
         tids: [const { AtomicUsize::new(0) }; MAX_WORKERS],
@@ -169,8 +190,8 @@ pub(crate) unsafe fn discard_and_exit(
         // SAFETY: flushing every C stream has no preconditions.
         unsafe { libc::fflush(std::ptr::null_mut()) };
     }
-    let state = if heap_go { HEAP_GO } else { HEAP_SKIP };
-    discard.heap_state.store(state, Ordering::Release);
+    let phase = if heap_go { HeapPhase::Go } else { HeapPhase::Skip };
+    discard.heap_state.store(phase as usize, Ordering::Release);
     for handle in &handles[..spawned] {
         // SAFETY: each handle was created above and is joined once.
         unsafe { libc::pthread_join(*handle, std::ptr::null_mut()) };

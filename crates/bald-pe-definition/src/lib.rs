@@ -6,6 +6,7 @@ use bald_pe_export_request::ExportRequest;
 use bald_pe_write_types::ExportRenames;
 use bstr::{BStr, BString, ByteSlice};
 mod statements;
+use statements::Block;
 fn import_specs(source: &str, line: usize, tokens: &[Token]) -> Result<Vec<DefImport>> {
     let mut imports = Vec::new();
     let mut at = 0;
@@ -537,9 +538,7 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
     }
     let mut result = ModuleDefinition::default();
     // Which block continuation lines belong to.
-    let (mut in_exports, mut in_sections) = (false, false);
-    let mut in_imports = false;
-    let mut in_excludes = false;
+    let mut block_mode = Block::Other;
     // The current EXPORTS block's tokens, each with its line.
     let mut exports: Vec<(usize, Token)> = Vec::new();
     for block in statements::read(source, text, gnu)? {
@@ -548,15 +547,13 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             // The logical block is already complete: consume its located
             // tokens directly instead of copying every export token twice.
             result.exports.extend(export_specs(source, &block[1..], gnu)?);
-            (in_exports, in_sections, in_imports, in_excludes) = (true, false, false, false);
+            block_mode = Block::Exports;
             continue;
         }
         let tokens: Vec<Token> = block.iter().map(|&(_, token)| token).collect();
-        // Lines that start no statement continue an EXPORTS block, where
-        // DATA is an attribute.
-        let statement =
-            STATEMENTS.iter().any(|&k| is_keyword(&tokens[0], k)) && !(in_exports && is_keyword(&tokens[0], "DATA"));
-        if gnu && (is_keyword(&tokens[0], "EXCLUDE_SYMBOLS") || in_excludes && !statement) {
+        // Lines that start no statement continue the current block.
+        let statement = block_mode.starts_statement(&tokens[0]);
+        if gnu && (is_keyword(&tokens[0], "EXCLUDE_SYMBOLS") || block_mode == Block::Excludes && !statement) {
             let skip = usize::from(is_keyword(&tokens[0], "EXCLUDE_SYMBOLS"));
             for token in tokens.iter().skip(skip) {
                 if matches!(token, Token::Comma) {
@@ -566,39 +563,31 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
                     token.word().with_context(|| format!("{source}:{line_number}: excluded symbol expected"))?;
                 result.excluded_symbols.push(name.to_vec());
             }
-            (in_exports, in_sections, in_imports, in_excludes) = (false, false, false, true);
+            block_mode = Block::Excludes;
             continue;
         }
-        in_excludes = false;
-        if in_exports && !statement {
+        if block_mode == Block::Exports && !statement {
             exports.extend(block);
             continue;
         }
-        in_excludes = false;
-        if in_imports && !statement {
+        if block_mode == Block::Imports && !statement {
             result.imports.extend(import_specs(source, line_number, &tokens)?);
             continue;
         }
-        in_imports = false;
         let previous = std::mem::take(&mut exports);
         result.exports.extend(export_specs(source, &previous, gnu)?);
         if is_keyword(&tokens[0], "SECTIONS") || is_keyword(&tokens[0], "SEGMENTS") {
             if !gnu {
                 bail!("{source}:{line_number}: unknown directive: {:?}", tokens[0]);
             }
-            (in_exports, in_sections) = (false, true);
+            block_mode = Block::Sections;
             if tokens.len() > 1 {
                 result.directives.push(section_spec(source, line_number, &tokens[1..])?);
             }
             continue;
         }
-        if is_keyword(&tokens[0], "EXPORTS") {
-            (in_exports, in_sections) = (true, false);
-            exports.extend(block.into_iter().skip(1));
-            continue;
-        }
         if is_keyword(&tokens[0], "LIBRARY") || is_keyword(&tokens[0], "NAME") {
-            (in_exports, in_sections) = (false, false);
+            block_mode = Block::Other;
             let name = match tokens.get(1).and_then(Token::word) {
                 // GNU ld's `LIBRARY BASE=...`: BASE is its keyword, the
                 // name optional.
@@ -641,25 +630,25 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             continue;
         }
         if is_keyword(&tokens[0], "STACKSIZE") {
-            (in_exports, in_sections) = (false, false);
+            block_mode = Block::Other;
             result.stack =
                 Some(merge_commit(result.stack, size_pair(source, line_number, "STACKSIZE", &tokens[1..], gnu)?, gnu));
             continue;
         }
         if is_keyword(&tokens[0], "HEAPSIZE") {
-            (in_exports, in_sections) = (false, false);
+            block_mode = Block::Other;
             result.heap =
                 Some(merge_commit(result.heap, size_pair(source, line_number, "HEAPSIZE", &tokens[1..], gnu)?, gnu));
             continue;
         }
         if is_keyword(&tokens[0], "VERSION") {
-            (in_exports, in_sections) = (false, false);
+            block_mode = Block::Other;
             result.image_version = Some(image_version(source, line_number, &tokens[1..], gnu)?);
             continue;
         }
         if gnu && is_keyword(&tokens[0], "DESCRIPTION") {
             // GNU ld reads `DESCRIPTION text` and writes it nowhere.
-            (in_exports, in_sections) = (false, false);
+            block_mode = Block::Other;
             ensure!(
                 tokens.len() == 2 && tokens[1].word().is_some(),
                 "{source}:{line_number}: DESCRIPTION takes one name or string"
@@ -671,13 +660,13 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             bail!("{source}:{line_number}: unknown directive `DESCRIPTION`");
         }
         if gnu && is_keyword(&tokens[0], "IMPORTS") {
-            (in_exports, in_sections, in_imports) = (false, false, true);
+            block_mode = Block::Imports;
             let entries = import_specs(source, line_number, &tokens[1..])?;
             result.imports.extend(entries);
             continue;
         }
         if gnu && (is_keyword(&tokens[0], "CODE") || is_keyword(&tokens[0], "DATA")) {
-            (in_exports, in_sections) = (false, false);
+            block_mode = Block::Other;
             // GNU ld records these in its .def metadata but never applies
             // them to PE output sections. Validate the grammar only.
             section_spec(source, line_number, &tokens)?;
@@ -690,7 +679,7 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
                 )));
             }
         }
-        if in_sections {
+        if block_mode == Block::Sections {
             result.directives.push(section_spec(source, line_number, &tokens)?);
             continue;
         }

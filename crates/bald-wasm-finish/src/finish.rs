@@ -9,22 +9,19 @@ use std::collections::BTreeMap;
 pub struct Finish<'ctx, 'a> {
     pub active: Vec<bool>,
     pub archive_pool: Option<bald_wasm_inputs::inputs::ArchivePool>,
-    pub ctors_id: u32,
+    /// Each synthetic function's index, present only when it is emitted.
+    pub ctors_id: Option<u32>,
     pub data_end: u64,
-    pub data_relocs_id: u32,
-    pub emit_ctors: bool,
-    pub emit_data_relocs: bool,
-    pub emit_global_relocs: bool,
-    pub emit_memory_init: bool,
+    pub data_relocs_id: Option<u32>,
     pub features: BTreeMap<String, u8>,
     pub function_count: u32,
     pub function_ids: RaggedTable<Option<u32>>,
     pub functions: Vec<(usize, usize)>,
     pub global_imports: Vec<bald_wasm_object::object::Import<'a>>,
-    pub global_relocs_id: u32,
+    pub global_relocs_id: Option<u32>,
     pub got: BTreeMap<(usize, usize), u32>,
     pub imports: Vec<(bald_wasm_object::object::Import<'a>, u32)>,
-    pub init_memory_id: u32,
+    pub init_memory_id: Option<u32>,
     pub objects: &'ctx Vec<bald_wasm_object::object::Object<'a>>,
     pub opts: &'ctx Options,
     pub output: Vec<u8>,
@@ -36,6 +33,7 @@ pub struct Finish<'ctx, 'a> {
     pub symbols: Vec<(usize, usize)>,
     pub synthetic_global_ids: hashbrown::HashMap<String, u32>,
     pub timer: &'ctx mut bald_timing::Timer,
+    pub start_id: Option<u32>,
     pub tls_id: Option<u32>,
     pub tls_base: u64,
     pub values: bald_wasm_values::values::SymbolValues,
@@ -52,10 +50,6 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         ctors_id,
         data_end,
         data_relocs_id,
-        emit_ctors,
-        emit_data_relocs,
-        emit_global_relocs,
-        emit_memory_init,
         features,
         function_count,
         function_ids,
@@ -74,6 +68,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         passive_data,
         staged,
         symbols,
+        start_id,
         synthetic_global_ids,
         timer,
         tls_id,
@@ -84,7 +79,14 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         wrapper_ids,
         synthetic_wrapper_ids,
     } = input;
-    if !opts.relocatable && !opts.trace_symbols.is_empty() {
+    let synthetic = [
+        ("__wasm_call_ctors", ctors_id),
+        ("__wasm_init_memory", init_memory_id),
+        ("__wasm_apply_data_relocs", data_relocs_id),
+        ("__wasm_apply_global_relocs", global_relocs_id),
+        ("__wasm_start", start_id),
+    ];
+    if !opts.relocatable() && !opts.trace_symbols.is_empty() {
         for name in [Some("__wasm_call_ctors"), (!opts.pic()).then(|| opts.stack_pointer_name())].into_iter().flatten()
         {
             if opts.trace_symbols.contains(name) {
@@ -172,20 +174,10 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             if let Some(tls_id) = tls_id {
                 names[tls_id as usize] = Some("__wasm_init_tls".into());
             }
-            if emit_memory_init {
-                names[init_memory_id as usize] = Some("__wasm_init_memory".into());
-            }
-            if emit_data_relocs {
-                names[data_relocs_id as usize] = Some("__wasm_apply_data_relocs".into());
-            }
-            if emit_global_relocs {
-                names[global_relocs_id as usize] = Some("__wasm_apply_global_relocs".into());
-                if emit_memory_init {
-                    names[global_relocs_id as usize + 1] = Some("__wasm_start".into());
+            for (name, index) in synthetic {
+                if let Some(index) = index {
+                    names[index as usize] = Some(name.into());
                 }
-            }
-            if emit_ctors {
-                names[ctors_id as usize] = Some("__wasm_call_ctors".into());
             }
             for (&r, &index) in &wrapper_ids {
                 names[index as usize] = Some(format!("{}.command_export", objects[r.0].symbols[r.1].name).into());
@@ -239,11 +231,11 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             for (index, &(oi, di)) in passive_data.iter().enumerate() {
                 data_names[index] = Some(objects[oi].data_names[di].into());
             }
-            if opts.pic() && !opts.shared_memory {
+            if opts.pic() && !opts.shared_memory() {
                 // Cooperative threading's TLS templates follow the combined
                 // data, which is there when anything else is stored.
-                let templates = opts.cooperative_threading;
-                let combined = if templates || opts.pie {
+                let templates = opts.cooperative_threading();
+                let combined = if templates || opts.pie() {
                     (output_segments.iter()).any(|s| s.runtime.index.is_some() && !s.runtime.tls)
                 } else {
                     data_end != 0
@@ -310,8 +302,8 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     crate::reports::Location::Function(value as u32)
                 } else if s.kind == 1 {
                     let segment = segment_index.containing(value).map(|i| &output_segments[i]);
-                    let template = segment.is_some_and(|o| opts.cooperative_threading && o.runtime.tls);
-                    let (index, offset) = if opts.pic() && !opts.shared_memory && !template {
+                    let template = segment.is_some_and(|o| opts.cooperative_threading() && o.runtime.tls);
+                    let (index, offset) = if opts.pic() && !opts.shared_memory() && !template {
                         (segment.filter(|s| s.runtime.index.is_some()).map(|_| passive_data.len() as u32), value)
                     } else {
                         (segment.and_then(|o| o.runtime.index), segment.map_or(0, |o| value - o.runtime.address))
@@ -337,14 +329,8 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         let mut internal = |name: String, index| {
             rows.push(crate::reports::MapSymbol::internal(name, crate::reports::Location::Function(index)))
         };
-        for (emit, name, index) in [
-            (emit_ctors, "__wasm_call_ctors", ctors_id),
-            (emit_memory_init, "__wasm_init_memory", init_memory_id),
-            (emit_data_relocs, "__wasm_apply_data_relocs", data_relocs_id),
-            (emit_global_relocs, "__wasm_apply_global_relocs", global_relocs_id),
-            (emit_global_relocs && emit_memory_init, "__wasm_start", global_relocs_id + 1),
-        ] {
-            if emit {
+        for (name, index) in synthetic {
+            if let Some(index) = index {
                 internal(name.into(), index);
             }
         }

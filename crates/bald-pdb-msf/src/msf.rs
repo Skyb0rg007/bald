@@ -49,10 +49,25 @@ fn kept_pages(kept: &Kept, stream: usize, block_size: usize) -> impl FnMut(usize
 pub struct WriteBack {
     pub writes: Vec<(usize, Vec<u8>)>,
     pub len: usize,
+    pub how: Rewrite,
+}
+
+/// Which way `Reader::write_back` wrote its updates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rewrite {
+    /// In the updated streams' own pages.
+    Pages,
+    /// In new pages at the end of the file.
+    Grow,
+    /// The whole file, rewritten.
+    Repack,
+}
+
+impl Rewrite {
     /// Whether the whole file was rewritten.
-    pub repacked: bool,
-    /// Which way: "pages", "grow" or "repack".
-    pub how: &'static str,
+    pub fn repacked(self) -> bool {
+        self == Self::Repack
+    }
 }
 
 /// Which of `blocks` pages are in use: the superblock, every interval's
@@ -86,10 +101,10 @@ impl<'a> Reader<'a> {
         kept: &Kept,
     ) -> Result<WriteBack> {
         if let Some(patch) = self.patch_streams_kept(&updates, requested, kept)? {
-            return Ok(WriteBack { writes: patch.writes, len: self.bytes.len(), repacked: false, how: "pages" });
+            return Ok(WriteBack { writes: patch.writes, len: self.bytes.len(), how: Rewrite::Pages });
         }
         if grow && let Some((patch, len)) = self.grow_streams_kept(&updates, requested, kept)? {
-            return Ok(WriteBack { writes: patch.writes, len, repacked: false, how: "grow" });
+            return Ok(WriteBack { writes: patch.writes, len, how: Rewrite::Grow });
         }
         let all = self.replace_streams(updates)?;
         let mut output = Vec::new();
@@ -97,7 +112,7 @@ impl<'a> Reader<'a> {
             output.resize(size, 0);
             populate(&mut output)
         })?;
-        Ok(WriteBack { len: output.len(), writes: vec![(0, output)], repacked: true, how: "repack" })
+        Ok(WriteBack { len: output.len(), writes: vec![(0, output)], how: Rewrite::Repack })
     }
 
     pub fn replace_streams(&self, mut updates: std::collections::BTreeMap<usize, Vec<u8>>) -> Result<Vec<Vec<u8>>> {

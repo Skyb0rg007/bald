@@ -110,6 +110,11 @@ where
     Ok(extract_ids_with_state(symbol_count, defined, roots, definer, load)?.0)
 }
 
+/// Per-symbol-ID state bits: some input defines the ID; a reference to it
+/// was visited.
+const DEFINED: u8 = 1;
+const REFERENCED: u8 = 2;
+
 fn mark(state: &mut Vec<u8>, id: usize, bit: u8) -> Result<bool> {
     if id >= state.len() {
         let end = id.checked_add(1).context("archive symbol ID overflow")?;
@@ -141,14 +146,14 @@ impl IdState {
     /// archive claims that its full restart would treat as eager definitions.
     pub fn add_definitions(&mut self, defined: impl IntoIterator<Item = usize>) -> Result<()> {
         for id in defined {
-            mark(&mut self.bits, id, 1)?;
+            mark(&mut self.bits, id, DEFINED)?;
         }
         Ok(())
     }
 
     /// Record a reference and report whether it is newly visited.
     pub fn reference(&mut self, id: usize) -> Result<bool> {
-        mark(&mut self.bits, id, 2)
+        mark(&mut self.bits, id, REFERENCED)
     }
 
     /// Clear live symbols after generated objects are retired. Archive member
@@ -165,10 +170,10 @@ impl IdState {
     }
 
     pub fn is_defined(&self, id: usize) -> bool {
-        self.bits.get(id).is_some_and(|state| state & 1 != 0)
+        self.bits.get(id).is_some_and(|state| state & DEFINED != 0)
     }
     pub fn referenced_undefined(&self, id: usize) -> bool {
-        self.bits.get(id).is_some_and(|state| state & 3 == 2)
+        self.bits.get(id).is_some_and(|state| state & (DEFINED | REFERENCED) == REFERENCED)
     }
 }
 
@@ -222,7 +227,7 @@ impl Frontier<'_> {
         self.queue.iter().copied().filter(|&name| !self.is_defined(name))
     }
     pub fn is_defined(&self, id: usize) -> bool {
-        self.state.get(id).is_some_and(|state| state & 1 != 0)
+        self.state.get(id).is_some_and(|state| state & DEFINED != 0)
     }
 }
 
@@ -276,15 +281,15 @@ where
     let mut state = previous.bits;
     let mut unresolved_claims = Vec::new();
     for id in defined {
-        mark(&mut state, id, 1)?;
+        mark(&mut state, id, DEFINED)?;
     }
     // In reference order a name is queued only while nothing defines it, and
     // `head` is the next to pull; the stack pops from the end instead.
-    let wanted = |state: &[u8], id: usize| order == Order::Stack || state[id] & 1 == 0;
+    let wanted = |state: &[u8], id: usize| order == Order::Stack || state[id] & DEFINED == 0;
     let mut queue = Vec::new();
     let mut head = 0;
     for (root, pending) in roots {
-        if mark(&mut state, root, 2)? && (pending || wanted(&state, root)) {
+        if mark(&mut state, root, REFERENCED)? && (pending || wanted(&state, root)) {
             queue.push(root);
         }
     }
@@ -297,7 +302,7 @@ where
         let Some(name) = name else {
             break;
         };
-        if order == Order::Stack && state[name] & 1 != 0 {
+        if order == Order::Stack && state[name] & DEFINED != 0 {
             continue;
         }
         let Some(member) = definer(name) else {
@@ -306,7 +311,7 @@ where
         if !pulled.insert(member) {
             // Another name claims an already selected member, but that member
             // did not define it. A restart may need to process this claim.
-            if state[name] & 1 == 0 {
+            if state[name] & DEFINED == 0 {
                 unresolved_claims.push(name);
             }
             continue;
@@ -314,13 +319,13 @@ where
         let frontier = Frontier { queue: &queue[head..], state: &state };
         let symbols = load(member, &name, &frontier)?;
         for &id in symbols.defined() {
-            mark(&mut state, id, 1)?;
+            mark(&mut state, id, DEFINED)?;
         }
-        if state[name] & 1 == 0 {
+        if state[name] & DEFINED == 0 {
             unresolved_claims.push(name);
         }
         for &id in symbols.undefined() {
-            if mark(&mut state, id, 2)? && wanted(&state, id) {
+            if mark(&mut state, id, REFERENCED)? && wanted(&state, id) {
                 queue.push(id);
             }
         }

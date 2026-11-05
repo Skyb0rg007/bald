@@ -25,17 +25,16 @@ pub struct Input<'ctx, 'a> {
     pub wrapper_ids: &'ctx hashbrown::HashMap<Ref, u32>,
     pub global_imports: &'ctx Vec<bald_wasm_object::object::Import<'a>>,
     pub want_ctors: bool,
-    pub ctors_id: u32,
+    /// Each synthetic function's index, present only when it is emitted.
+    pub ctors_id: Option<u32>,
     pub runtime_exports: BTreeSet<String>,
     pub tls_id: Option<u32>,
     pub synthetic_global_ids: &'ctx hashbrown::HashMap<String, u32>,
-    pub emit_memory_init: bool,
-    pub init_memory_id: u32,
+    pub init_memory_id: Option<u32>,
     pub init_flag: u64,
-    pub emit_global_relocs: bool,
-    pub global_relocs_id: u32,
-    pub emit_data_relocs: bool,
-    pub data_relocs_id: u32,
+    pub global_relocs_id: Option<u32>,
+    pub data_relocs_id: Option<u32>,
+    pub start_id: Option<u32>,
     pub tables: &'ctx bald_wasm_tables::tables::Tables<'a>,
     pub table_functions: Vec<u64>,
     pub passive_elements: &'ctx Vec<(usize, usize, &'ctx bald_wasm_const_expr::Element)>,
@@ -68,13 +67,11 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
         runtime_exports,
         tls_id,
         synthetic_global_ids,
-        emit_memory_init,
         init_memory_id,
         init_flag,
-        emit_global_relocs,
         global_relocs_id,
-        emit_data_relocs,
         data_relocs_id,
+        start_id,
         tables,
         table_functions,
         passive_elements,
@@ -128,7 +125,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
             "__memory_base" => (mutable, 0),
             "__table_base" => (mutable, opts.table_base),
             // Set at startup with shared memory and for PIC TLS.
-            "__tls_base" => (mutable, if opts.shared_memory || startup_tls_base { 0 } else { tls_base }),
+            "__tls_base" => (mutable, if opts.shared_memory() || startup_tls_base { 0 } else { tls_base }),
             "__tls_size" => (false, tls_size),
             // As in wasm-ld, a TLS segment sets it even when it is empty.
             "__tls_align" => (false, tls_alignment.map_or(0, |log2| 1u64 << log2)),
@@ -184,7 +181,8 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
         pointer(&mut init, value, memory64);
         globals.push((
             u32::from(pointer_type)
-                | (u32::from(opts.pic() || (opts.shared_memory && objects[r.0].symbols[r.1].flags & 0x100 != 0)) << 8),
+                | (u32::from(opts.pic() || (opts.shared_memory() && objects[r.0].symbols[r.1].flags & 0x100 != 0))
+                    << 8),
             init,
         ));
     }
@@ -198,8 +196,8 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
         + export_rows.iter().filter(|(_, kind, _)| *kind != 2).count()
         + runtime_exports.len()
         + usize::from(want_ctors && asked)
-        + usize::from(emit_data_relocs)
-        + usize::from(opts.export_all && (emit_global_relocs || emit_memory_init));
+        + usize::from(data_relocs_id.is_some())
+        + usize::from(opts.export_all && (global_relocs_id.is_some() || init_memory_id.is_some()));
     let order = export_order::ExportOrder::new(opts, objects, active, ordered_exports > 1);
     let symbol_rank = |r: Ref| order.rank(bald_wasm_wrap::wrap::output_name(opts, objects[r.0].symbols[r.1].name));
     let mut exports: Vec<_> = exports.into_iter().collect();
@@ -237,20 +235,19 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
         rows.push((name.into(), kind, index));
         Ok(())
     };
-    if emit_data_relocs {
-        synthetic_export(&mut export_rows, "__wasm_apply_data_relocs", 0, data_relocs_id)?;
+    if let Some(id) = data_relocs_id {
+        synthetic_export(&mut export_rows, "__wasm_apply_data_relocs", 0, id)?;
     }
     // wasm-ld's synthetic functions are exported by --export-all.
-    if emit_global_relocs && opts.export_all {
-        synthetic_export(&mut export_rows, "__wasm_apply_global_relocs", 0, global_relocs_id)?;
+    if let Some(id) = global_relocs_id.filter(|_| opts.export_all) {
+        synthetic_export(&mut export_rows, "__wasm_apply_global_relocs", 0, id)?;
     }
-    let start_id = global_relocs_id + 1;
-    if emit_memory_init && emit_global_relocs && opts.export_all {
-        synthetic_export(&mut export_rows, "__wasm_start", 0, start_id)?;
+    if let Some(id) = start_id.filter(|_| opts.export_all) {
+        synthetic_export(&mut export_rows, "__wasm_start", 0, id)?;
     }
-    if emit_memory_init && opts.export_all {
-        synthetic_export(&mut export_rows, "__wasm_init_memory", 0, init_memory_id)?;
-        if opts.shared_memory {
+    if let Some(id) = init_memory_id.filter(|_| opts.export_all) {
+        synthetic_export(&mut export_rows, "__wasm_init_memory", 0, id)?;
+        if opts.shared_memory() {
             let id = global_imports.len() as u32 + globals.len() as u32;
             let mut init = Vec::new();
             pointer(&mut init, init_flag, memory64);
@@ -261,7 +258,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
     // As in wasm-ld, output exports its constructors only when asked: as
     // the entry (a shared library's default), or by name. Code calling
     // __wasm_call_ctors (a reactor's _initialize) does not export it.
-    if want_ctors && asked {
+    if let Some(ctors_id) = ctors_id.filter(|_| want_ctors && asked) {
         ensure!(opts.export_memory.as_deref() != Some(ctors), "conflicting export name: {ctors}");
         if !export_rows.iter().any(|(n, _, _)| n == ctors) {
             export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
@@ -376,12 +373,8 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
         }
         section(output, 7, p);
     }
-    let start = match (emit_memory_init, emit_global_relocs) {
-        (true, true) => Some(start_id),
-        (true, false) => Some(init_memory_id),
-        (false, true) => Some(global_relocs_id),
-        (false, false) => None,
-    };
+    // The start function runs whichever of them exist.
+    let start = start_id.or(init_memory_id).or(global_relocs_id);
     if let Some(start) = start {
         p.clear();
         uint(p, start);

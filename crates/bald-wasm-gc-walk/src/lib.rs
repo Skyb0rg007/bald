@@ -127,7 +127,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 && !(matches!(s.name, "__dso_handle" | "__wasm_first_page_end")
                     || s.name.starts_with("__start_")
                     || s.name.starts_with("__stop_")
-                    || (matches!(s.name, "__data_end" | "__rodata_start" | "__rodata_end") && !opts.shared)))
+                    || (matches!(s.name, "__data_end" | "__rodata_start" | "__rodata_end") && !opts.shared())))
                 && !s.undefined()
                 && !s.local()
                 && ((s.flags & 0x20 != 0 && (original_export((i, si)).is_some() || resolve((i, si)) == (i, si)))
@@ -384,7 +384,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             constructors.push((priority, r));
         }
     }
-    if opts.shared {
+    if opts.shared() {
         // Live public weak definitions must remain available to the loader,
         // including when symbolic binding removes their GOT imports.
         for (oi, object) in selection.objects.iter().enumerate().filter(|(i, _)| selection.active[*i]) {
@@ -425,7 +425,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     let void_type = types.intern(&[0x60, 0, 0])?;
     let tls_type = if opts.multithreaded() { types.intern(&[0x60, 1, selection.pointer_type, 0])? } else { void_type };
     let get_tls_base_type =
-        if opts.cooperative_threading { Some(types.intern(&[0x60, 0, 1, selection.pointer_type])?) } else { None };
+        if opts.cooperative_threading() { Some(types.intern(&[0x60, 0, 1, selection.pointer_type])?) } else { None };
     timer.phase("wasm-gc");
 
     if selection.memory64 {

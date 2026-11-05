@@ -18,11 +18,34 @@
 //! a name is its first provider, so a reference extracts that provider when
 //! it has been offered, and otherwise marks it to check its names when it is.
 
-/// Names neither defined nor strongly referenced yet.
-const ABSENT: u8 = 0;
-/// Names strongly referenced but not defined.
-const UNDEFINED: u8 = 1;
-const DEFINED: u8 = 2;
+/// What the replay knows of a name so far.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Name {
+    /// Neither defined nor strongly referenced yet.
+    Absent,
+    /// Strongly referenced but not defined.
+    Undefined,
+    /// Defined by a shared library or a member this link does not select,
+    /// not by a replayed file.
+    Provided,
+    /// Defined first by this replayed file (an object, or a bitcode file
+    /// after the objects).
+    Defined(u32),
+}
+impl Name {
+    fn defined(self) -> bool {
+        match self {
+            Self::Absent | Self::Undefined => false,
+            Self::Provided | Self::Defined(_) => true,
+        }
+    }
+    /// Defined without a replayed file, unless a file already defined it.
+    fn provide(&mut self) {
+        if !matches!(self, Self::Defined(_)) {
+            *self = Self::Provided;
+        }
+    }
+}
 
 /// A global symbol: its name ID, its index in its file and whether it is a
 /// definition (otherwise a strong reference).
@@ -54,17 +77,13 @@ impl Symbols {
         self.ranges.len()
     }
     /// Start recording `file`'s symbols again, discarding earlier ones.
-    pub fn start(&mut self, file: usize) {
+    pub fn start(&mut self, file: usize) -> FileSymbols<'_> {
         if self.ranges.len() <= file {
             self.ranges.resize(file + 1, (0, 0));
         }
         let start = self.symbols.len() as u32;
         self.ranges[file] = (start, start);
-    }
-    /// Record a symbol of the file started last.
-    pub fn push(&mut self, file: usize, symbol: Symbol) {
-        self.symbols.push(symbol);
-        self.ranges[file].1 = self.symbols.len() as u32;
+        FileSymbols { symbols: self, file }
     }
     /// A file's symbols; files never started have none.
     pub fn get(&self, file: usize) -> &[Symbol] {
@@ -74,6 +93,19 @@ impl Symbols {
     /// Every recorded symbol, including ones of files started again.
     pub fn all(&self) -> &[Symbol] {
         &self.symbols
+    }
+}
+
+/// Records one file's symbols, which stay contiguous because no other
+/// file can be recorded meanwhile.
+pub struct FileSymbols<'s> {
+    symbols: &'s mut Symbols,
+    file: usize,
+}
+impl FileSymbols<'_> {
+    pub fn push(&mut self, symbol: Symbol) {
+        self.symbols.symbols.push(symbol);
+        self.symbols.ranges[self.file].1 = self.symbols.symbols.len() as u32;
     }
 }
 
@@ -164,21 +196,28 @@ pub enum Trace {
     Lazy(usize),
 }
 
+/// Where an object is in its replayed parse.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Parse {
+    Unplaced,
+    /// Begun, with symbols left to process.
+    Open,
+    /// Finished and listed.
+    Listed,
+}
+
 struct Replay<'x, const TRACE: bool> {
     input: &'x Input<'x>,
-    state: Vec<u8>,
+    state: Vec<Name>,
     extracted: Vec<bool>,
     /// Members offered so far, which are those before this index.
     offered: usize,
     /// Members whose names were strongly referenced before their offer.
     pending: Vec<bool>,
-    placed: Vec<bool>,
     /// Open parses: a file (objects, then bitcode files) and its next symbol.
     stack: Vec<(usize, usize)>,
-    /// Objects with an open parse.
-    open: Vec<bool>,
-    /// The file that first defined each name, if any.
-    first_file: Vec<u32>,
+    /// Each object's parse.
+    progress: Vec<Parse>,
     /// Names in Order::contested.
     contested: Vec<bool>,
     next_symbol_rank: usize,
@@ -195,9 +234,8 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
 
     /// Parse an object; a selected member's even when it is not active.
     fn begin(&mut self, object: usize, member: bool) {
-        if (member || self.input.active[object]) && !self.placed[object] {
-            self.placed[object] = true;
-            self.open[object] = true;
+        if (member || self.input.active[object]) && self.progress[object] == Parse::Unplaced {
+            self.progress[object] = Parse::Open;
             self.order.parse.push(object);
             if TRACE {
                 self.order.trace.push(Trace::File(object));
@@ -229,7 +267,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
                 if *file < objects {
                     self.order.object_end_ranks[*file] = self.next_symbol_rank;
                     self.order.list.push(*file);
-                    self.open[*file] = false;
+                    self.progress[*file] = Parse::Listed;
                 }
                 self.stack.pop();
                 continue;
@@ -242,16 +280,13 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
             self.note_symbol(id as usize);
             if definition {
                 let id = id as usize;
-                if weak && self.state[id] == DEFINED && self.first_file[id] == u32::MAX {
+                if weak && self.state[id] == Name::Provided {
                     self.order.shared_weak.push((file, index as usize));
                     continue;
                 }
-                if self.state[id] != DEFINED || self.first_file[id] == u32::MAX {
-                    self.state[id] = DEFINED;
-                    self.first_file[id] = file as u32;
-                } else {
-                    let first = self.first_file[id] as usize;
-                    if self.open.get(first).is_some_and(|&open| open) {
+                if let Name::Defined(first) = self.state[id] {
+                    let first = first as usize;
+                    if self.progress.get(first) == Some(&Parse::Open) {
                         self.order.first_definitions.push((id, first));
                     }
                     if (file >= objects || (objects..u32::MAX as usize).contains(&first))
@@ -259,6 +294,8 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
                     {
                         self.order.contested.push((id, first));
                     }
+                } else {
+                    self.state[id] = Name::Defined(file as u32);
                 }
             } else if !weak {
                 self.reference(id as usize);
@@ -267,10 +304,10 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
     }
 
     fn reference(&mut self, id: usize) {
-        if self.state[id] == DEFINED {
+        if self.state[id].defined() {
             return;
         }
-        self.state[id] = UNDEFINED;
+        self.state[id] = Name::Undefined;
         if let Some(member) = (self.input.provider)(id)
             && !self.extracted[member]
         {
@@ -295,7 +332,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
             // A member this link does not select still defines its names.
             self.order.unselected.push((member, id));
             for &id in self.input.definitions[member] {
-                self.state[id] = DEFINED;
+                self.state[id].provide();
             }
         }
     }
@@ -303,7 +340,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
     fn offer(&mut self, member: usize) {
         self.offered = member + 1;
         let trigger = self.pending[member]
-            .then(|| self.input.definitions[member].iter().position(|&id| self.state[id] == UNDEFINED))
+            .then(|| self.input.definitions[member].iter().position(|&id| self.state[id] == Name::Undefined))
             .flatten();
         for (index, &id) in self.input.definitions[member].iter().enumerate() {
             self.note_symbol(id);
@@ -328,14 +365,12 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
     let objects = input.active.len();
     let mut replay = Replay::<TRACE> {
         input,
-        state: vec![ABSENT; input.names],
+        state: vec![Name::Absent; input.names],
         extracted: vec![false; input.positions.len()],
         offered: 0,
         pending: vec![false; input.positions.len()],
-        placed: vec![false; objects],
         stack: Vec::new(),
-        open: vec![false; objects],
-        first_file: vec![u32::MAX; input.names],
+        progress: vec![Parse::Unplaced; objects],
         contested: vec![false; input.names],
         next_symbol_rank: 0,
         order: Order {
@@ -364,7 +399,7 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
                 .next_if(|((objects, lazy, files), _)| *objects <= object && *lazy <= members && *files <= bitcode)
             {
                 for &id in names {
-                    replay.state[id] = DEFINED;
+                    replay.state[id].provide();
                 }
             }
             let member = (members < input.positions.len() && input.positions[members] <= object).then_some(members);
@@ -389,7 +424,7 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
         }
     }
     for &id in input.roots {
-        if replay.state[id] != DEFINED
+        if !replay.state[id].defined()
             && let Some(member) = (input.provider)(id)
         {
             replay.extract(member, id);
@@ -403,7 +438,7 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
     replay.order.unreached = unreached(input, &replay.extracted, &replay.state);
     // Objects the replay did not reach keep their relative order.
     for object in 0..objects {
-        if !replay.placed[object] {
+        if replay.progress[object] == Parse::Unplaced {
             replay.order.parse.push(object);
             replay.order.list.push(object);
         }
@@ -414,19 +449,19 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
 /// Selected members wasm-ld does not extract: those selected for a name
 /// another file defines, and then those selected for a name only such
 /// members refer to, as the members they extract in turn.
-fn unreached(input: &Input<'_>, extracted: &[bool], state: &[u8]) -> Vec<usize> {
+fn unreached(input: &Input<'_>, extracted: &[bool], state: &[Name]) -> Vec<usize> {
     use std::collections::HashMap;
     let objects = input.active.len();
     // Each loaded member's file: an object, or a bitcode file after them.
     let file = |member: usize| (input.members[member]).or_else(|| input.bitcode_members[member].map(|f| objects + f));
     let loaded = |member: usize| !extracted[member] && file(member).is_some();
     let mut unreached: Vec<bool> = (0..input.positions.len())
-        .map(|m| loaded(m) && input.selected_for[m].is_some_and(|id| state[id] == DEFINED))
+        .map(|m| loaded(m) && input.selected_for[m].is_some_and(|id| state[id].defined()))
         .collect();
     // Members selected for a name no replayed file refers to; usually none.
     let mut waiting: HashMap<usize, Vec<usize>> = HashMap::new();
     for member in (0..unreached.len()).filter(|&m| loaded(m) && !unreached[m]) {
-        if let Some(id) = input.selected_for[member].filter(|&id| state[id] == ABSENT) {
+        if let Some(id) = input.selected_for[member].filter(|&id| state[id] == Name::Absent) {
             waiting.entry(id).or_default().push(member);
         }
     }
@@ -520,9 +555,9 @@ mod tests {
     fn table(files: &[&[(usize, bool)]]) -> Symbols {
         let mut symbols = Symbols::default();
         for (file, list) in files.iter().enumerate() {
-            symbols.start(file);
+            let mut file = symbols.start(file);
             for &(id, definition) in *list {
-                symbols.push(file, Symbol::new(id, 0, definition));
+                file.push(Symbol::new(id, 0, definition));
             }
         }
         symbols

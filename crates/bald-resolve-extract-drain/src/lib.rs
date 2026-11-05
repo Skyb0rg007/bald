@@ -5,17 +5,18 @@ use anyhow::Result;
 use bald_input_types::LazySym;
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provides};
 use bald_resolve_extract_members::symbols::{append_references, raise_and_record_definitions, raise_definitions};
-use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, ReadDefinition, WEAK_DEF};
+use bald_resolve_extract_queue::{Cause, QueueEntry, ReadDefinition};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_waiting::scan::Waiting;
 use bald_resolve_lazy_buffers::seen::DefinitionSet;
 use bald_resolve_lazy_providers::MemberIndex;
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_scan_order::Visit;
-use std::collections::BTreeSet;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
+use std::collections::BTreeSet;
 mod lld_order;
 /// Serial threshold tuned on Godot release archive queues.
 const SPECULATION_MIN: usize = 256;
@@ -71,7 +72,7 @@ where
     let DrainState { lazy, queue, causes, live, chosen, own_pool, read_definitions } = state;
     // lld decides every reference when it reads it.
     let late =
-        if chosen.lld_order { Vec::new() } else { take_late_references(queue, causes, want_why, chosen.in_order()) };
+        if chosen.lld_order() { Vec::new() } else { take_late_references(queue, causes, want_why, chosen.in_order()) };
     chosen.start_drain(queue.len());
     let mut head = 0usize;
     settle(
@@ -180,7 +181,7 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
     E: FnMut(usize, Option<Cause<'link>>),
 {
-    if chosen.visits.is_some() {
+    if chosen.in_order() {
         return settle_in_scan_order(
             lazy,
             chosen,
@@ -194,7 +195,7 @@ where
             on_extract,
         );
     }
-    if chosen.lld_order {
+    if chosen.lld_order() {
         return lld_order::settle(
             (lazy, chosen, members, rename),
             (queue, causes, live, head),
@@ -273,7 +274,7 @@ where
     let mut passed = BTreeSet::new();
     for (position, entry) in queue.iter().enumerate().skip(*head) {
         let from = causes.get(position).and_then(|cause| chosen.map_walk.script_source(lazy, cause.0)).unwrap_or_else(
-            || match (causes.get(position), &chosen.visits) {
+            || match (causes.get(position), chosen.visits()) {
                 (Some(&(_, WhyReferrer::File(file))), Some(visits)) => visits[file.index()],
                 _ => Visit::default(),
             },
@@ -309,7 +310,7 @@ where
         if entry.upgrade_common && chosen.map_walk.skipped(key, entry.target()) {
             if order.grouped(entry.target())
                 && chosen.group_passes.active()
-                && entry.entry.definition_state(lazy) == COMMON_DEF
+                && entry.entry.definition_state(lazy) == Definition::Common
             {
                 pending.push((visit.next_group_pass(), 0), entry.target(), position);
             }
@@ -340,7 +341,7 @@ where
         let Some(extracted) = extracted else {
             continue;
         };
-        if let Some(visits) = &mut chosen.visits {
+        if let Some(visits) = chosen.visits_mut() {
             visits[extracted] = visit;
         }
         if visit.group_pass().1 != 0 {
@@ -440,7 +441,7 @@ where
         if chosen.strong_before(lazy.order(), entry.entry, lazy.order().read(entry.target())) {
             return none;
         }
-        if entry.entry.definition_state(lazy) != COMMON_DEF {
+        if entry.entry.definition_state(lazy) != Definition::Common {
             // A member another upgrade took defines the name: GNU ld's scan
             // may reach this one's archive first.
             if entry.member.is_some_and(|m| !live[m.index()]) {
@@ -485,7 +486,7 @@ where
                 raise_and_record_definitions(lazy, symbols, |definition, state| {
                     let key = definition.key();
                     let duplicate = definition.dup();
-                    if definition.multi() || (duplicate && state == WEAK_DEF) {
+                    if definition.multi() || (duplicate && state == Definition::Weak) {
                         chosen.claim_ordered_name(order, member, key, claim);
                     }
                     recorded.insert(key);
@@ -687,7 +688,10 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
     let risen: FxHashSet<usize> = found
         .par_iter()
         .flat_map_iter(|(entries, _)| {
-            entries.iter().filter(|entry| entry.entry.definition_state(lazy) != NO_DEF).map(|entry| entry.entry.key())
+            entries
+                .iter()
+                .filter(|entry| entry.entry.definition_state(lazy) != Definition::None)
+                .map(|entry| entry.entry.key())
         })
         .collect();
     if risen.is_empty() {

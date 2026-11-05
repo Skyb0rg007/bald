@@ -1,22 +1,25 @@
 //! Eager symbol events shared by all GNU group-pass trackers.
-use crate::EagerName;
+use crate::{EagerEvent, EagerName, Event};
 use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
-use bald_resolve_scan_order::{ScanOrder, Visit};
+use bald_resolve_scan_order::ScanOrder;
 pub fn collect<'link, T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&'link [u8]> + Sync>(
     files: &[T],
     order: &ScanOrder,
     keys: Option<&NameHashKeys>,
     rename: &R,
-) -> Vec<(Visit, EagerName<'link>, u8)> {
+) -> Vec<EagerEvent<'link>> {
     use rayon::prelude::*;
     // Each file's events are independent; concatenating them in file order
     // gives the sort below the same sequence a serial walk would.
     let per_file = |(index, file): (usize, &T)| {
         let mut eager = Vec::new();
-        let mut add = |name: &'link [u8], kind, cached: Option<u64>| {
-            let renamed = if kind == 0 || kind == 3 { rename(name) } else { None };
+        let mut add = |name: &'link [u8], kind: Event, cached: Option<u64>| {
+            let renamed = match kind {
+                Event::StrongReference | Event::WeakReference => rename(name),
+                Event::Common | Event::StrongDefinition | Event::WeakDefinition => None,
+            };
             let name = EagerName::new(keys, name, cached, renamed);
             eager.push((order.read(index), name, kind))
         };
@@ -31,14 +34,18 @@ pub fn collect<'link, T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&
                         None => (object.sym_name(symbol), None),
                     };
                     let kind = if symbol.is_undef() {
-                        if symbol.binding() == bald_elf_types::STB_WEAK { 3 } else { 0 }
+                        if symbol.binding() == bald_elf_types::STB_WEAK {
+                            Event::WeakReference
+                        } else {
+                            Event::StrongReference
+                        }
                     } else {
                         if symbol.is_common() {
-                            1
+                            Event::Common
                         } else if symbol.binding() == bald_elf_types::STB_WEAK {
-                            4
+                            Event::WeakDefinition
                         } else {
-                            2
+                            Event::StrongDefinition
                         }
                     };
                     add(name, kind, cached);
@@ -48,20 +55,28 @@ pub fn collect<'link, T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&
                 for (index, symbol) in syms.iter().enumerate() {
                     let cached = meta.get(index).map(|meta| meta.c);
                     match symbol {
-                        LazySym::StrongUndef(name) => add(name, 0, cached),
-                        LazySym::WeakUndef(name) => add(name, 3, cached),
-                        LazySym::Common(name) => add(name, 1, cached),
-                        LazySym::Def(name) => add(name, 4, cached),
-                        LazySym::StrongDef(name) => add(name, 2, cached),
+                        LazySym::StrongUndef(name) => add(name, Event::StrongReference, cached),
+                        LazySym::WeakUndef(name) => add(name, Event::WeakReference, cached),
+                        LazySym::Common(name) => add(name, Event::Common, cached),
+                        LazySym::Def(name) => add(name, Event::WeakDefinition, cached),
+                        LazySym::StrongDef(name) => add(name, Event::StrongDefinition, cached),
                     }
                 }
             }
             ExtractionView::Dso(dso) => {
                 for reference in &dso.refs {
-                    add(reference.name, if reference.kind == bald_dynamic::DsoRefKind::Strong { 0 } else { 3 }, None);
+                    add(
+                        reference.name,
+                        if reference.kind == bald_dynamic::DsoRefKind::Strong {
+                            Event::StrongReference
+                        } else {
+                            Event::WeakReference
+                        },
+                        None,
+                    );
                 }
                 for &name in dso.defs.keys() {
-                    add(name, 2, None);
+                    add(name, Event::StrongDefinition, None);
                 }
             }
             ExtractionView::Summary { lazy: true, .. } => {}

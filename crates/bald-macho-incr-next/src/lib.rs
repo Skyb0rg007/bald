@@ -3,6 +3,7 @@
 
 use bald_id::NonMaxU32;
 use bald_macho_incr_place::place::Mini;
+use bald_macho_incr_slots::{LocalSlot, LocalSource, NewSlots};
 use bald_macho_incr_state::{AtomState, GlobalState, IncrState, ObjectState, SectionState, StateView};
 
 /// The state after the patch: the changed objects' atoms and names, their
@@ -167,11 +168,12 @@ pub fn next_state(
     let local_got = (state.local_got())
         .filter(|(name, _)| defined.contains(name))
         .map(|(name, slot)| (name.to_owned(), slot))
-        .chain(
-            (slots.iter())
-                .filter(|slot| slot.local.is_some() && slot.local_owner.is_none() && !slot.tlv)
-                .map(|slot| (String::from_utf8_lossy(&slot.name).into_owned(), slot.got)),
-        )
+        .chain((slots.iter()).filter_map(|slot| match slot {
+            NewSlots::Local(LocalSlot { source: LocalSource::Name(name), got, .. }) => {
+                Some((String::from_utf8_lossy(name).into_owned(), got.at))
+            }
+            NewSlots::Local(_) | NewSlots::Import(_) | NewSlots::Objc { .. } => None,
+        }))
         .collect();
     IncrState {
         optional_dylibs: state.optional_dylibs().collect(),
@@ -212,10 +214,9 @@ fn local_slots(
         result.retain_owners(|owner| !gone.contains(&(owner as usize)));
     }
     for slot in slots {
-        if let Some(object) = slot.local_owner
-            && slot.local_new
+        if let NewSlots::Local(LocalSlot { source: LocalSource::Symbol { owner, new_cell: true, .. }, got, .. }) = slot
         {
-            result.push(bald_macho_incr_slots_state::local_slots::LocalSlot { object, slot: slot.got });
+            result.push(bald_macho_incr_slots_state::local_slots::LocalSlot { object: *owner, slot: got.at });
         }
     }
     result
@@ -273,24 +274,30 @@ fn imports_after(
         objc: Option<bald_macho_incr_slots_state::objc_slots::ObjcSlot>,
     }
     let mut gained: rustc_hash::FxHashMap<&[u8], Gain> = rustc_hash::FxHashMap::default();
-    for slot in slots.iter().filter(|slot| slot.local.is_none()) {
-        let gain = gained.entry(&slot.name).or_default();
-        if let Some(objc) = &slot.objc {
-            gain.objc = Some(bald_macho_incr_slots_state::objc_slots::ObjcSlot {
-                stub: objc.stub,
-                selref: objc.selref,
-                string: objc.string,
-                span: objc.span,
-                users: 0,
-            });
-        } else if slot.tlv {
-            gain.tlv = Some(slot.got);
-            gain.got.get_or_insert(slot.got);
-        } else {
-            gain.got = Some(slot.got);
-            if slot.stub.is_some() {
-                gain.stub = slot.stub;
+    for slot in slots {
+        match slot {
+            NewSlots::Objc { added: objc, .. } => {
+                gained.entry(&objc.name).or_default().objc = Some(bald_macho_incr_slots_state::objc_slots::ObjcSlot {
+                    stub: objc.stub,
+                    selref: objc.selref,
+                    string: objc.string,
+                    span: objc.span,
+                    users: 0,
+                });
             }
+            NewSlots::Import(import) => {
+                let gain = gained.entry(&import.name).or_default();
+                if import.tlv {
+                    gain.tlv = Some(import.got.at);
+                    gain.got.get_or_insert(import.got.at);
+                } else {
+                    gain.got = Some(import.got.at);
+                    if import.stub.is_some() {
+                        gain.stub = import.stub;
+                    }
+                }
+            }
+            NewSlots::Local(_) => {}
         }
     }
     let mut imports: Vec<bald_macho_incr_state::ImportState> = (state.imports())
@@ -304,29 +311,31 @@ fn imports_after(
                     .and_then(|name| mini.import_ordinal.get(&name))
                     .map_or(import.ordinal, |ordinal| ordinal.raw()),
                 weak: import.weak,
-                stub: slot.and_then(|slot| slot.stub).unwrap_or(import.stub),
-                got: slot.and_then(|slot| slot.got).unwrap_or(import.got),
-                tlv: slot.and_then(|slot| slot.tlv).unwrap_or(import.tlv),
-                objc_stub: slot.and_then(|gain| gain.objc).map_or(import.objc_stub, |slot| slot.stub),
+                stub: slot.and_then(|slot| slot.stub).or(import.stub),
+                got: slot.and_then(|slot| slot.got).or(import.got),
+                tlv: slot.and_then(|slot| slot.tlv).or(import.tlv),
                 objc: slot.and_then(|gain| gain.objc).or(import.objc),
             }
         })
         .collect();
     let mut seen = rustc_hash::FxHashSet::default();
-    imports.extend(
-        (slots.iter()).filter(|slot| !slot.known && slot.local.is_none() && seen.insert(slot.name.as_slice())).map(
-            |slot| bald_macho_incr_state::ImportState {
-                name: String::from_utf8_lossy(&slot.name).into_owned(),
-                ordinal: slot.ordinal,
-                weak: slot.weak,
-                stub: gained[slot.name.as_slice()].stub.unwrap_or(0),
-                got: gained[slot.name.as_slice()].got.unwrap_or(0),
-                tlv: gained[slot.name.as_slice()].tlv.unwrap_or(0),
-                objc_stub: gained[slot.name.as_slice()].objc.map_or(0, |slot| slot.stub),
-                objc: gained[slot.name.as_slice()].objc,
-            },
-        ),
-    );
+    let unknown = slots.iter().filter_map(|slot| match slot {
+        NewSlots::Import(import) if !import.known => Some((import.name.as_slice(), import.ordinal, import.weak)),
+        NewSlots::Objc { known: false, added } => Some((added.name.as_slice(), 0, false)),
+        NewSlots::Import(_) | NewSlots::Objc { .. } | NewSlots::Local(_) => None,
+    });
+    imports.extend(unknown.filter(|&(name, _, _)| seen.insert(name)).map(|(name, ordinal, weak)| {
+        let gain = &gained[name];
+        bald_macho_incr_state::ImportState {
+            name: String::from_utf8_lossy(name).into_owned(),
+            ordinal,
+            weak,
+            stub: gain.stub,
+            got: gain.got,
+            tlv: gain.tlv,
+            objc: gain.objc,
+        }
+    }));
     // New imports bound only from data, which took no slot.
     for &name in &mini.imports.names {
         let spelled = String::from_utf8_lossy(mini.names.get(name)).into_owned();
@@ -337,10 +346,9 @@ fn imports_after(
             name: spelled,
             ordinal: mini.import_ordinal.get(&name).map_or(0, |ordinal| ordinal.raw()),
             weak: mini.weak_imports.contains(&name),
-            stub: 0,
-            got: 0,
-            tlv: 0,
-            objc_stub: 0,
+            stub: None,
+            got: None,
+            tlv: None,
             objc: None,
         });
     }

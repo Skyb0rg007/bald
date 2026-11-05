@@ -157,10 +157,9 @@ pub fn imports(
                 |ordinal| ordinal.raw(),
             ),
             weak: link.weak_imports.contains(&name),
-            stub: slots.stub.get(&name).copied().unwrap_or(0),
-            got: slots.got.get(&name).copied().unwrap_or(0),
-            tlv: slots.tlv.get(&name).copied().unwrap_or(0),
-            objc_stub: slots.objc_stub.get(&name).copied().unwrap_or(0),
+            stub: slots.stub.get(&name).copied(),
+            got: slots.got.get(&name).copied(),
+            tlv: slots.tlv.get(&name).copied(),
             objc: objc.get(slots.objc_stub.get(&name).copied().unwrap_or(0)),
         })
         .collect()

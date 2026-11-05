@@ -320,7 +320,7 @@ impl Patcher<'_, '_> {
                 );
             }
             if (matches!(r.kind, 21 | 25)
-                || (opts.shared_memory
+                || (opts.shared_memory()
                     && !debug
                     && !matches!(r.kind, 7 | 13)
                     && target.is_some_and(|t| {

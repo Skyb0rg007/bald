@@ -3,8 +3,9 @@
 use anyhow::Result;
 use bald_input_types::{FileId, GsymMeta, LazySym};
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols};
-use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
+use bald_resolve_extract_queue::{Cause, QueueEntry};
 use bald_resolve_extract_types::WhyReferrer;
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 
 /// Raise every definition state a member contributes.
@@ -18,7 +19,7 @@ pub fn raise_definitions(lazy: &LazyTable, symbols: MemberSymbols<'_, '_, '_>) -
 pub fn raise_and_record_definitions<'table>(
     lazy: &'table LazyTable,
     symbols: MemberSymbols<'_, '_, 'table>,
-    mut record: impl FnMut(EntryRef<'table>, u8),
+    mut record: impl FnMut(EntryRef<'table>, Definition),
 ) -> Result<()> {
     raise_with(lazy, symbols, |entry, state| {
         if entry.multi() || entry.dup() {
@@ -31,16 +32,16 @@ pub fn raise_and_record_definitions<'table>(
 fn raise_with<'table>(
     lazy: &'table LazyTable,
     (symbols, metadata, resolved): MemberSymbols<'_, '_, 'table>,
-    mut observe: impl FnMut(EntryRef<'table>, u8),
+    mut observe: impl FnMut(EntryRef<'table>, Definition),
 ) -> Result<()> {
     for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
         if let Some(Some(ahead)) = resolved.get(index + 8) {
             ahead.prefetch(lazy);
         }
         let state = match *symbol {
-            LazySym::Common(_) => COMMON_DEF,
-            LazySym::Def(_) => WEAK_DEF,
-            LazySym::StrongDef(_) => REAL_DEF,
+            LazySym::Common(_) => Definition::Common,
+            LazySym::Def(_) => Definition::Weak,
+            LazySym::StrongDef(_) => Definition::Real,
             LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
         };
         let Some(entry) = entry else {
@@ -85,9 +86,9 @@ where
         // self-reference at pop, including aliases introduced by --wrap.
         if LLD {
             let state = match symbol {
-                LazySym::Common(_) => Some(COMMON_DEF),
-                LazySym::Def(_) => Some(WEAK_DEF),
-                LazySym::StrongDef(_) => Some(REAL_DEF),
+                LazySym::Common(_) => Some(Definition::Common),
+                LazySym::Def(_) => Some(Definition::Weak),
+                LazySym::StrongDef(_) => Some(Definition::Real),
                 LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
             };
             if let Some(state) = state {
@@ -106,7 +107,7 @@ where
                 let local = || metadata.get(index).is_some_and(|meta| meta.flags & GsymMeta::LOCAL_REFERENCE != 0);
                 // A shared library's definition does not satisfy a hidden
                 // reference, which needs one in the output.
-                let unmet = state == NO_DEF || (entry.regular_state(lazy) == NO_DEF && local());
+                let unmet = state == Definition::None || (entry.regular_state(lazy) == Definition::None && local());
                 // Only GNU ld's scan needs these noted.
                 let gnu = !LLD;
                 if entry.dup() && gnu && !chosen.in_order() {

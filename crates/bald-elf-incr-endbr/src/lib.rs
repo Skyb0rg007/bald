@@ -227,7 +227,7 @@ pub fn prepare(
                 };
                 let at = usize::try_from(head.offset).ok()?;
                 let old = changes.old.get(&head.offset).copied().unwrap_or(state);
-                if old.raw && image.get(at..at.checked_add(4)?)? != if old.rewritten() { nop } else { pad } {
+                if transitions::stale(&image, at, old, pad, nop)? {
                     return None;
                 }
                 if old.rewritten() {
@@ -240,7 +240,7 @@ pub fn prepare(
                 }
                 head.complete = source::full_head(data, head.section, head.value)?;
                 raw_heads.insert(head.offset, (state, head.complete));
-                sites.push((head.offset, head.complete && !state.hard && state.count == 0));
+                sites.push((head.offset, head.complete && state.unreferenced()));
                 targets.push((mi, hi));
             }
         }

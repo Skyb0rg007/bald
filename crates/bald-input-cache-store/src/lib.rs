@@ -324,7 +324,7 @@ pub fn disown_output(cache: CacheCommit<'_>) -> std::io::Result<()> {
     let file = open_loaded_cache(path, loaded.file)
         .ok_or_else(|| std::io::Error::other("loaded cache changed before invalidation"))?;
     // Eagerly attempt both writes, rename first, even if either fails.
-    [CacheHeader::rename_args_hash_patch(0), CacheHeader::args_hash_patch(0)]
+    [CacheHeader::withdraw_rename_patch(), CacheHeader::withdraw_strict_patch()]
         .map(|patch| write_at(&file, patch.bytes(), patch.offset() as u64).map(|_| ()))
         .into_iter()
         .collect()

@@ -294,11 +294,13 @@ pub fn merge_roots_from_pre_if(
             refs.iter()
                 .filter(|merge_ref| keep_source(fi, merge_ref.source))
                 .filter(|merge_ref| !mask.is_some_and(|mask| mask[merge_ref.source.index()]))
-                .map(|merge_ref| MergeRoot {
-                    file: FileId::from_usize_unchecked(fi),
-                    source_section: merge_ref.source,
-                    target_section: merge_ref.target_section,
-                    offset: merge_ref.offset,
+                .map(|merge_ref| {
+                    MergeRoot::local(
+                        FileId::from_usize_unchecked(fi),
+                        merge_ref.source,
+                        merge_ref.target_section,
+                        merge_ref.offset,
+                    )
                 })
                 .collect()
         })
@@ -311,21 +313,28 @@ pub fn merge_roots_from_pre_if(
 pub fn sweep_link_order(files: &[FileRef<'_>], discarded: &mut [Option<Vec<bool>>]) {
     use bald_elf_types::SHF_LINK_ORDER;
     for (fi, obj) in files.iter().enumerate().filter(|(_, obj)| obj.may_have_link_order) {
-        let mut state = vec![0u8; obj.sections.len()];
+        let mut state = vec![LinkOrder::Unvisited; obj.sections.len()];
         let mut path = Vec::new();
         for start in 0..obj.sections.len() {
-            if state[start] != 0 || obj.sections[start].sh_flags & SHF_LINK_ORDER == 0 {
+            if state[start] != LinkOrder::Unvisited || obj.sections[start].sh_flags & SHF_LINK_ORDER == 0 {
                 continue;
             }
             let mut at = start;
             let dead = loop {
-                if discarded[fi].as_ref().is_some_and(|mask| mask[at]) || state[at] == 2 {
+                if discarded[fi].as_ref().is_some_and(|mask| mask[at]) {
                     break true;
                 }
-                if state[at] != 0 || obj.sections[at].sh_flags & SHF_LINK_ORDER == 0 {
+                match state[at] {
+                    LinkOrder::Dead => break true,
+                    // A chain back onto its own path is a cycle that reached no
+                    // discarded owner, so it stays live.
+                    LinkOrder::Live | LinkOrder::OnPath => break false,
+                    LinkOrder::Unvisited => {}
+                }
+                if obj.sections[at].sh_flags & SHF_LINK_ORDER == 0 {
                     break false;
                 }
-                state[at] = 3;
+                state[at] = LinkOrder::OnPath;
                 path.push(at);
                 let next = obj.sections[at].sh_link as usize;
                 if next == 0 || next >= obj.sections.len() {
@@ -334,13 +343,23 @@ pub fn sweep_link_order(files: &[FileRef<'_>], discarded: &mut [Option<Vec<bool>
                 at = next;
             };
             for at in path.drain(..) {
-                state[at] = if dead { 2 } else { 1 };
+                state[at] = if dead { LinkOrder::Dead } else { LinkOrder::Live };
                 if dead {
                     discarded[fi].get_or_insert_with(|| vec![false; obj.sections.len()])[at] = true;
                 }
             }
         }
     }
+}
+
+/// Where a section stands in `sweep_link_order`'s chain walk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinkOrder {
+    Unvisited,
+    /// On the chain being walked now.
+    OnPath,
+    Live,
+    Dead,
 }
 
 /// BFD cannot attach an undefined input PC symbol to a conditional FDE edge.

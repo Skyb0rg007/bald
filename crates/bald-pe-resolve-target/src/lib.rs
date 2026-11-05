@@ -26,7 +26,7 @@ pub fn ignored_local(symbol: &bald_coff_types::Symbol, placements: &[Placement])
             symbol.storage_class,
             bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
         )
-        && placements.get(symbol.section_number as usize - 1).is_some_and(|p| p.dropped && !p.collected)
+        && placements.get(symbol.section_number as usize - 1).is_some_and(Placement::discarded)
 }
 
 pub struct RelocTargetContext<'a, 'data> {

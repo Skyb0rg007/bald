@@ -34,7 +34,8 @@ struct Chain {
     id: u64,
     count: f64,
     size: u64,
-    frequency_cost: Cell<f64>,
+    /// Computed on first use, cleared when the chain grows.
+    frequency_cost: Cell<Option<f64>>,
     nodes: Vec<usize>,
     /// Adjacent chains and the edge to each, in the order they were linked.
     edges: Vec<(usize, usize)>,
@@ -115,7 +116,7 @@ struct CdSort {
     edges: Vec<ChainEdge>,
     total_samples: u64,
     far_distance_factor: f64,
-    distance_factors: [Cell<f64>; 128],
+    distance_factors: [Cell<Option<f64>>; 128],
 }
 
 /// Order weighted-call nodes as lld: ignore zero weights, keep self-only
@@ -189,7 +190,7 @@ impl CdSort {
                     id: i as u64,
                     count: node.count as f64,
                     size: node.size,
-                    frequency_cost: Cell::new(f64::NAN),
+                    frequency_cost: Cell::new(None),
                     nodes: vec![i],
                     edges: Vec::new(),
                 }
@@ -242,7 +243,7 @@ impl CdSort {
             edges,
             total_samples,
             far_distance_factor: distance.powf(-DISTANCE_POWER),
-            distance_factors: [const { Cell::new(f64::NAN) }; 128],
+            distance_factors: [const { Cell::new(None) }; 128],
         }
     }
 
@@ -342,12 +343,11 @@ impl CdSort {
     }
 
     fn chain_frequency_cost(&self, chain: &Chain) -> f64 {
-        let cached = chain.frequency_cost.get();
-        if !cached.is_nan() {
+        if let Some(cached) = chain.frequency_cost.get() {
             return cached;
         }
         let value = self.frequency_cost(chain.count, chain.size);
-        chain.frequency_cost.set(value);
+        chain.frequency_cost.set(Some(value));
         value
     }
 
@@ -359,15 +359,12 @@ impl CdSort {
 
     fn distance_factor(&self, distance: u64) -> f64 {
         let cell = usize::try_from(distance).ok().and_then(|index| self.distance_factors.get(index));
-        if let Some(cell) = cell {
-            let cached = cell.get();
-            if !cached.is_nan() {
-                return cached;
-            }
+        if let Some(cached) = cell.and_then(Cell::get) {
+            return cached;
         }
         let value = (if distance == 0 { 0.1 } else { distance as f64 }).powf(-DISTANCE_POWER);
         if let Some(cell) = cell {
-            cell.set(value);
+            cell.set(Some(value));
         }
         value
     }
@@ -410,7 +407,7 @@ impl CdSort {
         let chain = &mut self.chains[into];
         chain.count += count;
         chain.size = chain.size.wrapping_add(size);
-        chain.frequency_cost.set(f64::NAN);
+        chain.frequency_cost.set(None);
         chain.id = nodes[0] as u64;
         chain.nodes = nodes;
         let from_edges = std::mem::take(&mut self.chains[from].edges);

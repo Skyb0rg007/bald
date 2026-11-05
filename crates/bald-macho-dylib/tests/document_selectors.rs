@@ -121,3 +121,13 @@ fn explicit_ends_preserve_root_and_implicit_following_document_metadata() {
         }
     }
 }
+
+#[test]
+fn leading_comment_keeps_root_exemption() {
+    // The policy and the parser number documents alike, so the root's
+    // install-name exemption still applies after a leading comment.
+    let text = "# generated\n--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: /usr/lib/system/libsystem_kernel.dylib\nexports:\n - targets: [ arm64-macos ]\n   symbols: [ _write ]\n...\n";
+    let d = parse_tbd_text::<true>(text, Some("arm64-ios"), &|_| true).unwrap();
+    assert_eq!(d.install_name, "/usr/lib/system/libsystem_kernel.dylib");
+    assert_eq!(d.exports, vec![b"_write".to_vec()]);
+}

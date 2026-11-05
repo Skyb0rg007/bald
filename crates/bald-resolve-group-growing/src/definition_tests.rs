@@ -1,4 +1,4 @@
-use super::{DEFINED, EagerName, GrowingPasses};
+use super::{DEFINED, EagerName, Event, GrowingPasses};
 use bald_input_name::{NameHashContext, name_bytes_hash, name_confirm};
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
@@ -70,9 +70,9 @@ fn raised_lazy_states_replace_flags_except_for_common_queries_across_replay() {
             // Match the actual ordered caller: raise definitions before notifying
             // the tracker, and create a new tracker when replay resets states.
             for entry in entries[..16_385].iter().flatten() {
-                raise_definition_state(entry.state(&lazy), 3);
+                raise_definition_state(entry.state(&lazy), bald_resolve_lazy_table::Definition::Real);
             }
-            let eager = vec![(visit, EagerName::hashed(keys, b"eager_only"), 2)];
+            let eager = vec![(visit, EagerName::hashed(keys, b"eager_only"), Event::StrongDefinition)];
             let mut tracker = GrowingPasses::new(keys, eager, &[], &lazy);
             assert!(tracker.allows(visit));
             tracker.extracted(&lazy, visit, &symbols[..16_385], &metadata[..16_385], &entries[..16_385], &|_| None);

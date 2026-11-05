@@ -4,6 +4,34 @@ pub mod trace;
 use bald_wasm_binary::build_id;
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
+/// What the link produces. wasm-ld rejects `--shared --pie` and `-r -pie`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputKind {
+    Executable,
+    Pie,
+    Shared,
+    Relocatable,
+    /// `-r --shared`: a relocatable object that keeps PIC code.
+    RelocatableShared,
+}
+/// How threads share the module's memory. wasm-ld rejects
+/// `--shared-memory` with `--cooperative-threading`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Threading {
+    Single,
+    /// `--shared-memory`.
+    SharedMemory,
+    /// `--cooperative-threading`.
+    Cooperative,
+}
+/// `--unresolved-symbols`: what becomes of a symbol nothing defines.
+/// `--warn-unresolved-symbols` and `--import-undefined` are separate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unresolved {
+    ReportAll,
+    IgnoreAll,
+    ImportDynamic,
+}
 #[derive(Clone, Debug)]
 pub struct Options {
     pub input_trace: Option<std::sync::Arc<trace::Trace>>,
@@ -39,10 +67,8 @@ pub struct Options {
     pub why_extract: Option<PathBuf>,
     pub print_gc: bool,
     pub build_id: Option<build_id::BuildId>,
-    pub relocatable: bool,
+    pub output_kind: OutputKind,
     pub emit_relocs: bool,
-    pub shared: bool,
-    pub pie: bool,
     pub symbolic: bool,
     pub wrap: BTreeSet<String>,
     /// The `--wrap` names in command-line order, without repeats: wasm-ld
@@ -70,10 +96,7 @@ pub struct Options {
     pub lto_cache: Option<PathBuf>,
     pub llvm_args: Vec<String>,
     pub memory64: Option<bool>,
-    pub shared_memory: bool,
-    /// `--cooperative-threading`: TLS as with shared memory, through
-    /// `__wasm_get_tls_base`/`__wasm_set_tls_base` and in unshared memory.
-    pub cooperative_threading: bool,
+    pub threading: Threading,
     pub initial_heap: u64,
     pub page_size: u64,
     pub no_growable_memory: bool,
@@ -97,14 +120,13 @@ pub struct Options {
     pub growable_table: bool,
     pub entry: Option<String>,
     pub allow_undefined: bool,
-    pub ignore_undefined: bool,
+    pub unresolved: Unresolved,
     pub warn_unresolved: bool,
     pub error_limit: usize,
     pub color_diagnostics: bool,
     pub check_shared_signatures: bool,
     pub fatal_warnings: bool,
     pub no_warnings: bool,
-    pub import_dynamic: bool,
     pub allowed_undefined: HashSet<String>,
     pub gc: bool,
     pub stack_size: u64,
@@ -134,14 +156,45 @@ impl Options {
     pub fn keep_metadata(&self, name: &str) -> bool {
         !self.strip_all || self.keep_sections.contains(name)
     }
+    /// `-r`: relocatable output, possibly also `--shared`.
+    pub fn relocatable(&self) -> bool {
+        matches!(self.output_kind, OutputKind::Relocatable | OutputKind::RelocatableShared)
+    }
+    /// `--shared`, alone or with `-r`.
+    pub fn shared(&self) -> bool {
+        matches!(self.output_kind, OutputKind::Shared | OutputKind::RelocatableShared)
+    }
+    pub fn pie(&self) -> bool {
+        self.output_kind == OutputKind::Pie
+    }
     pub fn pic(&self) -> bool {
-        self.shared || self.pie
+        self.shared() || self.pie()
+    }
+    pub fn shared_memory(&self) -> bool {
+        self.threading == Threading::SharedMemory
+    }
+    /// `--cooperative-threading`: TLS as with shared memory, through
+    /// `__wasm_get_tls_base`/`__wasm_set_tls_base` and in unshared memory.
+    pub fn cooperative_threading(&self) -> bool {
+        self.threading == Threading::Cooperative
+    }
+    /// `--unresolved-symbols=report-all`, the default.
+    pub fn reports_unresolved(&self) -> bool {
+        self.unresolved == Unresolved::ReportAll
+    }
+    /// `--unresolved-symbols=ignore-all`, or `--allow-undefined`.
+    pub fn ignore_undefined(&self) -> bool {
+        self.unresolved == Unresolved::IgnoreAll
+    }
+    /// `--unresolved-symbols=import-dynamic`.
+    pub fn import_dynamic(&self) -> bool {
+        self.unresolved == Unresolved::ImportDynamic
     }
     /// wasm-ld looks up the command destructor dispatcher only when input
     /// code and explicit exports leave constructor dispatch to the linker.
     pub fn command_dtors(&self, ctors_used: bool) -> bool {
-        !self.relocatable
-            && !self.shared
+        !self.relocatable()
+            && !self.shared()
             && !ctors_used
             && self.entry.as_deref() != Some("__wasm_call_ctors")
             && !self.exports.iter().chain(&self.export_if_defined).any(|name| name == "__wasm_call_ctors")
@@ -149,17 +202,20 @@ impl Options {
     /// As in wasm-ld, shared memory and cooperative threading give each
     /// thread its own TLS block, which `__wasm_init_tls` initializes.
     pub fn multithreaded(&self) -> bool {
-        self.shared_memory || self.cooperative_threading
+        match self.threading {
+            Threading::Single => false,
+            Threading::SharedMemory | Threading::Cooperative => true,
+        }
     }
     /// The linker's stack pointer: with cooperative threading, the
     /// immutable value each thread's stack pointer starts from.
     pub fn stack_pointer_name(&self) -> &'static str {
-        if self.cooperative_threading { "__init_stack_pointer" } else { "__stack_pointer" }
+        if self.cooperative_threading() { "__init_stack_pointer" } else { "__stack_pointer" }
     }
     /// The linker's TLS base global: with cooperative threading, the main
     /// thread's TLS block, which code reaches through `__wasm_get_tls_base`.
     pub fn tls_base_name(&self) -> &'static str {
-        if self.cooperative_threading { "__init_tls_base" } else { "__tls_base" }
+        if self.cooperative_threading() { "__init_tls_base" } else { "__tls_base" }
     }
     /// Whether `__wasm_apply_global_relocs` sets `__tls_base`. PIC TLS
     /// without shared memory is in the module's own data, at
@@ -167,14 +223,14 @@ impl Options {
     /// makes that synthetic global mutable.
     pub fn startup_tls_base(&self, synthetic_globals: &[(String, bool)]) -> bool {
         self.pic()
-            && !self.shared_memory
+            && !self.shared_memory()
             && (synthetic_globals.iter()).any(|(name, mutable)| *mutable && name == "__tls_base")
     }
     /// Whether the module can have `__wasm_apply_data_relocs`: PIC output and
     /// dynamic imports. As in current wasm-ld, image layout drops it when it
     /// would apply no relocation.
     pub fn apply_data_relocs(&self) -> bool {
-        self.pic() || self.import_dynamic
+        self.pic() || self.import_dynamic()
     }
 }
 impl Default for Options {
@@ -202,10 +258,8 @@ impl Default for Options {
             why_extract: None,
             print_gc: false,
             build_id: None,
-            relocatable: false,
+            output_kind: OutputKind::Executable,
             emit_relocs: false,
-            shared: false,
-            pie: false,
             symbolic: false,
             wrap: Default::default(),
             wrap_order: Vec::new(),
@@ -230,8 +284,7 @@ impl Default for Options {
             lto_cache: None,
             llvm_args: vec![],
             memory64: None,
-            shared_memory: false,
-            cooperative_threading: false,
+            threading: Threading::Single,
             initial_heap: 0,
             page_size: 65536,
             no_growable_memory: false,
@@ -254,14 +307,13 @@ impl Default for Options {
             growable_table: false,
             entry: Some("_start".into()),
             allow_undefined: false,
-            ignore_undefined: false,
+            unresolved: Unresolved::ReportAll,
             warn_unresolved: false,
             error_limit: 20,
             color_diagnostics: false,
             check_shared_signatures: true,
             fatal_warnings: false,
             no_warnings: false,
-            import_dynamic: false,
             allowed_undefined: Default::default(),
             gc: true,
             stack_size: 65536,

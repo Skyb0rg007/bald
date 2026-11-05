@@ -193,12 +193,17 @@ fn prove<'arg, P: Send>(
     let arguments = args_identity(cache).ok_or(FastRelinkMiss::CacheDisabled)?;
     let args_hash = arguments.args_hash();
     let rename_args_hash = arguments.rename_args_hash();
-    let strict_args_match = args_hash != 0 && loaded.args_hash == args_hash;
+    let recorded = loaded.recorded_command();
+    let strict_args_match = args_hash != 0 && recorded.strict() == Some(args_hash);
     let rename_args_match =
-        !strict_args_match && args_hash != 0 && rename_args_hash != 0 && loaded.rename_args_hash == rename_args_hash;
+        !strict_args_match && args_hash != 0 && rename_args_hash != 0 && recorded.rename() == Some(rename_args_hash);
     if !strict_args_match && !rename_args_match {
         // A link that vetoed the null path stores no arguments hash at all.
-        return Err(if loaded.args_hash == 0 { FastRelinkMiss::NullVetoed } else { FastRelinkMiss::CommandChanged });
+        return Err(if recorded.strict().is_none() {
+            FastRelinkMiss::NullVetoed
+        } else {
+            FastRelinkMiss::CommandChanged
+        });
     }
     if loaded.notes.is_empty() {
         return Err(FastRelinkMiss::ManifestMissing);
@@ -229,10 +234,10 @@ fn prove_inputs<P: Send>(
     }
     // rustc deletes its output before each link: the copy kept beside the
     // cache, if it is the cached output, takes its place.
-    let output_restored = bald_output_retain::restored(output)
-        || cache
-            .cache_path()
-            .is_some_and(|cache_path| bald_output_retain::restore(output, cache_path, loaded.output().identity()));
+    let output_restored = bald_output_retain::restored(cache, output)
+        || cache.cache_path().is_some_and(|cache_path| {
+            bald_output_retain::restore_in_link(cache, output, cache_path, loaded.output().identity())
+        });
     if !output_restored && !output_is_current(loaded, output) {
         return Err(FastRelinkMiss::OutputChanged);
     }

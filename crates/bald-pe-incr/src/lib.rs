@@ -11,7 +11,7 @@ use bald_pe_incr_directories::{guid, imports};
 use bald_pe_incr_expand as expand;
 use bald_pe_incr_guard as guard;
 use bald_pe_incr_image::image;
-use bald_pe_incr_model::Resolved;
+use bald_pe_incr_model::{ObjectState, Resolved};
 use bald_pe_incr_place::place;
 use bald_pe_incr_pull as pull;
 use bald_pe_incr_state::state::{State, name_key};
@@ -100,7 +100,7 @@ fn once<D: AsRef<[u8]>>(
             && !state.objects.iter().any(|o| &o.name == name)
             && !state.archives.iter().any(|(path, _)| path == name)
         {
-            state.objects.push(pull::fresh_owner(name.clone(), [0; 16]));
+            state.objects.push(pull::fresh_owner(name.clone(), ObjectState::UNRECORDED));
         }
     }
     let needs_guid_order = pdb.is_none() && state.guid_imports.is_some();
@@ -166,7 +166,7 @@ fn once<D: AsRef<[u8]>>(
         let object = bald_coff::CoffObject::parse(state.objects[index].name.clone(), &empty)
             .map_err(|_| Miss::from("cannot make an empty object"))?;
         objects.push((index, object));
-        state.objects[index].name = "<removed>".into();
+        state.objects[index].remove();
     }
     state.in_patch = objects.iter().map(|(index, _)| *index).collect();
     let ordered_users = bald_pe_incr_ordered::affected(&mut state, &objects)?;

@@ -75,9 +75,9 @@ pub fn prepare(mini: &mut Mini, state: &StateView<'_>, new: &FxHashMap<String, i
     mini.imports.names.insert(name);
     mini.import_ordinal.insert(name, bald_macho_ids::DylibOrdinal::from_raw(ordinal));
     if let Some(import) = old
-        && import.got != 0
+        && let Some(got) = import.got
     {
-        mini.imports.got.insert(name, import.got);
+        mini.imports.got.insert(name, got);
     }
     Ok(())
 }

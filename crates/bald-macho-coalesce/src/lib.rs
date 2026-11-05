@@ -1,11 +1,11 @@
 //! Coalescing of weak copies for Mach-O links that do not dead strip.
 use bald_macho_atoms::Folds;
 
-use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, Naming, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_live_state::LiveSections;
 use bald_macho_names::{NameTable, ObjectNames};
-use bald_macho_types::{ARM64_RELOC_ADDEND, CPU_TYPE_X86_64};
+use bald_macho_types::pairs::paired_relocations;
 
 /// Each external name's definition as resolution will choose it, with
 /// whether it is weak: the first strong one, else the first weak one.
@@ -99,8 +99,8 @@ fn coalesced_row(
     definitions: &[Option<(AtomId, bool)>],
     object_names: &ObjectNames,
 ) -> Vec<bool> {
-    // 0: unnamed, 1: only unchosen weak copies, 2: kept.
-    let mut state = vec![0u8; object.sections.len()];
+    // Marked: named only by unchosen weak copies.
+    let mut state = vec![Naming::Unnamed; object.sections.len()];
     for (index, symbol) in object.symbols.iter().enumerate() {
         if symbol.is_stab() || !symbol.is_defined_sect() {
             continue;
@@ -118,20 +118,17 @@ fn coalesced_row(
                 .is_some_and(|(chosen, _)| chosen != AtomId::from_indices_unchecked(object_index, atom))
         };
         let label = !symbol.is_ext() && object.sym_name(symbol).starts_with(b"l");
-        if unchosen {
-            *slot = (*slot).max(1);
-        } else if !label {
-            *slot = 2;
+        if unchosen || !label {
+            slot.note(unchosen);
         }
     }
-    let mut live: Vec<bool> = state.iter().map(|&state| state != 1).collect();
+    let mut live: Vec<bool> = state.iter().map(|state| !state.only_marked()).collect();
     if live.iter().all(|&live| live) {
         return live;
     }
     // Keep a copy that a kept atom reaches other than by name. Unwind
     // records describe the copy they sit beside, and go with it; debug
     // sections are not linked, and name every function they describe.
-    let arm64 = object.cputype != CPU_TYPE_X86_64;
     let mut pending = Vec::new();
     // Visit initial survivors without putting the ordinary all-live population
     // in a queue. Only copies newly reached by a local edge need another pass.
@@ -142,10 +139,8 @@ fn coalesced_row(
         if section.segname == "__DWARF" || matches!(section.sectname.as_str(), "__compact_unwind" | "__eh_frame") {
             continue;
         }
-        for reloc in &section.relocs {
-            if arm64 && reloc.r_type() == ARM64_RELOC_ADDEND {
-                continue;
-            }
+        for paired in paired_relocations(&section.relocs, object.cputype) {
+            let reloc = &paired.reloc;
             let target = if reloc.is_extern() {
                 let symbol_id = SymbolId::from_raw(reloc.symbolnum());
                 object
@@ -259,10 +254,8 @@ pub fn weak_folds(objects: &[MachoObject], names: &NameTable, object_names: &Obj
             .iter()
             .filter(|s| s.segname != "__DWARF" && !matches!(s.sectname.as_str(), "__eh_frame" | "__compact_unwind"))
             .any(|section| {
-                section.relocs.iter().any(|r| {
-                    if object.cputype != CPU_TYPE_X86_64 && r.r_type() == ARM64_RELOC_ADDEND {
-                        return false;
-                    }
+                paired_relocations(&section.relocs, object.cputype).any(|paired| {
+                    let r = &paired.reloc;
                     !r.is_extern()
                         || object
                             .symbols
@@ -306,10 +299,8 @@ pub fn weak_folds(objects: &[MachoObject], names: &NameTable, object_names: &Obj
                 {
                     continue;
                 }
-                for relocation in &section.relocs {
-                    if object.cputype != CPU_TYPE_X86_64 && relocation.r_type() == ARM64_RELOC_ADDEND {
-                        continue;
-                    }
+                for paired in paired_relocations(&section.relocs, object.cputype) {
+                    let relocation = &paired.reloc;
                     let target = if relocation.is_extern() {
                         let symbol = relocation.symbolnum() as usize;
                         object
