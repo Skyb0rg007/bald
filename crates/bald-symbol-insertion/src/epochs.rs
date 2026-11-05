@@ -14,7 +14,7 @@ use super::{DEMANDED, Insertion, LOADS, NONE, Name, Table, kind};
 use bald_input_types::FileRef;
 use rayon::prelude::*;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 
 /// One name position, and the members loaded after the previous one up to
 /// and including it; a final epoch at `usize::MAX` takes any later members.
@@ -55,12 +55,13 @@ pub(super) fn replay<'a>(
     let total = names.len() + member_keys.iter().map(Vec::len).sum::<usize>();
     if total >= (u32::MAX - 1) as usize
         || members.len() >= NONE as usize
-        || !names.par_windows(2).all(|pair| pair[0].0 <= pair[1].0)
         || !members.par_windows(2).all(|pair| pair[0].0 <= pair[1].0)
     {
         return false;
     }
-    let epochs = epochs(names, members);
+    let Some(epochs) = epochs(names, members) else {
+        return false;
+    };
     let mut member_epoch = vec![0u32; members.len()];
     for (index, epoch) in epochs.iter().enumerate() {
         member_epoch[epoch.members.clone()].fill(index as u32);
@@ -158,10 +159,27 @@ pub(super) fn replay<'a>(
     true
 }
 
-fn epochs(names: &[Name<'_>], members: &[(usize, FileRef<'_>)]) -> Vec<Epoch> {
-    // Name groups: one sequential parallel scan, not a search per group.
-    let starts: Vec<usize> =
-        (0..names.len()).into_par_iter().filter(|&at| at == 0 || names[at].0 != names[at - 1].0).collect();
+/// The epochs, or `None` when the names' positions are not in order.
+fn epochs(names: &[Name<'_>], members: &[(usize, FileRef<'_>)]) -> Option<Vec<Epoch>> {
+    // Name groups: one sequential parallel scan, not a search per group,
+    // which also proves the positions never decrease.
+    let backwards = AtomicBool::new(false);
+    let starts: Vec<usize> = (0..names.len())
+        .into_par_iter()
+        .filter(|&at| {
+            if at == 0 {
+                return true;
+            }
+            let (previous, position) = (names[at - 1].0, names[at].0);
+            if position < previous {
+                backwards.store(true, Relaxed);
+            }
+            position != previous
+        })
+        .collect();
+    if backwards.into_inner() {
+        return None;
+    }
     let mut epochs = Vec::with_capacity(starts.len() + 1);
     let mut member = 0;
     for (index, &start) in starts.iter().enumerate() {
@@ -175,7 +193,7 @@ fn epochs(names: &[Name<'_>], members: &[(usize, FileRef<'_>)]) -> Vec<Epoch> {
         let end = names.len();
         epochs.push(Epoch { position: usize::MAX, names: end..end, members: member..members.len() });
     }
-    epochs
+    Some(epochs)
 }
 
 /// `partition_point` searching from the front, for short leading groups.

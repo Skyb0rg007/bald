@@ -464,7 +464,9 @@ impl VersionScript {
         self.classify_with(name, false, true, false)
     }
     fn classify_with(&self, name: &[u8], accelerate: bool, unmatched: bool, symver: bool) -> Option<ExportVersion> {
-        if symver && let Some(at) = bald_byte_search::find(b'@', name) {
+        // One search serves both symbol-version checks below.
+        let at = if symver { bald_byte_search::find(b'@', name) } else { None };
+        if let Some(at) = at {
             let version = name[at + 1..].strip_prefix(b"@");
             let default = version.is_some();
             let version = version.unwrap_or(&name[at + 1..]);
@@ -496,7 +498,7 @@ impl VersionScript {
                 return (!local).then_some(ExportVersion::Node(node));
             }
         }
-        if symver && bald_byte_search::find(b'@', name).is_some() {
+        if at.is_some() {
             return Some(ExportVersion::Base);
         }
         // GNU treats bare `*` as a deferred catch-all. Any other matching

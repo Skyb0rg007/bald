@@ -54,6 +54,42 @@ enum LazyDefinition {
     Versioned,
 }
 
+/// `lazy_definition` for every name in `expected` at once: a definition of
+/// the name itself (versioned when it holds `@`), or a `name@@VER` alias.
+fn expected_definitions<'a>(
+    lazy: &[&'a [u8]],
+    expected: &FxHashSet<Vec<u8>>,
+) -> FxHashMap<&'a [u8], LazyDefinition> {
+    use rayon::prelude::*;
+    let longest = expected.iter().map(Vec::len).max().unwrap_or(0);
+    let mut lengths = vec![false; longest + 1];
+    for name in expected {
+        lengths[name.len()] = true;
+    }
+    let wanted = |name: &[u8]| lengths.get(name.len()) == Some(&true) && expected.contains(name);
+    let note = |mut found: FxHashMap<&'a [u8], LazyDefinition>, (name, kind): (&'a [u8], LazyDefinition)| {
+        let slot = found.entry(name).or_insert(LazyDefinition::Absent);
+        if kind == LazyDefinition::Versioned || *slot == LazyDefinition::Absent {
+            *slot = kind;
+        }
+        found
+    };
+    (lazy.par_iter())
+        .flat_map_iter(|&candidate| {
+            // Lengths reject nearly every candidate before it is hashed.
+            let direct = wanted(candidate).then(|| {
+                let kind =
+                    if candidate.contains(&b'@') { LazyDefinition::Versioned } else { LazyDefinition::Plain };
+                (candidate, kind)
+            });
+            let aliases = (default_version_base(candidate).filter(|base| wanted(base)))
+                .map(|base| (base, LazyDefinition::Versioned));
+            direct.into_iter().chain(aliases)
+        })
+        .fold(FxHashMap::default, note)
+        .reduce(FxHashMap::default, |left, right| right.into_iter().fold(left, note))
+}
+
 fn lazy_definition(index: &[(u64, &[u8])], name: &[u8], hash: u64) -> LazyDefinition {
     let start = index.partition_point(|&(key, _)| key < hash);
     let mut found = LazyDefinition::Absent;
@@ -80,10 +116,33 @@ pub fn check(
     explicitly_versioned: &FxHashMap<bald_input_types::GlobalId, (Vec<u8>, bool)>,
     diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
 ) -> anyhow::Result<()> {
-    // Few names are ever looked up, so the lazy definitions (and their
+    // The checks below ask about each exact global and its versioned
+    // spellings: answer those from one parallel scan, which finds them by
+    // length instead of hashing and sorting every lazy definition.
+    let expected: FxHashSet<Vec<u8>> = if script.lld {
+        (script.exact_globals())
+            .flat_map(|(name, version, _)| {
+                let versioned = version.into_iter().flat_map(move |version| {
+                    [[name, b"@", version.as_ref()].concat(), [name, b"@@", version.as_ref()].concat()]
+                });
+                std::iter::once(name.to_vec()).chain(versioned)
+            })
+            .collect()
+    } else {
+        FxHashSet::default()
+    };
+    let answers = std::cell::OnceCell::new();
+    let answer = |name: &[u8]| {
+        let answers = answers.get_or_init(|| expected_definitions(&resolution.lazy_definitions, &expected));
+        answers.get(name).copied().unwrap_or(LazyDefinition::Absent)
+    };
+    // Few other names are ever looked up, so the lazy definitions (and their
     // unversioned bases) are only indexed, in parallel, on the first lookup.
     let lazy = std::cell::OnceCell::new();
     let lazy_definition = |name: &[u8]| {
+        if expected.contains(name) {
+            return answer(name);
+        }
         use rayon::prelude::*;
         use std::hash::BuildHasher as _;
         let hash = |name: &[u8]| rustc_hash::FxBuildHasher.hash_one(name);
