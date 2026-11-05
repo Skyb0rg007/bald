@@ -138,18 +138,32 @@ pub fn plan<'m, 'a>(
     if members.is_empty() || single_lazy(members) {
         return RankPlan { table, keys, names, members, member_keys: None };
     }
+    // A few members can hold most of the globals: split those too.
     let mut member_keys: Vec<Vec<u32>> = members
         .par_iter()
-        .map(|(_, file)| file.symbols[file.first_global..].iter().map(|s| id(file.sym_name(s))).collect())
+        .map(|(_, file)| {
+            let symbols = &file.symbols[file.first_global..];
+            if symbols.len() >= 1 << 14 {
+                symbols.par_iter().map(|s| id(file.sym_name(s))).collect()
+            } else {
+                symbols.iter().map(|s| id(file.sym_name(s))).collect()
+            }
+        })
+        .collect();
+    // Definitions with no global are interned in first-occurrence order;
+    // find them in parallel and intern only those, in order.
+    let unnamed: Vec<Vec<&'a [u8]>> = (members.par_iter().zip(&member_keys))
+        .map(|((_, file), keys)| {
+            (file.symbols[file.first_global..].iter().zip(keys))
+                .filter(|&(symbol, &key)| key == NONE && !symbol.is_undef())
+                .map(|(symbol, _)| file.sym_name(symbol))
+                .collect()
+        })
         .collect();
     let mut extra: FxHashMap<&'a [u8], u32> = FxHashMap::default();
-    for ((_, file), keys) in members.iter().zip(&member_keys) {
-        for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
-            if key == NONE && !symbol.is_undef() {
-                let next = (globals + extra.len()) as u32;
-                extra.entry(file.sym_name(symbol)).or_insert(next);
-            }
-        }
+    for name in unnamed.into_iter().flatten() {
+        let next = (globals + extra.len()) as u32;
+        extra.entry(name).or_insert(next);
     }
     let interned = |key: u32, name: &[u8]| if key == NONE { extra.get(name).copied().unwrap_or(NONE) } else { key };
     if !extra.is_empty() {
@@ -161,12 +175,18 @@ pub fn plan<'m, 'a>(
         });
     }
     table.slots.resize(globals + extra.len(), Slot::EMPTY);
-    for (index, ((_, file), keys)) in members.iter().zip(&member_keys).enumerate() {
-        for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
-            if key != NONE && !symbol.is_undef() && table.slots[key as usize].definition == NONE {
-                table.slots[key as usize].definition = index as u32;
+    // Each key's first defining member: the least member index, found in parallel.
+    {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let first: Vec<AtomicU32> = (0..table.slots.len()).into_par_iter().map(|_| AtomicU32::new(NONE)).collect();
+        (members.par_iter().zip(&member_keys).enumerate()).for_each(|(index, ((_, file), keys))| {
+            for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
+                if key != NONE && !symbol.is_undef() {
+                    first[key as usize].fetch_min(index as u32, Ordering::Relaxed);
+                }
             }
-        }
+        });
+        (table.slots.par_iter_mut().zip(first)).for_each(|(slot, first)| slot.definition = first.into_inner());
     }
     for root in roots {
         let key = interned(id(root), root);
