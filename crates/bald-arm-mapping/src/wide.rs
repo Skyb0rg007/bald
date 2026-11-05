@@ -6,6 +6,9 @@ use bald_input_types::{FileRef, GlobalId};
 use bald_layout_types::Layout;
 use bald_resolve_types::Resolution;
 
+/// One chunk's names and the records naming ranges of them.
+type Part = (Vec<u8>, Vec<(Sym, std::ops::Range<usize>)>);
+
 #[cold]
 pub(super) fn symbols<'link>(
     layout: &Layout<'link>,
@@ -28,62 +31,77 @@ pub(super) fn symbols<'link>(
     }
     let outsecs = &layout.sections.outsecs;
     let indices = bald_layout_segments::header_indices(outsecs, &layout.sections.order);
-    let mut strings = Vec::new();
-    let mut records = Vec::new();
-    let mut push = |section: usize, address: u64, size: u64, kind: u8, name: &[u8]| {
-        let Some(&index) = indices.get(section) else { return };
-        let (st_shndx, extended) = bald_layout_placement::symbol_section(index);
-        let start = strings.len();
-        strings.extend_from_slice(name);
-        records.push((
-            Sym { st_name: extended, st_info: kind, st_other: 0, st_shndx, st_value: address, st_size: size },
-            start..strings.len(),
-        ));
-    };
     let mut targets = super::thunks::Targets::default();
     for veneer in &layout.relocations.veneers {
         targets.insert(veneer.target & !1, None);
     }
     super::thunks::target_names(&mut targets, layout, files, resolution);
-    let mut name = Vec::new();
-    for veneer in &layout.relocations.veneers {
-        let (address, target) = (veneer.address, veneer.target & !1);
-        let section = if (veneer.section as usize) < outsecs.len() {
-            veneer.section as usize
-        } else if let Some(section) = outsecs.iter().position(|s| (s.addr..s.addr + s.size).contains(&address)) {
-            section
-        } else {
-            continue;
-        };
-        let page = (target & !0xfff).wrapping_sub(address & !0xfff) as i64 >> 12;
-        let literal = veneer.target & 1 == 0 && !(-(1 << 20)..(1 << 20)).contains(&page);
-        let data = 16 + (address & 4);
-        let size = if literal { data + 8 } else { 16 };
-        let prefix = if !layout.target.lld {
-            "__"
-        } else if literal {
-            "__AArch64LongThunk_"
-        } else {
-            "__AArch64ADRPThunk_"
-        };
-        // Format the address only for an unnamed target, into one buffer.
-        name.clear();
-        name.extend_from_slice(prefix.as_bytes());
-        match targets.get(&target).and_then(|name| *name) {
-            Some(target_name) => name.extend_from_slice(target_name),
-            None => {
-                use std::io::Write as _;
-                let _ = write!(name, "0x{target:x}");
+    use rayon::prelude::*;
+    // Millions of veneers: name chunks in parallel, then join them in order.
+    let parts: Vec<Part> = (layout.relocations.veneers.par_chunks(1 << 13))
+        .map(|veneers| {
+            let mut strings = Vec::new();
+            let mut records = Vec::new();
+            let mut push = |section: usize, address: u64, size: u64, kind: u8, name: &[u8]| {
+                let Some(&index) = indices.get(section) else { return };
+                let (st_shndx, extended) = bald_layout_placement::symbol_section(index);
+                let start = strings.len();
+                strings.extend_from_slice(name);
+                records.push((
+                    Sym { st_name: extended, st_info: kind, st_other: 0, st_shndx, st_value: address, st_size: size },
+                    start..strings.len(),
+                ));
+            };
+            let mut name = Vec::new();
+            for veneer in veneers {
+                let (address, target) = (veneer.address, veneer.target & !1);
+                let section = if (veneer.section as usize) < outsecs.len() {
+                    veneer.section as usize
+                } else if let Some(section) = outsecs.iter().position(|s| (s.addr..s.addr + s.size).contains(&address))
+                {
+                    section
+                } else {
+                    continue;
+                };
+                let page = (target & !0xfff).wrapping_sub(address & !0xfff) as i64 >> 12;
+                let literal = veneer.target & 1 == 0 && !(-(1 << 20)..(1 << 20)).contains(&page);
+                let data = 16 + (address & 4);
+                let size = if literal { data + 8 } else { 16 };
+                let prefix = if !layout.target.lld {
+                    "__"
+                } else if literal {
+                    "__AArch64LongThunk_"
+                } else {
+                    "__AArch64ADRPThunk_"
+                };
+                // Format the address only for an unnamed target, into one buffer.
+                name.clear();
+                name.extend_from_slice(prefix.as_bytes());
+                match targets.get(&target).and_then(|name| *name) {
+                    Some(target_name) => name.extend_from_slice(target_name),
+                    None => {
+                        use std::io::Write as _;
+                        let _ = write!(name, "0x{target:x}");
+                    }
+                }
+                if !layout.target.lld {
+                    name.extend_from_slice(b"_veneer");
+                }
+                push(section, address, size, STT_FUNC, &name);
+                push(section, address, 0, 0, b"$x");
+                if literal {
+                    push(section, address + data, 0, 0, b"$d");
+                }
             }
-        }
-        if !layout.target.lld {
-            name.extend_from_slice(b"_veneer");
-        }
-        push(section, address, size, STT_FUNC, &name);
-        push(section, address, 0, 0, b"$x");
-        if literal {
-            push(section, address + data, 0, 0, b"$d");
-        }
+            (strings, records)
+        })
+        .collect();
+    let mut strings = Vec::with_capacity(parts.iter().map(|(strings, _)| strings.len()).sum());
+    let mut records = Vec::with_capacity(parts.iter().map(|(_, records)| records.len()).sum());
+    for (part, part_records) in parts {
+        let base = strings.len();
+        strings.extend_from_slice(&part);
+        records.extend(part_records.into_iter().map(|(symbol, name)| (symbol, base + name.start..base + name.end)));
     }
     let strings = storage.retain(strings);
     records.into_iter().map(|(symbol, name)| (symbol, &strings[name])).collect()

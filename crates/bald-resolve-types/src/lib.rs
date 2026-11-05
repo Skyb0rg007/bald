@@ -529,6 +529,15 @@ impl<'link> Resolution<'link> {
         lookup_gidx(&self.shards, self.name_hash_keys, name)
     }
 
+    /// `lookup_idx` for a name whose route `h` and keyed identity `c` were
+    /// already computed under `name_hash_keys` (as parse-time `GsymMeta` is).
+    #[inline]
+    pub fn lookup_hashed(&self, h: u64, c: u64, len: usize) -> Option<GlobalId> {
+        self.shards[shard_of_hash(h)]
+            .find(c, |entry| entry.matches(c, len))
+            .map(|entry| GlobalId::from_u32(entry.global_index()))
+    }
+
     /// How the script assignment that defines `global` is typed and placed.
     #[inline]
     pub fn script_symbol(&self, global: GlobalId) -> Option<&ScriptSymbol> {

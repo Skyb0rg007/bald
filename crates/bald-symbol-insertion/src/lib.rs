@@ -1,5 +1,5 @@
 //! Preserve parse-time names before extraction and wrapping rewrite file maps.
-use bald_input_types::{FileRef, LazySym, RawInput};
+use bald_input_types::{FileRef, GsymMeta, LazySym, RawInput};
 use rustc_hash::{FxHashMap, FxHashSet};
 mod epochs;
 const DEFINED: u8 = 0;
@@ -15,8 +15,9 @@ fn kind(undefined: bool, weak: bool) -> u8 {
         STRONG_UNDEF
     }
 }
-/// (input position, name, insertion kind).
-pub type Name<'a> = (usize, &'a [u8], u8);
+/// (input position, name, insertion kind, the name's parse-time hashes);
+/// a 32-bit position keeps millions of these at 32 bytes.
+pub type Name<'a> = (u32, &'a [u8], u8, Option<&'a GsymMeta>);
 pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'a>]) -> Vec<Name<'a>> {
     use rayon::prelude::*;
     // Only the first member of an indexed archive contributes, with the
@@ -50,25 +51,34 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
         })
         .collect();
     let parts: Vec<Vec<Name<'a>>> = (raw.par_iter().zip(sources).enumerate())
-        .map(|(position, (unit, source))| match (unit, source) {
+        .map(|(position, (unit, source))| (u32::try_from(position).expect("fewer than 2^32 inputs"), unit, source))
+        .map(|(position, unit, source)| match (unit, source) {
             (_, Source::Skip) => Vec::new(),
-            (_, Source::Index(archive)) => {
-                (storage.archive_symbols(archive).into_iter().flatten()).map(|name| (position, name, LAZY)).collect()
+            (_, Source::Index(archive)) => (storage.archive_symbols(archive).into_iter().flatten())
+                .map(|name| (position, name, LAZY, None))
+                .collect(),
+            (RawInput::Object(file), Source::Own) => {
+                let symbols = &file.symbols[file.first_global..];
+                let meta = |at: usize| file.gsym_meta.get(at).filter(|_| file.gsym_meta.len() == symbols.len());
+                (symbols.iter().enumerate())
+                    .map(|(at, s)| (position, file.sym_name(s), kind(s.is_undef(), s.binding() == 2), meta(at)))
+                    .collect()
             }
-            (RawInput::Object(file), Source::Own) => file.symbols[file.first_global..]
-                .iter()
-                .map(|s| (position, file.sym_name(s), kind(s.is_undef(), s.binding() == 2)))
-                .collect(),
-            (RawInput::Member(member), Source::Own) => (member.syms.iter())
-                .filter_map(|s| match s {
-                    LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) => Some((position, *n, LAZY)),
-                    LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
-                })
-                .collect(),
+            (RawInput::Member(member), Source::Own) => {
+                let meta = |at: usize| member.meta.get(at).filter(|_| member.meta.len() == member.syms.len());
+                (member.syms.iter().enumerate())
+                    .filter_map(|(at, s)| match s {
+                        LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) => {
+                            Some((position, *n, LAZY, meta(at)))
+                        }
+                        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
+                    })
+                    .collect()
+            }
             (RawInput::Dso(dso), Source::Own) => {
                 let mut defs: Vec<_> = dso.defs.iter().collect();
                 defs.sort_unstable_by_key(|(_, s)| dso.definition_index(s));
-                defs.into_iter().map(|(name, _)| (position, *name, DEFINED)).collect()
+                defs.into_iter().map(|(name, _)| (position, *name, DEFINED, None)).collect()
             }
             (RawInput::Lto(_), Source::Own) => Vec::new(),
         })
@@ -117,14 +127,22 @@ pub fn plan<'m, 'a>(
     use rayon::prelude::*;
     let globals = resolution.globals.len();
     let id = |name: &[u8]| resolution.lookup_idx(name).map_or(NONE, |id| id.index() as u32);
+    // Parse-time hashes, when a name has them, spare rehashing millions of
+    // long mangled names; a lookup by them is the same table probe.
+    let hashed = |name: &[u8], meta: Option<&GsymMeta>| match meta {
+        Some(meta) if meta.len as usize == name.len() => {
+            resolution.lookup_hashed(meta.h, meta.c, name.len()).map_or(NONE, |id| id.index() as u32)
+        }
+        _ => id(name),
+    };
     let mut table = Table { slots: vec![Slot::EMPTY; globals], globals, next: 0 };
     for name in leading {
         table.rank(id(name));
     }
     let mut keys: Vec<u32> = if rayon::current_num_threads() == 1 {
-        names.iter().map(|&(_, name, _)| id(name)).collect()
+        names.iter().map(|&(_, name, _, meta)| hashed(name, meta)).collect()
     } else {
-        names.par_iter().map(|&(_, name, _)| id(name)).collect()
+        names.par_iter().map(|&(_, name, _, meta)| hashed(name, meta)).collect()
     };
     let single_lazy = |members: &[(usize, FileRef<'a>)]| {
         if let [(at, file)] = members
@@ -132,7 +150,9 @@ pub fn plan<'m, 'a>(
             && !symbol.is_undef()
         {
             let defined = file.sym_name(symbol);
-            return names.iter().any(|&(position, name, kind)| kind == LAZY && position <= *at && name == defined);
+            return names
+                .iter()
+                .any(|&(position, name, kind, _)| kind == LAZY && position as usize <= *at && name == defined);
         }
         false
     };
@@ -144,10 +164,17 @@ pub fn plan<'m, 'a>(
         .par_iter()
         .map(|(_, file)| {
             let symbols = &file.symbols[file.first_global..];
+            let meta = (file.gsym_meta.len() == symbols.len()).then_some(file.gsym_meta);
+            // The parse-time row carries the length too: no strlen per symbol.
+            let key = |(at, s): (usize, &_)| match meta {
+                Some(meta) => (resolution.lookup_hashed(meta[at].h, meta[at].c, meta[at].len as usize))
+                    .map_or(NONE, |id| id.index() as u32),
+                None => id(file.sym_name(s)),
+            };
             if symbols.len() >= 1 << 14 {
-                symbols.par_iter().map(|s| id(file.sym_name(s))).collect()
+                symbols.par_iter().enumerate().map(key).collect()
             } else {
-                symbols.iter().map(|s| id(file.sym_name(s))).collect()
+                symbols.iter().enumerate().map(key).collect()
             }
         })
         .collect();
@@ -168,7 +195,7 @@ pub fn plan<'m, 'a>(
     }
     let interned = |key: u32, name: &[u8]| if key == NONE { extra.get(name).copied().unwrap_or(NONE) } else { key };
     if !extra.is_empty() {
-        keys.par_iter_mut().zip(names).for_each(|(key, &(_, name, _))| *key = interned(*key, name));
+        keys.par_iter_mut().zip(names).for_each(|(key, &(_, name, _, _))| *key = interned(*key, name));
         member_keys.par_iter_mut().zip(members).for_each(|(keys, (_, file))| {
             for (key, symbol) in keys.iter_mut().zip(&file.symbols[file.first_global..]) {
                 *key = interned(*key, file.sym_name(symbol));
@@ -207,7 +234,7 @@ impl RankPlan<'_, '_> {
         let parallel = parallel && rayon::current_num_threads() > 1;
         let Some(member_keys) = member_keys else {
             if parallel && keys.len() < (u32::MAX - 1) as usize {
-                epochs::rank(&mut table, &[keys.as_slice()]);
+                epochs::rank(&mut table, &[keys.as_slice()], |&key| key);
             } else {
                 keys.into_iter().for_each(|key| table.rank(key));
             }
@@ -219,7 +246,8 @@ impl RankPlan<'_, '_> {
         let mut replay =
             IdReplay { members, member_keys: &member_keys, emitted: vec![false; members.len()], pending: Vec::new() };
         let mut next_member = 0;
-        for (&(position, _, kind), &key) in names.iter().zip(&keys) {
+        for (&(position, _, kind, _), &key) in names.iter().zip(&keys) {
+            let position = position as usize;
             while next_member < members.len() && members[next_member].0 < position {
                 replay.expand(next_member);
                 replay.drain(position, &mut table);
@@ -239,7 +267,18 @@ impl Replayed {
     /// Every global's rank: the replay's, then every remaining global in file order.
     pub fn finish(self, resolution: &bald_resolve_types::Resolution<'_>) -> Vec<usize> {
         use rayon::prelude::*;
-        let table = self.table;
+        let mut table = self.table;
+        let files: Vec<&[bald_input_types::GlobalId]> = resolution.file_globals.iter().map(|ids| &**ids).collect();
+        if rayon::current_num_threads() > 1
+            && files.iter().map(|ids| ids.len()).sum::<usize>() < (u32::MAX - 1) as usize - table.next as usize
+        {
+            // Every remaining global in file order: a first-occurrence rank.
+            epochs::rank(&mut table, &files, |id| id.index() as u32);
+            return table.slots[..table.globals]
+                .par_iter()
+                .map(|slot| if slot.rank == NONE { usize::MAX } else { slot.rank as usize })
+                .collect();
+        }
         let mut next = table.next as usize;
         let rank = |slot: &Slot| {
             if slot.rank == NONE { usize::MAX } else { slot.rank as usize }
