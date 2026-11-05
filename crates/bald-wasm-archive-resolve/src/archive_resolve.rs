@@ -193,7 +193,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 bald_wasm_archive_lto::stubs::inherit(&mut stubs, o);
                 let mut provider_ids = (preinterned.filter(|&(object, _)| object == i))
                     .map(|(_, member)| member_definitions[member].iter().copied());
-                symbol_ids.start(i);
+                let mut file_ids = symbol_ids.start(i);
                 for (si, s) in o.symbols.iter().enumerate() {
                     ctors_used |= !s.local() && s.name == "__wasm_call_ctors";
                     if s.undefined() && s.weak() && stubs.contains_key(s.name) {
@@ -201,25 +201,25 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     }
                     if s.undefined() && s.weak() {
                         let id = names.intern(s.name);
-                        symbol_ids.push(i, load_order::Symbol::new(id, si, false).with_weak(true));
+                        file_ids.push(load_order::Symbol::new(id, si, false).with_weak(true));
                     }
                     if s.undefined() && !s.weak() {
                         let id = names.intern(s.name);
-                        symbol_ids.push(i, load_order::Symbol::new(id, si, false));
+                        file_ids.push(load_order::Symbol::new(id, si, false));
                         if native.reference(id)? {
                             referenced.push(id);
                         }
                     } else if !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s) {
                         let id = if let Some(provider_ids) = &mut provider_ids {
                             let id = provider_ids.next().expect("validated provider definition");
-                            symbol_ids.push(i, load_order::Symbol::new(id, si, true).with_weak(s.weak()));
+                            file_ids.push(load_order::Symbol::new(id, si, true).with_weak(s.weak()));
                             if retained_definitions.is_none() {
                                 continue;
                             }
                             id
                         } else {
                             let id = names.intern_input(s.name);
-                            symbol_ids.push(i, load_order::Symbol::new(id, si, true).with_weak(s.weak()));
+                            file_ids.push(load_order::Symbol::new(id, si, true).with_weak(s.weak()));
                             native.add_definitions([id])?;
                             needed.remove(&id);
                             id
@@ -660,7 +660,7 @@ fn replay(sources: &Sources<'_, '_>, generated: &[usize], mut spelled: Option<&m
     let mut bitcode = load_order::Symbols::default();
     let mut spelled_ids = HashMap::new();
     for (file, symbols) in lto.input_symbols().enumerate() {
-        bitcode.start(file);
+        let mut file_symbols = bitcode.start(file);
         for (index, (name, flags)) in symbols.iter().enumerate() {
             let weak_reference = flags & 0x700 == 0x500;
             let definition = !matches!(flags & 0x700, 0x400 | 0x500);
@@ -675,7 +675,7 @@ fn replay(sources: &Sources<'_, '_>, generated: &[usize], mut spelled: Option<&m
                 }
                 None => continue,
             };
-            bitcode.push(file, load_order::Symbol::new(id, index, definition).with_weak(weak_reference));
+            file_symbols.push(load_order::Symbol::new(id, index, definition).with_weak(weak_reference));
         }
     }
     // A library defines, at its position, the names no earlier one does.
