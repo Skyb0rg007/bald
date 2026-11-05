@@ -256,14 +256,14 @@ pub fn prepare(
         let mut current = old;
         current.count = u64::try_from(i128::from(old.count).checked_add(delta)?).ok()?;
         let at = usize::try_from(offset).ok()?;
-        if old.raw && image.get(at..at.checked_add(4)?)? != if old.rewritten() { nop } else { pad } {
+        if stale(image, at, old, pad, nop)? {
             return None;
         }
         if old.rewritten() != current.rewritten() && !touched(offset) {
             repairs.push(FieldWrite {
                 target: bald_input_cache_patch::FieldTarget::Section,
                 output_offset: offset,
-                value: u64::from(u32::from_le_bytes(if current.rewritten() { nop } else { pad })),
+                value: u64::from(u32::from_le_bytes(landing_bytes(current, pad, nop))),
                 width: 4,
             });
         }
@@ -287,4 +287,16 @@ pub fn prepare(
         file.route_changes.clear();
     }
     Some(result)
+}
+
+/// The bytes a landing pad in state `target` holds: the pad, or the NOP a
+/// rewrite left.
+pub(crate) fn landing_bytes(target: Target, pad: [u8; 4], nop: [u8; 4]) -> [u8; 4] {
+    if target.rewritten() { nop } else { pad }
+}
+
+/// Whether the image no longer holds what a raw landing pad's recorded
+/// state `old` says is at `at`; `None` past the image's end.
+pub(crate) fn stale(image: &[u8], at: usize, old: Target, pad: [u8; 4], nop: [u8; 4]) -> Option<bool> {
+    Some(old.raw && image.get(at..at.checked_add(4)?)? != landing_bytes(old, pad, nop))
 }
