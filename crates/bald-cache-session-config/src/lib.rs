@@ -12,27 +12,53 @@ pub struct Recovery {
     pub lazy: bool,
 }
 
+/// How this invocation completed without a full link.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Completion {
+    /// No fast completion has been committed.
+    None = 0,
+    /// The output was patched in place by a fast relink.
+    Fast = 1,
+    /// The output was already current; only the cache was refreshed.
+    Null = 2,
+}
+
 /// Invocation-local completed fast path; never an input/output reuse proof.
 #[derive(Default)]
 pub struct FastCompletion {
+    /// Holds a `Completion` discriminant.
     kind: AtomicU8,
 }
 impl FastCompletion {
     #[inline]
     pub fn mark_fast(&self) {
-        self.kind.store(1, Ordering::Relaxed);
+        self.kind.store(Completion::Fast as u8, Ordering::Relaxed);
     }
     #[inline]
     pub fn mark_null(&self) {
-        self.kind.store(2, Ordering::Relaxed);
+        self.kind.store(Completion::Null as u8, Ordering::Relaxed);
     }
     #[inline]
-    pub fn is_fast(&self) -> bool {
-        self.kind.load(Ordering::Relaxed) != 0
+    pub fn kind(&self) -> Completion {
+        match self.kind.load(Ordering::Relaxed) {
+            0 => Completion::None,
+            1 => Completion::Fast,
+            _ => Completion::Null,
+        }
+    }
+    /// Whether either kind of fast completion (patch or null link) was
+    /// committed, so the full-link bookkeeping must be skipped.
+    #[inline]
+    pub fn is_completed(&self) -> bool {
+        match self.kind() {
+            Completion::None => false,
+            Completion::Fast | Completion::Null => true,
+        }
     }
     #[inline]
     pub fn is_null(&self) -> bool {
-        self.kind.load(Ordering::Relaxed) == 2
+        self.kind() == Completion::Null
     }
 }
 

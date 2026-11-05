@@ -603,8 +603,9 @@ pub fn mark_fast_relink_committed(cache: CacheCommit<'_>) {
     }
 }
 
+/// True after a fast patch or a null link committed this invocation.
 pub fn fast_relink_committed(cache: CacheRead<'_>) -> bool {
-    cache.0.is_some_and(|session| session.status.fast_relink_committed.is_fast())
+    cache.0.is_some_and(|session| session.status.fast_relink_committed.is_completed())
 }
 
 pub fn recent_fast_relink(cache: CacheRead<'_>) -> bool {
