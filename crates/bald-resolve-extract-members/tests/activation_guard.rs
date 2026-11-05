@@ -100,6 +100,12 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
     assert!(!later.later_selected_reference(&[false, true, false], unique, 2));
     assert!(later.later_selected_reference(&[false, true, false], unique, 3));
     assert!(!later.later_selected_reference(&[false, false, false], unique, 3));
+    // An unrelated conservative key does not exclude a distinct later provider's chronology.
+    let mut conservative = later.clone();
+    conservative.conditional(&table, table.entry_by_name(keys, b"collision").unwrap(), 0, true);
+    assert!(conditional_definitions(&[false, true, false], &conservative));
+    assert_eq!(conservative.selected_later_boundary(&[false, true, false]), Some(2));
+    assert!(conservative.later_selected_reference(&[false, true, false], unique, 3));
     // A real earlier archive extraction remains visible to the DSO; a later fallback does not.
     let mut chosen = bald_resolve_extract_chosen::Chosen::in_scan_order(&table, files.len());
     assert!(

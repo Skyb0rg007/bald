@@ -371,7 +371,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let pending_activation = !ld_lld && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active);
     let conditional = pending_activation && metadata::conditional_definitions(&selected.live, &shadows);
     let later_reference = pending_activation
-        && !conditional
         && metadata::later_conditional_reference(
             files,
             &file_seeds,
