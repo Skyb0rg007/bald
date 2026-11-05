@@ -90,11 +90,13 @@ pub fn check(
         // Sorted by hash, not by bytes: integer comparisons sort millions of
         // names cheaply, and a lookup compares bytes only on a hash match.
         let index: &Vec<(u64, &[u8])> = lazy.get_or_init(|| {
-            let mut names: Vec<(u64, &[u8])> = (resolution.lazy_definitions.par_iter())
-                .flat_map_iter(|&name| {
-                    std::iter::once((hash(name), name)).chain(default_version_base(name).map(|base| (hash(base), name)))
-                })
+            // An indexed collect writes in place; the few versioned bases join after.
+            let mut names: Vec<(u64, &[u8])> =
+                resolution.lazy_definitions.par_iter().map(|&name| (hash(name), name)).collect();
+            let bases: Vec<(u64, &[u8])> = (resolution.lazy_definitions.par_iter())
+                .filter_map(|&name| default_version_base(name).map(|base| (hash(base), name)))
                 .collect();
+            names.extend(bases);
             names.par_sort_unstable_by_key(|&(hash, _)| hash);
             names
         });

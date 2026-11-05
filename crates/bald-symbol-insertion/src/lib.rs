@@ -207,7 +207,7 @@ impl RankPlan<'_, '_> {
         let parallel = parallel && rayon::current_num_threads() > 1;
         let Some(member_keys) = member_keys else {
             if parallel && keys.len() < (u32::MAX - 1) as usize {
-                epochs::rank(&mut table, &[keys.as_slice()]);
+                epochs::rank(&mut table, &[keys.as_slice()], |&key| key);
             } else {
                 keys.into_iter().for_each(|key| table.rank(key));
             }
@@ -239,7 +239,18 @@ impl Replayed {
     /// Every global's rank: the replay's, then every remaining global in file order.
     pub fn finish(self, resolution: &bald_resolve_types::Resolution<'_>) -> Vec<usize> {
         use rayon::prelude::*;
-        let table = self.table;
+        let mut table = self.table;
+        let files: Vec<&[bald_input_types::GlobalId]> = resolution.file_globals.iter().map(|ids| &**ids).collect();
+        if rayon::current_num_threads() > 1
+            && files.iter().map(|ids| ids.len()).sum::<usize>() < (u32::MAX - 1) as usize - table.next as usize
+        {
+            // Every remaining global in file order: a first-occurrence rank.
+            epochs::rank(&mut table, &files, |id| id.index() as u32);
+            return table.slots[..table.globals]
+                .par_iter()
+                .map(|slot| if slot.rank == NONE { usize::MAX } else { slot.rank as usize })
+                .collect();
+        }
         let mut next = table.next as usize;
         let rank = |slot: &Slot| {
             if slot.rank == NONE { usize::MAX } else { slot.rank as usize }

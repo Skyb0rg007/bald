@@ -166,7 +166,7 @@ pub(super) fn replay<'a>(
             &keys[run.from as usize..run.to as usize]
         })
         .collect();
-    rank(table, &runs);
+    rank(table, &runs, |&key| key);
     true
 }
 
@@ -254,7 +254,7 @@ impl Replay<'_, '_> {
 
 /// Rank, after any already ranked, each global by its first occurrence in
 /// the runs' concatenation.
-pub(super) fn rank(table: &mut Table, runs: &[&[u32]]) {
+pub(super) fn rank<T: Sync>(table: &mut Table, runs: &[&[T]], key: impl Fn(&T) -> u32 + Sync) {
     const PIECE: usize = 1 << 14;
     let globals = table.globals;
     // Pieces of at most PIECE keys: (run, range within it, first index).
@@ -274,7 +274,8 @@ pub(super) fn rank(table: &mut Table, runs: &[&[u32]]) {
         .map(|slot| AtomicU32::new(if slot.rank == NONE { NONE } else { 0 }))
         .collect();
     pieces.par_iter().for_each(|piece| {
-        for (index, &key) in (piece.2..).zip(piece_keys(piece)) {
+        for (index, item) in (piece.2..).zip(piece_keys(piece)) {
+            let key = key(item);
             // Hot keys recur everywhere: write only an earlier index.
             if let Some(first) = first.get(key as usize)
                 && index < first.load(Relaxed)
@@ -286,9 +287,9 @@ pub(super) fn rank(table: &mut Table, runs: &[&[u32]]) {
     let fresh: Vec<Vec<u32>> = (pieces.par_iter())
         .map(|piece| {
             (piece.2..)
-                .zip(piece_keys(piece))
-                .filter(|&(index, &key)| (key as usize) < globals && first[key as usize].load(Relaxed) == index)
-                .map(|(_, &key)| key)
+                .zip(piece_keys(piece).iter().map(&key))
+                .filter(|&(index, key)| (key as usize) < globals && first[key as usize].load(Relaxed) == index)
+                .map(|(_, key)| key)
                 .collect()
         })
         .collect();

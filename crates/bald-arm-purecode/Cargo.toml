@@ -12,6 +12,7 @@ bald-input-types = { path = "../bald-input-types" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
+rayon.workspace = true
 
 [lints]
 workspace = true
