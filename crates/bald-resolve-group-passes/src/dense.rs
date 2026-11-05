@@ -1,7 +1,7 @@
 //! Immutable name lookup plus mutable, dense group-rescan state.
 use bald_input_name::{NameHashKeys, name_confirm};
 use bald_input_types::{GsymMeta, LazySym};
-use bald_resolve_group_growing::{EagerName, SEEN, WEAK_ONLY, note_definition, note_reference};
+use bald_resolve_group_growing::{EagerEvent, Event, Reference, SEEN, WEAK_ONLY, note_definition, note_reference};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
 use hashbrown::HashTable;
@@ -21,7 +21,7 @@ pub(super) struct DensePasses<'link> {
     keys: &'link NameHashKeys,
     lookup: HashTable<usize>,
     states: Vec<State<'link>>,
-    eager: Vec<(Visit, usize, u8)>,
+    eager: Vec<(Visit, usize, Event)>,
     read: usize,
     changed: FxHashSet<(u32, u32)>,
     prepared: Vec<Option<super::prepared::Actions>>,
@@ -30,7 +30,7 @@ impl<'link> DensePasses<'link> {
     pub(super) fn new(
         keys: &'link NameHashKeys,
         names: bald_resolve_group_queries::QueryNames<'link>,
-        eager: Vec<(Visit, EagerName<'link>, u8)>,
+        eager: Vec<EagerEvent<'link>>,
         roots: &[bald_script_name::Name],
     ) -> Self {
         let mut lookup = HashTable::with_capacity(names.len());
@@ -56,9 +56,8 @@ impl<'link> DensePasses<'link> {
         }
         // The caller has already sorted the complete original event stream.
         // Removing irrelevant events here preserves every equal-visit tie.
-        let resolve = |(visit, name, kind): (Visit, EagerName<'link>, u8)| {
-            result.find(name.confirm, name.bytes).map(|id| (visit, id, kind))
-        };
+        let resolve =
+            |(visit, name, kind): EagerEvent<'link>| result.find(name.confirm, name.bytes).map(|id| (visit, id, kind));
         // This lookup only reads the completed name table. Rayon preserves
         // input order when collecting, including events with equal visits.
         // Small lists keep the serial path to avoid scheduling overhead.
@@ -79,9 +78,7 @@ impl<'link> DensePasses<'link> {
                 break;
             }
             let flags = &mut self.states[id].flags;
-            if kind == 2 || kind == 4 {
-                note_definition(flags, kind == 4);
-            } else if note_reference(flags, kind) {
+            if kind.note(flags) {
                 self.changed.insert(at.group_pass());
             }
             self.read += 1;
@@ -106,7 +103,7 @@ impl<'link> DensePasses<'link> {
                 let name = rename(name).unwrap_or(name);
                 if let Some(id) = self.find(name_confirm(keys, name), name) {
                     let flags = &mut self.states[id].flags;
-                    note_reference(flags, 3);
+                    note_reference(flags, Reference::Weak);
                 }
             }
         }
@@ -126,7 +123,7 @@ impl<'link> DensePasses<'link> {
                 if (common
                     || *flags & WEAK_ONLY != 0
                     || entry.is_none_or(|entry| !entry.definition_state(lazy).is_defined()))
-                    && note_reference(flags, u8::from(common))
+                    && note_reference(flags, if common { Reference::Common } else { Reference::Strong })
                 {
                     self.changed.insert(visit.group_pass());
                 }
@@ -167,7 +164,7 @@ impl<'link> DensePasses<'link> {
         };
         for &id in &actions.weak {
             let flags = &mut self.states[id].flags;
-            note_reference(flags, 3);
+            note_reference(flags, Reference::Weak);
         }
         let mut grew = false;
         for &(id, symbol, common) in &actions.references {
@@ -176,7 +173,7 @@ impl<'link> DensePasses<'link> {
                 if (common
                     || *flags & WEAK_ONLY != 0
                     || entry.is_none_or(|entry| !entry.definition_state(lazy).is_defined()))
-                    && note_reference(flags, u8::from(common))
+                    && note_reference(flags, if common { Reference::Common } else { Reference::Strong })
                 {
                     grew = true;
                 }

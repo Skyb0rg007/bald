@@ -2,7 +2,7 @@ use super::*;
 use crate::GroupPasses;
 use bald_input_name::NameHashContext;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
-use bald_resolve_group_growing::{DEFINED, EagerName, GrowingPasses};
+use bald_resolve_group_growing::{DEFINED, EagerName, Event, GrowingPasses};
 use bald_resolve_scan_order::ScanOrder;
 
 struct Input(&'static str);
@@ -40,7 +40,7 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
     let order = ScanOrder::new(&[Input("one(a)"), Input("two(b)")]);
     for root in [None, Some("a"), Some("c")] {
         let roots: Vec<_> = root.into_iter().map(bald_script_name::Name::from).collect();
-        let eager = vec![(order.read(0), EagerName::hashed(keys, names[0]), 2)];
+        let eager = vec![(order.read(0), EagerName::hashed(keys, names[0]), Event::StrongDefinition)];
         let mut original = GroupPasses { eager: eager.clone(), ..Default::default() };
         original
             .flags
@@ -119,7 +119,11 @@ fn parallel_eager_lookup_preserves_equal_visit_event_order() {
             let events: Vec<_> = (0..20_000)
                 .map(|i| {
                     let name: &[u8] = if i % 4 == 3 { b"absent" } else { names[i % 4] };
-                    (order.read(i / 10_000), EagerName::hashed(keys, name), (i % 3) as u8)
+                    (
+                        order.read(i / 10_000),
+                        EagerName::hashed(keys, name),
+                        [Event::StrongReference, Event::Common, Event::StrongDefinition][i % 3],
+                    )
                 })
                 .collect();
             let dense = DensePasses::new(keys, query_names(keys, names), events.clone(), &[]);

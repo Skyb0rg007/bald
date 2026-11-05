@@ -72,7 +72,7 @@ fn closed_queries_prune_unused_definitions_without_losing_renamed_weak_history()
     let absent = metadata[..16_384].iter().position(|meta| !lazy.may_query(meta.c)).unwrap();
     let visit = Visit::default();
     let next = Visit::from_sweep_key(1u128 << 64).0;
-    let eager = vec![(visit, EagerName::hashed(keys, unused[absent].as_bytes()), 2)];
+    let eager = vec![(visit, EagerName::hashed(keys, unused[absent].as_bytes()), Event::StrongDefinition)];
     let mut growing = GrowingPasses::new(keys, eager, &roots, &lazy);
     assert!(growing.allows(visit));
     assert!(growing.names.iter().all(|s| lazy.may_query(s.confirm)));
