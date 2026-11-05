@@ -89,7 +89,8 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         .collect();
     debug_assert!(remaining.is_empty());
     let mut extraction = bald_wasm_archive_index::order(&names, provider_names, &lazy, &member_definitions)?;
-    let input_order: HashMap<String, usize> = if lto.dirty || lazy.iter().any(|m| bald_llvm_lto::is_bitcode(m.bytes)) {
+    let input_order: HashMap<String, usize> = if lto.dirty() || lazy.iter().any(|m| bald_llvm_lto::is_bitcode(m.bytes))
+    {
         let mut order = HashMap::new();
         for (index, name) in input_names.iter().enumerate() {
             order.entry(name.to_string()).or_insert(index);
@@ -179,7 +180,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             // Resolve their definitions directly instead of interning every symbol
             // into a second table used solely to discover additional inputs. Stub
             // dependencies and LTO still need the normal closure below.
-            if lazy.is_empty() && lto.input_count() == 0 && !lto.dirty && stubs.is_empty() {
+            if lazy.is_empty() && lto.input_count() == 0 && !lto.dirty() && stubs.is_empty() {
                 while wraps.next(opts, |name| {
                     wrap::in_objects(&objects, &active, name) || shared_definitions.contains_key(name)
                 }) {}
@@ -238,7 +239,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 !native.is_defined(n)
                     && (shared_definitions.is_empty() || !shared_definitions.contains_key(names.get(n)))
             };
-            if incremental_needed && queue.exact() && runtime.needed.is_empty() && !lto.dirty {
+            if incremental_needed && queue.exact() && runtime.needed.is_empty() && !lto.dirty() {
                 // Definitions leave the frontier as they are added. Admit only
                 // new references, and select without rescanning the frontier.
                 let fresh: Vec<_> = roots[roots_cursor..].iter().map(|n| names.intern(n)).collect();
@@ -356,7 +357,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                             // the generated code.
                             .any(|s| !s.local() && lto.has_definition(s.name))
                     {
-                        lto.dirty = true;
+                        lto.invalidate();
                     }
                 }
                 reports::record(opts, &mut report_order, index, selected_for[index]);
@@ -378,7 +379,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 for id in wrappers.decide(&wraps.wrapped, &mut names, &mut needed, unresolved) {
                     queue.push(&extraction, id);
                 }
-            } else if lto.dirty {
+            } else if lto.dirty() {
                 if bald_wasm_archive_lto::stubs::preserve_runtime(&lto, &mut stubs, &mut roots)? {
                     continue;
                 }
@@ -425,10 +426,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 if !returned.is_empty() {
                     if lto.input_count() == 0 {
                         // Nothing is left to compile.
-                        for object in lto.generated.drain(..) {
+                        for object in lto.retire_generated() {
                             active[object] = false;
                         }
-                        lto.dirty = false;
                     }
                     continue;
                 }
