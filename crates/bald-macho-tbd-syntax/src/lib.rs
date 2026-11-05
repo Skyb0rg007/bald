@@ -1,5 +1,6 @@
 //! Streaming scalar and target handling for TAPI YAML text stubs.
 
+pub mod documents;
 pub mod properties;
 pub mod schema;
 

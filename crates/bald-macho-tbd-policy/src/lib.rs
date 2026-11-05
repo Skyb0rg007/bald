@@ -1,4 +1,5 @@
 //! ld64 text-stub platform exemptions retain architecture compatibility.
+use bald_macho_tbd_syntax::documents::Documents;
 use bald_macho_tbd_syntax::{matches_platform, matches_target, tbd_list, tbd_records, tbd_unquote};
 use std::cell::OnceCell;
 
@@ -35,36 +36,28 @@ impl<'a> Yaml<'a> {
     pub fn new(text: &'a str, arch: Option<&'a str>, implicit: bool) -> Self {
         Self { text, arch, implicit, names: OnceCell::new(), exemptions: OnceCell::new() }
     }
-    fn install(&self, index: i32) -> &str {
+    fn install(&self, index: usize) -> &str {
         self.names
             .get_or_init(|| {
                 let mut names = Vec::new();
-                let mut index = -1i32;
-                let mut ended = false;
+                let mut documents = Documents::default();
                 for raw in tbd_records(self.text) {
                     let line = raw.trim_end_matches([' ', '\t']);
-                    if line == "..." {
-                        ended = true;
-                        continue;
-                    }
-                    if line.starts_with("---") || ended {
-                        index += 1;
-                        ended = false;
-                    }
-                    if index < 0 {
-                        index = 0;
-                    }
-                    if let Some(name) = line.strip_prefix("install-name:") {
-                        names.resize(index as usize + 1, String::new());
-                        names[index as usize] = tbd_unquote(name).to_owned();
+                    documents.advance(line);
+                    if let Some(index) = documents.current()
+                        && let Some(name) = line.strip_prefix("install-name:")
+                    {
+                        names.resize(index + 1, String::new());
+                        names[index] = tbd_unquote(name).to_owned();
                     }
                 }
                 names
             })
-            .get(index.max(0) as usize)
+            .get(index)
             .map_or("", String::as_str)
     }
-    pub fn matches(&self, entries: &str, index: i32) -> bool {
+    /// Whether `entries` name the requested target in document `index`.
+    pub fn matches(&self, entries: &str, index: usize) -> bool {
         self.arch.is_none_or(|arch| {
             tbd_list(entries).any(|candidate| {
                 matches_target(arch, candidate)
@@ -76,7 +69,7 @@ impl<'a> Yaml<'a> {
             })
         })
     }
-    pub fn platform(&self, candidate: &str, index: i32) -> bool {
+    pub fn platform(&self, candidate: &str, index: usize) -> bool {
         let Some((_, platform)) = self.arch.and_then(|arch| arch.split_once('-')) else {
             return true;
         };
