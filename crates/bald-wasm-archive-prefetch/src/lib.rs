@@ -6,8 +6,8 @@ use bald_wasm_object::object::Object;
 use bald_wasm_options::Options;
 use hashbrown::HashSet;
 pub struct Prefetch<'view, 'scope, 'a> {
-    pub pool: Option<&'view rayon::ThreadPool>,
-    pub scope: Option<&'view rayon::ScopeFifo<'scope>>,
+    /// The parse pool and the scope its jobs run in, when parsing is parallel.
+    pub parallel: Option<(&'view rayon::ThreadPool, &'view rayon::ScopeFifo<'scope>)>,
     pub opts: &'scope Options,
     pub lazy: &'view [Lazy<'a>],
     pub needed: &'view HashSet<usize>,
@@ -17,9 +17,8 @@ pub struct Prefetch<'view, 'scope, 'a> {
     pub queue: &'view mut bald_archive_providers::IdProviderQueue,
 }
 pub fn prefetch<'scope, 'a: 'scope>(input: Prefetch<'_, 'scope, 'a>) {
-    let Prefetch { pool: parse_pool, scope, opts, lazy, needed, extraction, selected_member, parsed_members, queue } =
-        input;
-    if let Some(pool) = parse_pool.filter(|pool| {
+    let Prefetch { parallel, opts, lazy, needed, extraction, selected_member, parsed_members, queue } = input;
+    if let Some((pool, scope)) = parallel.filter(|(pool, _)| {
         parsed_members.available() > 1
             && selected_member.is_some_and(|index| {
                 !parsed_members.contains_key(&index) || parsed_members.len() <= pool.current_num_threads()
@@ -41,7 +40,6 @@ pub fn prefetch<'scope, 'a: 'scope>(input: Prefetch<'_, 'scope, 'a>) {
             // Run larger members first within this bounded frontier.
             // Only serial selection consumes a result or its error.
             frontier.sort_unstable_by_key(|&index| std::cmp::Reverse(lazy[index].bytes.len()));
-            let scope = scope.expect("parallel archive scope");
             for i in frontier {
                 let name = lazy[i].name;
                 let bytes = lazy[i].bytes;

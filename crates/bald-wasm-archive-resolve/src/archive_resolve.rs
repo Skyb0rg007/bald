@@ -157,7 +157,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut unselected: Vec<(usize, usize)> = Vec::new();
     let mut selected_for = vec![None; lazy.len()];
     let mut wraps = wrap::Wraps::default();
-    let resolved = scoped(parse_pool.map(|pool| &**pool), |scope| {
+    let resolved = scoped(parse_pool.map(|pool| &**pool), |parallel| {
         // Keep resolution on the caller while scoped jobs fill ordered slots.
         // Scope completion joins unused speculative work on every return path.
         let resolved = loop {
@@ -295,8 +295,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 }),
             };
             bald_wasm_archive_prefetch::prefetch(bald_wasm_archive_prefetch::Prefetch {
-                pool: parse_pool.map(|pool| &**pool),
-                scope,
+                parallel,
                 opts,
                 lazy: &lazy,
                 needed: &needed,
