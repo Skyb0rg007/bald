@@ -483,14 +483,24 @@ pub fn bind_weak<'link>(
     if weak.is_empty() {
         return;
     }
+    // Few names are weak: their lengths reject most strong references
+    // before their names are measured or hashed.
+    let longest = weak.iter().map(|name| name.len()).max().unwrap_or(0);
+    let mut lengths = vec![false; longest + 1];
+    for name in &weak {
+        lengths[name.len()] = true;
+    }
     let strong: Vec<&[u8]> = files
         .par_iter()
         .flat_map_iter(|file| {
-            let weak = &weak;
-            file.symbols[file.first_global..]
-                .iter()
-                .filter(|symbol| symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK)
-                .map(|symbol| file.sym_name(symbol))
+            let (weak, lengths) = (&weak, &lengths);
+            let metadata = (file.gsym_meta.len() == file.symbols.len() - file.first_global).then_some(file.gsym_meta);
+            (file.symbols[file.first_global..].iter().enumerate())
+                .filter(|(_, symbol)| symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK)
+                .filter(move |&(index, _)| {
+                    metadata.is_none_or(|meta| lengths.get(meta[index].len as usize).copied().unwrap_or(false))
+                })
+                .map(|(_, symbol)| file.sym_name(symbol))
                 .filter(move |name| weak.contains(name))
         })
         .collect();
@@ -501,8 +511,8 @@ pub fn bind_weak<'link>(
         return;
     }
     for library in libraries {
-        let mut provider = library.clone();
-        provider.defs.retain(|name, _| weak.contains(name));
+        let defs = library.defs.iter().filter(|(name, _)| weak.contains(*name)).map(|(&name, &symbol)| (name, symbol));
+        let mut provider = library.with_defs(defs.collect());
         provider.indirect = true;
         provider.as_needed = true;
         indices.push(indices.iter().copied().max().unwrap_or(0).saturating_add(1));

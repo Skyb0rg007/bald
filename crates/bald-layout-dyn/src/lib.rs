@@ -21,7 +21,7 @@ use sections::{DynamicSectionPlan, configure_dynamic_sections, configure_static_
 pub struct DynShape {
     pub got: GotTable,
     pub iplt: IpltTable,
-    pub abs64_sites: Vec<Vec<SectionRelocationId>>,
+    pub abs64_sites: std::sync::Arc<Vec<Vec<SectionRelocationId>>>,
     pub auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>>,
     pub global_flags: Vec<u8>,
     pub dyn_info: Option<DynInfo>,
@@ -39,11 +39,9 @@ impl DynShape {
         Ok(!bald_reloc::relr_packability_changed(files, &self.abs64_sites, deletions, word)?)
     }
     pub fn duplicate(&self) -> Self {
-        use rayon::prelude::*;
-        let (abs64_sites, frags) = rayon::join(
-            || self.abs64_sites.par_iter().cloned().collect(),
-            || self.eh.frags.par_iter().cloned().collect(),
-        );
+        // Sites and records are shared, never copied: neither changes once
+        // the shape is built.
+        let (abs64_sites, frags) = (self.abs64_sites.clone(), self.eh.frags.clone());
         Self {
             got: self.got.clone(),
             iplt: self.iplt.clone(),
@@ -553,7 +551,7 @@ pub fn build_dynamic_shape(
     Ok(DynShape {
         got,
         iplt,
-        abs64_sites,
+        abs64_sites: std::sync::Arc::new(abs64_sites),
         auth_data_sites,
         global_flags,
         dyn_info,

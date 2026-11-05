@@ -137,6 +137,71 @@ pub struct SharedObject<'link> {
     /// padding after `e_flags`.
     pub aarch64_features: u32,
 }
+
+impl<'link> SharedObject<'link> {
+    /// A copy with `defs` in place of this library's definitions, sparing
+    /// the clone of a large table that is about to be filtered.
+    pub fn with_defs(&self, defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>) -> Self {
+        let Self {
+            dynsym_base,
+            rank,
+            grouped,
+            has_variant_cc,
+            has_tls_definitions,
+            has_version_definitions,
+            name,
+            soname,
+            strong_undefs,
+            extraction_resolved,
+            needed,
+            audit,
+            runpath,
+            refs,
+            as_needed,
+            indirect,
+            archive_mode,
+            copy_needed,
+            provides_relr_ver,
+            is_pie,
+            e_machine,
+            elf32,
+            big_endian,
+            sections,
+            e_flags,
+            aarch64_features,
+            defs: _,
+        } = self;
+        Self {
+            dynsym_base: *dynsym_base,
+            rank: *rank,
+            grouped: *grouped,
+            has_variant_cc: *has_variant_cc,
+            has_tls_definitions: *has_tls_definitions,
+            has_version_definitions: *has_version_definitions,
+            name: name.clone(),
+            soname: soname.clone(),
+            defs,
+            strong_undefs: strong_undefs.clone(),
+            extraction_resolved: extraction_resolved.clone(),
+            needed: needed.clone(),
+            audit: audit.clone(),
+            runpath: runpath.clone(),
+            refs: refs.clone(),
+            as_needed: *as_needed,
+            indirect: *indirect,
+            archive_mode: *archive_mode,
+            copy_needed: *copy_needed,
+            provides_relr_ver: *provides_relr_ver,
+            is_pie: *is_pie,
+            e_machine: *e_machine,
+            elf32: *elf32,
+            big_endian: *big_endian,
+            sections: *sections,
+            e_flags: *e_flags,
+            aarch64_features: *aarch64_features,
+        }
+    }
+}
 /// DSO definition/reference nominations in library order; GNU's final policy
 /// filters incompatible late definitions before exporting regular symbols.
 pub fn export_candidate_names<'link>(dsos: &[SharedObject<'link>], needed: &[SharedObject<'link>]) -> Vec<&'link [u8]> {

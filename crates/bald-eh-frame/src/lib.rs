@@ -322,7 +322,7 @@ fn collect_parallel<'link>(
     // SAFETY: every section wrote exactly its planned slice (checked above),
     // and the slices partition the first `frag_count` elements.
     unsafe { frags.set_len(frag_count) };
-    let mut eh = EhFrames { frags, size, fde_count, ..EhFrames::default() };
+    let mut eh = EhFrames { frags: std::sync::Arc::new(frags), size, fde_count, ..EhFrames::default() };
     if !eh.frags.is_empty() {
         eh.size += 4; // null terminator record
     }
@@ -335,6 +335,7 @@ fn collect_parallel<'link>(
 fn collect_serial<'link>(sections: &[InputSectionId], parsed: Vec<(Vec<Rec>, Vec<CieKey<'link>>)>) -> Result<EhFrames> {
     let mut cie_dedup: FxHashMap<CieKey<'link>, EhFrameFragmentId> = FxHashMap::default();
     let mut eh = EhFrames::default();
+    let mut frags = Vec::new();
     // Canonical fragments in this section's parsed CIE ordinal order.
     let mut local_cies: Vec<EhFrameFragmentId> = Vec::new();
     for (&section, (recs, keys)) in sections.iter().zip(parsed) {
@@ -352,7 +353,7 @@ fn collect_serial<'link>(sections: &[InputSectionId], parsed: Vec<(Vec<Rec>, Vec
                         continue;
                     }
                     Entry::Vacant(e) => {
-                        let idx = EhFrameFragmentId::try_from_usize(eh.frags.len())
+                        let idx = EhFrameFragmentId::try_from_usize(frags.len())
                             .ok_or_else(|| missing("too many rebuilt .eh_frame records"))?;
                         let kind = cie_fragment(e.key(), &rec)?;
                         e.insert(idx);
@@ -368,10 +369,11 @@ fn collect_serial<'link>(sections: &[InputSectionId], parsed: Vec<(Vec<Rec>, Vec
                 eh.fde_count += 1;
                 FragKind::Fde { cie, pc_enc: rec.pc_enc }
             };
-            eh.frags.push(Frag { section, in_off: rec.in_off, len: rec.len, out_off: eh.size, kind });
+            frags.push(Frag { section, in_off: rec.in_off, len: rec.len, out_off: eh.size, kind });
             eh.size += u64::from(rec.len);
         }
     }
+    eh.frags = std::sync::Arc::new(frags);
     if !eh.frags.is_empty() {
         eh.size += 4; // null terminator record
     }

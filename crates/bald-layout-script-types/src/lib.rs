@@ -523,7 +523,9 @@ pub enum FragKind {
 pub struct EhFrames {
     /// ELF type of the first input, retained by GNU output.
     pub input_type: u32,
-    pub frags: Vec<Frag>,
+    /// Shared: a relayout replays from a copy of the prepared layout, and
+    /// the records only change while they are collected or converted.
+    pub frags: std::sync::Arc<Vec<Frag>>,
     pub size: u64,
     pub fde_count: usize,
     /// Rebuilt record base, after any input payload a script placed first.
