@@ -294,11 +294,13 @@ pub fn merge_roots_from_pre_if(
             refs.iter()
                 .filter(|merge_ref| keep_source(fi, merge_ref.source))
                 .filter(|merge_ref| !mask.is_some_and(|mask| mask[merge_ref.source.index()]))
-                .map(|merge_ref| MergeRoot {
-                    file: FileId::from_usize_unchecked(fi),
-                    source_section: merge_ref.source,
-                    target_section: merge_ref.target_section,
-                    offset: merge_ref.offset,
+                .map(|merge_ref| {
+                    MergeRoot::local(
+                        FileId::from_usize_unchecked(fi),
+                        merge_ref.source,
+                        merge_ref.target_section,
+                        merge_ref.offset,
+                    )
                 })
                 .collect()
         })

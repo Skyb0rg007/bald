@@ -669,12 +669,12 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
         {
             late_roots.push(InputSectionId::new(r.file, x));
             if files[r.file.index()].sec_class[x.index()].merge() {
-                explicit_merge_roots.push(MergeRoot {
-                    file: r.file,
-                    source_section: x,
-                    target_section: x,
-                    offset: files[r.file.index()].symbols[r.sym.index()].st_value as u32,
-                });
+                explicit_merge_roots.push(MergeRoot::local(
+                    r.file,
+                    x,
+                    x,
+                    files[r.file.index()].symbols[r.sym.index()].st_value as u32,
+                ));
             }
         }
         // A marker named so (`--defsym a=__start_foo`) keeps its sections.
