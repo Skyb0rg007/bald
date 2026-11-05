@@ -112,8 +112,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut processed = 0;
     let mut comdats = HashSet::new();
     let mut native = bald_archive_extract::IdState::new(0)?;
-    let mut preinterned_object = None;
-    let mut preinterned_member = None;
+    // The object just loaded from an archive member whose definitions the
+    // provider scan already interned, and that member.
+    let mut preinterned: Option<(usize, usize)> = None;
     let mut retained_definitions = (!opts.relocatable()
         && opts.wrap.is_empty()
         && lto.input_count() == 0
@@ -189,10 +190,8 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             }
             for (i, o) in objects.iter().enumerate().skip(processed).filter(|(i, _)| active[*i]) {
                 bald_wasm_archive_lto::stubs::inherit(&mut stubs, o);
-                let preinterned = preinterned_object == Some(i);
-                let mut provider_ids = preinterned_member
-                    .filter(|_| preinterned)
-                    .map(|index: usize| member_definitions[index].iter().copied());
+                let mut provider_ids = (preinterned.filter(|&(object, _)| object == i))
+                    .map(|(_, member)| member_definitions[member].iter().copied());
                 symbol_ids.start(i);
                 for (si, s) in o.symbols.iter().enumerate() {
                     ctors_used |= !s.local() && s.name == "__wasm_call_ctors";
@@ -210,8 +209,8 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                             referenced.push(id);
                         }
                     } else if !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s) {
-                        let id = if preinterned {
-                            let id = provider_ids.as_mut().unwrap().next().expect("validated provider definition");
+                        let id = if let Some(provider_ids) = &mut provider_ids {
+                            let id = provider_ids.next().expect("validated provider definition");
                             symbol_ids.push(i, load_order::Symbol::new(id, si, true).with_weak(s.weak()));
                             if retained_definitions.is_none() {
                                 continue;
@@ -234,8 +233,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 }
             }
             processed = objects.len();
-            preinterned_object = None;
-            preinterned_member = None;
+            preinterned = None;
             let unresolved = |n: usize, names: &bald_wasm_names::names::Names<'_>| {
                 !native.is_defined(n)
                     && (shared_definitions.is_empty() || !shared_definitions.contains_key(names.get(n)))
@@ -341,8 +339,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         // no COMDAT can discard or change its definition set.
                         native.add_definitions(member_definitions[index].iter().copied())?;
                         member_definitions[index].iter().for_each(|id| _ = needed.remove(id));
-                        preinterned_object = Some(objects.len());
-                        preinterned_member = Some(index);
+                        preinterned = Some((objects.len(), index));
                     }
                     member_objects[index] = Some(objects.len());
                     objects.push(object);
