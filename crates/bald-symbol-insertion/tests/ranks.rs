@@ -3,7 +3,7 @@ use bald_input_parse::parse_object;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::GlobalId;
 use bald_resolve_types::{NSHARDS, Resolution, Shard, intern_alias, intern_extra};
-use bald_symbol_insertion::insertion_ranks;
+use bald_symbol_insertion::{Insertion, insertion_ranks};
 use rayon::ThreadPoolBuilder;
 
 fn resolution<'a>(keys: &'a NameHashKeys, storage: &'a LinkStorage) -> Resolution<'a> {
@@ -96,10 +96,10 @@ fn worker_count_preserves_leading_alias_duplicate_and_fallback_order() {
             file_globals.extend([ids[3], ids[0], ids[1], ids[2]]);
             resolution.file_globals.push(&mut file_globals);
             let names = [
-                (0, b"first".as_slice(), 0, None),
-                (0, b"alias", 2, None),
-                (1, b"missing", 2, None),
-                (2, b"last", 0, None),
+                (0, b"first".as_slice(), Insertion::Defined, None),
+                (0, b"alias", Insertion::StrongUndef, None),
+                (1, b"missing", Insertion::StrongUndef, None),
+                (2, b"last", Insertion::Defined, None),
             ];
             insertion_ranks(
                 &resolution,
@@ -130,7 +130,11 @@ fn selected_member_ranks_its_unindexed_reference_before_the_next_input() {
             resolution.file_globals.push(&mut file_globals);
             let bytes = member();
             let file = parse_object(&storage, "member.o", &bytes).unwrap();
-            let names = [(0, b"foo".as_slice(), 1, None), (1, b"foo", 2, None), (1, b"next", 0, None)];
+            let names = [
+                (0, b"foo".as_slice(), Insertion::Lazy, None),
+                (1, b"foo", Insertion::StrongUndef, None),
+                (1, b"next", Insertion::Defined, None),
+            ];
             insertion_ranks(&resolution, std::iter::empty(), &names, &[(0, file)], [b"foo".as_slice()].into_iter())
         });
         assert_eq!(ranks, [0, 1, 2], "workers={workers}");

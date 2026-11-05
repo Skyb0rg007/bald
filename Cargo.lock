@@ -1906,6 +1906,7 @@ dependencies = [
  "bald-pool-policy",
  "bald-script-early",
  "bald-script-name",
+ "bald-symbol-insertion",
 ]
 
 [[package]]

@@ -10,7 +10,7 @@
 //! matter. The serial replay then visits only the remaining local events,
 //! records the emitted order as runs, and a parallel first-occurrence pass
 //! ranks those runs exactly as the full serial replay would.
-use super::{LAZY, NONE, Name, STRONG_UNDEF, Table, kind};
+use super::{DEMANDED, Insertion, LOADS, NONE, Name, Table, kind};
 use bald_input_types::FileRef;
 use rayon::prelude::*;
 use std::ops::Range;
@@ -30,17 +30,6 @@ struct Run {
     member: u32,
     from: u32,
     to: u32,
-}
-
-const AVAILABLE: u8 = 1;
-const DEMANDED: u8 = 2;
-
-fn flag(kind: u8) -> u8 {
-    match kind {
-        LAZY => AVAILABLE,
-        STRONG_UNDEF => DEMANDED,
-        _ => 0,
-    }
 }
 
 struct Replay<'r, 'a> {
@@ -77,11 +66,10 @@ pub(super) fn replay<'a>(
         member_epoch[epoch.members.clone()].fill(index as u32);
     }
     let slots = &table.slots;
-    let flags: Vec<AtomicU8> =
-        slots.par_iter().map(|slot| AtomicU8::new(if slot.demanded { DEMANDED } else { 0 })).collect();
+    let flags: Vec<AtomicU8> = slots.par_iter().map(|slot| AtomicU8::new(slot.steering & DEMANDED)).collect();
     // `Some(true)`: replay it; `Some(false)`: it precedes the definition's epoch.
-    let classify = |key: u32, kind: u8, epoch: u32, member: bool| -> bool {
-        let bit = flag(kind);
+    let classify = |key: u32, kind: Insertion, epoch: u32, member: bool| -> bool {
+        let bit = kind.steering();
         if bit == 0 || key == NONE {
             return false;
         }
@@ -203,16 +191,14 @@ fn gallop<T>(items: &[T], before: impl Fn(&T) -> bool) -> usize {
 
 impl Replay<'_, '_> {
     /// The member this event loads now, if any (marking it emitted).
-    fn load(&mut self, key: u32, kind: u8, position: usize) -> Option<usize> {
+    fn load(&mut self, key: u32, kind: Insertion, position: usize) -> Option<usize> {
         let flags = &mut self.flags[key as usize];
-        *flags |= flag(kind);
+        *flags |= kind.steering();
         let definition = self.table.slots[key as usize].definition as usize;
-        (*flags == AVAILABLE | DEMANDED && !self.emitted[definition] && self.members[definition].0 <= position).then(
-            || {
-                self.emitted[definition] = true;
-                definition
-            },
-        )
+        (*flags == LOADS && !self.emitted[definition] && self.members[definition].0 <= position).then(|| {
+            self.emitted[definition] = true;
+            definition
+        })
     }
 
     /// Expand `member` and everything it loads, depth first, as the serial
