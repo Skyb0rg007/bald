@@ -88,6 +88,9 @@ pub fn run<'a>(
         let previous = values.clone();
         let mut defined = initial_defined.clone();
         let final_pass = pass == limit - 1;
+        // A strict walk reports evaluation errors once values settle, or
+        // on its last pass; earlier passes may see values still moving.
+        let validate = strict && (settled || final_pass);
         let mut program = Program {
             assignments: Vec::new(),
             starts: Vec::new(),
@@ -136,20 +139,18 @@ pub fn run<'a>(
                     if let Ok((value, _)) = eval_dot(&a.expr, &env, None) {
                         dot = value;
                         current = None;
-                    } else if strict && (settled || final_pass) {
+                    } else if validate {
                         bald_script_expr::eval(&a.expr, &env)?;
                     }
                 }
                 Command::Assign(a) => {
-                    if let Some(value) =
-                        assign(a, &env, None, objects, &references, strict && (settled || final_pass), &mut program)?
-                    {
+                    if let Some(value) = assign(a, &env, None, objects, &references, validate, &mut program)? {
                         values.insert(a.name.as_bytes().to_vec(), value);
                         defined.insert(a.name.as_bytes().to_vec());
                     }
                 }
                 Command::Assert(expr, message) => {
-                    if strict && (settled || final_pass) {
+                    if validate {
                         ensure!(
                             bald_script_expr::eval(expr, &env)? != 0,
                             "PE script assertion: {}",
@@ -224,21 +225,15 @@ pub fn run<'a>(
                                     }
                                     cursor = next;
                                 }
-                                Err(error) if strict && (settled || final_pass) => {
+                                Err(error) if validate => {
                                     return Err(error.into());
                                 }
                                 Err(_) => {}
                             },
                             SecCommand::Assign(a) => {
-                                if let Some(value) = assign(
-                                    a,
-                                    &env,
-                                    Some(&context),
-                                    objects,
-                                    &references,
-                                    strict && (settled || final_pass),
-                                    &mut program,
-                                )? {
+                                if let Some(value) =
+                                    assign(a, &env, Some(&context), objects, &references, validate, &mut program)?
+                                {
                                     values.insert(a.name.as_bytes().to_vec(), value);
                                     defined.insert(a.name.as_bytes().to_vec());
                                 }
@@ -251,7 +246,7 @@ pub fn run<'a>(
                                         cursor,
                                         value.to_le_bytes()[..usize::from(data.size)].to_vec(),
                                     )),
-                                    Err(error) if strict && (settled || final_pass) => {
+                                    Err(error) if validate => {
                                         return Err(error.into());
                                     }
                                     Err(_) => {}
