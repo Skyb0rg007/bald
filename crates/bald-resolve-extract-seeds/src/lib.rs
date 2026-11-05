@@ -269,7 +269,7 @@ where
                     })
                     .unwrap_or(false);
                 let keep =
-                    !shared && (lazy.order().precedes(entry.target(), file) || !weak.contains(&entry.entry.key()));
+                    lazy.order().precedes(entry.target(), file) || (!shared && !weak.contains(&entry.entry.key()));
                 if keep && want_why {
                     seed.names[kept] = seed.names[index];
                 }

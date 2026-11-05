@@ -277,3 +277,82 @@ fn native_backward_fallback_is_deferred_for_pre_codegen_ir_but_not_lld() {
         "LLD's backward archive semantics remain unchanged"
     );
 }
+
+#[test]
+fn generated_native_demands_and_explicit_roots_are_distinct_from_original_ir_hints() {
+    use bald_resolve_extract_types::LtoObjects;
+    for lld in [false, true] {
+        for actual_reference in [false, true] {
+            for (forward, grouped, rescan) in
+                [(false, false, false), (true, false, false), (false, true, false), (false, false, true)]
+            {
+                for explicit in 0..3 {
+                    let storage = LinkStorage::new();
+                    let definition = [LazySym::StrongDef(b"called")];
+                    let reference = [LazySym::StrongUndef(b"called")];
+                    let generated = if actual_reference { &reference[..] } else { &[][..] };
+                    let images = [script_opening_fixture::image(&definition), script_opening_fixture::image(generated)];
+                    let unit = |name, data, syms, lazy| LtoUnit {
+                        name,
+                        data,
+                        syms: Some(syms),
+                        meta: &[],
+                        lazy,
+                        archive_name_len: if lazy { 5 } else { 0 },
+                        archive_offset: None,
+                        rank: if grouped { 2 } else { 0 },
+                        grouped: grouped.into(),
+                    };
+                    let units = [
+                        unit("lib.a(member)", &images[0][..], &definition[..], true),
+                        unit("generated.o", &images[1][..], generated, false),
+                    ];
+                    let mut raw: Vec<_> = units.iter().map(RawInput::Lto).collect();
+                    if forward {
+                        raw.swap(0, 1);
+                    }
+                    let native = materialize_raw(&storage, raw, lld).unwrap();
+                    let member_index = usize::from(forward);
+                    let generated_index = usize::from(!forward);
+                    if rescan {
+                        let bald_input_types::LoadedFile::Lazy(member) = &native[member_index] else {
+                            panic!("archive member expected")
+                        };
+                        member.read_until.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    let hints = ["called".into()];
+                    let references = ["called".to_owned()];
+                    let plan = Plan {
+                        externs: if explicit == 2 {
+                            vec![Read { name: "called".into(), position: 0, scan_position: 0 }]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    };
+                    let roots = Roots {
+                        ld_lld: lld,
+                        undefined: if explicit == 1 { &hints } else { &[] },
+                        expressions: (explicit == 2).then_some(&plan),
+                        lto: LtoObjects {
+                            start: generated_index,
+                            count: 1,
+                            undefined: &hints,
+                            references: &references,
+                            library_rescan: rescan.then_some(2),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    let selected = select_live_pipelined(&storage, &native, roots, None, None, None).unwrap();
+                    assert!(selected.live[generated_index]);
+                    assert_eq!(
+                        selected.live[member_index],
+                        lld || actual_reference || explicit != 0,
+                        "lld={lld}, actual={actual_reference}, forward={forward}, group={grouped}, rescan={rescan}, explicit={explicit}"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -130,11 +130,12 @@ pub fn prepare(
     objects: &[(usize, CoffObject<'_>)],
     cache: CacheRead<'_>,
     pending: &mut Option<Pending>,
+    duplicate_warnings: bool,
 ) -> Result<Option<Box<Prepared>>, String> {
     if state.binding_root == [0; 16] {
         return Ok(None);
     }
-    prepare_present(state, objects, cache, pending).map(|plan| Some(Box::new(plan)))
+    prepare_present(state, objects, cache, pending, duplicate_warnings).map(|plan| Some(Box::new(plan)))
 }
 #[inline(never)]
 fn prepare_present(
@@ -142,6 +143,7 @@ fn prepare_present(
     objects: &[(usize, CoffObject<'_>)],
     cache: CacheRead<'_>,
     pending: &mut Option<Pending>,
+    duplicate_warnings: bool,
 ) -> Result<Prepared, String> {
     let session = Pending::ensure(cache, pending).ok_or("weak source session is unavailable")?;
     let roots = Roots::open(&session, state.binding_root).ok_or("weak source directory is unavailable")?;
@@ -185,6 +187,9 @@ fn prepare_present(
         let old = old.as_ref().unwrap_or(&empty);
         if next.fixed != old.fixed || old.declarations.len() != next.declarations.len() {
             return Err("weak declarations changed".into());
+        }
+        if duplicate_warnings && !crate::warnings::same_targets(old, &next) {
+            return Err("weak duplicate target identity partition changed".into());
         }
         let current_guard = bald_pe_incr_refs::policy::invariants_digest(object);
         if next.masked != old.masked && state.objects[*oi].invariants != current_guard {

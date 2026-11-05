@@ -93,6 +93,9 @@ impl<'a> Group<'a> {
         };
         Some(Self { roots, all, nonzero, policy })
     }
+    pub fn is_last(&self) -> bool {
+        self.policy == Policy::Last
+    }
     pub fn root(&self) -> Id {
         self.roots.root()
     }

@@ -11779,6 +11779,7 @@ dependencies = [
  "bald-pe-incr-pdb",
  "bald-pe-incr-selection",
  "bald-pe-incr-state",
+ "bald-pe-incr-weak-state",
  "bald-pe-incremental",
  "bald-pe-relink-artifact",
  "bald-pe-relink-warnings",

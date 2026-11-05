@@ -387,10 +387,35 @@ fn patch(
     }
     // The full link's warnings that still hold, by each input's path.
     let path_of = |name: &str| current.get(name).copied().unwrap_or(name).to_owned();
-    let warnings = bald_pe_relink_warnings::replay(
+    let weak_warnings = std::cell::OnceCell::new();
+    let warnings = bald_pe_relink_warnings::replay_with_weak(
         warned,
         changed.iter().map(|(n, d)| (path_of(n), d.as_ref())),
         removed.iter().map(|n| path_of(n)),
+        |_, _| {
+            if !request.options.lld_link
+                || request.options.allow_duplicate_weak.unwrap_or(request.options.lld_mingw)
+                || !request.options.force_multiple
+                || churned
+                || renamed
+                || selected.is_some()
+            {
+                return false;
+            }
+            *weak_warnings.get_or_init(|| {
+                let prove = || {
+                    let bytes = state_path(context.cache_read()).and_then(|path| read_bounded(&path, STATE_LIMIT))?;
+                    let state = bald_pe_incr_state::state::State::decode(&bytes)?;
+                    bald_pe_incr_weak_state::warnings::unchanged(
+                        context.cache_read(),
+                        &state,
+                        changed.iter().map(|(name, data)| (name.as_str(), data.as_ref())),
+                        warned.iter().filter_map(|warning| bald_pe_relink_warnings::duplicate_weak_warning(warning)),
+                    )
+                };
+                prove().is_some()
+            })
+        },
     )?;
     let snapshot_path = patch_path(context.cache_read()).ok_or(CACHE)?;
     let (encoded, recorded) = bald_pe_incr_files::load(context.cache_read());
@@ -711,6 +736,8 @@ fn replace(
         };
         let mut source = bald_pe_incr::replay::Output::new(&output, c.cache.read());
         source.append_import_dlls = !c.request.options.lld_link && !c.request.ld_lld;
+        source.weak_duplicate_diagnostics = c.request.options.lld_link
+            && !c.request.options.allow_duplicate_weak.unwrap_or(c.request.options.lld_mingw);
         source.added_units =
             Some(c.extra_inputs.iter().map(|n| bald_input_name::stable_input_name(&n.path).into_owned()).collect());
         source.removed_paths = c.removed_paths.clone();

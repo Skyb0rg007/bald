@@ -3,6 +3,7 @@
 mod facts;
 pub mod native;
 pub mod record;
+pub mod warnings;
 use bald_cache_codec::{Cursor, write_blob};
 use bald_relink_reuse::Session;
 use bald_relink_state_map::Tree;

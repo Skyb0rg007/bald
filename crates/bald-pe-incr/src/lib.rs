@@ -311,7 +311,13 @@ fn once<D: AsRef<[u8]>>(
         needs_guid_order,
         &mut binding_plan.bindings.pending,
     )?;
-    let weak = weak::prepare(&mut state, &objects, source.cache, &mut binding_plan.bindings.pending)?;
+    let weak = weak::prepare(
+        &mut state,
+        &objects,
+        source.cache,
+        &mut binding_plan.bindings.pending,
+        source.weak_duplicate_diagnostics,
+    )?;
     let headers = binding_plan.headers.as_ref().unwrap_or(&headers);
     let new_headers = bald_pe_incr_sections::prepare(&mut state, &objects, &mut image, headers)?;
     let headers = new_headers.as_ref().unwrap_or(headers);

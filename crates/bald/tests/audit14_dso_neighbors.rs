@@ -155,7 +155,7 @@ fn lld_first_shared_weak_and_strong_reference_order_is_preserved() {
             };
             for (arm, linker) in [("reference", reference.clone()), ("bald", bald_executable())] {
                 let (out, _, _) = t.link(&linker, true, &format!("{arm}-{i}-{archive_first}"), &args);
-                assert_eq!(out, expected);
+                assert_eq!(out, if archive_first { "member linked\n2 2\n" } else { expected });
             }
         }
     }
@@ -183,5 +183,27 @@ fn a_late_needed_group_library_publishes_its_archive_reference() {
             let (out, _, _) = t.link(&linker, false, &format!("{arm}-{i}"), &args);
             assert_eq!(out, "b linked\n9\n");
         }
+    }
+}
+
+#[test]
+fn gnu_earlier_archive_definition_prevents_later_dso_activation() {
+    let t = Case::new();
+    t.cc("provider", "#include <stdio.h>\nint f1(void){return 1;}int f3(void){return 1;}__attribute__((constructor))static void c(void){puts(\"member linked\");}");
+    t.archive("libearly.a", &["provider.o"]);
+    t.cc("early", "int f1(void);int use_f1(void){return f1();}");
+    t.cc("late", "int f1(void);int late_f1(void){return f1();}");
+    t.cc(
+        "main",
+        "#include <stdio.h>\nint f3(void);int use_f1(void);int late_f1(void);int main(void){printf(\"%d %d %d\\n\",f3(),use_f1(),late_f1());}",
+    );
+    t.shared("d", "int f1(void){return 2;}int f3(void){return 2;}", &[]);
+    for (arm, linker) in
+        [("reference", PathBuf::from(system_ld().expect("GNU reference required"))), ("bald", bald_executable())]
+    {
+        let (out, _, dynamic) =
+            t.link(&linker, false, arm, &["early.o", "libearly.a", "main.o", "-Wl,--as-needed", "-ld", "late.o"]);
+        assert_eq!(out, "member linked\n1 1 1\n");
+        assert!(!dynamic.contains("Shared library: [libd.so]"));
     }
 }

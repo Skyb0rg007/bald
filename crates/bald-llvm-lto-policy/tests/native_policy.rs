@@ -130,3 +130,37 @@ fn coff_weak_any_keeps_last_ir_definition() {
         assert_eq!(bits, if flags == 18 { [vec![4], vec![5]] } else { [vec![5], vec![4]] });
     }
 }
+
+#[test]
+fn coff_kept_comdat_definition_beats_ordinary_weak_in_both_orders() {
+    for format in [0, 16] {
+        for reverse in [false, true] {
+            for probe in [false, true] {
+                for rejected in [false, true] {
+                    let comdat = File {
+                        groups: vec![group(b"group", if rejected { 2 } else { 0 })],
+                        symbols: vec![symbol(b"f", 2 | format, 0, 0)],
+                    };
+                    let weak = file(vec![symbol(b"f", 2 | format, 0, -1)]);
+                    let files = if reverse { [weak, comdat] } else { [comdat, weak] };
+                    let bits = resolutions(&files, probe, &[], &[], &[]).unwrap();
+                    let comdat_at = usize::from(reverse);
+                    let weak_at = usize::from(!reverse);
+                    let winner = if rejected && !probe {
+                        weak_at
+                    } else if format == 16 {
+                        comdat_at
+                    } else {
+                        0
+                    };
+                    assert_eq!(
+                        bits[winner][0] & 1,
+                        1,
+                        "format={format} reverse={reverse} probe={probe} rejected={rejected}"
+                    );
+                    assert_eq!(bits[1 - winner][0] & 1, 0);
+                }
+            }
+        }
+    }
+}

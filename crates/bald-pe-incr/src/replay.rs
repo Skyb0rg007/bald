@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 pub struct Output<'a, 'c> {
     /// GNU patches may append DLL descriptors; LLD requires discovery proof.
     pub append_import_dlls: bool,
+    /// Strict LLD duplicate-weak diagnostics must retain private target identity.
+    pub weak_duplicate_diagnostics: bool,
     /// Caller-proved loose CGU additions; thin dependencies cannot create them.
     pub added_units: Option<Vec<String>>,
     pub removed_paths: Vec<String>,
@@ -21,6 +23,7 @@ impl<'a, 'c> Output<'a, 'c> {
     pub fn new(bytes: &'a [u8], cache: bald_input_cache_state::CacheRead<'c>) -> Self {
         Self {
             append_import_dlls: false,
+            weak_duplicate_diagnostics: false,
             bytes,
             added_units: None,
             removed_paths: Vec::new(),

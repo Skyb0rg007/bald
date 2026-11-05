@@ -100,6 +100,18 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
     assert!(!later.later_selected_reference(&[false, true, false], unique, 2));
     assert!(later.later_selected_reference(&[false, true, false], unique, 3));
     assert!(!later.later_selected_reference(&[false, false, false], unique, 3));
+    // A real earlier archive extraction remains visible to the DSO; a later fallback does not.
+    let mut chosen = bald_resolve_extract_chosen::Chosen::in_scan_order(&table, files.len());
+    assert!(
+        bald_resolve_extract_members::metadata::live_before_library(&files, &[false, true, false], &chosen, &table, 2)
+            [1]
+    );
+    chosen.visits_mut().unwrap()[1] = table.order().boundary(files.len(), None);
+    assert!(
+        !bald_resolve_extract_members::metadata::live_before_library(&files, &[false, true, false], &chosen, &table, 2)
+            [1]
+    );
+
     for registrations in [[true, false], [false, true]] {
         let mut merged = DsoShadows::default();
         for unaliased in registrations {

@@ -8,7 +8,7 @@ use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::{Chosen, DrainOrder};
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_drain::DrainState;
-use bald_resolve_extract_members::metadata::collect_lazy_metadata;
+use bald_resolve_extract_members::metadata::{self, collect_lazy_metadata};
 use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
 use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_seeds::shadows::dso_shadows;
@@ -156,7 +156,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
         }
         let seed = &mut file_seeds[lto.start];
-        for name in lto.undefined {
+        for name in if ld_lld { lto.undefined } else { &[] } {
             let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
             if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
                 seed.queue.push(QueueEntry::reference_from(&lazy, target, lto.start));
@@ -368,53 +368,54 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         chosen = ordered_gnu(&group_libraries);
         selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
-    if !ld_lld
-        && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active)
-        && (bald_resolve_extract_members::metadata::conditional_definitions(&selected.live, &shadows)
-            || shadows.selected_later_boundary(&selected.live).is_some_and(|boundary| {
-                let eager =
-                    file_seeds.iter().enumerate().filter(|(file, seed)| *file > boundary && !seed.dso).flat_map(
-                        |(file, seed)| {
-                            seed.queue
-                                .iter()
-                                .filter(|entry| !entry.local && !entry.upgrade_common && !entry.blocked)
-                                .map(move |entry| (file, entry.entry.key()))
-                        },
-                    );
-                let members = selected.order.iter().copied().filter(|&file| file > boundary).flat_map(|file| {
-                    let (syms, meta) = match files[file].extraction_view() {
-                        ExtractionView::Summary { syms, meta, lazy: true, .. } => (syms, meta),
-                        _ => (&[][..], &[][..]),
-                    };
-                    syms.iter().zip(resolved.member(file)).enumerate().filter_map(move |(index, (symbol, entry))| {
-                        (matches!(symbol, bald_input_types::LazySym::StrongUndef(_))
-                            && meta
-                                .get(index)
-                                .is_none_or(|m| m.flags & bald_input_types::GsymMeta::LOCAL_REFERENCE == 0))
-                        .then(|| entry.map(|entry| (file, entry.key())))
-                        .flatten()
-                    })
-                });
-                eager.chain(members).any(|(file, key)| shadows.later_selected_reference(&selected.live, key, file))
-            }))
-    {
+    let pending_activation = !ld_lld && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active);
+    let conditional = pending_activation && metadata::conditional_definitions(&selected.live, &shadows);
+    let later_reference = pending_activation
+        && !conditional
+        && metadata::later_conditional_reference(
+            files,
+            &file_seeds,
+            (&selected.live, &selected.order),
+            &resolved,
+            &shadows,
+        );
+    if conditional || later_reference {
         let mut active = active;
         let mut activated = shadows.clone();
         let mut activation_scan = scan.clone();
-        while bald_resolve_extract_seeds::activation::update(
-            name_hash_keys,
-            files,
-            &file_seeds,
-            &selected.live,
-            (&mut active, &mut activated, &mut activation_scan),
-            (!group_libraries.passes.is_empty()).then_some(group_libraries.passes.as_slice()),
-        ) {
-            if !bald_resolve_extract_members::metadata::shadowed_definitions(
+        let mut first_read = false;
+        if later_reference {
+            if !chosen.in_order() {
+                forget_attempt(&lazy, why.as_deref_mut(), recorded);
+                chosen = ordered_gnu(&group_libraries);
+                selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
+            }
+            let mut at_read_scan = scan.as_ref().map(DemandScan::restarted);
+            for (input, seed) in file_seeds
+                .iter()
+                .enumerate()
+                .filter(|(input, seed)| seed.as_needed && !seed.codegen_shadows.is_empty() && !files[*input].grouped())
+            {
+                let before = metadata::live_before_library(files, &selected.live, &chosen, &lazy, input);
+                if as_needed_libraries_demanded(name_hash_keys, files, &[input], &before, &mut at_read_scan)[0] {
+                    active[input] = true;
+                    activated.record_active(input);
+                    activated.activate(input, seed.codegen_shadows.iter().map(|(entry, _)| entry.key()));
+                    first_read = true;
+                }
+            }
+        }
+        while std::mem::take(&mut first_read)
+            || bald_resolve_extract_seeds::activation::update(
+                name_hash_keys,
                 files,
-                &selected.order,
-                &resolved,
-                &activated,
-            ) {
+                &file_seeds,
+                &selected.live,
+                (&mut active, &mut activated, &mut activation_scan),
+                (!group_libraries.passes.is_empty()).then_some(group_libraries.passes.as_slice()),
+            )
+        {
+            if !metadata::shadowed_definitions(files, &selected.order, &resolved, &activated) {
                 continue;
             }
             forget_attempt(&lazy, why.as_deref_mut(), recorded);

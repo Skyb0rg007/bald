@@ -72,6 +72,16 @@ pub fn replay<'d>(
     changed: impl IntoIterator<Item = (String, &'d [u8])>,
     removed: impl IntoIterator<Item = String>,
 ) -> Result<Vec<String>, String> {
+    replay_with_weak(recorded, changed, removed, |_, _| false)
+}
+/// The caller authenticates exact private-weak diagnostic ownership. Every
+/// other warning retains the ordinary conservative replay rules.
+pub fn replay_with_weak<'d>(
+    recorded: &[String],
+    changed: impl IntoIterator<Item = (String, &'d [u8])>,
+    removed: impl IntoIterator<Item = String>,
+    mut weak: impl FnMut(&str, &str) -> bool,
+) -> Result<Vec<String>, String> {
     let changed: Vec<(String, &[u8])> = changed.into_iter().collect();
     let changed: Vec<(&str, &[u8])> = changed.iter().map(|(n, d)| (n.as_str(), *d)).collect();
     let removed: Vec<String> = removed.into_iter().collect();
@@ -86,6 +96,12 @@ pub fn replay<'d>(
         };
         let refused = || format!("a warning the full link printed names {first}");
         let bytes = |name: &str| changed.iter().find(|c| c.0 == name).map(|c| c.1);
+        if let Some((symbol, file)) = duplicate_weak_warning(warning)
+            && weak(symbol, file)
+        {
+            kept.push(warning.clone());
+            continue;
+        }
         let Some((file, symbol, definer)) = local_import(warning) else {
             return Err(refused());
         };
@@ -117,6 +133,12 @@ pub fn replay<'d>(
         }
     }
     Ok(kept)
+}
+
+/// Exact cold weak-duplicate spelling; identity authentication is separate.
+pub fn duplicate_weak_warning(warning: &str) -> Option<(&str, &str)> {
+    let (symbol, file) = warning.strip_prefix("duplicate symbol: ")?.split_once("\n>>> defined at ")?;
+    (!symbol.is_empty() && !file.is_empty() && !symbol.contains('\n') && !file.contains('\n')).then_some((symbol, file))
 }
 
 const GUARD_SIZE_WARNINGS: [&str; 3] = [
@@ -207,5 +229,26 @@ mod tests {
             assert_eq!(guard_size_warning(0, pe32, [false; 3]), None);
             assert_eq!(guard_size_warning(u32::MAX, pe32, [true; 3]), None);
         }
+    }
+}
+
+#[cfg(test)]
+mod weak_replay_tests {
+    use super::{duplicate_weak_warning, replay, replay_with_weak};
+    #[test]
+    fn only_exact_certified_weak_diagnostic_replays_unchanged() {
+        let warning = "duplicate symbol: hook\n>>> defined at b.obj".to_owned();
+        let changed = || [("b.obj".to_owned(), b"changed".as_slice())];
+        assert!(replay(std::slice::from_ref(&warning), changed(), []).is_err());
+        assert_eq!(
+            replay_with_weak(std::slice::from_ref(&warning), changed(), [], |symbol, file| symbol == "hook"
+                && file == "b.obj")
+            .unwrap(),
+            [warning]
+        );
+        let unknown = "arbitrary warning names b.obj".to_owned();
+        assert!(replay_with_weak(&[unknown], changed(), [], |_, _| true).is_err());
+        assert!(duplicate_weak_warning("duplicate symbol: hook\n>>> defined at b.obj\nextra").is_none());
+        assert!(duplicate_weak_warning("duplicate symbol: \n>>> defined at b.obj").is_none());
     }
 }

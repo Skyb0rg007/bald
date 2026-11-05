@@ -163,7 +163,18 @@ fn strict_lld_last_weak_owner_matches_fresh_after_both_owners_change() {
                 if generation > 0 {
                     assert!(log.contains("patch-link"), "{target} reverse={reverse}: {log}");
                 }
-                link(true);
+                let fresh_log = link(true);
+                let warning_lines = |log: &str| {
+                    log.lines()
+                        .filter(|line| {
+                            line.starts_with("bald: warning: duplicate symbol:") || line.starts_with(">>> defined at ")
+                        })
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                };
+                let warnings = warning_lines(&log);
+                assert_eq!(warnings.len(), 32, "all 16 duplicate diagnostics remain visible");
+                assert_eq!(warnings, warning_lines(&fresh_log), "warm diagnostics retain exact full-link text/order");
                 let bytes = std::fs::read(t.path("strict.cache.pe-incr")).unwrap();
                 let state = State::decode(&bytes).unwrap();
                 assert_ne!(state.binding_root, [0; 16], "strict last-wins retains the weak forest");
@@ -178,6 +189,59 @@ fn strict_lld_last_weak_owner_matches_fresh_after_both_owners_change() {
                 }
                 assert!(link(false).contains("null-link"));
             }
+        }
+    }
+}
+
+#[test]
+fn strict_lld_new_private_target_conflict_is_diagnosed_after_warm_edit() {
+    if !tools() {
+        return;
+    }
+    for (target, machine) in [("x86_64-pc-windows-msvc", 0x8664), ("aarch64-pc-windows-msvc", 0xaa64)] {
+        let t = P::new();
+        let entry =
+            t.cc_target(target, "entry.c", "extern char w000000; void *p=&w000000; int entry(void){return 42;}");
+        let mut bytes = object(machine, 0);
+        let symbols = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        let first = bytes[symbols..symbols + 18].to_vec();
+        bytes[symbols + 3 * 18..symbols + 4 * 18].copy_from_slice(&first);
+        bytes[symbols + 4 * 18..symbols + 4 * 18 + 7].copy_from_slice(b"w000000");
+        bytes[symbols + 5 * 18..symbols + 5 * 18 + 4].copy_from_slice(&0u32.to_le_bytes());
+        let owner = t.path("owner.obj");
+        std::fs::write(&owner, &bytes).unwrap();
+        let link = |fresh: bool| {
+            bald_as_lld_link(t.dir.path())
+                .args([
+                    "--threads=1",
+                    "--stats",
+                    "/incremental",
+                    "/opt:noref",
+                    "/nodefaultlib",
+                    "/entry:entry",
+                    "/subsystem:console",
+                ])
+                .arg(format!("/out:{}", t.path(if fresh { "fresh.exe" } else { "warm.exe" }).display()))
+                .arg(&entry)
+                .arg(&owner)
+                .env("BALD_CACHE", if fresh { "0".into() } else { t.path("fatal.cache").into_os_string() })
+                .output()
+                .unwrap()
+        };
+        let cold = link(false);
+        assert!(cold.status.success(), "{}", String::from_utf8_lossy(&cold.stderr));
+        let state_bytes = std::fs::read(t.path("fatal.cache.pe-incr")).unwrap();
+        assert_ne!(State::decode(&state_bytes).unwrap().binding_root, [0; 16]);
+        // Both targets still have identical spelling, value and section; only
+        // identity changes, introducing a fatal duplicate without /force.
+        bytes[symbols + 5 * 18..symbols + 5 * 18 + 4].copy_from_slice(&3u32.to_le_bytes());
+        std::fs::write(&owner, &bytes).unwrap();
+        for fresh in [false, true] {
+            let output = link(fresh);
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{target} fresh={fresh}: {log}");
+            assert!(log.contains("duplicate symbol: w000000"), "{target} fresh={fresh}: {log}");
+            assert!(!log.contains("patch-link"), "a fatal cold diagnostic must not commit a patch: {log}");
         }
     }
 }
