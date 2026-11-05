@@ -58,15 +58,8 @@ impl<'a> Sections<'a> {
             return Ok(section);
         }
         // Unknown sections are bounded but left to the consumer's format policy.
-        // Tags precede globals, and data-count precedes code despite their IDs.
-        let rank = match id {
-            1..=5 => id,
-            13 => 6,
-            6..=9 => id + 1,
-            12 => 11,
-            10 => 12,
-            11 => 13,
-            _ => return Ok(section),
+        let Some(rank) = bald_wasm_binary::binary::section_rank(id) else {
+            return Ok(section);
         };
         ensure!(rank > self.order, "duplicate or out-of-order section");
         self.order = rank;

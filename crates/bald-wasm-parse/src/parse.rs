@@ -54,12 +54,11 @@ fn parse_checked<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result
     let object = parse_inner(name, bytes, strip_debug)?;
     let mut r = Reader::new(&bytes[8..]);
     let mut previous_rank = 0u8;
-    const RANK: [u8; 14] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 11, 6];
     while !r.done() {
         let id = r.byte()?;
         r.blob()?;
         if id != 0 {
-            let rank = RANK[id as usize];
+            let rank = bald_wasm_binary::binary::section_rank(id).with_context(|| format!("unknown section {id}"))?;
             ensure!(rank > previous_rank, "section {id} is out of order");
             previous_rank = rank;
         }
