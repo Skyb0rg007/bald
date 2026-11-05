@@ -18,31 +18,38 @@ impl<'scope, 'env> Threads<'scope, 'env> {
         F: FnOnce() -> T + Send + 'scope,
         T: Send + 'scope,
     {
-        if crate::embedded() {
-            Join { native: None, inline: Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation))) }
+        let job = if crate::embedded() {
+            Job::Inline(std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation)))
         } else {
-            Join { native: Some(self.native.spawn(operation)), inline: None }
-        }
+            Job::Native(self.native.spawn(operation))
+        };
+        Join { job: Some(job) }
     }
 }
 
+/// A spawned stage: a scoped thread, or the result of running it inline.
+enum Job<'scope, T> {
+    Native(std::thread::ScopedJoinHandle<'scope, T>),
+    Inline(std::thread::Result<T>),
+}
+
 pub struct Join<'scope, T> {
-    native: Option<std::thread::ScopedJoinHandle<'scope, T>>,
-    inline: Option<std::thread::Result<T>>,
+    /// Taken by `join`; `Drop` sees what was never joined.
+    job: Option<Job<'scope, T>>,
 }
 
 impl<T> Join<'_, T> {
     pub fn join(mut self) -> std::thread::Result<T> {
-        match self.native.take() {
-            Some(thread) => thread.join(),
-            None => self.inline.take().expect("unconsumed scoped job"),
+        match self.job.take().expect("unconsumed scoped job") {
+            Job::Native(thread) => thread.join(),
+            Job::Inline(result) => result,
         }
     }
 }
 
 impl<T> Drop for Join<'_, T> {
     fn drop(&mut self) {
-        if let Some(Err(panic)) = self.inline.take()
+        if let Some(Job::Inline(Err(panic))) = self.job.take()
             && !std::thread::panicking()
         {
             std::panic::resume_unwind(panic);
