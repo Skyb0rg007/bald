@@ -71,40 +71,86 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
             }
         })
         .collect();
-    let parts: Vec<Vec<Name<'a>>> = (raw.par_iter().zip(sources).enumerate())
-        .map(|(position, (unit, source))| (u32::try_from(position).expect("fewer than 2^32 inputs"), unit, source))
-        .map(|(position, unit, source)| match (unit, source) {
-            (_, Source::Skip) => Vec::new(),
-            (_, Source::Index(archive)) => (storage.archive_symbols(archive).into_iter().flatten())
-                .map(|name| (position, name, Insertion::Lazy, None))
-                .collect(),
-            (RawInput::Object(file), Source::Own) => {
-                let symbols = &file.symbols[file.first_global..];
-                let meta = |at: usize| file.gsym_meta.get(at).filter(|_| file.gsym_meta.len() == symbols.len());
-                (symbols.iter().enumerate())
-                    .map(|(at, s)| (position, file.sym_name(s), kind(s.is_undef(), s.binding() == 2), meta(at)))
-                    .collect()
+    // Millions of names: count each input's first, then write every input's
+    // names straight into its own slice of the result, in parallel. Indexed
+    // archives, few and costly to split, are materialized while counting.
+    enum Part<'a> {
+        Count(usize),
+        Names(Vec<Name<'a>>),
+    }
+    let defines = |s: &LazySym<'_>| matches!(s, LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_));
+    let parts: Vec<Part<'a>> = (raw.par_iter().zip(&sources).enumerate())
+        .map(|(position, (unit, source))| match (unit, source) {
+            (_, Source::Skip) | (RawInput::Lto(_), Source::Own) => Part::Count(0),
+            (_, Source::Index(archive)) => {
+                let position = u32::try_from(position).expect("fewer than 2^32 inputs");
+                Part::Names(
+                    (storage.archive_symbols(archive).into_iter().flatten())
+                        .map(|name| (position, name, Insertion::Lazy, None))
+                        .collect(),
+                )
             }
-            (RawInput::Member(member), Source::Own) => {
-                let meta = |at: usize| member.meta.get(at).filter(|_| member.meta.len() == member.syms.len());
-                (member.syms.iter().enumerate())
-                    .filter_map(|(at, s)| match s {
-                        LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) => {
-                            Some((position, *n, Insertion::Lazy, meta(at)))
-                        }
-                        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
-                    })
-                    .collect()
-            }
-            (RawInput::Dso(dso), Source::Own) => {
-                let mut defs: Vec<_> = dso.defs.iter().collect();
-                defs.sort_unstable_by_key(|(_, s)| dso.definition_index(s));
-                defs.into_iter().map(|(name, _)| (position, *name, Insertion::Defined, None)).collect()
-            }
-            (RawInput::Lto(_), Source::Own) => Vec::new(),
+            (RawInput::Object(file), Source::Own) => Part::Count(file.symbols.len() - file.first_global),
+            (RawInput::Member(member), Source::Own) => Part::Count(member.syms.iter().filter(|s| defines(s)).count()),
+            (RawInput::Dso(dso), Source::Own) => Part::Count(dso.defs.len()),
         })
         .collect();
-    parts.concat()
+    let total = parts.iter().map(|part| match part {
+        Part::Count(count) => *count,
+        Part::Names(names) => names.len(),
+    });
+    let total: usize = total.sum();
+    let mut out: Vec<Name<'a>> = Vec::with_capacity(total);
+    let mut rest = &mut out.spare_capacity_mut()[..total];
+    let mut slots = Vec::with_capacity(parts.len());
+    for part in &parts {
+        let len = match part {
+            Part::Count(count) => *count,
+            Part::Names(names) => names.len(),
+        };
+        let (head, tail) = std::mem::take(&mut rest).split_at_mut(len);
+        slots.push(head);
+        rest = tail;
+    }
+    (slots.into_par_iter().zip(parts).zip(raw.par_iter().zip(sources)).enumerate()).for_each(
+        |(position, ((slot, part), (unit, source)))| {
+            let position = u32::try_from(position).expect("fewer than 2^32 inputs");
+            let mut written = 0;
+            let mut put = |name: Name<'a>| {
+                slot[written].write(name);
+                written += 1;
+            };
+            match (part, unit, source) {
+                (Part::Names(names), _, _) => names.into_iter().for_each(&mut put),
+                (Part::Count(_), RawInput::Object(file), Source::Own) => {
+                    let symbols = &file.symbols[file.first_global..];
+                    let meta = |at: usize| file.gsym_meta.get(at).filter(|_| file.gsym_meta.len() == symbols.len());
+                    for (at, s) in symbols.iter().enumerate() {
+                        put((position, file.sym_name(s), kind(s.is_undef(), s.binding() == 2), meta(at)));
+                    }
+                }
+                (Part::Count(_), RawInput::Member(member), Source::Own) => {
+                    let meta = |at: usize| member.meta.get(at).filter(|_| member.meta.len() == member.syms.len());
+                    for (at, s) in member.syms.iter().enumerate() {
+                        if let LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) = s {
+                            put((position, *n, Insertion::Lazy, meta(at)));
+                        }
+                    }
+                }
+                (Part::Count(_), RawInput::Dso(dso), Source::Own) => {
+                    let mut defs: Vec<_> = dso.defs.iter().collect();
+                    defs.sort_unstable_by_key(|(_, s)| dso.definition_index(s));
+                    defs.into_iter().for_each(|(name, _)| put((position, *name, Insertion::Defined, None)));
+                }
+                (Part::Count(_), RawInput::Lto(_), _) | (Part::Count(_), _, Source::Skip | Source::Index(_)) => {}
+            }
+            assert_eq!(written, slot.len(), "an input's LLD insertion names changed while written");
+        },
+    );
+    // SAFETY: every slot partitions `out`'s first `total` elements and was
+    // fully written, as each assertion above checked.
+    unsafe { out.set_len(total) };
+    out
 }
 
 const NONE: u32 = u32::MAX;
