@@ -5,12 +5,12 @@ use bald_pe_comdat::Comdat;
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place::Layout;
 use bald_pe_incr_state::state::{State, name_key};
-use bald_pe_incr_synthetic::{Guard, TABLE_NAMES, mangle};
+use bald_pe_incr_synthetic::{Guard, Policies, TABLE_NAMES, mangle};
 use bald_pe_write_plan::NO_RVA;
 
 const SECTIONS: [&[u8]; 5] = [b".gfids$y", b".giats$y", b".gljmp$y", b".gehcont$y", b".sxdata"];
 
-pub fn rows(object: &CoffObject<'_>, layout: &Layout, active: u8) -> Result<[Vec<usize>; 5], String> {
+pub fn rows(object: &CoffObject<'_>, layout: &Layout, active: Policies) -> Result<[Vec<usize>; 5], String> {
     let features = layout.features;
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
     let mut rows: [Vec<usize>; 5] = std::array::from_fn(|_| Vec::new());
@@ -18,7 +18,7 @@ pub fn rows(object: &CoffObject<'_>, layout: &Layout, active: u8) -> Result<[Vec
         let Some(kind) = SECTIONS.iter().position(|&name| name == object.section_name_at(si)) else {
             continue;
         };
-        if active & (1 << kind) == 0 || (kind < 3 && features & 0x800 == 0) || (kind == 3 && features & 0x4000 == 0) {
+        if !active.table(kind) || (kind < 3 && features & 0x800 == 0) || (kind == 3 && features & 0x4000 == 0) {
             continue;
         }
         if kind < 4 {

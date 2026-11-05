@@ -6,7 +6,7 @@ use bald_pe_incr_tables::headers::Headers;
 /// Canonical tables are already ordered by their contributor update. Custom
 /// load-config pointers instead name ordinary relocated input contributions.
 pub fn rewrite(state: &State, headers: &Headers, image: &mut Image<'_>) -> Result<(), String> {
-    let Some(guard) = state.guard.as_ref().filter(|g| g.active & 31 != 0) else {
+    let Some(guard) = state.guard.as_ref().filter(|g| g.active.any_table()) else {
         return Ok(());
     };
     let rva = super::read32(image, headers.directory_at(10))?;
@@ -30,7 +30,7 @@ pub fn rewrite(state: &State, headers: &Headers, image: &mut Image<'_>) -> Resul
     let extra = config.get(flags_at..flags_at + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) >> 28);
     let mut tables = Vec::new();
     for (kind, field) in fields.into_iter().enumerate() {
-        if guard.active & (1 << kind) == 0 || kind == 4 && !headers.pe32 {
+        if !guard.active.table(kind) || kind == 4 && !headers.pe32 {
             continue;
         }
         let (Some(pointer), Some(count)) = (word(field), word(field + width)) else {

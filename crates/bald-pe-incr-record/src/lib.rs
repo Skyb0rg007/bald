@@ -328,7 +328,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                 users.sort_unstable();
                 users.dedup();
             }
-            if guard.active & 1 != 0 {
+            if guard.active.cf() {
                 guard.untyped = untyped(inputs);
             }
             Box::new(guard)

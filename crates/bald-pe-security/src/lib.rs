@@ -4,7 +4,7 @@ use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_REL_I386_REL32, IMAGE_SCN_MEM_EXECUTE, SymbolId};
 use bald_pe_comdat::{Comdat, comdat_info};
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
-use bald_pe_incr_synthetic::{COUNT_NAMES, FLAGS_NAME, FLAGS_OWNED, Guard, TABLE_NAMES, mangle};
+use bald_pe_incr_synthetic::{COUNT_NAMES, FLAGS_NAME, FLAGS_OWNED, Guard, Policies, TABLE_NAMES, mangle};
 use bald_pe_write_plan::{Def, NO_RVA, PeOptions};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
@@ -322,21 +322,17 @@ impl Security {
     ) -> Option<Guard<'static>> {
         let cf = self.flags & 0x400 != 0;
         let mut facts = Guard {
-            active: if cf {
-                3 | if self.flags & 0x10000 != 0 { 4 } else { 0 } | if self.flags & 0x400000 != 0 { 8 } else { 0 }
-            } else {
-                0
-            } | if self.safe_seh { 16 } else { 0 },
+            active: Policies::new(cf.then_some((self.flags & 0x10000 != 0, self.flags & 0x400000 != 0)), self.safe_seh),
             flags: self.flags as u32,
             cf_owners: self.cf_owners.clone(),
             origins: self.origins,
             ..Guard::default()
         };
-        if facts.active == 0 && facts.cf_owners.is_empty() {
+        if facts.active.is_empty() && facts.cf_owners.is_empty() {
             return None;
         }
         if self.force_no_seh {
-            facts.active |= 32;
+            facts.active.force_no_seh();
         }
         for (i, table) in self.tables.iter().enumerate() {
             let rva = table.out.map_or(0, |out| prepared.outsecs[out.index()].rva + table.offset);
@@ -385,7 +381,7 @@ impl Security {
             }
             facts.delay.sort_unstable();
         }
-        if facts.active & 31 != 0 {
+        if facts.active.any_table() {
             facts.proof = bald_pe_guard_proof::Proof::record(
                 std::array::from_fn(|i| self.tables[i].owners.as_slice()),
                 std::array::from_fn(|i| self.tables[i].counts.as_slice()),

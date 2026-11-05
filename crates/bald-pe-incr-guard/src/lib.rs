@@ -7,12 +7,12 @@ use bald_pe_incr_image::image::Image;
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place::Layout;
 use bald_pe_incr_state::state::{State, name_key};
-use bald_pe_incr_synthetic::{COUNT_NAMES, FLAGS_NAME, FLAGS_OWNED, Guard, TABLE_NAMES, Table, mangle};
+use bald_pe_incr_synthetic::{COUNT_NAMES, FLAGS_NAME, FLAGS_OWNED, Guard, Policies, TABLE_NAMES, Table, mangle};
 use bald_pe_incr_tables::headers::Headers;
 use bald_relink_reason::{Decline, Kind};
 
 pub fn enabled(state: &State) -> bool {
-    state.guard.as_ref().is_some_and(|guard| guard.active & 1 != 0)
+    state.guard.as_ref().is_some_and(|guard| guard.active.cf())
 }
 
 fn location(state: &State, rva: u64, len: u64) -> Option<usize> {
@@ -120,23 +120,25 @@ pub fn prepare(
         if layout.features & 0x800 != 0 {
             guard.cf_owners.push(*oi as u32);
         }
-        if guard.active & 16 != 0 && layout.features & 1 == 0 && !state.objects[*oi].is_removed() {
+        if guard.active.table(Policies::SAFESEH) && layout.features & 1 == 0 && !state.objects[*oi].is_removed() {
             return Err("changed input is not compatible with /SAFESEH".into());
         }
-        if guard.active & 1 != 0 {
+        if guard.active.cf() {
             metadata::keep_types(state, object, layout, &guard)?;
         }
     }
     guard.cf_owners.sort_unstable();
     guard.cf_owners.dedup();
-    guard.flags = if guard.active & 1 != 0 {
-        0x500 | if guard.active & 4 != 0 { 0x10000 } else { 0 } | if guard.active & 8 != 0 { 0x400000 } else { 0 }
+    guard.flags = if guard.active.cf() {
+        0x500
+            | if guard.active.table(Policies::LONGJMP) { 0x10000 } else { 0 }
+            | if guard.active.table(Policies::EHCONT) { 0x400000 } else { 0 }
     } else if guard.cf_owners.is_empty() {
         0
     } else {
         0x100
     };
-    if guard.active & 31 == 0 {
+    if !guard.active.any_table() {
         let mut changed = Vec::new();
         if guard.owned & FLAGS_OWNED != 0 {
             change(state, mangle(FLAGS_NAME, pe32), Resolved::Absolute(u64::from(guard.flags)), &mut changed);
@@ -196,7 +198,7 @@ pub fn prepare(
             }
         }
         guard.tables[i] = table;
-        if guard.owned & (1 << i) != 0 || guard.active & (1 << i) != 0 {
+        if guard.owned & (1 << i) != 0 || guard.active.table(i) {
             let binding = if table.count == 0 {
                 guard.origins[i]
                     .map_or(Resolved::Absolute(0), |(_, rva, out)| Resolved::Defined { rva: u64::from(rva), out })
@@ -222,9 +224,9 @@ pub fn prepare(
     if guard.owned & FLAGS_OWNED != 0 {
         change(state, mangle(FLAGS_NAME, pe32), Resolved::Absolute(u64::from(guard.flags)), &mut changed);
     }
-    if guard.active & 16 != 0 {
+    if guard.active.table(Policies::SAFESEH) {
         let config = state.load_config().is_some();
-        let no_seh = guard.active & 32 != 0 || guard.tables[4].count == 0 || !config;
+        let no_seh = guard.active.no_seh() || guard.tables[4].count == 0 || !config;
         let at = headers.optional + 70;
         let old =
             u16::from_le_bytes(image.read(at, 2).ok_or("truncated PE characteristics")?.as_ref().try_into().unwrap());

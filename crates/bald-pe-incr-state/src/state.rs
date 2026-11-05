@@ -693,7 +693,7 @@ impl<'proof> State<'proof> {
             });
         }
         let guard = bald_pe_incr_synthetic::Guard::decode_option(&mut c, guard_seed)?;
-        if guard.as_ref().map_or(!guard_seed.is_empty(), |g| guard_seed.is_empty() && g.active & 31 != 0) {
+        if guard.as_ref().map_or(!guard_seed.is_empty(), |g| guard_seed.is_empty() && g.active.any_table()) {
             return None;
         }
         let mut tls_alignments = Vec::new();
