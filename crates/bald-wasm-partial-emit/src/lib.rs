@@ -135,7 +135,7 @@ pub fn emit(
     // As in wasm-ld, -r --shared and -r --unresolved-symbols=import-dynamic
     // output starts with the dynamic-linking metadata: no memory or table
     // yet, at the data's alignment.
-    if opts.shared || opts.import_dynamic {
+    if opts.shared() || opts.import_dynamic() {
         let mut info = vec![];
         uint(&mut info, 0);
         uint(&mut info, (data_layout.groups.iter()).map(|g| g.align).max().unwrap_or(0));
@@ -150,7 +150,7 @@ pub fn emit(
     // unless --import-memory or --shared asks for the import.
     let memory_import = (opts.import_memory.as_ref())
         .map(|(module, name)| (module.as_str(), name.as_str()))
-        .or(opts.shared.then_some(("env", "memory")));
+        .or(opts.shared().then_some(("env", "memory")));
     let mut memory = vec![if memory64 { 4 } else { 0 }];
     uint(&mut memory, data_end.div_ceil(65536).try_into()?);
     uint(&mut p, types.values.len() as u32);

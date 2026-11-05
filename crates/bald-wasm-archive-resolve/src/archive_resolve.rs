@@ -114,7 +114,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut native = bald_archive_extract::IdState::new(0)?;
     let mut preinterned_object = None;
     let mut preinterned_member = None;
-    let mut retained_definitions = (!opts.relocatable
+    let mut retained_definitions = (!opts.relocatable()
         && opts.wrap.is_empty()
         && lto.input_count() == 0
         && lazy.iter().all(|member| member.bitcode_metadata.is_none()))
@@ -645,11 +645,11 @@ fn replay(sources: &Sources<'_, '_>, generated: &[usize], mut spelled: Option<&m
     let exports = load_order::string_set_order(opts.export_if_defined.iter().chain(&opts.exports).map(String::as_str));
     let mut roots: Vec<&str> = opts.undefined.iter().map(String::as_str).collect();
     roots.extend(&exports);
-    if !opts.relocatable {
+    if !opts.relocatable() {
         roots.extend(opts.entry.as_deref());
         let ctors_used =
             names.find(ctors).is_some_and(|id| symbols.all().iter().any(|symbol| symbol.id as usize == id));
-        if !opts.shared && !ctors_used && opts.entry.as_deref() != Some(ctors) && !exports.contains(&ctors) {
+        if !opts.shared() && !ctors_used && opts.entry.as_deref() != Some(ctors) && !exports.contains(&ctors) {
             roots.push("__wasm_call_dtors");
         }
     }

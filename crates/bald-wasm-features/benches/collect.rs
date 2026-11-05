@@ -1,7 +1,7 @@
 //! Complete feature-policy collection; input construction is untimed.
 use bald_wasm_features::features::collect;
 use bald_wasm_object::object::Object;
-use bald_wasm_options::Options;
+use bald_wasm_options::{Options, OutputKind, Threading};
 use std::{collections::BTreeSet, hint::black_box, time::Instant};
 
 fn fixture(count: usize, width: usize, shape: &str) -> (Vec<Object<'static>>, Vec<bool>, Options) {
@@ -55,12 +55,12 @@ fn fixture(count: usize, width: usize, shape: &str) -> (Vec<Object<'static>>, Ve
                 BTreeSet::new()
             });
         }
-        "shared" | "shared-denied" => opts.shared_memory = true,
+        "shared" | "shared-denied" => opts.threading = Threading::SharedMemory,
         "shared-missing" => {
-            opts.shared_memory = true;
+            opts.threading = Threading::SharedMemory;
             opts.features = Some(BTreeSet::new());
         }
-        "pic" => opts.shared = true,
+        "pic" => opts.output_kind = OutputKind::Shared,
         _ => {}
     }
     if shape == "extra" {

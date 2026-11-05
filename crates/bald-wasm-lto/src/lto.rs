@@ -386,7 +386,7 @@ impl<'a> Lto<'a> {
             .collect();
         let mut adapter = opts.lto_adapter.clone();
         adapter.stage_wasm_temps = opts.saved_lto.is_some();
-        adapter.preserve_relocation_model = opts.relocatable;
+        adapter.preserve_relocation_model = opts.relocatable();
         adapter.discarded_comdats.extend(groups.discarded.iter().cloned());
         let output = {
             // Lookup-only tables: symbol/input traversal, not hash iteration,
@@ -492,7 +492,7 @@ impl<'a> Lto<'a> {
                         }
                     }
                     let public = !matches!(flags & 0x3800, 0x800 | 0x1000);
-                    let visible = opts.relocatable
+                    let visible = opts.relocatable()
                         || opts.export_all
                         || resolution.visible.contains(name)
                         || ((opts.export_dynamic || (opts.pic() && kind == 0x300)) && public)
@@ -522,7 +522,7 @@ impl<'a> Lto<'a> {
                     // Like wasm-ld, --unresolved-symbols=import-dynamic
                     // compiles PIC too, so code reaches imports through the
                     // GOT.
-                    pic: opts.pic() || opts.import_dynamic,
+                    pic: opts.pic() || opts.import_dynamic(),
                     cache: opts.lto_cache.as_deref(),
                     llvm_args: &opts.llvm_args,
                 },

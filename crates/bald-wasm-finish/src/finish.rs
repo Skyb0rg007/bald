@@ -86,7 +86,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         ("__wasm_apply_global_relocs", global_relocs_id),
         ("__wasm_start", start_id),
     ];
-    if !opts.relocatable && !opts.trace_symbols.is_empty() {
+    if !opts.relocatable() && !opts.trace_symbols.is_empty() {
         for name in [Some("__wasm_call_ctors"), (!opts.pic()).then(|| opts.stack_pointer_name())].into_iter().flatten()
         {
             if opts.trace_symbols.contains(name) {
@@ -231,11 +231,11 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             for (index, &(oi, di)) in passive_data.iter().enumerate() {
                 data_names[index] = Some(objects[oi].data_names[di].into());
             }
-            if opts.pic() && !opts.shared_memory {
+            if opts.pic() && !opts.shared_memory() {
                 // Cooperative threading's TLS templates follow the combined
                 // data, which is there when anything else is stored.
-                let templates = opts.cooperative_threading;
-                let combined = if templates || opts.pie {
+                let templates = opts.cooperative_threading();
+                let combined = if templates || opts.pie() {
                     (output_segments.iter()).any(|s| s.runtime.index.is_some() && !s.runtime.tls)
                 } else {
                     data_end != 0
@@ -302,8 +302,8 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     crate::reports::Location::Function(value as u32)
                 } else if s.kind == 1 {
                     let segment = segment_index.containing(value).map(|i| &output_segments[i]);
-                    let template = segment.is_some_and(|o| opts.cooperative_threading && o.runtime.tls);
-                    let (index, offset) = if opts.pic() && !opts.shared_memory && !template {
+                    let template = segment.is_some_and(|o| opts.cooperative_threading() && o.runtime.tls);
+                    let (index, offset) = if opts.pic() && !opts.shared_memory() && !template {
                         (segment.filter(|s| s.runtime.index.is_some()).map(|_| passive_data.len() as u32), value)
                     } else {
                         (segment.and_then(|o| o.runtime.index), segment.map_or(0, |o| value - o.runtime.address))

@@ -142,7 +142,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let resolve = |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(objects, defs, r));
     // wasm-ld always defines __wasm_call_ctors, and keeps it without
     // garbage collection.
-    let emit_ctors = want_ctors || !constructors.is_empty() || (!opts.gc && !opts.relocatable);
+    let emit_ctors = want_ctors || !constructors.is_empty() || (!opts.gc && !opts.relocatable());
     let initialize_imported_bss = opts.import_memory.is_some()
         && !opts.emit_relocs
         && features.contains_key("bulk-memory")
@@ -154,9 +154,9 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     // As in wasm-ld, shared memory initializes its data once, when there is
     // any; imported memory clears its BSS.
     // With cooperative threading, it initializes the main thread's TLS.
-    let emit_memory_init = (opts.shared_memory && !(data.is_empty() && commons.is_empty()))
+    let emit_memory_init = (opts.shared_memory() && !(data.is_empty() && commons.is_empty()))
         || initialize_imported_bss
-        || (opts.cooperative_threading && data.iter().any(|&(oi, di)| objects[oi].data[di].tls));
+        || (opts.cooperative_threading() && data.iter().any(|&(oi, di)| objects[oi].data[di].tls));
     // As in current wasm-ld, __wasm_apply_data_relocs exists only when it
     // applies a relocation: to PIC data (but TLS data under shared memory,
     // which __wasm_init_tls relocates), or a dynamic data import stored in
@@ -213,7 +213,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     tls_id = tls_id.map(|_| imported + u32::from(emit_ctors));
     let signature_start = imported + u32::from(emit_ctors) + u32::from(tls_id.is_some());
     weak_start = signature_start + signature_prefix as u32;
-    let reserved_prefix = u32::from(!opts.gc && !opts.relocatable);
+    let reserved_prefix = u32::from(!opts.gc && !opts.relocatable());
     if prefix_count != reserved_prefix || !signature_stubs.is_empty() {
         for (index, &(oi, ci)) in functions.iter().enumerate() {
             function_ids[oi][ci] = Some(if index < signature_prefix {
@@ -329,7 +329,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
                 // PIC data takes such a function's address from that import
                 // too, in __wasm_apply_data_relocs.
                 let served = got_function
-                    || ((opts.pic() || opts.import_dynamic || !libraries.is_empty()) && matches!(r.kind, 2 | 19));
+                    || ((opts.pic() || opts.import_dynamic() || !libraries.is_empty()) && matches!(r.kind, 2 | 19));
                 let target = resolve((i, r.index()));
                 if let Some(&value) = values.get(&target)
                     && !is_stub(value)

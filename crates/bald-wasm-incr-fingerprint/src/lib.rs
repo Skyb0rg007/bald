@@ -154,10 +154,10 @@ pub fn structure_for(object: &Object<'_>, opts: &bald_wasm_options::Options) -> 
         structure => {
             let mut structure = mix(
                 structure,
-                1 + u64::from(padded(object, opts.incremental && !opts.relocatable))
+                1 + u64::from(padded(object, opts.incremental && !opts.relocatable()))
                     + 2 * u64::from(object.code_ref_funcs),
             );
-            if !opts.relocatable && opts.import_memory.is_some() && !opts.emit_relocs && !opts.shared_memory {
+            if !opts.relocatable() && opts.import_memory.is_some() && !opts.emit_relocs && !opts.shared_memory() {
                 // Imported-memory initializer planning reads raw BSS bytes,
                 // before relocations make an otherwise zero payload nonzero.
                 // Prove this separately from the emitted segment's zero test.

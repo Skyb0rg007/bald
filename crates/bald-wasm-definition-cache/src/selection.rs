@@ -30,7 +30,7 @@ pub fn proof(
     }
     let mut key = Key::with_capacity(192);
     key.bytes(b"wasm-definition-winners-v2");
-    for flag in [opts.allow_multiple_definition, opts.no_inhibit_exec, opts.relocatable] {
+    for flag in [opts.allow_multiple_definition, opts.no_inhibit_exec, opts.relocatable()] {
         key.word(flag as u64);
     }
     key.word(generated.len() as u64);

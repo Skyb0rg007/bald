@@ -115,7 +115,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     if opts.check_features && data.iter().any(|&(oi, di)| objects[oi].data[di].tls) {
         let missing: Vec<_> = ["bulk-memory", "atomics"]
             .into_iter()
-            .filter(|&feature| !(opts.cooperative_threading && feature == "atomics"))
+            .filter(|&feature| !(opts.cooperative_threading() && feature == "atomics"))
             .filter(|feature| !features.contains_key(*feature))
             .map(|feature| format!("'{feature}' feature must be used in order to use thread-local storage"))
             .collect();
@@ -179,7 +179,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     } else {
         (0, 1)
     };
-    let call_imports = if opts.shared {
+    let call_imports = if opts.shared() {
         bald_wasm_import_names::weak_call_indices(opts, objects, &symbols, &imports)
     } else {
         hashbrown::HashMap::new()
@@ -356,7 +356,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // strings and common symbols are appended separately and still need sorting.
     let mut pending_segments =
         bald_wasm_segments::segments::Pending::new(strings.pools.is_empty() && commons.is_empty());
-    let zeroed = (!opts.pic() || opts.pie) && opts.import_memory.is_none();
+    let zeroed = (!opts.pic() || opts.pie()) && opts.import_memory.is_none();
     // As in wasm-ld, only BSS is left out of the data section: TLS zeros
     // stay in the one TLS segment that each thread's block copies.
     let zero_fill = !opts.emit_relocs && (init_memory_id.is_some() || zeroed);
@@ -401,8 +401,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // PIC output combines its active data into one segment at
     // __memory_base; with cooperative threading the TLS templates follow
     // it, passive, as in wasm-ld.
-    let pic_templates = opts.pic() && opts.cooperative_threading;
-    let combined_data = if pic_templates || opts.pie {
+    let pic_templates = opts.pic() && opts.cooperative_threading();
+    let combined_data = if pic_templates || opts.pie() {
         output_segments.iter().any(|s| s.runtime.index.is_some() && !(pic_templates && s.runtime.tls))
     } else {
         data_end != 0
@@ -428,7 +428,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         .map(|(&r, &index)| (index, values[&r] - tls_base))
         .collect();
     let mut tls_stores = Vec::new();
-    if opts.pic() || opts.import_dynamic || !libraries.is_empty() {
+    if opts.pic() || opts.import_dynamic() || !libraries.is_empty() {
         for &(oi, di) in &data {
             if !objects[oi].data[di].tls {
                 continue;
@@ -451,7 +451,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     }
     // With cooperative threading, the TLS base is set through
     // __wasm_set_tls_base: an import, or an input's definition.
-    let set_tls_base = opts.cooperative_threading.then(|| {
+    let set_tls_base = opts.cooperative_threading().then(|| {
         let name = "__wasm_set_tls_base";
         (imports.iter().position(|(import, _)| import.module == "env" && import.name == name))
             .map(|index| index as u32)
@@ -466,7 +466,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         got: &tls_got,
         stores: &tls_stores,
     };
-    let output_data_count = if opts.pic() && !opts.shared_memory {
+    let output_data_count = if opts.pic() && !opts.shared_memory() {
         passive_data.len() as u32
             + u32::from(combined_data)
             + if pic_templates {
@@ -479,7 +479,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     };
     // As in wasm-ld, threads need the data count for their TLS templates;
     // without data segments there is no count section.
-    if output_data_count != 0 && (opts.shared_memory || !passive_data.is_empty() || opts.cooperative_threading) {
+    if output_data_count != 0 && (opts.shared_memory() || !passive_data.is_empty() || opts.cooperative_threading()) {
         p.clear();
         uint(&mut p, output_data_count);
         section(&mut output, 12, &p);
@@ -510,7 +510,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             blob(&mut tail, TRAP_BODY);
         }
         let append_memory_init = |tail: &mut Vec<u8>| {
-            if opts.shared_memory && init_memory_id.is_some() {
+            if opts.shared_memory() && init_memory_id.is_some() {
                 blob(
                     tail,
                     &bald_wasm_runtime::runtime::init_memory(
@@ -522,7 +522,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     ),
                 );
             }
-            if opts.cooperative_threading && init_memory_id.is_some() {
+            if opts.cooperative_threading() && init_memory_id.is_some() {
                 blob(
                     tail,
                     &bald_wasm_runtime::runtime::init_memory_cooperative(
@@ -533,7 +533,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                         opts.pic().then_some(memory_base),
                     ),
                 );
-            } else if initialize_imported_bss && !opts.shared_memory {
+            } else if initialize_imported_bss && !opts.shared_memory() {
                 blob(
                     tail,
                     &bald_wasm_runtime::runtime::init_bss(&segments, memory64, opts.pic().then_some(memory_base)),
@@ -652,13 +652,13 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         output_segments: &output_segments,
     })?;
     let mut staged = None;
-    if !opts.pic() || opts.shared_memory {
+    if !opts.pic() || opts.shared_memory() {
         let segments = passive_data.iter().map(|&(oi, di)| (None, objects[oi].data[di].bytes)).chain(
             output_segments.iter().filter_map(|segment| {
                 segment.runtime.index.map(|_| {
                     // Shared memory's data, and the TLS templates of
                     // cooperative threading, are passive.
-                    let passive = opts.shared_memory || (opts.cooperative_threading && segment.runtime.tls);
+                    let passive = opts.shared_memory() || (opts.cooperative_threading() && segment.runtime.tls);
                     ((!passive).then_some(segment.runtime.address), segment.bytes.as_ref())
                 })
             }),
@@ -808,7 +808,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 if object.data_strings[di] && strings.pool((oi, di)).is_some() {
                     return Spot::Fixed;
                 }
-                if opts.shared_memory || (object.data[di].tls && (!opts.pic() || pic_templates)) {
+                if opts.shared_memory() || (object.data[di].tls && (!opts.pic() || pic_templates)) {
                     return bald_wasm_incr_state::segments::data_position(Some(address), &output_segments)
                         .map_or(Spot::Fixed, Spot::Segment);
                 }

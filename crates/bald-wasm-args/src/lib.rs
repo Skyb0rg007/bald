@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use bald_error::implementation::{io_context_message, literal, message, missing, missing_message};
 use bald_wasm_binary::build_id;
-use bald_wasm_options::Options;
+use bald_wasm_options::{Options, OutputKind, Threading, Unresolved};
 use std::path::PathBuf;
 fn trim_allowlist(line: &str) -> &str {
     let bytes = line.as_bytes();
@@ -138,6 +138,12 @@ fn library(name: &str, search: &[PathBuf], shared: bool, misses: &mut Vec<PathBu
     }
     Err(message(format!("cannot find library {name}")))
 }
+/// A command-line input: a file, or a `-l` name searched for once the link
+/// mode is known.
+enum Named {
+    Path(PathBuf),
+    Library(String),
+}
 pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
     let mut opts = Options { reproduce: std::env::var_os("LLD_REPRODUCE").map(PathBuf::from), ..Options::default() };
     let mut explicit_output = false;
@@ -165,7 +171,11 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
     let mut named_memory_export = None;
     let mut explicit_memory_export = false;
     let mut unknown_z = Vec::new();
-    let mut libraries = Vec::new();
+    // The inputs in command-line order, with whether each is in a
+    // --whole-archive span.
+    let mut inputs = Vec::<(Named, bool)>::new();
+    let (mut relocatable, mut shared, mut pie) = (false, false, false);
+    let (mut shared_memory, mut cooperative_threading) = (false, false);
     let mut print_version = false;
     let mut invalid_thread_jobs = None;
     let mut explicit_lto_jobs = false;
@@ -173,9 +183,9 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
     // inputs never changes the state.
     let mut input_modes = Vec::new();
     while let Some(arg) = args.next() {
-        input_modes.resize(opts.inputs.len(), static_libraries);
+        input_modes.resize(inputs.len(), static_libraries);
         if let Some(path) = native.file(arg).map_err(anyhow::Error::msg)? {
-            opts.inputs.push((path, whole));
+            inputs.push((Named::Path(path), whole));
             continue;
         }
         let (key, inline) = arg.split_once('=').map_or((arg, None), |(k, v)| (k, Some(v)));
@@ -345,13 +355,13 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             }
             "--initial-heap" => opts.initial_heap = integer(value()?).context("invalid initial heap")?,
             "-r" | "--relocatable" => {
-                opts.relocatable = true;
+                relocatable = true;
             }
             "--shared" | "-shared" => {
-                opts.shared = true;
+                shared = true;
             }
-            "--pie" | "-pie" => opts.pie = true,
-            "--no-pie" => opts.pie = false,
+            "--pie" | "-pie" => pie = true,
+            "--no-pie" => pie = false,
             "--Bsymbolic" | "-Bsymbolic" => opts.symbolic = true,
             "--soname" | "-soname" => opts.soname = Some(value()?.to_owned()),
             "--demangle" => opts.demangle = true,
@@ -370,8 +380,8 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             "--extra-features" => opts.extra_features = feature_list(value()?),
             "--merge-data-segments" => explicit_merge_data_segments = Some(true),
             "--no-merge-data-segments" => explicit_merge_data_segments = Some(false),
-            "--shared-memory" => opts.shared_memory = true,
-            "--cooperative-threading" => opts.cooperative_threading = true,
+            "--shared-memory" => shared_memory = true,
+            "--cooperative-threading" => cooperative_threading = true,
             "--compress-relocations" => opts.compress_relocations = true,
             "--no-growable-memory" => opts.no_growable_memory = true,
             "--table-base" => {
@@ -532,23 +542,13 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             "--allow-undefined" => {
                 allow_all_undefined = true;
                 opts.allow_undefined = true;
-                opts.ignore_undefined = true;
-                opts.import_dynamic = false;
+                opts.unresolved = Unresolved::IgnoreAll;
             }
             "--import-undefined" => opts.allow_undefined = true,
             "--unresolved-symbols" => match value()? {
-                "report-all" => {
-                    opts.ignore_undefined = false;
-                    opts.import_dynamic = false;
-                }
-                "ignore-all" => {
-                    opts.ignore_undefined = true;
-                    opts.import_dynamic = false;
-                }
-                "import-dynamic" => {
-                    opts.ignore_undefined = false;
-                    opts.import_dynamic = true;
-                }
+                "report-all" => opts.unresolved = Unresolved::ReportAll,
+                "ignore-all" => opts.unresolved = Unresolved::IgnoreAll,
+                "import-dynamic" => opts.unresolved = Unresolved::ImportDynamic,
                 v => {
                     return Err(message(format!("unsupported unresolved-symbol policy: {v}")));
                 }
@@ -568,11 +568,11 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             "--no-gc-sections" => explicit_gc = Some(false),
             "--start-lib" => {
                 ensure!(start_lib.is_none(), "nested --start-lib");
-                start_lib = Some(opts.inputs.len());
+                start_lib = Some(inputs.len());
             }
             "--end-lib" => {
                 let start = start_lib.take().ok_or_else(|| missing("stray --end-lib"))?;
-                opts.lazy_inputs.extend(start..opts.inputs.len());
+                opts.lazy_inputs.extend(start..inputs.len());
             }
             "--whole-archive" => whole = true,
             "--no-whole-archive" => whole = false,
@@ -608,11 +608,10 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             "-L" => search.push(value()?.into()),
             "-l" => {
                 let n = value()?;
-                libraries.push((opts.inputs.len(), n.to_owned(), static_libraries));
-                opts.inputs.push((Default::default(), whole));
+                inputs.push((Named::Library(n.to_owned()), whole));
             }
             "--" => {
-                opts.inputs.extend(args.map(|a| (a.into(), whole)));
+                inputs.extend(args.map(|a| (Named::Path(a.into()), whole)));
                 break;
             }
             _ if arg.starts_with("--lto-CGO") => opts.lto_adapter.codegen_level = Some(codegen_level(&arg[9..])?),
@@ -623,44 +622,43 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             _ if arg.starts_with("-u") => opts.undefined.push(arg[2..].to_owned()),
             _ if arg.starts_with("-L") => search.push(arg[2..].into()),
             _ if arg.starts_with("-l") => {
-                libraries.push((opts.inputs.len(), arg[2..].to_owned(), static_libraries));
-                opts.inputs.push((Default::default(), whole));
+                inputs.push((Named::Library(arg[2..].to_owned()), whole));
             }
             _ if arg.starts_with('-') => {
                 return Err(message(format!("unsupported WebAssembly option: {arg}")));
             }
-            _ => opts.inputs.push((arg.into(), whole)),
+            _ => inputs.push((Named::Path(arg.into()), whole)),
         }
     }
     if let Some(value) = invalid_thread_jobs.filter(|_| !explicit_lto_jobs) {
         return Err(message(format!("--thinlto-jobs: invalid job count: {value}")));
     }
     // wasm-ld stops after -v unless a file was named; -l does not count.
-    if print_version && opts.inputs.len() == libraries.len() {
+    if print_version && inputs.iter().all(|(input, _)| matches!(input, Named::Library(_))) {
         return Ok(None);
     }
     // As in wasm-ld, an unterminated --start-lib runs to the end.
     if let Some(start) = start_lib {
-        opts.lazy_inputs.extend(start..opts.inputs.len());
+        opts.lazy_inputs.extend(start..inputs.len());
     }
-    input_modes.resize(opts.inputs.len(), static_libraries);
-    opts.gc = explicit_gc.unwrap_or(!opts.relocatable);
-    opts.merge_data_segments = explicit_merge_data_segments.unwrap_or(!opts.relocatable);
+    input_modes.resize(inputs.len(), static_libraries);
+    opts.gc = explicit_gc.unwrap_or(!relocatable);
+    opts.merge_data_segments = explicit_merge_data_segments.unwrap_or(!relocatable);
     // wasm-ld's default entry of a shared library is its constructors.
-    if !explicit_entry && opts.relocatable {
+    if !explicit_entry && relocatable {
         opts.entry = None;
-    } else if !explicit_entry && opts.shared {
+    } else if !explicit_entry && shared {
         opts.entry = Some("__wasm_call_ctors".to_owned());
     }
     // As in wasm-ld, -r --shared output exports nothing by default.
-    opts.export_dynamic = explicit_export_dynamic.unwrap_or(opts.shared && !opts.relocatable);
+    opts.export_dynamic = explicit_export_dynamic.unwrap_or(shared && !relocatable);
     if let Some(import) = named_memory_import {
         opts.import_memory = Some(import);
     }
     if let Some(name) = named_memory_export {
         opts.export_memory = Some(name);
     }
-    if !explicit_memory_export && (opts.import_memory.is_some() || opts.shared) {
+    if !explicit_memory_export && (opts.import_memory.is_some() || shared) {
         opts.export_memory = None;
     }
     ensure!(
@@ -679,18 +677,24 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
     // of argument order, matching wasm-ld.
     if allow_all_undefined {
         opts.allow_undefined = true;
-        opts.ignore_undefined = true;
-        opts.import_dynamic = false;
+        opts.unresolved = Unresolved::IgnoreAll;
     }
-    ensure!(!(opts.shared && opts.pie), "--shared and --pie cannot be combined");
+    ensure!(!(shared && pie), "--shared and --pie cannot be combined");
     // wasm-ld 18 lacks --no-growable-memory; wasm-ld 19, which added it,
     // rejects a maximum alongside it rather than choosing one.
     ensure!(
         !(opts.no_growable_memory && opts.max_memory.is_some()),
         "--max-memory is incompatible with --no-growable-memory"
     );
+    ensure!(!(relocatable && pie), "-r and -pie may not be used together");
+    opts.output_kind = match (relocatable, shared, pie) {
+        (false, false, false) => OutputKind::Executable,
+        (false, false, true) => OutputKind::Pie,
+        (false, true, _) => OutputKind::Shared,
+        (true, false, _) => OutputKind::Relocatable,
+        (true, true, _) => OutputKind::RelocatableShared,
+    };
     if opts.pic() {
-        ensure!(!(opts.relocatable && opts.pie), "-r and -pie may not be used together");
         ensure!(
             opts.global_base.is_none_or(|base| base == 0) && (!explicit_table_base || opts.table_base == 0),
             "PIC output uses loader-provided memory and table bases"
@@ -698,7 +702,7 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
         // As in wasm-ld, the loader owns the table, while memory limits and
         // the initial heap still apply to the memory the module asks for.
         ensure!(!opts.export_table, "-shared/-pie is incompatible with --export-table");
-        if opts.shared {
+        if opts.shared() {
             ensure!(opts.export_memory.is_none(), "--export-memory is incompatible with --shared");
             opts.import_memory.get_or_insert_with(|| ("env".into(), "memory".into()));
             opts.export_memory = None;
@@ -712,9 +716,15 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
     } else {
         opts.table_base = opts.table_base.max(1);
     }
-    for (index, n, is_static) in libraries {
-        let shared = !is_static.unwrap_or(!opts.pic());
-        opts.inputs[index].0 = library(&n, &search, shared, &mut opts.library_misses)?;
+    for ((input, whole), is_static) in inputs.into_iter().zip(&input_modes) {
+        let path = match input {
+            Named::Path(path) => path,
+            Named::Library(n) => {
+                let shared = !is_static.unwrap_or(!opts.pic());
+                library(&n, &search, shared, &mut opts.library_misses)?
+            }
+        };
+        opts.inputs.push((path, whole));
     }
     // Like wasm-ld 20+, a static link mode rejects shared-library inputs.
     opts.static_inputs = input_modes
@@ -731,7 +741,7 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
         opts.pic() || !(opts.import_table && opts.export_table),
         "--import-table and --export-table may not be used together"
     );
-    if opts.relocatable {
+    if opts.relocatable() {
         // wasm-ld's diagnostics; it stops after the table ones.
         let table = [
             (opts.export_table, "--relocatable is incompatible with --export-table"),
@@ -742,7 +752,7 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             (opts.entry.is_some(), "entry point specified for relocatable output file"),
             (opts.gc, "-r and --gc-sections may not be used together"),
             (opts.compress_relocations, "-r -and --compress-relocations may not be used together"),
-            (opts.shared_memory, "-r and --shared-memory may not be used together"),
+            (shared_memory, "-r and --shared-memory may not be used together"),
             (opts.global_base.is_some_and(|base| base != 0), "-r and --global-base may not by used together"),
         ];
         let errors = |checks: &[(bool, &str)]| {
@@ -751,14 +761,21 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
         let errors = Some(errors(&table)).filter(|errors| !errors.is_empty()).unwrap_or_else(|| errors(&others));
         ensure!(errors.is_empty(), "{errors}");
     }
-    if opts.cooperative_threading {
-        ensure!(!opts.shared_memory, "--cooperative-threading is incompatible with --shared-memory");
+    if cooperative_threading {
+        ensure!(!shared_memory, "--cooperative-threading is incompatible with --shared-memory");
         // As in wasm-ld, the embedder reads the functions it spawns from
         // the table, so a table not imported is exported.
-        if !opts.import_table && !opts.relocatable && !opts.pic() {
+        if !opts.import_table && !opts.relocatable() && !opts.pic() {
             opts.export_table = true;
         }
     }
+    opts.threading = if cooperative_threading {
+        Threading::Cooperative
+    } else if shared_memory {
+        Threading::SharedMemory
+    } else {
+        Threading::Single
+    };
     ensure!(explicit_output, "no output file specified");
     ensure!(!opts.inputs.is_empty(), "no WebAssembly input files");
     let diagnostics = bald_args_diagnostics::Diagnostics::default();

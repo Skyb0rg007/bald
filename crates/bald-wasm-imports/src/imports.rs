@@ -100,7 +100,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut import_symbols = bald_wasm_import_identities::FunctionImports::new(&symbols);
     let import_names = import_names(&objects, &active, &defs)?;
     let mut tls_base_functions = HashSet::new();
-    if let Some(get_type) = get_tls_base_type.filter(|_| !opts.relocatable) {
+    if let Some(get_type) = get_tls_base_type.filter(|_| !opts.relocatable()) {
         for (name, ty) in [("__wasm_set_tls_base", tls_type), ("__wasm_get_tls_base", get_type)] {
             if let Some(&r) = defs.get(name).filter(|&&(o, s)| !objects[o].symbols[s].undefined()) {
                 check_tls_signature(&objects, r, memory64, name)?;
@@ -188,7 +188,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         // With cooperative threading the stack pointer is the immutable value
         // each thread starts from.
         for (name, mutable) in [
-            (opts.stack_pointer_name(), !opts.cooperative_threading),
+            (opts.stack_pointer_name(), !opts.cooperative_threading()),
             ("__memory_base", false),
             ("__table_base", false),
             ("__table_base32", false),
@@ -209,8 +209,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     }
     // PIC/import-dynamic policy permits imports; a library also supplies its
     // own definitions without relaxing the policy for other undefined names.
-    let dynamic = opts.import_dynamic || opts.pic();
-    let report_dynamic = opts.pic() && !opts.import_dynamic && !opts.ignore_undefined;
+    let dynamic = opts.import_dynamic() || opts.pic();
+    let report_dynamic = opts.pic() && opts.reports_unresolved();
     let mut dynamic_unresolved = Vec::new();
     // A missing --wrap wrapper is undefined in the object that wrapping adds
     // for it, so name the objects whose live code or data call it instead.
@@ -242,7 +242,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             dynamic_unresolved.extend(undefined(r));
         }
     };
-    let warn_unresolved = opts.warn_unresolved && !opts.ignore_undefined && !dynamic;
+    let warn_unresolved = opts.warn_unresolved && opts.reports_unresolved() && !opts.pic();
     let mut warned = BTreeSet::new();
     let mut warn = |symbol: &Symbol, r| {
         if warn_unresolved && !weak(symbol) {
@@ -257,7 +257,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // --import-undefined imports only functions; as in wasm-ld, other
     // undefined symbols are imported only when the policy does not make them
     // errors (--allow-undefined, ignore-all, or with a warning).
-    let allow_undefined_other = opts.allow_undefined && (opts.ignore_undefined || warn_unresolved);
+    let allow_undefined_other = opts.allow_undefined && (opts.ignore_undefined() || warn_unresolved);
     for (position, r) in symbols.iter().enumerate() {
         let o = &objects[r.0];
         let s = &o.symbols[r.1];
@@ -278,7 +278,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 library.name
             );
             ensure!(
-                export.flags & 0x100 == 0 || (opts.shared_memory && s.kind == 1 && s.flags & 0x100 != 0),
+                export.flags & 0x100 == 0 || (opts.shared_memory() && s.kind == 1 && s.flags & 0x100 != 0),
                 "dynamic TLS import {} requires a TLS declaration and --shared-memory",
                 s.name
             );
@@ -408,7 +408,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             (1, _)
                 if (weak(s) && (!dynamic || (s.flags & 4 != 0 && shared.is_none())))
                     || (!dynamic
-                        && (opts.ignore_undefined || warn_unresolved || opts.allowed_undefined.contains(external))) =>
+                        && (opts.ignore_undefined()
+                            || warn_unresolved
+                            || opts.allowed_undefined.contains(external))) =>
             {
                 if !opts.allowed_undefined.contains(external) {
                     warn(s, *r);
@@ -439,7 +441,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             // them, so the dynamic loader can still supply them.
             (0, _)
                 if (weak(s) && (!opts.pic() || (s.flags & 4 != 0 && shared.is_none())))
-                    || (((opts.ignore_undefined && !dynamic) || warn_unresolved)
+                    || (((opts.ignore_undefined() && !dynamic) || warn_unresolved)
                         && !opts.allow_undefined
                         && !opts.allowed_undefined.contains(external)
                         && !stubs.contains_key(external)
@@ -581,7 +583,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // As in wasm-ld, neither PIC output nor a symbol that
     // --unresolved-symbols=import-dynamic imports admits an absolute table
     // index or memory address in a live chunk, in code or in data.
-    if opts.pic() || opts.import_dynamic || !libraries.is_empty() {
+    if opts.pic() || opts.import_dynamic() || !libraries.is_empty() {
         let imported = |r: (usize, usize)| {
             let s = &objects[r.0].symbols[r.1];
             s.undefined()
@@ -663,7 +665,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 if matches!(s.kind, 0 | 1)
                     && !s.absolute()
                     && ((s.undefined() && !synthetic() && !hidden_undefined.contains(&r))
-                        || (opts.shared && !opts.symbolic && !s.local() && s.flags & 4 == 0))
+                        || (opts.shared() && !opts.symbolic && !s.local() && s.flags & 4 == 0))
                     && seen_addresses.insert(r)
                 {
                     imported_addresses.push(r);
@@ -731,7 +733,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     }
     // Static import-dynamic output uses the loader's table indices in code
     // and every initializer, including per-thread TLS initializers.
-    if (opts.import_dynamic || !libraries.is_empty()) && !opts.pic() {
+    if (opts.import_dynamic() || !libraries.is_empty()) && !opts.pic() {
         for (oi, chunk) in live_code
             .iter()
             .map(|(oi, ci)| (oi, &objects[oi].code[ci]))
@@ -762,19 +764,19 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     };
     let stack_pointer = opts.stack_pointer_name();
     if !opts.pic()
-        && !opts.relocatable
+        && !opts.relocatable()
         && (named(stack_pointer) || opts.export_all || opts.export_dynamic || !opts.gc)
         && !defs.contains_key(stack_pointer)
         && !synthetic_global_ids.contains_key(stack_pointer)
     {
         synthetic_global_ids.insert(stack_pointer.into(), synthetic_globals.len() as u32);
-        synthetic_globals.push((stack_pointer.into(), !opts.cooperative_threading));
+        synthetic_globals.push((stack_pointer.into(), !opts.cooperative_threading()));
     }
     // wasm-ld 23's non-PIC __memory_base and __table_base, which it defines
     // after its stack pointer for --export-all or an export naming them.
     for base in ["__memory_base", "__table_base"] {
         if !opts.pic()
-            && !opts.relocatable
+            && !opts.relocatable()
             && (opts.export_all || named(base))
             && !defs.contains_key(base)
             && !synthetic_global_ids.contains_key(base)
@@ -784,7 +786,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         }
     }
     if (opts.export_all || named("__tls_base"))
-        && !opts.relocatable
+        && !opts.relocatable()
         && !opts.multithreaded()
         && !defs.contains_key("__tls_base")
         && !synthetic_global_ids.contains_key("__tls_base")
@@ -798,7 +800,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // mutable global (see Options::startup_tls_base). wasm-ld 23 leaves out
     // __memory_base (PARITY.md); an --export-all __tls_base that nothing
     // uses stays its constant.
-    if !opts.multithreaded() && !opts.relocatable && !defs.contains_key("__tls_base") {
+    if !opts.multithreaded() && !opts.relocatable() && !defs.contains_key("__tls_base") {
         let startup = opts.pic()
             && (synthetic_refs.iter().any(|&(_, id)| synthetic_globals[id as usize].0 == "__tls_base")
                 || symbols.iter().any(|r| objects[r.0].symbols[r.1].flags & 0x100 != 0)
@@ -822,14 +824,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // __tls_base for __wasm_init_memory, when there is one, although
     // --print-gc-sections lists it.
     let mut collected_tls = Vec::new();
-    if opts.multithreaded() && !opts.relocatable {
+    if opts.multithreaded() && !opts.relocatable() {
         // Cooperative threading keeps its TLS globals for the embedder.
         let kept = |name| {
             !opts.gc
                 || opts.export_all
                 || named(name)
                 || opts.entry.as_deref() == Some(name)
-                || (opts.cooperative_threading && name != "__wasm_init_tls")
+                || (opts.cooperative_threading() && name != "__wasm_init_tls")
         };
         init_tls |= kept("__wasm_init_tls");
         if !init_tls {
@@ -891,7 +893,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         )
     };
     let imports_before_weak = imports.len();
-    if opts.shared {
+    if opts.shared() {
         bald_wasm_import_names::weak_calls(opts, &objects, &symbols, called_directly(), &type_maps, &mut imports)?;
     }
     if imports.len() > 1

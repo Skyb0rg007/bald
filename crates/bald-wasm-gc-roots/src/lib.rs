@@ -42,7 +42,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         ensure!(library.memory64 == memory64, "memory width mismatch in shared library {}", library.name);
     }
     let pointer_type = if memory64 { 0x7e } else { 0x7f };
-    if !opts.relocatable {
+    if !opts.relocatable() {
         for (name, kind) in [(opts.stack_pointer_name(), 2), ("__memory_base", 2), ("__table_base", 2), (INDIRECT, 5)] {
             let synthesized = if name == INDIRECT {
                 objects
@@ -85,11 +85,11 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             linker_names.remove(name);
         }
     }
-    if opts.shared {
+    if opts.shared() {
         linker_names.remove("__data_end");
     }
     // Current wasm-ld bounds the read-only data outside shared libraries.
-    if !opts.shared {
+    if !opts.shared() {
         for name in ["__rodata_start", "__rodata_end"] {
             linker_names.insert(name.to_owned());
         }
@@ -250,7 +250,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             true
         } else if (opts.multithreaded() && runtime_names.contains(&name))
             // wasm-ld defines __tls_base without shared memory too.
-            || (name == "__tls_base" && !opts.relocatable && !opts.cooperative_threading)
+            || (name == "__tls_base" && !opts.relocatable() && !opts.cooperative_threading())
             // wasm-ld always defines a non-PIC stack pointer, and the
             // indirect function table whenever the module has one; its
             // non-PIC __memory_base and __table_base are globals too.
@@ -345,7 +345,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
                 .peekable();
             if !entry
                 && !opts.pic()
-                && !opts.relocatable
+                && !opts.relocatable()
                 && references.peek().is_some()
                 && references.all(|s| s.kind == 0 && s.weak())
             {
@@ -353,14 +353,14 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             }
             // wasm-ld 18 holds a missing --export (not the entry) to the
             // unresolved-symbol policy: ignored, imported or warned about.
-            let report = entry || !(opts.ignore_undefined || opts.import_dynamic || opts.warn_unresolved);
+            let report = entry || (opts.reports_unresolved() && !opts.warn_unresolved);
             if entry {
                 bail!("entry symbol not defined (pass --no-entry to suppress): {name}");
             }
             if report {
                 bail!("symbol exported via --export not found: {name}");
             }
-            if !(opts.ignore_undefined || opts.import_dynamic) {
+            if opts.reports_unresolved() {
                 diagnostics.warn(format_args!("symbol exported via --export not found: {name}"));
             }
             continue;
@@ -385,13 +385,13 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     }
     // Without shared memory, wasm-ld defines an immutable __tls_base, the
     // start of the TLS block, when it is used or --export-all asks for it.
-    if opts.export_all && !opts.relocatable && !opts.cooperative_threading && !defs.contains_key("__tls_base") {
+    if opts.export_all && !opts.relocatable() && !opts.cooperative_threading() && !defs.contains_key("__tls_base") {
         runtime_exports.insert("__tls_base".to_owned());
     }
     // wasm-ld 23 defines a non-PIC __memory_base and __table_base, as
     // immutable globals, for --export-all, for an export naming them (above),
     // or for a reference to them (see bald-wasm-imports).
-    if !opts.pic() && !opts.relocatable && opts.export_all {
+    if !opts.pic() && !opts.relocatable() && opts.export_all {
         for base in ["__memory_base", "__table_base"] {
             if !defs.contains_key(base) {
                 runtime_exports.insert(base.to_owned());
@@ -402,7 +402,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     // --export-dynamic exports it as --export-all does (when the inputs allow
     // mutable globals; see bald-wasm-image-sections).
     if !opts.pic()
-        && !opts.relocatable
+        && !opts.relocatable()
         && (opts.export_all || opts.export_dynamic)
         && !defs.contains_key(opts.stack_pointer_name())
     {
@@ -418,7 +418,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     }
     // As in wasm-ld, cooperative threading keeps the definitions of the
     // functions its startup code calls to set and find the TLS block.
-    if opts.cooperative_threading && !opts.relocatable {
+    if opts.cooperative_threading() && !opts.relocatable() {
         for name in ["__wasm_set_tls_base", "__wasm_get_tls_base"] {
             queue.extend(defs.get(name).copied().filter(|&r| defined(r)));
         }

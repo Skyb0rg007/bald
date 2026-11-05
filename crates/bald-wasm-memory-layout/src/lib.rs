@@ -40,7 +40,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     let mut function_ids = RaggedTable::filled(objects.iter().map(|object| object.code.len()), None);
     // No-GC output always retains the constructor dispatcher. Reserve its
     // prefix now so ordinary links do not need a second symbol-value walk.
-    let function_start = imports.len() as u32 + u32::from(!opts.gc && !opts.relocatable);
+    let function_start = imports.len() as u32 + u32::from(!opts.gc && !opts.relocatable());
     for (index, &(oi, ci)) in functions.iter().enumerate() {
         function_ids[oi][ci] = Some(function_start + index as u32);
     }
@@ -181,7 +181,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     }
     // As in wasm-ld, shared memory has an initialization flag only when some
     // data needs initializing.
-    let init_flag = if opts.shared_memory && !(data.is_empty() && commons.is_empty()) {
+    let init_flag = if opts.shared_memory() && !(data.is_empty() && commons.is_empty()) {
         memory_end = align(memory_end, 2)?;
         let flag = memory_end;
         memory_end = memory_end.checked_add(4).context("initialization flag overflow")?;
@@ -247,7 +247,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         Some(initial)
     } else if let Some(bytes) = opts.max_memory {
         Some(bytes / page)
-    } else if opts.shared_memory {
+    } else if opts.shared_memory() {
         // Shared memory needs a maximum. wasm-ld lets PIC output grow to the
         // limit, and fixes anything else at its initial size.
         Some(if opts.pic() { max_pages } else { initial })

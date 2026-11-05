@@ -66,7 +66,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
         // Data and names normally trigger Vec's next geometric growth after
         // CODE. Reserve that same capacity before filling the code bytes, so
         // the later append need not copy the complete native section again.
-        if (output_data_count != 0 || opts.keep_metadata("name")) && (!opts.pic() || opts.shared_memory) {
+        if (output_data_count != 0 || opts.keep_metadata("name")) && (!opts.pic() || opts.shared_memory()) {
             let reserve = (|| {
                 let end = output.len().checked_add(1)?.checked_add(uint_len(size))?.checked_add(size as usize)?;
                 if end <= output.capacity() {

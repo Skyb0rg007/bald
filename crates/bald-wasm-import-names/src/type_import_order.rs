@@ -84,7 +84,8 @@ pub fn interleave(
         let index = value(r).and_then(|value| usize::try_from(value).ok());
         let index = match symbol.kind {
             0 => index.filter(|&index| index < functions.len()).or_else(|| {
-                if !(opts.shared && symbol.weak() && !symbol.undefined() && !symbol.local() && symbol.flags & 4 == 0) {
+                if !(opts.shared() && symbol.weak() && !symbol.undefined() && !symbol.local() && symbol.flags & 4 == 0)
+                {
                     return None;
                 }
                 let weak: &HashMap<_, _> = weak_names.get_or_init(|| {

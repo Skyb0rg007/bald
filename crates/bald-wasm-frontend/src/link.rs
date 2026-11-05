@@ -263,13 +263,13 @@ fn link_impl<'a>(
     }
     wrap::apply(opts, &mut objects, &mut active, &mut defs, storage)?;
     normalize_import_signatures(&mut objects, &active, &defs)?;
-    if opts.relocatable {
+    if opts.relocatable() {
         recover_signature_mismatches(&mut objects, &active, &defs, diagnostics, storage, None, None)?;
         // As in wasm-ld, a partial link holds --export to the same
         // unresolved-symbol policy as a final link.
         for name in roots.iter().filter(|name| opts.exports.contains(name)) {
             let defined = defs.get(name).is_some_and(|&(o, s)| !objects[o].symbols[s].undefined());
-            if defined || opts.ignore_undefined || opts.import_dynamic {
+            if defined || !opts.reports_unresolved() {
                 continue;
             }
             let message = format!("symbol exported via --export not found: {name}");

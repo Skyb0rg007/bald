@@ -125,7 +125,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
             "__memory_base" => (mutable, 0),
             "__table_base" => (mutable, opts.table_base),
             // Set at startup with shared memory and for PIC TLS.
-            "__tls_base" => (mutable, if opts.shared_memory || startup_tls_base { 0 } else { tls_base }),
+            "__tls_base" => (mutable, if opts.shared_memory() || startup_tls_base { 0 } else { tls_base }),
             "__tls_size" => (false, tls_size),
             // As in wasm-ld, a TLS segment sets it even when it is empty.
             "__tls_align" => (false, tls_alignment.map_or(0, |log2| 1u64 << log2)),
@@ -181,7 +181,8 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
         pointer(&mut init, value, memory64);
         globals.push((
             u32::from(pointer_type)
-                | (u32::from(opts.pic() || (opts.shared_memory && objects[r.0].symbols[r.1].flags & 0x100 != 0)) << 8),
+                | (u32::from(opts.pic() || (opts.shared_memory() && objects[r.0].symbols[r.1].flags & 0x100 != 0))
+                    << 8),
             init,
         ));
     }
@@ -246,7 +247,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
     }
     if let Some(id) = init_memory_id.filter(|_| opts.export_all) {
         synthetic_export(&mut export_rows, "__wasm_init_memory", 0, id)?;
-        if opts.shared_memory {
+        if opts.shared_memory() {
             let id = global_imports.len() as u32 + globals.len() as u32;
             let mut init = Vec::new();
             pointer(&mut init, init_flag, memory64);

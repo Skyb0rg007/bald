@@ -86,7 +86,7 @@ fn definitions_fresh<'a>(
 ) -> Result<(Definitions<'a>, BTreeMap<String, crate::variants::Resolution>)> {
     if let Some(pool) = pool.filter(|pool| {
         pool.current_num_threads() > 1
-            && !opts.relocatable
+            && !opts.relocatable()
             && objects.iter().map(|o| o.symbols.len()).sum::<usize>() >= 16 * 1024
     }) && let Some(defs) = parallel_definitions(objects, active, opts, lto, pool)
     {

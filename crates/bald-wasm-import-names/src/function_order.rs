@@ -11,7 +11,7 @@ pub fn reorder<'a>(
     names: &crate::ImportNames<'a>,
     imports: &mut Vec<(Import<'a>, u32)>,
 ) -> Option<Vec<u32>> {
-    if imports.len() < 2 || !(opts.shared || objects.iter().any(|object| !object.symbol_ranks.is_empty())) {
+    if imports.len() < 2 || !(opts.shared() || objects.iter().any(|object| !object.symbol_ranks.is_empty())) {
         return None;
     }
     let mut ranks = HashMap::new();

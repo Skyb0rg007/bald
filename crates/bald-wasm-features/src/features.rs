@@ -35,7 +35,7 @@ pub fn collect(opts: &Options, objects: &[Object], active: &[bool]) -> Result<BT
             );
             ensure!(allowed.contains(feature), "target feature {feature} is not allowed");
         }
-        if opts.shared_memory {
+        if opts.shared_memory() {
             ensure!(
                 !disallowed.contains("shared-mem"),
                 "--shared-memory is disallowed by an input compiled without atomics or bulk-memory"
