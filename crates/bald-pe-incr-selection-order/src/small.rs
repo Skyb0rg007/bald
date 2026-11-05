@@ -4,7 +4,7 @@ use bald_cache_codec::{Cursor, write_usize};
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRead;
 use bald_pe_incr_namespace::{self as namespace, semantic};
-use bald_pe_incr_roots::order::INLINE_LIMIT;
+use bald_pe_incr_roots::order::{Form, INLINE_LIMIT};
 use bald_pe_incr_source_state::Pending;
 use bald_pe_incr_state::state::State;
 use bald_relink_reuse::{Key, Session};
@@ -99,8 +99,7 @@ impl Small {
         let session = Pending::ensure(cache, pending).ok_or("selected order publication session is unavailable")?;
         let root = self.map(&session, state.generation).ok_or("selected order promotion failed")?;
         let order = state.roots.as_mut().unwrap().selection_order.as_mut().unwrap();
-        order.root = root;
-        order.inline.clear();
+        order.form = Form::Tree(root);
         Ok(())
     }
 }
@@ -128,7 +127,7 @@ pub(super) fn record(
 }
 pub(super) fn prior(state: &State<'_>) -> Option<(Vec<u32>, bool)> {
     let order = state.roots.as_ref()?.selection_order.as_ref()?;
-    let small = Small::read(&order.inline, state.generation)?;
+    let small = Small::read(order.inline()?, state.generation)?;
     Some((decode(&encode(&small.order), state)?, small.flags & COMMUTATIVE != 0))
 }
 /// False means the bounded proof was promoted before any dirty rows were read;
@@ -141,9 +140,10 @@ pub(super) fn prepare(
     needs_guid_order: bool,
     pending: &mut Option<Pending>,
 ) -> Result<bool, String> {
-    let mut small =
-        Small::read(&state.roots.as_ref().unwrap().selection_order.as_ref().unwrap().inline, state.generation)
-            .ok_or("inline selected order proof is unavailable")?;
+    let order = state.roots.as_ref().unwrap().selection_order.as_ref().unwrap();
+    let mut small = (order.inline())
+        .and_then(|inline| Small::read(inline, state.generation))
+        .ok_or("inline selected order proof is unavailable")?;
     let additions = objects
         .iter()
         .filter(|(oi, _)| semantic(&state.objects[*oi].name))
@@ -229,7 +229,7 @@ pub(super) fn prepare(
         small.flags = (small.flags & !IDENTITY) | u8::from(order == physical.as_slice());
     }
     if let Some(bytes) = small.encode(state.generation) {
-        state.roots.as_mut().unwrap().selection_order.as_mut().unwrap().inline = bytes;
+        state.roots.as_mut().unwrap().selection_order.as_mut().unwrap().form = Form::Inline(bytes);
     } else {
         small.promote(state, cache, pending)?;
     }

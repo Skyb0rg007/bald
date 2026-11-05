@@ -81,8 +81,7 @@ impl Roots<'_> {
         self.read_action_updates(c)?;
         if let Some(order) = &mut self.selection_order {
             let current = crate::order::Order::read(c)?;
-            order.root = current.root;
-            order.inline = current.inline;
+            order.form = current.form;
         }
         Some(())
     }
