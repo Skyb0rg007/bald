@@ -27,7 +27,8 @@ pub fn validate_lld(
 ) -> Result<()> {
     // Plain PROGBITS/NOBITS contributors are mutually compatible. Keep
     // ordinary links out of the indexed validation path entirely.
-    if !files.iter().any(|file| {
+    use rayon::prelude::*;
+    if !files.par_iter().any(|file| {
         file.sections.iter().any(|section| {
             section.sh_flags & (SHF_TLS | bald_elf_types::SHF_MERGE | bald_elf_types::SHF_LINK_ORDER) != 0
                 || section.sh_type >= 0x6000_0000 && !bald_layout_bin_names::name_irrelevant_type(section.sh_type)
@@ -102,14 +103,31 @@ pub fn validate_lld(
     Ok(())
 }
 
-/// The distinct (TLS flag, type) pairs one file feeds into each output name,
-/// its first contributor's pair first.
-type OutputKinds<'a> = FxHashMap<&'a [u8], Vec<(u64, u32)>>;
+/// Each output name's (TLS flag, type class): every contributor must agree.
+type OutputKinds<'a> = FxHashMap<&'a [u8], (u64, u64)>;
 
-/// Whether `validate_lld` finds nothing to reject, decided in parallel: each
-/// file summarizes the TLS flag and type of every output name it feeds, and
-/// each name's first contributor is checked against all of them. The serial
-/// walk runs only when something fails, to report the same first error.
+/// A section type's compatibility class: mergeable types form one class,
+/// any other type only matches itself.
+fn class(kind: u32) -> u64 {
+    if can_merge(kind) { 1 << 32 } else { u64::from(kind) }
+}
+
+/// Record `name`'s kind, or `false` when it disagrees with the recorded one.
+fn add<'a>(names: &mut OutputKinds<'a>, name: &'a [u8], kind: (u64, u64)) -> bool {
+    match names.entry(name) {
+        std::collections::hash_map::Entry::Occupied(entry) => *entry.get() == kind,
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            entry.insert(kind);
+            true
+        }
+    }
+}
+
+/// Whether `validate_lld` finds nothing to reject, decided in parallel.
+/// A pair is compatible with a name's first contributor exactly when both
+/// share its TLS flag and type class, an equivalence, so workers fold
+/// files in any order and agree when merged. The serial walk runs only
+/// when something fails, to report the same first error.
 fn compatible(
     files: &[FileRef<'_>],
     discarded: &[Option<Vec<bool>>],
@@ -119,9 +137,8 @@ fn compatible(
     merge_sections: bool,
 ) -> bool {
     use rayon::prelude::*;
-    let summaries: Option<Vec<OutputKinds<'_>>> = (files.par_iter().enumerate())
-        .map(|(fi, file)| {
-            let mut names: OutputKinds<'_> = FxHashMap::default();
+    (files.par_iter().enumerate())
+        .try_fold(OutputKinds::default, |mut names, (fi, file)| {
             for (si, section) in file.sections.iter().enumerate() {
                 if section.sh_type >= 0x8000_0000 && section.sh_flags & SHF_ALLOC != 0 {
                     return None;
@@ -161,31 +178,21 @@ fn compatible(
                     }
                     None => name,
                 };
-                let kind = (section.sh_flags & SHF_TLS, section.sh_type);
-                let kinds = names.entry(name).or_default();
-                if !kinds.contains(&kind) {
-                    kinds.push(kind);
+                if !add(&mut names, name, (section.sh_flags & SHF_TLS, class(section.sh_type))) {
+                    return None;
                 }
             }
             Some(names)
         })
-        .collect();
-    let Some(summaries) = summaries else {
-        return false;
-    };
-    let mut first: FxHashMap<&[u8], (u64, u32)> = FxHashMap::default();
-    for names in &summaries {
-        for (&name, kinds) in names {
-            let (tls, kind) = *first.entry(name).or_insert(kinds[0]);
-            if kinds
-                .iter()
-                .any(|&(other_tls, other)| other_tls != tls || other != kind && !(can_merge(kind) && can_merge(other)))
-            {
-                return false;
+        .try_reduce(OutputKinds::default, |mut left, right| {
+            for (name, kind) in right {
+                if !add(&mut left, name, kind) {
+                    return None;
+                }
             }
-        }
-    }
-    true
+            Some(left)
+        })
+        .is_some()
 }
 
 /// A zero-length ARM code section contributes no EHABI coverage.
