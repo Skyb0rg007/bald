@@ -87,21 +87,68 @@ pub fn discover(sections: &DebugSections<'_>, strings: &Strings<'_>, missing: &[
             units::Parsed::Unsupported(reason) => return Ok(Discovery::Unsupported(reason)),
         }
     }
-    let count = batches
-        .iter()
-        .try_fold(0usize, |count, batch| count.checked_add(batch.len()))
-        .context("Rust DIE count overflows usize")?;
-    let mut nodes = Vec::with_capacity(count);
-    for mut batch in batches {
-        let base = nodes.len();
-        for node in &mut batch {
-            node.parent = node.parent.map(|parent| base + parent);
+    names::encode(&Forest::new(batches)?, missing, sections.endian)
+}
+
+/// Every unit's DIEs in CU order, addressed by global index without
+/// concatenating them: millions of DIEs make one copy a large stall.
+struct Forest<'a> {
+    batches: Vec<Vec<Node<'a>>>,
+    /// The global index of each batch's first DIE.
+    starts: Vec<usize>,
+    /// Each non-empty batch's first DIE offset, for offset lookups.
+    firsts: Vec<(u64, usize)>,
+    /// An offset index, only when offsets are not strictly increasing.
+    map: Option<FxHashMap<u64, usize>>,
+}
+
+impl<'a> Forest<'a> {
+    fn new(mut batches: Vec<Vec<Node<'a>>>) -> Result<Self> {
+        let mut starts = Vec::with_capacity(batches.len());
+        let mut count = 0usize;
+        for batch in &batches {
+            starts.push(count);
+            count = count.checked_add(batch.len()).context("Rust DIE count overflows usize")?;
         }
-        nodes.append(&mut batch);
+        // Local parent indices are rebased now that every unit has parsed.
+        (batches.par_iter_mut().zip(&starts)).for_each(|(batch, &base)| {
+            for node in batch {
+                node.parent = node.parent.map(|parent| base + parent);
+            }
+        });
+        let firsts: Vec<(u64, usize)> = (batches.iter().enumerate())
+            .filter_map(|(index, batch)| batch.first().map(|node| (node.offset, index)))
+            .collect();
+        let increasing = batches.par_iter().all(|batch| batch.windows(2).all(|pair| pair[0].offset < pair[1].offset))
+            && firsts.windows(2).all(|pair| batches[pair[0].1].last().is_some_and(|last| last.offset < pair[1].0));
+        let mut forest = Self { batches, starts, firsts, map: None };
+        if !increasing {
+            let map: FxHashMap<_, _> = (0..count).map(|index| (forest.node(index).offset, index)).collect();
+            if map.len() != count {
+                bail!("duplicate Rust DIE offsets")
+            }
+            forest.map = Some(map);
+        }
+        Ok(forest)
     }
-    let by_offset: FxHashMap<_, _> = nodes.iter().enumerate().map(|(i, node)| (node.offset, i)).collect();
-    if by_offset.len() != nodes.len() {
-        bail!("duplicate Rust DIE offsets")
+
+    fn len(&self) -> usize {
+        self.starts.last().map_or(0, |&start| start + self.batches.last().map_or(0, Vec::len))
     }
-    names::encode(&nodes, &by_offset, missing, sections.endian)
+
+    fn node(&self, index: usize) -> &Node<'a> {
+        let batch = self.starts.partition_point(|&start| start <= index) - 1;
+        &self.batches[batch][index - self.starts[batch]]
+    }
+
+    /// The global index of the DIE at `offset`.
+    fn index_of(&self, offset: u64) -> Option<usize> {
+        if let Some(map) = &self.map {
+            return map.get(&offset).copied();
+        }
+        let &(_, batch) =
+            self.firsts.get(self.firsts.partition_point(|&(first, _)| first <= offset).checked_sub(1)?)?;
+        let local = self.batches[batch].binary_search_by_key(&offset, |node| node.offset).ok()?;
+        Some(self.starts[batch] + local)
+    }
 }
