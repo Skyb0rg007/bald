@@ -652,7 +652,7 @@ pub fn patch(
     // plain-byte atom coordinates are no longer a proof of this layout.
     for member in snapshot.files.iter_mut().flat_map(|file| &mut file.members) {
         if let MemberKind::Linked(object) = &mut member.kind {
-            object.structure = 0;
+            object.structure = None;
         }
     }
     update_snapshot(&mut snapshot, changes, &archives, &renamed);
@@ -723,8 +723,9 @@ fn update_snapshot(
                         member.recorded.and_then(|index| was.get_mut(index)?.take()).map(|recorded| recorded.kind);
                     let kind = match member.unlinked {
                         Some(symbols) => MemberKind::Unlinked { symbols },
-                        None => previous
-                            .unwrap_or_else(|| MemberKind::Linked(ObjectRecord { structure: 0, sections: Vec::new() })),
+                        None => previous.unwrap_or_else(|| {
+                            MemberKind::Linked(ObjectRecord { structure: None, sections: Vec::new() })
+                        }),
                     };
                     MemberRecord {
                         name: member.name.clone(),

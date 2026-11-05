@@ -448,7 +448,7 @@ mod tests {
             loading: Loading::UNKNOWN,
             providers,
             kind: if linked {
-                MemberKind::Linked(ObjectRecord { structure: 0, sections: Vec::new() })
+                MemberKind::Linked(ObjectRecord { structure: None, sections: Vec::new() })
             } else {
                 MemberKind::Unlinked { symbols: 0 }
             },

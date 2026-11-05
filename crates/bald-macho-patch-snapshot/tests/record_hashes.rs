@@ -69,7 +69,7 @@ fn snapshots_hash_derived_and_folded_bytes_and_retain_incremental_member_digests
                 let MemberKind::Linked(object) = &member.kind else {
                     panic!("linked object");
                 };
-                assert_ne!(object.structure, 0);
+                assert!(object.structure.is_some());
                 assert_eq!(object.sections[0].content != 0, folded);
                 assert_ne!(object.sections[1].content, 0, "discarded debug bytes need a digest");
                 let decoded = bald_macho_patch_snapshot::Snapshot::decode(&snapshot.encode()).unwrap();

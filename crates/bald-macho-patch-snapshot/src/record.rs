@@ -98,7 +98,7 @@ pub fn record(
             Some(&Some(index)) => MemberKind::Linked(object_record(index, linked, &folded)),
             // One input name cannot identify multiple output contributions.
             // Unchanged copies can still null-link; an edit must replan all.
-            Some(None) => MemberKind::Linked(ObjectRecord { structure: 0, sections: Vec::new() }),
+            Some(None) => MemberKind::Linked(ObjectRecord { structure: None, sections: Vec::new() }),
             None => MemberKind::Unlinked { symbols: selection_symbols(name, data, Some(&mut providers)) },
         };
         MemberRecord {
@@ -191,7 +191,7 @@ pub fn selection_symbols(name: &str, data: &[u8], mut providers: Option<&mut Pro
 
 fn object_record(index: usize, linked: &PatchSource<'_>, folded: &FxHashSet<AtomId>) -> ObjectRecord {
     let object = &linked.objects[index];
-    let unpatchable = ObjectRecord { structure: 0, sections: Vec::new() };
+    let unpatchable = ObjectRecord { structure: None, sections: Vec::new() };
     let Ok(original) = bald_macho_input::parse_bytes(object.name.clone(), object.data) else {
         return unpatchable;
     };
@@ -242,5 +242,5 @@ fn object_record(index: usize, linked: &PatchSource<'_>, folded: &FxHashSet<Atom
             recorded.content = content(&original, section);
         }
     }
-    ObjectRecord { structure: structure(&original), sections }
+    ObjectRecord { structure: std::num::NonZeroU64::new(structure(&original)), sections }
 }

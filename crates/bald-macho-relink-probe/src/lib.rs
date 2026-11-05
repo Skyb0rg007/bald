@@ -83,14 +83,14 @@ fn fits_archive(record: &FileRecord, data: &[u8]) -> bool {
         if let MemberKind::Linked(object) = &recorded.kind {
             // Unknown geometry cannot prove a resize. An unchanged selected
             // member can still be skipped by the authoritative content hash.
-            if object.structure == 0 {
+            let Some(recorded) = object.structure else {
                 continue;
-            }
+            };
             let Ok(parsed) = bald_macho_input::parse_bytes(name.to_owned(), member.data) else {
                 // Transformed or malformed members need the ordinary reader.
                 continue;
             };
-            if !supported(&parsed) || structure(&parsed) != object.structure {
+            if !supported(&parsed) || structure(&parsed) != recorded.get() {
                 return false;
             }
         }

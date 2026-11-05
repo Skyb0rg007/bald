@@ -129,6 +129,6 @@ pub fn can_omit_member_hash(kind: &MemberKind, data: &[u8]) -> bool {
     data.len() >= 1 << 20
         && data.starts_with(&bald_macho_types::MH_MAGIC_64.to_le_bytes())
         && matches!(kind, MemberKind::Linked(object)
-            if object.structure != 0 && object.sections.iter()
+            if object.structure.is_some() && object.sections.iter()
                 .all(|section| section.patchable || section.atoms.is_empty()))
 }

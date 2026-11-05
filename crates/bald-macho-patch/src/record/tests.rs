@@ -68,10 +68,10 @@ fn stable_snapshots_keep_linked_bytes_when_the_original_path_is_rewritten() {
             let MemberKind::Linked(object) = &snapshot.files[0].members[0].kind else {
                 panic!("missing linked object")
             };
-            assert_eq!(object.structure, expected);
+            assert_eq!(object.structure.map(std::num::NonZeroU64::get), Some(expected));
             assert_ne!(
-                object.structure,
-                structure(&bald_macho_input::parse_bytes("new".into(), &replacement).unwrap())
+                object.structure.map(std::num::NonZeroU64::get),
+                Some(structure(&bald_macho_input::parse_bytes("new".into(), &replacement).unwrap()))
             );
         }
     }
