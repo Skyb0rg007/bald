@@ -200,6 +200,10 @@ pub fn commit(
                 pending.record();
             }
         }
+        // The image is published either way, so this link is done. An
+        // invalid patch state leaves the cache disowned, a safe miss for the
+        // next link, as `bald_fast_relink_commit::commit_patch` does. Marking
+        // the commit also keeps teardown from re-owning that cache.
         bald_input_cache_state::mark_fast_relink_committed(c.cache);
         timer.phase("pe-patch-cache");
         let warnings = bald_pe_relink_warnings::refresh_metadata(
