@@ -389,9 +389,13 @@ pub fn live_gnu_pubnames_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
         .enumerate()
         .map(|(fi, obj)| {
             let mask = discarded[fi].as_deref();
+            // Both names are 19 bytes: the measured name length rules out
+            // nearly every section without reading its header or name.
+            const NAME_LEN: usize = b".debug_gnu_pubnames".len();
             (obj.sections.iter().enumerate())
                 .filter(|&(si, shdr)| {
                     obj.sec_class.get(si).is_some_and(|c| c.copied())
+                        && obj.sec_name_lens.get(si).and_then(|len| len.get()).is_none_or(|len| len == NAME_LEN)
                         && !mask.is_some_and(|mask| mask.get(si).copied().unwrap_or(false))
                         && bald_layout_bin_names::is_gnu_pubnames_section(obj.section_name(shdr))
                 })
