@@ -1,6 +1,7 @@
 //! Preserve parse-time names before extraction and wrapping rewrite file maps.
 use bald_input_types::{FileRef, LazySym, RawInput};
 use rustc_hash::{FxHashMap, FxHashSet};
+mod epochs;
 const DEFINED: u8 = 0;
 const LAZY: u8 = 1;
 const STRONG_UNDEF: u8 = 2;
@@ -89,7 +90,7 @@ pub fn insertion_ranks<'a>(
     members: &[(usize, FileRef<'a>)],
     roots: impl Iterator<Item = &'a [u8]>,
 ) -> Vec<usize> {
-    plan(resolution, leading, names, members, roots).replay().finish(resolution)
+    plan(resolution, leading, names, members, roots).replay(true).finish(resolution)
 }
 /// `insertion_ranks` with its name lookups done: what the serial member
 /// replay needs, which reads no resolution state, so it can run alongside
@@ -198,13 +199,23 @@ pub fn plan<'m, 'a>(
 }
 impl RankPlan<'_, '_> {
     /// Insert `names` in LLD's order, expanding members as their lazy
-    /// definitions load them.
-    pub fn replay(self) -> Replayed {
+    /// definitions load them. `parallel` replays only the events that steer
+    /// member loading serially and ranks with parallel passes; without it,
+    /// one thread does everything, which suits running beside other work.
+    pub fn replay(self, parallel: bool) -> Replayed {
         let RankPlan { mut table, keys, names, members, member_keys } = self;
+        let parallel = parallel && rayon::current_num_threads() > 1;
         let Some(member_keys) = member_keys else {
-            keys.into_iter().for_each(|key| table.rank(key));
+            if parallel && keys.len() < (u32::MAX - 1) as usize {
+                epochs::rank(&mut table, &[keys.as_slice()]);
+            } else {
+                keys.into_iter().for_each(|key| table.rank(key));
+            }
             return Replayed { table };
         };
+        if parallel && epochs::replay(&mut table, &keys, names, members, &member_keys) {
+            return Replayed { table };
+        }
         let mut replay =
             IdReplay { members, member_keys: &member_keys, emitted: vec![false; members.len()], pending: Vec::new() };
         let mut next_member = 0;

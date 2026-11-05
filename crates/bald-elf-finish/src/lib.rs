@@ -358,14 +358,17 @@ pub fn finish_link_expanded<'link>(
             },
         )
     };
+    // Beside ICF one thread replays out of the way; otherwise there is
+    // little to overlap, so the replay ranks with parallel passes.
+    let parallel_replay = args.common.icf == bald_args_common::IcfArg::None;
     let icf_folds = if serial {
-        replayed = rank_plan.map(|plan| plan.replay());
+        replayed = rank_plan.map(|plan| plan.replay(false));
         apply_post_resolution()
     } else {
         rayon::scope(|scope| {
             if let Some(plan) = rank_plan {
                 let replayed = &mut replayed;
-                scope.spawn(move |_| *replayed = Some(plan.replay()));
+                scope.spawn(move |_| *replayed = Some(plan.replay(parallel_replay)));
             }
             apply_post_resolution()
         })

@@ -1,0 +1,309 @@
+//! The member replay with only its steering events replayed serially.
+//!
+//! Every member loaded before an input position is expanded ahead of that
+//! position's names, and an event can only load a member loaded at or
+//! before the current position. So a key whose first defining member is
+//! loaded in epoch D (after the previous name position, up to and including
+//! this one) can load it only in epoch D, or in D + 1 while the leftovers of
+//! D are expanded. Events emitted surely before epoch D starts only set its
+//! flags, which a parallel pass folds in; events of later epochs cannot
+//! matter. The serial replay then visits only the remaining local events,
+//! records the emitted order as runs, and a parallel first-occurrence pass
+//! ranks those runs exactly as the full serial replay would.
+use super::{LAZY, NONE, Name, STRONG_UNDEF, Table, kind};
+use bald_input_types::FileRef;
+use rayon::prelude::*;
+use std::ops::Range;
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
+
+/// One name position, and the members loaded after the previous one up to
+/// and including it; a final epoch at `usize::MAX` takes any later members.
+struct Epoch {
+    position: usize,
+    names: Range<usize>,
+    members: Range<usize>,
+}
+
+/// A run of emitted names (`member == NONE`) or one member's symbols.
+#[derive(Clone, Copy)]
+struct Run {
+    member: u32,
+    from: u32,
+    to: u32,
+}
+
+const AVAILABLE: u8 = 1;
+const DEMANDED: u8 = 2;
+
+fn flag(kind: u8) -> u8 {
+    match kind {
+        LAZY => AVAILABLE,
+        STRONG_UNDEF => DEMANDED,
+        _ => 0,
+    }
+}
+
+struct Replay<'r, 'a> {
+    table: &'r Table,
+    members: &'r [(usize, FileRef<'a>)],
+    member_keys: &'r [Vec<u32>],
+    /// Each member's local events, as symbol indices.
+    member_events: Vec<Vec<u32>>,
+    emitted: Vec<bool>,
+    flags: Vec<u8>,
+    stack: Vec<(usize, usize, u32)>,
+}
+
+/// Rank the replay with parallel passes, or `false` (leaving `table`
+/// untouched) when the inputs are outside what it handles.
+pub(super) fn replay<'a>(
+    table: &mut Table,
+    keys: &[u32],
+    names: &[Name<'a>],
+    members: &[(usize, FileRef<'a>)],
+    member_keys: &[Vec<u32>],
+) -> bool {
+    let total = names.len() + member_keys.iter().map(Vec::len).sum::<usize>();
+    if total >= (u32::MAX - 1) as usize
+        || members.len() >= NONE as usize
+        || !names.par_windows(2).all(|pair| pair[0].0 <= pair[1].0)
+        || !members.par_windows(2).all(|pair| pair[0].0 <= pair[1].0)
+    {
+        return false;
+    }
+    let epochs = epochs(names, members);
+    let mut member_epoch = vec![0u32; members.len()];
+    for (index, epoch) in epochs.iter().enumerate() {
+        member_epoch[epoch.members.clone()].fill(index as u32);
+    }
+    let slots = &table.slots;
+    let flags: Vec<AtomicU8> =
+        slots.par_iter().map(|slot| AtomicU8::new(if slot.demanded { DEMANDED } else { 0 })).collect();
+    // `Some(true)`: replay it; `Some(false)`: it precedes the definition's epoch.
+    let classify = |key: u32, kind: u8, epoch: u32, member: bool| -> bool {
+        let bit = flag(kind);
+        if bit == 0 || key == NONE {
+            return false;
+        }
+        let definition = slots[key as usize].definition;
+        if definition == NONE {
+            return false;
+        }
+        let home = member_epoch[definition as usize];
+        // A member of epoch e is emitted in e or e + 1; a name in its own.
+        let (earliest, latest) = if member { (epoch, epoch + 1) } else { (epoch, epoch) };
+        if latest < home {
+            // Hot keys recur everywhere: write only a missing bit.
+            let flags = &flags[key as usize];
+            if flags.load(Relaxed) & bit == 0 {
+                flags.fetch_or(bit, Relaxed);
+            }
+            false
+        } else {
+            earliest <= home + 1
+        }
+    };
+    let name_events: Vec<Vec<u32>> = (epochs.par_iter().enumerate())
+        .map(|(index, epoch)| {
+            (epoch.names.clone())
+                .filter(|&at| classify(keys[at], names[at].2, index as u32, false))
+                .map(|at| at as u32)
+                .collect()
+        })
+        .collect();
+    let member_events: Vec<Vec<u32>> = (members.par_iter().zip(member_keys).zip(&member_epoch))
+        .map(|(((_, file), keys), &epoch)| {
+            (file.symbols[file.first_global..].iter().zip(keys).enumerate())
+                .filter(|&(_, (symbol, &key))| {
+                    classify(key, kind(symbol.is_undef(), symbol.binding() == 2), epoch, true)
+                })
+                .map(|(at, _)| at as u32)
+                .collect()
+        })
+        .collect();
+    let mut replay = Replay {
+        table,
+        members,
+        member_keys,
+        member_events,
+        emitted: vec![false; members.len()],
+        flags: flags.into_iter().map(AtomicU8::into_inner).collect(),
+        stack: Vec::new(),
+    };
+    let mut runs = Vec::new();
+    let mut next_member = 0;
+    for (epoch, events) in epochs.iter().zip(&name_events) {
+        let position = epoch.position;
+        while next_member < members.len() && members[next_member].0 < position {
+            if !replay.emitted[next_member] {
+                replay.emitted[next_member] = true;
+                replay.expand(next_member, position, &mut runs);
+            }
+            next_member += 1;
+        }
+        let mut from = epoch.names.start as u32;
+        for &at in events {
+            if let Some(member) = replay.load(keys[at as usize], names[at as usize].2, position) {
+                runs.push(Run { member: NONE, from, to: at + 1 });
+                from = at + 1;
+                replay.expand(member, position, &mut runs);
+            }
+        }
+        if from < epoch.names.end as u32 {
+            runs.push(Run { member: NONE, from, to: epoch.names.end as u32 });
+        }
+    }
+    for member in 0..members.len() {
+        if !replay.emitted[member] {
+            replay.emitted[member] = true;
+            replay.expand(member, usize::MAX, &mut runs);
+        }
+    }
+    drop(replay);
+    let runs: Vec<&[u32]> = (runs.iter())
+        .map(|run| {
+            let keys = if run.member == NONE { keys } else { &member_keys[run.member as usize] };
+            &keys[run.from as usize..run.to as usize]
+        })
+        .collect();
+    rank(table, &runs);
+    true
+}
+
+fn epochs(names: &[Name<'_>], members: &[(usize, FileRef<'_>)]) -> Vec<Epoch> {
+    // Name groups: one sequential parallel scan, not a search per group.
+    let starts: Vec<usize> =
+        (0..names.len()).into_par_iter().filter(|&at| at == 0 || names[at].0 != names[at - 1].0).collect();
+    let mut epochs = Vec::with_capacity(starts.len() + 1);
+    let mut member = 0;
+    for (index, &start) in starts.iter().enumerate() {
+        let end = starts.get(index + 1).copied().unwrap_or(names.len());
+        let position = names[start].0;
+        let last = member + gallop(&members[member..], |m| m.0 <= position);
+        epochs.push(Epoch { position, names: start..end, members: member..last });
+        member = last;
+    }
+    if member < members.len() {
+        let end = names.len();
+        epochs.push(Epoch { position: usize::MAX, names: end..end, members: member..members.len() });
+    }
+    epochs
+}
+
+/// `partition_point` searching from the front, for short leading groups.
+fn gallop<T>(items: &[T], before: impl Fn(&T) -> bool) -> usize {
+    let mut end = 1;
+    while end < items.len() && before(&items[end - 1]) {
+        end *= 2;
+    }
+    let start = end / 2;
+    let end = end.min(items.len());
+    start + items[start..end].partition_point(before)
+}
+
+impl Replay<'_, '_> {
+    /// The member this event loads now, if any (marking it emitted).
+    fn load(&mut self, key: u32, kind: u8, position: usize) -> Option<usize> {
+        let flags = &mut self.flags[key as usize];
+        *flags |= flag(kind);
+        let definition = self.table.slots[key as usize].definition as usize;
+        (*flags == AVAILABLE | DEMANDED && !self.emitted[definition] && self.members[definition].0 <= position).then(
+            || {
+                self.emitted[definition] = true;
+                definition
+            },
+        )
+    }
+
+    /// Expand `member` and everything it loads, depth first, as the serial
+    /// pending stack does.
+    fn expand(&mut self, member: usize, position: usize, runs: &mut Vec<Run>) {
+        self.stack.push((member, 0, 0));
+        while let Some(&(member, next, from)) = self.stack.last() {
+            let file = self.members[member].1;
+            let symbols = &file.symbols[file.first_global..];
+            let mut loaded = None;
+            let mut cursor = next;
+            while let Some(&at) = self.member_events[member].get(cursor) {
+                cursor += 1;
+                let symbol = &symbols[at as usize];
+                let key = self.member_keys[member][at as usize];
+                if let Some(found) = self.load(key, kind(symbol.is_undef(), symbol.binding() == 2), position) {
+                    loaded = Some((found, at + 1));
+                    break;
+                }
+            }
+            let top = self.stack.len() - 1;
+            match loaded {
+                Some((found, to)) => {
+                    runs.push(Run { member: member as u32, from, to });
+                    self.stack[top] = (member, cursor, to);
+                    self.stack.push((found, 0, 0));
+                }
+                None => {
+                    let to = symbols.len() as u32;
+                    if from < to {
+                        runs.push(Run { member: member as u32, from, to });
+                    }
+                    self.stack.pop();
+                }
+            }
+        }
+    }
+}
+
+/// Rank, after any already ranked, each global by its first occurrence in
+/// the runs' concatenation.
+pub(super) fn rank(table: &mut Table, runs: &[&[u32]]) {
+    const PIECE: usize = 1 << 14;
+    let globals = table.globals;
+    // Pieces of at most PIECE keys: (run, range within it, first index).
+    let mut pieces = Vec::new();
+    let mut offset = 1u32;
+    for (index, run) in runs.iter().enumerate() {
+        let len = run.len();
+        for start in (0..len).step_by(PIECE) {
+            let end = len.min(start + PIECE);
+            pieces.push((index, start..end, offset));
+            offset += (end - start) as u32;
+        }
+    }
+    let piece_keys = |(run, range, _): &(usize, Range<usize>, u32)| &runs[*run][range.clone()];
+    // 0 marks a global ranked already; occurrences count from 1.
+    let first: Vec<AtomicU32> = (table.slots[..globals].par_iter())
+        .map(|slot| AtomicU32::new(if slot.rank == NONE { NONE } else { 0 }))
+        .collect();
+    pieces.par_iter().for_each(|piece| {
+        for (index, &key) in (piece.2..).zip(piece_keys(piece)) {
+            // Hot keys recur everywhere: write only an earlier index.
+            if let Some(first) = first.get(key as usize)
+                && index < first.load(Relaxed)
+            {
+                first.fetch_min(index, Relaxed);
+            }
+        }
+    });
+    let fresh: Vec<Vec<u32>> = (pieces.par_iter())
+        .map(|piece| {
+            (piece.2..)
+                .zip(piece_keys(piece))
+                .filter(|&(index, &key)| (key as usize) < globals && first[key as usize].load(Relaxed) == index)
+                .map(|(_, &key)| key)
+                .collect()
+        })
+        .collect();
+    let mut starts = Vec::with_capacity(fresh.len());
+    let mut next = table.next;
+    for keys in &fresh {
+        starts.push(next);
+        next += keys.len() as u32;
+    }
+    let ranks: Vec<AtomicU32> = table.slots[..globals].par_iter().map(|slot| AtomicU32::new(slot.rank)).collect();
+    (fresh.par_iter().zip(starts)).for_each(|(keys, start)| {
+        for (rank, &key) in (start..).zip(keys) {
+            ranks[key as usize].store(rank, Relaxed);
+        }
+    });
+    (table.slots[..globals].par_iter_mut().zip(ranks)).for_each(|(slot, rank)| slot.rank = rank.into_inner());
+    table.next = next;
+}
