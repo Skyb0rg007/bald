@@ -1,18 +1,14 @@
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, OUTPUT_DIGEST_LEN, OutputDigest};
 use bald_input_cache_io::{open_loaded_cache, read_exact_at};
-use bald_input_cache_state::{CacheCommit, fast_relink_committed, recorded_build_id};
+use bald_input_cache_state::{CacheCommit, fast_relink_committed, record_published_seal, recorded_build_id};
 use bald_input_name::metadata_identity;
 use std::fs::{File, Metadata};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static PUBLISHED: Mutex<Option<(PathBuf, CacheOutputIdentity)>> = Mutex::new(None);
-
+/// Record the seal in the link's own cache session, so that no other link
+/// in this process can retain its output against it.
 pub(super) fn published(cache: CacheCommit<'_>) {
-    let Ok(mut published) = PUBLISHED.lock() else {
-        return;
-    };
-    *published = capture(cache);
+    record_published_seal(cache, capture(cache));
 }
 
 fn capture(cache: CacheCommit<'_>) -> Option<(PathBuf, CacheOutputIdentity)> {
@@ -45,10 +41,6 @@ fn capture_at(output: &Path, at: u64) -> Option<CacheOutputIdentity> {
     let after = file.metadata().ok()?;
     (before.is_file() && identity == CacheOutputIdentity::of(&after, metadata_identity(&after)))
         .then(|| identity.with_digest(Some(OutputDigest::new(Some(at), bytes))))
-}
-
-pub(super) fn get(path: &Path) -> Option<CacheOutputIdentity> {
-    PUBLISHED.lock().ok()?.as_ref().filter(|(published, _)| published == path).map(|(_, seal)| *seal)
 }
 
 /// Metadata proves an unchanged source cheaply. If Cargo has uplifted it,

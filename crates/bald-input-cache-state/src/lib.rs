@@ -311,6 +311,34 @@ pub fn settled_output(cache: CacheRead<'_>) -> Option<CacheOutputIdentity> {
     cache.0.and_then(|session| session.status.settled_output.get().copied())
 }
 
+/// Record that this link put the kept copy of its output back in place.
+pub fn mark_output_restored(cache: CacheRead<'_>) {
+    if let Some(session) = cache.0 {
+        session.status.output_restored.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Whether this link restored `output` from its kept copy.
+pub fn output_restored(cache: CacheRead<'_>, output: &Path) -> bool {
+    cache.0.is_some_and(|session| {
+        session.status.output_restored.load(Ordering::Relaxed) && session.configuration.output_path == output
+    })
+}
+
+/// Record the released output's content seal, captured at `output`.
+pub fn record_published_seal(cache: CacheCommit<'_>, seal: Option<(PathBuf, CacheOutputIdentity)>) {
+    if let Some(session) = cache.0 {
+        *session.status.published_seal.lock_ignoring_poison() = seal;
+    }
+}
+
+/// The seal this link captured for `output` when it released it.
+pub fn published_seal(cache: CacheRead<'_>, output: &Path) -> Option<CacheOutputIdentity> {
+    let session = cache.0?;
+    let published = session.status.published_seal.lock_ignoring_poison();
+    published.as_ref().filter(|(path, _)| path == output).map(|&(_, seal)| seal)
+}
+
 /// What this link learned of its output's digest: None without a cache.
 pub fn output_digests<'link>(cache: CacheRead<'link>) -> Option<&'link OutputDigests> {
     cache.0.map(|session| &session.status.digests)
@@ -335,6 +363,10 @@ struct CacheStatus {
     stale: AtomicBool,
     /// The output's identity, recorded before the build system was released.
     settled_output: std::sync::OnceLock<CacheOutputIdentity>,
+    /// Set once this link restored the kept copy of its output.
+    output_restored: AtomicBool,
+    /// The released output's path and content seal, for retaining it.
+    published_seal: Mutex<Option<(PathBuf, CacheOutputIdentity)>>,
     digests: OutputDigests,
 }
 
@@ -409,6 +441,8 @@ impl<'link> CacheSession<'link> {
                 recent_fast_relink: AtomicBool::new(false),
                 stale: AtomicBool::new(false),
                 settled_output: std::sync::OnceLock::new(),
+                output_restored: AtomicBool::new(false),
+                published_seal: Mutex::new(None),
                 digests: OutputDigests::default(),
             },
         }

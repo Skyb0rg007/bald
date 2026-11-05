@@ -1,4 +1,5 @@
 //! Retain sparse image extents without writing their reserved zero-filled gaps.
+use bald_input_cache_format::CacheOutputIdentity;
 use std::fs::{File, Metadata};
 use std::io::{self, Seek as _};
 use std::os::fd::AsRawFd as _;
@@ -6,10 +7,10 @@ use std::path::Path;
 
 const SPARSE_ABOVE: u64 = 16 << 20;
 
-pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
+/// Copy `from` to `to`; `expected` is the seal its link published for it.
+pub(super) fn copy(from: &Path, to: &Path, expected: Option<CacheOutputIdentity>) -> io::Result<()> {
     let source = File::open(from)?;
     let before = source.metadata()?;
-    let expected = crate::seal::get(from);
     let modified = before.modified()?;
     if expected.is_none() && (before.len() < SPARSE_ABOVE || !before.is_file()) {
         std::fs::copy(from, to)?;
@@ -65,7 +66,7 @@ fn verify(
     source: &File,
     destination: &File,
     before: &Metadata,
-    expected: Option<bald_input_cache_format::CacheOutputIdentity>,
+    expected: Option<CacheOutputIdentity>,
 ) -> io::Result<()> {
     if crate::seal::verifies(before, &source.metadata()?, destination, expected) {
         Ok(())
@@ -156,7 +157,7 @@ mod tests {
         file.set_modified(modified).unwrap();
         let peer = directory.path().join("cargo-peer");
         std::fs::hard_link(&source, &peer).unwrap();
-        copy(&source, &destination).unwrap();
+        copy(&source, &destination, None).unwrap();
         let kept = std::fs::metadata(&destination).unwrap();
         assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&destination).unwrap());
         assert_eq!(kept.len(), len);
@@ -181,7 +182,7 @@ mod tests {
         let source = directory.path().join("holes");
         let destination = directory.path().join("kept");
         File::create(&source).unwrap().set_len(20 << 20).unwrap();
-        copy(&source, &destination).unwrap();
+        copy(&source, &destination, None).unwrap();
         assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&destination).unwrap());
     }
 
@@ -235,7 +236,7 @@ mod tests {
         if extents.iter().map(|&(start, end)| end - start).sum::<u64>() > 64 << 20 {
             return;
         }
-        copy(&source, &destination).unwrap();
+        copy(&source, &destination, None).unwrap();
         let kept = File::open(destination).unwrap();
         assert_eq!(kept.metadata().unwrap().len(), offset + 8192);
         let mut bytes = [0; 11];

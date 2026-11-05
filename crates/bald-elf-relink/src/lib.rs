@@ -312,7 +312,7 @@ pub fn complete(
         timer,
     );
     let Some(result) = result else {
-        if cfg!(target_os = "linux") && plan.replace.is_some() && bald_output_retain::restored(output) {
+        if cfg!(target_os = "linux") && plan.replace.is_some() && bald_output_retain::restored(cache.read(), output) {
             transaction.staging().prefer_fresh_sparse();
         }
         cache.read().recover();

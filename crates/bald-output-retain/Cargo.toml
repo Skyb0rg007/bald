@@ -21,6 +21,8 @@ bald-input-name = { path = "../bald-input-name" }
 workspace = true
 
 [dev-dependencies]
+bald-env = { path = "../bald-env" }
+bald-input-storage = { path = "../bald-input-storage" }
 bald-output-digest = { path = "../bald-output-digest" }
 tempfile.workspace = true
 

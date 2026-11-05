@@ -15,6 +15,8 @@ mod linux;
 mod seal;
 pub mod side;
 
+use bald_input_cache_format::CacheOutputIdentity;
+use bald_input_cache_state::{CacheRead, mark_output_restored, output_restored};
 use std::path::{Path, PathBuf};
 
 const HAS_CLONE_BACKEND: bool = cfg!(any(target_vendor = "apple", windows, target_os = "linux"));
@@ -42,15 +44,27 @@ fn clone(from: &Path, to: &Path) -> bool {
     std::fs::hard_link(from, to).is_ok()
 }
 
-/// An independent copy keeping the source's modification time: the kept
-/// copy's own stamp then guards it like any other.
 #[cfg(target_os = "linux")]
 fn clone(from: &Path, to: &Path) -> bool {
-    let copied = linux::copy(from, to);
+    clone_sealed(from, to, None)
+}
+
+/// An independent copy keeping the source's modification time: the kept
+/// copy's own stamp then guards it like any other. `seal` is the content
+/// seal the link that released `from` published for it.
+#[cfg(target_os = "linux")]
+fn clone_sealed(from: &Path, to: &Path, seal: Option<CacheOutputIdentity>) -> bool {
+    let copied = linux::copy(from, to, seal);
     if copied.is_err() {
         let _ = std::fs::remove_file(to);
     }
     copied.is_ok()
+}
+
+/// Only Linux captures a published seal; elsewhere the copy needs none.
+#[cfg(not(target_os = "linux"))]
+fn clone_sealed(from: &Path, to: &Path, _seal: Option<CacheOutputIdentity>) -> bool {
+    clone(from, to)
 }
 
 #[cfg(not(any(target_vendor = "apple", windows, target_os = "linux")))]
@@ -90,7 +104,7 @@ fn stamp_path(kept: &Path) -> PathBuf {
 }
 
 /// Copy `output` to `kept` and record the copy's stamp beside it.
-fn keep(output: &Path, kept: &Path) {
+fn keep(output: &Path, kept: &Path, seal: Option<CacheOutputIdentity>) {
     // A null link leaves the output, or the copy restored from `kept`, as
     // it was; only Windows' hard link is free to remake.
     let identity = |path: &Path| bald_input_cache_io::stat_path(path).map(|(_, id)| (id.size, id.mtime_ns));
@@ -100,7 +114,7 @@ fn keep(output: &Path, kept: &Path) {
     let stamp_at = stamp_path(kept);
     let _ = std::fs::remove_file(&stamp_at);
     let _ = std::fs::remove_file(kept);
-    if clone(output, kept)
+    if clone_sealed(output, kept, seal)
         && !cfg!(windows)
         && stamp(kept).is_none_or(|bytes| std::fs::write(&stamp_at, bytes).is_err())
     {
@@ -121,7 +135,7 @@ fn intact(kept: &Path) -> bool {
 /// Keep a copy of `output` beside `cache`, replacing any older one. Where
 /// a copy would cost a full write, there is none.
 pub fn retain(output: &Path, cache: &Path) {
-    keep(output, &path_beside(cache));
+    keep(output, &path_beside(cache), None);
 }
 
 /// Capture a content-hash build ID before releasing rustc/Cargo. A later hard
@@ -149,25 +163,33 @@ pub fn restore(output: &Path, cache: &Path, expected: bald_input_name::MetadataI
     let Some((metadata, identity)) = bald_input_cache_io::stat_path(&kept) else {
         return false;
     };
-    let restored = metadata.is_file()
+    metadata.is_file()
         && identity.size == expected.size
         && identity.mtime_ns == expected.mtime_ns
         && (!cfg!(windows) || identity == expected)
         && intact(&kept)
-        && put_back(&kept, output);
-    if restored && let Ok(mut last) = RESTORED.lock() {
-        *last = Some(output.to_path_buf());
+        && put_back(&kept, output)
+}
+
+/// `restore`, remembered in `link`'s cache session for `restored`.
+pub fn restore_in_link(
+    link: CacheRead<'_>,
+    output: &Path,
+    cache: &Path,
+    expected: bald_input_name::MetadataIdentity,
+) -> bool {
+    let restored = restore(output, cache, expected);
+    if restored {
+        mark_output_restored(link);
     }
     restored
 }
 
-/// The output this process last restored.
-static RESTORED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-
-/// Whether this process restored `output`: a later proof in the same link
-/// then knows the file there is the cached output, though a copy of it.
-pub fn restored(output: &Path) -> bool {
-    RESTORED.lock().is_ok_and(|last| last.as_deref() == Some(output))
+/// Whether this link restored `output`: a later proof in the same link then
+/// knows the file there is the cached output, though a copy of it. Another
+/// link in this process, even for the same output, does not.
+pub fn restored(link: CacheRead<'_>, output: &Path) -> bool {
+    output_restored(link, output)
 }
 
 /// Restore `kept` at `output`. Linux moves it there rather than copy the
@@ -197,7 +219,7 @@ pub fn forget(cache: &Path) {
 
 /// Keep a copy of a side output, such as a PDB, beside `cache` under `suffix`.
 pub fn retain_side(output: &Path, cache: &Path, suffix: &str) {
-    keep(output, &bald_input_cache_io::side_file(cache, suffix));
+    keep(output, &bald_input_cache_io::side_file(cache, suffix), None);
 }
 
 /// Put a side output's kept copy back at `output` if it is gone. The caller
