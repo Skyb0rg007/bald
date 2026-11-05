@@ -191,11 +191,15 @@ fn lld_ignores_collect2_plugin_routing_but_keeps_llvm_options() {
 }
 
 #[test]
-fn gnu_no_pie_selects_executable_but_retains_relocatable_conflicts() {
+fn gnu_no_pie_replaces_relocatable_like_any_other_output_type() {
+    // GNU ld keeps one output type: -no-pie replaces -r, so a later -pie
+    // only replaces a position-dependent executable.
     assert_eq!(gnu(&["-r", "-no-pie", "a.o"]).elf.output_kind, OutputKind::Executable);
     assert_eq!(gnu(&["-no-pie", "-r", "a.o"]).elf.output_kind, OutputKind::Relocatable);
+    assert_eq!(gnu(&["-r", "-no-pie", "-pie", "a.o"]).elf.output_kind, OutputKind::Pie);
     for argv in [
-        &["-r", "-no-pie", "-pie", "a.o"][..],
+        &["-r", "-pie", "a.o"][..],
+        &["-r", "-no-pie", "-r", "-pie", "a.o"],
         &["-r", "-shared", "a.o"],
         &["-shared", "-r", "-no-pie", "a.o"],
         &["-pie", "-r", "-no-pie", "a.o"],

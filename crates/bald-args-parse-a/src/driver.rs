@@ -132,7 +132,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // position-dependent executable (lld refuses -shared -pie, and
         // ignores -no-pie beside -shared).
         "-pie" | "--pic-executable" => {
-            if !state.common.lld && state.common.relocatable_seen {
+            if !state.common.lld && state.common.relocatable {
                 bail!("-r and -pie may not be used together");
             }
             state.elf_layout.pie = true;

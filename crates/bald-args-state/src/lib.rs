@@ -235,7 +235,6 @@ pub struct CommonState {
     pub thumb_entry: bool,
     pub entry_from_script: bool,
     pub relocatable: bool,
-    pub relocatable_seen: bool,
     pub chroot: Option<PathBuf>,
     /// `-v`/`-V`: print the version, then link any inputs named.
     pub print_version: bool,
@@ -722,7 +721,6 @@ impl Default for CommonState {
             entry_from_script: false,
             entry_native: None,
             relocatable: false,
-            relocatable_seen: false,
             chroot: None,
             print_version: false,
             lld: false,

@@ -424,7 +424,6 @@ fn build_common_args<'arg>(
         llvm_grammar: _,
         cross_driver_options: _,
         information: _,
-        relocatable_seen: _,
     } = state;
     CommonArgs {
         inputs,
