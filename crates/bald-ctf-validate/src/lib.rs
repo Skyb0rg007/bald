@@ -281,23 +281,27 @@ enum Terminal {
 /// Collapse single-reference aliases once, in linear time, using an explicit
 /// path. Cyclic aliases remain valid graphs, but cannot stand in for a scalar.
 fn terminals(nodes: &[(usize, usize, &Type)], resolver: &Resolver<'_>) -> Result<Vec<Terminal>> {
-    let mut result = vec![Terminal::Cycle; nodes.len()];
-    let mut state = vec![0_u8; nodes.len()];
+    #[derive(Clone, Copy)]
+    enum Visit {
+        Unvisited,
+        OnPath,
+        Done(Terminal),
+    }
+    let mut state = vec![Visit::Unvisited; nodes.len()];
     let mut path = Vec::new();
     for start in 0..nodes.len() {
-        if state[start] == 2 {
+        if let Visit::Done(_) = state[start] {
             continue;
         }
         path.clear();
         let mut current = start;
         let terminal = loop {
-            if state[current] == 2 {
-                break result[current];
+            match state[current] {
+                Visit::Done(terminal) => break terminal,
+                Visit::OnPath => break Terminal::Cycle,
+                Visit::Unvisited => {}
             }
-            if state[current] == 1 {
-                break Terminal::Cycle;
-            }
-            state[current] = 1;
+            state[current] = Visit::OnPath;
             path.push(current);
             let (di, _, ty) = nodes[current];
             let next = match ty.kind {
@@ -326,11 +330,16 @@ fn terminals(nodes: &[(usize, usize, &Type)], resolver: &Resolver<'_>) -> Result
             current = next;
         };
         for &node in &path {
-            result[node] = terminal;
-            state[node] = 2;
+            state[node] = Visit::Done(terminal);
         }
     }
-    Ok(result)
+    Ok(state
+        .into_iter()
+        .map(|visit| match visit {
+            Visit::Done(terminal) => terminal,
+            Visit::Unvisited | Visit::OnPath => Terminal::Cycle,
+        })
+        .collect())
 }
 
 fn scalar(encoding: u32, size: u64, float: bool) -> Result<()> {
