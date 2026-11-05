@@ -192,7 +192,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                 if let Some(seed) = file_seeds.get_mut(*position) {
                     seed.definitions.push(bald_resolve_extract_seeds::DefinitionSeed::new(
                         target.as_match(&lazy),
-                        bald_resolve_extract_queue::REAL_DEF,
+                        bald_resolve_lazy_table::Definition::Real,
                     ));
                 }
             } else if *position < files.len() {

@@ -1,6 +1,6 @@
 use bald_input_name::{NameHashContext, name_bytes_hash, name_confirm};
 use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
-use bald_resolve_extract_queue::REAL_DEF;
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::build_lazy_table;
 use bald_resolve_map_walk::MapWalk;
 use std::sync::atomic::Ordering;
@@ -54,7 +54,7 @@ fn serial_and_parallel_common_collection_preserve_full_map_history() {
                     }
                     let lazy = build_lazy_table(keys, &files, &counts);
                     let entry = lazy.entry_by_name(keys, b"shared").unwrap();
-                    entry.state(&lazy).store(REAL_DEF, Ordering::Relaxed);
+                    entry.state(&lazy).store(Definition::Real as u8, Ordering::Relaxed);
                     let entries = [Some(entry)];
                     let members = |index: usize| {
                         let member = if has_common && index == count - 1 { &common } else { &definition };

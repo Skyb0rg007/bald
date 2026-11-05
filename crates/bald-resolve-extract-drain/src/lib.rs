@@ -5,11 +5,12 @@ use anyhow::Result;
 use bald_input_types::LazySym;
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provides};
 use bald_resolve_extract_members::symbols::{append_references, raise_and_record_definitions, raise_definitions};
-use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, ReadDefinition, WEAK_DEF};
+use bald_resolve_extract_queue::{Cause, QueueEntry, ReadDefinition};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_waiting::scan::Waiting;
 use bald_resolve_lazy_buffers::seen::DefinitionSet;
 use bald_resolve_lazy_providers::MemberIndex;
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_scan_order::Visit;
 use std::collections::BTreeSet;
@@ -309,7 +310,7 @@ where
         if entry.upgrade_common && chosen.map_walk.skipped(key, entry.target()) {
             if order.grouped(entry.target())
                 && chosen.group_passes.active()
-                && entry.entry.definition_state(lazy) == COMMON_DEF
+                && entry.entry.definition_state(lazy) == Definition::Common
             {
                 pending.push((visit.next_group_pass(), 0), entry.target(), position);
             }
@@ -440,7 +441,7 @@ where
         if chosen.strong_before(lazy.order(), entry.entry, lazy.order().read(entry.target())) {
             return none;
         }
-        if entry.entry.definition_state(lazy) != COMMON_DEF {
+        if entry.entry.definition_state(lazy) != Definition::Common {
             // A member another upgrade took defines the name: GNU ld's scan
             // may reach this one's archive first.
             if entry.member.is_some_and(|m| !live[m.index()]) {
@@ -485,7 +486,7 @@ where
                 raise_and_record_definitions(lazy, symbols, |definition, state| {
                     let key = definition.key();
                     let duplicate = definition.dup();
-                    if definition.multi() || (duplicate && state == WEAK_DEF) {
+                    if definition.multi() || (duplicate && state == Definition::Weak) {
                         chosen.claim_ordered_name(order, member, key, claim);
                     }
                     recorded.insert(key);
@@ -687,7 +688,10 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
     let risen: FxHashSet<usize> = found
         .par_iter()
         .flat_map_iter(|(entries, _)| {
-            entries.iter().filter(|entry| entry.entry.definition_state(lazy) != NO_DEF).map(|entry| entry.entry.key())
+            entries
+                .iter()
+                .filter(|entry| entry.entry.definition_state(lazy) != Definition::None)
+                .map(|entry| entry.entry.key())
         })
         .collect();
     if risen.is_empty() {

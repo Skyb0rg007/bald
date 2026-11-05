@@ -86,7 +86,7 @@ impl<'link> GroupPasses<'link> {
             };
             if (matches!(symbol, LazySym::Common(_))
                 || self.flags.get(name).is_some_and(|flags| flags & WEAK_ONLY != 0)
-                || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                || entry.is_none_or(|entry| !entry.definition_state(lazy).is_defined()))
                 && self.reference(name, u8::from(matches!(symbol, LazySym::Common(_))))
             {
                 self.changed.insert(visit.group_pass());

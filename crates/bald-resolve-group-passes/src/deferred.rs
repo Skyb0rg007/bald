@@ -84,7 +84,7 @@ impl<'link> GroupPasses<'link> {
                 LazySym::StrongUndef(name) => {
                     // Freeze the lazy state at extraction time. Weak-only
                     // promotion still depends on the preceding replayed flags.
-                    let kind = if entry.is_none_or(|entry| entry.definition_state(lazy) == 0) { 0 } else { 5 };
+                    let kind = if entry.is_none_or(|entry| !entry.definition_state(lazy).is_defined()) { 0 } else { 5 };
                     add(rename(name).unwrap_or(name), kind);
                 }
                 LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => {}

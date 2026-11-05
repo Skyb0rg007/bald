@@ -1,6 +1,6 @@
 use bald_input_name::{NameHashContext, name_bytes_hash, name_confirm};
 use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
-use bald_resolve_extract_queue::REAL_DEF;
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::build_lazy_table;
 use bald_resolve_map_walk::MapWalk;
 use std::cell::Cell;
@@ -75,7 +75,7 @@ fn common_history_keeps_all_provider_members_and_skips_unrelated_archives() {
                 .map(|meta| meta.iter().map(|meta| lazy.entry(meta.h, meta.c, meta.len as usize)).collect())
                 .collect();
             let common = lazy.entry_by_name(keys, b"common").unwrap();
-            common.state(&lazy).store(REAL_DEF, Ordering::Relaxed);
+            common.state(&lazy).store(Definition::Real as u8, Ordering::Relaxed);
             let calls: Vec<_> = (0..files.len()).map(|_| Cell::new(0)).collect();
             let tracked_members = |index: usize| {
                 calls[index].set(calls[index].get() + 1);

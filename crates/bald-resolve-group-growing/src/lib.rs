@@ -197,7 +197,9 @@ impl<'link> GrowingPasses<'link> {
             let hash = hash(index, name, renamed);
             if lazy.may_query(hash) {
                 let flags = self.state(hash, Cow::Borrowed(name));
-                if (common || *flags & WEAK_ONLY != 0 || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                if (common
+                    || *flags & WEAK_ONLY != 0
+                    || entry.is_none_or(|entry| !entry.definition_state(lazy).is_defined()))
                     && note_reference(flags, u8::from(common))
                 {
                     self.changed.insert(visit.group_pass());
@@ -212,7 +214,7 @@ impl<'link> GrowingPasses<'link> {
             !lazy.filters_definitions()
                 || symbols.iter().zip(entries).enumerate().all(|(i, (s, e))| {
                     !matches!(s, LazySym::Def(_) | LazySym::StrongDef(_))
-                        || e.is_some_and(|e| e.regular_state(lazy) != 0)
+                        || e.is_some_and(|e| e.regular_state(lazy).is_defined())
                         || metadata.get(i).is_some_and(|m| lazy.definition_is_unused(m))
                 })
         );

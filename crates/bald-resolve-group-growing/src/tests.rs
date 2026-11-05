@@ -95,7 +95,10 @@ fn closed_queries_prune_unused_definitions_without_losing_renamed_weak_history()
             if matches!(s, LazySym::Def(_) | LazySym::StrongDef(_))
                 && let Some(entry) = entry
             {
-                bald_resolve_lazy_table::raise_definition_state(entry.state(&lazy), 3);
+                bald_resolve_lazy_table::raise_definition_state(
+                    entry.state(&lazy),
+                    bald_resolve_lazy_table::Definition::Real,
+                );
             }
             entry
         })

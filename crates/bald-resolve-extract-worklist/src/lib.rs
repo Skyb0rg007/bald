@@ -6,10 +6,11 @@ use bald_input_types::FileId;
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::{Chosen, DrainOrder};
 use bald_resolve_extract_queue::ReadDefinition;
-use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
+use bald_resolve_extract_queue::{Cause, QueueEntry};
 use bald_resolve_extract_seeds::FileSeed;
 use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::WhyReferrer;
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::{name_confirm, name_hash};
 use rayon::prelude::*;
@@ -92,7 +93,7 @@ pub fn read_definitions<'table>(
                 symbol: 0,
                 reference: false,
                 state: if seed.dso { entry.shared_state(lazy) } else { entry.state(lazy) },
-                value: if seed.dso && lazy.order().is_lld() { REAL_DEF } else { WEAK_DEF },
+                value: if seed.dso && lazy.order().is_lld() { Definition::Real } else { Definition::Weak },
             });
         }
         if !seed.dso {
@@ -102,7 +103,7 @@ pub fn read_definitions<'table>(
                     symbol: 0,
                     reference: false,
                     state: entry.state(lazy),
-                    value: REAL_DEF,
+                    value: Definition::Real,
                 });
             }
         }
@@ -195,7 +196,7 @@ pub fn drop_defined_command_line_seeds(
     let keep: Vec<bool> = roots
         .iter()
         .map(|entry| {
-            entry.entry.definition_state(lazy) == NO_DEF
+            entry.entry.definition_state(lazy) == Definition::None
                 && !needed.contains(&entry.entry.key())
                 && !shadows.hides_root(entry, lazy.order())
         })
@@ -295,10 +296,10 @@ pub fn queue_file_seeds<'link, 'table>(
 #[inline]
 pub fn keeps_seed(lazy: &LazyTable, entry: &QueueEntry<'_>) -> bool {
     if entry.local {
-        return entry.entry.regular_state(lazy) == NO_DEF;
+        return entry.entry.regular_state(lazy) == Definition::None;
     }
     let state = entry.entry.definition_state(lazy);
-    if entry.upgrade_common { state != REAL_DEF } else { state == NO_DEF }
+    if entry.upgrade_common { state != Definition::Real } else { state == Definition::None }
 }
 
 #[cfg(test)]

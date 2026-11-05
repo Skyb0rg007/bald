@@ -1,7 +1,8 @@
 //! Archive provider choices and where GNU scan order may choose another.
 pub mod reasons;
 use bald_input_types::{GsymMeta, LazySym};
-use bald_resolve_extract_queue::{NO_DEF, QueueEntry};
+use bald_resolve_extract_queue::QueueEntry;
+use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -318,7 +319,7 @@ impl<'tracking> Chosen<'tracking> {
             return;
         }
         let pick = *self.lld_picks.entry(name.key()).or_insert(member);
-        if pick != member || name.definition_state(lazy) != NO_DEF {
+        if pick != member || name.definition_state(lazy) != Definition::None {
             *self.lld_conflict.get_mut() = true;
         }
     }
@@ -609,7 +610,7 @@ impl<'tracking> Chosen<'tracking> {
     #[inline]
     pub fn admits(&mut self, lazy: &LazyTable, entry: &QueueEntry<'_>, member: usize) -> bool {
         let order = lazy.order();
-        if entry.entry.dup() && (entry.upgrade_common || entry.entry.definition_state(lazy) != NO_DEF) {
+        if entry.entry.dup() && (entry.upgrade_common || entry.entry.definition_state(lazy) != Definition::None) {
             self.note_redefined(order, member);
         }
         if entry.upgrade_common || !entry.entry.multi() {
@@ -718,7 +719,7 @@ impl<'tracking> Chosen<'tracking> {
                         if matches!(symbol, LazySym::Def(_))
                             && !metadata.get(index).is_some_and(|m| m.flags & GsymMeta::GROUPED_DEFINITION != 0)
                         {
-                            1 + u8::from(entry.regular_state(lazy) == NO_DEF)
+                            1 + u8::from(entry.regular_state(lazy) == Definition::None)
                         } else {
                             0
                         },

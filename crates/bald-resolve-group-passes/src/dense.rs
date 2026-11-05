@@ -123,7 +123,9 @@ impl<'link> DensePasses<'link> {
             if let Some(id) = self.find(confirm, name) {
                 let flags = &mut self.states[id].flags;
                 let common = matches!(symbol, LazySym::Common(_));
-                if (common || *flags & WEAK_ONLY != 0 || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                if (common
+                    || *flags & WEAK_ONLY != 0
+                    || entry.is_none_or(|entry| !entry.definition_state(lazy).is_defined()))
                     && note_reference(flags, u8::from(common))
                 {
                     self.changed.insert(visit.group_pass());
@@ -171,7 +173,9 @@ impl<'link> DensePasses<'link> {
         for &(id, symbol, common) in &actions.references {
             if let Some(entry) = entries.get(symbol) {
                 let flags = &mut self.states[id].flags;
-                if (common || *flags & WEAK_ONLY != 0 || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
+                if (common
+                    || *flags & WEAK_ONLY != 0
+                    || entry.is_none_or(|entry| !entry.definition_state(lazy).is_defined()))
                     && note_reference(flags, u8::from(common))
                 {
                     grew = true;

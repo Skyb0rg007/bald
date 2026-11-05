@@ -4,7 +4,7 @@ use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_group_growing::GrowingPasses;
 use bald_resolve_group_passes::GroupPasses;
-use bald_resolve_lazy_table::{build_lazy_table, raise_definition_state};
+use bald_resolve_lazy_table::{Definition, build_lazy_table, raise_definition_state};
 use bald_resolve_scan_order::Visit;
 
 struct Input<'a> {
@@ -42,7 +42,7 @@ fn transition(growing_only: bool) {
     assert!(!growing.allows(next));
     // The ordered member has not read this provider. Its state may already
     // be raised by another speculative choice, which is replayed separately.
-    raise_definition_state(entry.state(&lazy), 3);
+    raise_definition_state(entry.state(&lazy), Definition::Real);
     original.extracted(&lazy, first, &strong, &[Some(entry)], &|_| None);
     growing.extracted(&lazy, first, &strong, &metadata, &[Some(entry)], &|_| None);
     if growing_only {
@@ -111,7 +111,7 @@ fn dense_prepared_member_actions_preserve_the_transition() {
     tracker.seed(&files, &lazy, &[], keys, &|_| None);
     assert!(tracker.allows(first));
     assert!(!tracker.allows(next));
-    raise_definition_state(entry.state(&lazy), 3);
+    raise_definition_state(entry.state(&lazy), Definition::Real);
     tracker.extracted(&lazy, (2, first), &strong, &hook_meta, &[Some(entry)], &|_| None);
     assert!(tracker.allows(next));
 }

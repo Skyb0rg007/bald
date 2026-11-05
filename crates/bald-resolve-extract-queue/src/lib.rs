@@ -4,13 +4,7 @@
 pub mod order;
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_providers::MemberIndex;
-use bald_resolve_lazy_table::{EntryRef, LazyTable};
-
-/// Definition states, in the order a definition overrides another.
-pub const NO_DEF: u8 = 0;
-pub const WEAK_DEF: u8 = 1;
-pub const COMMON_DEF: u8 = 2;
-pub const REAL_DEF: u8 = 3;
+use bald_resolve_lazy_table::{Definition, EntryRef, LazyTable};
 
 pub type Cause<'link> = (&'link [u8], WhyReferrer);
 
@@ -22,7 +16,7 @@ pub struct ReadDefinition<'table> {
     pub input: usize,
     pub state: &'table std::sync::atomic::AtomicU8,
     pub symbol: u32,
-    pub value: u8,
+    pub value: Definition,
     pub reference: bool,
 }
 impl ReadDefinition<'_> {
@@ -112,7 +106,7 @@ impl<'table> QueueEntry<'table> {
     #[inline]
     pub fn settled(&self, lazy: &LazyTable) -> bool {
         let state = if self.local { self.entry.regular_state(lazy) } else { self.entry.definition_state(lazy) };
-        self.blocked || (self.after_provider && state != NO_DEF)
+        self.blocked || (self.after_provider && state.is_defined())
     }
 }
 
