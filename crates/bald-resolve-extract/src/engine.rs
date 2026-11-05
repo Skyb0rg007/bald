@@ -309,10 +309,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     chosen.restart_on_conflict |= chosen.lld_watch;
     let mut selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     if ld_lld && chosen.lld_conflict() {
-        lazy.reset_states();
-        if let Some(records) = why.as_deref_mut() {
-            records.truncate(recorded);
-        }
+        forget_attempt(&lazy, why.as_deref_mut(), recorded);
         let mut chosen = Chosen::default();
         chosen.lld_order = true;
         if load_order {
@@ -321,19 +318,13 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
     if !ld_lld && !chosen.in_order() && (chosen.contested() || !selected.order.is_sorted()) {
-        lazy.reset_states();
-        if let Some(records) = why.as_deref_mut() {
-            records.truncate(recorded);
-        }
+        forget_attempt(&lazy, why.as_deref_mut(), recorded);
         chosen = ordered_gnu();
         selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
     if !ld_lld && held::requires_replay(name_hash_keys, files, &file_seeds, &selected.live, &mut scan.clone()) {
         let live = selected.live.clone();
-        lazy.reset_states();
-        if let Some(records) = why.as_deref_mut() {
-            records.truncate(recorded);
-        }
+        forget_attempt(&lazy, why.as_deref_mut(), recorded);
         chosen = ordered_gnu();
         let replay = Link { demand_live: Some(&live), ..link };
         selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
@@ -360,10 +351,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             ) {
                 continue;
             }
-            lazy.reset_states();
-            if let Some(records) = why.as_deref_mut() {
-                records.truncate(recorded);
-            }
+            forget_attempt(&lazy, why.as_deref_mut(), recorded);
             let rebound = resolve_lazy_members(
                 files,
                 MemberResolver {
@@ -427,6 +415,15 @@ struct Link<'a, 'link, 'table, T, R> {
     archive_bytes: usize,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
 }
+/// Undo an extraction attempt before the next one: every lazy member reads
+/// as unextracted again, and the attempt's explanation records are dropped.
+fn forget_attempt(lazy: &LazyTable, why: Option<&mut Vec<WhyExtract<'_>>>, recorded: usize) {
+    lazy.reset_states();
+    if let Some(records) = why {
+        records.truncate(recorded);
+    }
+}
+
 fn extract<'link, 'table, T, R>(
     link: &Link<'_, 'link, 'table, T, R>,
     lazy: &'table LazyTable,
