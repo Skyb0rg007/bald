@@ -27,15 +27,24 @@ pub struct Parser<'a> {
     pub tagging: bool,
     pub try_template_args: bool,
     is_conversion: bool,
-    /// 1 to try `sr`'s current spelling, -1 once tried, 0 for the old one.
-    pub unresolved_state: i8,
+    pub unresolved_spelling: UnresolvedSpelling,
     hooks: Hooks,
     pub budget: bald_stack_work::Budget,
+}
+/// Which spelling `sr` qualifiers are read with. libiberty tries the
+/// current `sr1AE1x` first and retries with the old `sr1A1x` only when that
+/// spelling was used and the name then failed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum UnresolvedSpelling {
+    Current,
+    /// The current spelling has been used by this attempt.
+    CurrentUsed,
+    Old,
 }
 /// The parse failed; the name is not demangled.
 pub type R<T> = Option<T>;
 impl<'a> Parser<'a> {
-    pub fn new(input: &'a [u8], unresolved_state: i8, hooks: Hooks) -> Parser<'a> {
+    pub fn new(input: &'a [u8], unresolved_spelling: UnresolvedSpelling, hooks: Hooks) -> Parser<'a> {
         Parser {
             tree: Tree::new(input),
             pos: 0,
@@ -47,7 +56,7 @@ impl<'a> Parser<'a> {
             try_template_args: true,
             tagging: false,
             is_conversion: false,
-            unresolved_state,
+            unresolved_spelling,
             budget: bald_stack_work::Budget::new(MAX_DEPTH),
             hooks,
         }
