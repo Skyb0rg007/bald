@@ -299,8 +299,11 @@ pub fn finish_link_expanded<'link>(
     // The LLD rank replay reads no resolution state, and the passes below
     // keep the global identities and file maps it finishes from: overlap it.
     let rank_plan = args.elf.linking.ld_lld.then(|| {
+        // `--wrap` resolves a file's symbol to another name's global.
+        let direct = args.elf.dynamic.wrap.is_empty().then_some(&files[..]);
         bald_symbol_insertion::plan(
             &resolution,
+            direct,
             (args.elf.diagnostics.trace_symbols.iter().map(|s| s.as_bytes()))
                 .chain(undefined.iter().map(|s| s.as_ref())),
             &lld_symbol_names,

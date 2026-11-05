@@ -39,7 +39,44 @@ fn kind(undefined: bool, weak: bool) -> Insertion {
 /// (input position, name, insertion kind, the name's parse-time hashes);
 /// a 32-bit position keeps millions of these at 32 bytes.
 pub type Name<'a> = (u32, &'a [u8], Insertion, Option<&'a GsymMeta>);
-pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'a>]) -> Vec<Name<'a>> {
+/// An inserted name's input position and kind: what the replay reads.
+type Entry = (u32, Insertion);
+
+/// The names lld inserts, in input order. An input object's names are its
+/// own global symbols, which resolution maps to globals already: those stay
+/// unmaterialized (`Part::Object`) until `plan` reads their globals.
+#[derive(Default)]
+pub struct Insertions<'a> {
+    names: Vec<Name<'a>>,
+    parts: Vec<Part<'a>>,
+}
+
+#[derive(Clone)]
+enum Part<'a> {
+    /// A run of `Insertions::names`.
+    Names(std::ops::Range<usize>),
+    /// An input object at this position.
+    Object(u32, FileRef<'a>),
+}
+
+impl<'a> Part<'a> {
+    fn len(&self) -> usize {
+        match self {
+            Part::Names(range) => range.len(),
+            Part::Object(_, file) => file.symbols.len() - file.first_global,
+        }
+    }
+}
+
+impl<'a> Insertions<'a> {
+    /// Names already materialized, in input order.
+    pub fn from_names(names: Vec<Name<'a>>) -> Self {
+        let parts = if names.is_empty() { Vec::new() } else { vec![Part::Names(0..names.len())] };
+        Self { names, parts }
+    }
+}
+
+pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'a>]) -> Insertions<'a> {
     use rayon::prelude::*;
     // Only the first member of an indexed archive contributes, with the
     // whole index: decide that in input order, then collect in parallel.
@@ -71,65 +108,76 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
             }
         })
         .collect();
-    // Millions of names: count each input's first, then write every input's
-    // names straight into its own slice of the result, in parallel. Indexed
-    // archives, few and costly to split, are materialized while counting.
-    enum Part<'a> {
-        Count(usize),
+    // Count each other input's names first, then write them straight into
+    // its own slice of the result, in parallel. Indexed archives, few and
+    // costly to split, are materialized while counting.
+    enum Pending<'a> {
+        Counted(usize),
         Names(Vec<Name<'a>>),
+        Object,
+    }
+    impl Pending<'_> {
+        fn len(&self) -> usize {
+            match self {
+                Pending::Counted(count) => *count,
+                Pending::Names(names) => names.len(),
+                Pending::Object => 0,
+            }
+        }
     }
     let defines = |s: &LazySym<'_>| matches!(s, LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_));
-    let parts: Vec<Part<'a>> = (raw.par_iter().zip(&sources).enumerate())
+    let counts: Vec<Pending<'a>> = (raw.par_iter().zip(&sources).enumerate())
         .map(|(position, (unit, source))| match (unit, source) {
-            (_, Source::Skip) | (RawInput::Lto(_), Source::Own) => Part::Count(0),
+            (_, Source::Skip) | (RawInput::Lto(_), Source::Own) => Pending::Counted(0),
             (_, Source::Index(archive)) => {
                 let position = u32::try_from(position).expect("fewer than 2^32 inputs");
-                Part::Names(
+                Pending::Names(
                     (storage.archive_symbols(archive).into_iter().flatten())
                         .map(|name| (position, name, Insertion::Lazy, None))
                         .collect(),
                 )
             }
-            (RawInput::Object(file), Source::Own) => Part::Count(file.symbols.len() - file.first_global),
-            (RawInput::Member(member), Source::Own) => Part::Count(member.syms.iter().filter(|s| defines(s)).count()),
-            (RawInput::Dso(dso), Source::Own) => Part::Count(dso.defs.len()),
+            (RawInput::Object(_), Source::Own) => Pending::Object,
+            (RawInput::Member(member), Source::Own) => {
+                Pending::Counted(member.syms.iter().filter(|s| defines(s)).count())
+            }
+            (RawInput::Dso(dso), Source::Own) => Pending::Counted(dso.defs.len()),
         })
         .collect();
-    let total = parts.iter().map(|part| match part {
-        Part::Count(count) => *count,
-        Part::Names(names) => names.len(),
-    });
-    let total: usize = total.sum();
+    let total: usize = counts.iter().map(Pending::len).sum();
     let mut out: Vec<Name<'a>> = Vec::with_capacity(total);
     let mut rest = &mut out.spare_capacity_mut()[..total];
-    let mut slots = Vec::with_capacity(parts.len());
-    for part in &parts {
-        let len = match part {
-            Part::Count(count) => *count,
-            Part::Names(names) => names.len(),
-        };
+    let mut slots = Vec::with_capacity(counts.len());
+    let mut parts = Vec::new();
+    let mut at = 0;
+    for (position, (count, unit)) in counts.iter().zip(raw).enumerate() {
+        let len = count.len();
         let (head, tail) = std::mem::take(&mut rest).split_at_mut(len);
         slots.push(head);
         rest = tail;
+        match (count, unit) {
+            (Pending::Object, RawInput::Object(file)) => {
+                let position = u32::try_from(position).expect("fewer than 2^32 inputs");
+                if file.symbols.len() > file.first_global {
+                    parts.push(Part::Object(position, file));
+                }
+            }
+            _ if len != 0 => parts.push(Part::Names(at..at + len)),
+            _ => {}
+        }
+        at += len;
     }
-    (slots.into_par_iter().zip(parts).zip(raw.par_iter().zip(sources)).enumerate()).for_each(
-        |(position, ((slot, part), (unit, source)))| {
+    (slots.into_par_iter().zip(counts).zip(raw.par_iter().zip(sources)).enumerate()).for_each(
+        |(position, ((slot, count), (unit, source)))| {
             let position = u32::try_from(position).expect("fewer than 2^32 inputs");
             let mut written = 0;
             let mut put = |name: Name<'a>| {
                 slot[written].write(name);
                 written += 1;
             };
-            match (part, unit, source) {
-                (Part::Names(names), _, _) => names.into_iter().for_each(&mut put),
-                (Part::Count(_), RawInput::Object(file), Source::Own) => {
-                    let symbols = &file.symbols[file.first_global..];
-                    let meta = |at: usize| file.gsym_meta.get(at).filter(|_| file.gsym_meta.len() == symbols.len());
-                    for (at, s) in symbols.iter().enumerate() {
-                        put((position, file.sym_name(s), kind(s.is_undef(), s.binding() == 2), meta(at)));
-                    }
-                }
-                (Part::Count(_), RawInput::Member(member), Source::Own) => {
+            match (count, unit, source) {
+                (Pending::Names(names), _, _) => names.into_iter().for_each(&mut put),
+                (Pending::Counted(_), RawInput::Member(member), Source::Own) => {
                     let meta = |at: usize| member.meta.get(at).filter(|_| member.meta.len() == member.syms.len());
                     for (at, s) in member.syms.iter().enumerate() {
                         if let LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) = s {
@@ -137,12 +185,14 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
                         }
                     }
                 }
-                (Part::Count(_), RawInput::Dso(dso), Source::Own) => {
+                (Pending::Counted(_), RawInput::Dso(dso), Source::Own) => {
                     let mut defs: Vec<_> = dso.defs.iter().collect();
                     defs.sort_unstable_by_key(|(_, s)| dso.definition_index(s));
                     defs.into_iter().for_each(|(name, _)| put((position, *name, Insertion::Defined, None)));
                 }
-                (Part::Count(_), RawInput::Lto(_), _) | (Part::Count(_), _, Source::Skip | Source::Index(_)) => {}
+                (Pending::Object, _, _)
+                | (Pending::Counted(_), RawInput::Object(_) | RawInput::Lto(_), _)
+                | (Pending::Counted(_), _, Source::Skip | Source::Index(_)) => {}
             }
             assert_eq!(written, slot.len(), "an input's LLD insertion names changed while written");
         },
@@ -150,7 +200,7 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
     // SAFETY: every slot partitions `out`'s first `total` elements and was
     // fully written, as each assertion above checked.
     unsafe { out.set_len(total) };
-    out
+    Insertions { names: out, parts }
 }
 
 const NONE: u32 = u32::MAX;
@@ -167,7 +217,8 @@ pub fn insertion_ranks<'a>(
     members: &[(usize, FileRef<'a>)],
     roots: impl Iterator<Item = &'a [u8]>,
 ) -> Vec<usize> {
-    plan(resolution, leading, names, members, roots).replay(true).finish(resolution)
+    let insertions = Insertions::from_names(names.to_vec());
+    plan(resolution, None, leading, &insertions, members, roots).replay(true).finish(resolution)
 }
 /// `insertion_ranks` with its name lookups done: what the serial member
 /// replay needs, which reads no resolution state, so it can run alongside
@@ -175,7 +226,7 @@ pub fn insertion_ranks<'a>(
 pub struct RankPlan<'m, 'a> {
     table: Table,
     keys: Vec<u32>,
-    names: &'m [Name<'a>],
+    entries: Vec<Entry>,
     members: &'m [(usize, FileRef<'a>)],
     /// Each member's global keys, or `None` when no member replay is needed.
     member_keys: Option<Vec<Vec<u32>>>,
@@ -184,14 +235,20 @@ pub struct RankPlan<'m, 'a> {
 pub struct Replayed {
     table: Table,
 }
+/// `files`, when given, are the resolved inputs: an input object's names
+/// then take the globals resolution stored for its symbols, unless its
+/// names may resolve otherwise than as written (versioned names; callers
+/// pass `None` under `--wrap`).
 pub fn plan<'m, 'a>(
     resolution: &bald_resolve_types::Resolution<'_>,
+    files: Option<&[FileRef<'_>]>,
     leading: impl Iterator<Item = &'a [u8]>,
-    names: &'m [Name<'a>],
+    insertions: &'m Insertions<'a>,
     members: &'m [(usize, FileRef<'a>)],
     roots: impl Iterator<Item = &'a [u8]>,
 ) -> RankPlan<'m, 'a> {
     use rayon::prelude::*;
+    let Insertions { names, parts } = insertions;
     let globals = resolution.globals.len();
     let id = |name: &[u8]| resolution.lookup_idx(name).map_or(NONE, |id| id.index() as u32);
     // Parse-time hashes, when a name has them, spare rehashing millions of
@@ -206,11 +263,78 @@ pub fn plan<'m, 'a>(
     for name in leading {
         table.rank(id(name));
     }
-    let mut keys: Vec<u32> = if rayon::current_num_threads() == 1 {
-        names.iter().map(|&(_, name, _, meta)| hashed(name, meta)).collect()
-    } else {
-        names.par_iter().map(|&(_, name, _, meta)| hashed(name, meta)).collect()
-    };
+    // Resolved objects by their parse-time metadata rows, which an input
+    // object shares with its resolved (possibly edited) copy.
+    let direct: FxHashMap<usize, usize> = (files.into_iter().flatten().enumerate())
+        .filter(|(fi, file)| {
+            let count = file.symbols.len() - file.first_global;
+            count != 0
+                && !file.versioned_globals
+                && file.gsym_meta.len() == count
+                && resolution.file_globals.get(*fi).is_some_and(|ids| ids.len() == count)
+        })
+        .map(|(fi, file)| (file.gsym_meta.as_ptr() as usize, fi))
+        .collect();
+    let total: usize = parts.iter().map(Part::len).sum();
+    let mut keys: Vec<u32> = Vec::with_capacity(total);
+    let mut entries: Vec<Entry> = Vec::with_capacity(total);
+    {
+        let (mut key_rest, mut entry_rest) =
+            (&mut keys.spare_capacity_mut()[..total], &mut entries.spare_capacity_mut()[..total]);
+        let mut slots = Vec::with_capacity(parts.len());
+        for part in parts {
+            let (key_head, key_tail) = std::mem::take(&mut key_rest).split_at_mut(part.len());
+            let (entry_head, entry_tail) = std::mem::take(&mut entry_rest).split_at_mut(part.len());
+            slots.push((part, key_head, entry_head));
+            (key_rest, entry_rest) = (key_tail, entry_tail);
+        }
+        let fill = |(part, keys, entries): (
+            &Part<'a>,
+            &mut [std::mem::MaybeUninit<u32>],
+            &mut [std::mem::MaybeUninit<Entry>],
+        )| {
+            match part {
+                Part::Names(range) => {
+                    for ((key, entry), &(position, name, kind, meta)) in
+                        keys.iter_mut().zip(entries).zip(&names[range.clone()])
+                    {
+                        key.write(hashed(name, meta));
+                        entry.write((position, kind));
+                    }
+                }
+                Part::Object(position, file) => {
+                    let symbols = &file.symbols[file.first_global..];
+                    let meta = (file.gsym_meta.len() == symbols.len()).then_some(file.gsym_meta);
+                    let ids = direct.get(&(file.gsym_meta.as_ptr() as usize)).map(|&fi| &*resolution.file_globals[fi]);
+                    for (at, ((key, entry), symbol)) in keys.iter_mut().zip(entries).zip(symbols).enumerate() {
+                        let meta = meta.map(|meta| &meta[at]);
+                        // A measured length is the name's: parse found its end.
+                        let id = match (ids, meta) {
+                            (Some(ids), Some(meta)) if meta.len != 0 => {
+                                let id = ids[at].index() as u32;
+                                debug_assert_eq!(id, hashed(file.sym_name(symbol), Some(meta)));
+                                id
+                            }
+                            _ => hashed(file.sym_name(symbol), meta),
+                        };
+                        key.write(id);
+                        entry.write((*position, kind(symbol.is_undef(), symbol.binding() == 2)));
+                    }
+                }
+            }
+        };
+        if rayon::current_num_threads() == 1 {
+            slots.into_iter().for_each(fill);
+        } else {
+            slots.into_par_iter().with_min_len(4).for_each(fill);
+        }
+    }
+    // SAFETY: the parts partition both vectors' first `total` elements, and
+    // each part wrote every element of its slices.
+    unsafe {
+        keys.set_len(total);
+        entries.set_len(total);
+    }
     let single_lazy = |members: &[(usize, FileRef<'a>)]| {
         if let [(at, file)] = members
             && let [symbol] = &file.symbols[file.first_global..]
@@ -224,7 +348,7 @@ pub fn plan<'m, 'a>(
         false
     };
     if members.is_empty() || single_lazy(members) {
-        return RankPlan { table, keys, names, members, member_keys: None };
+        return RankPlan { table, keys, entries, members, member_keys: None };
     }
     // A few members can hold most of the globals: split those too.
     let mut member_keys: Vec<Vec<u32>> = members
@@ -262,7 +386,27 @@ pub fn plan<'m, 'a>(
     }
     let interned = |key: u32, name: &[u8]| if key == NONE { extra.get(name).copied().unwrap_or(NONE) } else { key };
     if !extra.is_empty() {
-        keys.par_iter_mut().zip(names).for_each(|(key, &(_, name, _, _))| *key = interned(*key, name));
+        let mut rest = keys.as_mut_slice();
+        let mut slots = Vec::with_capacity(parts.len());
+        for part in parts {
+            let (head, tail) = std::mem::take(&mut rest).split_at_mut(part.len());
+            slots.push((part, head));
+            rest = tail;
+        }
+        slots.into_par_iter().for_each(|(part, keys)| match part {
+            Part::Names(range) => {
+                for (key, &(_, name, _, _)) in keys.iter_mut().zip(&names[range.clone()]) {
+                    *key = interned(*key, name);
+                }
+            }
+            Part::Object(_, file) => {
+                for (key, symbol) in keys.iter_mut().zip(&file.symbols[file.first_global..]) {
+                    if *key == NONE {
+                        *key = interned(*key, file.sym_name(symbol));
+                    }
+                }
+            }
+        });
         member_keys.par_iter_mut().zip(members).for_each(|(keys, (_, file))| {
             for (key, symbol) in keys.iter_mut().zip(&file.symbols[file.first_global..]) {
                 *key = interned(*key, file.sym_name(symbol));
@@ -289,7 +433,7 @@ pub fn plan<'m, 'a>(
             table.slots[key as usize].steering |= DEMANDED;
         }
     }
-    RankPlan { table, keys, names, members, member_keys: Some(member_keys) }
+    RankPlan { table, keys, entries, members, member_keys: Some(member_keys) }
 }
 impl RankPlan<'_, '_> {
     /// Insert `names` in LLD's order, expanding members as their lazy
@@ -297,7 +441,7 @@ impl RankPlan<'_, '_> {
     /// member loading serially and ranks with parallel passes; without it,
     /// one thread does everything, which suits running beside other work.
     pub fn replay(self, parallel: bool) -> Replayed {
-        let RankPlan { mut table, keys, names, members, member_keys } = self;
+        let RankPlan { mut table, keys, entries, members, member_keys } = self;
         let parallel = parallel && rayon::current_num_threads() > 1;
         let Some(member_keys) = member_keys else {
             if parallel && keys.len() < (u32::MAX - 1) as usize {
@@ -307,13 +451,13 @@ impl RankPlan<'_, '_> {
             }
             return Replayed { table };
         };
-        if parallel && epochs::replay(&mut table, &keys, names, members, &member_keys) {
+        if parallel && epochs::replay(&mut table, &keys, &entries, members, &member_keys) {
             return Replayed { table };
         }
         let mut replay =
             IdReplay { members, member_keys: &member_keys, emitted: vec![false; members.len()], pending: Vec::new() };
         let mut next_member = 0;
-        for (&(position, _, kind, _), &key) in names.iter().zip(&keys) {
+        for (&(position, kind), &key) in entries.iter().zip(&keys) {
             let position = position as usize;
             while next_member < members.len() && members[next_member].0 < position {
                 replay.expand(next_member);

@@ -10,7 +10,7 @@
 //! matter. The serial replay then visits only the remaining local events,
 //! records the emitted order as runs, and a parallel first-occurrence pass
 //! ranks those runs exactly as the full serial replay would.
-use super::{DEMANDED, Insertion, LOADS, NONE, Name, Table, kind};
+use super::{DEMANDED, Entry, Insertion, LOADS, NONE, Table, kind};
 use bald_input_types::FileRef;
 use rayon::prelude::*;
 use std::ops::Range;
@@ -48,7 +48,7 @@ struct Replay<'r, 'a> {
 pub(super) fn replay<'a>(
     table: &mut Table,
     keys: &[u32],
-    names: &[Name<'a>],
+    names: &[Entry],
     members: &[(usize, FileRef<'a>)],
     member_keys: &[Vec<u32>],
 ) -> bool {
@@ -95,7 +95,7 @@ pub(super) fn replay<'a>(
     let name_events: Vec<Vec<u32>> = (epochs.par_iter().enumerate())
         .map(|(index, epoch)| {
             (epoch.names.clone())
-                .filter(|&at| classify(keys[at], names[at].2, index as u32, false))
+                .filter(|&at| classify(keys[at], names[at].1, index as u32, false))
                 .map(|at| at as u32)
                 .collect()
         })
@@ -132,7 +132,7 @@ pub(super) fn replay<'a>(
         }
         let mut from = epoch.names.start as u32;
         for &at in events {
-            if let Some(member) = replay.load(keys[at as usize], names[at as usize].2, position) {
+            if let Some(member) = replay.load(keys[at as usize], names[at as usize].1, position) {
                 runs.push(Run { member: NONE, from, to: at + 1 });
                 from = at + 1;
                 replay.expand(member, position, &mut runs);
@@ -160,7 +160,7 @@ pub(super) fn replay<'a>(
 }
 
 /// The epochs, or `None` when the names' positions are not in order.
-fn epochs(names: &[Name<'_>], members: &[(usize, FileRef<'_>)]) -> Option<Vec<Epoch>> {
+fn epochs(names: &[Entry], members: &[(usize, FileRef<'_>)]) -> Option<Vec<Epoch>> {
     // Name groups: one sequential parallel scan, not a search per group,
     // which also proves the positions never decrease.
     let backwards = AtomicBool::new(false);
