@@ -51,7 +51,7 @@ struct Replay<'r, 'a> {
     member_events: Vec<Vec<u32>>,
     emitted: Vec<bool>,
     flags: Vec<u8>,
-    stack: Vec<(usize, usize, u32)>,
+    stack: Vec<(usize, usize)>,
 }
 
 /// Rank the replay with parallel passes, or `false` (leaving `table`
@@ -218,10 +218,13 @@ impl Replay<'_, '_> {
     /// Expand `member` and everything it loads, depth first, as the serial
     /// pending stack does.
     fn expand(&mut self, member: usize, position: usize, runs: &mut Vec<Run>) {
-        self.stack.push((member, 0, 0));
-        while let Some(&(member, next, from)) = self.stack.last() {
+        self.stack.push((member, 0));
+        while let Some(&(member, next)) = self.stack.last() {
             let file = self.members[member].1;
             let symbols = &file.symbols[file.first_global..];
+            if next == 0 && !symbols.is_empty() {
+                runs.push(Run { member: member as u32, from: 0, to: symbols.len() as u32 });
+            }
             let mut loaded = None;
             let mut cursor = next;
             while let Some(&at) = self.member_events[member].get(cursor) {
@@ -229,22 +232,17 @@ impl Replay<'_, '_> {
                 let symbol = &symbols[at as usize];
                 let key = self.member_keys[member][at as usize];
                 if let Some(found) = self.load(key, kind(symbol.is_undef(), symbol.binding() == 2), position) {
-                    loaded = Some((found, at + 1));
+                    loaded = Some(found);
                     break;
                 }
             }
             let top = self.stack.len() - 1;
             match loaded {
-                Some((found, to)) => {
-                    runs.push(Run { member: member as u32, from, to });
-                    self.stack[top] = (member, cursor, to);
-                    self.stack.push((found, 0, 0));
+                Some(found) => {
+                    self.stack[top] = (member, cursor);
+                    self.stack.push((found, 0));
                 }
                 None => {
-                    let to = symbols.len() as u32;
-                    if from < to {
-                        runs.push(Run { member: member as u32, from, to });
-                    }
                     self.stack.pop();
                 }
             }

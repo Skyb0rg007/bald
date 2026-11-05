@@ -3,8 +3,8 @@ use bald_elf_abi::labels::assembler_local;
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_elf_types::{
-    EM_LOONGARCH, EM_PPC, EM_RISCV, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_GROUP,
-    STB_GLOBAL, STB_WEAK, STT_FILE, STT_OBJECT, STT_SECTION,
+    EM_LOONGARCH, EM_PPC, EM_RISCV, R_X86_64_NONE, SHF_ALLOC, SHF_GROUP, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX,
+    SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_OBJECT, STT_SECTION,
 };
 use bald_error::implementation::integer_context as integer;
 use bald_input_storage::LinkStorage;
@@ -718,7 +718,9 @@ pub fn plan<'link>(
                             // sections are the opposite: their reference is
                             // still in the output and still needs a target.
                             let holder_alloc = input_section.sh_flags & SHF_ALLOC != 0;
-                            match (!holder_alloc && !options.lld)
+                            let twin = obj.sections[teff.index()].sh_flags & SHF_GROUP != 0
+                                || obj.section_name(&obj.sections[teff.index()]).starts_with(b".gnu.linkonce.");
+                            match (!holder_alloc && !options.lld && twin)
                                 .then(|| survivors.find(files, placements, fi, teff))
                                 .flatten()
                             {

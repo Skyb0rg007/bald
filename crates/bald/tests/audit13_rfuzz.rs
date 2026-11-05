@@ -167,3 +167,37 @@ fn gnu_partial_gc_does_not_redirect_collected_debug_ranges_to_a_namesake_section
         line.trim()
     );
 }
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn gnu_partial_gc_keeps_array_types_but_final_replacing_script_keeps_its_own_roots() {
+    if !have("gcc") || !have("readelf") {
+        eprintln!("skipping: gcc/readelf missing");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let object = compile(
+        d,
+        "typed.s",
+        ".text\n.global main\nmain: ret\ninit: ret\nfini: ret\npre: ret\nlegacy: ret\n.section .custom_init,\"aw\",@init_array\n.quad init\n.section .custom_fini,\"aw\",@fini_array\n.quad fini\n.section .custom_pre,\"aw\",@preinit_array\n.quad pre\n.section .ctors,\"aw\",@progbits\n.quad legacy\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = write(d, "roots.lds", "SECTIONS { . = 0x400000; .text : { *(.text*) } }\n");
+    for partial in [false, true] {
+        let output = d.join(if partial { "partial.o" } else { "final" });
+        let mut command = Command::new(gnu_ld(d));
+        command.args(["--gc-sections", "-e", "main", "-T"]).arg(&script).arg(&object).arg("-o").arg(&output);
+        if partial {
+            command.args(["-r", "-u", "main"]);
+        }
+        run_ok(&mut command, "GNU script array roots");
+        let sections = run_ok(Command::new("readelf").arg("-SW").arg(&output), "readelf array roots");
+        for (name, kind) in
+            [(".custom_init", "INIT_ARRAY"), (".custom_fini", "FINI_ARRAY"), (".custom_pre", "PREINIT_ARRAY")]
+        {
+            assert_eq!(sections.lines().any(|line| line.contains(name) && line.contains(kind)), partial, "{sections}");
+        }
+        assert!(!sections.contains(".ctors"), "a replacing script has no KEEP for legacy .ctors: {sections}");
+    }
+}

@@ -28,6 +28,7 @@ pub fn finish_link_expanded<'link>(
         lld_symbol_names,
         lld_member_names,
         lto_undefined,
+        lto_ir,
         lazy_definitions,
         early_defined,
         undefined,
@@ -173,7 +174,7 @@ pub fn finish_link_expanded<'link>(
         has_lto: lto.is_some(),
         rpath: rpath_joined.as_deref(),
     })?;
-    let (undefined, force_undefined) = bald_input_script::opening::gc_roots(
+    let (undefined, mut force_undefined) = bald_input_script::opening::gc_roots(
         &args.elf.script.cli_script_order,
         undefined,
         args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty(),
@@ -182,6 +183,7 @@ pub fn finish_link_expanded<'link>(
         args,
         &files,
         bald_script_wrap::roots::wrap_roots(undefined, &args.elf.dynamic.wrap, args.elf.linking.ld_lld),
+        &mut force_undefined,
     );
     let arch = opts.target.arch;
     if !args.elf.linking.ld_lld && bald_elf_link_options::ignores_byte_order(args.elf, arch) {
@@ -204,6 +206,7 @@ pub fn finish_link_expanded<'link>(
         resolution::ResolutionRequest {
             resolve: resolution::ResolveOptions {
                 lto_undefined: &lto_undefined,
+                lto_ir: lto_ir.as_deref(),
                 lazy_definitions: &lazy_definitions,
                 synthetic: bald_layout_bin_names::SyntheticPolicy::new(
                     arch,

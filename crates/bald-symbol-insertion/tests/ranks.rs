@@ -136,3 +136,83 @@ fn selected_member_ranks_its_unindexed_reference_before_the_next_input() {
         assert_eq!(ranks, [0, 1, 2], "workers={workers}");
     }
 }
+
+// Three globals exercise a parent definition after the reference that loads
+// its child; both the serial and epoch replay must insert it before the child.
+fn ranked_object(symbols: &[(&[u8], bool)]) -> Vec<u8> {
+    let sections = b"\0.text\0.symtab\0.strtab\0.shstrtab\0";
+    let mut strings = vec![0];
+    let offsets: Vec<_> = symbols
+        .iter()
+        .map(|(name, _)| {
+            let offset = strings.len() as u32;
+            strings.extend_from_slice(name);
+            strings.push(0);
+            offset
+        })
+        .collect();
+    let sym_size = (symbols.len() + 1) * 24;
+    let str_at = 392 + sym_size;
+    let names_at = str_at + strings.len();
+    let mut bytes = vec![0; names_at + sections.len()];
+    bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    for (at, value) in [(16, 1u16), (18, 62), (52, 64), (58, 64), (60, 5), (62, 4)] {
+        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    for (index, name, kind, offset, size, align) in [
+        (1, 1u32, 1u32, 384u64, 4u64, 4u64),
+        (2, 7, 2, 392, sym_size as u64, 8),
+        (3, 15, 3, str_at as u64, strings.len() as u64, 1),
+        (4, 23, 3, names_at as u64, sections.len() as u64, 1),
+    ] {
+        let at = 64 + index * 64;
+        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
+        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
+        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
+        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
+        bytes[at + 48..at + 56].copy_from_slice(&align.to_le_bytes());
+    }
+    bytes[136..144].copy_from_slice(&6u64.to_le_bytes());
+    bytes[232..236].copy_from_slice(&3u32.to_le_bytes());
+    bytes[236..240].copy_from_slice(&1u32.to_le_bytes());
+    bytes[248..256].copy_from_slice(&24u64.to_le_bytes());
+    for (i, ((_, undefined), offset)) in symbols.iter().zip(offsets).enumerate() {
+        let at = 392 + (i + 1) * 24;
+        bytes[at..at + 4].copy_from_slice(&offset.to_le_bytes());
+        bytes[at + 4] = 0x10;
+        bytes[at + 6..at + 8].copy_from_slice(&u16::from(!undefined).to_le_bytes());
+    }
+    bytes[str_at..names_at].copy_from_slice(&strings);
+    bytes[names_at..].copy_from_slice(sections);
+    bytes
+}
+
+#[test]
+fn nested_member_follows_all_parent_names_with_serial_and_parallel_replay() {
+    for workers in [1, 4] {
+        let ranks = ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
+            let storage = LinkStorage::new();
+            let keys = storage.name_hash().keys();
+            let mut resolution = resolution(keys, &storage);
+            let mut ids: Vec<_> = [b"foo".as_slice(), b"external", b"parent_tail", b"child_tail", b"next"]
+                .into_iter()
+                .map(|name| intern_extra(&mut resolution.shards, &mut resolution.globals, keys, name))
+                .collect();
+            resolution.file_globals.push(&mut ids);
+            let parent_bytes = ranked_object(&[(b"foo", false), (b"external", true), (b"parent_tail", false)]);
+            let child_bytes = ranked_object(&[(b"external", false), (b"child_tail", false)]);
+            let parent = parse_object(&storage, "parent.o", &parent_bytes).unwrap();
+            let child = parse_object(&storage, "child.o", &child_bytes).unwrap();
+            let names = [
+                (0, b"foo".as_slice(), 1, None),
+                (0, b"external", 1, None),
+                (1, b"foo", 2, None),
+                (2, b"next", 0, None),
+            ];
+            insertion_ranks(&resolution, std::iter::empty(), &names, &[(0, parent), (0, child)], std::iter::empty())
+        });
+        assert_eq!(ranks, [0, 1, 2, 3, 4], "workers={workers}");
+    }
+}

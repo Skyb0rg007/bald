@@ -371,6 +371,7 @@ pub fn prepare_link_expanded<'link>(
             skip_backward,
             skip_backward_from_dsos,
             lto: bald_resolve_extract_types::LtoObjects {
+                ir: lto_objects.ir(),
                 library_rescan: lto_objects.library_rescan(),
                 start: lto_objects.start,
                 count: lto_objects.count,
@@ -441,8 +442,11 @@ pub fn prepare_link_expanded<'link>(
             lto,
             layout_prepopulate,
         )?;
-        if !args.elf.output_kind.is_relocatable() {
-            prepared.lto_undefined = lto_objects.metadata.map_or_else(Vec::new, |m| m.undefined);
+        if let Some(metadata) = lto_objects.metadata {
+            prepared.lto_ir = metadata.ir;
+            if !args.elf.output_kind.is_relocatable() {
+                prepared.lto_undefined = metadata.undefined;
+            }
         }
         early::record(input_context.storage(), args, &mut prepared, &definitions, &provides, input_positions);
         return secure_gateway_veneers(
@@ -466,8 +470,11 @@ pub fn prepare_link_expanded<'link>(
         excluded_lto_symbols,
         layout_prepopulate,
     )?;
-    if !args.elf.output_kind.is_relocatable() {
-        prepared.lto_undefined = lto_objects.metadata.map_or_else(Vec::new, |m| m.undefined);
+    if let Some(metadata) = lto_objects.metadata {
+        prepared.lto_ir = metadata.ir;
+        if !args.elf.output_kind.is_relocatable() {
+            prepared.lto_undefined = metadata.undefined;
+        }
     }
     early::record(input_context.storage(), args, &mut prepared, &definitions, &provides, input_positions);
     secure_gateway_veneers(input_context, args, PreparedLink { needed, lazy_definitions, lld_symbol_names, ..prepared })

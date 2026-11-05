@@ -137,6 +137,23 @@ pub fn write(
             publics.push(Entry { va: image_base.wrapping_add(rva), section, offset, name, file: import_file(import) });
         }
     }
+    // Range thunks are linker-defined publics, even without a named input
+    // reference. Multiple slots deliberately have the same spelling.
+    let mut thunks: Vec<_> = prepared.arm64_range_thunks.values().filter(|thunk| thunk.writes()).collect();
+    thunks.sort_unstable_by_key(|thunk| (thunk.out, thunk.off));
+    for thunk in thunks {
+        let rva = prepared.outsecs[thunk.out.index()].rva + thunk.off;
+        let (section, offset) = section_of(thunk.out.index(), rva);
+        if section != 0 {
+            publics.push(Entry {
+                va: image_base.wrapping_add(rva),
+                section,
+                offset,
+                name: b"range_extension_thunk".as_slice().into(),
+                file: "<linker-defined>".into(),
+            });
+        }
+    }
     // By address, then in the order met.
     publics.sort_by_key(|entry| entry.va);
     statics.sort_by_key(|entry| entry.va);

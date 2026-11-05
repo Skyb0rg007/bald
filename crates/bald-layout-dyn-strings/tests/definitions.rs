@@ -72,3 +72,33 @@ fn byte_version_names_parents_hashes_and_explicit_bindings_survive_emission() {
         assert_eq!(definitions.records[2].parent_name_offsets.len(), usize::from(!lld));
     }
 }
+
+#[test]
+fn empty_gnu_nodes_are_weak_only_without_patterns_or_explicit_uses() {
+    for lld in [false, true] {
+        for (text, empty) in [
+            ("V {};", true),
+            ("V { global: api; };", false),
+            ("V { local: *; };", false),
+            (r#"V { global: extern "C++" { "api()"; }; };"#, false),
+            (r#"V { local: extern "C++" { "api()"; }; };"#, false),
+        ] {
+            let script = VersionScript::parse_with(text, lld).unwrap();
+            let definitions =
+                build_definitions(&mut vec![0], Some(&script), "test.so", Vec::new(), &FxHashMap::default(), false)
+                    .unwrap();
+            assert_eq!(definitions.records[1].flags, if !lld && empty { 2 } else { 0 });
+        }
+        let script = VersionScript::parse_with("V {};", lld).unwrap();
+        let explicit = [(GlobalId::from_usize_unchecked(0), (b"V".to_vec(), true))].into_iter().collect();
+        let definitions =
+            build_definitions(&mut vec![0], Some(&script), "test.so", Vec::new(), &explicit, false).unwrap();
+        assert!(definitions.exports.is_empty());
+        assert_eq!(definitions.records[1].flags, 0, "a hidden use still keeps the node non-weak");
+    }
+    let script = VersionScript::parse_with("EMPTY {};", false).unwrap().with_default_version("test.so");
+    let definitions =
+        build_definitions(&mut vec![0], Some(&script), "test.so", Vec::new(), &FxHashMap::default(), false).unwrap();
+    assert_eq!(definitions.records[1].flags, 0, "the default-symver node is not a weak placeholder");
+    assert_eq!(definitions.records[2].flags, 2);
+}

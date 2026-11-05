@@ -4,6 +4,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod thunk;
+
 /// Replace one contiguous instruction field with the low `width` bits of
 /// `value`. Callers validate relocation ranges and scale immediates first.
 #[inline(always)]

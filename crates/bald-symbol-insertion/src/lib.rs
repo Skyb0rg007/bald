@@ -76,9 +76,13 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
                     .collect()
             }
             (RawInput::Dso(dso), Source::Own) => {
-                let mut defs: Vec<_> = dso.defs.iter().collect();
-                defs.sort_unstable_by_key(|(_, s)| dso.definition_index(s));
-                defs.into_iter().map(|(name, _)| (position, *name, DEFINED, None)).collect()
+                let mut names: Vec<_> =
+                    dso.defs.iter().map(|(&name, symbol)| (dso.definition_index(symbol), name)).collect();
+                // Undefined dynsyms are inserted at this file too. They rank
+                // names without steering archive extraction during replay.
+                names.extend(dso.refs.iter().filter(|r| r.symbol_index != 0).map(|r| (r.symbol_index, r.name)));
+                names.sort_unstable_by_key(|&(index, _)| index);
+                names.into_iter().map(|(_, name)| (position, name, DEFINED, None)).collect()
             }
             (RawInput::Lto(_), Source::Own) => Vec::new(),
         })
@@ -249,7 +253,7 @@ impl RankPlan<'_, '_> {
         for (&(position, _, kind, _), &key) in names.iter().zip(&keys) {
             let position = position as usize;
             while next_member < members.len() && members[next_member].0 < position {
-                replay.expand(next_member);
+                replay.expand(next_member, &mut table);
                 replay.drain(position, &mut table);
                 next_member += 1;
             }
@@ -257,7 +261,7 @@ impl RankPlan<'_, '_> {
             replay.drain(position, &mut table);
         }
         for index in 0..members.len() {
-            replay.expand(index);
+            replay.expand(index, &mut table);
             replay.drain(usize::MAX, &mut table);
         }
         Replayed { table }
@@ -334,11 +338,16 @@ struct IdReplay<'m, 'a> {
     pending: Vec<(u32, u8)>,
 }
 impl IdReplay<'_, '_> {
-    fn expand(&mut self, index: usize) {
+    fn expand(&mut self, index: usize, table: &mut Table) {
         if self.emitted[index] {
             return;
         }
         self.emitted[index] = true;
+        // ObjFile inserts all globals before resolving any undefineds that
+        // can recursively extract another member.
+        for &key in &self.member_keys[index] {
+            table.rank(key);
+        }
         let file = self.members[index].1;
         let symbols = file.symbols[file.first_global..].iter().zip(&self.member_keys[index]);
         self.pending.extend(symbols.rev().map(|(s, &key)| (key, kind(s.is_undef(), s.binding() == 2))));
@@ -359,7 +368,7 @@ impl IdReplay<'_, '_> {
             if (kind == LAZY || kind == STRONG_UNDEF) && slot.available && slot.demanded {
                 let index = slot.definition;
                 if index != NONE && self.members[index as usize].0 <= position {
-                    self.expand(index as usize);
+                    self.expand(index as usize, table);
                 }
             }
         }

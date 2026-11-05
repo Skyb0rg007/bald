@@ -47,16 +47,37 @@ macro_rules! same_offsets {
 
 #[test]
 fn specialized_calls_preserve_legacy_hot_field_offsets() {
+    // Shared immutable sites intentionally replace a three-word Vec with
+    // a one-word Arc; the surrounding hot fields contract by exactly that.
+    let sites_shrink =
+        size_of::<Vec<Vec<SectionRelocationId>>>() - size_of::<std::sync::Arc<Vec<Vec<SectionRelocationId>>>>();
     // Authenticated data gained one cold per-link pointer after this legacy
     // declaration; it must not move any ordinary relocation field.
     assert_eq!(
-        size_of::<LegacyRelocations>() + size_of::<Option<Box<bald_layout_types::AuthDataSites>>>(),
+        size_of::<LegacyRelocations>() - sites_shrink + size_of::<Option<Box<bald_layout_types::AuthDataSites>>>(),
         size_of::<RelocationLayout>()
     );
     assert_eq!(align_of::<LegacyRelocations>(), align_of::<RelocationLayout>());
-    same_offsets!(LegacyRelocations, RelocationLayout;
-        emit_relocs, abs64_sites, global_flags, deletions, veneers,
-        veneer_route, erratum_patches, jump_sites, branch_routes, x86_jump_flips, relr);
+    macro_rules! shared_sites_offsets {
+        ($($field:ident),+ $(,)?) => {
+            $(let old = offset_of!(LegacyRelocations, $field);
+            let shrink = if old > offset_of!(LegacyRelocations, abs64_sites) { sites_shrink } else { 0 };
+            assert_eq!(old - shrink, offset_of!(RelocationLayout, $field), stringify!($field));)+
+        };
+    }
+    shared_sites_offsets!(
+        emit_relocs,
+        abs64_sites,
+        global_flags,
+        deletions,
+        veneers,
+        veneer_route,
+        erratum_patches,
+        jump_sites,
+        branch_routes,
+        x86_jump_flips,
+        relr
+    );
     assert_eq!(size_of::<LegacyLayout<'_>>(), size_of::<Layout<'_>>());
     assert_eq!(align_of::<LegacyLayout<'_>>(), align_of::<Layout<'_>>());
     same_offsets!(LegacyLayout<'_>, Layout<'_>;

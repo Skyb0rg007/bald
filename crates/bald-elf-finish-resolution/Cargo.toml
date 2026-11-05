@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-abi = { path = "../bald-lto-abi" }
 bald-resolve-dso-types = { path = "../bald-resolve-dso-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-gc-edges = { path = "../bald-gc-edges" }

@@ -13,6 +13,7 @@ use {bald_gc_pre::GcPre, bald_resolve_shards::ResolveMid};
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {
     pub lto_undefined: &'a [bald_script_name::Name],
+    pub lto_ir: Option<&'a bald_lto_abi::IrFacts>,
     pub lazy_definitions: &'a [&'a [u8]],
     pub shared: bool,
     pub pic: bool,
@@ -206,6 +207,16 @@ pub fn run<'link>(
                 standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),
             },
         )?;
+        if let Some(ir) = resolve.lto_ir {
+            for (name, visibility) in &ir.definitions {
+                if *visibility != 0
+                    && let Some(id) = result.lookup_idx(name)
+                {
+                    let global = &mut result.globals[id.index()];
+                    global.visibility = resolve_types::merge_visibility(global.visibility(), *visibility);
+                }
+            }
+        }
         default_bounds(resolve.script, &mut result, resolve.relocatable);
         if !dsos.is_empty() && !resolve.relocatable {
             bald_resolve_dso_types::finish(

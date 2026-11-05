@@ -551,11 +551,12 @@ fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool, lld: bool) -> (u32
         }
     }
     if aarch64 {
-        // As in GNU ld, objects are checked only under `-z gcs=always`, which
-        // makes the report a warning unless given.
-        let gcs = match cet.gcs {
-            Some(true) => cet.gcs_report.unwrap_or(CetReport::Warning),
-            _ => CetReport::None,
+        // LLD checks an explicit report independently of the marking policy;
+        // GNU ld checks only under `-z gcs=always`.
+        let gcs = if lld || cet.gcs == Some(true) {
+            cet.gcs_report.unwrap_or(if cet.gcs == Some(true) { CetReport::Warning } else { CetReport::None })
+        } else {
+            CetReport::None
         };
         if gcs != CetReport::None {
             let report = gcs;
@@ -695,6 +696,32 @@ mod tests {
         assert_eq!(reported(force, false), all);
         let forced_all = CetOptions { shstk: true, ..u48 };
         assert_eq!(reported(forced_all, true), all);
+    }
+
+    #[test]
+    fn gcs_report_policy_matches_gnu_and_lld_reference_matrix() {
+        // Actual GNU2.44/LLD23 controls: rows are implicit, always, never;
+        // columns are default, none, warning, error.
+        let n = CetReport::None;
+        let w = CetReport::Warning;
+        let e = CetReport::Error;
+        let expected = [[[n, n, n, n], [w, n, w, e], [n, n, n, n]], [[n, n, w, e], [w, n, w, e], [n, n, w, e]]];
+        for (flavor, lld) in [false, true].into_iter().enumerate() {
+            for (policy, gcs) in [None, Some(true), Some(false)].into_iter().enumerate() {
+                for (column, gcs_report) in [None, Some(n), Some(w), Some(e)].into_iter().enumerate() {
+                    let cet = CetOptions { gcs, gcs_report, ..CetOptions::default() };
+                    let (_, reports) = feature_reports(cet, false, true, lld);
+                    let actual = reports
+                        .iter()
+                        .find(|(bit, ..)| *bit == bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_GCS)
+                        .map_or(n, |(_, _, _, report)| *report);
+                    assert_eq!(
+                        actual, expected[flavor][policy][column],
+                        "lld={lld}, gcs={gcs:?}, report={gcs_report:?}"
+                    );
+                }
+            }
+        }
     }
 
     fn blob(bits: u32) -> Vec<u8> {

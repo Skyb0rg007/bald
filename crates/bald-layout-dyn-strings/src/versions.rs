@@ -12,6 +12,8 @@ use bald_version_script::{ExportNodes, VersionScript};
 
 use crate::base::{append_string, dynamic_metadata};
 
+const VER_FLG_WEAK: u16 = 2;
+
 pub struct Definitions {
     pub exports: Vec<GlobalId>,
     pub records: Vec<VerDef>,
@@ -91,13 +93,23 @@ pub fn build_definitions(
                     ),
                 }
             }
+            let used_versions = std::cell::OnceCell::<FxHashSet<&[u8]>>::new();
             for (index, node) in script.nodes.iter().enumerate() {
                 let Some(name) = node.name() else {
                     continue;
                 };
+                let unused_empty = !script.lld
+                    && script.default_node() != Some(index)
+                    && node.patterns(false, false).is_empty()
+                    && node.patterns(false, true).is_empty()
+                    && node.patterns(true, false).is_empty()
+                    && node.patterns(true, true).is_empty()
+                    && !used_versions
+                        .get_or_init(|| explicit_versions.values().map(|(name, _)| name.as_slice()).collect())
+                        .contains(name.as_ref() as &[u8]);
                 records.push(VerDef {
                     ndx: node_indices[index],
-                    flags: 0,
+                    flags: if unused_empty { VER_FLG_WEAK } else { 0 },
                     name_off: name_offsets[name.as_ref() as &[u8]],
                     hash: elf_hash(name.as_ref()),
                     parent_name_offsets: node

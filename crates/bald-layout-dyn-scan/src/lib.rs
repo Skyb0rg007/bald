@@ -145,6 +145,21 @@ pub fn scan_prepare(
     let mut export_node = bald_version_script::ExportNodes::default();
     let mut explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)> = FxHashMap::default();
     if shared || export_dynamic || list_only_exports {
+        // Version-node validity and use do not depend on dynamic visibility.
+        // Capture suppressed real definitions during the existing export walk.
+        let nonexported_versions = std::sync::Mutex::new(Vec::new());
+        // Some(None) means classification already proved the name unversioned.
+        let remember_nonexported = |index: usize, global: &Global, parsed: Option<Option<(&[u8], bool)>>| {
+            if !global.version_alias
+                && !matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
+                && let Some((version, default)) = parsed.unwrap_or_else(|| split_symver(global.name).1)
+            {
+                nonexported_versions
+                    .lock()
+                    .unwrap()
+                    .push((GlobalId::from_usize_unchecked(index), (version.to_vec(), default)));
+            }
+        };
         let exported_vis = |g: &Global| {
             if g.version_alias {
                 return false;
@@ -213,6 +228,7 @@ pub fn scan_prepare(
             let has_symver = AtomicBool::new(false);
             let classify = |(gidx, g): (usize, &Global)| {
                 if !exported_vis(g) {
+                    remember_nonexported(gidx, g, None);
                     return None;
                 }
                 if g.name.contains(&b'@') {
@@ -251,6 +267,7 @@ pub fn scan_prepare(
         } else if let Some(vs) = version_script {
             let classify = |(gidx, g): (usize, &Global)| {
                 if !exported_vis(g) {
+                    remember_nonexported(gidx, g, None);
                     return None;
                 }
                 let symver = split_symver(g.name).1;
@@ -258,17 +275,22 @@ pub fn scan_prepare(
                     && matches!(g.def, Definition::LinkerDefined)
                     && bald_resolve_types::start_stop_suffix(g.name).is_some()
                 {
-                    bald_version_script::ExportVersion::Base
+                    Some(bald_version_script::ExportVersion::Base)
                 } else if matches!(g.def, Definition::Absolute { version_name: true, .. }) {
-                    bald_version_script::ExportVersion::Node(
-                        vs.nodes.iter().position(|node| node.name().is_some_and(|name| name == g.name))?,
-                    )
+                    vs.nodes
+                        .iter()
+                        .position(|node| node.name().is_some_and(|name| name == g.name))
+                        .map(bald_version_script::ExportVersion::Node)
                 } else if !lld_exports && symver.is_some() && shared && export_dynamic {
-                    bald_version_script::ExportVersion::Base
+                    Some(bald_version_script::ExportVersion::Base)
                 } else if !lld_exports && symver.is_some() && !shared {
-                    vs.classify_full(g.name)?
+                    vs.classify_full(g.name)
                 } else {
-                    vs.classify_global(&resolution.globals, gidx, g.name, false)?
+                    vs.classify_global(&resolution.globals, gidx, g.name, false)
+                };
+                let Some(version) = version else {
+                    remember_nonexported(gidx, g, Some(symver));
+                    return None;
                 };
                 Some((
                     GlobalId::from_usize_unchecked(gidx),
@@ -289,12 +311,15 @@ pub fn scan_prepare(
                 }
             }
         }
+        explicit_ver.extend(nonexported_versions.into_inner().unwrap());
     }
     if shared {
         let declared = |version: &[u8]| {
             version.is_empty()
                 || version_script.is_some_and(|script| {
-                    (script.nodes.iter()).any(|node| node.name().map(|name| name.as_ref()) == Some(version))
+                    script.nodes.iter().enumerate().any(|(index, node)| {
+                        script.default_node() != Some(index) && node.name().map(|name| name.as_ref()) == Some(version)
+                    })
                 })
         };
         if let Some(&global) =

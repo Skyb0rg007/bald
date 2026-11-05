@@ -77,7 +77,7 @@ pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
 fn loongarch64(kind: u32) -> (usize, u64) {
     use bald_elf_loongarch::{
         R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ABS_HI20, R_LARCH_ABS_LO12,
-        R_LARCH_ABS64_HI12, R_LARCH_ABS64_LO20, R_LARCH_B16, R_LARCH_B21, R_LARCH_B26, R_LARCH_CALL36,
+        R_LARCH_ABS64_HI12, R_LARCH_ABS64_LO20, R_LARCH_B16, R_LARCH_B21, R_LARCH_B26, R_LARCH_CALL30, R_LARCH_CALL36,
         R_LARCH_GOT_HI20, R_LARCH_GOT_LO12, R_LARCH_GOT_PC_HI20, R_LARCH_GOT_PC_LO12, R_LARCH_GOT64_HI12,
         R_LARCH_GOT64_LO20, R_LARCH_GOT64_PC_HI12, R_LARCH_GOT64_PC_LO20, R_LARCH_PCALA_HI20, R_LARCH_PCALA_LO12,
         R_LARCH_PCALA64_HI12, R_LARCH_PCALA64_LO20, R_LARCH_PCREL20_S2, R_LARCH_TLS_DESC_PC_HI20,
@@ -91,7 +91,7 @@ fn loongarch64(kind: u32) -> (usize, u64) {
     let mask = match kind {
         R_LARCH_32 | R_LARCH_32_PCREL => return (4, 0),
         R_LARCH_64 | R_LARCH_64_PCREL => return (8, 0),
-        R_LARCH_CALL36 => {
+        R_LARCH_CALL30 | R_LARCH_CALL36 => {
             return (8, u64::from(j20(u32::MAX, 0)) | (u64::from(k16(u32::MAX, 0)) << 32));
         }
         R_LARCH_ABS_HI20

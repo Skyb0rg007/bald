@@ -1,0 +1,47 @@
+use bald_input_types::LazySym;
+use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, PluginSym};
+use bald_lto_comdat::Place;
+use bald_lto_resolution::{ClaimedFile, NativeSymbols, strong_references};
+
+fn symbol(name: &str, kind: u8, visibility: u8) -> PluginSym {
+    PluginSym { name: name.as_bytes().to_vec(), kind, visibility, size: 0, has_comdat: false }
+}
+
+#[test]
+fn original_ir_facts_preserve_definition_visibility_and_regular_binding_without_gnu_allocation() {
+    let claims = [ClaimedFile {
+        handle: 0,
+        plugin: 0,
+        name: "original.bc",
+        position: Place::at(2),
+        excluded: false,
+        symbols: vec![
+            symbol("hidden", LDPK_DEF, 2),
+            symbol("fallback", LDPK_WEAKDEF, 0),
+            symbol("tentative", LDPK_COMMON, 0),
+            symbol("optional", LDPK_WEAKUNDEF, 0),
+            symbol("called", LDPK_UNDEF, 0),
+            symbol("hidden", LDPK_UNDEF, 0),
+        ],
+    }];
+    for lld in [false, true] {
+        let (references, undefined, original) = strong_references(&claims, lld);
+        assert_eq!(references, [b"called".as_slice(), b"hidden"]);
+        assert_eq!(undefined, [b"called".as_slice()]);
+        if lld {
+            let original = original.unwrap();
+            assert_eq!(
+                original.definitions,
+                [(b"hidden".to_vec(), 2), (b"fallback".to_vec(), 0), (b"tentative".to_vec(), 0)]
+            );
+            assert_eq!(original.weak_undefined, [b"optional".to_vec()]);
+        } else {
+            assert!(original.is_none());
+        }
+        let mut native = NativeSymbols::default();
+        native.lld = lld;
+        native.record(LazySym::WeakUndef(b"optional"), "native.o", Place::at(0), true);
+        assert_eq!(native.weak_references.is_some(), lld);
+        assert!(native.references.contains(b"optional".as_slice()));
+    }
+}

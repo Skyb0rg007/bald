@@ -6,32 +6,35 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{MemberUnit, ObjectFile, RawInput};
 use bald_lto_abi::{LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_PREVAILING_DEF_IRONLY_EXP};
 use bald_lto_resolution::{ClaimedFile, Resolutions};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::Ordering;
 
-pub fn prevailing(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions) -> FxHashSet<Vec<u8>> {
-    selected(claimed, resolutions, false)
+pub fn prevailing(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions) -> FxHashMap<Vec<u8>, u8> {
+    selected(claimed, resolutions, false).map(|symbol| (symbol.name.clone(), symbol.kind)).collect()
 }
 
 /// Prevailing IR definitions whose owner is an excluded archive member.
 pub fn excluded(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions) -> FxHashSet<Vec<u8>> {
-    selected(claimed, resolutions, true)
+    selected(claimed, resolutions, true).map(|symbol| symbol.name.clone()).collect()
 }
 
-fn selected(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions, excluded: bool) -> FxHashSet<Vec<u8>> {
-    let mut result = FxHashSet::default();
-    for (file, (handle, answers)) in claimed.iter().zip(&resolutions.values) {
-        debug_assert_eq!(file.handle, *handle);
-        if !excluded || file.excluded {
-            for (symbol, answer) in file.symbols.iter().zip(answers) {
-                if matches!(*answer, LDPR_PREVAILING_DEF | LDPR_PREVAILING_DEF_IRONLY | LDPR_PREVAILING_DEF_IRONLY_EXP)
-                {
-                    result.insert(symbol.name.clone());
-                }
-            }
-        }
-    }
-    result
+fn selected<'a>(
+    claimed: &'a [ClaimedFile<'_>],
+    resolutions: &'a Resolutions,
+    excluded: bool,
+) -> impl Iterator<Item = &'a bald_lto_abi::PluginSym> {
+    claimed
+        .iter()
+        .zip(&resolutions.values)
+        .filter(move |(file, _)| !excluded || file.excluded)
+        .flat_map(|(file, (handle, answers))| {
+            debug_assert_eq!(file.handle, *handle);
+            file.symbols.iter().zip(answers)
+        })
+        .filter(|(_, answer)| {
+            matches!(**answer, LDPR_PREVAILING_DEF | LDPR_PREVAILING_DEF_IRONLY | LDPR_PREVAILING_DEF_IRONLY_EXP)
+        })
+        .map(|(symbol, _)| symbol)
 }
 
 /// Native members extracted for IR stay included even when codegen removes
@@ -65,7 +68,8 @@ pub fn suppress_native<'link>(
     storage: &'link LinkStorage,
     raw: &mut [RawInput<'link>],
     generated: std::ops::Range<usize>,
-    prevailing: &FxHashSet<Vec<u8>>,
+    prevailing: &FxHashMap<Vec<u8>, u8>,
+    allow_multiple: bool,
 ) -> Result<()> {
     if prevailing.is_empty() {
         return Ok(());
@@ -79,7 +83,18 @@ pub fn suppress_native<'link>(
             RawInput::Member(member) => (member.name, member.data),
             RawInput::Lto(_) | RawInput::Dso(_) => continue,
         };
-        let Some(bytes) = bald_lto_wrap::suppress_definitions(bytes, |name| prevailing.contains(name)) else {
+        // Unselected members can be needed by new backend calls. Their
+        // strong definitions still override weak IR or diagnose duplicates;
+        // weak ties and UNIQUE versus weak IR retain the earlier position.
+        let late = matches!(unit, RawInput::Member(_));
+        let Some(bytes) = bald_lto_wrap::suppress_definitions(bytes, |name, binding| {
+            prevailing.get(name).is_some_and(|&kind| {
+                !late
+                    || binding == 2
+                    || binding == 10 && kind == bald_lto_abi::LDPK_WEAKDEF
+                    || allow_multiple && kind == bald_lto_abi::LDPK_DEF
+            })
+        }) else {
             continue;
         };
         let bytes = storage.retain(bytes).as_slice();
@@ -116,4 +131,13 @@ pub fn suppress_native<'link>(
         };
     }
     Ok(())
+}
+
+/// LLD resolves equal definitions by their actual file load rank. GNU keeps
+/// physical positions and uses extraction order only between archive members.
+pub fn position(index: usize, extracted: u32, ranks: Option<&[usize]>) -> bald_lto_comdat::Place {
+    match ranks {
+        Some(ranks) => bald_lto_comdat::Place { index: ranks[index], extracted: 0 },
+        None => bald_lto_comdat::Place { index, extracted },
+    }
 }

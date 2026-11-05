@@ -39,6 +39,8 @@ pub struct IpltLayout<'a> {
 
 #[derive(Clone, Copy)]
 pub struct VeneerLayout<'a> {
+    /// PIE or shared output: long XO branches keep the runtime load bias.
+    pub pic: bool,
     pub ppc64_toc: u64,
     pub ppc64_power10_stubs: bool,
     pub outsecs: &'a [OutputSection],
@@ -57,6 +59,7 @@ pub struct VeneerLayout<'a> {
 impl<'a> VeneerLayout<'a> {
     pub fn of(layout: &'a Layout<'_>) -> Self {
         Self {
+            pic: layout.image.pie || layout.dynamic.shared,
             ppc64_toc: layout.synthetic.ppc64_toc,
             ppc64_power10_stubs: layout.target.ppc64_power10_stubs,
             outsecs: &layout.sections.outsecs,
@@ -97,10 +100,26 @@ impl<'a> VeneerLayout<'a> {
             _ if target & bald_veneer_pads::PAD_TAG == 0
                 && !(-(1 << 20)..(1 << 20)).contains(&((target & !0xfff).wrapping_sub(addr & !0xfff) as i64 >> 12)) =>
             {
-                24 + (addr & 4)
+                if self.purecode(veneer) {
+                    bald_aarch64_encoding::thunk::xo_size(self.pic)
+                } else {
+                    24 + (addr & 4)
+                }
             }
             _ => 16,
         }
+    }
+
+    fn purecode(&self, veneer: &Veneer) -> bool {
+        self.outsecs
+            .get(veneer.section as usize)
+            .or_else(|| {
+                self.outsecs.iter().find(|s| {
+                    s.flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR
+                        && (s.addr..s.addr + s.size).contains(&veneer.address)
+                })
+            })
+            .is_some_and(|s| s.flags & 0x2000_0000 != 0)
     }
 
     /// Bytes `write` writes for an erratum patch's stub (see `veneer_len`).
@@ -476,6 +495,14 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         }
         let page = (target & !0xfff).wrapping_sub(addr & !0xfff) as i64 >> 12;
         if !(-(1 << 20)..(1 << 20)).contains(&page) {
+            if layout.purecode(veneer) {
+                let words = bald_aarch64_encoding::thunk::xo_words(addr, target, layout.pic);
+                let count = bald_aarch64_encoding::thunk::xo_size(layout.pic) as usize / 4;
+                for (k, word) in words[..count].iter().copied().enumerate() {
+                    write32(out, o + k * 4, word);
+                }
+                continue;
+            }
             // Veneers need only instruction alignment. Align the literal
             // independently for targets that enable strict data alignment.
             let literal = 16 + (addr as usize & 4);
@@ -796,6 +823,7 @@ mod tests {
         write_veneers(
             &mut bytes,
             VeneerLayout {
+                pic: false,
                 ppc64_toc: 0x8000,
                 ppc64_power10_stubs: true,
                 outsecs: &sections,
@@ -840,6 +868,7 @@ mod tests {
         // touches, whatever was there before.
         let written = |arch, style, veneers: &[Veneer], patches: &[Patch], site: &[u8]| {
             let layout = VeneerLayout {
+                pic: false,
                 ppc64_toc: 0x8000,
                 ppc64_power10_stubs: true,
                 outsecs: &sections,

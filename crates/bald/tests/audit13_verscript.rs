@@ -120,3 +120,85 @@ fn gnu_no_undefined_version_ignores_local_star_in_the_symver_node() {
         "bald must report `api` listed under LIB_1 with only api@@LIB_2 defined (--no-undefined-version)"
     );
 }
+
+#[test]
+fn hidden_symver_validation_and_weak_flags_do_not_depend_on_export_visibility() {
+    let t = TestDir::new();
+    std::fs::write(t.path("hidden.map"), "EMPTY {}; USED {} EMPTY;\n").unwrap();
+    for (case, version, mapped, default, valid) in [
+        ("declared", Some("USED"), true, false, true),
+        ("missing-script", Some("MISSING"), true, false, false),
+        ("missing-noscript", Some("MISSING"), false, false, false),
+        ("plain-script", None, true, false, true),
+        ("plain", None, false, false, true),
+        ("default-used", Some("libhidden.so"), false, true, false),
+        ("default-missing", Some("MISSING"), false, true, false),
+        ("default-plain", None, false, true, true),
+        ("default-script", Some("USED"), true, true, true),
+    ] {
+        let mut source = "__attribute__((visibility(\"hidden\"))) int impl(void) { return 1; }\n".to_string();
+        if let Some(version) = version {
+            source.push_str(&format!("__asm__(\".symver impl, api@@{version}\");\n"));
+        }
+        let name = format!("{case}.c");
+        object(&t, &name, &source);
+        let object = format!("{name}.o");
+        for personality in ["ld", "ld.lld"] {
+            for reference in [false, true] {
+                if reference && personality == "ld" && !Path::new(GNU_LD).exists() {
+                    continue;
+                }
+                let output = format!("{case}-{personality}-{reference}.so");
+                let mut args = vec!["-shared", "-soname", "libhidden.so", &object, "-o", &output];
+                if mapped {
+                    args.extend(["--version-script", "hidden.map"]);
+                }
+                if default {
+                    args.push("--default-symver");
+                }
+                let result = link(&t, personality, reference, &args);
+                // LLD rejects --default-symver; GNU's automatic node does
+                // not replace an explicit script declaration for .symver.
+                let success = valid && !(default && personality == "ld.lld");
+                assert_eq!(
+                    result.status.success(),
+                    success,
+                    "{case}/{personality}/{reference}: {}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                if !success {
+                    continue;
+                }
+                let lines = verdef_lines(&t, &output);
+                let weak = |name: &str| {
+                    lines
+                        .iter()
+                        .rev()
+                        .find(|line| line.ends_with(&format!("Name: {name}")))
+                        .unwrap()
+                        .contains("Flags: WEAK")
+                };
+                if mapped {
+                    assert_eq!(weak("EMPTY"), personality == "ld", "{lines:?}");
+                    assert_eq!(weak("USED"), personality == "ld" && version.is_none(), "{lines:?}");
+                }
+                if default {
+                    assert_eq!(lines.iter().filter(|line| line.ends_with("Name: libhidden.so")).count(), 2);
+                    assert!(!weak("libhidden.so"), "{lines:?}");
+                }
+                let symbols = output_ok(
+                    Command::new("readelf").current_dir(t.dir.path()).args(["--dyn-syms", "-W", &output]),
+                    "readelf dynsym",
+                );
+                let symbols = String::from_utf8_lossy(&symbols.stdout);
+                assert!(
+                    !symbols.lines().any(|line| line
+                        .split_whitespace()
+                        .last()
+                        .is_some_and(|name| name.starts_with("api") || name == "impl")),
+                    "hidden symbols must not become exports: {symbols}"
+                );
+            }
+        }
+    }
+}

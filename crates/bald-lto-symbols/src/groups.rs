@@ -48,7 +48,7 @@ impl<'link> Candidate<'link> {
         Ok(())
     }
 }
-type Order<'a> = (&'a [usize], Option<&'a [bool]>, Option<&'a [u32]>);
+type Order<'a> = (&'a [usize], Option<&'a [bool]>, Option<&'a [u32]>, Option<&'a [usize]>);
 fn visit<'link>(
     storage: &'link LinkStorage,
     raw: &[RawInput<'link>],
@@ -56,11 +56,11 @@ fn visit<'link>(
     groups: bool,
     mut emit: impl FnMut(Candidate<'link>) -> Result<()>,
 ) -> Result<()> {
-    let (positions, live, extracted) = order;
+    let (positions, live, extracted, ranks) = order;
     for (index, unit) in raw.iter().enumerate() {
         let original = positions[index];
         let loaded = live.map(|rows| rows[original]);
-        let position = Place { index: original, extracted: extracted.map_or(0, |rows| rows[original]) };
+        let position = crate::order::position(original, extracted.map_or(0, |rows| rows[original]), ranks);
         match unit {
             RawInput::Object(object) => emit(Candidate::Object(object, position))?,
             RawInput::Member(member) if loaded == Some(true) => {

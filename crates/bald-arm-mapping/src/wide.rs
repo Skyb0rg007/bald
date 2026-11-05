@@ -32,10 +32,21 @@ pub(super) fn symbols<'link>(
     let outsecs = &layout.sections.outsecs;
     let indices = bald_layout_segments::header_indices(outsecs, &layout.sections.order);
     let mut targets = super::thunks::Targets::default();
+    let mut pads = Vec::new();
     for veneer in &layout.relocations.veneers {
         targets.insert(veneer.target & !1, None);
+        if veneer.target & 1 != 0 {
+            pads.push((veneer.address, veneer.target & !1));
+        }
     }
     super::thunks::target_names(&mut targets, layout, files, resolution);
+    // A range veneer targets the pad, but keeps its function's spelling.
+    for (address, target) in pads {
+        let name = targets.get(&target).copied().flatten();
+        if let Some(slot) = targets.get_mut(&address) {
+            *slot = name;
+        }
+    }
     use rayon::prelude::*;
     // Millions of veneers: name chunks in parallel, then join them in order.
     let parts: Vec<Part> = (layout.relocations.veneers.par_chunks(1 << 13))
@@ -64,11 +75,25 @@ pub(super) fn symbols<'link>(
                     continue;
                 };
                 let page = (target & !0xfff).wrapping_sub(address & !0xfff) as i64 >> 12;
-                let literal = veneer.target & 1 == 0 && !(-(1 << 20)..(1 << 20)).contains(&page);
+                let pad = veneer.target & 1 != 0;
+                let far = !pad && !(-(1 << 20)..(1 << 20)).contains(&page);
+                let xo = far && outsecs[section].flags & 0x2000_0000 != 0;
+                let pic = layout.image.pie || layout.dynamic.shared;
+                let literal = far && !xo;
                 let data = 16 + (address & 4);
-                let size = if literal { data + 8 } else { 16 };
+                let size = if xo {
+                    bald_aarch64_encoding::thunk::xo_size(pic)
+                } else if literal {
+                    data + 8
+                } else {
+                    16
+                };
                 let prefix = if !layout.target.lld {
                     "__"
+                } else if pad {
+                    "__AArch64BTIThunk_"
+                } else if xo {
+                    if pic { "__AArch64LongThunk_" } else { "__AArch64AbsXOLongThunk_" }
                 } else if literal {
                     "__AArch64LongThunk_"
                 } else {
@@ -85,7 +110,7 @@ pub(super) fn symbols<'link>(
                     }
                 }
                 if !layout.target.lld {
-                    name.extend_from_slice(b"_veneer");
+                    name.extend_from_slice(if pad { b"_bti_veneer" } else { b"_veneer" });
                 }
                 push(section, address, size, STT_FUNC, &name);
                 push(section, address, 0, 0, b"$x");

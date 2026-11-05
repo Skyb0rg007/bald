@@ -126,6 +126,7 @@ pub fn transfer<'a>(
     files: &[FileRef],
     shared_references: impl Iterator<Item = (&'a [u8], bool)>,
     wrap: &[String],
+    literal_roots: impl Iterator<Item = &'a [u8]>,
     shards: &[Shard],
     keys: &NameHashKeys,
     globals: &mut [Global],
@@ -134,7 +135,8 @@ pub fn transfer<'a>(
     let mut references = rustc_hash::FxHashMap::default();
     for (index, found) in real_references(files, &wrapped).into_iter().enumerate() {
         for (name, strong) in found {
-            let reference = references.entry(name).or_insert(None);
+            let (reference, regular) = references.entry(name).or_insert((None, 1u8));
+            *regular |= 1;
             if strong {
                 *reference = Some(StrongReference::File(FileId::from_usize_unchecked(index)));
             }
@@ -144,7 +146,17 @@ pub fn transfer<'a>(
         if let Some(original) = name.strip_prefix(b"__real_")
             && wrapped.contains(original)
         {
-            references.entry(original).or_insert(None);
+            references.entry(original).or_insert((None, 0u8));
+        }
+    }
+    // Tag existing real references once; unused option names add no entries.
+    for root in literal_roots {
+        if !wrapped.contains(root)
+            && let Some(name) = root.strip_prefix(b"__real_")
+            && wrapped.contains(name)
+            && let Some((_, flags)) = references.get_mut(name)
+        {
+            *flags |= 2;
         }
     }
     for name in &wrapped {
@@ -164,9 +176,14 @@ pub fn transfer<'a>(
             globals[id.index()].version_alias = true;
         }
     }
-    for (name, reference) in references {
+    for (name, (mut reference, flags)) in references {
         if let Some(id) = lookup_gidx(shards, keys, name) {
             let global = &mut globals[id.index()];
+            // Only a literal real-alias option strengthens an actual regular
+            // alias reference. DSO mentions and redirected ordinary uses do not.
+            if flags == 3 && reference.is_none() && matches!(global.strong_ref, Some(StrongReference::Forced)) {
+                reference = global.strong_ref;
+            }
             global.strong_ref = reference;
             if matches!(global.def, Definition::Section(_)) && matches!(global.rank, RANK_WEAK | RANK_STRONG) {
                 global.rank = if reference.is_some() { RANK_STRONG } else { RANK_WEAK };

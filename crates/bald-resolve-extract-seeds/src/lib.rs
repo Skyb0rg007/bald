@@ -2,6 +2,7 @@
 //! settle archive names before the drain, the references that queue
 //! lookups, and the definitions that follow an archive's provider.
 pub mod activation;
+pub mod original;
 pub mod shadows;
 use bald_dynamic::{DsoRef, DsoRefKind};
 use bald_elf_abi::Sym;

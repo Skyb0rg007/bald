@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-abi = { path = "../bald-lto-abi" }
 bald-script-early = { path = "../bald-script-early" }
 bald-script-name = { path = "../bald-script-name" }
 bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }

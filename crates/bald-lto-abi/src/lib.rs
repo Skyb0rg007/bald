@@ -116,3 +116,11 @@ mod tests {
         assert!(text.ends_with(" %"), "{text}");
     }
 }
+
+/// Original IR symbol-table facts retained only by the LLD personality.
+/// Backend elimination does not undo definition or weak-reference history.
+#[derive(Default)]
+pub struct IrFacts {
+    pub definitions: Vec<(Vec<u8>, u8)>,
+    pub weak_undefined: Vec<Vec<u8>>,
+}

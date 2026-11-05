@@ -478,6 +478,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         },
         lld_symbol_names: Vec::new(),
         lto_undefined: Vec::new(),
+        lto_ir: None,
         lazy_definitions: Vec::new(),
         early_defined: None,
         archive_members,

@@ -12,7 +12,7 @@ use bald_coff_types::{
 };
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, OutSec, Placement};
-use bald_pe_write_types::OutputSectionId;
+use bald_pe_write_types::{OutputSectionId, RangeThunk, RelocationSite};
 use bstr::BString;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -40,6 +40,8 @@ pub struct Inputs<'a> {
     /// Import address slots (`__imp_NAME`) and jump thunks (`NAME`) by name.
     pub import_slots: &'a FxHashMap<BString, u64>,
     pub import_thunks: &'a FxHashMap<BString, u64>,
+    /// ARM64 branch sites share one named synthetic symbol per written slot.
+    pub range_thunks: &'a FxHashMap<RelocationSite, RangeThunk>,
     /// Whether to list symbols, or only hold long section names.
     pub symbols: bool,
     /// lld-link's table: the linker's own symbols only where an input
@@ -250,6 +252,16 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             }
             let class = if class == IMAGE_SYM_CLASS_LABEL { IMAGE_SYM_CLASS_STATIC } else { class };
             table.push(name, rva - out.rva, number as i16, symbol.sym_type, class);
+        }
+    }
+    // These labels have one spelling and several addresses, unlike named
+    // definitions below. Keep them outside name dedup and reference filters.
+    let mut thunks: Vec<_> = inputs.range_thunks.values().filter(|thunk| thunk.writes()).collect();
+    thunks.sort_unstable_by_key(|thunk| (thunk.out, thunk.off));
+    for thunk in thunks {
+        let number = inputs.section_numbers[thunk.out.index()];
+        if number != 0 {
+            table.push(b"range_extension_thunk", thunk.off, number as i16, FUNCTION, IMAGE_SYM_CLASS_EXTERNAL);
         }
     }
     // The rest in name order, for a reproducible table: (name, value,
@@ -673,6 +685,7 @@ mod tests {
                 unresolved: &FxHashSet::default(),
                 import_slots: &slots,
                 import_thunks: &thunks,
+                range_thunks: &FxHashMap::default(),
                 symbols: true,
                 alias_publics: &[],
                 referenced_only: case == 9,
@@ -771,6 +784,7 @@ mod tests {
             unresolved: &rustc_hash::FxHashSet::default(),
             import_slots: &FxHashMap::default(),
             import_thunks: &FxHashMap::default(),
+            range_thunks: &FxHashMap::default(),
             symbols: true,
             alias_publics: &[],
             referenced_only: false,

@@ -17,7 +17,11 @@ fn have(tool: &str) -> bool {
 
 /// LLVMgold for the system clang (bald drives it for bitcode inputs).
 fn have_lto() -> bool {
-    have("clang") && have("llvm-ar") && Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
+    have("clang")
+        && have("llvm-ar")
+        && Command::new("clang").arg("-print-file-name=LLVMgold.so").output().is_ok_and(|out| {
+            out.status.success() && std::str::from_utf8(&out.stdout).is_ok_and(|path| Path::new(path.trim()).is_file())
+        })
 }
 
 struct Case {
@@ -431,4 +435,147 @@ fn lld_wrap_does_not_turn_undefined_roots_into_shared_imports() {
     assert_eq!(reference, "wrapped\n", "LLD 23 drops the --as-needed library that only -u names");
     assert_eq!(t.needed("prog_bald"), t.needed("prog_ref"), "a -u root defined only by a DSO is no use of it");
     assert_eq!(bald, reference);
+
+    // A literal wrapped root is not a use of the original DSO definition,
+    // even when an ordinary native reference is redirected to its wrapper.
+    t.cc("wrapped_foo", "#include <stdio.h>\nint foo(void); int __wrap_foo(void){return 1000;} int main(void){printf(\"%d\\n\",foo());}", &[]);
+    let (reference, actual) =
+        t.both(&["wrapped_foo.o", "-Wl,-ufoo", "-Wl,--wrap=foo", "-Wl,--as-needed", "./libl2.so"]);
+    assert_eq!(reference, "1000\n");
+    assert_eq!(actual, reference);
+    assert_eq!(t.needed("prog_bald"), t.needed("prog_ref"));
+
+    // A real-alias option does strengthen an actual weak real-alias use.
+    // The corresponding ordinary option keeps that native use weak.
+    t.cc("real_weak", "#include <stdio.h>\n__attribute__((weak)) int __real_foo(void); int __wrap_foo(void){return 1000;} int main(void){printf(\"%d\\n\",&__real_foo?__real_foo():-1);}", &[]);
+    for (root, expected) in [("-Wl,-u__real_foo", "libl2 ctor\n1\n"), ("-Wl,-ufoo", "-1\n")] {
+        let (reference, actual) = t.both(&["real_weak.o", root, "-Wl,--wrap=foo", "-Wl,--as-needed", "./libl2.so"]);
+        assert_eq!(reference, expected);
+        assert_eq!(actual, reference);
+        assert_eq!(t.needed("prog_bald"), t.needed("prog_ref"));
+    }
+}
+
+/// Original IR bindings must leave already-selected members intact, including
+/// a member first needed by a backend-generated call and native COMDAT groups.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn lld_original_ir_history_preserves_selected_and_codegen_helper_members() {
+    assert!(have_lto(), "requires matching installed clang/LLVMgold");
+    let t = Case::new();
+    t.cc("ir", "int v2=90;", &["-flto"]);
+    t.cc("member", "#include <stdio.h>\nint v2;int helper(void){return 7;} __attribute__((constructor)) static void c(void){puts(\"helper\");}", &["-fcommon"]);
+    t.cc(
+        "main",
+        "#include <stdio.h>\nextern int v2;int helper(void);int main(void){printf(\"%d %d\\n\",v2,helper());}",
+        &[],
+    );
+    t.ar("lib.a", &["member.o"]);
+    let (reference, actual) = t.both(&["main.o", "ir.o", "lib.a"]);
+    assert_eq!(reference, "helper\n90 7\n");
+    assert_eq!(actual, reference);
+
+    t.cc("ir", "__attribute__((weak)) int f(void){return 50;} unsigned __int128 divide(unsigned __int128 a,unsigned __int128 b){return a/b;}", &["-flto"]);
+    t.cc(
+        "member",
+        "int f(void){return 100;} unsigned __int128 __udivti3(unsigned __int128 a,unsigned __int128 b){return 7;}",
+        &[],
+    );
+    t.cc("main", "int f(void);unsigned __int128 divide(unsigned __int128,unsigned __int128);void _start(void){volatile unsigned long a=37,b=2;unsigned long code=f()+(unsigned long)divide(a,b);__asm__ volatile(\"syscall\"::\"a\"(60L),\"D\"(code):\"rcx\",\"r11\",\"memory\");__builtin_unreachable();}", &[]);
+    t.ar("lib.a", &["member.o"]);
+    let inputs = ["-nostdlib", "-static", "-Wl,-e,_start", "main.o", "ir.o", "lib.a"];
+    t.link(false, "helper_ref", &inputs);
+    t.link(true, "helper_bald", &inputs);
+    assert_eq!(Command::new(t.dir.join("helper_ref")).status().unwrap().code(), Some(107));
+    assert_eq!(Command::new(t.dir.join("helper_bald")).status().unwrap().code(), Some(107));
+
+    fn mark_unique(file: &Path) {
+        let mut bytes = std::fs::read(file).unwrap();
+        let word = |offset: usize| u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()) as usize;
+        let shoff = word(40);
+        let section_size = u16::from_le_bytes(bytes[58..60].try_into().unwrap()) as usize;
+        let count = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
+        let mut found = None;
+        for section in 0..count {
+            let header = shoff + section * section_size;
+            if u32::from_le_bytes(bytes[header + 4..header + 8].try_into().unwrap()) != 2 {
+                continue;
+            }
+            let offset = word(header + 24);
+            let size = word(header + 32);
+            let link = u32::from_le_bytes(bytes[header + 40..header + 44].try_into().unwrap()) as usize;
+            let strings = word(shoff + link * section_size + 24);
+            for symbol in (offset..offset + size).step_by(24) {
+                let name = strings + u32::from_le_bytes(bytes[symbol..symbol + 4].try_into().unwrap()) as usize;
+                let end = name + bytes[name..].iter().position(|&byte| byte == 0).unwrap();
+                if &bytes[name..end] == b"f" {
+                    assert!(found.replace(symbol + 4).is_none());
+                }
+            }
+        }
+        let at = found.expect("native f definition");
+        bytes[at] = (10 << 4) | (bytes[at] & 15);
+        std::fs::write(file, bytes).unwrap();
+    }
+    for ir_weak in [false, true] {
+        for native_binding in [1, 2, 10] {
+            let ir_attribute = if ir_weak { "__attribute__((weak)) " } else { "" };
+            let native_attribute = if native_binding == 2 { "__attribute__((weak)) " } else { "" };
+            t.cc("ir", &[ir_attribute, "int f(void){return 50;} unsigned __int128 divide(unsigned __int128 a,unsigned __int128 b){return a/b;}"].concat(), &["-flto"]);
+            t.cc("member", &[native_attribute, "int f(void){return 100;} unsigned __int128 __udivti3(unsigned __int128 a,unsigned __int128 b){return 7;}"].concat(), &[]);
+            if native_binding == 10 {
+                mark_unique(&t.dir.join("member.o"));
+            }
+            t.ar("lib.a", &["member.o"]);
+            for allow_multiple in [false, true] {
+                for bald in [false, true] {
+                    let linker = if bald { t.dir.join("bin/ld.lld") } else { reference_lld_path(Flavor::LdLld) };
+                    let exe = if bald { "matrix_bald" } else { "matrix_ref" };
+                    let mut command = Command::new("clang");
+                    command
+                        .env("BALD_CACHE", "0")
+                        .arg("-fuse-ld=lld")
+                        .arg(format!("--ld-path={}", linker.display()))
+                        .args(["-nostdlib", "-static", "-Wl,-e,_start", "main.o", "ir.o", "lib.a", "-o", exe])
+                        .current_dir(&t.dir);
+                    if allow_multiple {
+                        command.arg("-Wl,-z,muldefs");
+                    }
+                    let out = command.output().unwrap();
+                    if !ir_weak && native_binding != 2 && !allow_multiple {
+                        assert!(!out.status.success(), "strong late definition must diagnose a duplicate: {command:?}");
+                        assert!(String::from_utf8_lossy(&out.stderr).contains("duplicate"));
+                    } else {
+                        assert!(out.status.success(), "{command:?}: {}", String::from_utf8_lossy(&out.stderr));
+                        let expected = if ir_weak && native_binding == 1 { 107 } else { 57 };
+                        assert_eq!(
+                            Command::new(t.dir.join(exe)).status().unwrap().code(),
+                            Some(expected),
+                            "IRweak={ir_weak}/nativebinding={native_binding}/muldefs={allow_multiple}/bald={bald}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    t.cc(
+        "ir",
+        "__attribute__((noinline)) inline int f(){return 3;} extern \"C\" int ir(){return f();}",
+        &["-x", "c++", "-flto"],
+    );
+    t.cc(
+        "member",
+        "__attribute__((noinline)) inline int f(){return 9;} extern \"C\" int helper(){return f();}",
+        &["-x", "c++"],
+    );
+    t.cc(
+        "main",
+        "#include <stdio.h>\nint ir(void),helper(void);int main(void){printf(\"%d %d\\n\",ir(),helper());}",
+        &[],
+    );
+    t.ar("lib.a", &["member.o"]);
+    let (reference, actual) = t.both(&["main.o", "ir.o", "lib.a"]);
+    assert_eq!(reference, "3 3\n");
+    assert_eq!(actual, reference);
 }

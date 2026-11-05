@@ -166,6 +166,15 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
         }
     }
+    if let Some(ir) = lto.ir {
+        bald_resolve_extract_seeds::original::preserve(
+            name_hash_keys,
+            &lazy,
+            &mut file_seeds,
+            &ir.definitions,
+            &ir.weak_undefined,
+        );
+    }
     if let Some(scan) = &mut scan {
         if let Some(boundary) = lto.library_rescan {
             scan.plugin_rescan(name_hash_keys, lto.start..lto.start + lto.count, lto.references, boundary);

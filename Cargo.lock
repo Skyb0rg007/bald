@@ -839,6 +839,7 @@ dependencies = [
 name = "bald-arm-mapping"
 version = "1.0.0"
 dependencies = [
+ "bald-aarch64-encoding",
  "bald-aarch64-errata-types",
  "bald-elf-abi",
  "bald-elf-arm",
@@ -1902,6 +1903,7 @@ dependencies = [
  "bald-layout-dyn-common",
  "bald-link-lto",
  "bald-link-lto-plugin",
+ "bald-lto-abi",
  "bald-output-prepopulate",
  "bald-pool-policy",
  "bald-script-early",
@@ -2075,6 +2077,7 @@ dependencies = [
  "bald-layout-options",
  "bald-layout-placement",
  "bald-layout-script-constraints",
+ "bald-lto-abi",
  "bald-output-io",
  "bald-rayon",
  "bald-relink-reuse",
@@ -14873,6 +14876,7 @@ dependencies = [
  "bald-dynamic",
  "bald-input-script",
  "bald-input-types",
+ "bald-lto-abi",
  "bald-parallel-write",
  "bald-rayon",
  "bald-script-name",

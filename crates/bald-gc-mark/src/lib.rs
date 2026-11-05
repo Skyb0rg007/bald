@@ -296,7 +296,15 @@ where
         } else {
             header
         };
-        if !bald_section_class::keeps_pin(object.section_name(header), header, lld, replacing) {
+        // GNU partial links retain constructor arrays even when a script
+        // replaces the default KEEP rules. Final links keep script policy.
+        let partial_array = relocatable
+            && !lld
+            && matches!(
+                header.sh_type,
+                bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY | bald_elf_types::SHT_PREINIT_ARRAY
+            );
+        if !partial_array && !bald_section_class::keeps_pin(object.section_name(header), header, lld, replacing) {
             continue;
         }
         if live.mark(section) {

@@ -16,12 +16,16 @@ use std::sync::atomic::Ordering;
 /// Apply IR visibility even when the backend removed every reference carrying
 /// it or a native definition preempted the IR definition. Unchanged objects
 /// retain their original storage and parse metadata.
-pub fn apply_visibility<'link>(
+pub fn apply_bindings<'link>(
     storage: &'link LinkStorage,
     raw: &mut [RawInput<'link>],
     visibility: &FxHashMap<Vec<u8>, u8>,
+    strong: &[&[u8]],
+    weak: Option<&rustc_hash::FxHashSet<&[u8]>>,
 ) -> Result<()> {
-    if visibility.is_empty() {
+    let promote: rustc_hash::FxHashSet<_> =
+        weak.into_iter().flat_map(|weak| strong.iter().copied().filter(|name| weak.contains(name))).collect();
+    if visibility.is_empty() && promote.is_empty() {
         return Ok(());
     }
     for unit in raw {
@@ -30,11 +34,22 @@ pub fn apply_visibility<'link>(
             RawInput::Member(member) => (member.name, member.data),
             RawInput::Lto(_) | RawInput::Dso(_) => continue,
         };
-        let Some(data) = constrain_visibility(data, |name, current| {
-            merge_visibility(current, visibility.get(name).copied().unwrap_or(0))
-        }) else {
-            continue;
+        let mut rewritten = if visibility.is_empty() {
+            None
+        } else {
+            constrain_visibility(data, |name, current| {
+                merge_visibility(current, visibility.get(name).copied().unwrap_or(0))
+            })
         };
+        if !promote.is_empty()
+            && let Some(strengthened) =
+                bald_lto_wrap::strengthen_references(rewritten.as_deref().unwrap_or(data), |name| {
+                    promote.contains(name)
+                })
+        {
+            rewritten = Some(strengthened);
+        }
+        let Some(data) = rewritten else { continue };
         let data = storage.retain(data).as_slice();
         *unit = match unit {
             RawInput::Object(original) => {

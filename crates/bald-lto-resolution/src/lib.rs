@@ -10,7 +10,7 @@ use std::ffi::c_int;
 use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK};
 use bald_input_types::{LazySym, ObjectFile};
 use bald_lto_abi::{
-    LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPR_PREEMPTED_IR, LDPR_PREEMPTED_REG,
+    IrFacts, LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPR_PREEMPTED_IR, LDPR_PREEMPTED_REG,
     LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_PREVAILING_DEF_IRONLY_EXP, LDPR_RESOLVED_DYN,
     LDPR_RESOLVED_EXEC, LDPR_RESOLVED_IR, LDPR_UNDEF, PluginSym,
 };
@@ -48,6 +48,7 @@ pub struct NativeSymbols<'a> {
     comdats: FxHashSet<(u64, u32)>,
     pub dynamic: FxHashSet<&'a [u8]>,
     pub references: FxHashSet<&'a [u8]>,
+    pub weak_references: Option<Box<FxHashSet<&'a [u8]>>>,
     /// Names the linker defines over any input's definition (GNU ld and ld.lld's
     /// `--defsym` and script assignments): they preempt IR.
     pub redefined: FxHashSet<&'a [u8]>,
@@ -139,6 +140,9 @@ impl<'a> NativeSymbols<'a> {
             // copy must survive codegen as much as for a strong one.
             LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => {
                 self.references.insert(name);
+                if self.lld && matches!(symbol, LazySym::WeakUndef(_)) {
+                    self.weak_references.get_or_insert_with(Default::default).insert(name);
+                }
                 return;
             }
         };
@@ -527,9 +531,22 @@ fn resolve_one(
 /// The names claimed IR references strongly, once each, and those of them
 /// no claimed file defines. References codegen adds later, such as library
 /// calls, are not among them.
-pub fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>]) -> (Vec<&'a [u8]>, Vec<&'a [u8]>) {
+pub type References<'a> = (Vec<&'a [u8]>, Vec<&'a [u8]>, Option<Box<IrFacts>>);
+pub fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>], lld: bool) -> References<'a> {
+    let mut original = lld.then(Box::<IrFacts>::default);
     let symbols = || claimed.iter().flat_map(|file| &file.symbols);
     let defined: FxHashSet<&[u8]> = (symbols())
+        .inspect(|symbol| {
+            if let Some(original) = &mut original {
+                match symbol.kind {
+                    LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON => {
+                        original.definitions.push((symbol.name.clone(), symbol.visibility))
+                    }
+                    LDPK_WEAKUNDEF => original.weak_undefined.push(symbol.name.clone()),
+                    _ => {}
+                }
+            }
+        })
         .filter(|symbol| [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON].contains(&symbol.kind))
         .map(|symbol| symbol.name.as_slice())
         .collect();
@@ -539,7 +556,7 @@ pub fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>]) -> (Vec<&'a [u8]>, 
         .map(|symbol| symbol.name.as_slice())
         .collect();
     let undefined = (references.iter().copied()).filter(|name| !defined.contains(name)).collect();
-    (references, undefined)
+    (references, undefined, original)
 }
 
 #[cfg(test)]

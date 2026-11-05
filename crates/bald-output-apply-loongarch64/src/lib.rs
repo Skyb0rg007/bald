@@ -8,21 +8,21 @@ use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
     ADDI_D, B, BL, PCADDI, R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL, R_LARCH_ABS_HI20,
     R_LARCH_ABS_LO12, R_LARCH_ABS64_HI12, R_LARCH_ABS64_LO20, R_LARCH_ADD_ULEB128, R_LARCH_ADD6, R_LARCH_ADD8,
-    R_LARCH_ADD16, R_LARCH_ADD32, R_LARCH_ADD64, R_LARCH_ALIGN, R_LARCH_B16, R_LARCH_B21, R_LARCH_B26, R_LARCH_CALL36,
-    R_LARCH_GOT_HI20, R_LARCH_GOT_LO12, R_LARCH_GOT_PC_HI20, R_LARCH_GOT_PC_LO12, R_LARCH_GOT_PCADD_HI20,
-    R_LARCH_GOT64_HI12, R_LARCH_GOT64_LO20, R_LARCH_GOT64_PC_HI12, R_LARCH_GOT64_PC_LO20, R_LARCH_MARK_LA,
-    R_LARCH_MARK_PCREL, R_LARCH_NONE, R_LARCH_PCADD_HI20, R_LARCH_PCADD_LO12, R_LARCH_PCALA_HI20, R_LARCH_PCALA_LO12,
-    R_LARCH_PCALA64_HI12, R_LARCH_PCALA64_LO20, R_LARCH_PCREL20_S2, R_LARCH_RELAX, R_LARCH_SUB_ULEB128, R_LARCH_SUB6,
-    R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64, R_LARCH_TLS_DESC_CALL, R_LARCH_TLS_DESC_LD,
-    R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_DESC_PCREL20_S2, R_LARCH_TLS_DESC64_PC_HI12,
-    R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32, R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20,
-    R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2,
-    R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12, R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12,
-    R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_IE64_HI12, R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12,
-    R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20, R_LARCH_TLS_LD_PC_HI20, R_LARCH_TLS_LD_PCADD_HI20,
-    R_LARCH_TLS_LD_PCREL20_S2, R_LARCH_TLS_LE_ADD_R, R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R, R_LARCH_TLS_LE_LO12,
-    R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20, d5k16, d10k16, hi20, higher20, highest12,
-    is_jirl, j20, k12, k16, rd, rtype_name, with_rj,
+    R_LARCH_ADD16, R_LARCH_ADD32, R_LARCH_ADD64, R_LARCH_ALIGN, R_LARCH_B16, R_LARCH_B21, R_LARCH_B26, R_LARCH_CALL30,
+    R_LARCH_CALL36, R_LARCH_GOT_HI20, R_LARCH_GOT_LO12, R_LARCH_GOT_PC_HI20, R_LARCH_GOT_PC_LO12,
+    R_LARCH_GOT_PCADD_HI20, R_LARCH_GOT64_HI12, R_LARCH_GOT64_LO20, R_LARCH_GOT64_PC_HI12, R_LARCH_GOT64_PC_LO20,
+    R_LARCH_MARK_LA, R_LARCH_MARK_PCREL, R_LARCH_NONE, R_LARCH_PCADD_HI20, R_LARCH_PCADD_LO12, R_LARCH_PCALA_HI20,
+    R_LARCH_PCALA_LO12, R_LARCH_PCALA64_HI12, R_LARCH_PCALA64_LO20, R_LARCH_PCREL20_S2, R_LARCH_RELAX,
+    R_LARCH_SUB_ULEB128, R_LARCH_SUB6, R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64,
+    R_LARCH_TLS_DESC_CALL, R_LARCH_TLS_DESC_LD, R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12,
+    R_LARCH_TLS_DESC_PCREL20_S2, R_LARCH_TLS_DESC64_PC_HI12, R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32,
+    R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20,
+    R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2, R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12,
+    R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12, R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_IE64_HI12,
+    R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12, R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20,
+    R_LARCH_TLS_LD_PC_HI20, R_LARCH_TLS_LD_PCADD_HI20, R_LARCH_TLS_LD_PCREL20_S2, R_LARCH_TLS_LE_ADD_R,
+    R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R, R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12,
+    R_LARCH_TLS_LE64_LO20, d5k16, d10k16, hi20, higher20, highest12, is_jirl, j20, k12, k16, rd, rtype_name, with_rj,
 };
 use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION, STT_TLS};
 use bald_got_types::{GotEntry, GotTarget};
@@ -167,15 +167,16 @@ fn pcadd_high<'a>(
 }
 
 /// Bytes a relocation's field takes at its offset, for the bounds check.
-/// A relaxed `call36` lost its `pcaddu18i`: one word is left to rewrite.
+/// A relaxed CALL30/CALL36 lost its high instruction: one word remains.
 fn width(rtype: u32, rebased: bool, removed: bool) -> usize {
     match rtype {
-        R_LARCH_CALL36 if removed => 4,
+        R_LARCH_CALL30 | R_LARCH_CALL36 if removed => 4,
         R_LARCH_ADD6 | R_LARCH_SUB6 | R_LARCH_ADD8 | R_LARCH_SUB8 => 1,
         // At least one byte; the decoder checks the rest.
         R_LARCH_ADD_ULEB128 | R_LARCH_SUB_ULEB128 => 1,
         R_LARCH_ADD16 | R_LARCH_SUB16 => 2,
-        R_LARCH_64 | R_LARCH_ADD64 | R_LARCH_SUB64 | R_LARCH_64_PCREL | R_LARCH_TLS_DTPREL64 | R_LARCH_CALL36 => 8,
+        R_LARCH_64 | R_LARCH_ADD64 | R_LARCH_SUB64 | R_LARCH_64_PCREL | R_LARCH_TLS_DTPREL64 | R_LARCH_CALL30
+        | R_LARCH_CALL36 => 8,
         // The rebased GOT load rewrites the `ld.d` after it too.
         R_LARCH_GOT_PC_HI20 if rebased => 8,
         _ => 4,
@@ -383,7 +384,7 @@ pub fn apply_section<'link>(
             sa = calls.address(sym, sa, a);
         }
         // Only branches use the cached PLT address; address fields retain S.
-        if matches!(rtype, R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL36) {
+        if matches!(rtype, R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL30 | R_LARCH_CALL36) {
             let target = calls.address(sym, sa, a);
             // GNU leaves an unresolved weak branch at its site. LLD instead
             // encodes the reference to zero and must check its actual reach.
@@ -396,6 +397,7 @@ pub fn apply_section<'link>(
             let in_range = match rtype {
                 R_LARCH_B16 => fits(d, 18),
                 R_LARCH_B21 => fits(d, 23),
+                R_LARCH_CALL30 if !removed => fits(d, 32),
                 R_LARCH_CALL36 if !removed => (-(1i64 << 37) - 0x2_0000..(1i64 << 37) - 0x2_0000).contains(&d),
                 _ => fits(d, 28),
             };
@@ -410,12 +412,17 @@ pub fn apply_section<'link>(
                 R_LARCH_B16 => patch32(dst, off, |w| k16(w, low)),
                 R_LARCH_B21 => patch32(dst, off, |w| d5k16(w, low)),
                 R_LARCH_B26 => patch32(dst, off, |w| d10k16(w, low)),
-                R_LARCH_CALL36 if removed => {
+                R_LARCH_CALL30 | R_LARCH_CALL36 if removed => {
                     let Some(jirl) = input.get(rela.r_offset as usize + 4..).and_then(|b| b.first_chunk::<4>()) else {
                         return Err(err("has out-of-bounds offset"));
                     };
                     let op = if rd(u32::from_le_bytes(*jirl)) == 0 { B } else { BL };
                     write32(dst, off, d10k16(op, low));
+                }
+                R_LARCH_CALL30 => {
+                    // CALL30 uses an unrounded signed high20 and a positive low10.
+                    patch32(dst, off, |w| j20(w, (d >> 12) as u64));
+                    patch32(dst, off + 4, |w| k16(w, low & 0x3ff));
                 }
                 _ => {
                     patch32(dst, off, |w| j20(w, (d.wrapping_add(0x2_0000) >> 18) as u64));

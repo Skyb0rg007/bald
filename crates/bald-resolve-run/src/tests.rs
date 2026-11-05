@@ -93,3 +93,23 @@ fn merged_snapshot(workers: usize) -> Vec<String> {
 fn serial_and_parallel_merge_preserve_global_order_maps_and_rebased_ids() {
     assert_eq!(merged_snapshot(1), merged_snapshot(4));
 }
+
+#[test]
+fn shared_real_alias_mentions_cannot_inherit_literal_option_force() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let mut shards: Vec<_> = (0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect();
+    let mut globals = Vec::new();
+    let foo = bald_resolve_types::intern_extra(&mut shards, &mut globals, keys, b"foo");
+    globals[foo.index()].strong_ref = Some(bald_resolve_types::StrongReference::Forced);
+    bald_resolve_wrap_metadata::transfer(
+        &[],
+        [(b"__real_foo".as_slice(), false)].into_iter(),
+        &["foo".into()],
+        [b"__real_foo".as_slice()].into_iter(),
+        &shards,
+        keys,
+        &mut globals,
+    );
+    assert!(globals[foo.index()].strong_ref.is_none());
+}

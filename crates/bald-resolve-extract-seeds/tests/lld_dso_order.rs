@@ -160,3 +160,54 @@ fn definition_only_dso_uses_input_boundary_and_real_references_keep_dynsym_order
         }
     }
 }
+
+#[test]
+fn original_ir_history_blocks_only_named_lazy_demands_and_shared_strength() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let image = library_image(None);
+    let mut library = SharedObject::parse(&storage, "plugin.so".into(), "plugin.so", &image, false).unwrap();
+    library.refs.push(DsoRef {
+        symbol_index: 1,
+        name: b"target",
+        kind: DsoRefKind::Strong,
+        versioned: false,
+        variant_cc: false,
+        sym_type: 2,
+    });
+    let providers = [LazySym::Common(b"target"), LazySym::StrongDef(b"helper"), LazySym::StrongDef(b"target@V")];
+    let generated =
+        [LazySym::StrongUndef(b"target"), LazySym::StrongUndef(b"helper"), LazySym::StrongUndef(b"target@V")];
+    let names: [&[u8]; 3] = [b"target", b"helper", b"target@V"];
+    let metadata: Vec<_> = names
+        .iter()
+        .map(|name| GsymMeta { h: name_hash(name), c: name_confirm(keys, name), len: name.len() as u32, flags: 0 })
+        .collect();
+    let files = [
+        Input::Library(&library),
+        Input::Summary { symbols: &providers, metadata: &metadata, rank: 2, lazy: true },
+        Input::Summary { symbols: &generated, metadata: &metadata, rank: 3, lazy: false },
+    ];
+    let mut table = build_lazy_table(keys, &files, &[(&[][..], 0), (&metadata, 3), (&[][..], 0)]);
+    table.choose_as_lld();
+    for (definitions, weak) in [
+        (vec![(b"target".to_vec(), 2)], vec![]),
+        (vec![], vec![b"target".to_vec()]),
+        (vec![(b"absent".to_vec(), 0)], vec![b"absent@V".to_vec()]),
+    ] {
+        let mut seeds = collect_eager_seeds(keys, &files, &table, &|_| None, false, true, (None, &Names::default()));
+        assert!(seeds[0].names.contains(&b"target".as_slice()));
+        bald_resolve_extract_seeds::original::preserve(keys, &table, &mut seeds, &definitions, &weak);
+        let blocks = definitions.iter().any(|(name, _)| name == b"target") || !weak.is_empty() && weak[0] == b"target";
+        assert_eq!(seeds[0].names.contains(&b"target".as_slice()), !blocks);
+        assert_eq!(
+            seeds[2].names.contains(&b"target".as_slice()),
+            definitions.iter().all(|(name, _)| name != b"target")
+        );
+        assert!(seeds[2].names.contains(&b"helper".as_slice()));
+        assert!(seeds[2].names.contains(&b"target@V".as_slice()));
+        for seed in seeds {
+            assert_eq!(seed.names.len(), seed.queue.len());
+        }
+    }
+}

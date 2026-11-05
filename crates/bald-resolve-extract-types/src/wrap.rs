@@ -475,7 +475,9 @@ impl RealRoots {
             stats[*slot].absorb(seen);
         }
         let mut roots = roots_from(undefined, wrap, &slots, &stats, lazy);
-        roots.retain(|name| self.seeded.insert(name.clone()));
+        // Initial option roots have already had their unused-root policy.
+        // Only newly synthesized wrapper demands belong in the late drain.
+        roots.retain(|name| !undefined.contains(name) && self.seeded.insert(name.clone()));
         roots
     }
 }

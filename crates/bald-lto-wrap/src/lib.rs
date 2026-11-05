@@ -138,12 +138,12 @@ pub fn strengthen_references(data: &[u8], strong: impl Fn(&[u8]) -> bool) -> Opt
 
 /// A prevailing IR definition has already beaten these native copies at the
 /// original inputs' resolution positions. Generated sections can stay last.
-pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8], u8) -> bool) -> Option<Vec<u8>> {
     let Table { layout, sections, .. } = read_sections(data)?;
     let symtab = sections.iter().find(|s| s.kind == SHT_SYMTAB)?;
     let strtab = sections.get(symtab.link)?;
     let strings = data.get(strtab.offset..strtab.offset.checked_add(strtab.size)?)?;
-    let (size, shndx_at, value_at) = if layout.wide { (24, 6, 8) } else { (16, 14, 4) };
+    let (size, info_at, shndx_at, value_at) = if layout.wide { (24, 4, 6, 8) } else { (16, 12, 14, 4) };
     let mut out: Option<Vec<u8>> = None;
     for index in symtab.info..symtab.size / size {
         let symbol = symtab.offset.checked_add(index * size)?;
@@ -154,7 +154,7 @@ pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Opti
         }
         let name = strings.get(layout.get(data, symbol, 4)? as usize..)?;
         let name = &name[..name.iter().position(|&byte| byte == 0)?];
-        if losing(name) {
+        if losing(name, *data.get(symbol + info_at)? >> 4) {
             let bytes = out.get_or_insert_with(|| data.to_vec());
             layout.put(bytes, symbol + shndx_at, 2, 0);
             layout.put(bytes, symbol + value_at, layout.word(), 0);

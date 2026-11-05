@@ -46,7 +46,7 @@ pub(super) fn claim<'link>(
         .then(|| (index_options, bald_lto_index::skipped::empty_object_suffix(index_options)));
     for input in raw {
         let RawInput::Lto(unit) = input else { continue };
-        let name = super::next_claim_name(unit, &mut names, lld, index_options);
+        let name = bald_link_lto_plugin::next_claim_name(unit, &mut names, lld, index_options);
         if !is_bitcode(unit.data) {
             continue;
         }

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 rayon.workspace = true
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-got-types = { path = "../bald-got-types" }

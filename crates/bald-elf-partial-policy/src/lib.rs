@@ -140,7 +140,26 @@ pub fn used_roots(
     args: &bald_args_elf::LinkArgs<'_, '_>,
     files: &[bald_input_types::FileRef<'_>],
     mut roots: Vec<bald_script_name::Name>,
+    force: &mut Option<Vec<bald_script_name::Name>>,
 ) -> Vec<bald_script_name::Name> {
+    if args.elf.linking.ld_lld && !args.elf.dynamic.undefined.is_empty() && !args.elf.dynamic.wrap.is_empty() {
+        return wrapped_used_roots(
+            &args.elf.dynamic.undefined,
+            &args.elf.dynamic.wrap,
+            files.iter().flat_map(|file| {
+                file.symbols[file.first_global..].iter().map(|symbol| (file.sym_name(symbol), !symbol.is_undef()))
+            }),
+            roots,
+            force,
+            |name| {
+                args.elf
+                    .script
+                    .script_sections
+                    .as_ref()
+                    .is_some_and(|script| script.effective_assignments().any(|a| a.provide && a.name == name))
+            },
+        );
+    }
     if args.elf.linking.ld_lld && !args.elf.dynamic.undefined.is_empty() {
         let mut unseen: std::collections::BTreeSet<&[u8]> =
             args.elf.dynamic.undefined.iter().map(|name| name.as_bytes()).collect();
@@ -167,4 +186,136 @@ pub fn used_roots(
         });
     }
     roots
+}
+
+// A literal root and a real-alias option can name the same underlying symbol.
+type RootUses<'a> = std::collections::BTreeMap<(&'a [u8], bool), u8>;
+fn root_key<'a>(name: &'a [u8], wrap: &std::collections::HashSet<&[u8]>) -> (&'a [u8], bool) {
+    if !wrap.contains(name)
+        && let Some(real) = name.strip_prefix(b"__real_")
+        && wrap.contains(real)
+    {
+        (real, true)
+    } else {
+        (name, false)
+    }
+}
+fn root_use<'a>(uses: &mut RootUses<'a>, remaining: &mut usize, key: (&'a [u8], bool), bits: u8) {
+    if let Some(seen) = uses.get_mut(&key) {
+        let before = *seen;
+        *seen |= bits;
+        if before != 3 && *seen == 3 {
+            *remaining -= 1;
+        }
+    }
+}
+fn wrapped_used_roots<'a>(
+    options: &[bald_script_name::Name],
+    wrap: &[String],
+    symbols: impl Iterator<Item = (&'a [u8], bool)>,
+    mut roots: Vec<bald_script_name::Name>,
+    force: &mut Option<Vec<bald_script_name::Name>>,
+    provided: impl Fn(&[u8]) -> bool,
+) -> Vec<bald_script_name::Name> {
+    // One cold borrowed-name index; no allocation or linear wrap search per symbol.
+    let wrapped: std::collections::HashSet<_> = wrap.iter().map(String::as_bytes).collect();
+    // Replace the existing root set, recording raw GC mentions (1) separately
+    // from actual unredirected uses/definitions that justify forcing (2).
+    let mut uses: RootUses<'_> = options.iter().map(|name| (root_key(name.as_bytes(), &wrapped), 0)).collect();
+    let mut remaining = uses.len();
+    for (name, defined) in symbols {
+        let key = root_key(name, &wrapped);
+        root_use(&mut uses, &mut remaining, key, 1);
+        if let Some(at) = name.windows(2).position(|bytes| bytes == b"@@") {
+            root_use(&mut uses, &mut remaining, (&name[..at], false), 1);
+            if defined {
+                root_use(&mut uses, &mut remaining, (&name[..at], false), 2);
+                root_use(&mut uses, &mut remaining, (&name[..at], true), 2);
+            }
+        }
+        if defined {
+            root_use(&mut uses, &mut remaining, key, 2);
+            root_use(&mut uses, &mut remaining, (name, true), 2);
+        } else if !wrapped.contains(name) {
+            root_use(&mut uses, &mut remaining, key, 2);
+            if key.1 {
+                root_use(&mut uses, &mut remaining, (key.0, false), 2);
+            }
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+    // GC names are already transformed, but the force snapshot remains literal.
+    roots.retain(|name| {
+        uses.get(&root_key(name.as_bytes(), &wrapped)).is_none_or(|seen| seen & 1 != 0) || provided(name.as_bytes())
+    });
+    if let Some(force) = force {
+        force.retain(|name| {
+            let key = root_key(name.as_bytes(), &wrapped);
+            uses.get(&key).is_none_or(|seen| seen & 2 != 0) || provided(name.as_bytes()) || provided(key.0)
+        });
+    }
+    roots
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::wrapped_used_roots;
+    use bald_script_name::Name;
+    fn check(options: &[&str], gc: &[&str], native: &[(&[u8], bool)], provides: &[&[u8]], expected: &[&str]) {
+        let options: Vec<Name> = options.iter().copied().map(Into::into).collect();
+        let mut force = Some(options.clone());
+        let result = wrapped_used_roots(
+            &options,
+            &["foo".into()],
+            native.iter().copied(),
+            gc.iter().copied().map(Into::into).collect(),
+            &mut force,
+            |name| provides.contains(&name),
+        );
+        assert!(!result.is_empty(), "transformed GC roots must remain distinct from forcing");
+        assert_eq!(force.unwrap(), expected.iter().copied().map(Name::from).collect::<Vec<_>>());
+    }
+    #[test]
+    fn literal_wrapper_real_and_provide_roots_keep_distinct_force_provenance() {
+        check(&["foo"], &["__wrap_foo"], &[], &[], &[]);
+        check(&["foo"], &["__wrap_foo"], &[(b"foo", false)], &[], &[]);
+        check(&["__real_foo"], &["foo"], &[(b"foo", false)], &[], &[]);
+        check(&["__real_foo"], &["foo"], &[(b"__real_foo", false)], &[], &["__real_foo"]);
+        check(&["foo", "__real_foo"], &["__wrap_foo", "foo"], &[(b"foo", true)], &[], &["foo", "__real_foo"]);
+        check(&["foo", "__real_foo"], &["__wrap_foo", "foo"], &[(b"foo@@VER", true)], &[], &["foo", "__real_foo"]);
+        check(&["foo", "__real_foo"], &["__wrap_foo", "foo"], &[(b"__real_foo", false)], &[], &["foo", "__real_foo"]);
+        check(&["foo"], &["__wrap_foo"], &[], &[b"foo"], &["foo"]);
+        check(&["__real_foo"], &["foo"], &[], &[b"foo"], &["__real_foo"]);
+        check(&["__real_foo"], &["foo"], &[], &[b"__real_foo"], &["__real_foo"]);
+    }
+    #[test]
+    fn many_wrap_and_option_names_use_binding_origins_without_cross_product() {
+        let names: Vec<_> = (0..10_000).map(|i| format!("symbol_{i}")).collect();
+        let real: Vec<_> = names.iter().map(|name| format!("__real_{name}")).collect();
+        let wrapped: Vec<_> = names.iter().map(|name| format!("__wrap_{name}")).collect();
+        let options: Vec<Name> = names.iter().chain(&real).map(|name| name.as_str().into()).collect();
+        let mut force = Some(options.clone());
+        let gc = wrapped.iter().chain(&names).map(|name| name.as_str().into()).collect();
+        let native = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (if i % 3 == 2 { real[i].as_bytes() } else { name.as_bytes() }, i % 3 == 0));
+        let result = wrapped_used_roots(&options, &names, native, gc, &mut force, |_| false);
+        let expected_force: Vec<Name> = names
+            .iter()
+            .chain(&real)
+            .enumerate()
+            .filter(|(i, _)| (i % names.len()) % 3 != 1)
+            .map(|(_, name)| name.as_str().into())
+            .collect();
+        let expected_gc: Vec<Name> = wrapped
+            .iter()
+            .map(|name| name.as_str().into())
+            .chain(names.iter().enumerate().filter(|(i, _)| i % 3 != 2).map(|(_, name)| name.as_str().into()))
+            .collect();
+        assert_eq!(force.unwrap(), expected_force);
+        assert_eq!(result, expected_gc);
+    }
 }

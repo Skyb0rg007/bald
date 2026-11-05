@@ -385,6 +385,7 @@ pub fn resolve_finish<'link>(
     if symbols.ld_lld {
         bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);
     }
+    let literal_roots = undefined_names;
     let real_roots = symbols
         .ld_lld
         .then(|| {
@@ -488,6 +489,7 @@ pub fn resolve_finish<'link>(
             files,
             dsos.iter().flat_map(|dso| &dso.refs).map(|r| (r.name, r.kind == bald_dynamic::DsoRefKind::Strong)),
             wrap,
+            literal_roots.iter().map(|name| name.as_bytes()),
             &shards,
             name_hash_keys,
             &mut globals,

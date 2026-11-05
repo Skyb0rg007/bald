@@ -168,7 +168,8 @@ fn lld_prefix(style: ThunkStyle, thumb: bool) -> &'static [u8] {
     match style {
         ThunkStyle::ThumbMovw { pic: false } => b"__Thumbv7ABSLongThunk_",
         ThunkStyle::ThumbMovw { pic: true } => b"__Thumbv7PILongThunk_",
-        ThunkStyle::ThumbV6m { pic: false } | ThunkStyle::ThumbV6mPure { pic: false } => b"__Thumbv6MABSLongThunk_",
+        ThunkStyle::ThumbV6m { pic: false } => b"__Thumbv6MABSLongThunk_",
+        ThunkStyle::ThumbV6mPure { pic: false } => b"__Thumbv6MABSXOLongThunk_",
         ThunkStyle::ThumbV6m { pic: true } | ThunkStyle::ThumbV6mPure { pic: true } => b"__Thumbv6MPILongThunk_",
         ThunkStyle::Interworking if thumb => b"__Thumbv7PILongThunk_",
         ThunkStyle::Interworking => b"__ARMv7PILongThunk_",

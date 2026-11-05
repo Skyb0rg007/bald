@@ -15,11 +15,11 @@ use bald_link_lto_plugin::generated::{
 };
 use bald_link_lto_plugin::runtime::ArchiveSelection;
 use bald_link_lto_plugin::{
-    BackendShape, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins, module_name,
+    BackendShape, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins, module_name, next_claim_name,
 };
 use bald_lto::GeneratedInputs;
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
-use bald_lto_comdat::{Place, Selection};
+use bald_lto_comdat::Selection;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
@@ -194,23 +194,7 @@ struct ClaimedInputs<'link, 'names> {
     comdats: Option<Selection>,
     temporary_directory: Option<tempfile::TempDir>,
 }
-fn next_claim_name<'link>(
-    unit: &bald_input_types::LtoUnit<'link>,
-    names: &mut FxHashMap<std::borrow::Cow<'link, str>, usize>,
-    lld: bool,
-    index_options: Option<(&[String], bool)>,
-) -> String {
-    let mut base = module_name(unit.name, unit.archive_name_len, unit.archive_offset, lld);
-    if let Some((options, plain)) = index_options
-        && (plain || unit.archive_name_len != 0)
-        && let Some(replaced) = bald_lto_index::skipped::replace_object_suffix(&base, options)
-    {
-        base = std::borrow::Cow::Owned(replaced);
-    }
-    let seen = names.entry(base.clone()).or_default();
-    *seen += 1;
-    if *seen == 1 { base.into_owned() } else { format!("{base}#{seen}") }
-}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Claiming borrows the selection, plugins, symbols, and index inputs independently."
@@ -305,7 +289,11 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut prepared = std::collections::VecDeque::new();
     let mut inputs = bald_link_lto_generated::index_order::inputs(raw, index_order);
     while let Some((index, unit)) = inputs.next() {
-        let place = Place { index, extracted: selection.map_or(0, |selection| selection.extracted[index]) };
+        let place = bald_lto_symbols::order::position(
+            index,
+            selection.map_or(0, |selection| selection.extracted[index]),
+            index_order.filter(|_| symbol_options.extraction.ld_lld),
+        );
         match unit {
             RawInput::Lto(unit) => {
                 if batch && prepared.is_empty() {
@@ -403,12 +391,17 @@ fn claim_inputs<'link: 'names, 'names>(
     let comdats = bald_lto_symbols::groups::select(
         storage,
         &kept,
-        (&kept_positions, selection.map(|s| s.live.as_slice()), selection.map(|s| s.extracted.as_slice())),
+        (
+            &kept_positions,
+            selection.map(|s| s.live.as_slice()),
+            selection.map(|s| s.extracted.as_slice()),
+            index_order.filter(|_| symbol_options.extraction.ld_lld),
+        ),
         &claimed,
         |file| plugins[file.plugin].plugin.comdat_keys(file.handle / plugin_count),
         &mut native,
     )?;
-    if index_order.is_some() {
+    if index_order.is_some() && !symbol_options.extraction.ld_lld {
         let mut physical: Vec<_> = kept.into_iter().zip(kept_positions).collect();
         physical.sort_by_key(|&(_, position)| position);
         (kept, kept_positions) = physical.into_iter().unzip();
@@ -452,6 +445,7 @@ impl<'link> RunOutput<'link> {
             lto_objects: GeneratedObjects {
                 metadata: (!version_definitions.is_empty()).then(|| {
                     Box::new(GeneratedMetadata {
+                        ir: None,
                         library_rescan: None,
                         references: Vec::new(),
                         undefined: Vec::new(),
@@ -641,7 +635,7 @@ pub fn run<'link: 'options, 'options>(
             }
         }
     }
-    let (lto_references, mut lto_undefined) = strong_references(&claimed);
+    let (lto_references, mut lto_undefined, ir) = strong_references(&claimed, options.symbols.extraction.ld_lld);
     if !options.symbols.extraction.ld_lld {
         initial_bindings::preserve(&mut kept, &lto_references);
     }
@@ -778,9 +772,16 @@ pub fn run<'link: 'options, 'options>(
             &mut out,
             generated_at..generated_at + generated_count + held,
             &prevailing,
+            options.symbols.allow_multiple_definitions,
         )?;
     }
-    bald_lto_symbols::apply_visibility(storage, &mut out, &resolutions.visibility)?;
+    bald_lto_symbols::apply_bindings(
+        storage,
+        &mut out,
+        &resolutions.visibility,
+        &lto_undefined,
+        native.weak_references.as_deref(),
+    )?;
     drop(temporary_directory);
     Ok(RunOutput {
         history,
@@ -792,6 +793,7 @@ pub fn run<'link: 'options, 'options>(
             start: generated_at,
             count: generated_count + held,
             metadata: Some(Box::new(GeneratedMetadata {
+                ir,
                 library_rescan: library_rescan.map(|at| at + held),
                 references: lto_references.into_iter().map(text).collect(),
                 undefined: lto_undefined.into_iter().map(Into::into).collect(),
