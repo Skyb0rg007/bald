@@ -115,3 +115,41 @@ fn native_only_replay_keeps_no_joint_chronology_allocation() {
     assert!(result.file_parse.is_empty());
     assert_eq!(result.file_parse.capacity(), 0);
 }
+
+#[test]
+fn preselected_runtime_bitcode_completes_the_replayed_prefix_in_original_order() {
+    let symbols = table(&[&[(0, false)]]);
+    let bitcode = table(&[&[(1, true)], &[(2, true)], &[(0, true)]]);
+    let definitions: [&[usize]; 2] = [&[0], &[2]];
+    for trace in [false, true] {
+        let result = order(&Input {
+            trace,
+            eager: 1,
+            positions: &[1, 1],
+            definitions: &definitions,
+            provider: &|id| match id {
+                0 => Some(0),
+                2 => Some(1),
+                _ => None,
+            },
+            members: &[None, None],
+            symbols: &symbols,
+            bitcode: &bitcode,
+            bitcode_positions: &[(1, 2)],
+            bitcode_members: &[Some(2), Some(1)],
+            selected_for: &[Some(0), Some(2)],
+            roots: &[],
+            generated: &[],
+            active: &[true],
+            names: 3,
+            libraries: &[],
+        });
+        // The extracted module precedes the eager IR; the unused runtime
+        // provider is retained, with its original (non-tail) input index.
+        assert_eq!(result.bitcode_parse, [2, 0, 1]);
+        assert_eq!(result.file_parse, [0, 3, 1, 2]);
+        assert!(result.unreached.is_empty());
+        assert!(result.contested.is_empty());
+        assert!(result.first_definitions.is_empty());
+    }
+}

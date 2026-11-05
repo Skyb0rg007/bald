@@ -454,6 +454,19 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
             replay.order.list.push(object);
         }
     }
+    // Runtime providers are selected before LTO can expose their references.
+    // Keep those the replay did not reach in their original input order,
+    // after the files whose chronology it established.
+    if replay.order.bitcode_parse.len() < input.bitcode.file_count() {
+        let mut parsed = vec![false; input.bitcode.file_count()];
+        for &file in &replay.order.bitcode_parse {
+            parsed[file] = true;
+        }
+        for (file, _) in parsed.into_iter().enumerate().filter(|&(_, parsed)| !parsed) {
+            replay.order.bitcode_parse.push(file);
+            replay.order.file_parse.push(objects + file);
+        }
+    }
     replay.order
 }
 
