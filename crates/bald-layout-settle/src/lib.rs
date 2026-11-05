@@ -149,7 +149,7 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
         current = plan.next.as_deref();
     }
     let mut sorted = None;
-    for frag in &eh.frags {
+    for frag in eh.frags.iter() {
         let FragKind::Fde { .. } = frag.kind else {
             continue;
         };

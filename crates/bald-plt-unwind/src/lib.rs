@@ -117,7 +117,7 @@ fn attach_one(
     ]);
     let standard: [u8; CIE_SIZE] = plan.bytes[..CIE_SIZE].try_into().unwrap();
     let mut reusable = None;
-    for frag in &eh.frags {
+    for frag in eh.frags.iter() {
         if !matches!(frag.kind, FragKind::Cie { relative_at: 0 })
             || plan.offset.checked_sub(frag.out_off).is_none_or(|n| n > u64::from(u32::MAX) - 4)
         {

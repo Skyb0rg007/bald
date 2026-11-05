@@ -11,7 +11,7 @@ pub fn prepare(files: &[FileRef<'_>], eh: &mut EhFrames) -> Result<()> {
     let mut cies: FxHashMap<usize, Cie> = FxHashMap::default();
     let mut plan = Plan::default();
     let mut output = 0u64;
-    for (index, frag) in eh.frags.iter_mut().enumerate() {
+    for (index, frag) in std::sync::Arc::make_mut(&mut eh.frags).iter_mut().enumerate() {
         let object = files[frag.section.file().index()];
         let data = object.section_bytes(frag.section.section().index())?;
         let bytes = data

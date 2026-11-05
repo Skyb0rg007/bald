@@ -77,13 +77,13 @@ fn frames() -> EhFrames {
         input: bald_eh_frame_policy::Input::Gnu,
         size: 52,
         fde_count: 1,
-        frags: vec![Frag {
+        frags: std::sync::Arc::new(vec![Frag {
             section: InputSectionId::from_usize_unchecked(0, 1),
             in_off: 0,
             len: 24,
             out_off: 0,
             kind: FragKind::Cie { relative_at: 0 },
-        }],
+        }]),
         ..Default::default()
     }
 }
