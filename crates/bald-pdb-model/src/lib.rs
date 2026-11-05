@@ -1,6 +1,7 @@
 use anyhow::Result;
 use bald_error::implementation::integer_context as int_context;
 pub mod injected;
+pub mod scope;
 #[derive(Clone)]
 pub struct PublicSymbol<'a> {
     pub name: &'a [u8],

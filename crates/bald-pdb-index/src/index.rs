@@ -3,6 +3,7 @@
 use crate::types::{cstring_end, numeric_end, record_iter, u16_at, u32_at};
 use anyhow::{Context, Result, ensure};
 use bald_parallel_write::SharedMut;
+use bald_pdb_model::scope::{ScopeEdge, scope_edge};
 use bald_pdb_model::{Module, PublicSymbol, hash_string_v1, push32, put32};
 #[cfg(test)]
 use bald_pdb_model::{begin_symbol_record, finish_symbol_record};
@@ -205,10 +206,10 @@ pub fn global_records(stream: &[u8], size: u32) -> Result<Vec<GlobalRecord<'_>>>
             }
             selected.push(GlobalRecord { hash: hasher.finish(), record, name, kind, offset: u32::try_from(offset)? });
         }
-        match kind {
-            0x1102 | 0x1103 | 0x110f | 0x1110 | 0x1132 | 0x114d | 0x1155 | 0x115d => depth += 1,
-            0x0006 | 0x114e => depth = depth.checked_sub(1).context("unbalanced PDB scope")?,
-            _ => {}
+        match scope_edge(kind) {
+            Some(ScopeEdge::Opens(_)) => depth += 1,
+            Some(ScopeEdge::Closes(_)) => depth = depth.checked_sub(1).context("unbalanced PDB scope")?,
+            None => {}
         }
         offset += record.len();
     }
