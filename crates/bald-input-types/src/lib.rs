@@ -360,6 +360,9 @@ impl ComdatGroup<'_> {
 
 const _: [(); 32] = [(); std::mem::size_of::<ComdatGroup<'static>>()];
 
+/// A `comdat_bytes` entry its consumer must recompute from the headers.
+pub const COMDAT_BYTES_UNKNOWN: u32 = u32::MAX;
+
 /// Cached section-name length: zero leaves the name to the cold bounded
 /// scanner, and a known length is stored as `length + 1`, so the table stays
 /// four bytes per section without borrowing a valid length as a marker.
@@ -506,6 +509,11 @@ pub struct ObjectFile<'link> {
     /// resolution does not need a separate two-pass permutation phase.
     pub comdat_order: &'link [ComdatGroupId],
     pub comdat_offsets: &'link [u32; NAME_SHARDS + 1],
+    /// Per `comdat_groups` entry, the copied bytes (`sec_class` copied
+    /// sections' `sh_size`) of its members, summed while parse had the
+    /// headers in cache. `COMDAT_BYTES_UNKNOWN` throughout a file whose
+    /// groups share a member or whose sums overflow; empty without groups.
+    pub comdat_bytes: &'link [u32],
     /// (name length, deterministic route, keyed hash) per global symbol
     /// (`symbols[first_global..]`), computed once at parse: extraction
     /// seeding, resolution, and COMDAT dedup each need every global's name
@@ -534,6 +542,10 @@ pub struct ObjectFile<'link> {
     pub has_merge_symbol: bool,
     /// Some section has SHF_LINK_ORDER, including non-allocated metadata.
     pub may_have_link_order: bool,
+    /// Some allocated section has an OS- or processor-unknown type
+    /// (`sh_type >= 0x8000_0000`), which LLD rejects even when discarded.
+    /// Without one, checks may skip discarded headers unread.
+    pub unknown_alloc_type: bool,
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
@@ -793,7 +805,7 @@ pub enum LoadedFile<'link> {
 }
 const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<LoadedFile<'static>>()];
 #[cfg(target_pointer_width = "64")]
-const _: [(); 336] = [(); std::mem::size_of::<ObjectFile<'static>>()];
+const _: [(); 360] = [(); std::mem::size_of::<ObjectFile<'static>>()];
 
 /// An input unit produced by path expansion. Expansion is the pass that has
 /// every input's bytes hot in cache (it just read them), so it also does the

@@ -120,7 +120,9 @@ pub fn finish_link_expanded<'link>(
             Ok(resolution::GcWork::Ready(pre))
         },
     );
-    let mut discarded = discarded?;
+    let bald_resolve_comdat::Discards { masks: mut discarded, dropped_bytes } = discarded?;
+    // `--discard-section` masks more sections than COMDAT dedup summed.
+    let dropped_bytes = args.elf.layout.content.discard_sections.is_empty().then_some(dropped_bytes);
     if !args.elf.layout.content.discard_sections.is_empty() {
         bald_elf_section_edits::discard_sections(
             &files,
@@ -141,7 +143,7 @@ pub fn finish_link_expanded<'link>(
     let target = files.iter().find_map(|f| bald_elf_types::Arch::from_ident(f.e_machine, f.elf32, f.big_endian));
     let omit_pubnames = bald_elf_link_options::omit_gnu_pubnames(args, target.unwrap_or(bald_elf_types::Arch::X86_64));
     let early_live_file_bytes =
-        exact_early_liveness.then(|| memory::live_output_bytes(&files, &discarded, omit_pubnames));
+        exact_early_liveness.then(|| memory::live_output_bytes(&files, &discarded, omit_pubnames, dropped_bytes.as_deref()));
     if let (Some(prepared), Some(live)) = (&layout_prepopulate, early_live_file_bytes) {
         prepared.settle_at(PRODUCTION.prepopulate_after_gc(live));
     }
@@ -618,7 +620,7 @@ pub fn finish_link_expanded<'link>(
             });
         }
         let live =
-            early_live_file_bytes.unwrap_or_else(|| memory::live_output_bytes(&files, &discarded, omit_pubnames));
+            early_live_file_bytes.unwrap_or_else(|| memory::live_output_bytes(&files, &discarded, omit_pubnames, None));
         prepared.settle_at(PRODUCTION.prepopulate_after_gc(live));
     }
     let price_sparse = layout_prepopulate.is_none() && automatic_sparse_candidate;

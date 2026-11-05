@@ -150,6 +150,11 @@ pub struct ContractOptions<'s> {
 #[inline(always)]
 pub fn contract<'a>(file: &ObjectFile<'a>, si: usize, discarded: bool, options: ContractOptions<'a>) -> Contract<'a> {
     let ContractOptions { script, relocatable, keep_text_prefix, merge_sections } = options;
+    // A discarded section can only fail by an unknown allocated type, which
+    // parse recorded per file: COMDAT losers' headers stay unread.
+    if discarded && !file.unknown_alloc_type {
+        return Contract::Skip;
+    }
     // Parse-time classes skip most headers unread: metadata sections are
     // exactly the unnamed class, and a section that is neither allocated
     // nor kept cannot fail any check below.

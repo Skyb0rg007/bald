@@ -337,7 +337,11 @@ fn prepass_file_impl<'link, const COMMON: bool>(
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         // The parse touched these headers and names long ago: fetch the
         // header 16 sections ahead and, once it is cached, the name 8 ahead.
-        if ahead_on && let Some(ahead) = obj.sections.get(shndx + 16) {
+        // COMDAT losers' headers are never read: skip fetching them.
+        if ahead_on
+            && let Some(ahead) = obj.sections.get(shndx + 16)
+            && !comdat_mask.is_some_and(|m| m[shndx + 16])
+        {
             prefetch_read(ahead);
         }
         if ahead_on
@@ -362,7 +366,13 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             // case where it is a COMDAT loser.
             // The flags gate makes real COMDAT data skip even this O(1)
             // cached-name lookup.
-            if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
+            // The measured name length rules out nearly every loser before
+            // its header is read.
+            const STACK: &[u8] = b".note.GNU-stack";
+            if obj.sec_name_lens.get(shndx).is_none_or(|len| len.get().is_none_or(|len| len == STACK.len()))
+                && shdr.sh_flags & SHF_EXECINSTR != 0
+                && obj.section_name(shdr) == STACK
+            {
                 stack_exec = true;
             }
             continue;
