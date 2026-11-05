@@ -619,7 +619,7 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
 /// LLD marks it used before relaxing and GNU ld keeps it too.
 #[cold]
 #[inline(never)]
-fn note_consumed(cx: &FileCx<'_>, relas: &Relocations<'_>, out: &mut Demands) {
+pub fn note_consumed(cx: &FileCx<'_>, relas: &Relocations<'_>, out: &mut Demands) {
     for rela in relas {
         if let Some(global) = cx.global(rela.sym() as usize)
             && cx.global_flags[global.index()] & bald_reloc_scan::GF_DYNAMIC != 0

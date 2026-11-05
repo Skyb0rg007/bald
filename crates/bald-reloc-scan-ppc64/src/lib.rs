@@ -48,7 +48,7 @@ use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
-use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
+use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, note_consumed, scan_eh_frame, scan_file};
 use bald_resolve_types::{Definition, Resolution};
 use std::marker::PhantomData;
 
@@ -143,6 +143,44 @@ pub fn section_has_ie_markers(relas: &Relocations<'_>) -> bool {
 #[inline]
 pub fn marker_insn(r_offset: u64) -> u64 {
     r_offset & !3
+}
+
+/// The `bl __tls_get_addr` of a general- or local-dynamic sequence being
+/// rewritten, between its marker and the call relocation that follows the
+/// marker at the same instruction. Shared by the scan and the call planner
+/// (`bald_ppc64_calls`) so both drop the same calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RelaxedCall(Option<u64>);
+
+impl RelaxedCall {
+    /// A `R_PPC64_TLSGD` or `R_PPC64_TLSLD` marker at `r_offset`: its call
+    /// is dropped unless the sequence is kept as compiled.
+    #[inline]
+    pub fn marker(
+        &mut self,
+        rtype: u32,
+        r_offset: u64,
+        shared: bool,
+        interposable: bool,
+        markers: impl FnOnce() -> bool,
+    ) {
+        let form =
+            if rtype == R_PPC64_TLSLD { ld_form(shared, markers()) } else { gd_form(shared, interposable, markers()) };
+        if form != TlsForm::Keep {
+            self.0 = Some(marker_insn(r_offset));
+        }
+    }
+
+    /// Whether the call at `r_offset` is the one the last rewritten marker
+    /// named, which the rewrite drops. Taking it clears the mark.
+    #[inline]
+    pub fn take(&mut self, r_offset: u64) -> bool {
+        let dropped = self.0 == Some(r_offset);
+        if dropped {
+            self.0 = None;
+        }
+        dropped
+    }
 }
 
 /// What a general- or local-dynamic marker at `relas[at]` sits on.
@@ -406,9 +444,7 @@ struct Markers<'a> {
     relas: &'a Relocations<'a>,
     has_markers: Option<bool>,
     has_ie_markers: Option<bool>,
-    /// The `bl __tls_get_addr` of a sequence being rewritten: its call
-    /// relocation follows the marker at the same instruction.
-    relaxed_call: Option<u64>,
+    relaxed_call: RelaxedCall,
 }
 
 impl Markers<'_> {
@@ -429,7 +465,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
 
     #[inline(always)]
     fn section<'a>(&self, _: &FileCx<'a>, _: usize, relas: &'a Relocations<'a>) -> Result<Markers<'a>> {
-        Ok(Markers { relas, has_markers: None, has_ie_markers: None, relaxed_call: None })
+        Ok(Markers { relas, has_markers: None, has_ie_markers: None, relaxed_call: RelaxedCall::default() })
     }
 
     #[inline(always)]
@@ -549,7 +585,10 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 }
             }
             R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC => {
-                if section.relaxed_call == Some(s.rela.r_offset) {
+                if section.relaxed_call.take(s.rela.r_offset) {
+                    // Dropped, but still the live section's reference: an
+                    // import it names stays in `.dynsym`, as on x86.
+                    note_consumed(s.cx, &s.relas.slice(s.index..s.index + 1), out);
                     return Ok(0);
                 }
                 s.not_absolute(name)?;
@@ -662,15 +701,10 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     out.got.push(GotEntry::TlsLdIndex);
                 }
             }
-            R_PPC64_TLSGD => {
-                if gd_form(shared, interposable, section.markers(s.cx.obj)) != TlsForm::Keep {
-                    section.relaxed_call = Some(marker_insn(s.rela.r_offset));
-                }
-            }
-            R_PPC64_TLSLD => {
-                if ld_form(shared, section.markers(s.cx.obj)) != TlsForm::Keep {
-                    section.relaxed_call = Some(marker_insn(s.rela.r_offset));
-                }
+            R_PPC64_TLSGD | R_PPC64_TLSLD => {
+                let mut call = section.relaxed_call;
+                call.marker(rtype, s.rela.r_offset, shared, interposable, || section.markers(s.cx.obj));
+                section.relaxed_call = call;
             }
             _ if local_exec(rtype) => {
                 if shared {
