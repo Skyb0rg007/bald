@@ -135,17 +135,28 @@ fn parse(blob: &[u8], image: &OutputImage) -> Result<Vec<SegmentStarts>, String>
 
 pub struct PageChains<'a> {
     blob: &'a [u8],
-    single: Option<u16>,
-    overflow: Option<usize>,
+    next: NextChain,
     end: usize,
 }
+
+/// Where a page's next chain start comes from.
+#[derive(Clone, Copy)]
+enum NextChain {
+    Done,
+    /// The page's only chain.
+    Single(u16),
+    /// The overflow list entry at this blob offset.
+    Overflow(usize),
+}
+
 impl Iterator for PageChains<'_> {
     type Item = Result<u16, String>;
     fn next(&mut self) -> Option<Self::Item> {
-        if let Some(start) = self.single.take() {
-            return Some(Ok(start));
-        }
-        let at = self.overflow.take()?;
+        let at = match std::mem::replace(&mut self.next, NextChain::Done) {
+            NextChain::Done => return None,
+            NextChain::Single(start) => return Some(Ok(start)),
+            NextChain::Overflow(at) => at,
+        };
         if at.checked_add(2).is_none_or(|end| end > self.end) {
             return Some(Err("unterminated chained page overflow list".into()));
         }
@@ -153,7 +164,7 @@ impl Iterator for PageChains<'_> {
             return Some(Err("bad chained page overflow".into()));
         };
         if word & DYLD_CHAINED_PTR_START_MULTI == 0 {
-            self.overflow = Some(at + 2);
+            self.next = NextChain::Overflow(at + 2);
         }
         Some(Ok(word & !DYLD_CHAINED_PTR_START_MULTI))
     }
@@ -167,20 +178,18 @@ impl SegmentStarts {
             return Err("chain page is outside its segment".into());
         }
         let value = read_u16_le(blob, self.starts + page * 2).ok_or("bad chained page start")?;
-        let mut result = PageChains { blob, single: None, overflow: None, end: self.end };
-        if value == DYLD_CHAINED_PTR_START_NONE {
-            return Ok(result);
-        }
-        if value & DYLD_CHAINED_PTR_START_MULTI == 0 {
-            result.single = Some(value);
+        let next = if value == DYLD_CHAINED_PTR_START_NONE {
+            NextChain::Done
+        } else if value & DYLD_CHAINED_PTR_START_MULTI == 0 {
+            NextChain::Single(value)
         } else {
             let index = usize::from(value & !DYLD_CHAINED_PTR_START_MULTI);
             if index < self.page_count {
                 return Err("chain overflow index overlaps page starts".into());
             }
-            result.overflow = Some(self.starts + index * 2);
-        }
-        Ok(result)
+            NextChain::Overflow(self.starts + index * 2)
+        };
+        Ok(PageChains { blob, next, end: self.end })
     }
 }
 
