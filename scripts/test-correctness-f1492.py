@@ -76,6 +76,33 @@ class Regressions(unittest.TestCase):
             self.assertRegex(self.run_tool('nm', 'out'), r' U __udivti3\b')
             self.run_tool(self.root / 'out', code=128)
 
+    def test_f1492_dso_before_ir_is_not_reopened(self):
+        self.source('lib.c', 'unsigned __int128 __udivti3(unsigned __int128 a,unsigned __int128 b){return (unsigned __int128)42<<60;}')
+        self.run_tool('gcc', '-shared', '-fPIC', 'lib.c', '-o', 'libprovider.so')
+        self.source('main.c', 'int main(int c,char**v){unsigned __int128 a=(unsigned __int128)c<<70,b=(unsigned __int128)c<<3;return (int)((a/b)>>60);}')
+        self.run_tool('gcc', '-flto', '-O2', '-c', 'main.c', '-o', 'main.o')
+        for own in (False, True):
+            self.link(own, '-flto', '-O2', '-Wl,--as-needed',
+                      './libprovider.so', 'main.o', '-Wl,-rpath,' + str(self.root))
+            self.assertNotIn('libprovider.so', self.run_tool('readelf', '-dW', 'out'))
+            self.assertRegex(self.run_tool('nm', 'out'), r' [tT] __udivti3\b')
+            self.run_tool(self.root / 'out', code=128)
+
+    def test_f1492_archive_before_rescanned_dso_still_wins(self):
+        self.source('lib.c', 'unsigned __int128 __udivti3(unsigned __int128 a,unsigned __int128 b){return (unsigned __int128)42<<60;}')
+        self.run_tool('gcc', '-shared', '-fPIC', 'lib.c', '-o', 'libprovider.so')
+        self.source('archive.c', 'unsigned __int128 __udivti3(unsigned __int128 a,unsigned __int128 b){return (unsigned __int128)43<<60;}')
+        self.run_tool('gcc', '-c', 'archive.c', '-o', 'archive.o')
+        self.run_tool('ar', 'rcs', 'libarchive.a', 'archive.o')
+        self.source('main.c', 'int main(int c,char**v){unsigned __int128 a=(unsigned __int128)c<<70,b=(unsigned __int128)c<<3;return (int)((a/b)>>60);}')
+        self.run_tool('gcc', '-flto', '-O2', '-c', 'main.c', '-o', 'main.o')
+        for own in (False, True):
+            self.link(own, '-flto', '-O2', 'main.o', './libarchive.a',
+                      '-Wl,--as-needed', './libprovider.so', '-Wl,-rpath,' + str(self.root))
+            self.assertNotIn('libprovider.so', self.run_tool('readelf', '-dW', 'out'))
+            self.assertRegex(self.run_tool('nm', 'out'), r' [tT] __udivti3\b')
+            self.run_tool(self.root / 'out', code=43)
+
 
 if __name__ == '__main__':
     unittest.main()

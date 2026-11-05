@@ -80,10 +80,13 @@ class ThirdSeven(Audit):
                     image = self.image(flavor,[obj],['--gc-sections','-T',script],reference)
                     self.assertEqual(b'deadstring' in image.read_bytes(), keep)
         obj = self.obj('pieces', '.globl _start\n.text\n_start: lea live(%rip),%rax\nmovzbl (%rax),%edi\nmov $60,%eax\nsyscall\n.section .rodata.str1.1,"aMS",@progbits,1\n.asciz "deadstring"\nlive: .asciz "live"\n')
-        script.write_text('ENTRY(_start) SECTIONS { . = 0x10000; .text : { *(.text*) } .rodata : { *(.rodata*) } }')
-        image = self.image('ld.lld',[obj],['--gc-sections','-T',script])
-        self.assertNotIn(b'deadstring',image.read_bytes()); self.assertIn(b'live\0',image.read_bytes())
-        self.assertEqual(self.tool([image]).returncode,108)
+        # Separate RX and R LOADs must not share a page: the later R mapping
+        # otherwise removes execute permission from _start in both linkers.
+        script.write_text('ENTRY(_start) SECTIONS { . = 0x10000; .text : { *(.text*) } . = ALIGN(0x1000); .rodata : { *(.rodata*) } }')
+        for reference in (True, False):
+            image = self.image('ld.lld',[obj],['--gc-sections','-T',script],reference)
+            self.assertNotIn(b'deadstring',image.read_bytes()); self.assertIn(b'live\0',image.read_bytes())
+            self.assertEqual(self.tool([image]).returncode,108)
 
     def test_f1534_memory_counter(self):
         obj = self.obj('memory', '.globl _start\n.text\n_start: ret\n.section .rodata,"a"\n.quad 1,2\n.data\n.quad 3\n')

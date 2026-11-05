@@ -218,10 +218,15 @@ class Backlog(unittest.TestCase):
                 archive.unlink(missing_ok=True)
                 self.tool('llvm-ar', 'rcs', archive, earlier, selected)
                 objects = [pad, main, archive]
-                flags = ['-u', '_alternate']
+                # A changed root moves the demand from the selected member to
+                # the earlier provider. Forcing _alternate from the beginning
+                # would extract both strong definitions and invalidate the seed.
+                flags = []
                 original, _ = self.link(arch, objects, flags, cache=True)
-                self.assertIn('_libfn', original.symbols)
-                self.assemble(arch, '.data\n.quad 0\n', 'main.s')
+                reference, _ = self.link(arch, objects, flags, reference=True)
+                for image in (original, reference):
+                    self.assertIn('_libfn', image.symbols)
+                self.assemble(arch, '.data\n.quad _alternate\n', 'main.s')
                 patched, _ = self.link(arch, objects, flags, cache=True)
                 cold, _ = self.link(arch, objects, flags)
                 reference, _ = self.link(arch, objects, flags, reference=True)
@@ -294,9 +299,15 @@ class Backlog(unittest.TestCase):
                 archive.unlink(missing_ok=True)
                 self.tool('llvm-ar', 'rcs', archive, earlier, selected, bridge)
                 objects = [pad, main, archive]
-                flags = ['-u', '_c', '-u', '_shared']
-                self.link(arch, objects, flags, cache=True)
-                self.assemble(arch, '.data\n.globl _ref\n_ref: .quad 0\n', 'main.s')
+                # Initially only _f is demanded by the root, so the selected
+                # member satisfies _shared as well. The changed root adds the
+                # competing _shared demand before the bridge introduces _f.
+                flags = ['-u', '_c']
+                original, _ = self.link(arch, objects, flags, cache=True)
+                reference, _ = self.link(arch, objects, flags, reference=True)
+                for image in (original, reference):
+                    self.assertIn('_f', image.symbols)
+                self.assemble(arch, '.data\n.globl _ref\n_ref: .quad _shared\n', 'main.s')
                 for cache in (True, False):
                     result = subprocess.run(list(map(str, [BALD, '--no-fork', '--threads=1',
                                             '-arch', arch, '-dylib', '-platform_version', 'macos', '13', '13',
@@ -305,6 +316,12 @@ class Backlog(unittest.TestCase):
                                             env=dict(os.environ, BALD_CACHE=str(self.root / 'cache') if cache else '0'))
                     self.assertNotEqual(result.returncode, 0, 'must match the cold duplicate-definition failure')
                     self.assertIn('duplicate symbol', result.stderr)
+                reference = subprocess.run(list(map(str, [LLD, '-arch', arch, '-dylib',
+                                            '-platform_version', 'macos', '13', '13', *flags,
+                                            *objects, '-o', self.root / 'reference.dylib'])),
+                                           capture_output=True, text=True)
+                self.assertNotEqual(reference.returncode, 0)
+                self.assertIn('duplicate symbol', reference.stderr)
 
     def test_explicit_chains_do_not_enable_offsets_on_older_targets(self):
         for arch in ('arm64', 'x86_64'):

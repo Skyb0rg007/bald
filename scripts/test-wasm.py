@@ -7069,23 +7069,47 @@ console.log(JSON.stringify([new DataView(WebAssembly.Module.customSections(m,'an
                 self.assertIn('entry symbol not defined (pass --no-entry to suppress): absent', p.stderr, linker)
 
     def test_debug_frame_base_names_the_stack_pointer(self):
-        # Every function's frame base names __stack_pointer, including one
-        # from an object whose code never uses the stack: that reference is
-        # not live, but must not fall back to its addend (global 0) when
-        # the stack pointer is another global, here a PIC import after the
-        # base globals.
+        # PIC imports follow the reference's current order. Also exercise a
+        # nonzero defined stack pointer, after an ordinary imported global:
+        # an unvisited DWARF reference must never fall back to addend zero.
         leaf = self.obj('fb_leaf', 'int g; int leaf(void) { return g + 1; }', '-g', '-fPIC')
         framed = self.obj('fb_framed', 'int frame(int i) { volatile char b[64]; b[i] = i; return b[i]; }',
                           '-g', '-fPIC')
-        out = self.link([leaf, framed], '--shared', '--export-all')
-        imports = json.loads(run(NODE, '-e', 'console.log(JSON.stringify(WebAssembly.Module.imports('
-                                 'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))'
-                                 ').filter(i => i.kind == "global").map(i => i.name)))', out).stdout)
-        stack_pointer = imports.index('__stack_pointer')
-        self.assertNotEqual(stack_pointer, 0)
-        bases = re.findall(r'DW_AT_frame_base\s+\(DW_OP_WASM_location 0x3 (0x[0-9a-f]+)',
-                           run('llvm-dwarfdump', '--debug-info', out).stdout)
-        self.assertEqual([int(base, 16) for base in bases], [stack_pointer] * 2)
+        source = self.dir/'fb_host.s'
+        source.write_text('.globaltype host, i32\n.import_module host, env\n'
+                          '.import_name host, host\n.globl use_host\nuse_host:\n'
+                          '.functype use_host () -> (i32)\nglobal.get host\nend_function\n')
+        host = source.with_suffix('.o')
+        run(CLANG, '--target=wasm32-unknown-unknown', '-c', source, '-o', host)
+        for pic in (True, False):
+            observed = []
+            for linker in (LLD, BINARY):
+                flags = ['--shared'] if pic else ['--allow-undefined', '--export=__stack_pointer']
+                out = self.link([host, leaf, framed], '--export-all', *flags, linker=linker)
+                if pic:
+                    imports = json.loads(run(NODE, '-e', 'console.log(JSON.stringify(WebAssembly.Module.imports('
+                                             'new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))'
+                                             ').filter(i => i.kind == "global").map(i => i.name)))', out).stdout)
+                    stack_pointer = imports.index('__stack_pointer')
+                else:
+                    exports = next(payload for kind, payload in wasm_sections(out.read_bytes()) if kind == 7)
+                    count, pos = read_leb(exports, 0)
+                    indices = {}
+                    for _ in range(count):
+                        length, pos = read_leb(exports, pos)
+                        label = exports[pos:pos+length].decode()
+                        pos += length
+                        kind = exports[pos]
+                        index, pos = read_leb(exports, pos+1)
+                        if kind == 3:
+                            indices[label] = index
+                    stack_pointer = indices['__stack_pointer']
+                    self.assertNotEqual(stack_pointer, 0)
+                bases = re.findall(r'DW_AT_frame_base\s+\(DW_OP_WASM_location 0x3 (0x[0-9a-f]+)',
+                                   run('llvm-dwarfdump', '--debug-info', out).stdout)
+                self.assertEqual([int(base, 16) for base in bases], [stack_pointer] * 2)
+                observed.append(stack_pointer)
+            self.assertEqual(observed[0], observed[1], pic)
 
     def test_debug_frame_base_of_an_absent_stack_pointer_is_a_tombstone(self):
         # As in current wasm-ld, a frame base naming a __stack_pointer that

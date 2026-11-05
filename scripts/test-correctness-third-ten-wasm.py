@@ -308,21 +308,49 @@ class ThirdTen(f.LinkingAudit):
 
     def test_F179_compressed_function_offsets_and_bad_field_coordinates(self):
         import struct
+        def target_start(out):
+            exports = next(p for k, p in self.parts(out) if k == 7)
+            count, pos = self.read_u(exports)
+            target = None
+            for _ in range(count):
+                length, pos = self.read_u(exports, pos)
+                label = exports[pos:pos+length]
+                pos += length
+                kind = exports[pos]
+                index, pos = self.read_u(exports, pos+1)
+                if label == b'target':
+                    self.assertEqual(kind, 0)
+                    target = index
+            self.assertIsNotNone(target)
+            code = next(p for k, p in self.parts(out) if k == 10)
+            count, pos = self.read_u(code)
+            self.assertLess(target, count)
+            for index in range(count):
+                length, start = self.read_u(code, pos)
+                if index == target:
+                    return start
+                pos = start + length
+            self.fail('exported target has no CODE body')
+
         for length in (0, 120, 127, 128, 16380):
             obj=self.object('code-offset',types=[b'\x60\0\0'],
                 functions=[('target',0,b'\0'+b'\x01'*length+b'\x0b')],
                 custom=[('offsets',bytes(4))])
             self.relocate(obj,'offsets',[b'\x08\0\0\0'])
             for compressed in (False,True):
-                flags=['--no-gc-sections']+(['--compress-relocations','--strip-debug'] if compressed else [])
-                out=self.link([obj],*flags)
-                field=struct.unpack('<I',self.custom(out,'offsets'))[0]
-                code=next(p for k,p in self.parts(out) if k==10)
-                # Function-relative zero maps to the body after count/size LEBs.
-                _,start=self.read_u(code)
-                _,start=self.read_u(code,start)
-                self.assertEqual(field,start)
-                self.assertTrue(self.execute(out,'true'))
+                flags=['--no-gc-sections','--export=target']+(['--compress-relocations','--strip-debug'] if compressed else [])
+                reference=self.dir/'reference-offset.wasm'
+                self.tool(LLD,'--no-entry',*flags,obj,'-o',reference)
+                observed=[]
+                for out in (reference,self.link([obj],*flags)):
+                    field=struct.unpack('<I',self.custom(out,'offsets'))[0]
+                    # A synthetic constructor may precede target. Select its
+                    # actual function index from exports, then decode CODE.
+                    start=target_start(out)
+                    self.assertEqual(field,start)
+                    self.assertTrue(self.execute(out,'true'))
+                    observed.append((field,start))
+                self.assertEqual(observed[0],observed[1],(length,compressed))
         obj=self.object('bad-field',custom=[('offsets',bytes(4)),('.debug_line',b'x')])
         index=next(i for i,(k,p) in enumerate(self.parts(obj)) if k==0 and p.startswith(f.name('.debug_line')))
         self.symbols(obj,[b'\3\2'+f.u(index)])
