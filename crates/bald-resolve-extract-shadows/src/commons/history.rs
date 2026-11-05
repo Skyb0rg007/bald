@@ -248,21 +248,38 @@ impl Replay {
         if next == UNWATCHED {
             return None;
         }
-        let mut state = 0;
+        let mut binding = Binding::Undefined;
         while let Some(node) = self.events.get(next) {
             if node.visit > visit {
                 break;
             }
-            match node.event {
-                Event::Shared(provider) if eligible(&provider) && matches!(state, 0 | 2) => state = 3,
-                Event::Weak if state != 2 => state = 1,
-                Event::Common if state != 3 => state = 2,
-                Event::Shared(_) | Event::Weak | Event::Common => {}
-            }
+            binding = match (node.event, binding) {
+                (Event::Shared(provider), Binding::Undefined | Binding::Common) if eligible(&provider) => {
+                    Binding::Shared
+                }
+                (Event::Weak, Binding::Undefined | Binding::Weak | Binding::Shared) => Binding::Weak,
+                (Event::Common, Binding::Undefined | Binding::Weak | Binding::Common) => Binding::Common,
+                (Event::Shared(_), _) | (Event::Weak, Binding::Common) | (Event::Common, Binding::Shared) => binding,
+            };
             next = node.next;
         }
-        Some(matches!(state, 1 | 3))
+        Some(match binding {
+            Binding::Weak | Binding::Shared => true,
+            Binding::Undefined | Binding::Common => false,
+        })
     }
+}
+
+/// What the replayed events up to a visit bind a watched name to.
+#[derive(Clone, Copy)]
+enum Binding {
+    Undefined,
+    /// A native weak definition; a later COMMON does not replace it here.
+    Weak,
+    /// A COMMON; an eligible shared provider still overrides it.
+    Common,
+    /// An eligible shared library definition; a COMMON does not replace it.
+    Shared,
 }
 
 #[cfg(test)]
