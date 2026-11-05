@@ -178,7 +178,7 @@ fn epochs(names: &[Name<'_>], members: &[(usize, FileRef<'_>)]) -> Vec<Epoch> {
     let mut member = 0;
     for (index, &start) in starts.iter().enumerate() {
         let end = starts.get(index + 1).copied().unwrap_or(names.len());
-        let position = names[start].0;
+        let position = names[start].0 as usize;
         let last = member + gallop(&members[member..], |m| m.0 <= position);
         epochs.push(Epoch { position, names: start..end, members: member..last });
         member = last;

@@ -95,7 +95,12 @@ fn worker_count_preserves_leading_alias_duplicate_and_fallback_order() {
             intern_alias(&mut resolution.shards, keys, b"alias", ids[1]);
             file_globals.extend([ids[3], ids[0], ids[1], ids[2]]);
             resolution.file_globals.push(&mut file_globals);
-            let names = [(0, b"first".as_slice(), 0), (0, b"alias", 2), (1, b"missing", 2), (2, b"last", 0)];
+            let names = [
+                (0, b"first".as_slice(), 0, None),
+                (0, b"alias", 2, None),
+                (1, b"missing", 2, None),
+                (2, b"last", 0, None),
+            ];
             insertion_ranks(
                 &resolution,
                 [b"leading".as_slice(), b"absent-root"].into_iter(),
@@ -113,8 +118,8 @@ fn selected_member_ranks_its_unindexed_reference_before_the_next_input() {
     for workers in [1, 4] {
         let ranks = ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
             let storage = LinkStorage::new();
-            let context = NameHashContext::default();
-            let keys = context.keys();
+            // The parse-time hashes of the member's globals use the storage's keys.
+            let keys = storage.name_hash().keys();
             let mut file_globals = Vec::new();
             let mut resolution = resolution(keys, &storage);
             let ids: Vec<GlobalId> = [b"foo".as_slice(), b"external", b"next"]
@@ -125,7 +130,7 @@ fn selected_member_ranks_its_unindexed_reference_before_the_next_input() {
             resolution.file_globals.push(&mut file_globals);
             let bytes = member();
             let file = parse_object(&storage, "member.o", &bytes).unwrap();
-            let names = [(0, b"foo".as_slice(), 1), (1, b"foo", 2), (1, b"next", 0)];
+            let names = [(0, b"foo".as_slice(), 1, None), (1, b"foo", 2, None), (1, b"next", 0, None)];
             insertion_ranks(&resolution, std::iter::empty(), &names, &[(0, file)], [b"foo".as_slice()].into_iter())
         });
         assert_eq!(ranks, [0, 1, 2], "workers={workers}");
