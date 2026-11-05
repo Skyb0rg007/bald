@@ -1,6 +1,6 @@
 //! Function records for linker-created ARM and Thumb branch entries.
 use bald_elf_abi::Sym;
-use bald_elf_arm::branch::{FORCED, TLSDESC_TRAMPOLINE, ThunkStyle, thunk_len};
+use bald_elf_arm::branch::{ThunkStyle, ThunkTarget, thunk_len};
 use bald_elf_types::{SHF_EXECINSTR, STT_FUNC, STT_GNU_IFUNC};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId};
@@ -24,8 +24,8 @@ pub(super) fn symbols<'link>(
     }
     let mut targets = Targets::default();
     for veneer in &layout.relocations.veneers {
-        if veneer.target != TLSDESC_TRAMPOLINE {
-            targets.insert(veneer.target & !FORCED & !1, None);
+        if let ThunkTarget::Branch { dest, .. } = ThunkTarget::decode(veneer.target) {
+            targets.insert(dest & !1, None);
         }
     }
     if !targets.is_empty() {
@@ -44,15 +44,17 @@ pub(super) fn symbols<'link>(
             });
         let Some(index) = section.and_then(|section| shndx.get(section)).copied() else { continue };
         let (st_shndx, extended) = bald_layout_placement::symbol_section(index);
-        let target = veneer.target & !FORCED & !1;
+        let decoded = ThunkTarget::decode(veneer.target);
         let fallback;
-        let name = if veneer.target == TLSDESC_TRAMPOLINE {
-            b"tlsdesc".as_slice()
-        } else if let Some(Some(name)) = targets.get(&target) {
-            *name
-        } else {
-            fallback = format!("0x{target:x}");
-            fallback.as_bytes()
+        let (name, thumb) = match decoded {
+            ThunkTarget::TlsDesc => (b"tlsdesc".as_slice(), false),
+            ThunkTarget::Branch { dest, .. } => match targets.get(&(dest & !1)) {
+                Some(Some(name)) => (*name, dest & 1 != 0),
+                _ => {
+                    fallback = format!("0x{:x}", dest & !1);
+                    (fallback.as_bytes(), dest & 1 != 0)
+                }
+            },
         };
         let mut entry = |at: u64, len: u64, thumb: bool, secondary: bool| {
             let start = strings.len();
@@ -80,11 +82,11 @@ pub(super) fn symbols<'link>(
             ));
         };
         let len = thunk_len(veneer.target, style);
-        if veneer.target == TLSDESC_TRAMPOLINE {
+        if decoded == ThunkTarget::TlsDesc {
             entry(veneer.address, len, false, false);
         } else if style.thumb_only() {
             entry(veneer.address, len, true, false);
-        } else if veneer.target & 1 != 0 {
+        } else if thumb {
             entry(veneer.address, len, true, false);
             entry(veneer.address + 4, len - 4, false, true);
         } else {
