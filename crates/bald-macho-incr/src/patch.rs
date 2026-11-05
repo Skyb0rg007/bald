@@ -218,22 +218,17 @@ pub fn patch(
             Err(bald_macho_incr_place::place::Refusal::More { pull, mut imports }) => {
                 // A member an archive gained is selected by what it defines.
                 for candidate in &mut candidates {
-                    if candidate.object.index != usize::MAX
-                        || !(candidate.defines.iter()).any(|name| imports.contains(name))
-                    {
+                    if candidate.linked.is_some() || !(candidate.defines.iter()).any(|name| imports.contains(name)) {
                         continue;
                     }
                     selected_first(&snapshot, &archives, &candidate.defines, &imports)?;
                     let dylibs = (request.context, &image, &request.dylibs);
                     bald_macho_incr_imports::unexported(dylibs, &candidate.defines, &imports)?;
                     imports.retain(|name| !candidate.defines.contains(name));
-                    candidate.object.index = state.object_count()
+                    let index = state.object_count()
                         + (changed.iter()).filter(|object| object.index >= state.object_count()).count();
-                    changed.push(Changed {
-                        index: candidate.object.index,
-                        name: candidate.object.name.clone(),
-                        data: candidate.object.data,
-                    });
+                    candidate.linked = Some(index);
+                    changed.push(Changed { index, name: candidate.name.clone(), data: candidate.data });
                     archives[candidate.archive].1[candidate.member].unlinked = None;
                 }
                 if let Some(name) = imports.iter().find(|name| unlinked_defines.contains(*name)) {
@@ -280,13 +275,9 @@ pub fn patch(
         }
     };
     if let Some(candidate) =
-        (candidates.iter()).find(|candidate| candidate.object.index == usize::MAX && candidate.selection_unknown)
+        (candidates.iter()).find(|candidate| candidate.linked.is_none() && candidate.selection_unknown)
     {
-        return Err(format!(
-            "whether a full link selects {}, which nothing needs, is not known",
-            candidate.object.name
-        )
-        .into());
+        return Err(format!("whether a full link selects {}, which nothing needs, is not known", candidate.name).into());
     }
     bald_macho_incr_objc::prepare(&mut mini, &state, &new_imports)?;
     if let Some((requested, selected)) = request.entry.zip(entry.as_deref()) {

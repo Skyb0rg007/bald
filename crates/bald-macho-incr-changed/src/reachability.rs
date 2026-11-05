@@ -9,7 +9,16 @@ use bald_macho_incr_state::{GlobalState, StateView};
 use bald_macho_patch_snapshot::Snapshot;
 use rustc_hash::FxHashMap;
 
-const UNSELECTED: usize = usize::MAX - 1;
+/// Who defines a name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Provider {
+    /// Exactly one retained member, by state object index.
+    One(usize),
+    /// Several retained members.
+    Several,
+    /// At least one unused member.
+    Unselected,
+}
 
 pub type Inputs<'a, 'link> = (&'a InputContext<'link>, &'a Snapshot, &'a ForeignChanges, &'a [(String, String)]);
 
@@ -66,16 +75,15 @@ pub fn retained(
     // An ambiguous reference might select a previously unused member before
     // a retained member supplies the same name. Membership of old members
     // alone cannot certify the absence of that extra extraction (or error).
-    if graph.refs.iter().flatten().any(|name| graph.providers.get(name) == Some(&UNSELECTED)) {
+    if graph.refs.iter().flatten().any(|name| graph.providers.get(name) == Some(&Provider::Unselected)) {
         return None;
     }
     for (&name, &provider) in &graph.providers {
         if std::str::from_utf8(name).is_ok_and(required) {
-            if provider == UNSELECTED {
-                return None;
-            }
-            if provider < state.object_count() {
-                graph.roots.push(provider);
+            match provider {
+                Provider::One(index) => graph.roots.push(index),
+                Provider::Several => {}
+                Provider::Unselected => return None,
             }
         }
     }
@@ -85,9 +93,7 @@ pub fn retained(
             continue;
         }
         for name in &graph.refs[index] {
-            if let Some(&provider) = graph.providers.get(name)
-                && provider < state.object_count()
-            {
+            if let Some(&Provider::One(provider)) = graph.providers.get(name) {
                 graph.roots.push(provider);
             }
         }
@@ -98,9 +104,8 @@ pub fn retained(
 }
 
 struct Graph<'a> {
-    // MAX means multiple retained providers; UNSELECTED means at least one
-    // unused member provides the name. Neither can certify a retained edge.
-    providers: FxHashMap<&'a [u8], usize>,
+    // Only `Provider::One` can certify a retained edge.
+    providers: FxHashMap<&'a [u8], Provider>,
     refs: Vec<Vec<&'a [u8]>>,
     seen: Vec<bool>,
     roots: Vec<usize>,
@@ -114,9 +119,12 @@ impl<'a> Graph<'a> {
             self.providers
                 .entry(name)
                 .and_modify(|provider| {
-                    *provider = if *provider == UNSELECTED || index.is_none() { UNSELECTED } else { usize::MAX };
+                    *provider = match (*provider, index) {
+                        (Provider::Unselected, _) | (_, None) => Provider::Unselected,
+                        (Provider::One(_) | Provider::Several, Some(_)) => Provider::Several,
+                    };
                 })
-                .or_insert(index.unwrap_or(UNSELECTED));
+                .or_insert(index.map_or(Provider::Unselected, Provider::One));
         }
         if let Some(index) = index {
             if std::mem::replace(&mut self.seen[index], true) {

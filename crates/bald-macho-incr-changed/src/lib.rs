@@ -39,7 +39,10 @@ pub struct ArchiveMember {
 /// a name the link needs, which the patch learns as it places the changed
 /// objects.
 pub struct Candidate {
-    pub object: Changed,
+    pub name: String,
+    pub data: &'static [u8],
+    /// Its object index, once the patch links it.
+    pub linked: Option<usize>,
     /// The external names it defines.
     pub defines: Vec<String>,
     /// Its archive recorded no member the link left out, as under
@@ -305,12 +308,9 @@ pub fn changed_objects(
                 let all_linked =
                     !(file.members.iter()).any(|member| matches!(member.kind, MemberKind::Unlinked { .. }));
                 candidates.push(Candidate {
-                    object: Changed {
-                        // Numbered when it is linked.
-                        index: usize::MAX,
-                        name: member.name.to_owned(),
-                        data: bytes()?,
-                    },
+                    name: member.name.to_owned(),
+                    data: bytes()?,
+                    linked: None,
                     defines,
                     selection_unknown: all_linked || loading.objc,
                     archive: archives.len(),
