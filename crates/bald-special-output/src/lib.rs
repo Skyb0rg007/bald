@@ -19,9 +19,18 @@ use std::path::{Path, PathBuf};
 pub struct Redirect {
     target: PathBuf,
     temporary: PathBuf,
+    sink: Sink,
+}
+
+/// Where `finish` delivers the temporary file's bytes.
+#[derive(Clone, Copy)]
+enum Sink {
     /// The target is `/dev/null`, which discards whatever is written to it.
-    null: bool,
-    stdout: bool,
+    Null,
+    /// The output was `-`.
+    Stdout,
+    /// Written through the target path.
+    Target,
 }
 
 /// If `output` names an existing file that is neither regular nor a
@@ -57,8 +66,14 @@ pub fn redirect(output: &mut PathBuf, follow: bool) -> Result<Option<Redirect>> 
     };
     let temporary = std::env::temp_dir().join(name);
     let target = std::mem::replace(output, temporary.clone());
-    let null = is_null(&target);
-    Ok(Some(Redirect { target, temporary, null, stdout }))
+    let sink = if is_null(&target) {
+        Sink::Null
+    } else if stdout {
+        Sink::Stdout
+    } else {
+        Sink::Target
+    };
+    Ok(Some(Redirect { target, temporary, sink }))
 }
 
 /// `/dev/null` itself, under whatever name: the same device node.
@@ -250,14 +265,15 @@ impl Redirect {
     /// shell's `3>f`) makes it executable as GNU ld does: the execute bits
     /// the umask allows are added to its mode.
     pub fn finish(&self, executable: bool) -> Result<()> {
-        if self.null {
-            return Ok(());
-        }
-        if self.stdout {
-            let mut source = std::fs::File::open(&self.temporary).context("cannot read linked stdout output")?;
-            std::io::copy(&mut source, &mut std::io::stdout().lock())
-                .context("cannot write linked output to stdout")?;
-            return Ok(());
+        match self.sink {
+            Sink::Null => return Ok(()),
+            Sink::Stdout => {
+                let mut source = std::fs::File::open(&self.temporary).context("cannot read linked stdout output")?;
+                std::io::copy(&mut source, &mut std::io::stdout().lock())
+                    .context("cannot write linked output to stdout")?;
+                return Ok(());
+            }
+            Sink::Target => {}
         }
         let sink = write_through(&self.temporary, &self.target)?;
         #[cfg(unix)]
