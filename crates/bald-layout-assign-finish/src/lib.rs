@@ -278,7 +278,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                             || sym.sym_type() == STT_GNU_IFUNC
                                 && (pic
                                     || arch == Arch::Ppc64V1
-                                    || (arch.is_aarch64() || arch.is_riscv())
+                                    || (arch == Arch::X86_64 || arch.is_aarch64() || arch.is_riscv())
                                         && !iplt.canonical.contains(&GotTarget::global(id)))
                     }
                     Definition::Common { .. }

@@ -249,3 +249,95 @@ fn missing_raw_metadata_script_types_and_start_stop_keep_their_binding() {
     assert!(!policy(false, &excluded).preemptible_export(&[], &scripted, id, true));
     assert!(policy(true, &excluded).preemptible_export(&[], &scripted, id, true));
 }
+
+/// A valid ELF32 ARM metadata fixture, with one actual global definition.
+fn arm_object(binding: u8, kind: u8) -> Vec<u8> {
+    let names = b"\0.text\0.symtab\0.strtab\0.shstrtab\0";
+    let mut bytes = vec![0; 294 + names.len()];
+    bytes[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
+    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&bald_elf_types::EM_ARM.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[32..36].copy_from_slice(&52u32.to_le_bytes());
+    bytes[36..40].copy_from_slice(&0x0500_0000u32.to_le_bytes());
+    bytes[40..42].copy_from_slice(&52u16.to_le_bytes());
+    bytes[46..48].copy_from_slice(&40u16.to_le_bytes());
+    bytes[48..50].copy_from_slice(&5u16.to_le_bytes());
+    bytes[50..52].copy_from_slice(&4u16.to_le_bytes());
+    for (index, name, ty, offset, size, align) in [
+        (1, 1u32, 1u32, 252u32, 4u32, 4u32),
+        (2, 7, 2, 256, 32, 4),
+        (3, 15, 3, 288, 6, 1),
+        (4, 23, 3, 294, names.len() as u32, 1),
+    ] {
+        let at = 52 + index * 40;
+        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
+        bytes[at + 4..at + 8].copy_from_slice(&ty.to_le_bytes());
+        bytes[at + 16..at + 20].copy_from_slice(&offset.to_le_bytes());
+        bytes[at + 20..at + 24].copy_from_slice(&size.to_le_bytes());
+        bytes[at + 32..at + 36].copy_from_slice(&align.to_le_bytes());
+    }
+    bytes[100..104].copy_from_slice(&6u32.to_le_bytes());
+    bytes[156..160].copy_from_slice(&3u32.to_le_bytes());
+    bytes[160..164].copy_from_slice(&1u32.to_le_bytes());
+    bytes[168..172].copy_from_slice(&16u32.to_le_bytes());
+    bytes[272..276].copy_from_slice(&1u32.to_le_bytes());
+    bytes[280..284].copy_from_slice(&4u32.to_le_bytes());
+    bytes[284] = binding << 4 | kind;
+    bytes[286..288].copy_from_slice(&1u16.to_le_bytes());
+    bytes[288..294].copy_from_slice(b"\0kept\0");
+    bytes[294..].copy_from_slice(names);
+    bytes
+}
+
+#[test]
+fn gnu_arm_ifunc_binding_keeps_function_weak_and_dynamic_list_rules() {
+    let storage = LinkStorage::new();
+    let keys = NameHashContext::default();
+    let excluded = FxHashSet::default();
+    let id = GlobalId::from_usize_unchecked(0);
+    let mut included = DynamicList::default();
+    included.add_str("kept");
+    for binding in [STB_GLOBAL, STB_WEAK] {
+        for kind in [STT_FUNC, STT_GNU_IFUNC] {
+            let bytes = arm_object(binding, kind);
+            let file = parse_object(&storage, "arm.o", &bytes).unwrap();
+            let resolution = resolution(keys.keys(), Definition::Section(InputSymbolId::from_usize_unchecked(0, 1)), 0);
+            let base = policy(false, &excluded);
+            for has_plt in [false, true] {
+                assert!(!BindingPolicy { bsymbolic: Bsymbolic::Functions, ..base }.preemptible_export(
+                    &[file],
+                    &resolution,
+                    id,
+                    has_plt
+                ));
+                assert!(!BindingPolicy { bsymbolic: Bsymbolic::All, ..base }.preemptible_export(
+                    &[file],
+                    &resolution,
+                    id,
+                    has_plt
+                ));
+                assert_eq!(
+                    BindingPolicy { bsymbolic: Bsymbolic::NonWeakFunctions, ..base }.preemptible_export(
+                        &[file],
+                        &resolution,
+                        id,
+                        has_plt
+                    ),
+                    binding == STB_WEAK
+                );
+                assert!(
+                    BindingPolicy { bsymbolic: Bsymbolic::Functions, dynamic_list: Some(&included), ..base }
+                        .preemptible_export(&[file], &resolution, id, has_plt)
+                );
+            }
+        }
+    }
+    // The called-IFUNC exception remains a GNU AArch64 backend rule.
+    let bytes = object(EM_AARCH64, STB_GLOBAL, STT_GNU_IFUNC);
+    let file = parse_object(&storage, "aarch64.o", &bytes).unwrap();
+    let resolution = resolution(keys.keys(), Definition::Section(InputSymbolId::from_usize_unchecked(0, 1)), 0);
+    let base = BindingPolicy { bsymbolic: Bsymbolic::Functions, ..policy(false, &excluded) };
+    assert!(base.preemptible_export(&[file], &resolution, id, true));
+    assert!(!base.preemptible_export(&[file], &resolution, id, false));
+}

@@ -118,6 +118,15 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         let size = if matches!(rtype, bald_elf_arm::R_ARM_THM_JUMP8 | bald_elf_arm::R_ARM_THM_JUMP11) { 2 } else { 4 };
         s = place + size + i64::from(bald_elf_arm::branch::is_thumb_reloc(rtype));
     }
+    if layout.pie
+        && rtype == bald_elf_types::R_ARM_ABS32
+        && addend == 0
+        && let Some(target) =
+            bald_reloc::irelative_site(obj, resolution, (layout.global_flags, Some(layout.iplt)), target_id)
+    {
+        let slot = layout.iplt.slots.get(&target).ok_or_else(|| err_ctx("IFUNC word has no IPLT slot"))?;
+        s = *layout.iplt_resolvers.get(slot.index()).ok_or_else(|| err_ctx("IFUNC word has no resolver"))? as i64;
+    }
     let undef_weak = s == 0 && global.is_some_and(|global| resolution.globals[global.index()].is_unbound_weak());
     if layout.lld && undef_weak {
         s = bald_output_apply_arm::undefined_relative_weak(rtype, place).unwrap_or(s);

@@ -9551,6 +9551,7 @@ dependencies = [
  "bald-output-apply-x86-64",
  "bald-output-apply-x86-64-errors",
  "bald-output-debug-relocs",
+ "bald-reloc",
  "bald-reloc-recovery",
  "bald-resolve-types",
  "bald-veneer-routes",

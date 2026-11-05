@@ -5,7 +5,7 @@ use anyhow::Result;
 use bald_elf_types::{Arch, SHT_NOBITS, STT_OBJECT};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
+use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId};
 use bald_layout_dyn_common::{export_versions::exported_spelling, split_symver};
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
@@ -27,6 +27,7 @@ pub struct ScanPre {
     pub preemptible: GlobalSet,
     pub global_flags: Vec<u8>,
     pub per_file_got: Vec<ScanResult>,
+    pub ifunc_exports: Vec<InputSymbolId>,
 }
 use bald_layout_gnu_got_exports::scan_globals;
 #[derive(Clone, Copy)]
@@ -79,6 +80,7 @@ pub struct ScanPrepare {
     has_interposable: bool,
     has_absolute: bool,
     has_ifuncs: bool,
+    ifunc_exports: Vec<InputSymbolId>,
 }
 mod collected;
 pub fn drop_unneeded_exports(
@@ -139,6 +141,19 @@ pub fn scan_prepare(
     let (gnu_executable_tls, gnu_weak_executable_tls) =
         bald_layout_gnu_got_exports::gnu_executable_tls(files, !lld_exports && !shared, pie_loader || !dsos.is_empty());
     let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();
+    let has_ifuncs = files.par_iter().any(|obj| obj.symbol_features.has_ifunc());
+    let collect_ifuncs = shared
+        && !lld_exports
+        && has_ifuncs
+        && files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_ARM);
+    let ifunc_exports = std::sync::Mutex::new(Vec::new());
+    let record_ifunc = |global: &Global| {
+        if let Definition::Section(origin) = global.def
+            && files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC
+        {
+            ifunc_exports.lock().unwrap().push(origin);
+        }
+    };
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
     let mut exports: Vec<GlobalId> = Vec::new();
     let mut dso_name_globals = Vec::new();
@@ -236,7 +251,17 @@ pub fn scan_prepare(
                 }
                 Some(GlobalId::from_usize_unchecked(gidx))
             };
-            exports = scan_globals(&resolution.globals, classify);
+            exports = if collect_ifuncs {
+                scan_globals(&resolution.globals, |entry: (usize, &Global)| {
+                    let result = classify(entry);
+                    if result.is_some() {
+                        record_ifunc(entry.1);
+                    }
+                    result
+                })
+            } else {
+                scan_globals(&resolution.globals, classify)
+            };
             if has_symver.load(Ordering::Relaxed) {
                 if lld_exports && !shared {
                     let defaults: FxHashSet<_> = exports
@@ -298,7 +323,17 @@ pub fn scan_prepare(
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
             };
-            let classified = scan_globals(&resolution.globals, classify);
+            let classified = if collect_ifuncs {
+                scan_globals(&resolution.globals, |entry: (usize, &Global)| {
+                    let result = classify(entry);
+                    if result.is_some() {
+                        record_ifunc(entry.1);
+                    }
+                    result
+                })
+            } else {
+                scan_globals(&resolution.globals, classify)
+            };
             exports.reserve(classified.len());
             explicit_ver.reserve(classified.len().min(64));
             for (gidx, version, symver) in classified {
@@ -489,7 +524,6 @@ pub fn scan_prepare(
     } else {
         GlobalSet::default()
     };
-    let has_ifuncs = files.par_iter().any(|obj| obj.symbol_features.has_ifunc());
     let loader_present = shared
         || !dsos.is_empty()
         || pie_loader && (!lld_exports || dynamic_undefined_weak == Some(true))
@@ -550,6 +584,7 @@ pub fn scan_prepare(
         has_interposable,
         has_absolute,
         has_ifuncs,
+        ifunc_exports: ifunc_exports.into_inner().unwrap(),
     })
 }
 pub fn scan_pre(
@@ -573,6 +608,7 @@ pub fn scan_pre(
         has_interposable,
         has_absolute,
         has_ifuncs,
+        ifunc_exports,
     } = match prepared {
         Some(p) => p,
         None => scan_prepare(files, dsos, resolution, opts.prepare)?,
@@ -644,9 +680,9 @@ pub fn scan_pre(
             noload::filter_sites(
                 &mut result,
                 noload,
-                obj,
+                files,
                 resolution,
-                &gflags,
+                (&gflags, &ifunc_exports),
                 FileId::from_usize_unchecked(file_idx),
                 opts,
             )?;
@@ -659,7 +695,11 @@ pub fn scan_pre(
             let indices = preemptible.iter().filter(|id| !local.contains(id)).collect();
             for id in local {
                 gflags[id.index()] = (gflags[id.index()] & !GF_INTERPOSABLE)
-                    | if opts.arch == Arch::X86_64 { GF_INTERPOSABLE } else { 0 }
+                    | if matches!(opts.arch, Arch::X86 | Arch::X86_64) || opts.arch.is_riscv() {
+                        GF_INTERPOSABLE
+                    } else {
+                        0
+                    }
                     | bald_reloc_scan::GF_IFUNC
                     | bald_reloc_scan::GF_RELAXABLE;
             }
@@ -681,6 +721,7 @@ pub fn scan_pre(
                     has_interposable,
                     has_absolute,
                     has_ifuncs,
+                    ifunc_exports,
                 }),
             );
         }
@@ -715,5 +756,6 @@ pub fn scan_pre(
         preemptible,
         global_flags: gflags,
         per_file_got,
+        ifunc_exports,
     })
 }

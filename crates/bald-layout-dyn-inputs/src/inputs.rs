@@ -60,6 +60,7 @@ pub fn collect(
         preemptible,
         mut global_flags,
         mut per_file_got,
+        ifunc_exports,
     } = pre;
     let mut got = GotTable::new(scan_options.arch);
     got.no_relaxable_addresses = true;
@@ -139,6 +140,7 @@ pub fn collect(
             }
         }
     }
+    bald_layout_ifunc_aliases::exported::mark_words(files, resolution, &ifunc_exports, &mut iplt);
     if largest_got.len() >= 64 {
         got.reserve(largest_got, resolution.globals.len());
     }
@@ -176,11 +178,24 @@ pub fn collect(
     let mut relaxed_imports = Vec::new();
     let folded = bald_folded_sections::FoldedSections::new(folds, files.iter().map(|object| object.sections.len()));
     let excluded = files.iter().any(|file| file.section_features.has_excluded(scan_options.prepare.lld_exports));
+    if separate_direct && direct_ifuncs.len() > 1 && iplt.slots.len() != iplt.keys.len() {
+        let ordered: Vec<_> = per_file_got
+            .iter()
+            .filter_map(|scan| scan.canonical_ifuncs.as_deref())
+            .flat_map(|targets| targets.iter().copied())
+            .collect();
+        if !bald_layout_ifunc_aliases::split_direct_slots(&mut iplt, &ordered) {
+            return Err(bald_error::unsupported("too many IPLT slots"));
+        }
+    }
     if let Some(ranks) = &symbol_order {
         bald_layout_import_flags::order::iplt(&mut iplt, ranks);
     }
     if !iplt.canonical.is_empty() {
         bald_layout_ifunc_aliases::canonicalize(files, resolution, &mut iplt, &mut global_flags);
+    }
+    if separate_direct {
+        bald_layout_ifunc_aliases::retain_direct(&mut iplt, direct_ifuncs);
     }
     let tls_offset_words = scan_options.prepare.lld_exports
         && outsecs.secs.iter().any(|section| section.flags & bald_elf_types::SHF_TLS != 0);
@@ -251,7 +266,7 @@ pub fn collect(
                     scan_options.arch,
                     scan_options.prepare.lld_exports,
                     pic,
-                    if gnu_canonical { iplt.canonical.contains(&target) } else { direct_ifuncs.contains(&target) },
+                    (gnu_canonical || separate_direct) && iplt.canonical.contains(&target),
                 )
             {
                 continue;

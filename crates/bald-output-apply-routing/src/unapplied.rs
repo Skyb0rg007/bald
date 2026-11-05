@@ -62,7 +62,7 @@ fn clear<const SPARC: bool, const M68K: bool>(
         } else if bald_reloc::base_relative_site(
             obj,
             resolution,
-            (layout.global_flags, Some(&layout.iplt.canonical)),
+            (layout.global_flags, Some(layout.iplt)),
             target,
             layout.arch,
             (rela.rtype(), rela.r_addend),
@@ -84,13 +84,8 @@ fn clear<const SPARC: bool, const M68K: bool>(
                 || layout.pie && bald_reloc_scan::tp_word(layout.arch, rela.rtype())
                 || (layout.pie
                     && layout.arch == Arch::X86_64
-                    && bald_reloc::irelative_site(
-                        obj,
-                        resolution,
-                        (layout.global_flags, Some(&layout.iplt.canonical)),
-                        target,
-                    )
-                    .is_some())
+                    && bald_reloc::irelative_site(obj, resolution, (layout.global_flags, Some(layout.iplt)), target)
+                        .is_some())
         };
         if recorded
             && SPARC

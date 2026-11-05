@@ -22,7 +22,7 @@ use bald_reloc_scan::{
 };
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct BaseRelativeDynamic<'a> {
     pub preemptible: &'a GlobalSet,
@@ -229,7 +229,7 @@ pub fn base_relative_target_cached(
 pub fn base_relative_site(
     obj: &ObjectFile,
     resolution: &Resolution,
-    (global_flags, canonical): (&[u8], Option<&FxHashSet<GotTarget>>),
+    (global_flags, iplt): (&[u8], Option<&bald_layout_types::IpltTable>),
     target: InputSymbolId,
     arch: Arch,
     (rtype, addend): (u32, i64),
@@ -243,7 +243,12 @@ pub fn base_relative_site(
     let relative = if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
-        if resolver_word && flags & (GF_IFUNC | GF_BASE_REL | GF_INTERPOSABLE) == (GF_IFUNC | GF_BASE_REL) {
+        if flags & (GF_IFUNC | GF_BASE_REL | GF_INTERPOSABLE) == (GF_IFUNC | GF_BASE_REL)
+            && (resolver_word
+                || addend == 0
+                    && arch.is_arm()
+                    && iplt.is_some_and(|table| table.resolver_words.contains(&GotTarget::global(gidx))))
+        {
             return false;
         }
         flags & GF_BASE_REL != 0
@@ -254,9 +259,13 @@ pub fn base_relative_site(
             && (flags & GF_DYNAMIC == 0 || !loader_type_site(arch, rtype))
     } else {
         let sym = &obj.symbols[i];
-        if resolver_word
-            && sym.sym_type() == STT_GNU_IFUNC
-            && !canonical.is_some_and(|set| set.contains(&GotTarget::local(target.file, target.sym)))
+        if sym.sym_type() == STT_GNU_IFUNC
+            && (resolver_word
+                || addend == 0
+                    && arch.is_arm()
+                    && iplt
+                        .is_some_and(|table| table.resolver_words.contains(&GotTarget::local(target.file, target.sym))))
+            && !iplt.is_some_and(|table| table.canonical.contains(&GotTarget::local(target.file, target.sym)))
         {
             return false;
         }
@@ -277,7 +286,7 @@ pub fn got_address_site(arch: Arch, rtype: u32) -> bool {
 pub fn irelative_site(
     obj: &ObjectFile,
     resolution: &Resolution,
-    (global_flags, canonical): (&[u8], Option<&FxHashSet<GotTarget>>),
+    (global_flags, iplt): (&[u8], Option<&bald_layout_types::IpltTable>),
     target: InputSymbolId,
 ) -> Option<GotTarget> {
     let i = target.sym.index();
@@ -285,12 +294,18 @@ pub fn irelative_site(
     if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
-        (flags & GF_IFUNC != 0 && flags & GF_BASE_REL != 0 && flags & GF_INTERPOSABLE == 0)
-            .then(|| GotTarget::global(gidx))
+        (flags & GF_IFUNC != 0
+            && flags & GF_BASE_REL != 0
+            && flags & GF_INTERPOSABLE == 0
+            && (obj.e_machine != bald_elf_types::EM_ARM
+                || iplt.is_some_and(|table| table.resolver_words.contains(&GotTarget::global(gidx)))))
+        .then(|| GotTarget::global(gidx))
     } else {
         (sym.sym_type() == STT_GNU_IFUNC
             && !sym.is_undef()
-            && !canonical.is_some_and(|set| set.contains(&GotTarget::local(target.file, target.sym))))
+            && (obj.e_machine != bald_elf_types::EM_ARM
+                || iplt.is_some_and(|table| table.resolver_words.contains(&GotTarget::local(target.file, target.sym))))
+            && !iplt.is_some_and(|table| table.canonical.contains(&GotTarget::local(target.file, target.sym))))
         .then(|| GotTarget::local(target.file, target.sym))
     }
 }
@@ -750,7 +765,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
                         && base_relative_site(
                             obj,
                             resolution,
-                            (layout.global_flags, Some(&layout.synthetic.iplt.canonical)),
+                            (layout.global_flags, Some(&layout.synthetic.iplt)),
                             InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())),
                             layout.arch,
                             (rela.rtype(), rela.r_addend),
@@ -804,7 +819,7 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: 
             && base_relative_site(
                 obj,
                 resolution,
-                (layout.global_flags, Some(&layout.synthetic.iplt.canonical)),
+                (layout.global_flags, Some(&layout.synthetic.iplt)),
                 InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())),
                 layout.arch,
                 (rela.rtype(), rela.r_addend),

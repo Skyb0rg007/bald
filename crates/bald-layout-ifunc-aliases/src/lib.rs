@@ -1,8 +1,9 @@
 //! Preserve canonical IFUNC addresses through linker-defined aliases.
+pub mod exported;
 use bald_input_types::{FileRef, GlobalId, InputSymbolId};
 use bald_layout_types::{IpltSlotId, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 pub fn canonicalize(files: &[FileRef<'_>], resolution: &Resolution<'_>, iplt: &mut IpltTable, global_flags: &mut [u8]) {
     // LLD evaluates aliases after canonicalizing directly referenced IFUNCs.
     // Reuse the original slot: an alias must never acquire a second address.
@@ -107,12 +108,52 @@ fn definition_slots(
     definitions
 }
 
+/// GNU gives distinct directly addressed names distinct canonical stubs,
+/// even when they resolve through the same native IFUNC resolver. Split only
+/// conflicting slots, in first direct-demand order, before slot ranking.
+pub fn split_direct_slots(iplt: &mut IpltTable, ordered: &[bald_got_types::GotTarget]) -> bool {
+    if ordered.len() < 2 || iplt.slots.len() == iplt.keys.len() {
+        return true;
+    }
+    let mut owners = FxHashMap::with_capacity_and_hasher(ordered.len(), Default::default());
+    for &target in ordered {
+        let slot = iplt.slots[&target];
+        if let Some(&owner) = owners.get(&slot) {
+            if owner == target {
+                continue;
+            }
+            // The old representative may itself be the name getting a new
+            // slot. Keep each keys[index] mapped back to that same index.
+            iplt.keys[slot.index()] = owner;
+            iplt.slots.remove(&target);
+            if !iplt.try_add(target) {
+                return false;
+            }
+            owners.insert(iplt.slots[&target], target);
+        } else {
+            owners.insert(slot, target);
+        }
+    }
+    true
+}
+
+/// Publish fixed GNU x86-64 direct-address facts without changing resolver
+/// flags or canonicalizing other aliases. Call after `canonicalize`: these
+/// demands do not require its global walk.
+pub fn retain_direct(iplt: &mut IpltTable, direct: FxHashSet<bald_got_types::GotTarget>) {
+    if direct.is_empty() {
+        return;
+    }
+    debug_assert!(iplt.canonical.is_empty());
+    iplt.canonical = direct;
+}
+
 /// Whether a GOT address is the resolver result rather than a canonical stub.
 #[inline]
 pub fn resolver_got(arch: bald_elf_types::Arch, lld: bool, pic: bool, direct: bool) -> bool {
     use bald_elf_types::Arch;
     if lld {
-        return arch == Arch::X86_64 && pic || arch.is_aarch64() || arch.is_riscv();
+        return arch == Arch::X86_64 || arch.is_aarch64() || arch.is_riscv();
     }
     // Fixed i386 images keep canonical stub addresses in ordinary GOT words.
     (arch.is_aarch64() || arch.is_riscv() || matches!(arch, Arch::X86_64 | Arch::X86))

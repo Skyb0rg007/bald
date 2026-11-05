@@ -58,7 +58,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                 // every absolute word. PIC images also need relative words.
                 if !pic
                     && !(arch == bald_elf_types::Arch::Ppc64V1
-                        && irelative_site(object, resolution, (global_flags, Some(&iplt.canonical)), target).is_some())
+                        && irelative_site(object, resolution, (global_flags, Some(iplt)), target).is_some())
                     && symbolic_word_gidx(
                         object,
                         resolution,
@@ -74,7 +74,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                 let base_relative = base_relative_site(
                     object,
                     resolution,
-                    (global_flags, Some(&iplt.canonical)),
+                    (global_flags, Some(iplt)),
                     target,
                     arch,
                     (rela.rtype(), rela.r_addend),
@@ -124,13 +124,14 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                     counts.symbolic += 1;
                     true
                 } else if pic
-                    && (arch.is_aarch64()
+                    && (arch.is_arm()
+                        || arch.is_aarch64()
                         || arch.is_riscv()
                         || matches!(
                             arch,
                             bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::Ppc64V1
                         ))
-                    && irelative_site(object, resolution, (global_flags, Some(&iplt.canonical)), target).is_some()
+                    && irelative_site(object, resolution, (global_flags, Some(iplt)), target).is_some()
                 {
                     // An x86 IRELATIVE record, after the RELATIVE prefix.
                     counts.symbolic += 1;

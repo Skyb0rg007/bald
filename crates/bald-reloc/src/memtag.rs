@@ -31,7 +31,7 @@ pub fn patch(output: &mut [u8], files: &[FileRef<'_>], resolution: &Resolution<'
             if !crate::base_relative_site(
                 file,
                 resolution,
-                (&layout.relocations.global_flags, Some(&layout.synthetic.iplt.canonical)),
+                (&layout.relocations.global_flags, Some(&layout.synthetic.iplt)),
                 target,
                 layout.target.arch,
                 (relocation.rtype(), relocation.r_addend),

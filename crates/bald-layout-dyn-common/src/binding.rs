@@ -139,8 +139,12 @@ impl<'a> BindingPolicy<'a> {
             return (self.dynamic_data && is_data)
                 || self.dynamic_list.is_some_and(|list| list.matches(global.name, is_data));
         }
+        let arm_ifunc = !self.lld
+            && sym_type == Some(STT_GNU_IFUNC)
+            && files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_ARM);
+        // ARM binds IFUNCs like functions; other GNU backends have special lookup rules.
         // GNU leaves exported TLS and IFUNC lookup to the loader, including with a dynamic list; DT_SYMBOLIC supplies full symbolic binding.
-        if !self.lld && sym_type.is_some_and(|kind| matches!(kind, STT_TLS | STT_GNU_IFUNC)) {
+        if !arm_ifunc && !self.lld && sym_type.is_some_and(|kind| matches!(kind, STT_TLS | STT_GNU_IFUNC)) {
             let local_tls = sym_type == Some(STT_TLS)
                 && files.first().is_some_and(|file| {
                     matches!(
@@ -169,7 +173,7 @@ impl<'a> BindingPolicy<'a> {
         }
         if matches!(self.bsymbolic, Bsymbolic::Functions | Bsymbolic::NonWeakFunctions)
             && sym_type.is_some_and(|sym_type| {
-                sym_type == STT_TLS || (sym_type == STT_GNU_IFUNC && self.dynamic_list.is_none())
+                sym_type == STT_TLS || (sym_type == STT_GNU_IFUNC && !arm_ifunc && self.dynamic_list.is_none())
             })
         {
             return true;

@@ -571,8 +571,10 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
         let site = Site { cx, shndx, relas, index, rela, alloc };
         if IFUNCS
             && arch.collect_ifunc(class)
-            && !((matches!(cx.obj.e_machine, bald_elf_types::EM_X86_64 | bald_elf_types::EM_ARM)
-                || cx.obj.e_machine == bald_elf_types::EM_PPC64 && cx.obj.e_flags & 3 == 2)
+            && !((matches!(
+                cx.obj.e_machine,
+                bald_elf_types::EM_386 | bald_elf_types::EM_X86_64 | bald_elf_types::EM_ARM | bald_elf_types::EM_RISCV
+            ) || cx.obj.e_machine == bald_elf_types::EM_PPC64 && cx.obj.e_flags & 3 == 2)
                 && arch.absolute(class)
                 && site.gidx().is_some_and(|id| {
                     cx.global_flags[id.index()] & (bald_reloc_scan::GF_IFUNC | GF_INTERPOSABLE)
@@ -587,6 +589,13 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                         out.ifunc_targets.push(t);
                         if alloc
                             && bald_reloc_scan::canonical_ifunc_address(cx.obj.e_machine, rela.rtype())
+                            // GNU can resolve writable full-width words in place.
+                            // Read-only or narrow addresses need a canonical stub.
+                            && (cx.common.lld
+                                || cx.common.pic
+                                || cx.obj.e_machine != bald_elf_types::EM_X86_64
+                                || rela.rtype() != bald_elf_types::R_X86_64_64
+                                || cx.obj.sections[shndx].sh_flags & bald_elf_types::SHF_WRITE == 0)
                             && (cx.common.lld
                                 || cx.obj.e_machine != bald_elf_types::EM_RISCV
                                 || matches!(rela.rtype(), bald_elf_types::R_RISCV_HI20 | 46)

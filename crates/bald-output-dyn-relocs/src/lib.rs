@@ -426,7 +426,7 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
         if bald_reloc::base_relative_site(
             object,
             resolution,
-            (layout.global_flags, Some(&layout.iplt.canonical)),
+            (layout.global_flags, Some(layout.iplt)),
             target,
             layout.arch,
             (relocation.rtype(), relocation.r_addend),
@@ -494,15 +494,12 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
             let value = layout.values[file_index][relocation.sym() as usize].resolved_value();
             let value = value.wrapping_add_signed(relocation.r_addend);
             found.tp_words.push((address, value.wrapping_sub(layout.tls_base) as i64));
-        } else if (layout.arch.is_aarch64()
+        } else if (layout.arch.is_arm()
+            || layout.arch.is_aarch64()
             || layout.arch.is_riscv()
             || matches!(layout.arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1))
-            && let Some(ifunc) = bald_reloc::irelative_site(
-                object,
-                resolution,
-                (layout.global_flags, Some(&layout.iplt.canonical)),
-                target,
-            )
+            && let Some(ifunc) =
+                bald_reloc::irelative_site(object, resolution, (layout.global_flags, Some(layout.iplt)), target)
         {
             let resolver = layout.iplt.slots.get(&ifunc).map(|slot| slot.index());
             let resolver = resolver
@@ -690,12 +687,8 @@ fn non_pie_file_symbolic(
         let target = InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
         if layout.arch == Arch::Ppc64V1
             && relocation.r_addend == 0
-            && let Some(ifunc) = bald_reloc::irelative_site(
-                object,
-                resolution,
-                (layout.global_flags, Some(&layout.iplt.canonical)),
-                target,
-            )
+            && let Some(ifunc) =
+                bald_reloc::irelative_site(object, resolution, (layout.global_flags, Some(layout.iplt)), target)
         {
             let slot = layout.iplt.slots.get(&ifunc).internal_context("missing ELFv1 IFUNC word resolver")?;
             symbolic.push((
@@ -719,7 +712,7 @@ fn non_pie_file_symbolic(
         if bald_reloc::base_relative_site(
             object,
             resolution,
-            (layout.global_flags, Some(&layout.iplt.canonical)),
+            (layout.global_flags, Some(layout.iplt)),
             target,
             layout.arch,
             (relocation.rtype(), relocation.r_addend),
