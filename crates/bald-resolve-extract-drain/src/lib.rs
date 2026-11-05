@@ -13,10 +13,10 @@ use bald_resolve_lazy_providers::MemberIndex;
 use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_scan_order::Visit;
-use std::collections::BTreeSet;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
+use std::collections::BTreeSet;
 mod lld_order;
 /// Serial threshold tuned on Godot release archive queues.
 const SPECULATION_MIN: usize = 256;
