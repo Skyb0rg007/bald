@@ -107,11 +107,27 @@ pub fn skip_value(reader: &mut Reader<'_>) -> Result<()> {
     Ok(())
 }
 
+/// The control construct an instruction sits in, as far as which of
+/// `else`, `catch`, `catch_all` and `delegate` may follow.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Frame {
+    /// The function body or initializer expression itself.
+    Body,
+    /// `block`, `loop`, `try_table` or an `if` past its `else`.
+    Plain,
+    If,
+    Try,
+    /// After a `catch` clause: more `catch`es or a `catch_all` may follow.
+    Catch,
+    /// After `catch_all`, which must be the last clause.
+    CatchAll,
+}
+
 fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLES: bool>(
     s: &mut Scan<'_, F, INTERFACE, TABLES>,
 ) -> Result<()> {
     let mut parents = Vec::new();
-    let mut frame = Some(0);
+    let mut frame = Some(Frame::Body);
     while !s.reader.done() {
         ensure!(frame.is_some(), "operators remaining after end of function body");
         let opcode = s.reader.byte()?;
@@ -120,21 +136,27 @@ fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLE
             op @ (0x02..=0x04 | 0x06) => {
                 s.block()?;
                 parents.push(frame.unwrap());
-                frame = Some(op);
+                frame = Some(match op {
+                    0x04 => Frame::If,
+                    0x06 => Frame::Try,
+                    _ => Frame::Plain,
+                });
             }
             0x05 => {
-                ensure!(frame == Some(4), "else outside if");
-                frame = Some(5);
+                ensure!(frame == Some(Frame::If), "else outside if");
+                frame = Some(Frame::Plain);
             }
             op @ (0x07 | 0x19) => {
-                ensure!(matches!(frame, Some(6 | 7)), "catch outside try");
-                if op == 7 {
+                ensure!(matches!(frame, Some(Frame::Try | Frame::Catch)), "catch outside try");
+                frame = Some(if op == 0x07 {
                     s.reader.u32()?;
-                }
-                frame = Some(op);
+                    Frame::Catch
+                } else {
+                    Frame::CatchAll
+                });
             }
             0x18 => {
-                ensure!(frame == Some(6), "delegate outside try");
+                ensure!(frame == Some(Frame::Try), "delegate outside try");
                 s.reader.u32()?;
                 frame = parents.pop();
             }
@@ -177,7 +199,7 @@ fn operators<F: FnMut(Operand) -> Result<()>, const INTERFACE: bool, const TABLE
                     s.skip_indices(if kind < 2 { 2 } else { 1 })?;
                 }
                 parents.push(frame.unwrap());
-                frame = Some(0x1f);
+                frame = Some(Frame::Plain);
             }
             0x28..=0x3e => s.memarg()?,
             0x41 => {
