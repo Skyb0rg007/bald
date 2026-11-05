@@ -97,6 +97,20 @@ pub fn place_mapped(
                 Some(position) => Spot::Body(position),
             };
             let rewritten = segments.as_ref().and_then(|plan| plan.rewrite(object, index, chunk.bytes).ok());
+            // Offsets of a rewritten body move with it. One that no longer
+            // maps into the 32-bit code space cannot be recorded, so the body
+            // is kept fixed (compared, never moved) instead.
+            let moved = rewritten.as_ref().filter(|_| matches!(spot, Spot::Body(_))).map(|(_, location)| {
+                offsets(object, chunk)
+                    .into_iter()
+                    .map(|at| location.address(i64::from(at)).ok().and_then(|at| u32::try_from(at).ok()))
+                    .collect::<Option<Vec<u32>>>()
+            });
+            let (spot, rewritten, moved) = match moved {
+                Some(None) => (Spot::Fixed, None, None),
+                Some(Some(moved)) => (spot, rewritten, Some(moved)),
+                None => (spot, rewritten, None),
+            };
             let (content, spot) = hashed(chunk, spot, rewritten.as_ref().map(|(_, location)| location));
             let placed = matches!(spot, Spot::Body(_));
             PlacedCode {
@@ -111,13 +125,7 @@ pub fn place_mapped(
                     Spot::Fixed | Spot::Address(_) | Spot::Segment(_) | Spot::Custom(..) => 0,
                 },
                 offsets: if placed {
-                    match rewritten {
-                        Some((_, location)) => offsets(object, chunk)
-                            .into_iter()
-                            .map(|at| location.address(i64::from(at)).unwrap_or(u64::MAX) as u32)
-                            .collect(),
-                        None => offsets(object, chunk),
-                    }
+                    moved.unwrap_or_else(|| offsets(object, chunk))
                 } else {
                     Vec::new()
                 },
