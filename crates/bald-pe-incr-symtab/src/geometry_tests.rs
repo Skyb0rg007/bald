@@ -78,7 +78,7 @@ fn repeated_section_proofs_keep_rejections_and_missing_slots() {
         // An out-of-range selected section remains a failed proof.
         object.symbols.last_mut().unwrap().section_number = 5;
         assert!(!geometry_fixed(Some(&old), &object, &new));
-        for prefix in [b'.', b'$'] {
+        for prefix in *b".$" {
             object.symbols.last_mut().unwrap().name_raw[0] = prefix;
             assert!(!geometry_fixed(Some(&old), &object, &new));
         }
