@@ -258,7 +258,8 @@ pub fn symtab_record(mut symbol: Sym, name: &[u8], local: bool, lld: bool) -> (S
         symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
     }
     let name = if lld && symbol.st_shndx != SHN_UNDEF {
-        &name[..name.iter().position(|&byte| byte == b'@').unwrap_or(name.len())]
+        // Every defined global's name: a vector search, not a byte loop.
+        &name[..bald_byte_search::find(b'@', name).unwrap_or(name.len())]
     } else {
         name
     };
