@@ -346,7 +346,10 @@ fn real_facts<'link, T: ExtractionInput<'link>>(
     match file.extraction_view() {
         ExtractionView::Object(object) => {
             for symbol in &object.symbols[object.first_global..] {
-                if symbol.is_undef() {
+                // Test the prefix in place before measuring the (long) name.
+                if symbol.is_undef()
+                    && object.strtab.get(symbol.st_name as usize..).is_none_or(|tail| tail.starts_with(b"__real_"))
+                {
                     read(object.sym_name(symbol));
                 }
             }
