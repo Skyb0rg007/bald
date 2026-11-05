@@ -66,7 +66,7 @@ fn expected_definitions<'a>(
     for name in expected {
         lengths[name.len()] = true;
     }
-    let distinct: Vec<usize> = (0..=longest).filter(|&length| lengths[length]).collect();
+    let wanted = |name: &[u8]| lengths.get(name.len()) == Some(&true) && expected.contains(name);
     let note = |mut found: FxHashMap<&'a [u8], LazyDefinition>, (name, kind): (&'a [u8], LazyDefinition)| {
         let slot = found.entry(name).or_insert(LazyDefinition::Absent);
         if kind == LazyDefinition::Versioned || *slot == LazyDefinition::Absent {
@@ -76,18 +76,14 @@ fn expected_definitions<'a>(
     };
     (lazy.par_iter())
         .flat_map_iter(|&candidate| {
-            let direct = (lengths.get(candidate.len()) == Some(&true) && expected.contains(candidate)).then(|| {
+            // Lengths reject nearly every candidate before it is hashed.
+            let direct = wanted(candidate).then(|| {
                 let kind =
                     if candidate.contains(&b'@') { LazyDefinition::Versioned } else { LazyDefinition::Plain };
                 (candidate, kind)
             });
-            let aliases = distinct.iter().filter_map(move |&length| {
-                let base = candidate.get(..length)?;
-                (candidate.get(length..length + 2) == Some(b"@@")
-                    && default_version_base(candidate) == Some(base)
-                    && expected.contains(base))
-                .then_some((base, LazyDefinition::Versioned))
-            });
+            let aliases = (default_version_base(candidate).filter(|base| wanted(base)))
+                .map(|base| (base, LazyDefinition::Versioned));
             direct.into_iter().chain(aliases)
         })
         .fold(FxHashMap::default, note)
