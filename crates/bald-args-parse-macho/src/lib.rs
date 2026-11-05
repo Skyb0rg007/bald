@@ -6,7 +6,7 @@ use bald_error::implementation::{anyhow_context as context_error_literal, anyhow
 mod more;
 
 use anyhow::{Result, bail};
-use bald_args_macho::MachoArgs;
+use bald_args_macho::{MachoArgs, UndefinedTreatment};
 use bald_args_state::{CommonState, ElfLinkState};
 use bald_args_values::{fnv1a, parse_deployment_version, parse_dylib_version, parse_macho_platform, parse_prot};
 use bald_error::implementation::io_context_message as io_msg;
@@ -160,18 +160,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         //   suppress/warning  ld64 accepts these only with -flat_namespace,
         //                  and both mean "do not fail"; same treatment
         "-undefined" | "--undefined-treatment" => match next(arg)? {
-            "error" => {
-                state.macho.undefined_dynamic = false;
-                state.macho.undefined_flat_only = None;
-            }
-            "dynamic_lookup" => {
-                state.macho.undefined_dynamic = true;
-                state.macho.undefined_flat_only = None;
-            }
-            treatment @ ("suppress" | "warning") => {
-                state.macho.undefined_dynamic = true;
-                state.macho.undefined_flat_only = Some(if treatment == "suppress" { "suppress" } else { "warning" });
-            }
+            "error" => state.macho.undefined = UndefinedTreatment::Error,
+            "dynamic_lookup" => state.macho.undefined = UndefinedTreatment::DynamicLookup,
+            "suppress" => state.macho.undefined = UndefinedTreatment::Suppress,
+            "warning" => state.macho.undefined = UndefinedTreatment::Warning,
             other => state.macho.warnings.push(format!("unknown -undefined treatment: {other}; ignored")),
         },
         // Dylib versions, recorded in LC_ID_DYLIB. The clang driver passes

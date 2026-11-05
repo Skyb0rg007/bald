@@ -3,6 +3,35 @@ pub mod option_policy;
 use bald_symbol_pattern::bytes::BytePattern;
 use std::path::PathBuf;
 
+/// ld64's `-undefined` treatment of a symbol nothing defines.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum UndefinedTreatment {
+    /// The default: fail the link.
+    Error,
+    /// Bind it at runtime by flat lookup.
+    DynamicLookup,
+    Suppress,
+    Warning,
+}
+impl UndefinedTreatment {
+    /// Whether undefined symbols are left for dyld to look up.
+    pub fn dynamic(self) -> bool {
+        match self {
+            Self::Error => false,
+            Self::DynamicLookup | Self::Suppress | Self::Warning => true,
+        }
+    }
+    /// The spelling of a treatment that requires `-flat_namespace`; the last
+    /// `-undefined` option decides, independently of namespace order.
+    pub fn flat_only(self) -> Option<&'static str> {
+        match self {
+            Self::Error | Self::DynamicLookup => None,
+            Self::Suppress => Some("suppress"),
+            Self::Warning => Some("warning"),
+        }
+    }
+}
+
 /// Options consumed only by the Mach-O backend.
 pub struct MachoArgs {
     /// `-F`: framework search paths, before the SDK defaults.
@@ -20,10 +49,8 @@ pub struct MachoArgs {
     pub static_executable: bool,
     pub objc_load: bool,
     pub objc_stubs_small: bool,
-    pub undefined_dynamic: bool,
-    /// `suppress` and `warning` require a flat namespace; the last
-    /// `-undefined` option decides, independently of namespace order.
-    pub undefined_flat_only: Option<&'static str>,
+    /// The last `-undefined` treatment.
+    pub undefined: UndefinedTreatment,
     pub flat_namespace: bool,
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
@@ -218,8 +245,7 @@ impl Default for MachoArgs {
             static_executable: false,
             objc_load: false,
             objc_stubs_small: false,
-            undefined_dynamic: false,
-            undefined_flat_only: None,
+            undefined: UndefinedTreatment::Error,
             flat_namespace: false,
             compatibility_version: None,
             current_version: None,

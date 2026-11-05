@@ -3,7 +3,7 @@
 
 use anyhow::{Context as _, Result, bail};
 use bald_args_diagnostics::Diagnostics;
-use bald_args_macho::MachoArgs;
+use bald_args_macho::{MachoArgs, UndefinedTreatment};
 use bald_macho_core::{Arch, DylibUse, OutputKind};
 use bald_symbol_pattern::bytes::{BytePattern, PatternSet};
 use std::path::{Path, PathBuf};
@@ -77,7 +77,7 @@ pub fn validate_namespace(args: &MachoArgs, shared: bool) -> Result<()> {
         bail!("-current_version and -compatibility_version require -dylib");
     }
     if !args.flat_namespace
-        && let Some(treatment) = args.undefined_flat_only
+        && let Some(treatment) = args.undefined.flat_only()
     {
         bail!("'-undefined {treatment}' only valid with '-flat_namespace'");
     }
@@ -413,7 +413,7 @@ pub fn warn_undefined_roots(
     objects: &[bald_macho_input::MachoObject<'_>],
     dylibs: &[bald_macho_dylib::MachoDylib],
 ) {
-    if args.undefined_flat_only != Some("warning") || roots.is_empty() {
+    if args.undefined != UndefinedTreatment::Warning || roots.is_empty() {
         return;
     }
     let definitions: std::collections::HashSet<&[u8]> = objects
