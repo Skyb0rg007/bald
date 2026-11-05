@@ -5,7 +5,7 @@ use bald_macho_ids::{ObjectId, OutputSectionId};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_place::place::Mini;
-use bald_macho_incr_slots::NewSlots;
+use bald_macho_incr_slots::{ImportSlots, NewSlots};
 use bald_macho_incr_state::StateView;
 use bald_macho_types::{N_STAB, N_TYPE, Nlist64};
 use bald_symbol_pattern::bytes::BytePattern;
@@ -354,7 +354,7 @@ pub fn rebuild(
             }
         }
     }
-    let mut selectors = slots.iter().filter_map(|slot| slot.objc.as_ref());
+    let mut selectors = slots.iter().filter_map(NewSlots::objc);
     if let Some(first) = selectors.next() {
         // Incremental selector stubs all allocate from __TEXT,__text reserve.
         let number = image
@@ -406,10 +406,7 @@ pub fn rebuild(
             (!known).then(|| (bytes.to_vec(), ordinal, mini.weak_imports.contains(&name)))
         })
         .collect();
-    if !unnamed.is_empty()
-        || !strengths.is_empty()
-        || slots.iter().any(|slot| slot.local.is_none() && slot.objc.is_none())
-    {
+    if !unnamed.is_empty() || !strengths.is_empty() || slots.iter().any(|slot| slot.import().is_some()) {
         for (index, symbol) in undefined.iter_mut().enumerate() {
             let name = string(overlay, symbol.n_strx).ok_or("an import's name cannot be read")?;
             if let Some(&weak) = std::str::from_utf8(&name).ok().and_then(|name| strengths.get(name)) {
@@ -421,9 +418,8 @@ pub fn rebuild(
     }
     // An import the image recorded may have no symbol yet, when nothing
     // live referred to it: it gets one as a new import does.
-    let missing: Vec<&NewSlots> = (slots.iter())
-        .filter(|slot| slot.local.is_none() && slot.objc.is_none() && !undefined_index.contains_key(&slot.name))
-        .collect();
+    let missing: Vec<&ImportSlots> =
+        (slots.iter().filter_map(NewSlots::import)).filter(|slot| !undefined_index.contains_key(&slot.name)).collect();
     let missing: Vec<(Vec<u8>, i64, bool)> =
         (missing.into_iter()).map(|slot| (slot.name.clone(), slot.ordinal, slot.weak)).chain(unnamed).collect();
     for (name, ordinal, weak) in missing {
@@ -494,10 +490,10 @@ pub fn rebuild(
         .ok_or("an indirect symbol entry lost its definition")?;
     // The new stub and GOT entries name their imports.
     let table_of = |name: &str| image.sections.iter().find(|section| section.sectname == name);
-    for slot in slots.iter().filter(|slot| slot.local.is_none() && slot.objc.is_none()) {
+    for slot in slots.iter().filter_map(NewSlots::import) {
         let symbol = undefined_index.get(&slot.name).ok_or("a new import's symbol is missing")? + new_undef;
         for (address, table, width) in
-            [(slot.stub, "__stubs", image.arch.stub_size() as u64), (slot.new_got.then_some(slot.got), "__got", 8)]
+            [(slot.stub, "__stubs", image.arch.stub_size() as u64), (slot.got.new.then_some(slot.got.at), "__got", 8)]
         {
             let (Some(address), Some(section)) = (address, table_of(table)) else {
                 continue;

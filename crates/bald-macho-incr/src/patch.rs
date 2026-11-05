@@ -9,6 +9,7 @@ use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_linkedit::linkedit::SymbolOptions;
 use bald_macho_incr_place::place::Split;
+use bald_macho_incr_slots::{LocalSlot, LocalSource, NewSlots};
 use bald_macho_incr_state::StateView;
 use bald_macho_patch_snapshot::{MemberKind, MemberRecord, ObjectRecord, Snapshot};
 use bald_output_io::OutputTransaction;
@@ -391,7 +392,10 @@ pub fn patch(
     let (writes, fixups) = bald_macho_incr_imports::contents(&slots, &image)?;
     let mut replaced_fixups =
         bald_macho_incr_body::repair(&mini, &state, &image, &mut relocated, entry_target, init_target)?;
-    replaced_fixups.extend(slots.iter().filter(|slot| slot.local_owner.is_some()).map(|slot| (slot.got, slot.got + 8)));
+    replaced_fixups.extend(slots.iter().filter_map(|slot| match slot {
+        NewSlots::Local(LocalSlot { source: LocalSource::Symbol { .. }, got, .. }) => Some((got.at, got.at + 8)),
+        NewSlots::Local(_) | NewSlots::Import(_) | NewSlots::Objc { .. } => None,
+    }));
     let fixup_ranges = if replaced_fixups.is_empty() {
         std::borrow::Cow::Borrowed(&mini.old_ranges)
     } else {
@@ -399,7 +403,7 @@ pub fn patch(
         ranges.extend(replaced_fixups);
         std::borrow::Cow::Owned(ranges)
     };
-    if slots.iter().any(|slot| slot.objc.is_some()) {
+    if slots.iter().any(|slot| slot.objc().is_some()) {
         relocated.writes.extend(bald_macho_incr_objc::emit::geometry(&mini, &image)?);
     }
     relocated.writes.extend(writes);
@@ -492,8 +496,10 @@ pub fn patch(
             }
         }
         for slot in &mut slots {
-            if weak_imports.contains(&slot.name) {
-                slot.ordinal = -3;
+            if let NewSlots::Import(import) = slot
+                && weak_imports.contains(&import.name)
+            {
+                import.ordinal = -3;
             }
         }
         for name in &weak_imports {

@@ -8,6 +8,7 @@ pub mod strength;
 
 use bald_input_load::InputContext;
 use bald_macho_incr_image::image::OutputImage;
+use bald_macho_incr_slots::NewSlots;
 use bald_macho_incr_tables::relocate::Fixup;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
@@ -485,42 +486,42 @@ pub fn resolve(
 
 /// The new entries' bytes by file offset, and the binds their GOT
 /// entries need.
-pub fn contents(
-    slots: &[bald_macho_incr_slots::NewSlots],
-    image: &bald_macho_incr_image::image::OutputImage,
-) -> Result<Contents, String> {
+pub fn contents(slots: &[NewSlots], image: &bald_macho_incr_image::image::OutputImage) -> Result<Contents, String> {
     let (mut writes, mut fixups) = (Vec::new(), Vec::new());
+    let got_offset = |got: u64| image.file_offset(got).ok_or("a GOT entry lies outside the file");
     for slot in slots {
-        if let Some(objc) = &slot.objc {
-            let (code, pointers) = bald_macho_incr_objc::emit::contents(objc, image)?;
-            writes.extend(code);
-            fixups.extend(pointers);
-            continue;
-        }
-        let got = slot.got;
-        if let Some(stub) = slot.stub {
-            let mut code = vec![0; image.arch.stub_size()];
-            bald_macho_core::write_stub(&mut code, image.arch, 0, stub, got);
-            writes.push((image.file_offset(stub).ok_or("a stub lies outside the file")?, code));
-        }
-        if !slot.new_got {
-            continue;
-        }
-        let at = image.file_offset(got).ok_or("a GOT entry lies outside the file")?;
-        // An entry for a name this image defines holds its address.
-        if let Some(target) = slot.local {
-            writes.push((at, target.to_le_bytes().to_vec()));
-            if !slot.rebased {
-                continue;
+        match slot {
+            NewSlots::Objc { added, .. } => {
+                let (code, pointers) = bald_macho_incr_objc::emit::contents(added, image)?;
+                writes.extend(code);
+                fixups.extend(pointers);
             }
-            fixups.push((got, Fixup::Rebase { target: target - image.base(), auth: None }));
-            continue;
+            NewSlots::Import(import) => {
+                let got = import.got.at;
+                if let Some(stub) = import.stub {
+                    let mut code = vec![0; image.arch.stub_size()];
+                    bald_macho_core::write_stub(&mut code, image.arch, 0, stub, got);
+                    writes.push((image.file_offset(stub).ok_or("a stub lies outside the file")?, code));
+                }
+                if !import.got.new {
+                    continue;
+                }
+                writes.push((got_offset(got)?, vec![0; 8]));
+                let (name, ordinal, weak) = (import.name.clone(), import.ordinal, import.weak);
+                fixups.push((got, Fixup::Bind { name, addend: 0, ordinal, weak, auth: None }));
+            }
+            // An entry for a name this image defines holds its address.
+            NewSlots::Local(local) => {
+                if !local.got.new {
+                    continue;
+                }
+                writes.push((got_offset(local.got.at)?, local.target.to_le_bytes().to_vec()));
+                if local.rebased {
+                    let target = local.target - image.base();
+                    fixups.push((local.got.at, Fixup::Rebase { target, auth: None }));
+                }
+            }
         }
-        writes.push((at, vec![0; 8]));
-        fixups.push((
-            got,
-            Fixup::Bind { name: slot.name.clone(), addend: 0, ordinal: slot.ordinal, weak: slot.weak, auth: None },
-        ));
     }
     Ok((writes, fixups))
 }
@@ -531,7 +532,7 @@ pub fn validate_types(
     context: &InputContext<'_>,
     image: &OutputImage,
     search: &DylibSearch<'_>,
-    slots: &[bald_macho_incr_slots::NewSlots],
+    slots: &[NewSlots],
     state: &bald_macho_incr_state::StateView<'_>,
     new_imports: &FxHashMap<String, i64>,
     providers: &FxHashMap<String, i64>,
@@ -540,7 +541,7 @@ pub fn validate_types(
         return Ok(());
     }
     let mut references: Vec<(&[u8], i64, bool)> = Vec::new();
-    for slot in slots.iter().filter(|slot| slot.local.is_none() && slot.objc.is_none()) {
+    for slot in slots.iter().filter_map(NewSlots::import) {
         // An existing used import's slot kind was validated by this executable.
         // Reuse that proof rather than parsing its dylib again for a new stub/GOT.
         let previous =
