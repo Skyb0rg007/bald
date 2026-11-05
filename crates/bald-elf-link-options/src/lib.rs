@@ -687,7 +687,13 @@ fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
 
 fn validate_file_merge_strings(file: &FileRef<'_>) -> Result<()> {
     use bald_elf_types::{SHF_MERGE, SHF_STRINGS, SHT_NOBITS};
+    // The parse-time classes carry SHF_MERGE: read only merge sections'
+    // headers, not every one of a function-sections object's thousands.
+    let classes = (file.sec_class.len() == file.sections.len()).then_some(file.sec_class);
     for (index, section) in file.sections.iter().enumerate() {
+        if classes.is_some_and(|classes| !classes[index].merge()) {
+            continue;
+        }
         if section.sh_flags & SHF_MERGE == 0
             || section.sh_size == 0
             || section.sh_type == SHT_NOBITS
