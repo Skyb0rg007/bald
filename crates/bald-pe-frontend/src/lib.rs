@@ -4,6 +4,7 @@ use bald_args_elf::BuildId;
 use bald_error::ErrorKind;
 use bald_input_format::InputFormat;
 use bald_native_types::{CliFailure, Completion, Invocation, LinkRequest, NativeBackend};
+use bald_pe_driver_types::GnuBuildId;
 use bald_pool as pool;
 
 /// Link PE/COFF inputs through the shared invocation runtime.
@@ -100,7 +101,7 @@ impl NativeBackend for Backend {
             wrap: &args.elf.dynamic.wrap,
             defsyms,
             defsym_aliases: &args.elf.dynamic.defsym_aliases,
-            gnu_build_id: args.elf.layout.build_id.as_ref().map(gnu_build_id_guid),
+            gnu_build_id: args.elf.layout.build_id.as_ref().map(gnu_build_id),
             discard_locals: args.common.discard_locals,
             retain_symbols: args.elf.linking.retain_symbols.as_deref(),
             omagic: args.elf.layout.magic == bald_args_elf::Magic::OMagic,
@@ -179,13 +180,13 @@ impl NativeBackend for Backend {
     }
 }
 
-/// The CodeView GUID GNU ld writes for a `--build-id` style that fixes it:
-/// `0x<hex>` zero-padded or cut to 16 bytes, read as a big-endian GUID and
-/// stored little-endian; `uuid`'s random bytes as they are.
-fn gnu_build_id_guid(style: &BuildId) -> Option<[u8; 16]> {
+/// The CodeView GUID GNU ld writes for a `--build-id` style. A style that
+/// fixes it: `0x<hex>` zero-padded or cut to 16 bytes, read as a big-endian
+/// GUID and stored little-endian; `uuid`'s random bytes as they are.
+fn gnu_build_id(style: &BuildId) -> GnuBuildId {
     match style {
-        BuildId::Hash(_) => None,
-        BuildId::Uuid(bytes) => Some(**bytes),
+        BuildId::Hash(_) => GnuBuildId::Hashed,
+        BuildId::Uuid(bytes) => GnuBuildId::Fixed(**bytes),
         BuildId::Hex(bytes) => {
             let mut guid = [0u8; 16];
             let len = bytes.len().min(16);
@@ -193,23 +194,23 @@ fn gnu_build_id_guid(style: &BuildId) -> Option<[u8; 16]> {
             guid[..4].reverse();
             guid[4..6].reverse();
             guid[6..8].reverse();
-            Some(guid)
+            GnuBuildId::Fixed(guid)
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BuildId, gnu_build_id_guid};
+    use super::{BuildId, GnuBuildId, gnu_build_id};
 
     #[test]
     fn hex_build_ids_become_guids_as_gnu_ld_writes_them() {
         let hex = BuildId::Hex((1..=18).collect());
-        assert_eq!(gnu_build_id_guid(&hex), Some([4, 3, 2, 1, 6, 5, 8, 7, 9, 10, 11, 12, 13, 14, 15, 16]));
+        assert_eq!(gnu_build_id(&hex), GnuBuildId::Fixed([4, 3, 2, 1, 6, 5, 8, 7, 9, 10, 11, 12, 13, 14, 15, 16]));
         let short = BuildId::Hex(vec![0x12, 0x34]);
         let mut guid = [0u8; 16];
         guid[2..4].copy_from_slice(&[0x34, 0x12]);
-        assert_eq!(gnu_build_id_guid(&short), Some(guid));
-        assert_eq!(gnu_build_id_guid(&BuildId::Hash(20)), None);
+        assert_eq!(gnu_build_id(&short), GnuBuildId::Fixed(guid));
+        assert_eq!(gnu_build_id(&BuildId::Hash(20)), GnuBuildId::Hashed);
     }
 }

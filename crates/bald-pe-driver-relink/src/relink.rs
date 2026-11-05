@@ -4,7 +4,7 @@ use bald_input_cache_io::stat_path;
 use bald_input_cache_state::{CacheCommit, veto_null};
 use bald_input_load::InputContext;
 use bald_output_retain::side::read_bounded;
-use bald_pe_driver_types::LinkRequest;
+use bald_pe_driver_types::{GnuBuildId, LinkRequest};
 use bald_pe_incr_files::{STATE_LIMIT, grow_reserve, mark_hot, patch_path, state_path, uses_paths};
 use bald_pe_relink_artifact::{Proof, Update};
 use std::path::Path;
@@ -672,7 +672,7 @@ fn replace(
         code_publics: !c.request.options.lld_link,
         uses: packed_uses.or_else(|| uses.as_deref().and_then(|uses| Some([&uses.first()?[..], &uses.get(1)?[..]]))),
         source_path: source_path.as_deref(),
-        fixed_guid: !c.request.options.lld_link && c.request.gnu_build_id.flatten().is_some(),
+        fixed_guid: !c.request.options.lld_link && c.request.gnu_build_id.and_then(GnuBuildId::guid).is_some(),
     });
     let narrow = bald_pe_incr_narrow::patch(&state, snapshot, changed, removed, &output, input.as_ref(), &mut |name| {
         timer.phase(name)
