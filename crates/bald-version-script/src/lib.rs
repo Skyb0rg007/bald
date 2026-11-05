@@ -763,7 +763,6 @@ impl Parser<'_> {
             _ => return Err("expected '{' in version script".into()),
         }
         let body_start = self.pos;
-        let mut current_global = true;
         let mut scope = bald_version_script_scope::Scope::new(self.pos);
         loop {
             match self.peek() {
@@ -781,21 +780,20 @@ impl Parser<'_> {
                             return Err("syntax error in dynamic list: scope labels are not allowed".into());
                         }
                         scope.label(w == "global", self.pos, self.lld)?;
-                        current_global = w == "global";
                         self.pos += 2; // word + colon
                         continue;
                     }
                     if w == "extern" && self.toks.get(self.pos + 1) != Some(&Tok::Semi) {
-                        self.extern_block(&mut node, current_global)?;
+                        self.extern_block(&mut node, scope.global())?;
                         continue;
                     }
-                    Self::push_pattern(&mut node, current_global, false, self.word_pattern(w)?);
+                    Self::push_pattern(&mut node, scope.global(), false, self.word_pattern(w)?);
                     self.pos += 1;
                     self.semicolon()?;
                 }
                 Some(Tok::Literal(w)) => {
                     let pattern = bald_version_script_quoted::pattern_bytes(w, self.lld)?;
-                    Self::push_pattern(&mut node, current_global, false, pattern);
+                    Self::push_pattern(&mut node, scope.global(), false, pattern);
                     self.pos += 1;
                     self.semicolon()?;
                 }
