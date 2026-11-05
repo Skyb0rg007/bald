@@ -240,7 +240,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                 discarded_comdats: bald_pe_incr_refs::policy::discarded_comdats_digest(
                     object,
                     &p.comdats[oi],
-                    |si| p.placements[oi][si].dropped && !p.placements[oi][si].collected,
+                    |si| p.placements[oi][si].discarded(),
                     |name| inputs.definitions.contains_key(name),
                 ),
                 has_directives: (0..object.sections.len()).any(|si| object.section_name_at(si) == b".drectve"),

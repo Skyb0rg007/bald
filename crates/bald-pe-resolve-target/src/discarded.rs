@@ -16,7 +16,7 @@ pub(super) fn resolve(
     let Some(placement) = context.placements.get(si) else {
         return Ok(None);
     };
-    if !placement.dropped || placement.collected {
+    if !placement.discarded() {
         return Ok(None);
     }
     let roles = comdat_info(object)?;
