@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """F146-F150: independent metadata decoding and reference comparisons."""
 import os
+import hashlib
 import shutil
 from pathlib import Path
 import struct
@@ -12,6 +13,11 @@ from script_support import require_linux_x86_64
 from correctness_elf_support import Elf
 from reference_lld import reference_lld
 BALD=str(Path(sys.argv.pop(1)).resolve())
+
+
+def file_identity(path):
+    with path.open('rb') as source:
+        return path.stat().st_size, hashlib.file_digest(source, 'sha256').digest()
 
 
 class Contracts(unittest.TestCase):
@@ -34,11 +40,11 @@ class Contracts(unittest.TestCase):
         args=[linker,*(['--stats'] if candidate else []),*flags,*inputs,'-o',out]
         self.tool(args)
         if candidate:
-            expected=out.read_bytes()
-            replay=self.tool(args);self.assertEqual(out.read_bytes(),expected)
+            expected=file_identity(out)
+            replay=self.tool(args);self.assertEqual(file_identity(out),expected)
             fresh=subprocess.run(list(map(str,args)),cwd=self.root,capture_output=True,env=dict(os.environ,BALD_CACHE='0'),timeout=60)
             self.assertEqual(fresh.returncode,0,fresh.stderr.decode(errors='replace'))
-            self.assertEqual(out.read_bytes(),expected)
+            self.assertEqual(file_identity(out),expected)
             if os.environ.get('BALD_SIXTH_ROUTES'):
                 print('REPLAY',str(linker),list(map(str,flags)),replay.stderr.decode(errors='replace'))
         return Elf(out)
@@ -51,6 +57,15 @@ class Contracts(unittest.TestCase):
             self.assertTrue(all(elf.headers[i][2]&0x200 for i in words[1:]))
             result.append((words[0],len(words)-1))
         return sorted(result)
+    def test_reader_exposes_file_bytes_without_materializing_nobits(self):
+        obj=self.assemble('reader','.text\nnop\nret\n.bss\n.zero 64\n')
+        elf=Elf(obj)
+        self.assertEqual(struct.unpack_from('<H',elf.data,16)[0],1)
+        text=elf.sections['.text'];bss=elf.sections['.bss']
+        self.assertTrue(text[2]&2)
+        self.assertEqual(elf.section_bytes(text),b'\x90\xc3')
+        self.assertEqual((bss[1],bss[5]),(8,64))
+        self.assertEqual(elf.section_bytes(bss),b'')
     def test_f146_ordinary_group_repeated_partials(self):
         objects=[self.assemble(str(i),f'.section .text.f{i},"axG",@progbits,sig\n.globl f{i}\nf{i}: mov ${i+1},%eax; ret\n.section .note.GNU-stack,"",@progbits\n') for i in range(2)]
         entry=self.assemble('entry','.text\n.globl _start\n_start: call f0; mov %eax,%ebx; call f1; add %eax,%ebx; mov %ebx,%edi; mov $60,%eax; syscall\n')
@@ -159,6 +174,11 @@ int main(){pthread_t t;void *r;pthread_create(&t,0,check,0);pthread_join(t,&r);i
         for addresses in ((0x10000,0x20000,0x30000),(0x10000,0x7fff0000,0xfff00000)):
             for linker in self.linkers:
                 elf=self.link(linker,[obj],['-m','elf_i386','--eh-frame-hdr',*(['--image-base=0'] if 'lld' in str(linker) else []),*[f'--section-start=.f{i}={a:#x}' for i,a in enumerate(addresses)]])
+                for i in range(3):
+                    section=elf.sections[f'.f{i}']
+                    self.assertTrue(section[2]&2)
+                    self.assertNotEqual(section[1],8)
+                    self.assertEqual(elf.section_bytes(section),b'\x90\xc3')
                 h=elf.sections['.eh_frame_hdr'];data=elf.section_bytes(h)
                 self.assertEqual(data[0],1);self.assertEqual(data[2],3)
                 wide=data[3]==0x3c;table=16 if wide else 12;stride=16 if wide else 8

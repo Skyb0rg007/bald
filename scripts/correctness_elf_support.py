@@ -1,10 +1,14 @@
 """Small independent ELF reader for the correctness-family fixtures."""
+import mmap
 import struct
 
 
 class Elf:
     def __init__(self, path):
-        self.data = path.read_bytes()
+        # Sparse linker-script outputs may span the full 32-bit address space.
+        # Keep their file bytes addressable without materializing every hole.
+        with path.open('rb') as source:
+            self.data = mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ)
         assert self.data[:4] == b'\x7fELF'
         self.wide = self.data[4] == 2
         endian = '<' if self.data[5] == 1 else '>'
@@ -28,6 +32,9 @@ class Elf:
         return data[offset:data.index(0, offset)].decode(errors='replace')
 
     def section_bytes(self, header):
+        if header[1] == 8:  # SHT_NOBITS occupies memory, not file bytes.
+            return b''
+        assert header[4] + header[5] <= len(self.data), 'section exceeds file'
         return self.data[header[4]:header[4] + header[5]]
 
     def symbols(self, dynamic=False):
