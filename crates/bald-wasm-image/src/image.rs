@@ -35,16 +35,14 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             import_table: _,
             mut tables,
             table_ids,
-            emit_ctors,
+            ctors_id,
             mut wrappers,
             wrapper_ids,
             synthetic_wrapper_ids,
-            emit_memory_init,
             init_memory_id,
-            emit_data_relocs,
             data_relocs_id,
             global_relocs_id,
-            emit_global_relocs,
+            start_id,
             function_count,
             mut code_offsets,
             mut code_offset,
@@ -59,7 +57,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         archive_pool,
         commons,
         mut constructors,
-        ctors_id,
+        ctors_id: _,
         data,
         data_addrs,
         data_end,
@@ -160,9 +158,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         wrappers: &mut wrappers,
         tls_type: &mut tls_type,
         void_type: &mut void_type,
-        ctors: emit_ctors,
+        ctors: ctors_id.is_some(),
         tls: tls_id.is_some(),
-        void_later: emit_memory_init || emit_data_relocs || emit_global_relocs,
+        void_later: init_memory_id.is_some() || data_relocs_id.is_some() || global_relocs_id.is_some(),
     })?;
     let resolution_cache = resolution_cache.freeze();
     let startup_tls_base = opts.startup_tls_base(&synthetic_globals);
@@ -281,12 +279,12 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         type_maps: &type_maps,
         weak_functions: &weak_functions,
         tls_type: tls_id.map(|_| tls_type),
-        emit_ctors,
+        emit_ctors: ctors_id.is_some(),
         void_type,
         wrappers: &wrappers,
-        emit_memory_init,
-        emit_data_relocs,
-        emit_global_relocs,
+        emit_memory_init: init_memory_id.is_some(),
+        emit_data_relocs: data_relocs_id.is_some(),
+        emit_global_relocs: global_relocs_id.is_some(),
         live_tags: &live_tags,
     })?;
     let (output_global_count, abi_exports) = bald_wasm_image_sections::emit(bald_wasm_image_sections::Input {
@@ -310,13 +308,11 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         runtime_exports,
         tls_id,
         synthetic_global_ids: &synthetic_global_ids,
-        emit_memory_init,
         init_memory_id,
         init_flag,
-        emit_global_relocs,
         global_relocs_id,
-        emit_data_relocs,
         data_relocs_id,
+        start_id,
         tables: &tables,
         table_functions,
         passive_elements: &passive_elements,
@@ -363,7 +359,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     let zeroed = (!opts.pic() || opts.pie) && opts.import_memory.is_none();
     // As in wasm-ld, only BSS is left out of the data section: TLS zeros
     // stay in the one TLS segment that each thread's block copies.
-    let zero_fill = !opts.emit_relocs && (emit_memory_init || zeroed);
+    let zero_fill = !opts.emit_relocs && (init_memory_id.is_some() || zeroed);
     for &(oi, di) in &data {
         if objects[oi].data_strings[di] && strings.pool((oi, di)).is_some() {
             continue;
@@ -494,7 +490,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     constructors.sort_by_key(|(priority, _)| *priority);
     let code_tail = (|| -> Result<(Vec<u8>, usize)> {
         let mut tail = Vec::new();
-        if emit_ctors {
+        if ctors_id.is_some() {
             let mut body = vec![0];
             for &(_, r) in &constructors {
                 body.push(0x10);
@@ -514,7 +510,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             blob(&mut tail, TRAP_BODY);
         }
         let append_memory_init = |tail: &mut Vec<u8>| {
-            if opts.shared_memory && emit_memory_init {
+            if opts.shared_memory && init_memory_id.is_some() {
                 blob(
                     tail,
                     &bald_wasm_runtime::runtime::init_memory(
@@ -526,7 +522,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     ),
                 );
             }
-            if opts.cooperative_threading && emit_memory_init {
+            if opts.cooperative_threading && init_memory_id.is_some() {
                 blob(
                     tail,
                     &bald_wasm_runtime::runtime::init_memory_cooperative(
@@ -576,26 +572,26 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     }
                 }
             }
-            if emit_data_relocs {
+            if data_relocs_id.is_some() {
                 blob(
                     &mut tail,
                     &bald_wasm_shared::shared::apply_relocations(&[], &stores, Some(memory_base), memory64),
                 );
             }
             append_memory_init(&mut tail);
-            if emit_global_relocs {
+            if let Some(global_relocs_id) = global_relocs_id {
                 blob(
                     &mut tail,
                     &bald_wasm_shared::shared::apply_relocations(&initializers, &[], Some(memory_base), memory64),
                 );
                 // As in wasm-ld, __wasm_start applies the global relocations,
                 // then initializes memory.
-                if emit_memory_init {
+                if let Some(init_memory_id) = init_memory_id {
                     blob(&mut tail, &bald_wasm_runtime::runtime::start(&[global_relocs_id, init_memory_id]));
                 }
             }
         } else {
-            if emit_data_relocs {
+            if data_relocs_id.is_some() {
                 // Dynamic imports in non-PIC output: like wasm-ld, store the
                 // imported data and function addresses that the patcher left
                 // zero.
@@ -785,7 +781,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             indirect_table: tables.indirect,
             wrapper_ids: &wrapper_ids,
             abi_exports,
-            ctors_id: emit_ctors.then_some(ctors_id),
+            ctors_id,
             tls_id,
             constructors: &constructors,
         }
@@ -843,10 +839,6 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         ctors_id,
         data_end,
         data_relocs_id,
-        emit_ctors,
-        emit_data_relocs,
-        emit_global_relocs,
-        emit_memory_init,
         features,
         function_count,
         function_ids,
@@ -865,6 +857,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         passive_data,
         staged,
         symbols,
+        start_id,
         synthetic_global_ids,
         timer,
         tls_id,

@@ -17,6 +17,8 @@ pub struct Image<'ctx, 'a> {
     pub archive_pool: Option<ArchivePool>,
     pub commons: BTreeMap<(usize, usize), (u64, u64)>,
     pub constructors: Vec<(u32, (usize, usize))>,
+    /// Where memory layout provisionally put `__wasm_call_ctors`; the
+    /// final index, if it is emitted, is [`Layout::ctors_id`].
     pub ctors_id: u32,
     pub data: Vec<(usize, usize)>,
     pub data_addrs: RaggedTable<Option<u64>>,
@@ -81,16 +83,16 @@ pub struct Layout<'a> {
     pub import_table: bool,
     pub tables: bald_wasm_tables::tables::Tables<'a>,
     pub table_ids: bald_wasm_values::values::TableIndices,
-    pub emit_ctors: bool,
+    /// Each synthetic function's index, present only when it is emitted.
+    pub ctors_id: Option<u32>,
     pub wrappers: Vec<(u32, Vec<u8>)>,
     pub wrapper_ids: HashMap<Ref, u32>,
     pub synthetic_wrapper_ids: HashMap<&'static str, u32>,
-    pub emit_memory_init: bool,
-    pub init_memory_id: u32,
-    pub emit_data_relocs: bool,
-    pub data_relocs_id: u32,
-    pub global_relocs_id: u32,
-    pub emit_global_relocs: bool,
+    pub init_memory_id: Option<u32>,
+    pub data_relocs_id: Option<u32>,
+    pub global_relocs_id: Option<u32>,
+    /// `__wasm_start`, which calls both of the two above.
+    pub start_id: Option<u32>,
     pub function_count: u32,
     pub code_offsets: bald_wasm_compress::compress::locations::Locations,
     pub code_offset: u32,
@@ -252,9 +254,12 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     let init_memory_id = data_relocs_id + u32::from(emit_data_relocs);
     let global_relocs_id = init_memory_id + u32::from(emit_memory_init);
     let wrapper_start = imported + prefix_count + functions.len() as u32;
+    let emitted_ctors = emit_ctors.then_some(ctors_id);
+    let command = !want_ctors && (!constructors.is_empty() || dtors.is_some());
+    let dtor = || dtors.map(|dtor| u32::try_from(values[&dtor])).transpose();
     let mut wrappers = Vec::new();
     let mut wrapper_ids = HashMap::new();
-    if !want_ctors && (!constructors.is_empty() || dtors.is_some()) {
+    if command {
         for &r in exports.values() {
             if objects[r.0].symbols[r.1].kind != 0 || wrapper_ids.contains_key(&r) {
                 continue;
@@ -262,27 +267,11 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             let input_ty = function_type_index(objects, r)?;
             let ty = type_maps[r.0][input_ty as usize];
             let params = objects[r.0].type_info.function(input_ty)?.params().len() as u32;
-            let mut body = vec![0];
-            if emit_ctors {
-                body.push(0x10);
-                uint(&mut body, ctors_id);
-            }
-            for p in 0..params {
-                body.push(0x20);
-                uint(&mut body, p);
-            }
-            body.push(0x10);
-            uint(&mut body, values[&r].try_into()?);
-            if let Some(dtor) = dtors {
-                body.push(0x10);
-                uint(&mut body, values[&dtor].try_into()?);
-            }
-            body.push(0x0b);
+            let body = wrapper_body(emitted_ctors, params, values[&r].try_into()?, dtor()?);
             wrapper_ids.insert(r, wrapper_start + wrappers.len() as u32);
             wrappers.push((ty, body));
         }
     }
-    let command = !want_ctors && (!constructors.is_empty() || dtors.is_some());
     let synthetic_tls = command && tls_id.is_some() && runtime_exports.contains("__wasm_init_tls");
     let synthetic_data = command && emit_data_relocs;
     let mut synthetic_wrapper_ids = HashMap::new();
@@ -291,19 +280,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         ("__wasm_apply_data_relocs", synthetic_data.then_some(data_relocs_id), void_type, 0),
     ] {
         if let Some(target) = target {
-            let mut body = vec![0, 0x10];
-            uint(&mut body, ctors_id);
-            for parameter in 0..params {
-                body.push(0x20);
-                uint(&mut body, parameter);
-            }
-            body.push(0x10);
-            uint(&mut body, target);
-            if let Some(dtor) = dtors {
-                body.push(0x10);
-                uint(&mut body, values[&dtor].try_into()?);
-            }
-            body.push(0x0b);
+            let body = wrapper_body(emitted_ctors, params, target, dtor()?);
             synthetic_wrapper_ids.insert(name, wrapper_start + wrappers.len() as u32);
             wrappers.push((ty, body));
         }
@@ -541,7 +518,6 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             *size = size.checked_add(custom.chunk.bytes.len().try_into()?).context("custom section overflow")?;
         }
     }
-    input.ctors_id = ctors_id;
     input.tls_id = tls_id;
     input.weak_start = weak_start;
     Ok((
@@ -556,16 +532,14 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             import_table,
             tables,
             table_ids,
-            emit_ctors,
+            ctors_id: emitted_ctors,
             wrappers,
             wrapper_ids,
             synthetic_wrapper_ids,
-            emit_memory_init,
-            init_memory_id,
-            emit_data_relocs,
-            data_relocs_id,
-            global_relocs_id,
-            emit_global_relocs,
+            init_memory_id: emit_memory_init.then_some(init_memory_id),
+            data_relocs_id: emit_data_relocs.then_some(data_relocs_id),
+            global_relocs_id: emit_global_relocs.then_some(global_relocs_id),
+            start_id: (emit_global_relocs && emit_memory_init).then_some(global_relocs_id + 1),
             function_count,
             code_offsets,
             code_offset,
@@ -574,4 +548,40 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
             custom_sizes,
         },
     ))
+}
+
+/// A constructor-running wrapper around `target`: wasm-ld calls
+/// `__wasm_call_ctors` first only when it is emitted, then `target` with
+/// the wrapper's own parameters, then the destructors.
+fn wrapper_body(ctors: Option<u32>, params: u32, target: u32, dtor: Option<u32>) -> Vec<u8> {
+    let mut body = vec![0];
+    if let Some(callee) = ctors {
+        body.push(0x10);
+        uint(&mut body, callee);
+    }
+    for p in 0..params {
+        body.push(0x20);
+        uint(&mut body, p);
+    }
+    body.push(0x10);
+    uint(&mut body, target);
+    if let Some(callee) = dtor {
+        body.push(0x10);
+        uint(&mut body, callee);
+    }
+    body.push(0x0b);
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrapper_body;
+
+    #[test]
+    fn wrapper_calls_constructors_only_when_emitted() {
+        assert_eq!(wrapper_body(Some(3), 1, 9, Some(4)), [0, 0x10, 3, 0x20, 0, 0x10, 9, 0x10, 4, 0x0b]);
+        // Without __wasm_call_ctors there is nothing to call, and the index
+        // it would have had belongs to another function.
+        assert_eq!(wrapper_body(None, 0, 9, None), [0, 0x10, 9, 0x0b]);
+    }
 }
