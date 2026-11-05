@@ -102,36 +102,46 @@ pub(super) fn target_names<'link>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
 ) {
+    use rayon::prelude::*;
     let function = |kind| matches!(kind, STT_FUNC | STT_GNU_IFUNC);
-    for (index, global) in resolution.globals.iter().enumerate() {
-        let kind = match global.def {
-            Definition::Section(origin) => files[origin.file.index()].symbols[origin.sym.index()].sym_type(),
-            Definition::Absolute { sym_type, .. } => sym_type,
-            Definition::LinkerDefined => {
-                resolution.script_symbol(GlobalId::from_usize_unchecked(index)).map_or(0, |symbol| symbol.sym_type)
-            }
-            Definition::Common { .. }
-            | Definition::WeakUndef
-            | Definition::DeferredUndef
-            | Definition::Dynamic { .. }
-            | Definition::DiscardedCommon { .. } => continue,
-        };
-        if function(kind)
-            && let Some(value) = global.value()
-            && let Some(name) = targets.get_mut(&(value & !1))
-        {
-            name.get_or_insert(global.name);
-        }
-    }
+    // Millions of symbols, few targets: find each match in parallel, then
+    // name targets in symbol order, globals before locals, as before.
+    let globals: Vec<(u64, &'link [u8])> = (resolution.globals.par_iter().enumerate())
+        .filter_map(|(index, global)| {
+            let kind = match global.def {
+                Definition::Section(origin) => files[origin.file.index()].symbols[origin.sym.index()].sym_type(),
+                Definition::Absolute { sym_type, .. } => sym_type,
+                Definition::LinkerDefined => {
+                    resolution.script_symbol(GlobalId::from_usize_unchecked(index)).map_or(0, |symbol| symbol.sym_type)
+                }
+                Definition::Common { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => return None,
+            };
+            let address = global.value().filter(|_| function(kind))? & !1;
+            targets.contains_key(&address).then_some((address, global.name))
+        })
+        .collect();
     // Original input locals remain available even under -x or a retain file.
-    for (file, object) in files.iter().enumerate() {
-        for (index, symbol) in object.symbols[..object.first_global].iter().enumerate() {
-            if function(symbol.sym_type())
-                && layout.symbols.symbol_flags[file][index] & bald_input_types::symbol_flags::DISCARDED == 0
-                && let Some(name) = targets.get_mut(&(layout.symbols.values[file][index].resolved_value() & !1))
-            {
-                name.get_or_insert(object.sym_name(symbol));
-            }
+    let locals: Vec<Vec<(u64, &'link [u8])>> = (files.par_iter().enumerate())
+        .map(|(file, object)| {
+            (object.symbols[..object.first_global].iter().enumerate())
+                .filter(|&(index, symbol)| {
+                    function(symbol.sym_type())
+                        && layout.symbols.symbol_flags[file][index] & bald_input_types::symbol_flags::DISCARDED == 0
+                })
+                .filter_map(|(index, symbol)| {
+                    let address = layout.symbols.values[file][index].resolved_value() & !1;
+                    targets.contains_key(&address).then(|| (address, object.sym_name(symbol)))
+                })
+                .collect()
+        })
+        .collect();
+    for (address, name) in globals.into_iter().chain(locals.into_iter().flatten()) {
+        if let Some(slot) = targets.get_mut(&address) {
+            slot.get_or_insert(name);
         }
     }
     if let Some(dynamic) = &layout.dynamic.info

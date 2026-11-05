@@ -851,6 +851,7 @@ dependencies = [
  "bald-layout-segments",
  "bald-layout-types",
  "bald-output-plt-ppc64",
+ "bald-rayon",
  "bald-resolve-types",
  "rustc-hash",
 ]
