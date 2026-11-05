@@ -175,7 +175,7 @@ fn dirty_owners(
     objects: &[(usize, CoffObject<'_>)],
     needs_guid_order: bool,
 ) -> Result<(bool, bool), String> {
-    let retired = objects.iter().any(|(oi, _)| state.objects[*oi].name == "<removed>");
+    let retired = objects.iter().any(|(oi, _)| state.objects[*oi].is_removed());
     if retired && needs_guid_order {
         return Err("archive selection dependencies changed: GUID owner retirement needs current selection".into());
     }
@@ -196,7 +196,7 @@ fn admit_owner(
     ceiling: u64,
     needs_guid_order: bool,
 ) -> Result<(), String> {
-    let new_cgu = state.objects[oi].digest == [0; 16] && object.name.ends_with(".rcgu.o");
+    let new_cgu = state.objects[oi].is_unrecorded() && object.name.ends_with(".rcgu.o");
     let new_member = archive(&object.name, state).is_some() && state.objects[oi].digest == digest;
     if (oi as u64) < ceiling
         || !(new_cgu || new_member)

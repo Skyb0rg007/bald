@@ -120,7 +120,7 @@ pub fn prepare(
         if layout.features & 0x800 != 0 {
             guard.cf_owners.push(*oi as u32);
         }
-        if guard.active & 16 != 0 && layout.features & 1 == 0 && state.objects[*oi].name != "<removed>" {
+        if guard.active & 16 != 0 && layout.features & 1 == 0 && !state.objects[*oi].is_removed() {
             return Err("changed input is not compatible with /SAFESEH".into());
         }
         if guard.active & 1 != 0 {
