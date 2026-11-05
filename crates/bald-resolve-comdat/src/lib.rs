@@ -50,11 +50,16 @@ pub fn dedup_comdats<'link>(
             // The occurrences routed to this shard bound the distinct
             // signatures it can hold, and parse already recorded each file's
             // per-shard range. Sizing once avoids rehashing while the table
-            // grows, otherwise the dominant cost here on a C++ link.
+            // grows, otherwise the dominant cost here on a C++ link. C++
+            // links repeat each signature about three times (Chrome debug:
+            // 14.8M occurrences, 4.9M distinct), so half the bound still
+            // avoids rehashing while faulting in half the pages. The loser
+            // list reserves the full bound: untouched capacity costs no
+            // faults, and it never reallocates.
             let cap: usize = files.iter().map(|o| (o.comdat_offsets[sh + 1] - o.comdat_offsets[sh]) as usize).sum();
             let mut table: hashbrown::HashTable<(u64, u32), ArenaAlloc> =
-                hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc::new(storage));
-            let mut lost = Vec::new();
+                hashbrown::HashTable::with_capacity_in(cap / 2, ArenaAlloc::new(storage));
+            let mut lost = Vec::with_capacity(cap);
             let mut ahead = prefetch.then(|| Lookahead::new(prefetch_files, sh));
             for ordinal in 0..files.len() {
                 let fi = read_order.as_ref().map_or(ordinal, |order| order[ordinal]);
