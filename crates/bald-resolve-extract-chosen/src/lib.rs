@@ -20,6 +20,22 @@ enum Claim {
     /// that reference took a provider only GNU ld's scan order picks.
     Scan,
 }
+/// The order a drain extracts members in; exactly one applies.
+#[derive(Default)]
+pub enum DrainOrder {
+    /// GNU ld's semantics in queue order; what its scan order would choose
+    /// differently is settled afterwards, or contested.
+    #[default]
+    Speculative,
+    /// GNU ld's scan order: when its scan reads each input or extracts
+    /// each member.
+    Scan(Vec<Visit>),
+    /// lld's order (run as ld.lld): depth first.
+    LldDepthFirst,
+    /// Run as ld.lld, draining breadth first while watching for picks
+    /// lld's depth-first order may make differently.
+    LldWatched,
+}
 /// Immutable claim classification shared by every definition of one member.
 #[derive(Clone, Copy)]
 pub struct OrderedClaim(Claim);
@@ -46,20 +62,16 @@ pub struct Chosen<'link> {
     /// A reference took, or found, another provider of such a name than
     /// the one chosen, and GNU ld's scan may have met it first.
     contested: AtomicBool,
-    /// Draining in GNU ld's scan order: when its scan reads each input
-    /// or extracts each member.
-    pub visits: Option<Vec<Visit>>,
-    /// Draining in lld's order instead (run as ld.lld): depth first.
-    pub lld_order: bool,
+    /// The order the drain extracts members in.
+    pub order: DrainOrder,
     /// Native equal-rank ownership needs the eager input frontier of a load.
     pub lld_frontiers: Option<Vec<usize>>,
     /// Initial roots still need referrers for LLD ordering. Recursive
     /// references need causes only when the owner will report extraction.
     pub lld_omit_member_causes: bool,
-    /// Run as ld.lld, draining breadth first: the member each name more
-    /// than one member provides was extracted for, and whether lld's order
-    /// may have found another member defining it first (`note_lld_pick`).
-    pub lld_watch: bool,
+    /// Under `DrainOrder::LldWatched`: the member each name more than one
+    /// member provides was extracted for, and whether lld's order may have
+    /// found another member defining it first (`note_lld_pick`).
     lld_picks: FxHashMap<usize, usize>,
     lld_conflict: AtomicBool,
     /// Monotone forward loads agree with LLD's read order without replay.
@@ -174,7 +186,7 @@ impl<'tracking> Chosen<'tracking> {
     /// Drain in GNU ld's scan order, so that the first reference to choose
     /// a provider is the one its scan meets first.
     pub fn in_scan_order(lazy: &LazyTable, inputs: usize) -> Self {
-        Self { visits: Some((0..inputs).map(|input| lazy.order().read(input)).collect()), ..Self::default() }
+        Self { order: DrainOrder::Scan((0..inputs).map(|input| lazy.order().read(input)).collect()), ..Self::default() }
     }
 
     pub fn in_scan_order_seeded<T, R>(
@@ -287,7 +299,7 @@ impl<'tracking> Chosen<'tracking> {
     #[inline]
     pub fn note_lld_pick(&mut self, lazy: &LazyTable, entry: &QueueEntry<'_>, member: usize) {
         let name = entry.entry;
-        if !self.lld_watch {
+        if !self.lld_watch() {
             return;
         }
         if entry.after_provider || self.last_lld_load.is_some_and(|last| member < last) {
@@ -339,7 +351,33 @@ impl<'tracking> Chosen<'tracking> {
 
     /// Whether the drain follows GNU ld's scan order.
     pub fn in_order(&self) -> bool {
-        self.visits.is_some()
+        matches!(self.order, DrainOrder::Scan(_))
+    }
+
+    /// Draining in lld's depth-first order.
+    pub fn lld_order(&self) -> bool {
+        matches!(self.order, DrainOrder::LldDepthFirst)
+    }
+
+    /// Draining breadth first as ld.lld, watching lld's picks.
+    pub fn lld_watch(&self) -> bool {
+        matches!(self.order, DrainOrder::LldWatched)
+    }
+
+    /// When GNU ld's scan reads each input or extracts each member, while
+    /// draining in its scan order.
+    pub fn visits(&self) -> Option<&[Visit]> {
+        match &self.order {
+            DrainOrder::Scan(visits) => Some(visits),
+            DrainOrder::Speculative | DrainOrder::LldDepthFirst | DrainOrder::LldWatched => None,
+        }
+    }
+
+    pub fn visits_mut(&mut self) -> Option<&mut [Visit]> {
+        match &mut self.order {
+            DrainOrder::Scan(visits) => Some(visits),
+            DrainOrder::Speculative | DrainOrder::LldDepthFirst | DrainOrder::LldWatched => None,
+        }
     }
 
     /// Whether the extraction order may have chosen another provider than
@@ -350,7 +388,7 @@ impl<'tracking> Chosen<'tracking> {
 
     /// Stop speculation only when the owner guarantees an ordered replay.
     pub fn needs_restart(&self) -> bool {
-        self.restart_on_conflict && if self.lld_watch { self.lld_conflict() } else { self.contested() }
+        self.restart_on_conflict && if self.lld_watch() { self.lld_conflict() } else { self.contested() }
     }
 
     #[cold]
@@ -405,7 +443,7 @@ impl<'tracking> Chosen<'tracking> {
     pub fn note_redefined(&mut self, order: &ScanOrder, member: usize) {
         if order.grouped(member) {
             self.contest();
-        } else if self.visits.is_none() {
+        } else if !self.in_order() {
             self.redefined.push(member);
         }
     }
@@ -550,7 +588,7 @@ impl<'tracking> Chosen<'tracking> {
         let Some(&(provider, _)) = self.providers.get(&entry.key()) else {
             return;
         };
-        if self.visits.is_none()
+        if !self.in_order()
             && lazy.pick(entry, referrer).index() != provider
             && !lazy.order().backward(provider, referrer)
         {
@@ -623,7 +661,7 @@ impl<'tracking> Chosen<'tracking> {
                 if let Some(&first) = self.weak_definers.get(&key) {
                     if first != member {
                         self.weak_pairs.push((first, member));
-                        if self.lld_watch {
+                        if self.lld_watch() {
                             *self.lld_conflict.get_mut() = true;
                         }
                     }

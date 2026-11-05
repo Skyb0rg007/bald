@@ -5,7 +5,7 @@ use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, ObjectFile};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
-use bald_resolve_extract_chosen::Chosen;
+use bald_resolve_extract_chosen::{Chosen, DrainOrder};
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_drain::DrainState;
 use bald_resolve_extract_members::metadata::collect_lazy_metadata;
@@ -306,12 +306,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if ld_lld && load_order {
         chosen.lld_frontiers = Some((0..files.len()).collect());
     }
-    chosen.restart_on_conflict |= chosen.lld_watch;
+    chosen.restart_on_conflict |= chosen.lld_watch();
     let mut selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     if ld_lld && chosen.lld_conflict() {
         forget_attempt(&lazy, why.as_deref_mut(), recorded);
         let mut chosen = Chosen::default();
-        chosen.lld_order = true;
+        chosen.order = DrainOrder::LldDepthFirst;
         if load_order {
             chosen.lld_frontiers = Some((0..files.len()).collect());
         }
@@ -459,7 +459,7 @@ where
     } = link;
     let name_hash_keys = storage.name_hash().keys();
     chosen.lld_omit_member_causes = why.is_none();
-    let want_why = why.is_some() || chosen.in_order() || chosen.lld_order;
+    let want_why = why.is_some() || chosen.in_order() || chosen.lld_order();
     let mut worklist =
         Worklist { lazy, read_definitions: Vec::new(), queue: Vec::new(), causes: Vec::new(), live, order: Vec::new() };
     seed_command_line(storage, name_hash_keys, (undefined, forced), want_why, &mut worklist);
@@ -477,16 +477,16 @@ where
     if let Some(live) = demand_live {
         held::defer_unneeded(name_hash_keys, files, live, &mut scan, &mut held);
     }
-    let mut conditional = if !chosen.lld_order && shadows.has_conditional() {
+    let mut conditional = if !chosen.lld_order() && shadows.has_conditional() {
         bald_resolve_extract_worklist::conditional::References::new(files, file_seeds, shadows, lazy)
     } else {
         None
     };
-    if chosen.lld_order {
+    if chosen.lld_order() {
         worklist.read_definitions = read_definitions(lazy, file_seeds);
     }
     if file_seeds.iter().any(|seed| !seed.deferred_commons.is_empty()) {
-        if !chosen.in_order() && !chosen.lld_order {
+        if !chosen.in_order() && !chosen.lld_order() {
             chosen.contest();
         }
         for (file, seed) in file_seeds.iter().enumerate() {
@@ -496,7 +496,7 @@ where
     }
     let deferred_commons: Vec<_> = (file_seeds.iter()).flat_map(|file| file.deferred_commons.iter().copied()).collect();
     queue_file_seeds(file_seeds, shadows, lazy, want_why, &held, &mut worklist.queue, &mut worklist.causes);
-    if !chosen.lld_order {
+    if !chosen.lld_order() {
         drop_defined_command_line_seeds((file_seeds, shadows), &mut worklist, command_line_seeds, want_why);
     }
     for seed in chosen.map_walk.script_seeds(name_hash_keys, lazy) {
@@ -577,7 +577,7 @@ where
                 Some(bald_resolve_load_order::ranks(
                     &worklist.live,
                     &worklist.order,
-                    chosen.visits.as_deref(),
+                    chosen.visits(),
                     chosen.lld_frontiers.as_deref(),
                 )?)
             } else {
@@ -678,7 +678,7 @@ where
                     });
                 }
             };
-            if chosen.lld_order && worklist.lazy.is_partitioned() {
+            if chosen.lld_order() && worklist.lazy.is_partitioned() {
                 for entry in &worklist.queue {
                     let Some(member) = entry.member.map(|member| member.index()) else {
                         continue;

@@ -4,7 +4,7 @@ pub mod held;
 use bald_input_name::NameHashKeys;
 use bald_input_types::FileId;
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
-use bald_resolve_extract_chosen::Chosen;
+use bald_resolve_extract_chosen::{Chosen, DrainOrder};
 use bald_resolve_extract_queue::ReadDefinition;
 use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_seeds::FileSeed;
@@ -50,9 +50,15 @@ fn restart_for_host(hybrid: bool, discover: impl FnOnce() -> bool) -> bool {
 // Ordered LLD drains finish as-needed activation even if COMMON tracking contests them.
 pub fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
     let mut chosen = Chosen::default();
-    chosen.lld_order = ld_lld && compact;
-    chosen.lld_watch = ld_lld && !chosen.lld_order;
-    chosen.restart_on_conflict = compact && !chosen.lld_order;
+    let lld_order = ld_lld && compact;
+    chosen.order = if lld_order {
+        DrainOrder::LldDepthFirst
+    } else if ld_lld {
+        DrainOrder::LldWatched
+    } else {
+        DrainOrder::Speculative
+    };
+    chosen.restart_on_conflict = compact && !lld_order;
     chosen
 }
 /// Seed regular owners and the visibility-aware shared COMMON providers.
@@ -65,7 +71,7 @@ pub fn seed_definitions(chosen: &mut Chosen<'_>, file_seeds: &[FileSeed<'_, '_>]
                 chosen.note_strong_definer(entry, file);
             }
         }
-        if chosen.lld_watch {
+        if chosen.lld_watch() {
             chosen.lld_shadowed.extend(seed.shadows.iter().map(|entry| entry.key()));
         }
     }

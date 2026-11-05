@@ -2,7 +2,7 @@
 
 use bald_input_name::NameHashContext;
 use bald_input_types::{FileId, GsymMeta, LazySym, LoadedFile, MemberUnit};
-use bald_resolve_extract_chosen::Chosen;
+use bald_resolve_extract_chosen::{Chosen, DrainOrder};
 use bald_resolve_extract_drain::{DrainState, drain_with_threshold};
 use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_types::WhyReferrer;
@@ -149,7 +149,7 @@ fn run_referrers(
         |index: usize| Some((syms[index].as_slice(), metas[index].as_slice(), resolved[index].as_slice()));
     let mut chosen = Chosen::default();
     if let Some(omit) = omit_lld_causes {
-        chosen.lld_order = true;
+        chosen.order = DrainOrder::LldDepthFirst;
         chosen.lld_omit_member_causes = omit;
     }
     drain_with_threshold(

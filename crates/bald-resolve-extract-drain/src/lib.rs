@@ -71,7 +71,7 @@ where
     let DrainState { lazy, queue, causes, live, chosen, own_pool, read_definitions } = state;
     // lld decides every reference when it reads it.
     let late =
-        if chosen.lld_order { Vec::new() } else { take_late_references(queue, causes, want_why, chosen.in_order()) };
+        if chosen.lld_order() { Vec::new() } else { take_late_references(queue, causes, want_why, chosen.in_order()) };
     chosen.start_drain(queue.len());
     let mut head = 0usize;
     settle(
@@ -180,7 +180,7 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
     E: FnMut(usize, Option<Cause<'link>>),
 {
-    if chosen.visits.is_some() {
+    if chosen.in_order() {
         return settle_in_scan_order(
             lazy,
             chosen,
@@ -194,7 +194,7 @@ where
             on_extract,
         );
     }
-    if chosen.lld_order {
+    if chosen.lld_order() {
         return lld_order::settle(
             (lazy, chosen, members, rename),
             (queue, causes, live, head),
@@ -273,7 +273,7 @@ where
     let mut passed = BTreeSet::new();
     for (position, entry) in queue.iter().enumerate().skip(*head) {
         let from = causes.get(position).and_then(|cause| chosen.map_walk.script_source(lazy, cause.0)).unwrap_or_else(
-            || match (causes.get(position), &chosen.visits) {
+            || match (causes.get(position), chosen.visits()) {
                 (Some(&(_, WhyReferrer::File(file))), Some(visits)) => visits[file.index()],
                 _ => Visit::default(),
             },
@@ -340,7 +340,7 @@ where
         let Some(extracted) = extracted else {
             continue;
         };
-        if let Some(visits) = &mut chosen.visits {
+        if let Some(visits) = chosen.visits_mut() {
             visits[extracted] = visit;
         }
         if visit.group_pass().1 != 0 {
