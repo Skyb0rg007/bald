@@ -15,8 +15,31 @@ struct TrackedOutput {
     path: PathBuf,
     key: PathBuf,
     identity: bald_output_stage::FileIdentity,
-    /// Where it is written until `publish` renames it to `path`.
-    working: Option<PathBuf>,
+    location: Location,
+}
+
+/// Where a tracked output's bytes are. Rollback removes the file at the
+/// working path while staged, and the file at `path` otherwise.
+enum Location {
+    /// Written at `path` itself.
+    InPlace,
+    /// Written at the working file until `publish` renames it to `path`.
+    Staged { working: PathBuf },
+    /// Renamed from its working file to `path` by `publish`.
+    Published,
+}
+
+impl Location {
+    /// The working file of a staged output, which is then published.
+    fn publish(&mut self) -> Option<PathBuf> {
+        match std::mem::replace(self, Self::Published) {
+            Self::Staged { working } => Some(working),
+            unstaged @ (Self::InPlace | Self::Published) => {
+                *self = unstaged;
+                None
+            }
+        }
+    }
 }
 
 struct DisplacedOutput {
@@ -114,15 +137,15 @@ impl OutputTransaction {
     }
     /// Record the exact inode before any output bytes are changed.
     pub fn track_opened(&self, path: &Path, file: &std::fs::File) -> Result<()> {
-        self.track(path, None, file)
+        self.track(path, Location::InPlace, file)
     }
     /// `track_opened` for an output written at `working` until published
     /// (see `bald_output_stage`).
     pub fn track_staged(&self, path: &Path, working: &Path, file: &std::fs::File) -> Result<()> {
-        self.track(path, Some(working.to_owned()), file)
+        self.track(path, Location::Staged { working: working.to_owned() }, file)
     }
 
-    fn track(&self, path: &Path, working: Option<PathBuf>, file: &std::fs::File) -> Result<()> {
+    fn track(&self, path: &Path, location: Location, file: &std::fs::File) -> Result<()> {
         let metadata = file
             .metadata()
             .map_err(|error| io_msg(error, format!("cannot inspect opened output file {}", path.display())))?;
@@ -136,7 +159,7 @@ impl OutputTransaction {
             }
             return Ok(());
         }
-        state.touched.push(TrackedOutput { path: path.to_owned(), key, identity, working });
+        state.touched.push(TrackedOutput { path: path.to_owned(), key, identity, location });
         Ok(())
     }
     /// Drop `path` after a patch that staged it failed: its working file may
@@ -160,7 +183,7 @@ impl OutputTransaction {
         let mut state = self.state();
         let TransactionState { touched, displaced, after_publish, .. } = &mut *state;
         for output in touched.iter_mut() {
-            let Some(working) = output.working.take() else {
+            let Some(working) = output.location.publish() else {
                 continue;
             };
             let previous = bald_output_stage::publish(&working, &output.path)
@@ -174,7 +197,7 @@ impl OutputTransaction {
                 }),
                 Ok(None) => {}
                 Err(error) => {
-                    output.working = Some(working);
+                    output.location = Location::Staged { working };
                     return Err(error);
                 }
             }
@@ -316,7 +339,7 @@ impl Drop for OutputTransaction {
 }
 
 fn remove_tracked_output(staging: &Staging, output: &TrackedOutput) -> Result<()> {
-    if let Some(working) = &output.working {
+    if let Location::Staged { working } = &output.location {
         staging.unstage(&output.path);
         bald_output_stage::remove_if_same_file(working, output.identity);
         return Ok(());
@@ -725,7 +748,7 @@ pub fn stage_for_patch(
         check_moved(path, &working, file)?;
         transaction.staging.stage(path, &working);
         drop(change);
-        return transaction.track(path, Some(working), file);
+        return transaction.track(path, Location::Staged { working }, file);
     }
     drop(change);
     transaction.track_opened(path, file)
@@ -761,7 +784,7 @@ fn open_staged(
         check_moved(path, &working, &file)?;
         transaction.staging.stage(path, &working);
         drop(change);
-        transaction.track(path, Some(working), &file)?;
+        transaction.track(path, Location::Staged { working }, &file)?;
         return Ok(Some((file, true)));
     }
     let mut options = OpenOptions::new();
@@ -773,6 +796,6 @@ fn open_staged(
     };
     transaction.staging.stage(path, &working);
     drop(change);
-    transaction.track(path, Some(working), &file)?;
+    transaction.track(path, Location::Staged { working }, &file)?;
     Ok(Some((file, false)))
 }
