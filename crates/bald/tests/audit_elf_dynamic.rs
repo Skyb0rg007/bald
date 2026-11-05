@@ -224,7 +224,7 @@ fn riscv64_nonpie_canonical_ifunc_has_a_distinct_address_got_word() {
         .flat_map(|word| (0..4).map(move |at| u8::from_str_radix(&word[2 * at..2 * at + 2], 16).unwrap()))
         .collect();
     assert!(
-        bytes.chunks_exact(8).any(|word| u64::from_le_bytes(word.try_into().unwrap()) == iplt),
+        bytes.as_chunks::<8>().0.iter().any(|word| u64::from_le_bytes(*word) == iplt),
         "GOT must contain the IPLT address, independently of the resolver-result slot: {got}"
     );
 }

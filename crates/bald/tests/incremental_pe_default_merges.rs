@@ -108,8 +108,8 @@ fn gnu_readonly_runtime_tables_keep_native_patches_and_callback_bounds() {
             assert_eq!(end - start, ((count + 32) * 8) as u64, "{symbols}");
             let base = bald_test_support_pe::pe::hex(&bald_test_support_pe::pe::header_field(&image, "ImageBase"));
             let bytes = read_at_rva(&image, start - base, count * 8);
-            for word in bytes.chunks_exact(8) {
-                assert_eq!(u64::from_le_bytes(word.try_into().unwrap()), address("entry"));
+            for word in bytes.as_chunks::<8>().0 {
+                assert_eq!(u64::from_le_bytes(*word), address("entry"));
             }
         }
     }

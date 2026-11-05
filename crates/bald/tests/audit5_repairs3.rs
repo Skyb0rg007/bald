@@ -48,7 +48,7 @@ fn ld_lld(t: &TestDir) -> PathBuf {
 /// Link with `linker` (bald's GNU personality when `None`); panics on failure.
 fn link(t: &TestDir, linker: Option<&Path>, out: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
     let image = t.path(out);
-    let program = linker.map_or_else(|| PathBuf::from(bald_executable()), Path::to_path_buf);
+    let program = linker.map_or_else(bald_executable, Path::to_path_buf);
     let o = Command::new(program)
         .env("BALD_CACHE", "0")
         .args(args)

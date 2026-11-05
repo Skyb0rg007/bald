@@ -205,7 +205,7 @@ fn riscv_fixed_executable_got_load_of_ifunc_uses_its_canonical_entry() {
         .output()
         .expect("run gcc");
     assert!(link.status.success(), "bald link: {}", String::from_utf8_lossy(&link.stderr));
-    let run = run_ok(&mut Command::new(qemu).arg(&program), "qemu");
+    let run = run_ok(Command::new(qemu).arg(&program), "qemu");
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
         "1 2\n",

@@ -33,7 +33,7 @@ fn gnu_hints_index_named_exports_including_private_but_excluding_noname() {
         for (_, member) in &archive.members {
             let Member::Coff(object) = member else { continue };
             let count = u16::from_le_bytes(object[2..4].try_into().unwrap()) as usize;
-            for header in object[20..20 + count * 40].chunks_exact(40) {
+            for header in object[20..20 + count * 40].as_chunks::<40>().0 {
                 if &header[..8] != b".idata$6" {
                     continue;
                 }

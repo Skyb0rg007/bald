@@ -476,7 +476,7 @@ fn gnu_style_members_with_constructors_link_in_full_when_unneeded() {
         })
         .expect("GNU constructor list");
     let list = read_at_rva(&image, address - hex(&header_field(&image, "ImageBase")), 24);
-    let words: Vec<_> = list.chunks_exact(8).map(|word| u64::from_le_bytes(word.try_into().unwrap())).collect();
+    let words: Vec<_> = list.as_chunks::<8>().0.iter().map(|word| u64::from_le_bytes(*word)).collect();
     assert_eq!(words[0], u64::MAX);
     assert_ne!(words[1], 0);
     assert_eq!(words[2], 0, "only c.o's constructor remains");

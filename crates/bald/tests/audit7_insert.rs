@@ -47,14 +47,6 @@ fn readelf(args: &[&str], image: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// `[start, end)` of PT_GNU_RELRO.
-fn relro(image: &Path) -> Option<(u64, u64)> {
-    readelf(&["-l"], image).lines().find_map(|line| {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        (fields.first() == Some(&"GNU_RELRO")).then(|| (hex(fields[2]), hex(fields[2]) + hex(fields[5])))
-    })
-}
-
 /// The program headers as `(type, vaddr, memsz, flags)`.
 fn segments(text: &str) -> Vec<(String, u64, u64, String)> {
     text.lines()

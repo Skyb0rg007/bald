@@ -199,6 +199,7 @@ const IFUNC_SOURCE: &str = "static int impl(int x) { return x + 1; }\n\
 ///   IFUNC, and every call to glibc's IFUNC'd string functions in a
 ///   `-static` ppc64le program: GNU ld names them `<group>.plt_call.fast_op`,
 ///   LLD 23 `__plt_fast_op`.
+///
 /// bald (both personalities) leaves these stubs unnamed, so `objdump -d`
 /// and gdb attribute them to the preceding function: `caller`'s call is
 /// shown as `bl <_start+0x1c>` and `call_op`'s as `bl <call_op+0x70>`, and a
