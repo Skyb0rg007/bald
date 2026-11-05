@@ -13,17 +13,25 @@ pub fn collect<'link, T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&
     use rayon::prelude::*;
     // Each file's events are independent; concatenating them in file order
     // gives the sort below the same sequence a serial walk would.
-    let per_file = |(index, file): (usize, &T)| {
-        let mut eager = Vec::new();
+    let append = |(index, file): (usize, &T), eager: &mut Vec<EagerEvent<'link>>| {
+        let view = file.extraction_view();
+        if match &view {
+            ExtractionView::Object(object) => object.first_global >= object.symbols.len(),
+            ExtractionView::Summary { syms, lazy, .. } => *lazy || syms.is_empty(),
+            ExtractionView::Dso(dso) => dso.refs.is_empty() && dso.defs.is_empty(),
+        } {
+            return;
+        }
+        let visit = order.read(index);
         let mut add = |name: &'link [u8], kind: Event, cached: Option<u64>| {
             let renamed = match kind {
                 Event::StrongReference | Event::WeakReference => rename(name),
                 Event::Common | Event::StrongDefinition | Event::WeakDefinition => None,
             };
             let name = EagerName::new(keys, name, cached, renamed);
-            eager.push((order.read(index), name, kind))
+            eager.push((visit, name, kind))
         };
-        match file.extraction_view() {
+        match view {
             ExtractionView::Object(object) => {
                 for (index, symbol) in object.symbols.iter().enumerate().skip(object.first_global) {
                     let (name, cached) = match keys {
@@ -81,12 +89,24 @@ pub fn collect<'link, T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&
             }
             ExtractionView::Summary { lazy: true, .. } => {}
         }
-        eager
     };
-    let mut eager: Vec<_> = if files.len() > 1 && rayon::current_num_threads() > 1 {
-        files.par_iter().enumerate().map(per_file).collect::<Vec<_>>().concat()
+    let mut eager = if files.len() > 1 && rayon::current_num_threads() > 1 {
+        files
+            .par_iter()
+            .enumerate()
+            .map(|input| {
+                let mut events = Vec::new();
+                append(input, &mut events);
+                events
+            })
+            .collect::<Vec<_>>()
+            .concat()
     } else {
-        files.iter().enumerate().flat_map(per_file).collect()
+        let mut events = Vec::new();
+        for input in files.iter().enumerate() {
+            append(input, &mut events);
+        }
+        events
     };
     eager.sort_unstable_by_key(|(visit, _, _)| *visit);
 

@@ -588,9 +588,9 @@ pub fn gnu_abbreviation_iter<'a>(
         || name.len() < 2 && value.is_none()
         || (parsed_long_option(name) && !extras.clone().any(|option| option.starts_with(name)))
         || extras.clone().any(|option| option == name)
-        || exact_gnu_long_option(name)
         || parsed_single_option(name)
         || short_with_one_dash(name) && !arg.starts_with("--")
+        || exact_gnu_long_option(name)
     {
         return Ok(None);
     }
