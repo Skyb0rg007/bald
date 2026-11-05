@@ -1,4 +1,4 @@
-use bald_pdb_msf::msf::{Kept, Reader};
+use bald_pdb_msf::msf::{Kept, Reader, Rewrite};
 use bald_pdb_msf_write::write::build_msf_with_block_size;
 use std::{collections::BTreeMap, ops::Range};
 
@@ -45,7 +45,7 @@ fn retained_ranges_match_independent_full_page_membership() {
                         &Kept::from([(0, ranges.clone())]),
                     )
                     .unwrap();
-                assert_eq!(result.how, if grow { "grow" } else { "pages" });
+                assert_eq!(result.how, if grow { Rewrite::Grow } else { Rewrite::Pages });
                 let mut patched = file;
                 patched.resize(result.len, 0);
                 for (at, bytes) in result.writes {

@@ -13,6 +13,7 @@ use bald_pdb_incremental_edits::edits::{retire_definitions, same_types, type_dig
 use bald_pdb_incremental_state::state::{
     History, State, names, position, rebuild_graph, serialize_state, state, supersede,
 };
+use bald_pdb_msf::msf::Rewrite;
 use bald_pdb_uses::uses::{FileWrites, Uses};
 use std::collections::BTreeMap;
 
@@ -552,14 +553,14 @@ fn prepare_checked(
     // may grow streams in place rather than repack the whole file.
     let written = reader.write_back(streams, page_size, replacing, &kept)?;
     phase(match written.how {
-        "pages" => "pe-patch-pdb-pages",
-        "grow" => "pe-patch-pdb-grow",
-        _ => "pe-patch-pdb-repack",
+        Rewrite::Pages => "pe-patch-pdb-pages",
+        Rewrite::Grow => "pe-patch-pdb-grow",
+        Rewrite::Repack => "pe-patch-pdb-repack",
     });
     Ok(Update {
         reindex: reindexed,
         states: new_states,
-        repacked: written.repacked,
+        repacked: written.how.repacked(),
         writes: written.writes,
         len: written.len,
         uses,

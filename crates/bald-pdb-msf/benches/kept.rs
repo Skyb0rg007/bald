@@ -1,5 +1,5 @@
 //! Time retained-range write-back; replacement cloning and fixture setup are untimed.
-use bald_pdb_msf::msf::{Kept, Reader};
+use bald_pdb_msf::msf::{Kept, Reader, Rewrite};
 use bald_pdb_msf_write::write::build_msf_with_block_size;
 use std::{collections::BTreeMap, hint::black_box, time::Instant};
 
@@ -36,7 +36,7 @@ fn main() {
     }
     let run = |data| reader.write_back(BTreeMap::from([(0, data)]), Some(block as u32), true, &kept).unwrap();
     let result = run(replacement.clone());
-    assert_eq!(result.how, if parts[3] == "grow" { "grow" } else { "pages" });
+    assert_eq!(result.how, if parts[3] == "grow" { Rewrite::Grow } else { Rewrite::Pages });
     let fingerprint = result.writes.iter().fold(result.len as u64, |h, (at, bytes)| {
         bytes.iter().fold(h.wrapping_add(*at as u64), |h, &b| h.wrapping_mul(0x100000001b3).wrapping_add(u64::from(b)))
     });
