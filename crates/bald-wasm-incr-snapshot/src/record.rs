@@ -124,11 +124,7 @@ pub fn place_mapped(
                     Spot::Body(_) => code_relocations(object, index, chunk),
                     Spot::Fixed | Spot::Address(_) | Spot::Segment(_) | Spot::Custom(..) => 0,
                 },
-                offsets: if placed {
-                    moved.unwrap_or_else(|| offsets(object, chunk))
-                } else {
-                    Vec::new()
-                },
+                offsets: if placed { moved.unwrap_or_else(|| offsets(object, chunk)) } else { Vec::new() },
             }
         })
         .collect();
