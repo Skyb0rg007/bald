@@ -511,8 +511,8 @@ pub fn bind_weak<'link>(
         return;
     }
     for library in libraries {
-        let mut provider = library.clone();
-        provider.defs.retain(|name, _| weak.contains(name));
+        let defs = library.defs.iter().filter(|(name, _)| weak.contains(*name)).map(|(&name, &symbol)| (name, symbol));
+        let mut provider = library.with_defs(defs.collect());
         provider.indirect = true;
         provider.as_needed = true;
         indices.push(indices.iter().copied().max().unwrap_or(0).saturating_add(1));
