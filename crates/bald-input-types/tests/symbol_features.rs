@@ -19,5 +19,5 @@ fn ifunc_and_far_offset_facts_are_independent_and_sticky() {
         }
     }
     assert_eq!(size_of::<SymbolFeatures>(), 1);
-    assert_eq!(size_of::<bald_input_types::ObjectFile<'static>>(), 336);
+    assert_eq!(size_of::<bald_input_types::ObjectFile<'static>>(), 360);
 }

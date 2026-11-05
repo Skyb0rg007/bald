@@ -123,6 +123,137 @@ fn add<'a>(names: &mut OutputKinds<'a>, name: &'a [u8], kind: (u64, u64)) -> boo
     }
 }
 
+/// An output name and the (TLS flag, type class) its contributors share.
+pub type NameKind<'a> = (&'a [u8], (u64, u64));
+
+/// One section's part in `validate_lld`'s agreement: nothing, an outright
+/// rejection, or its output name and (TLS flag, type class).
+pub enum Contract<'a> {
+    Skip,
+    Reject,
+    Kind(&'a [u8], (u64, u64)),
+}
+
+/// The options `validate_lld` checks sections under.
+#[derive(Clone, Copy)]
+pub struct ContractOptions<'s> {
+    pub script: Option<&'s Sections>,
+    pub relocatable: bool,
+    pub keep_text_prefix: bool,
+    pub merge_sections: bool,
+}
+
+/// Section `si`'s contract. `discarded` is its current discard bit. With a
+/// discard mask that only grows, a rejected or disagreeing superset is the
+/// only way a later, smaller set can fail: dropping contributors never
+/// creates a disagreement.
+#[inline(always)]
+pub fn contract<'a>(file: &ObjectFile<'a>, si: usize, discarded: bool, options: ContractOptions<'a>) -> Contract<'a> {
+    let ContractOptions { script, relocatable, keep_text_prefix, merge_sections } = options;
+    // A discarded section can only fail by an unknown allocated type, which
+    // parse recorded per file: COMDAT losers' headers stay unread.
+    if discarded && !file.unknown_alloc_type {
+        return Contract::Skip;
+    }
+    // Parse-time classes skip most headers unread: metadata sections are
+    // exactly the unnamed class, and a section that is neither allocated
+    // nor kept cannot fail any check below.
+    if file.sec_class.len() == file.sections.len() {
+        let class = file.sec_class[si];
+        if !class.named() || !class.alloc() && discarded {
+            return Contract::Skip;
+        }
+    }
+    let section = &file.sections[si];
+    if section.sh_type >= 0x8000_0000 && section.sh_flags & SHF_ALLOC != 0 {
+        return Contract::Reject;
+    }
+    if discarded || bald_layout_bin_names::name_irrelevant_type(section.sh_type) {
+        return Contract::Skip;
+    }
+    let name = file.section_name(section);
+    let writable_merge = bald_elf_types::SHF_MERGE | bald_elf_types::SHF_WRITE;
+    if merge_sections
+        && section.sh_size != 0
+        && section.sh_entsize != 0
+        && section.sh_flags & writable_merge == writable_merge
+    {
+        return Contract::Reject;
+    }
+    if !relocatable
+        && section.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
+        && let Some(target) = file.sections.get(section.sh_link as usize)
+        && (merge_sections
+            && target.sh_size != 0
+            && target.sh_entsize != 0
+            && target.sh_flags & bald_elf_types::SHF_MERGE != 0
+            || bald_layout_bin_names::is_eh_frame_section(file.section_name(target)))
+    {
+        return Contract::Reject;
+    }
+    let place = script.and_then(|script| script.place(file.origin.source(file.name), name, section.sh_flags));
+    let name = match place {
+        Some(Place::Discard) => return Contract::Skip,
+        Some(Place::Into { name, .. }) => name,
+        None if !relocatable => bald_layout_bin_names::orphan_output_name(file.name, name, keep_text_prefix, true),
+        None => name,
+    };
+    Contract::Kind(name, (section.sh_flags & SHF_TLS, class(section.sh_type)))
+}
+
+/// One file's distinct (output name, kind) pairs, or `None` once a section
+/// was rejected, two disagreed, or more than `LIMIT` names appeared (then
+/// the caller runs the full check). A file contributes to a dozen names.
+#[derive(Default)]
+pub struct FileContracts<'a> {
+    names: Vec<NameKind<'a>>,
+    unsettled: bool,
+}
+
+impl<'a> FileContracts<'a> {
+    const LIMIT: usize = 32;
+
+    #[inline(always)]
+    pub fn add(&mut self, contract: Contract<'a>) {
+        let (name, kind) = match contract {
+            Contract::Skip => return,
+            Contract::Reject => {
+                self.unsettled = true;
+                return;
+            }
+            Contract::Kind(name, kind) => (name, kind),
+        };
+        if self.unsettled {
+            return;
+        }
+        // Built-in names are static, so the pointer usually matches.
+        let same = |known: &[u8]| std::ptr::eq(known, name) || known == name;
+        match self.names.iter().find(|(known, _)| same(known)) {
+            Some(&(_, known)) => self.unsettled |= known != kind,
+            None if self.names.len() < Self::LIMIT => self.names.push((name, kind)),
+            None => self.unsettled = true,
+        }
+    }
+
+    pub fn finish(self) -> Option<Vec<NameKind<'a>>> {
+        (!self.unsettled).then_some(self.names)
+    }
+}
+
+/// Whether every file's pairs agree across files: then `validate_lld` over
+/// the same sections, or any subset of them, rejects nothing.
+pub fn agree(files: &[&[NameKind<'_>]]) -> bool {
+    use rayon::prelude::*;
+    (files.par_iter())
+        .try_fold(OutputKinds::default, |mut names, file| {
+            file.iter().all(|&(name, kind)| add(&mut names, name, kind)).then_some(names)
+        })
+        .try_reduce(OutputKinds::default, |mut left, right| {
+            right.into_iter().all(|(name, kind)| add(&mut left, name, kind)).then_some(left)
+        })
+        .is_some()
+}
+
 /// Whether `validate_lld` finds nothing to reject, decided in parallel.
 /// A pair is compatible with a name's first contributor exactly when both
 /// share its TLS flag and type class, an equivalence, so workers fold
@@ -139,57 +270,17 @@ fn compatible(
     use rayon::prelude::*;
     (files.par_iter().enumerate())
         .try_fold(OutputKinds::default, |mut names, (fi, file)| {
-            // Parse-time classes skip most headers unread: metadata sections
-            // are exactly the unnamed class, and a section that is neither
-            // allocated nor kept cannot fail any check below.
-            let classes = (file.sec_class.len() == file.sections.len()).then_some(file.sec_class);
             let mask = discarded[fi].as_deref();
-            for (si, section) in file.sections.iter().enumerate() {
-                if let Some(class) = classes.map(|classes| classes[si])
-                    && (!class.named() || !class.alloc() && mask.is_some_and(|mask| mask[si]))
-                {
-                    continue;
-                }
-                if section.sh_type >= 0x8000_0000 && section.sh_flags & SHF_ALLOC != 0 {
-                    return None;
-                }
-                if discarded[fi].as_ref().is_some_and(|mask| mask[si])
-                    || bald_layout_bin_names::name_irrelevant_type(section.sh_type)
-                {
-                    continue;
-                }
-                let name = file.section_name(section);
-                let writable_merge = bald_elf_types::SHF_MERGE | bald_elf_types::SHF_WRITE;
-                if merge_sections
-                    && section.sh_size != 0
-                    && section.sh_entsize != 0
-                    && section.sh_flags & writable_merge == writable_merge
-                {
-                    return None;
-                }
-                if !relocatable
-                    && section.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
-                    && let Some(target) = file.sections.get(section.sh_link as usize)
-                    && (merge_sections
-                        && target.sh_size != 0
-                        && target.sh_entsize != 0
-                        && target.sh_flags & bald_elf_types::SHF_MERGE != 0
-                        || bald_layout_bin_names::is_eh_frame_section(file.section_name(target)))
-                {
-                    return None;
-                }
-                let place =
-                    script.and_then(|script| script.place(file.origin.source(file.name), name, section.sh_flags));
-                let name = match place {
-                    Some(Place::Discard) => continue,
-                    Some(Place::Into { name, .. }) => name,
-                    None if !relocatable => {
-                        bald_layout_bin_names::orphan_output_name(file.name, name, keep_text_prefix, true)
+            let options = ContractOptions { script, relocatable, keep_text_prefix, merge_sections };
+            for si in 0..file.sections.len() {
+                match contract(file, si, mask.is_some_and(|mask| mask[si]), options) {
+                    Contract::Skip => {}
+                    Contract::Reject => return None,
+                    Contract::Kind(name, kind) => {
+                        if !add(&mut names, name, kind) {
+                            return None;
+                        }
                     }
-                    None => name,
-                };
-                if !add(&mut names, name, (section.sh_flags & SHF_TLS, class(section.sh_type))) {
-                    return None;
                 }
             }
             Some(names)

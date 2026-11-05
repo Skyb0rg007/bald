@@ -2,6 +2,7 @@
 pub mod gnu_text;
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
+use bald_elf_section_contracts::{ContractOptions, FileContracts, NameKind, contract};
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
@@ -84,6 +85,26 @@ pub struct PreClass<'link> {
     pub per_file: Vec<PreFile<'link>>,
 }
 
+impl PreClass<'_> {
+    /// Whether the pre-pass already proved `validate_lld` passes for these
+    /// options: every file settled, and the files agree. The pre-pass saw
+    /// only COMDAT masks, a subset of any later discard mask, and removing
+    /// contributors cannot create a disagreement.
+    pub fn contracts_agree(&self, naming: OrphanNaming) -> bool {
+        let same = |a: OrphanNaming| {
+            (a.lld, a.relocatable, a.keep_text_prefix, a.merge_sections)
+                == (naming.lld, naming.relocatable, naming.keep_text_prefix, naming.merge_sections)
+        };
+        if !naming.lld || !same(self.naming) {
+            return false;
+        }
+        let Some(files) = self.per_file.iter().map(|file| file.contracts).collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        bald_elf_section_contracts::agree(&files)
+    }
+}
+
 /// One file's name-heavy classification. `active` is the compact stream of
 /// (section index, class) records which survived the classification pre-pass.
 /// No dense table is needed: every consumer walks only this stream.
@@ -105,6 +126,10 @@ pub struct PreFile<'link> {
     warning_secs: &'link [(SectionId, LinkWarning<'link>)],
     /// `-z keep-text-section-prefix`, for names the pack step recomputes.
     naming: OrphanNaming,
+    /// LLD links without a script: this file's section contracts under the
+    /// COMDAT masks, gathered while the walk had each header and name in
+    /// cache. `None` when unsettled or not gathered.
+    contracts: Option<&'link [NameKind<'link>]>,
 }
 
 /// What layout will do with a section, decided by the name-heavy half of
@@ -301,18 +326,35 @@ fn prepass_file_impl<'link, const COMMON: bool>(
     let mut oname_lookup = NameLookup::default();
     let mut script_names = Vec::new();
     let ahead_on = prefetch_ahead();
+    // Script names do not live for the link; those links validate later.
+    let mut contracts = (naming.lld && script.is_none()).then(FileContracts::default);
+    let contract_options = ContractOptions {
+        script: None,
+        relocatable: naming.relocatable,
+        keep_text_prefix: naming.keep_text_prefix,
+        merge_sections: naming.merge_sections,
+    };
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         // The parse touched these headers and names long ago: fetch the
         // header 16 sections ahead and, once it is cached, the name 8 ahead.
-        if ahead_on && let Some(ahead) = obj.sections.get(shndx + 16) {
+        // COMDAT losers' headers are never read: skip fetching them.
+        if ahead_on
+            && let Some(ahead) = obj.sections.get(shndx + 16)
+            && !comdat_mask.is_some_and(|m| m[shndx + 16])
+        {
             prefetch_read(ahead);
         }
         if ahead_on
             && let Some(ahead) = obj.sections.get(shndx + 8)
             && obj.sec_class.get(shndx + 8).is_some_and(|class| class.named())
+            && !comdat_mask.is_some_and(|m| m[shndx + 8])
             && let Some(name) = obj.shstrtab.get(ahead.sh_name as usize)
         {
             prefetch_read(name);
+        }
+        if let Some(contracts) = &mut contracts {
+            let discarded = comdat_mask.is_some_and(|m| m[shndx]);
+            contracts.add(contract(obj, shndx, discarded, contract_options));
         }
         // These types are never placed, and their names are deliberately
         // left lazy by the parser. Test the structural verdict before asking
@@ -325,7 +367,13 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             // case where it is a COMDAT loser.
             // The flags gate makes real COMDAT data skip even this O(1)
             // cached-name lookup.
-            if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
+            // The measured name length rules out nearly every loser before
+            // its header is read.
+            const STACK: &[u8] = b".note.GNU-stack";
+            if obj.sec_name_lens.get(shndx).is_none_or(|len| len.get().is_none_or(|len| len == STACK.len()))
+                && shdr.sh_flags & SHF_EXECINSTR != 0
+                && obj.section_name(shdr) == STACK
+            {
                 stack_exec = true;
             }
             continue;
@@ -404,19 +452,21 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         }
         active_n += 1;
     }
-    let (names, link_order_secs, priority_secs, warning_secs) = storage.with_arena(|arena| {
+    let contracts = contracts.and_then(FileContracts::finish);
+    let (names, link_order_secs, priority_secs, warning_secs, contracts) = storage.with_arena(|arena| {
         (
             &*arena.copy_slice(&onames),
             &*arena.copy_slice(&link_order_secs),
             &*arena.copy_slice(&priority_secs),
             &*arena.copy_slice(&warning_secs),
+            contracts.map(|contracts| &*arena.copy_slice(&contracts)),
         )
     });
     let active = match active_buf {
         ActiveBuffer::Packed(buf) => ActiveSet::Packed(unsafe { assume_init_prefix(buf, active_n) }),
         ActiveBuffer::Wide(buf) => ActiveSet::Wide(unsafe { assume_init_prefix(buf, active_n) }),
     };
-    Ok(PreFile { active, stack_exec, names, priority_secs, link_order_secs, warning_secs, naming })
+    Ok(PreFile { active, stack_exec, names, priority_secs, link_order_secs, warning_secs, naming, contracts })
 }
 
 /// The cheap half of classify: pack a file's placed sections into chunks
@@ -438,7 +488,7 @@ pub fn pack_file<'link>(
     deletions: &Deletions,
     incremental: bool,
 ) -> Result<&'link mut FileBin<'link>> {
-    let PreFile { active, stack_exec, names, priority_secs, link_order_secs, warning_secs, naming } = pre;
+    let PreFile { active, stack_exec, names, priority_secs, link_order_secs, warning_secs, naming, contracts: _ } = pre;
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
         let fb = unsafe {

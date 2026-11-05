@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_input_storage::{ArenaAlloc, LinkStorage, par_collect_ok};
-use bald_input_types::{ComdatGroupId, FileId, FileRef, SectionId};
+use bald_input_types::{COMDAT_BYTES_UNKNOWN, ComdatGroupId, FileId, FileRef, SectionId};
 use bald_parallel_write::{prefetch_ahead, prefetch_read};
 use bald_resolve_types::{NSHARDS, same_name};
 
@@ -15,15 +15,13 @@ use bald_resolve_types::{NSHARDS, same_name};
 /// can own a group — mold's ordering lesson) and before layout.
 ///
 /// Returns, for each file, an optional per-section discard mask.
-pub fn dedup_comdats<'link>(
-    storage: &'link LinkStorage,
-    files: &[FileRef<'link>],
-    lld: bool,
-) -> Result<Vec<Option<Vec<bool>>>> {
+pub fn dedup_comdats<'link>(storage: &'link LinkStorage, files: &[FileRef<'link>], lld: bool) -> Result<Discards> {
     // Plain-C links have no COMDAT groups; skip all three passes.
     if files.iter().all(|o| o.comdat_groups.is_empty()) {
         let masks = dedup_linkonce(storage, files, (0..files.len()).map(|_| None).collect(), lld);
-        return Ok(drop_link_order_dependents(files, masks));
+        let mut dropped = vec![None; files.len()];
+        let masks = drop_link_order_dependents(files, masks, &mut dropped);
+        return Ok(Discards { masks, dropped_bytes: dropped });
     }
 
     // A C++ link carries tens of thousands of COMDAT groups (66k on a mold
@@ -80,7 +78,8 @@ pub fn dedup_comdats<'link>(
                         |e| e.0,
                     ) {
                         hashbrown::hash_table::Entry::Occupied(_) => {
-                            lost.push(LostGroup { file, members: g.members });
+                            let bytes = obj.comdat_bytes.get(gi.index()).copied().unwrap_or(COMDAT_BYTES_UNKNOWN);
+                            lost.push(LostGroup { file, bytes, members: g.members });
                         }
                         hashbrown::hash_table::Entry::Vacant(v) => {
                             v.insert((g.confirm, g.sig_len));
@@ -99,12 +98,16 @@ pub fn dedup_comdats<'link>(
     // losers are already in file order, so a file finds its own by binary
     // search instead of a serial regrouping pass. Member indices are
     // validated for losing groups only.
-    par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<Option<Vec<bool>>> {
+    // Each file's dropped copied bytes come from the losing groups' parse-time
+    // sums, so the live-size estimate need not read every losing header.
+    let filled = par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
         let file = FileId::from_usize_unchecked(fi);
         let mut mask: Option<Vec<bool>> = None;
+        let mut dropped = Some(0u64);
         for shard in &losers {
             let start = shard.partition_point(|lost| lost.file < file);
             for lost in shard[start..].iter().take_while(|lost| lost.file == file) {
+                dropped = dropped.filter(|_| lost.bytes != COMDAT_BYTES_UNKNOWN).map(|d| d + u64::from(lost.bytes));
                 let mask = mask.get_or_insert_with(|| vec![false; obj.sections.len()]);
                 for &member in lost.members {
                     let m = member.index();
@@ -115,16 +118,36 @@ pub fn dedup_comdats<'link>(
                 }
             }
         }
-        Ok(mask)
-    }))
-    .map(|masks| drop_link_order_dependents(files, dedup_linkonce(storage, files, masks, lld)))
+        Ok((mask, dropped))
+    }))?;
+    let (masks, mut dropped): (Vec<_>, Vec<_>) = filled.into_iter().unzip();
+    // Legacy linkonce discards are rare; their files' bytes are recomputed.
+    for (dropped, obj) in dropped.iter_mut().zip(files) {
+        if obj.section_features.has_linkonce() {
+            *dropped = None;
+        }
+    }
+    let masks = drop_link_order_dependents(files, dedup_linkonce(storage, files, masks, lld), &mut dropped);
+    Ok(Discards { masks, dropped_bytes: dropped })
+}
+
+/// Discard masks, and per file the copied bytes they drop when known
+/// without re-reading headers (`None`: sum the masked headers instead).
+pub struct Discards {
+    pub masks: Vec<Option<Vec<bool>>>,
+    pub dropped_bytes: Vec<Option<u64>>,
 }
 
 /// A link-order section outside the group it describes (GCC <= 10's
 /// `__patchable_function_entries`) goes with the losing copy, as in ld.
 /// Only files that lost a section pay for the header walk.
-fn drop_link_order_dependents(files: &[FileRef<'_>], mut masks: Vec<Option<Vec<bool>>>) -> Vec<Option<Vec<bool>>> {
-    masks.par_iter_mut().zip(files.par_iter()).for_each(|(mask, obj)| {
+/// Sections it newly drops add their copied bytes to `dropped`.
+fn drop_link_order_dependents(
+    files: &[FileRef<'_>],
+    mut masks: Vec<Option<Vec<bool>>>,
+    dropped: &mut [Option<u64>],
+) -> Vec<Option<Vec<bool>>> {
+    (masks.par_iter_mut().zip(dropped.par_iter_mut()).zip(files.par_iter())).for_each(|((mask, dropped), obj)| {
         let Some(mask) = mask.as_mut().filter(|_| obj.may_have_link_order) else {
             return;
         };
@@ -132,6 +155,9 @@ fn drop_link_order_dependents(files: &[FileRef<'_>], mut masks: Vec<Option<Vec<b
             if shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
                 && mask.get(shdr.sh_link as usize).is_some_and(|&lost| lost)
             {
+                if !mask[si] && obj.sec_class.get(si).is_some_and(|class| class.copied()) {
+                    *dropped = dropped.map(|d| d + shdr.sh_size);
+                }
                 mask[si] = true;
             }
         }
@@ -213,6 +239,8 @@ impl<'a, 'link> Lookahead<'a, 'link> {
 #[derive(Clone, Copy)]
 struct LostGroup<'link> {
     file: FileId,
+    /// The group's parse-time copied bytes (fits beside `file`).
+    bytes: u32,
     members: &'link [SectionId],
 }
 

@@ -327,6 +327,17 @@ fn moderate_gc_prepopulate_mib(inputs: &[Input<'_>], primed: Option<&PrimedSizes
 }
 
 pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>]) -> u64 {
+    live_file_section_bytes_known(files, discarded, None)
+}
+
+/// `live_file_section_bytes`, taking a file's dropped copied bytes from
+/// `dropped` where known (COMDAT dedup sums its losing groups' parse-time
+/// totals) instead of reading each discarded header.
+pub fn live_file_section_bytes_known(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    dropped: Option<&[Option<u64>]>,
+) -> u64 {
     // Parsing totalled each file's copied sections, so only discarded
     // sections' headers are read here.
     let ahead_on = bald_parallel_write::prefetch_ahead();
@@ -337,19 +348,28 @@ pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
             let Some(mask) = discarded[fi].as_deref() else {
                 return obj.copied_bytes;
             };
-            // Discarded headers are a sparse subset: fetch them ahead.
-            let mut dropped = 0;
-            for (si, &gone) in mask.iter().enumerate() {
-                if ahead_on && mask.get(si + 16) == Some(&true) {
-                    obj.prefetch_section_header(si + 16);
-                }
-                if gone && obj.sec_class.get(si).is_some_and(|c| c.copied()) {
-                    dropped += obj.sections[si].sh_size;
-                }
+            if let Some(dropped) = dropped.and_then(|dropped| dropped[fi]) {
+                debug_assert_eq!(dropped, header_dropped_bytes(obj, mask, false));
+                return obj.copied_bytes - dropped;
             }
-            obj.copied_bytes - dropped
+            obj.copied_bytes - header_dropped_bytes(obj, mask, ahead_on)
         })
         .sum()
+}
+
+/// The copied bytes `mask` drops from `obj`, read from its headers.
+fn header_dropped_bytes(obj: &FileRef, mask: &[bool], ahead_on: bool) -> u64 {
+    // Discarded headers are a sparse subset: fetch them ahead.
+    let mut dropped = 0;
+    for (si, &gone) in mask.iter().enumerate() {
+        if ahead_on && mask.get(si + 16) == Some(&true) {
+            obj.prefetch_section_header(si + 16);
+        }
+        if gone && obj.sec_class.get(si).is_some_and(|c| c.copied()) {
+            dropped += obj.sections[si].sh_size;
+        }
+    }
+    dropped
 }
 
 /// Copied bytes of live sections that no merge can shrink. Unless ICF folds
@@ -376,9 +396,15 @@ pub fn live_unmerged_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bo
 }
 
 /// Live copied bytes, less GNU pubnames when `--gdb-index` omits them.
-pub fn live_output_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>], omit_pubnames: bool) -> u64 {
+/// `dropped` is as in `live_file_section_bytes_known`.
+pub fn live_output_bytes(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    omit_pubnames: bool,
+    dropped: Option<&[Option<u64>]>,
+) -> u64 {
     let pubnames = omit_pubnames.then(|| live_gnu_pubnames_bytes(files, discarded));
-    live_file_section_bytes(files, discarded) - pubnames.unwrap_or(0)
+    live_file_section_bytes_known(files, discarded, dropped) - pubnames.unwrap_or(0)
 }
 
 /// Copied bytes of live `.debug_gnu_pubnames`/`.debug_gnu_pubtypes`, which

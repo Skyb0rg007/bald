@@ -22,8 +22,8 @@ use bald_input_policy::names_merge_bytes;
 use bald_input_scan::is_bitcode;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
-    COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId, SectionNameLength,
-    aligned_slice,
+    COMDAT_BYTES_UNKNOWN, COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile,
+    SectionId, SectionNameLength, aligned_slice,
 };
 use bald_performance_policy::input::PRODUCTION;
 use bald_section_class::SectionClass;
@@ -543,6 +543,46 @@ fn parse_comdat_tables<'link>(
         signatures: &sig_out[..n.min(sig_out.len())],
     })
 }
+/// Each group's copied member bytes, for live-size estimates after COMDAT
+/// dedup that would otherwise re-read every losing member's header. Any
+/// member shared between groups (or listed twice) makes the whole file
+/// unknown: a mask counts such a section once.
+fn comdat_group_bytes<'link>(
+    storage: &'link LinkStorage,
+    sections: &[Shdr],
+    classes: &[SectionClass],
+    groups: &[ComdatGroup<'_>],
+) -> &'link [u32] {
+    if groups.is_empty() {
+        return &[];
+    }
+    let bytes = storage.with_arena(|arena| arena.slice(groups.len(), COMDAT_BYTES_UNKNOWN));
+    let mut seen = vec![0u64; sections.len().div_ceil(64)];
+    for (slot, group) in bytes.iter_mut().zip(groups) {
+        let mut total = 0u64;
+        for member in group.members {
+            let index = member.index();
+            // Parse validated member indices against the section table.
+            let (word, bit) = (index / 64, 1u64 << (index % 64));
+            if seen[word] & bit != 0 {
+                bytes.fill(COMDAT_BYTES_UNKNOWN);
+                return bytes;
+            }
+            seen[word] |= bit;
+            if classes[index].copied() {
+                total = total.saturating_add(sections[index].sh_size);
+            }
+        }
+        match u32::try_from(total) {
+            Ok(total) if total != COMDAT_BYTES_UNKNOWN => *slot = total,
+            _ => {
+                bytes.fill(COMDAT_BYTES_UNKNOWN);
+                return bytes;
+            }
+        }
+    }
+    bytes
+}
 fn section_name_lengths<'link>(
     storage: &'link LinkStorage,
     headers: Headers<'link>,
@@ -636,6 +676,7 @@ fn object_parse_impl<'link>(
     let (mut copied_bytes, mut merge_bytes) = (0u64, 0u64);
     let gc_names = storage.gc_names_enabled();
     let mut may_have_link_order = false;
+    let mut unknown_alloc_type = false;
     let mut name_flags = bald_section_class::features::NameFlags::new(headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU)
         .with_gnu_warnings(scan.may_have_gnu_warning);
     for (index, ((class, shdr), length)) in sec_class.iter_mut().zip(headers.sections).zip(sec_name_lens).enumerate() {
@@ -648,6 +689,7 @@ fn object_parse_impl<'link>(
         name_flags.note_ctf(length.get() == Some(4) && name_at(headers.shstrtab, shdr.sh_name).starts_with(b".ctf\0"));
         *class = SectionClass::of(shdr);
         may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
+        unknown_alloc_type |= shdr.sh_type >= 0x8000_0000 && shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0;
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
             && shdr.sh_link as usize >= headers.sections.len()
@@ -674,6 +716,7 @@ fn object_parse_impl<'link>(
             copied_bytes.saturating_add(SectionClass::mark_stabstr(sec_class, headers.sections, headers.shstrtab));
     }
     let sec_class: &'link [SectionClass] = sec_class;
+    let comdat_bytes = comdat_group_bytes(storage, headers.sections, sec_class, comdats.groups);
     let cache_record = if let Some(key) = options.cache_key
         && symbols.symbols.len() > symbols.first_global
     {
@@ -724,6 +767,7 @@ fn object_parse_impl<'link>(
             comdat_groups: comdats.groups,
             comdat_order: comdats.order,
             comdat_offsets: comdats.offsets,
+            comdat_bytes,
             gsym_meta,
             sec_name_lens,
             sec_class,
@@ -732,6 +776,7 @@ fn object_parse_impl<'link>(
             symbol_features: symbols.symbol_features,
             has_merge_symbol: symbols.has_merge_symbol,
             may_have_link_order,
+            unknown_alloc_type,
             versioned_globals: bald_byte_search::find(b'@', symbols.strtab).is_some(),
             decompressed,
         })

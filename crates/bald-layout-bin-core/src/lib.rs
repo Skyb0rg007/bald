@@ -45,7 +45,10 @@ pub fn bin_core<'link>(
     } else {
         (discarded, pre, prescanned)
     };
-    if opts.mode.lld() {
+    // The classification pre-pass gathers the same contracts while it has
+    // each header and name in cache; a second walk only re-misses them.
+    let settled = opts.script.is_none() && pre.as_ref().is_some_and(|pre| pre.contracts_agree(opts.naming()));
+    if opts.mode.lld() && !settled {
         bald_elf_section_contracts::validate_lld(
             files,
             discarded,
