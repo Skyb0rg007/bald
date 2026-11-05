@@ -128,11 +128,7 @@ fn index_eh_frame(
         let relocs = take_before(&mut remaining, record.end() as u64);
         if record.is_cie() {
             if !relocs.is_empty() {
-                let named = named.get_or_insert_with(|| NamedRow {
-                    heads: vec![0; object.sections.len()],
-                    links: Vec::new(),
-                    relocations: Vec::new(),
-                });
+                let named = named_row(named, object);
                 let begin = named.relocations.len();
                 named.relocations.extend(relocs.iter().copied().filter(|r| r.r_type() != subtractor));
                 let span = begin..named.relocations.len();
@@ -150,7 +146,8 @@ fn index_eh_frame(
                     _ => cie_offset.and_then(|offset| cies.get(&offset).cloned()),
                 };
                 if let Some(cie) = cie {
-                    let named = named.as_mut().expect("indexed CIE has a row");
+                    // Indexing the CIE made the row.
+                    let named = named_row(named, object);
                     let begin = named.relocations.len();
                     // The initial-location field names this already-live
                     // function; keep the other FDE references, including LSDAs.
@@ -180,6 +177,15 @@ fn index_eh_frame(
             }
         }
     }
+}
+
+/// The object's named-edge row, made when its first CIE is indexed.
+fn named_row<'a>(named: &'a mut Option<NamedRow>, object: &MachoObject) -> &'a mut NamedRow {
+    named.get_or_insert_with(|| NamedRow {
+        heads: vec![0; object.sections.len()],
+        links: Vec::new(),
+        relocations: Vec::new(),
+    })
 }
 
 fn frame_references(
