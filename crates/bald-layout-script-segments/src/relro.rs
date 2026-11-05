@@ -76,7 +76,9 @@ impl Run {
         if let State::Open(span) = &mut self.0
             && span.content_end <= from
         {
-            (span.content_end, span.prefix_end, span.region_end) = (to, to, to);
+            // Keep the real content end so final placement can find its
+            // containing LOAD and extend that LOAD over the padding.
+            span.region_end = to;
         }
     }
 
@@ -153,7 +155,8 @@ mod tests {
         assert!(!run.step(&data(0x2010), false, false));
         run.pad(0x2020, 0x3000);
         let bounds = run.bounds().unwrap();
-        assert_eq!((bounds.start, bounds.content_end, bounds.region_end, bounds.align), (0x200, 0x1000, 0x1000, 8));
+        assert_eq!((bounds.start, bounds.content_end, bounds.prefix_end), (0x200, 0x220, 0x220));
+        assert_eq!((bounds.region_end, bounds.align), (0x1000, 8));
         assert!(Run::default().bounds().is_none());
     }
 }

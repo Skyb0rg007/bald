@@ -575,7 +575,10 @@ pub fn apply_script_order(
                 SecCommand::Input(spec) => {
                     let rank = spec.rank;
                     if let Some(name) = own.take_if(|name| {
-                        name.starts_with(b".rel") && (!claims_relocations || pool_at_spec(sc, files, name, rank))
+                        name.starts_with(b".rel")
+                            && (!claims_relocations
+                                || pool_at_spec(sc, files, name, rank)
+                                || !lld && folded_plt_pool(name, rank, &linker_made))
                     }) {
                         items.push(ScriptItem::Synthetic { name });
                     }
@@ -871,6 +874,17 @@ pub fn apply_backend_inputs(
     if !relocatable && !lld && !sc.lld && !omagic && outsecs[plan.out_sec].name.as_ref() == b".text" {
         outsecs[plan.out_sec].flags &= !bald_elf_types::SHF_WRITE;
     }
+}
+// The unclaimed dynamic pool must stay inside DT_REL[A]'s contiguous range.
+// When PLT inputs are folded into this host, emit that pool before their
+// wildcard, outside its sorting group; appending it would put it after JMPREL.
+fn folded_plt_pool(name: &[u8], rank: InputSpecId, made: &[(&[u8], InputSpecId)]) -> bool {
+    let plt: &[u8] = match name {
+        b".rela.dyn" => b".rela.plt",
+        b".rel.dyn" => b".rel.plt",
+        _ => return false,
+    };
+    made.iter().any(|&(name, spec)| name == plt && spec == rank)
 }
 /// GNU rounds output alignment; LLD rejects non-power-of-two values.
 pub fn output_alignment(value: u64, lld: bool) -> Result<u64> {

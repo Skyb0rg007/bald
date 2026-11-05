@@ -446,8 +446,19 @@ pub fn insert_order(
             }
         }
         // The anchor may have shifted while the script's own sections came out.
-        let at = own_anchor
+        let mut at = own_anchor
             .unwrap_or_else(|| order.iter().rposition(is_anchor).map(|p| if after { p + 1 } else { p }).unwrap_or(at));
+        // GNU attaches same-statement orphans before an AFTER fragment.
+        // Keep the physical order consistent with the default cursor queries.
+        if !sc.lld && after && own_anchor.is_none() && insert::default_anchor(arch, anchor) {
+            while order.get(at).is_some_and(|section| {
+                let output = &outsecs[*section];
+                output.script_index().is_none()
+                    && insert::default_order(&output.name, output.flags, output.sh_type) == statement_rank
+            }) {
+                at += 1;
+            }
+        }
         order.splice(at..at, moved);
     }
     Ok(())

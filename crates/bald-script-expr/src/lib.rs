@@ -57,11 +57,13 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
         Expr::DataSegmentRelroEnd(off, exp) => {
             let (off, exp) = (eval::eval_absolute(off, env)?, eval::eval_absolute(exp, env)?);
             if env.lld() {
-                // lld ignores both operands: `.` to the next maximum page,
-                // which its `.relro_padding` reaches first under -z relro.
+                // lld returns the maximum-page boundary, but its RELRO
+                // padding ends at the common-page boundary before that.
                 let (dot, page) = (env.dot(), env.max_page_size().max(1));
                 let end = dot.wrapping_add(page - 1) & !(page - 1);
-                env.note_relro_end(dot, end, dot);
+                let common = env.common_page_size().max(1);
+                let relro_end = dot.wrapping_add(common - 1) & !(common - 1);
+                env.note_relro_end(dot, relro_end, dot);
                 return Ok(end);
             }
             if !env.relro_enabled() {

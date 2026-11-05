@@ -197,18 +197,32 @@ fn live_relro(
     declared: bool,
 ) -> Option<RelroBounds> {
     let loaded = |at| (pass.segments.iter()).any(|s| (s.vaddr..s.vaddr + s.memsz).contains(&at));
-    pass.relro.filter(|b| {
-        if !lld
-            && !declared
-            && !pass.segments.iter().any(|s| {
-                order.get(s.first).map(|id| &outsecs[*id]).is_some_and(|o| (b.start..b.content_end).contains(&o.addr))
-            })
-        {
-            return false;
+    pass.relro.and_then(|mut bounds| {
+        if !lld && !declared {
+            // TLS NOBITS does not occupy the process image. A script can
+            // leave an unmapped page between it and the first loaded RELRO
+            // section, so the protection must begin inside an actual LOAD.
+            bounds.start = pass
+                .segments
+                .iter()
+                .filter(|segment| {
+                    segment.memsz != 0
+                        && order
+                            .get(segment.first)
+                            .map(|id| &outsecs[*id])
+                            .is_some_and(|section| (bounds.start..bounds.content_end).contains(&section.addr))
+                })
+                .map(|segment| segment.vaddr.max(bounds.start))
+                .min()?;
         }
-        (outsecs.iter()).any(|o| {
-            o.flags & SHF_ALLOC != 0 && o.size > 0 && (b.start..b.content_end).contains(&o.addr) && loaded(o.addr)
-        })
+        (outsecs.iter())
+            .any(|section| {
+                section.flags & SHF_ALLOC != 0
+                    && section.size > 0
+                    && (bounds.start..bounds.content_end).contains(&section.addr)
+                    && loaded(section.addr)
+            })
+            .then_some(bounds)
     })
 }
 pub fn assign(

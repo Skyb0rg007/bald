@@ -417,7 +417,6 @@ pub fn resolve_finish<'link>(
             script_reads,
             lazy_definitions,
             undefined: undefined_names,
-            marker_visibility: (!symbols.ld_lld).then_some(symbols.start_stop_visibility.unwrap_or(3)),
             version_nodes,
         },
         &mut errors,
