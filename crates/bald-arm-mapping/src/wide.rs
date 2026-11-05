@@ -45,6 +45,7 @@ pub(super) fn symbols<'link>(
         targets.insert(veneer.target & !1, None);
     }
     super::thunks::target_names(&mut targets, layout, files, resolution);
+    let mut name = Vec::new();
     for veneer in &layout.relocations.veneers {
         let (address, target) = (veneer.address, veneer.target & !1);
         let section = if (veneer.section as usize) < outsecs.len() {
@@ -58,8 +59,6 @@ pub(super) fn symbols<'link>(
         let literal = veneer.target & 1 == 0 && !(-(1 << 20)..(1 << 20)).contains(&page);
         let data = 16 + (address & 4);
         let size = if literal { data + 8 } else { 16 };
-        let fallback = format!("0x{target:x}");
-        let target_name = targets.get(&target).and_then(|name| *name).unwrap_or(fallback.as_bytes());
         let prefix = if !layout.target.lld {
             "__"
         } else if literal {
@@ -67,8 +66,16 @@ pub(super) fn symbols<'link>(
         } else {
             "__AArch64ADRPThunk_"
         };
-        let mut name = prefix.as_bytes().to_vec();
-        name.extend_from_slice(target_name);
+        // Format the address only for an unnamed target, into one buffer.
+        name.clear();
+        name.extend_from_slice(prefix.as_bytes());
+        match targets.get(&target).and_then(|name| *name) {
+            Some(target_name) => name.extend_from_slice(target_name),
+            None => {
+                use std::io::Write as _;
+                let _ = write!(name, "0x{target:x}");
+            }
+        }
         if !layout.target.lld {
             name.extend_from_slice(b"_veneer");
         }
