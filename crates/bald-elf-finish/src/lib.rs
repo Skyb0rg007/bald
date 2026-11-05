@@ -142,8 +142,8 @@ pub fn finish_link_expanded<'link>(
         && args.common.icf == bald_args_common::IcfArg::None;
     let target = files.iter().find_map(|f| bald_elf_types::Arch::from_ident(f.e_machine, f.elf32, f.big_endian));
     let omit_pubnames = bald_elf_link_options::omit_gnu_pubnames(args, target.unwrap_or(bald_elf_types::Arch::X86_64));
-    let early_live_file_bytes =
-        exact_early_liveness.then(|| memory::live_output_bytes(&files, &discarded, omit_pubnames, dropped_bytes.as_deref()));
+    let early_live_file_bytes = exact_early_liveness
+        .then(|| memory::live_output_bytes(&files, &discarded, omit_pubnames, dropped_bytes.as_deref()));
     if let (Some(prepared), Some(live)) = (&layout_prepopulate, early_live_file_bytes) {
         prepared.settle_at(PRODUCTION.prepopulate_after_gc(live));
     }

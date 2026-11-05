@@ -22,8 +22,8 @@ use bald_input_policy::names_merge_bytes;
 use bald_input_scan::is_bitcode;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
-    COMDAT_BYTES_UNKNOWN, COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId, SectionNameLength,
-    aligned_slice,
+    COMDAT_BYTES_UNKNOWN, COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile,
+    SectionId, SectionNameLength, aligned_slice,
 };
 use bald_performance_policy::input::PRODUCTION;
 use bald_section_class::SectionClass;
