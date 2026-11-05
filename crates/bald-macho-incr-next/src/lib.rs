@@ -304,10 +304,9 @@ fn imports_after(
                     .and_then(|name| mini.import_ordinal.get(&name))
                     .map_or(import.ordinal, |ordinal| ordinal.raw()),
                 weak: import.weak,
-                stub: slot.and_then(|slot| slot.stub).unwrap_or(import.stub),
-                got: slot.and_then(|slot| slot.got).unwrap_or(import.got),
-                tlv: slot.and_then(|slot| slot.tlv).unwrap_or(import.tlv),
-                objc_stub: slot.and_then(|gain| gain.objc).map_or(import.objc_stub, |slot| slot.stub),
+                stub: slot.and_then(|slot| slot.stub).or(import.stub),
+                got: slot.and_then(|slot| slot.got).or(import.got),
+                tlv: slot.and_then(|slot| slot.tlv).or(import.tlv),
                 objc: slot.and_then(|gain| gain.objc).or(import.objc),
             }
         })
@@ -319,10 +318,9 @@ fn imports_after(
                 name: String::from_utf8_lossy(&slot.name).into_owned(),
                 ordinal: slot.ordinal,
                 weak: slot.weak,
-                stub: gained[slot.name.as_slice()].stub.unwrap_or(0),
-                got: gained[slot.name.as_slice()].got.unwrap_or(0),
-                tlv: gained[slot.name.as_slice()].tlv.unwrap_or(0),
-                objc_stub: gained[slot.name.as_slice()].objc.map_or(0, |slot| slot.stub),
+                stub: gained[slot.name.as_slice()].stub,
+                got: gained[slot.name.as_slice()].got,
+                tlv: gained[slot.name.as_slice()].tlv,
                 objc: gained[slot.name.as_slice()].objc,
             },
         ),
@@ -337,10 +335,9 @@ fn imports_after(
             name: spelled,
             ordinal: mini.import_ordinal.get(&name).map_or(0, |ordinal| ordinal.raw()),
             weak: mini.weak_imports.contains(&name),
-            stub: 0,
-            got: 0,
-            tlv: 0,
-            objc_stub: 0,
+            stub: None,
+            got: None,
+            tlv: None,
             objc: None,
         });
     }

@@ -299,9 +299,9 @@ pub fn prepare(
                     (import.stub, &mut imports.stub),
                     (import.got, &mut imports.got),
                     (import.tlv, &mut imports.tlv),
-                    (import.objc_stub, &mut imports.objc_stub),
+                    (import.objc.map(|objc| objc.stub), &mut imports.objc_stub),
                 ] {
-                    if slot != 0 {
+                    if let Some(slot) = slot {
                         map.insert(name, slot);
                     }
                 }

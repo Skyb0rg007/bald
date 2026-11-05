@@ -31,10 +31,9 @@ fn states_round_trip_and_reject_truncation() {
             name: "_printf".into(),
             ordinal: 1,
             weak: false,
-            stub: 0x1_0000_c000,
-            got: 0,
-            tlv: 0,
-            objc_stub: 0,
+            stub: Some(0x1_0000_c000),
+            got: None,
+            tlv: None,
             objc: None,
         }],
         local_symbol_slots: local_slots::LocalSlots::default(),
@@ -84,7 +83,7 @@ fn states_round_trip_and_reject_truncation() {
     assert_eq!(view.section(0).cursor, 0x100);
     assert_eq!(view.global("_main").unwrap().addr, 0x1_0000_4000);
     assert!(view.global("_absent").is_none());
-    assert_eq!(view.import("_printf").unwrap().stub, 0x1_0000_c000);
+    assert_eq!(view.import("_printf").unwrap().stub, Some(0x1_0000_c000));
     assert_eq!(view.local_got().collect::<Vec<_>>(), [("_local", 0x1_0001_0000)]);
     assert_eq!(view.object_name(0), "main.o");
     let atom = view.atoms(0).next().unwrap();
@@ -114,7 +113,6 @@ fn states_round_trip_and_reject_truncation() {
     for cut in 0..bytes.len() {
         assert!(StateView::parse(&bytes[..cut]).is_none());
     }
-    state.imports[0].objc_stub = 0x2000;
     state.objects[0].weak_refs.clear();
     state.objects[0].selector_refs = selector_refs::SelectorRefs::from_values(std::iter::once(0x2000));
     state.imports[0].objc =
