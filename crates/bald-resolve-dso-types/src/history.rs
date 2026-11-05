@@ -28,17 +28,26 @@ pub(super) fn collect(
     if !nominations.iter().flatten().any(|id| kinds.contains_key(id)) {
         return FxHashMap::default();
     }
-    for (file, object) in files.iter().enumerate() {
-        for (symbol, id) in object.symbols[object.first_global..].iter().zip(resolution.file_globals[file].iter()) {
-            if !symbol.is_undef()
-                && let Some(mask) = kinds.get_mut(id)
-            {
-                let kind =
-                    if symbol.is_common() && symbol.sym_type() != STT_TLS { STT_OBJECT } else { symbol.sym_type() };
-                // Including discarded declarations is conservative: they can
-                // only request the original filtered replay, never bypass it.
-                *mask |= 1u16 << kind;
-            }
+    // Each file's definitions of historical winners, found in parallel; the
+    // masks are unions, so merging them in any order is exact.
+    use rayon::prelude::*;
+    let found: Vec<Vec<(GlobalId, u16)>> = (files.par_iter().enumerate())
+        .map(|(file, object)| {
+            (object.symbols[object.first_global..].iter().zip(resolution.file_globals[file].iter()))
+                .filter(|(symbol, id)| !symbol.is_undef() && kinds.contains_key(*id))
+                .map(|(symbol, &id)| {
+                    let kind =
+                        if symbol.is_common() && symbol.sym_type() != STT_TLS { STT_OBJECT } else { symbol.sym_type() };
+                    // Including discarded declarations is conservative: they can
+                    // only request the original filtered replay, never bypass it.
+                    (id, 1u16 << kind)
+                })
+                .collect()
+        })
+        .collect();
+    for (id, bit) in found.into_iter().flatten() {
+        if let Some(mask) = kinds.get_mut(&id) {
+            *mask |= bit;
         }
     }
     kinds

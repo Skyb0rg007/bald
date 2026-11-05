@@ -4,11 +4,19 @@ use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution};
 
 pub fn needed(files: &[FileRef<'_>], discarded: &[Option<Vec<bool>>]) -> bool {
-    files.iter().zip(discarded).any(|(file, mask)| {
-        mask.as_ref().is_some_and(|mask| {
-            memchr::memmem::find(file.shstrtab, b".stab\0").is_some() && mask.iter().any(|&gone| gone)
-        })
-    })
+    use rayon::prelude::*;
+    (files.par_iter().zip(discarded))
+        .any(|(file, mask)| mask.as_ref().is_some_and(|mask| mask.iter().any(|&gone| gone) && has_stab(file)))
+}
+
+/// Whether `file` has a `.stab` section. Measured name lengths spare
+/// scanning large section-name tables; any unmeasured name falls back.
+fn has_stab(file: &FileRef<'_>) -> bool {
+    if file.sec_name_lens.len() != file.sections.len() || file.sec_name_lens.iter().any(|len| len.get().is_none()) {
+        return memchr::memmem::find(file.shstrtab, b".stab\0").is_some();
+    }
+    (file.sections.iter().zip(file.sec_name_lens))
+        .any(|(section, len)| len.get() == Some(b".stab".len()) && file.section_name(section) == b".stab")
 }
 
 pub fn discard<'link>(
@@ -19,7 +27,7 @@ pub fn discard<'link>(
     let mut changed = false;
     for fi in 0..files.len() {
         let Some(mask) = &discarded[fi] else { continue };
-        if memchr::memmem::find(files[fi].shstrtab, b".stab\0").is_none() || !mask.iter().any(|&gone| gone) {
+        if !mask.iter().any(|&gone| gone) || !has_stab(&files[fi]) {
             continue;
         }
         for si in 0..files[fi].sections.len() {
