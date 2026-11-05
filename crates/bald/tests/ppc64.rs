@@ -218,7 +218,8 @@ const HELLO_OUT: &str = "hello 6-2 3 tls=42";
 /// A static glibc program: every call local, every thread-local at a
 /// link-time TP offset, libc's own IFUNCs bound by its startup code through
 /// `.rela.iplt`. And the ABI's fixed points: ELFv2 in e_flags, `.got[0]`
-/// holding `.TOC.` = `.got` + 0x8000, `.toc` right after `.got`.
+/// holding the GNU linker's 256-byte-rounded TOC anchor. GOT and TOC
+/// entries in this small static fixture remain within signed 16-bit reach.
 #[test]
 fn static_glibc_program_runs_and_keeps_the_toc_conventions() {
     let Some(p) = setup() else { return };
@@ -229,11 +230,13 @@ fn static_glibc_program_runs_and_keeps_the_toc_conventions() {
     assert!(tool(readelf(), &["-h"], &exe).contains("abiv2"), "e_flags must say ELFv2");
     let (got, _) = section(&exe, ".got").expect(".got");
     let toc = symbol(&exe, ".TOC.").expect(".TOC. in the symbol table");
-    assert_eq!(toc, got + 0x8000, ".TOC. is .got + 0x8000");
+    let tables: Vec<_> = sections(&exe).into_iter().filter(|(n, _, _)| n == ".got" || n == ".toc").collect();
+    let first = tables.iter().map(|(_, addr, _)| *addr).min().unwrap();
+    assert_eq!(toc, (first & !255) + 0x8000, ".TOC. uses GNU's rounded GOT/TOC anchor");
     assert_eq!(read_u64(&exe, got), toc, ".got[0] holds the TOC pointer");
-    let names: Vec<String> = sections(&exe).into_iter().map(|(n, _, _)| n).collect();
-    let at = names.iter().position(|n| n == ".got").unwrap();
-    assert_eq!(names.get(at + 1).map(String::as_str), Some(".toc"));
+    for (name, addr, size) in tables {
+        assert!(addr >= toc - 0x8000 && addr + size <= toc + 0x8000, "{name} is outside this fixture's TOC window");
+    }
     // `main` keeps its local-entry offset for debuggers and later links.
     assert!(
         tool(readelf(), &["-sW"], &exe).lines().any(|line| line.ends_with(" main") && line.contains("localentry")),
@@ -1062,9 +1065,9 @@ fn relocation_fields_that_overflow_are_refused() {
 
 /// A call through a PLT stub, which saves r2, must leave the `nop` after it
 /// for the `ld r2, 24(r1)` that restores it: without one the caller runs on
-/// with the callee's TOC pointer, so GNU ld and lld refuse the call. A tail
-/// call needs none, and neither does a recursive call in the file that
-/// defines its callee (older GCCs emit those without one).
+/// with the callee's TOC pointer. GNU ld also refuses a tail call without
+/// the nop; lld accepts these omitted-nop forms. A recursive call in the
+/// file that defines its callee needs none (older GCCs emit those).
 #[test]
 fn calls_through_stubs_need_their_nop() {
     let Some(p) = setup() else { return };
@@ -1073,7 +1076,7 @@ fn calls_through_stubs_need_their_nop() {
         ("nop", "bl ext\nnop", ""),
         ("no_nop", "bl ext\nmr 0, 0", want),
         ("last", "bl ext", want),
-        ("tail", "b ext", ""),
+        ("tail", "b ext", want),
         ("self", "bl f\nmr 0, 0", ""),
     ] {
         link_f(&p, name, body, &["-shared"], want);
@@ -1081,8 +1084,9 @@ fn calls_through_stubs_need_their_nop() {
 }
 
 /// A TP- or DTP-relative offset to a variable in a shared library's TLS
-/// block is not a link-time constant: refused, as GNU ld and lld refuse it,
-/// instead of written as an offset into the executable's own block.
+/// block is not a link-time constant: refused instead of written as an
+/// offset into the executable's own block. GNU ld refuses DTPREL and the
+/// 34-bit TPREL form; lld refuses TPREL but accepts these DTPREL forms.
 #[test]
 fn tls_offsets_to_a_shared_library_variable_are_refused() {
     let Some(p) = setup() else { return };
@@ -1102,7 +1106,13 @@ fn tls_offsets_to_a_shared_library_variable_are_refused() {
         ("ld", "addis 3, 3, v@dtprel@ha", "R_PPC64_DTPREL16_HA"),
         ("ld34", "paddi 3, 3, v@dtprel, 0", "R_PPC64_DTPREL34"),
     ] {
-        let want = format!("{rtype} against `v`, which a shared library defines");
+        let want = if name.starts_with("le") {
+            format!("{rtype} cannot be used against symbol 'v', which a shared library defines; recompile with -fPIC")
+        } else {
+            format!(
+                "{rtype} against `v`, which a shared library defines, cannot be resolved at link time; recompile with -fPIC"
+            )
+        };
         link_f(&p, name, body, &[so], &want);
     }
     link_f(&p, "ie", "ld 3, v@got@tprel(2)\nadd 3, 3, v@tls", &[so], "");
@@ -1111,8 +1121,9 @@ fn tls_offsets_to_a_shared_library_variable_are_refused() {
 /// A thunk to a callee 8 GiB away, beyond the reach of an `addis`/`addi`
 /// pair from r2, builds the whole 64-bit offset from the TOC pointer (GNU
 /// ld and lld load it from `.branch_lt`), saving r2 first for a callee that
-/// may clobber it. A Power10 caller's `pla` reaches 8 GiB; beyond that the
-/// call is refused, as lld refuses it.
+/// may clobber it. Beyond a Power10 `pla`'s signed 34-bit reach, a full
+/// 64-bit PC-relative thunk still runs; lld refuses that extended thunk.
+/// A direct PCREL34 relocation retains its exact signed 34-bit limits.
 #[test]
 fn thunks_reach_callees_beyond_two_gigabytes_of_the_toc() {
     let Some(p) = setup() else { return };
@@ -1158,9 +1169,28 @@ fn thunks_reach_callees_beyond_two_gigabytes_of_the_toc() {
         assert!(output.status.success());
         assert_eq!(p.run(&exe).0, Some(42));
     }
-    let (output, _) = link(&obj, &beyond, "pcrel_beyond");
+    let (output, exe) = link(&obj, &beyond, "pcrel_beyond");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success() && stderr.contains("34-bit PC-relative offset"), "{stderr}");
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(p.run(&exe).0, Some(42));
+
+    let direct = p.write("direct.s", ".abiversion 2\n.text\n.globl _start\n_start:\npaddi 3, 0, target@pcrel, 1\n");
+    let direct = p.object(&direct, &["-mcpu=power10"]);
+    let lds = p.write("direct.lds", "SECTIONS { . = 0x400000000; .text : { *(.text) } }\n");
+    for offset in [-(1_i64 << 33), (1_i64 << 33) - 1, -(1_i64 << 33) - 1, 1_i64 << 33] {
+        let target = format!("--defsym=target={:#x}", (0x400000000_i64 + offset));
+        let exe = p.t.path("direct.out");
+        let output = p.bald(&["-T", lds.to_str().unwrap(), &target], &exe, &[&direct]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if (-(1_i64 << 33)..(1_i64 << 33)).contains(&offset) {
+            assert!(output.status.success(), "{offset}: {stderr}");
+            let words = read_u64(&exe, 0x400000000);
+            let field = ((words & 0x3ffff) << 16) | ((words >> 32) & 0xffff);
+            assert_eq!(((field << 30) as i64) >> 30, offset);
+        } else {
+            assert!(!output.status.success() && stderr.contains("R_PPC64_PCREL34"), "{offset}: {stderr}");
+        }
+    }
 }
 
 /// A Power10 initial-exec access rewritten to local-exec: the `paddi`

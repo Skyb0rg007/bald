@@ -88,6 +88,7 @@ pub fn rewrite(
     plan: &Plan,
     writes: &mut Writes,
     lld: bool,
+    dead_reloc: &[(String, u64)],
 ) -> Result<Vec<Contributions>, String> {
     let mut sections: Vec<Vec<usize>> = Vec::with_capacity(objects.len());
     for (object, old) in objects {
@@ -221,7 +222,7 @@ pub fn rewrite(
         for (j, &i) in sections[k].iter().enumerate() {
             let (o, start) = starts[k][j];
             let mut bytes = (object.elf.bytes(i)).ok_or("a debug section is malformed")?.to_vec();
-            relocate(object, i, &mut bytes, &resolve, tls, lld)?;
+            relocate(object, i, &mut bytes, &resolve, tls, lld, dead_reloc)?;
             let name = object.section_name(i);
             if RECORDED.contains(&name) {
                 own.push((name.to_vec(), start, bytes.len() as u64));

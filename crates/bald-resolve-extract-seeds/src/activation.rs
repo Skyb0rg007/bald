@@ -49,7 +49,7 @@ fn apply_input<'link, T: ExtractionInput<'link>>(
     shadows: &mut bald_resolve_extract_shadows::DsoShadows,
     at_read: bool,
 ) {
-    let entries = seeds[input].codegen_shadows.iter().map(|entry| entry.key());
+    let entries = seeds[input].codegen_shadows.iter().map(|(entry, _)| entry.key());
     if !at_read {
         let boundary = files.iter().rposition(|file| file.rank() == files[input].rank()).unwrap_or(input);
         shadows.activate_after_group(boundary, entries);

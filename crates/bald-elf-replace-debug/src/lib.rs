@@ -64,14 +64,24 @@ pub fn relocate(
     resolve: &dyn Fn(usize) -> Result<Resolved, String>,
     tls: Option<u64>,
     lld: bool,
+    dead_reloc: &[(String, u64)],
 ) -> Result<(), String> {
     let name = object.section_name(index);
-    for rela in object.relocations_of(index) {
+    let relocations = object.relocations_of(index);
+    let mut discarded = false;
+    for rela in &relocations {
         let at = usize::try_from(rela.offset).map_err(|_| "bad debug relocation")?;
         let resolved = resolve(rela.sym as usize)?;
         let mut value = match resolved {
             Resolved::Address(address) | Resolved::Offset(address) => address.wrapping_add(rela.addend as u64),
-            Resolved::Discarded => tombstone(name, lld),
+            Resolved::Discarded => {
+                discarded = true;
+                dead_reloc
+                    .iter()
+                    .rev()
+                    .find(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, name))
+                    .map_or_else(|| tombstone(name, lld), |(_, value)| *value)
+            }
         };
         let thread_local = matches!(rela.kind, R_X86_64_DTPOFF64 | R_X86_64_DTPOFF32);
         if thread_local && let Resolved::Address(_) = resolved {
@@ -104,6 +114,20 @@ pub fn relocate(
                 .copy_from_slice(&value.to_le_bytes()),
             other => return Err(format!("debug relocation type {other} is not re-placed")),
         }
+    }
+    if discarded
+        && !lld
+        && name == b".debug_loc"
+        && !dead_reloc.iter().any(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, name))
+        && let Some(source) = object.elf.bytes(index)
+    {
+        let _ = bald_dwarf_read::locations::preserve_live_rows(
+            source,
+            bytes,
+            8,
+            false,
+            relocations.iter().filter(|r| r.kind != R_X86_64_NONE).map(|r| r.offset),
+        );
     }
     Ok(())
 }

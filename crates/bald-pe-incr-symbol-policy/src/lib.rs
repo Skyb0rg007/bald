@@ -144,7 +144,11 @@ pub fn symbol_shape(object: &CoffObject<'_>) -> [u8; 16] {
             continue;
         }
         let name = object.symbol_name(symbol);
-        if name.is_empty() || matches!(name[0], b'.' | b'$') {
+        if name.is_empty()
+            || (symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_STATIC
+                && symbol.aux_count != 0
+                && symbol.sym_type == 0)
+        {
             continue;
         }
         write_blob(&mut bytes, name);

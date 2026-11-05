@@ -46,3 +46,6 @@ bald-error = { path = "../bald-error" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-output-section-bits = { path = "../bald-output-section-bits" }

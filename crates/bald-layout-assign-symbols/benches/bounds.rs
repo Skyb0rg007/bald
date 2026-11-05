@@ -236,6 +236,9 @@ fn main() {
     let prepare = |resolution: &mut _| {
         prepare_globals(GlobalPrepRequest {
             bss_placed: false,
+            data_cursor_placed: false,
+            empty_text_cursor: None,
+            empty_rodata_cursor: None,
             script: None,
             crossrefs: false,
             vaddr: 0x900000,

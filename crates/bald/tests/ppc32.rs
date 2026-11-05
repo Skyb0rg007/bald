@@ -251,7 +251,19 @@ fn forced_unwinding_crosses_a_library_and_survives_gc_icf_and_relocatable_links(
     ]);
     t.expect("gc", UNWOUND);
     assert!(t.readelf(&["-n"], "gc").contains("Build ID"));
-    assert!(t.readelf(&["-r"], "gc").contains("R_PPC_REL24"));
+    let input_relocations = t.readelf(&["-rW"], "catcher.o");
+    let retained_relocations = t.readelf(&["-rW"], "gc");
+    let call_kinds: Vec<_> = ["R_PPC_REL24", "R_PPC_PLTREL24"]
+        .into_iter()
+        .filter(|kind| input_relocations.split_whitespace().any(|field| field == *kind))
+        .collect();
+    assert!(!call_kinds.is_empty(), "no input call relocations: {input_relocations}");
+    for kind in call_kinds {
+        assert!(
+            retained_relocations.split_whitespace().any(|field| field == kind),
+            "input {kind} was not retained: {retained_relocations}"
+        );
+    }
     // A big-endian relocatable object that both linkers take back.
     t.cc(&["-r", "thrower.o", "catcher.o", "-o", "partial.o"]);
     assert!(t.readelf(&["-h"], "partial.o").contains("big endian"));
@@ -392,7 +404,7 @@ fn object_attributes_merge_and_unsupported_forms_are_refused_by_name() {
     assert!(error.contains("--bss-plt is not implemented"), "{error}");
     // Small data (`-msdata`): mold refuses SDAREL16 too.
     t.write("s.c", "int small = 1;\nint main(void) { return small - 1; }\n");
-    t.cc(&["-O2", "-msdata=sysv", "-c", "s.c"]);
+    t.cc(&["-O2", "-fno-pic", "-fno-pie", "-msdata=sysv", "-c", "s.c"]);
     let error = t.fails(&["s.o", "-o", "sdata"]);
     assert!(error.contains("R_PPC_SDAREL16"), "{error}");
 }

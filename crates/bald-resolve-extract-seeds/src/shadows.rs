@@ -18,8 +18,15 @@ where
     R: Fn(&[u8]) -> Option<&'link [u8]>,
 {
     let mut shadows = DsoShadows::default();
+    let gnu = !lazy.order().is_lld();
+    if gnu {
+        shadows.plugin_inputs.extend(lto_objects.clone());
+    }
     let mut aliases: Vec<Option<bool>> = Vec::new();
     for (file_index, file) in file_seeds.iter().enumerate() {
+        if gnu && files[file_index].is_plugin_input() {
+            shadows.plugin_inputs.insert(file_index);
+        }
         for entry in &file.shadows {
             shadows.first.entry(entry.key()).or_insert(file_index);
             if !file.dso {
@@ -29,7 +36,7 @@ where
         if !file.codegen_shadows.is_empty() && shadows.needed.is_empty() {
             shadows.needed.reserve(file.codegen_shadows.len());
         }
-        for entry in &file.codegen_shadows {
+        for &(entry, _) in &file.codegen_shadows {
             let unaliased = if entry.dup() || entry.multi() {
                 false
             } else {
@@ -44,12 +51,19 @@ where
                         if meta.iter().any(|meta| meta.flags & bald_input_types::GsymMeta::DEFAULT_VERSION != 0))
                 })
             };
-            shadows.conditional(lazy, *entry, file_index, unaliased);
+            shadows.conditional(lazy, entry, file_index, unaliased);
         }
         // GNU rolls back unused as-needed definitions before the plugin rescan.
         // They may activate again in input order, after earlier archives.
         if lazy.order().is_lld() && !lto_objects.is_empty() {
-            shadows.codegen.extend(file.codegen_shadows.iter().map(|entry| entry.key()));
+            shadows.codegen.extend(file.codegen_shadows.iter().map(|(entry, _)| entry.key()));
+        }
+    }
+    if !shadows.plugin_inputs.is_empty() && !lazy.order().is_lld() {
+        for (index, seed) in file_seeds.iter().enumerate() {
+            shadows
+                .plugin_version_aliases
+                .extend(seed.codegen_shadows.iter().filter(|(_, alias)| *alias).map(|(entry, _)| (entry.key(), index)));
         }
     }
     if (shadows.first.is_empty() && shadows.needed.is_empty()) || lto_objects.is_empty() {

@@ -21,6 +21,9 @@ use std::ops::Range;
 /// does bald. Keyed by table entry, valued by the first such input's index.
 #[derive(Clone, Default)]
 pub struct DsoShadows {
+    pub plugin_inputs: FxHashSet<usize>,
+    /// Conditional default-version aliases do not inherit GNU's IR reference flag.
+    pub plugin_version_aliases: FxHashSet<(usize, usize)>,
     pub first: FxHashMap<usize, usize>,
     after_group: FxHashMap<usize, usize>,
     active_inputs: Vec<usize>,
@@ -28,8 +31,8 @@ pub struct DsoShadows {
     /// library's definition.
     pub regular: FxHashMap<usize, usize>,
     /// The LTO plugin's objects. They sit where the first IR file did, but
-    /// a reference codegen added (a library call) is read after every
-    /// input, as GNU ld's rescan and lld read it.
+    /// compiler-added references appear after the initial scan, then inspect
+    /// unversioned conditional providers from the insertion point on GNU rescan.
     pub lto_objects: Range<usize>,
     /// Entries the IR referenced itself; those keep the objects' position.
     pub lto_references: FxHashSet<usize>,
@@ -120,15 +123,18 @@ impl DsoShadows {
                     .libraries
                     .iter()
                     .find(|&&library| {
-                        (self.is_active(library) && library < file) || conditional_first(order, library, entry, file)
+                        (self.is_active(library)
+                            || !self.plugin_inputs.contains(&file)
+                            || !self.plugin_version_aliases.contains(&(key, library)))
+                            && ((self.is_active(library) && library < file)
+                                || conditional_first(order, library, entry, file))
                     })
                     .is_some_and(|&library| read_first(order, library, entry, file))
             })
     }
 
-    /// Compiler-added references first read the plugin's library list after
-    /// the original scan. Passed, unneeded DSOs are not scanned again, even
-    /// when their input script grouped them with a rescanned archive.
+    /// Compiler-added references read libraries after the generated objects'
+    /// insertion point. A passed, unneeded DSO before that point stays dropped.
     pub fn hides_plugin_reference(&self, entry: &QueueEntry<'_>, boundary: usize) -> bool {
         if entry.upgrade_common {
             return false;
@@ -141,10 +147,12 @@ impl DsoShadows {
         self.first.get(&key).copied().is_some_and(before)
             || self.after_group.get(&key).copied().is_some_and(before)
             || self.needed.get(&key).is_some_and(|providers| {
-                providers
-                    .libraries
-                    .iter()
-                    .any(|&library| self.is_active(library) || library >= boundary && library < entry.target())
+                providers.libraries.iter().any(|&library| {
+                    self.is_active(library)
+                        || library >= boundary
+                            && library < entry.target()
+                            && !self.plugin_version_aliases.contains(&(key, library))
+                })
             })
     }
 

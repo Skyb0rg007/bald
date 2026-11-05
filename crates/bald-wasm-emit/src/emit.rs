@@ -109,6 +109,8 @@ pub struct Final<'a, 'b> {
     pub symbols: &'a [Ref],
     pub values: &'a values::SymbolValues,
     pub functions: &'a [(usize, usize)],
+    /// Final indices include every synthetic or interleaved function body.
+    pub function_ids: &'a bald_ragged_table::RaggedTable<Option<u32>>,
     pub globals: &'a [(usize, usize)],
     pub synthetic_globals: usize,
     pub synthetic_global_indices: &'a HashMap<String, u64>,

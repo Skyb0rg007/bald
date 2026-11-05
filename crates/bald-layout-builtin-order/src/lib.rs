@@ -165,6 +165,12 @@ pub fn sort_execute_only(sections: &[OutputSection], order: &mut [OutputSectionI
     if !order.iter().any(|&id| sections[id].perm_for(true) == bald_elf_types::PF_X) {
         return;
     }
+    sort_read_only_first(sections, order);
+}
+
+/// Keep read-only tables before code when LOADs share file pages. Consumers
+/// must not discover the unwind tables through a later alias of the RX page.
+pub fn sort_read_only_first(sections: &[OutputSection], order: &mut [OutputSectionId]) {
     order.sort_by_key(|&id| {
         let flags = sections[id].flags;
         if flags & SHF_ALLOC == 0 {
@@ -181,7 +187,7 @@ pub fn sort_execute_only(sections: &[OutputSection], order: &mut [OutputSectionI
 
 #[cfg(test)]
 mod tests {
-    use super::{sort, unwind_place};
+    use super::{sort, sort_read_only_first, unwind_place};
     use bald_layout_merge_types::OutputSectionId;
 
     #[test]
@@ -219,5 +225,23 @@ mod tests {
         assert_eq!(unwind_place(b".gcc_except_table", true), None);
         assert!(unwind_place(b".eh_frame_hdr", true) < unwind_place(b".eh_frame", true));
         assert_eq!(unwind_place(b".rodata", false), None);
+    }
+
+    #[test]
+    fn shared_pages_keep_all_read_only_tables_before_code_in_their_existing_order() {
+        let sections: Vec<_> = [
+            (b".text".as_slice(), 6),
+            (b".rodata", 2),
+            (b".eh_frame_hdr", 2),
+            (b".eh_frame", 2),
+            (b".data", 3),
+            (b".debug_info", 0),
+        ]
+        .into_iter()
+        .map(|(name, flags)| bald_layout_section_init::empty_section(name, flags, 1))
+        .collect();
+        let mut order: Vec<_> = (0..sections.len()).map(OutputSectionId::from_usize_unchecked).collect();
+        sort_read_only_first(&sections, &mut order);
+        assert_eq!(order.iter().map(|id| id.index()).collect::<Vec<_>>(), [1, 2, 3, 0, 4, 5]);
     }
 }

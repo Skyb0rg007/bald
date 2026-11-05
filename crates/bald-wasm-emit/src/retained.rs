@@ -33,8 +33,12 @@ impl Final<'_, '_> {
         let chunk_values = || {
             self.functions
                 .iter()
-                .enumerate()
-                .map(|(i, &(oi, ci))| ((oi, 0, self.objects[oi].imports.len() + ci), (self.imported[0] + i) as u64))
+                .map(|&(oi, ci)| {
+                    (
+                        (oi, 0, self.objects[oi].imports.len() + ci),
+                        u64::from(self.function_ids[oi][ci].expect("retained function has no output index")),
+                    )
+                })
                 .chain(self.globals.iter().enumerate().map(|(i, &(oi, gi))| {
                     (
                         (oi, 2, self.objects[oi].globals.len() + gi),
@@ -101,9 +105,10 @@ impl Final<'_, '_> {
         if code.is_empty() && data.is_empty() {
             return Ok(());
         }
-        for (index, &(oi, ci)) in self.functions.iter().enumerate() {
+        for &(oi, ci) in self.functions {
             if let Some(&group) = code.get(&(oi, self.objects[oi].imports.len() + ci)) {
-                groups.entry(group).or_default().push((1, (self.imported[0] + index).try_into()?));
+                let index = self.function_ids[oi][ci].expect("retained function has no output index");
+                groups.entry(group).or_default().push((1, index));
             }
         }
         let mut first = BTreeMap::new();

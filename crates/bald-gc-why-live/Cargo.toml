@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-eh-frame-read = { path = "../bald-eh-frame-read" }
 bald-section-class = { path = "../bald-section-class" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true

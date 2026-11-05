@@ -540,12 +540,16 @@ pub fn load_history(
     overlay: &bald_script_symbol_types::snapshots::Overlay,
     (vma, lma): (Option<usize>, Option<usize>),
     (lld, in_overlay): (bool, bool),
+    permissions: u32,
 ) -> Option<(u64, u64)> {
     let delta =
         lld && overlay.group.is_some() && !overlay.interrupted && overlay.explicit_lma && !in_overlay && lma.is_none();
     let region = if delta { loads.previous.and_then(|(vma, _)| vma) } else { vma };
-    loads.last[bald_layout_script_types::region_slot(region)]
-        .filter(|_| delta || !lld || loads.previous == Some((vma, lma)))
+    loads.last[bald_layout_script_types::region_slot(region)].filter(|_| {
+        delta
+            || !lld
+            || loads.previous == Some((vma, lma)) && (lma.is_none() || loads.previous_permissions == Some(permissions))
+    })
 }
 /// LLD spends the load region independently of an inherited LMA offset.
 pub fn load_cursor(

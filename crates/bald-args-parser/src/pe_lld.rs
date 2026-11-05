@@ -1,5 +1,54 @@
 //! MinGW ld.lld has its own option table, separate from GNU PE and ELF.
 use anyhow::{Result, bail};
+use bald_args_diagnostics::Diagnostics;
+use bald_args_pe_options::slash;
+use bald_args_state::ParseState;
+use bald_driver_options::Driver;
+
+pub fn forward_options(
+    options: Vec<String>,
+    state: &mut ParseState<'_>,
+    diagnostics: &Diagnostics,
+    flags: &mut slash::Flags,
+) -> Result<()> {
+    for option in options.into_iter().map(|text| &*Box::leak(text.into_boxed_str())) {
+        if !slash::handle(option, state, diagnostics, flags)? {
+            if bald_driver_options::validate(Driver::Coff, option).is_none() {
+                diagnostics.warn(format_args!("ignoring unknown argument '{option}'"));
+            } else {
+                slash::check_input(option)?;
+                state.input.push_file(option);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// MinGW appends forwarded lld-link arguments after its translated options.
+pub fn finish_xlink(
+    options: Vec<String>,
+    state: &mut ParseState<'_>,
+    diagnostics: &Diagnostics,
+    flags: &mut slash::Flags,
+) -> Result<()> {
+    if options.is_empty() {
+        return Ok(());
+    }
+    bald_args_pe_compat::mingw_guard(&mut state.pe, |warning| diagnostics.warn(format_args!("{warning}")));
+    state.pe.mingw_guard = (None, None);
+    // The MinGW driver implicitly adds /DEBUG:DWARF, adjusted by -s/-S.
+    state.pe.debug_dwarf = !state.common.strip_all && !state.common.strip_debug;
+    state.pe.debug_symtab = !state.common.strip_all && (state.pe.pdb.is_none() || state.common.strip_debug);
+    for option in options {
+        let debug = option.split(':').next().is_some_and(|key| key.eq_ignore_ascii_case("/debug"));
+        forward_options(vec![option], state, diagnostics, flags)?;
+        if debug {
+            state.common.strip_all = !state.pe.debug_dwarf && !state.pe.debug_symtab;
+            state.common.strip_debug = !state.pe.debug_dwarf && state.pe.debug_symtab;
+        }
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 pub enum BuildId {

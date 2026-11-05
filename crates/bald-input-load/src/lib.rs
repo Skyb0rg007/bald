@@ -416,6 +416,17 @@ impl<'a> InputContext<'a> {
     pub fn begin_dependency_batch(&self) -> usize {
         self.dependencies.begin_batch()
     }
+    /// Order resolved direct inputs before their parallel reads begin.
+    pub fn note_dependency_inputs<'p>(&self, paths: impl IntoIterator<Item = &'p Path>) {
+        if self.record_dependencies {
+            let batch = self.begin_dependency_batch();
+            for (index, path) in paths.into_iter().enumerate() {
+                // These loaders use mmap_input[_meta], whose remap position is zero.
+                let mapped = self.remap.as_ref().and_then(|remap| remap(path, 0));
+                self.dependencies.note(mapped.as_deref().unwrap_or(path), (batch, index));
+            }
+        }
+    }
     #[inline]
     pub fn note_dependency_order(&self, path: &Path, group: (usize, usize)) {
         if self.record_dependencies {

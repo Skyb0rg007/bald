@@ -36,6 +36,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     let mut empty_input = false;
     let mut mingw_build_id = pe_lld::BuildId::default();
     let mut short_options = Vec::new();
+    let mut mingw_xlink = Vec::new();
     while let Some(arg) = short_options.pop().or_else(|| argv.next()) {
         if state.input.native_argv.active() && bald_args_native::handle(&mut state, arg)? {
             continue;
@@ -159,15 +160,10 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         }
         if let Some(options) = bald_args_pe_compat::mingw_option(arg, pe_gnu, || argv.next(), &mut state.pe)? {
             pe_flags.gnu_option(arg);
-            for option in options.into_iter().map(|o| &*Box::leak(o.into_boxed_str())) {
-                if !slash::handle(option, &mut state, diagnostics, &mut pe_flags)? {
-                    if bald_driver_options::validate(Driver::Coff, option).is_none() {
-                        diagnostics.warn(format_args!("ignoring unknown argument '{option}'"));
-                    } else {
-                        slash::check_input(option)?;
-                        state.input.push_file(option);
-                    }
-                }
+            if driver == Driver::Mingw && arg.trim_start_matches('-').split('=').next() == Some("Xlink") {
+                mingw_xlink.extend(options);
+            } else {
+                pe_lld::forward_options(options, &mut state, diagnostics, &mut pe_flags)?;
             }
             continue;
         }
@@ -303,6 +299,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     }
     anyhow::ensure!(!(lld && state.common.shared && state.elf_layout.pie), "-shared and -pie may not be used together");
     bald_args_script_command::finish_default(&mut state)?;
+    pe_lld::finish_xlink(mingw_xlink, &mut state, diagnostics, &mut pe_flags)?;
     slash::finish(&mut state, pe_flags)?;
     if state.pe.lld_link && !state.pe.lld_mingw {
         state.pe.export_all_symbols = false;

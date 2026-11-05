@@ -68,17 +68,17 @@ fn conflicting_layouts_stay_private_but_named_pointer_targets_are_shared() {
     let output = run(vec![first, second]);
     assert_eq!(output.entries.len(), 3);
     assert_eq!(output.entries[0].dictionary.types[0], int(4));
-    assert_eq!(output.entries[0].dictionary.types[1].kind, Kind::Pointer(TypeId(3)));
-    assert_eq!(output.entries[0].dictionary.types[2], ty(b"node", Kind::Forward { kind: 6 }));
+    assert_eq!(output.entries[0].dictionary.types[1].kind, Kind::Pointer(TypeId(4)));
+    assert_eq!(output.entries[0].dictionary.types[2], ty(b"N", Kind::Typedef(TypeId(4))));
+    assert_eq!(output.entries[0].dictionary.types[3], ty(b"node", Kind::Forward { kind: 6 }));
     assert_eq!(output.entries[1].name, b"same.c");
     assert_eq!(output.entries[2].name, b"same.c#2");
     for entry in &output.entries[1..] {
         assert_eq!(entry.dictionary.parent.as_deref(), Some(b".ctf".as_slice()));
         assert_eq!(entry.dictionary.cu_name, b"same.c");
-        assert_eq!(entry.dictionary.types.len(), 2);
+        assert_eq!(entry.dictionary.types.len(), 1);
         let Kind::Struct { members, .. } = &entry.dictionary.types[0].kind else { panic!() };
         assert_eq!(members[0].ty, TypeId(2));
-        assert_eq!(entry.dictionary.types[1].kind, Kind::Typedef(TypeId(CHILD_BIT | 1)));
     }
 }
 
@@ -156,11 +156,11 @@ fn bindings_with_conflicting_names_are_preserved_by_translation_unit() {
     b.functions.push(Binding { name: b"conflict".to_vec(), ty: TypeId(2) });
     b.functions.push(Binding { name: b"function".to_vec(), ty: TypeId(2) });
     let output = run(vec![first, second]);
-    assert_eq!(output.entries.len(), 3);
+    assert_eq!(output.entries.len(), 2);
     assert_eq!(output.entries[0].dictionary.functions.len(), 1);
     assert_eq!(output.entries[0].dictionary.variables.len(), 1);
-    assert_eq!(output.entries[1].dictionary.objects[0].name, b"conflict");
-    assert_eq!(output.entries[2].dictionary.functions[0].name, b"conflict");
+    assert_eq!(output.entries[0].dictionary.objects[0].name, b"conflict");
+    assert_eq!(output.entries[1].dictionary.functions[0].name, b"conflict");
     assert!(output.entries[1].dictionary.types.is_empty());
 }
 
@@ -328,10 +328,10 @@ fn forward_resolution_propagates_through_long_chains_in_one_refinement() {
 }
 
 #[test]
-fn ambiguity_propagates_through_long_forward_chains() {
+fn nominal_citations_stop_leaf_ambiguity_from_privatizing_identical_outer_layouts() {
     let output = run(forward_chain(1_000, true, false));
     assert_eq!(output.entries.len(), 3);
-    assert_eq!(total_types(&output), 3_000);
+    assert_eq!(total_types(&output), 1_002);
     assert_eq!(
         output
             .entries
@@ -339,8 +339,15 @@ fn ambiguity_propagates_through_long_forward_chains() {
             .flat_map(|entry| &entry.dictionary.types)
             .filter(|ty| matches!(ty.kind, Kind::Forward { .. }))
             .count(),
-        1_000
+        1
     );
+    assert_eq!(output.entries[0].dictionary.types.len(), 1_000);
+    for child in &output.entries[1..] {
+        assert_eq!(child.dictionary.types.len(), 1);
+        assert_eq!(child.dictionary.types[0].name, b"tag999");
+    }
+    let again = run(vec![Input { name: b"again".to_vec(), container: output.clone() }]);
+    assert_eq!(again, output);
 }
 
 #[test]

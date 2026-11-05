@@ -371,6 +371,7 @@ fn load_resolved_inputs<'link>(
 ) -> Result<Vec<LoadedInput<'link>>> {
     // Collection remains ordered: first definition wins and section layout
     // follows command-line order even though parsing happens in parallel.
+    input_context.note_dependency_inputs(paths.iter().map(|(path, _, _, _)| path.as_path()));
     let mut loaded = par_collect_ok(paths.par_iter().map(|(path, whole, weak, _)| {
         load_resolved_input(input_context, path, *whole, *weak, target, objc_load, diagnostics)
     }))?;

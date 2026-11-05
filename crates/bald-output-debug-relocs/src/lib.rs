@@ -1,4 +1,4 @@
-//! LLD debug tombstones share one target-identity policy across appliers.
+//! Debug relocation tombstones and reachable legacy location-list rows.
 use anyhow::{Context as _, Result};
 use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_input_types::ObjectFile;
@@ -132,4 +132,20 @@ fn absolute_width(arch: Arch, rtype: u32) -> Option<usize> {
     } else {
         None
     }
+}
+
+/// GNU clears entirely dead location lists. A dead row preceding a surviving
+/// row must instead be empty and nonterminating, or that live row is hidden.
+#[cold]
+pub fn preserve_locations(
+    layout: &RelocationLayout<'_, '_>,
+    source: &[u8],
+    output: &mut [u8],
+    relocations: impl Clone + Iterator<Item = u64>,
+) {
+    if layout.dead_reloc.iter().any(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, b".debug_loc")) {
+        return;
+    }
+    let word = if layout.arch.is_32bit() { 4 } else { 8 };
+    let _ = bald_dwarf_read::locations::preserve_live_rows(source, output, word, layout.arch.big_endian(), relocations);
 }

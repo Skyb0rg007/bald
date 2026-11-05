@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_elf_types::{Arch, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
+use bald_elf_types::{Arch, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS};
 use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
 use bald_layout_types::{CopyRelocation, GlobalSet, PltSlotId};
@@ -448,6 +448,16 @@ fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlag
 
 fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>) -> Result<Slot> {
     let arch = policy.arch;
+    if candidate.is_import && candidate.symbol_type == STT_TLS && candidate.flags.direct() {
+        return recover_direct(
+            policy,
+            candidate.flags,
+            format!(
+                "cannot refer directly to thread-local symbol `{}` from non-TLS code (recompile with -fPIC)",
+                String::from_utf8_lossy(candidate.name)
+            ),
+        );
+    }
     // ppc64 code reaches data through `.toc` pointers, and ppc32 `-fPIC`
     // code through `.got2` ones, which take symbolic relocations as a GOT
     // would; only a direct access needs a copy (GNU ld and mold agree).
@@ -545,5 +555,42 @@ fn recover_direct(policy: ImportPolicy<'_>, flags: RefFlags, message: String) ->
         Ok(Slot::RecoveredDirect { plt_call: flags.plt_call() })
     } else {
         Err(bald_error::implementation::message(message))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ImportCandidate, ImportPolicy, Slot, classify_executable};
+    use bald_elf_types::{Arch, STT_FUNC, STT_OBJECT, STT_TLS};
+    use bald_layout_dyn_select::RefFlags;
+
+    #[test]
+    fn direct_tls_rejection_preserves_calls_and_data_copies() {
+        let policy = ImportPolicy {
+            retained_dsos: &[],
+            ignore_data_address_equality: false,
+            ignore_function_address_equality: false,
+            arch: Arch::X86_64,
+            shared: false,
+            pie: false,
+            lld: true,
+            noinhibit_exec: false,
+            diagnostics: None,
+        };
+        let candidate = |symbol_type, flags| ImportCandidate {
+            name: b"import",
+            symbol_type,
+            size: 4,
+            flags: RefFlags(flags),
+            is_import: true,
+        };
+        assert!(classify_executable(candidate(STT_TLS, RefFlags::DIRECT), policy).is_err());
+        for kind in [STT_FUNC, STT_TLS] {
+            assert!(matches!(
+                classify_executable(candidate(kind, RefFlags::PLT_CALL), policy),
+                Ok(Slot::Plt { canonical: false })
+            ));
+        }
+        assert!(matches!(classify_executable(candidate(STT_OBJECT, RefFlags::DIRECT), policy), Ok(Slot::Copy)));
     }
 }

@@ -767,6 +767,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             symbols: &symbols,
             values: &values,
             functions: &functions,
+            function_ids: &function_ids,
             globals: &live_globals,
             synthetic_globals: synthetic_global_ids.len(),
             synthetic_global_indices: &synthetic_global_indices,

@@ -215,6 +215,30 @@ fn lld_why_live_does_not_blame_eh_frame() {
         !bald.contains(".eh_frame") && bald.contains("_start"),
         "bald's --why-live blames .eh_frame instead of the caller _start:\n{bald}"
     );
+    w.asm(
+        "unwind.o",
+        ".section .text._start,\"ax\",@progbits\n.globl _start\n_start: call keep; ret\n\
+         .section .text.keep,\"ax\",@progbits\n.globl keep\nkeep:\n.cfi_startproc\n\
+         .cfi_personality 0x1b, personality\n.cfi_lsda 0x1b, lsda\nret\n.cfi_endproc\n\
+         .section .text.personality,\"ax\",@progbits\n.globl personality\npersonality: ret\n\
+         .section .gcc_except_table.keep,\"a\",@progbits\n.globl lsda\nlsda: .long 0\n",
+    );
+    for symbol in ["personality", "lsda"] {
+        let flag = format!("--why-live={symbol}");
+        let reference = w.ld_ok(Linker::Reference, &["--gc-sections", &flag, "unwind.o", "-o", "unwind-ref"]);
+        let reference = String::from_utf8_lossy(&reference.stdout);
+        assert!(reference.contains(".eh_frame"), "LLD retains the unwind dependency {symbol}: {reference}");
+        let output = w.ld_ok(Linker::Bald, &["--gc-sections", &flag, "unwind.o", "-o", "unwind-bald"]);
+        let output = String::from_utf8_lossy(&output.stdout);
+        if symbol == "personality" {
+            assert!(output.contains(".eh_frame"), "CIE personality root is meaningful: {output}");
+        } else {
+            assert!(
+                output.contains(".text.keep") && output.contains("_start") && !output.contains(".eh_frame"),
+                "a live function keeps its LSDA through the FDE: {output}"
+            );
+        }
+    }
 }
 
 /// Severity: rejection. Input: compiler-generated (an object built without
@@ -243,4 +267,6 @@ fn lld_gdb_index_without_debug_info_links_under_fatal_warnings() {
         "bald fails a --gdb-index --fatal-warnings link without debug info:\n{}",
         String::from_utf8_lossy(&bald.stderr)
     );
+    let sections = w.ok("llvm-objdump", &["-h", "bald"]);
+    assert!(!String::from_utf8_lossy(&sections.stdout).contains(".gdb_index"));
 }

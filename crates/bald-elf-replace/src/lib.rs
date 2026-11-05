@@ -16,10 +16,11 @@ pub struct Changed<'a> {
     pub object: Object<'a>,
     pub old: Old,
 }
-pub struct Options {
+pub struct Options<'a> {
     pub gc: bool,
     pub relax: bool,
     pub lld: bool,
+    pub dead_reloc: &'a [(String, u64)],
     pub unused: rustc_hash::FxHashSet<Vec<u8>>,
 }
 pub struct Patched {
@@ -35,7 +36,7 @@ pub fn patch(
     data: &[u8],
     state: Option<State>,
     changed: &[Changed<'_>],
-    options: &Options,
+    options: &Options<'_>,
     generation: [u8; 16],
 ) -> Result<Patched, String> {
     let image = Image::parse(data)?;
@@ -65,6 +66,7 @@ pub fn patch(
     let mut state = state.unwrap_or_else(|| layout::first(&image, generation, data.len() as u64));
     let mut areas = Areas { code: cursor(state.code), rodata: cursor(state.rodata), data: cursor(state.data) };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
+    let dead_reloc = options.dead_reloc;
     let options = bald_elf_replace_plan::Options {
         gc: options.gc,
         pie: image.pie,
@@ -79,8 +81,15 @@ pub fn patch(
     state.rodata.used = areas.rodata.next - state.rodata.vaddr;
     state.data.used = areas.data.next - state.data.vaddr;
     let tables = tables::rewrite(&image, &mut state, first, &objects, &plan, &applied, &mut writes)?;
-    let debug =
-        bald_elf_replace_debug::rewrite::rewrite(&image, &mut state, &objects, &plan, &mut writes, options.lld)?;
+    let debug = bald_elf_replace_debug::rewrite::rewrite(
+        &image,
+        &mut state,
+        &objects,
+        &plan,
+        &mut writes,
+        options.lld,
+        dead_reloc,
+    )?;
     let symbols = symtab::rewrite(&image, &state, &objects, &plan, &tables)?;
     let headers = headers::rewrite(&image, &mut state, first, &tables, symbols, &mut writes)?;
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {

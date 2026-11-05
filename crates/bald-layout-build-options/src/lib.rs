@@ -75,6 +75,7 @@ pub fn bin_finish_options<'opts>(opts: &'opts Options<'opts>) -> bald_layout_bin
         linker_version: opts.image.control.linker_version && !opts.dynamic.lld_exports,
         relocatable: opts.image.relocatable,
         lld: opts.dynamic.lld_exports,
+        toc_sort: !opts.image.control.no_toc_sort,
         no_warn_mismatch: opts.target.no_warn_mismatch,
         script: opts.script.sections,
         build_id: opts.image.build_id,

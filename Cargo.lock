@@ -2682,12 +2682,14 @@ dependencies = [
 name = "bald-elf-replace-debug"
 version = "1.0.0"
 dependencies = [
+ "bald-dwarf-read",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
  "bald-elf-replace-state",
  "bald-elf-types",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -3348,6 +3350,7 @@ name = "bald-gc-why-live"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-eh-frame-read",
  "bald-elf-types",
  "bald-input-types",
  "bald-resolve-types",
@@ -4687,6 +4690,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-segments",
  "bald-layout-unloaded",
+ "bald-output-section-bits",
  "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-early",
@@ -4707,6 +4711,7 @@ dependencies = [
  "bald-args-elf",
  "bald-arm-attributes",
  "bald-elf-abi",
+ "bald-elf-ppc64",
  "bald-elf-types",
  "bald-error",
  "bald-folded-sections",
@@ -5216,6 +5221,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-binary-read",
  "bald-call-graph-types",
+ "bald-elf-ppc64",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-bin-names",
@@ -10172,6 +10178,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-write",
+ "bald-dwarf-read",
  "bald-elf-arm",
  "bald-elf-loongarch",
  "bald-elf-ppc32",
@@ -10184,6 +10191,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-resolve-types",
+ "bald-symbol-pattern",
 ]
 
 [[package]]

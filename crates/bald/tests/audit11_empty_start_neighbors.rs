@@ -73,6 +73,33 @@ fn empty_readonly_and_data_descriptions_propagate_in_script_order() {
     compare(TEXT, &["-Tdata=0x20000000"], false);
 }
 #[test]
+fn empty_readonly_placement_keeps_logical_bounds_when_real_bss_moves() {
+    let source = format!("{TEXT}{BSS}");
+    for address in ["0x20000000", "0x20000003"] {
+        let flag = format!("--section-start=.rodata={address}");
+        compare(&source, &[&flag], false);
+    }
+}
+#[test]
+fn logical_empty_data_end_precedes_alignment_of_a_real_bss() {
+    let source = ".text\n.globl _start\n_start: .fill 17,1,0x90\n.section .rodata\n.balign 8\n.byte 1,2,3\n.bss\n.balign 64\n.globl buf\nbuf: .space 64\n";
+    for flags in [
+        vec!["-z", "separate-code"],
+        vec!["-z", "noseparate-code"],
+        vec!["-Trodata-segment=0x20000000", "-z", "separate-code"],
+        vec!["-Trodata-segment=0x20000000", "-z", "noseparate-code"],
+    ] {
+        compare(source, &flags, false);
+    }
+    compare(&format!("{TEXT}{BSS}"), &["-z", "noseparate-code"], false);
+    for address in ["0x200000", "0x20000000", "0x20000003"] {
+        let segment = format!("-Trodata-segment={address}");
+        for mode in ["separate-code", "noseparate-code"] {
+            compare(&format!("{TEXT}{BSS}"), &[&segment, "-z", mode], false);
+        }
+    }
+}
+#[test]
 fn lld_empty_starts_keep_the_reference_output_only_policy() {
     for source in [format!("{TEXT}{BSS}"), format!("{TEXT}.data\n.globl data\ndata: .long 3\n{BSS}")] {
         compare(&source, &["--section-start=.rodata=0x20000000"], true);

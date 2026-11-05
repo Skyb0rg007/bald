@@ -785,6 +785,7 @@ pub fn halfword_field(rtype: u32) -> bool {
             | R_PPC64_ADDR16_HIGHESTA
             | R_PPC64_ADDR16_DS
             | R_PPC64_ADDR16_LO_DS
+            | R_PPC64_TOC16
             | R_PPC64_REL16
             | R_PPC64_REL16_LO
             | R_PPC64_REL16_HI
@@ -792,8 +793,13 @@ pub fn halfword_field(rtype: u32) -> bool {
     )
 }
 
-/// The 16-bit forms relative to the TOC pointer, which small-model code
-/// uses alone.
+/// BFD rounds the earliest TOC table down to 256 bytes; LLD uses the GOT.
+pub fn toc_pointer(got: u64, toc: Option<u64>, lld: bool) -> u64 {
+    let first = if lld { got } else { toc.map_or(got, |toc| toc.min(got)) & !255 };
+    first.wrapping_add(0x8000)
+}
+
+/// The unsplit 16-bit forms that require the small code model's TOC window.
 #[inline]
 pub fn toc_relative16(rtype: u32) -> bool {
     matches!(
@@ -823,6 +829,17 @@ mod tests {
         assert_eq!(local_entry_offset((3 << 5) | 2), Some(8));
         assert!(uses_toc(3 << 5) && !uses_toc(1 << 5) && !uses_toc(0));
         assert!(!preserves_r2(1 << 5) && preserves_r2(3 << 5));
+    }
+
+    #[test]
+    fn unsplit_toc16_is_a_two_byte_data_field() {
+        assert!(halfword_field(R_PPC64_TOC16));
+        // The instruction rewrite window remains conservative; ordinary
+        // data needs only the halfword that the emitter actually stores.
+        assert_eq!(relocation_end(R_PPC64_TOC16, 0), Some(4));
+        assert!(0usize.checked_add(2).is_some_and(|end| end <= 2));
+        assert!(!0usize.checked_add(2).is_some_and(|end| end <= 1));
+        assert!(!usize::MAX.checked_add(2).is_some_and(|end| end <= 2));
     }
 
     #[test]

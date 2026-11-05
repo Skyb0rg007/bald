@@ -71,10 +71,16 @@ pub struct LoadTracking {
     lld_insert: bool,
     /// The previous output section's run-time and load regions.
     pub previous: Option<(Option<usize>, Option<usize>)>,
+    /// Permissions of the preceding nonempty allocated output. LLD starts a
+    /// new implicit LOAD at permission changes, including within one AT> region.
+    pub previous_permissions: Option<u32>,
 }
 
 impl LoadTracking {
     pub fn record(&mut self, section: usize, region: Option<usize>, output: &bald_layout_merge_types::OutputSection) {
+        if output.size != 0 && output.flags & bald_elf_types::SHF_ALLOC != 0 {
+            self.previous_permissions = Some(output.perm());
+        }
         if self.last.len() != 1 {
             self.assigned.resize(self.assigned.len().max(section + 1), None);
             self.assigned[section] = region;
@@ -90,6 +96,7 @@ impl LoadTracking {
             last: vec![None; regions + 1],
             last_end: vec![None; regions + 1],
             previous: None,
+            previous_permissions: None,
             assigned: Vec::new(),
             tls_bss_end: 0,
             recent: Vec::new(),

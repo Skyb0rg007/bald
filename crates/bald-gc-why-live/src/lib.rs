@@ -63,23 +63,64 @@ pub fn why_live(
         let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
         Some(InputSectionId::new(r.file, shndx))
     };
+    let mut add_reference = |source, target| {
+        if target != source && live(source) && live(target) {
+            let list = referrers.entry(target).or_default();
+            if !list.contains(&source) {
+                list.push(source);
+            }
+        }
+    };
     for (fi, obj) in files.iter().enumerate() {
         for si in 0..obj.sections.len() {
             let source = InputSectionId::from_usize_unchecked(fi, si);
             if obj.sections[si].sh_flags & SHF_ALLOC == 0 || !live(source) {
                 continue;
             }
+            let name = obj.section_name(&obj.sections[si]);
+            if name == b".sframe" {
+                // Descriptive unwind records have no reachability edges.
+                continue;
+            }
+            if name == b".eh_frame" || name.starts_with(b".eh_frame.") {
+                let mut scratch = Vec::new();
+                let relas = obj.relas_for(si)?.in_offset_order(&mut scratch);
+                let mut cursor = 0;
+                for record in bald_eh_frame_read::records_in(obj.section_bytes(si)?, obj.big_endian) {
+                    let Ok(bald_eh_frame_read::Entry::Record(record)) = record else { break };
+                    if record.format() != bald_eh_frame_read::Format::Dwarf32 {
+                        break;
+                    }
+                    while cursor < relas.len() && relas.at(cursor).r_offset < record.offset() as u64 {
+                        cursor += 1;
+                    }
+                    let start = cursor;
+                    while cursor < relas.len() && relas.at(cursor).r_offset < record.end() as u64 {
+                        cursor += 1;
+                    }
+                    let mut edges = relas.slice(start..cursor).iter();
+                    let from = if record.is_cie() {
+                        // GC roots personality references from CIEs directly.
+                        source
+                    } else {
+                        // A live function keeps its FDE's LSDA, never the reverse.
+                        let Some(first) = edges.next() else { continue };
+                        let Some(function) = target_of(fi, obj, first.sym() as usize) else { continue };
+                        function
+                    };
+                    for rela in edges {
+                        if let Some(target) = target_of(fi, obj, rela.sym() as usize) {
+                            add_reference(from, target);
+                        }
+                    }
+                }
+                continue;
+            }
             for rela in obj.relas_for(si)? {
                 let Some(target) = target_of(fi, obj, SymbolId::from_u32(rela.sym()).index()) else {
                     continue;
                 };
-                if target == source || !live(target) {
-                    continue;
-                }
-                let list = referrers.entry(target).or_default();
-                if !list.contains(&source) {
-                    list.push(source);
-                }
+                add_reference(source, target);
             }
         }
     }

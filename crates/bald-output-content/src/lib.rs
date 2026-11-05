@@ -73,20 +73,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             merge_writes: &layout.sections.merge_writes,
             image: &layout.image,
             linker_contents: &layout.sections.linker_contents,
-            stubs: VeneerLayout {
-                ppc64_toc: layout.synthetic.ppc64_toc,
-                ppc64_power10_stubs: layout.target.ppc64_power10_stubs,
-                outsecs: &layout.sections.outsecs,
-                veneers: &layout.relocations.veneers,
-                patches: &layout.relocations.erratum_patches,
-                arch: layout.target.arch,
-                arm_thunks: bald_elf_arm::branch::ThunkStyle::new(
-                    layout.target.arm_cpu_arch,
-                    layout.target.arm_m_profile,
-                    layout.image.pie || layout.dynamic.shared || layout.target.arm.pic_veneer,
-                )
-                .without_literals(layout.sections.outsecs.iter().any(|s| s.flags & 0x2000_0000 != 0)),
-            },
+            stubs: VeneerLayout::of(layout),
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
                 arm_thumb: layout.metadata.arm_thumb(layout.target.arch),

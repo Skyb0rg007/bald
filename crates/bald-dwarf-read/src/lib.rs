@@ -1,3 +1,4 @@
+pub mod locations;
 use anyhow::Result;
 use bald_binary_read::endian::Endian;
 use bald_binary_read::leb128::Leb128Error;

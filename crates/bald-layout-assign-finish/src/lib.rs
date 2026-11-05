@@ -292,6 +292,14 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             });
         if static_gnu || dynamic_gnu { bald_elf_types::ELFOSABI_GNU } else { 0 }
     };
+    let ppc64_toc = if arch.is_ppc64() {
+        resolution.lookup(b".TOC.").and_then(|g| g.value()).unwrap_or_else(|| {
+            let toc = outsecs.iter().find(|s| s.name.as_ref() == b".toc" && s.size != 0).map(|s| s.addr);
+            bald_elf_ppc64::toc_pointer(got_addr, toc, opts.lld)
+        })
+    } else {
+        0
+    };
     Ok(Layout {
         target: TargetLayout {
             arch,
@@ -331,11 +339,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             linker_contents,
         },
         synthetic: SyntheticLayout {
-            ppc64_toc: if arch.is_ppc64() {
-                resolution.lookup(b".TOC.").and_then(|g| g.value()).unwrap_or_else(|| got_addr.wrapping_add(0x8000))
-            } else {
-                0
-            },
+            ppc64_toc,
             got,
             got_sec,
             got_addr,

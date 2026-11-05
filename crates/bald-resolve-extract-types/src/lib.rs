@@ -1,3 +1,4 @@
+pub mod demand;
 pub mod expressions;
 pub mod lookahead;
 pub mod wrap;
@@ -13,6 +14,9 @@ pub enum ExtractionView<'a, 'link> {
 }
 
 pub trait ExtractionInput<'link>: Sync {
+    fn is_plugin_input(&self) -> bool {
+        false
+    }
     fn grouped(&self) -> bool {
         false
     }
@@ -81,6 +85,9 @@ impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
 }
 
 impl<'link> ExtractionInput<'link> for RawInput<'link> {
+    fn is_plugin_input(&self) -> bool {
+        matches!(self, RawInput::Lto(_))
+    }
     fn grouped(&self) -> bool {
         match self {
             RawInput::Member(unit) => unit.grouped.load(Ordering::Relaxed),

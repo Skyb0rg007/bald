@@ -26,17 +26,24 @@ impl Cursor {
     /// Empty data and the aligned BSS description retain separate logical
     /// cursors even when --section-start moves the emitted BSS elsewhere.
     pub fn bounds(self, address: u64, previous_flags: u32, bss_alignment: u64) -> (u64, u64) {
-        let data =
-            if self.magic == Magic::Normal && matches!(self.arch, Arch::X86 | Arch::X86_64) && previous_flags == PF_R {
-                // A real read-only description preserves DATA_SEGMENT_ALIGN's
-                // skew. With only code, the intervening empty read-only run has
-                // already aligned dot and the empty-run replay remains correct.
-                let page = self.page.max(1);
-                align_up(address, page) + (address & (page - 1))
-            } else {
-                self.at(address, previous_flags)
-            };
+        let data = if self.magic == Magic::Normal
+            && matches!(self.arch, Arch::X86 | Arch::X86_64)
+            && (previous_flags == PF_R || self.separate == SeparateCode::Off && previous_flags != 0)
+        {
+            // A real read-only description preserves DATA_SEGMENT_ALIGN's
+            // skew. Without permission separation the text shares that
+            // cursor. With no initialized output there is no skew to keep.
+            let page = self.page.max(1);
+            align_up(address, page) + (address & (page - 1))
+        } else {
+            self.at(address, previous_flags)
+        };
         (data, align_up(data, bss_alignment.max(1)))
+    }
+
+    /// The empty executable description precedes DATA_SEGMENT_ALIGN.
+    pub fn text_end(self, address: u64) -> u64 {
+        if self.separate == SeparateCode::Off { address } else { self.at(address, PF_R | bald_elf_types::PF_X) }
     }
 
     pub fn at(self, address: u64, previous_flags: u32) -> u64 {

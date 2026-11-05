@@ -1,0 +1,382 @@
+use bald_dynamic::SharedObject;
+use bald_input_storage::LinkStorage;
+use bald_input_types::{GsymMeta, LazySym};
+use bald_resolve_extract_demand::as_needed_libraries_demanded;
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_types::{name_confirm, name_hash};
+
+struct Input<'a> {
+    library: Option<&'a SharedObject<'a>>,
+    symbols: &'a [LazySym<'a>],
+    metadata: &'a [GsymMeta],
+    plugin: bool,
+    lazy: bool,
+}
+impl<'a> ExtractionInput<'a> for Input<'a> {
+    fn is_plugin_input(&self) -> bool {
+        self.plugin
+    }
+    fn extraction_view(&self) -> ExtractionView<'_, 'a> {
+        self.library.map_or(
+            ExtractionView::Summary {
+                name: "input",
+                data: &[],
+                syms: self.symbols,
+                meta: self.metadata,
+                lazy: self.lazy,
+            },
+            ExtractionView::Dso,
+        )
+    }
+}
+
+/// Once eager seeds exist, constructing plugin shadows must not revisit DSOs.
+struct Seeded<'a, 'link>(&'a Input<'link>);
+impl<'link> ExtractionInput<'link> for Seeded<'_, 'link> {
+    fn is_plugin_input(&self) -> bool {
+        self.0.plugin
+    }
+    fn extraction_view(&self) -> ExtractionView<'_, 'link> {
+        assert!(self.0.library.is_none(), "conditional alias facts already belong to the seed");
+        self.0.extraction_view()
+    }
+}
+
+fn library_image(reference_first: Option<bool>) -> Vec<u8> {
+    let strings = b"\0hook\0missing\0";
+    let count = if reference_first.is_some() { 3 } else { 2 };
+    let symtab = 336;
+    let text = symtab + count * 24;
+    let mut data = vec![0; text + 1];
+    data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    data[16..18].copy_from_slice(&3u16.to_le_bytes());
+    data[18..20].copy_from_slice(&62u16.to_le_bytes());
+    data[20..24].copy_from_slice(&1u32.to_le_bytes());
+    data[40..48].copy_from_slice(&64u64.to_le_bytes());
+    data[52..54].copy_from_slice(&64u16.to_le_bytes());
+    data[58..60].copy_from_slice(&64u16.to_le_bytes());
+    data[60..62].copy_from_slice(&4u16.to_le_bytes());
+    data[320..320 + strings.len()].copy_from_slice(strings);
+    data[text] = 0xc3;
+    for (section, kind, flags, offset, size, link, entry) in [
+        (1, 3u32, 0u64, 320, strings.len(), 0u32, 0u64),
+        (2, 11, 2, symtab, count * 24, 1, 24),
+        (3, 1, 6, text, 1, 0, 0),
+    ] {
+        let at = 64 + section * 64;
+        data[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
+        data[at + 8..at + 16].copy_from_slice(&flags.to_le_bytes());
+        data[at + 24..at + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+        data[at + 32..at + 40].copy_from_slice(&(size as u64).to_le_bytes());
+        data[at + 40..at + 44].copy_from_slice(&link.to_le_bytes());
+        data[at + 48..at + 56].copy_from_slice(&1u64.to_le_bytes());
+        data[at + 56..at + 64].copy_from_slice(&entry.to_le_bytes());
+    }
+    let definition = if reference_first == Some(true) { 2 } else { 1 };
+    let at = symtab + definition * 24;
+    data[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+    data[at + 4] = 0x12;
+    data[at + 6..at + 8].copy_from_slice(&3u16.to_le_bytes());
+    data[at + 16..at + 24].copy_from_slice(&1u64.to_le_bytes());
+    if reference_first.is_some() {
+        let at = symtab + (3 - definition) * 24;
+        data[at..at + 4].copy_from_slice(&6u32.to_le_bytes());
+        data[at + 4] = 0x10;
+    }
+    data
+}
+
+#[test]
+fn default_version_alias_distinguishes_native_ir_and_explicit_version_references() {
+    for versioned in [false, true] {
+        for plugin in [false, true] {
+            for explicit in [false, true] {
+                let storage = LinkStorage::new();
+                let image = library_image(None);
+                let mut library =
+                    SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+                let mut symbol = *library.defs[b"hook".as_slice()];
+                symbol.version = versioned.then_some(b"V".as_slice());
+                let versioned_symbol = symbol;
+                library.defs.insert(b"hook", &versioned_symbol);
+                library.defs.insert(b"hook@V", &versioned_symbol);
+                let name = if explicit { b"hook@V".as_slice() } else { b"hook" };
+                let symbols = [LazySym::StrongUndef(name)];
+                let metadata = [GsymMeta {
+                    len: name.len() as u32,
+                    flags: 0,
+                    h: name_hash(name),
+                    c: name_confirm(storage.name_hash().keys(), name),
+                }];
+                let files = [
+                    Input { library: None, symbols: &symbols, metadata: &metadata, plugin, lazy: false },
+                    Input { library: Some(&library), symbols: &[], metadata: &[], plugin: false, lazy: false },
+                ];
+                let actual =
+                    as_needed_libraries_demanded(storage.name_hash().keys(), &files, &[1], &[true; 2], &mut None);
+                assert_eq!(actual, [!plugin || !versioned || explicit], "{versioned}/{plugin}/{explicit}");
+            }
+        }
+    }
+}
+
+#[test]
+fn version_alias_only_defers_unneeded_plugin_archive_shadows() {
+    use bald_resolve_extract_queue::QueueEntry;
+    use bald_resolve_extract_seeds::{collect_eager_seeds, shadows::dso_shadows};
+    use bald_resolve_extract_shadows::common_names::Names;
+    use bald_resolve_lazy_table::build_lazy_table;
+    for versioned in [false, true] {
+        for plugin in [false, true] {
+            let storage = LinkStorage::new();
+            let keys = storage.name_hash().keys();
+            let image = library_image(None);
+            let mut library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+            let mut symbol = *library.defs[b"hook".as_slice()];
+            symbol.version = versioned.then_some(b"V".as_slice());
+            let versioned_symbol = symbol;
+            library.defs.insert(b"hook", &versioned_symbol);
+            let references = [LazySym::StrongUndef(b"hook")];
+            let definitions = [LazySym::StrongDef(b"hook")];
+            let metadata = [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
+            let files = [
+                Input { library: None, symbols: &references, metadata: &metadata, plugin, lazy: false },
+                Input { library: Some(&library), symbols: &[], metadata: &[], plugin: false, lazy: false },
+                Input { library: None, symbols: &definitions, metadata: &metadata, plugin: false, lazy: true },
+            ];
+            let table = build_lazy_table(keys, &files, &[(&[], 0), (&[], 0), (&metadata, 1)]);
+            let seeds = collect_eager_seeds(keys, &files, &table, &|_| None, false, false, (None, &Names::default()));
+            let seeded: Vec<_> = files.iter().map(Seeded).collect();
+            let mut shadows = dso_shadows(keys, &table, &seeded, &seeds, (0..0, &[]), &|_| None);
+            assert_eq!(shadows.plugin_version_aliases.len(), usize::from(plugin && versioned));
+            let entry = table.entry_by_name(keys, b"hook").unwrap();
+            let reference = QueueEntry::reference_from(&table, entry, 0);
+            assert_eq!(shadows.hides(&reference, 0, table.order()), !plugin || !versioned, "{versioned}/{plugin}");
+            shadows.plugin_version_aliases.insert((entry.key(), 1));
+            assert!(!shadows.hides_plugin_reference(&reference, 1));
+            shadows.record_active(1);
+            assert!(shadows.hides_plugin_reference(&reference, 1));
+        }
+    }
+}
+
+#[test]
+fn default_alias_policy_preserves_every_native_plugin_position_order() {
+    use bald_resolve_extract_types::demand::FirstSeen;
+    let storage = LinkStorage::new();
+    let image = library_image(None);
+    let library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+    for versioned in [false, true] {
+        let mut symbol = *library.defs[b"hook".as_slice()];
+        symbol.version = versioned.then_some(b"V".as_slice());
+        for native in [0, 3, usize::MAX] {
+            let mut seen = FirstSeen { reference: vec![native], ..FirstSeen::default() };
+            assert_eq!(seen.reference(0, b"hook", &symbol), native);
+            for plugin in [0, 3, usize::MAX] {
+                seen.plugin_reference = vec![plugin];
+                assert_eq!(seen.reference(0, b"hook@V", &symbol), native.min(plugin));
+                let plain = if versioned { native } else { native.min(plugin) };
+                assert_eq!(seen.reference(0, b"hook", &symbol), plain, "{native}/{plugin}/{versioned}");
+            }
+        }
+    }
+}
+
+#[test]
+fn demand_boundary_distinguishes_native_plugin_and_explicit_aliases() {
+    for versioned in [false, true] {
+        for name in [b"hook".as_slice(), b"hook@V", b"hook@@V"] {
+            for native in [Some(0), Some(2), Some(4), None] {
+                for plugin in [Some(1), Some(2), Some(5), None] {
+                    if native.is_some() && native == plugin {
+                        continue;
+                    }
+                    let storage = LinkStorage::new();
+                    let image = library_image(None);
+                    let mut library =
+                        SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+                    let mut symbol = *library.defs[b"hook".as_slice()];
+                    symbol.version = versioned.then_some(b"V".as_slice());
+                    library.defs.insert(name, &symbol);
+                    let symbols = [LazySym::StrongUndef(name)];
+                    let metadata = [GsymMeta {
+                        len: name.len() as u32,
+                        flags: 0,
+                        h: name_hash(name),
+                        c: name_confirm(storage.name_hash().keys(), name),
+                    }];
+                    let files: Vec<_> = (0..6)
+                        .map(|index| {
+                            let refers = native == Some(index) || plugin == Some(index);
+                            Input {
+                                library: (index == 3).then_some(&library),
+                                symbols: if refers { &symbols } else { &[] },
+                                metadata: if refers { &metadata } else { &[] },
+                                plugin: plugin == Some(index),
+                                lazy: false,
+                            }
+                        })
+                        .collect();
+                    let actual =
+                        as_needed_libraries_demanded(storage.name_hash().keys(), &files, &[3], &[true; 6], &mut None);
+                    let expected = native.is_some_and(|at| at < 3)
+                        || plugin.is_some_and(|at| at < 3) && (!versioned || name.contains(&b'@'));
+                    assert_eq!(actual, [expected], "{versioned}/{name:?}/{native:?}/{plugin:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rescan_displaces_only_compiler_added_references_inside_generated_inputs() {
+    for original in [false, true] {
+        for plugin in [false, true] {
+            for generated in [0, 2] {
+                for kind in [
+                    LazySym::StrongUndef(b"hook"),
+                    LazySym::Def(b"hook"),
+                    LazySym::StrongDef(b"hook"),
+                    LazySym::Common(b"hook"),
+                ] {
+                    let storage = LinkStorage::new();
+                    let keys = storage.name_hash().keys();
+                    let image = library_image(None);
+                    let library =
+                        SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+                    let symbols = [kind];
+                    let reference = [LazySym::StrongUndef(b"hook")];
+                    let metadata =
+                        [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
+                    let defining = !matches!(kind, LazySym::StrongUndef(_));
+                    let files: Vec<_> = (0..5)
+                        .map(|index| {
+                            let syms = if index == generated {
+                                &symbols[..]
+                            } else if defining && index == 3 {
+                                &reference[..]
+                            } else {
+                                &[]
+                            };
+                            Input {
+                                library: (index == 4).then_some(&library),
+                                symbols: syms,
+                                metadata: if syms.is_empty() { &[] } else { &metadata },
+                                plugin: plugin && index == generated,
+                                lazy: false,
+                            }
+                        })
+                        .collect();
+                    let mut cache = None;
+                    assert_eq!(as_needed_libraries_demanded(keys, &files, &[4], &[false; 5], &mut cache), [false]);
+                    let names = if original { vec!["hook".to_owned()] } else { Vec::new() };
+                    cache.as_mut().unwrap().plugin_rescan(
+                        keys,
+                        if plugin { generated..generated + 1 } else { 3..4 },
+                        &names,
+                        5,
+                    );
+                    let actual = as_needed_libraries_demanded(keys, &files, &[4], &[true; 5], &mut cache);
+                    assert_eq!(
+                        actual,
+                        [!defining && (!plugin || original)],
+                        "{original}/{plugin}/{generated}/defining={defining}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_referrer_intersection_preserves_sparse_dense_aliases_and_rescans() {
+    for sparse in [false, true] {
+        for grouped in [false, true] {
+            for name in [b"hook".as_slice(), b"hook@V", b"hook@@V"] {
+                for native_definition in [false, true] {
+                    for referrer_position in [Some(1), Some(4), None] {
+                        for self_reference in [false, true] {
+                            let storage = LinkStorage::new();
+                            let keys = storage.name_hash().keys();
+                            let image = library_image(None);
+                            let ref_image = library_image(Some(false));
+                            let mut provider =
+                                SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true)
+                                    .unwrap();
+                            let mut referrer =
+                                SharedObject::parse(&storage, "referrer.so".into(), "referrer.so", &ref_image, false)
+                                    .unwrap();
+                            let mut symbol = *provider.defs[b"hook".as_slice()];
+                            symbol.version = Some(b"V");
+                            provider.defs.clear();
+                            provider.defs.insert(name, &symbol);
+                            provider.defs.insert(b"hook", &symbol);
+                            provider.grouped = grouped;
+                            referrer.defs.clear();
+                            referrer.refs[0].name = name;
+                            referrer.refs[0].versioned = name.contains(&b'@');
+                            // Repeated referrers must not change the kept set.
+                            referrer.refs.push(referrer.refs[0]);
+                            if self_reference {
+                                provider.refs.push(referrer.refs[0]);
+                            }
+                            let noise: Vec<Vec<u8>> = (0..16).map(|n| format!("unrelated{n}").into_bytes()).collect();
+                            for other in &noise {
+                                if sparse {
+                                    provider.defs.insert(other, &symbol);
+                                } else {
+                                    let mut reference = referrer.refs[0];
+                                    reference.name = other;
+                                    referrer.refs.push(reference);
+                                }
+                            }
+                            let symbols = [LazySym::StrongDef(name)];
+                            let metadata = [GsymMeta {
+                                len: name.len() as u32,
+                                flags: 0,
+                                h: name_hash(name),
+                                c: name_confirm(keys, name),
+                            }];
+                            for remove_plain in [false, true] {
+                                if remove_plain {
+                                    provider.defs.remove(b"hook".as_slice());
+                                }
+                                let files: Vec<_> = (0..6)
+                                    .map(|index| Input {
+                                        library: if index == 3 {
+                                            Some(&provider)
+                                        } else if referrer_position == Some(index) {
+                                            Some(&referrer)
+                                        } else {
+                                            None
+                                        },
+                                        symbols: if index == 0 && native_definition { &symbols } else { &[] },
+                                        metadata: if index == 0 && native_definition { &metadata } else { &[] },
+                                        plugin: false,
+                                        lazy: false,
+                                    })
+                                    .collect();
+                                // A new scan after alias removal must rebuild slots;
+                                // cached/restarted scans below see immutable files.
+                                let mut cache = None;
+                                let boundary = if grouped { 6 } else { 3 };
+                                let expected = !(native_definition || remove_plain && name == b"hook")
+                                    && referrer_position.is_some_and(|at| at < boundary);
+                                for restart in [false, false, true] {
+                                    if restart {
+                                        cache = cache.as_ref().map(bald_resolve_extract_demand::DemandScan::restarted);
+                                    }
+                                    assert_eq!(
+                                        as_needed_libraries_demanded(keys, &files, &[3], &[true; 6], &mut cache),
+                                        [expected],
+                                        "sparse={sparse}/group={grouped}/{name:?}/native={native_definition}/ref={referrer_position:?}/self={self_reference}/removed={remove_plain}/restart={restart}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

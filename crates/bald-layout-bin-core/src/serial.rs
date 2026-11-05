@@ -227,11 +227,12 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     (unique, relocatable, linked),
                 )?
             } else if unique {
-                let id = outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type);
-                if in_name.first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-                    && in_name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                let unique_name = if opts.mode.lld() { name } else { in_name };
+                let id = outsecs.add_unique(unique_name, shdr.sh_flags, shdr.sh_type);
+                if unique_name.first().is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                    && unique_name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
                 {
-                    outsecs.by_name.entry(in_name.into()).or_insert(id);
+                    outsecs.by_name.entry(unique_name.into()).or_insert(id);
                 }
                 id
             } else if let Some(target) = linked {

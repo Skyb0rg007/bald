@@ -5,18 +5,33 @@ use bald_elf_types::{Arch, PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, 
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Segment, TCB_SIZE_AARCH64};
 use bald_layout_types::TlsInfo;
+/// Share the GNU empty-readonly no-op rule with reserved-symbol preparation.
+#[cold]
+pub fn empty_rodata_start_ignored(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    policy: (Arch, bald_args_elf::Magic, bool),
+) -> bool {
+    bald_layout_builtin_segments::empty_rodata_start_ignored(outsecs, order, policy)
+}
 #[expect(clippy::too_many_arguments, reason = "segment construction keeps independent layout policies explicit")]
 pub fn build_load_segments(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
-    magic: bald_args_elf::Magic,
+    (magic, arch, headerless): (bald_args_elf::Magic, Arch, bool),
     rosegment: bool,
     page: u64,
     section_start: &[(String, u64)],
     (execute_only, lld, xosegment): (bool, bool, bool),
     (scripted, gnu_insert, scriptless): (bool, Option<&bald_script_sections::Sections>, bool),
 ) -> (Vec<Segment>, bool) {
+    let filtered_starts = (!lld
+        && scriptless
+        && section_start.iter().any(|(name, _)| name == ".rodata")
+        && empty_rodata_start_ignored(outsecs, order, (arch, magic, headerless)))
+    .then(|| section_start.iter().filter(|(name, _)| name != ".rodata").cloned().collect::<Vec<_>>());
+    let section_start = filtered_starts.as_deref().unwrap_or(section_start);
     // LLD always honors an input's execute-only guarantee. Its legacy
     // --[no-]xosegment spelling does not change PURECODE permissions.
     let xosegment = xosegment || lld;

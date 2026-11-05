@@ -7,20 +7,43 @@ use std::num::NonZeroU32;
 
 #[test]
 fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
-    for (lld, phdrs, first_at, probe_at, tail_at, expected) in [
-        (false, "PHDRS { a PT_LOAD; }", "", "AT(0x800000)", "AT(0x900000)", [0x400000, 0x800000, 0x900000]),
-        (true, "", "", "AT(0x800000)", "AT(0x900000)", [0x400000, 0x800000, 0x900000]),
-        (true, "PHDRS { a PT_LOAD; }", "", "AT(0x800000)", "AT(0x900000)", [0x400000, 0x500000, 0x600000]),
-        (true, "PHDRS { a PT_LOAD AT(0x900000); }", "", "", "", [0x400000, 0x500000, 0x600000]),
+    for (lld, phdrs, first_at, probe_at, tail_at, probe_flags, tail_align, tail_address, expected) in [
+        (
+            false,
+            "PHDRS { a PT_LOAD; }",
+            "",
+            "AT(0x800000)",
+            "AT(0x900000)",
+            2,
+            1,
+            0x600000,
+            [0x400000, 0x800000, 0x900000],
+        ),
+        (true, "", "", "AT(0x800000)", "AT(0x900000)", 2, 1, 0x600000, [0x400000, 0x800000, 0x900000]),
+        (
+            true,
+            "PHDRS { a PT_LOAD; }",
+            "",
+            "AT(0x800000)",
+            "AT(0x900000)",
+            2,
+            1,
+            0x600000,
+            [0x400000, 0x500000, 0x600000],
+        ),
+        (true, "PHDRS { a PT_LOAD AT(0x900000); }", "", "", "", 2, 1, 0x600000, [0x400000, 0x500000, 0x600000]),
         (
             true,
             "PHDRS { a PT_LOAD AT(0x900000); }",
             "AT(0x700000)",
             "AT(0x800000)",
             "AT(0x900000)",
+            2,
+            1,
+            0x600000,
             [0x700000, 0x800000, 0x900000],
         ),
-        (false, "", "", "AT>rom", "AT>rom", [0x400000, 0x800000, 0x800001]),
+        (false, "", "", "AT>rom", "AT>rom", 2, 1, 0x600000, [0x400000, 0x800000, 0x800001]),
         (
             true,
             "",
@@ -29,11 +52,19 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
             "AT>rom",
             // Pinned LLD 23 keeps the VMA/LMA delta within one load region;
             // GNU's preceding case advances that region by section size.
+            2,
+            1,
+            0x600000,
             [0x400000, 0x800000, 0x900000],
         ),
-        (true, "", "AT>rom", "AT>other", "AT>rom", [0x800000, 0x1000000, 0x80000c]),
-        (true, "", "AT>rom", "AT(0x1000000)", "AT>rom", [0x800000, 0x1000000, 0x80000c]),
-        (true, "", "AT>rom", "NONALLOC", "AT>rom", [0x800000, 0, 0x80000c]),
+        (true, "", "AT>rom", "AT>other", "AT>rom", 2, 1, 0x600000, [0x800000, 0x1000000, 0x80000c]),
+        (true, "", "AT>rom", "AT(0x1000000)", "AT>rom", 2, 1, 0x600000, [0x800000, 0x1000000, 0x80000c]),
+        (true, "", "AT>rom", "NONALLOC", "AT>rom", 2, 1, 0x600000, [0x800000, 0, 0x80000c]),
+        // A permission transition starts a new implicit LOAD and consumes the
+        // AT> cursor, even when consecutive outputs use the same pair of regions.
+        (true, "", "AT>rom", "AT>rom", "AT>rom", 6, 8, 0x600000, [0x800000, 0x80000c, 0x800010]),
+        (true, "", "AT>rom", "AT>rom", "AT>rom", 6, 4096, 0x600000, [0x800000, 0x80000c, 0x801000]),
+        (true, "", "AT>rom", "AT>rom", "AT>rom", 6, 8, 0x600020, [0x800000, 0x80000c, 0x800010]),
     ] {
         let tag = if phdrs.is_empty() { "" } else { ":a" };
         let clauses: Vec<_> = [first_at, probe_at, tail_at]
@@ -52,7 +83,7 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
             "{phdrs} MEMORY {{ ram (rwx) : ORIGIN = 0x400000, LENGTH = 0x4000000 rom : ORIGIN = 0x800000, LENGTH = 0x4000000 other : ORIGIN = 0x1000000, LENGTH = 0x4000000 }} SECTIONS {{ "
         );
         for (index, (name, address)) in
-            [(".text", 0x400000), (".probe", 0x500000), (".tail", 0x600000)].iter().enumerate()
+            [(".text", 0x400000), (".probe", 0x500000), (".tail", tail_address)].iter().enumerate()
         {
             let (header, trailer) = clauses[index];
             source.push_str(&format!(
@@ -73,10 +104,10 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
                 OutputSection {
                     mbind_node: 0,
                     name: name.to_vec().into_boxed_slice(),
-                    flags: if name == b".probe" && probe_at == "NONALLOC" { 0 } else { 2 },
+                    flags: if name == b".probe" { if probe_at == "NONALLOC" { 0 } else { probe_flags } } else { 2 },
                     sh_type: 1,
                     script_command: NonZeroU32::new(command as u32 + 1),
-                    align: 1,
+                    align: if name == b".tail" { tail_align } else { 1 },
                     size,
                     entsize: 0,
                     addr: 0,

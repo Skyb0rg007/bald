@@ -2,7 +2,7 @@
 use anyhow::Result;
 use bald_args_elf::Magic;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_types::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
+use bald_elf_types::{Arch, PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_insert_contract::{DATA_ORDER, DATA_START_ORDER, GOT_ORDER, default_order, inserted_position};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -16,10 +16,23 @@ pub fn empty_starts(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
 ) -> Vec<(usize, u64)> {
+    empty_starts_with_cursor(starts, outsecs, order, None)
+}
+#[cold]
+pub fn empty_starts_with_cursor(
+    starts: &[(String, u64)],
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    cursor: Option<user_placement::empty_data::Cursor>,
+) -> Vec<(usize, u64)> {
     let mut inherited = Vec::new();
-    // Process in statement order: the later description wins if both are
+    let ignore_rodata = cursor.is_some_and(|c| empty_rodata_start_ignored(outsecs, order, (c.arch, c.magic, false)));
+    // Process in statement order: the later description wins if they are
     // empty and reach the same output, independent of command-line order.
-    for name in [b".rodata".as_slice(), b".data"] {
+    for name in [b".text".as_slice(), b".rodata", b".data"] {
+        if name == b".rodata" && ignore_rodata {
+            continue;
+        }
         let Some(address) = starts.iter().find_map(|(n, at)| (n.as_bytes() == name).then_some(*at)) else {
             continue;
         };
@@ -33,11 +46,42 @@ pub fn empty_starts(
                 && section.flags & bald_elf_types::SHF_ALLOC != 0
                 && default_order(&section.name, section.flags, section.sh_type) >= statement
         }) {
+            let address = if name == b".rodata" && outsecs[order[position]].flags & SHF_WRITE != 0 {
+                cursor.map_or(address, |cursor| cursor.bounds(address, bald_elf_types::PF_R, 1).0)
+            } else {
+                address
+            };
             inherited.retain(|&(previous, _)| previous != position);
             inherited.push((position, address));
         }
     }
     inherited
+}
+
+/// An empty readonly description does not displace a later real readonly output.
+#[cold]
+pub fn empty_rodata_start_ignored(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    (arch, magic, headerless): (Arch, Magic, bool),
+) -> bool {
+    if magic != Magic::Normal
+        || headerless
+        || !matches!(arch, Arch::X86 | Arch::X86_64)
+        || outsecs.iter().any(|s| s.name.as_ref() == b".rodata" && s.size != 0)
+    {
+        return false;
+    }
+    let statement = default_order(b".rodata", 0, 0);
+    order
+        .iter()
+        .map(|&id| &outsecs[id])
+        .find(|s| {
+            s.size != 0
+                && s.flags & bald_elf_types::SHF_ALLOC != 0
+                && default_order(&s.name, s.flags, s.sh_type) >= statement
+        })
+        .is_some_and(|s| s.flags & SHF_WRITE == 0)
 }
 
 pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
@@ -82,6 +126,7 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub segments: &'a mut Vec<Segment>,
     pub section_start: &'opts [(String, u64)],
     pub control: &'opts LayoutControl,
+    pub arch: Arch,
     pub magic: Magic,
     pub now: bool,
     /// Reserved generated .got.plt bytes protected before lazy slots.
@@ -117,6 +162,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         section_start,
         control,
         magic,
+        arch,
         now,
         got_plt_header,
         script_addresses,
@@ -159,7 +205,13 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             })
     };
     let inherited = if scriptless && !control.ld_lld && gnu_insert.is_none() && !section_start.is_empty() {
-        empty_starts(section_start, outsecs, order)
+        empty_starts_with_cursor(
+            section_start,
+            outsecs,
+            order,
+            (magic == Magic::Normal && !headerless && matches!(arch, Arch::X86 | Arch::X86_64))
+                .then_some(user_placement::empty_data::Cursor { arch, magic, separate, page, common_page: page }),
+        )
     } else {
         Vec::new()
     };

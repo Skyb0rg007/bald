@@ -820,6 +820,19 @@ pub fn apply_backend_inputs(
             outsecs[plan.out_sec].sh_type = bald_elf_types::SHT_NOTE;
         }
     }
+    let leading_build_id = !lld
+        && plan.items.iter().find_map(|item| match item {
+            ScriptItem::Data { .. } | ScriptItem::Input { .. } | ScriptItem::Commons { size: 1.., .. } => Some(false),
+            ScriptItem::Synthetic { name } => linker_made
+                .iter()
+                .find(|input| input.name == *name && input.size != 0)
+                .map(|input| input.name == b".note.gnu.build-id" && input.sh_type == bald_elf_types::SHT_NOTE),
+            _ => None,
+        }) == Some(true);
+    if leading_build_id {
+        outsecs[plan.out_sec].sh_type = bald_elf_types::SHT_NOTE;
+        outsecs[plan.out_sec].remember_script_input_type(Some(bald_elf_types::SHT_NOTE));
+    }
     for item in &plan.items {
         if let ScriptItem::Synthetic { name } = item
             && let Some(input) = linker_made.iter().find(|m| m.name == *name)

@@ -153,6 +153,21 @@ pub fn assign_addresses<'link>(
         &mut sections.merge,
         &mut sections.merge_writes,
     )?;
+    let empty_text_cursor = (!options.sections.lld
+        && options.sections.script.is_none()
+        && options.sections.section_start.iter().any(|(name, _)| name == ".text")
+        && !layout.sections.outsecs.iter().any(|s| s.name.as_ref() == b".text" && s.size != 0))
+    .then(|| {
+        let arch = options.sections.arch;
+        let base = options.sections.image_base.unwrap_or_else(|| {
+            if options.sections.pie || options.sections.shared { 0 } else { arch.default_image_base() }
+        });
+        base + if options.sections.headerless {
+            0
+        } else {
+            bald_layout_placement::ehdr_size(arch) + layout.image.phnum * bald_layout_placement::phdr_size(arch)
+        }
+    });
     let prep = prepare_globals(GlobalPrepRequest {
         crossrefs: options.no_cross_refs,
         script: options.sections.script,
@@ -183,6 +198,26 @@ pub fn assign_addresses<'link>(
             .section_start
             .iter()
             .any(|(name, _)| name == ".bss" || name == ".sbss" && options.sections.arch.is_riscv()),
+        data_cursor_placed: empty_text_cursor.is_some()
+            || options.sections.section_start.iter().any(|(name, _)| {
+                name == ".data"
+                    || name == ".rodata"
+                        && (options.sections.lld
+                            || options.sections.script.is_some()
+                            || !bald_layout_segments::empty_rodata_start_ignored(
+                                &layout.sections.outsecs,
+                                &layout.sections.order,
+                                (options.sections.arch, options.sections.magic, options.sections.headerless),
+                            ))
+            }),
+        empty_text_cursor,
+        empty_rodata_cursor: options.sections.control.rodata_segment.filter(|_| {
+            !options.sections.lld
+                && options.sections.script.is_none()
+                && options.sections.control.builtin_separate_code(options.sections.arch, false)
+                    != bald_layout_control::SeparateCode::Off
+                && !layout.sections.outsecs.iter().any(|s| s.name.as_ref() == b".rodata" && s.size != 0)
+        }),
         relro_range: (layout.image.relro_addr, layout.image.relro_addr + layout.image.relro_size),
         empty_data_cursor: bald_layout_user_placement::empty_data::Cursor::new(
             options.sections.arch,

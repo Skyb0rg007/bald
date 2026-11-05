@@ -29,7 +29,8 @@ fn table(groups: &[(&str, bool)]) -> String {
             }
             let bit = 1 << flavor;
             trie[index].exact |= bit;
-            if matches!(kind, 2 | 3) && (!name.ends_with(['=', ':']) || name.ends_with(if coff { ':' } else { '=' })) {
+            let separator = if coff && !name.starts_with("--") { ':' } else { '=' };
+            if matches!(kind, 2 | 3) && (!name.ends_with(['=', ':']) || name.ends_with(separator)) {
                 trie[index].joined |= bit;
             }
             if !coff && matches!(kind, 1 | 3) {

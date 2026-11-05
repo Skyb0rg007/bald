@@ -179,6 +179,7 @@ pub fn mingw_option<'a>(
         _ if guard.is_some() => "",
         "delayload" => "delayload",
         "dependent-load-flag" => "dependentloadflag",
+        "undefined-glob" if pe.lld_mingw => "includeglob",
         "Xlink" => "",
         "functionpadmin" => "functionpadmin",
         _ => return Ok(None),

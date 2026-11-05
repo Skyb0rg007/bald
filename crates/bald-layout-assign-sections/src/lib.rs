@@ -118,6 +118,9 @@ fn order_sections(
             if opts.lld {
                 bald_layout_builtin_order::sort_execute_only(outsecs, &mut order);
             }
+            if opts.lld && script.is_none() && control.separate_code == Some(SeparateCode::Off) && !opts.headerless {
+                bald_layout_builtin_order::sort_read_only_first(outsecs, &mut order);
+            }
             if opts.lld && opts.headerless {
                 order.sort_by_key(|&id| {
                     let flags = outsecs[id].flags;
@@ -578,7 +581,7 @@ pub fn prepare<'link>(
             diagnostics,
             &outsecs,
             &order,
-            opts.magic,
+            (opts.magic, arch, opts.headerless),
             opts.rosegment,
             page,
             opts.section_start,
@@ -692,6 +695,7 @@ pub fn prepare<'link>(
             script_fills,
         )?,
     };
+    let headers_size = adjusted_phnum.map_or(headers_size, |count| ehdr_size(arch) + count * phdr_size(arch));
     if builtin_execute_only {
         bald_layout_segments::execute_only(&mut segments, headers_size);
     }

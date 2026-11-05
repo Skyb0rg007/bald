@@ -1,4 +1,5 @@
 //! Profile-guided and explicit input-section ordering.
+pub mod ppc64;
 
 use anyhow::{Context, Result, ensure};
 use bald_binary_read::FixedRecord;

@@ -19,6 +19,7 @@ fn proof(i: &BuiltinLayout<'_, '_>, version: &[u8]) -> [u8; 16] {
     }
     k.bytes(format!("{:?}", i.control).as_bytes());
     k.bytes(format!("{:?}", i.magic).as_bytes());
+    k.word(i.arch as u64);
     k.bytes(format!("{:?}", i.separate).as_bytes());
     k.word(i.section_start.len() as u64);
     for (name, address) in i.section_start {
@@ -118,7 +119,7 @@ fn restore(bytes: &[u8], i: &mut BuiltinLayout<'_, '_>) -> Option<()> {
     Some(())
 }
 pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> anyhow::Result<()> {
-    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v5"));
+    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v8"));
     if let Some((session, key)) = session.zip(key)
         && let Some(bytes) = session.probe_plan("layout", key)
         && restore(&bytes, &mut input).is_some()
@@ -134,6 +135,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
             segments: input.segments,
             section_start: input.section_start,
             control: input.control,
+            arch: input.arch,
             magic: input.magic,
             now: input.now,
             got_plt_header: input.got_plt_header,
@@ -223,7 +225,7 @@ pub fn positional_snapshot(
         diagnostics,
         outsecs,
         order,
-        magic,
+        (magic, arch, headerless),
         rosegment,
         page,
         section_start,
@@ -285,6 +287,7 @@ pub fn positional_snapshot(
             segments: &mut segments,
             section_start,
             control,
+            arch,
             magic,
             now,
             got_plt_header: arch.got_plt_reserved() * arch.word_size(),
@@ -331,6 +334,7 @@ mod cache_version_tests {
             segments: &mut Vec::new(),
             section_start: &[],
             control: &LayoutControl::default(),
+            arch: bald_elf_types::Arch::X86_64,
             magic: Magic::NMagic,
             now: false,
             got_plt_header: 0,
@@ -350,6 +354,6 @@ mod cache_version_tests {
             relro_start: &mut None,
             relro_end: &mut 0,
         };
-        assert_ne!(proof(&input, b"elf-builtin-addresses-v4"), proof(&input, b"elf-builtin-addresses-v5"));
+        assert_ne!(proof(&input, b"elf-builtin-addresses-v7"), proof(&input, b"elf-builtin-addresses-v8"));
     }
 }

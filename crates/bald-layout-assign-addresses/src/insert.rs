@@ -81,7 +81,7 @@ pub(super) fn assign(
             input.diagnostics,
             outputs,
             input.order,
-            input.magic,
+            (input.magic, input.arch, input.headerless),
             input.rosegment,
             input.page,
             input.section_start,
@@ -110,6 +110,7 @@ pub(super) fn assign(
                 segments: &mut segments,
                 section_start: input.section_start,
                 control: input.control,
+                arch: input.arch,
                 magic: input.magic,
                 now: input.now,
                 got_plt_header: input.arch.got_plt_reserved() * input.arch.word_size(),
@@ -118,13 +119,7 @@ pub(super) fn assign(
                 gnu_insert: (!script.lld).then_some(script),
                 base: &mut base,
                 page: input.page,
-                bss_word: if script.lld {
-                    0
-                } else if input.arch.is_32bit() {
-                    4
-                } else {
-                    8
-                },
+                bss_word: if script.lld { 0 } else { input.arch.word_size() },
                 relro_enabled: input.relro_enabled,
                 headerless: input.headerless,
                 separate: input.separate,

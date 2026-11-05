@@ -11,6 +11,7 @@ use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_extract_demand::DemandScan;
 use bald_resolve_extract_queue::{COMMON_DEF, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_shadows::common_names::Names;
+use bald_resolve_extract_types::demand::{Kind as DemandKind, plugin_references};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_providers::MemberIndex;
 use bald_resolve_lazy_table::{EntryRef, LazyMatch, LazyTable, raise_definition_state};
@@ -71,8 +72,9 @@ pub struct FileSeed<'link, 'table> {
     /// The same from an --as-needed shared library: a reference read before
     /// it binds to it, needing the library, where GNU ld's scan reaches it
     /// before any provider; otherwise only a reference that LTO code
-    /// generation added does.
-    pub codegen_shadows: Vec<EntryRef<'table>>,
+    /// generation added does. The flag identifies a plain default-version
+    /// alias without rescanning a DSO after its seed pass.
+    pub codegen_shadows: Vec<(EntryRef<'table>, bool)>,
     /// The input is a shared library.
     pub dso: bool,
     /// The input is a shared library linked --as-needed: its references
@@ -86,7 +88,7 @@ pub struct FileSeed<'link, 'table> {
     /// provider in GNU ld, are queued.
     pub deferred_commons: Vec<DefinitionSeed<'table>>,
     /// Native reference, COMMON or definition facts for `DemandScan` names.
-    pub demand_hits: Vec<(usize, bald_resolve_extract_demand::DemandKind)>,
+    pub demand_hits: Vec<(usize, DemandKind)>,
 }
 
 pub fn collect_eager_seeds<'link, 'table, T, R>(
@@ -152,6 +154,9 @@ where
                     );
                     if let Some(demand) = demand {
                         demand.note_summary(syms, meta, &mut seed.demand_hits);
+                        if !lld && file.is_plugin_input() {
+                            plugin_references(&mut seed.demand_hits);
+                        }
                     }
                 }
                 ExtractionView::Dso(dso) => {
@@ -693,10 +698,11 @@ fn collect_dso_definitions<'link, 'table>(
     // dynsym state. Publish its definitions at the ordinary input boundary,
     // avoiding an ordinal vector/sort for definition-only providers.
     let ordered = lld && !dso.refs.is_empty();
-    let mut record = |target: EntryRef<'table>, name: &[u8]| {
+    let mut record = |target: EntryRef<'table>, name: &[u8], symbol: Option<&bald_dynamic::DsoSym<'link>>| {
         if ordered {
             seed.ordered_dso.push(
-                DefinitionSeed::shared(lazy, target, REAL_DEF).ordered(dso.definition_index(dso.defs[name]), false),
+                DefinitionSeed::shared(lazy, target, REAL_DEF)
+                    .ordered(dso.definition_index(symbol.unwrap_or_else(|| dso.defs[name])), false),
             );
             return;
         }
@@ -718,7 +724,8 @@ fn collect_dso_definitions<'link, 'table>(
         } else if !dso.as_needed || lld {
             seed.shadows.push(target);
         } else {
-            seed.codegen_shadows.push(target);
+            seed.codegen_shadows
+                .push((target, symbol.unwrap_or_else(|| dso.defs[name]).version.is_some() && !name.contains(&b'@')));
         }
     };
     if bald_performance_policy::extraction::PRODUCTION.parallel_dso_seeds(dso.defs.len(), rayon::current_num_threads())
@@ -731,12 +738,12 @@ fn collect_dso_definitions<'link, 'table>(
             .filter_map(|name| lazy.entry_by_name(name_hash_keys, name).map(|target| (target, *name)))
             .collect();
         for (target, name) in targets {
-            record(target, name);
+            record(target, name, None);
         }
     } else {
-        for name in dso.defs.keys() {
+        for (&name, &symbol) in &dso.defs {
             if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
-                record(target, name);
+                record(target, name, Some(symbol));
             }
         }
     }

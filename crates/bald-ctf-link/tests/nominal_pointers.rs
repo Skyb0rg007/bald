@@ -72,7 +72,7 @@ fn ambiguous_parent_forward_is_not_copied_beside_child_definition() {
 }
 
 #[test]
-fn qualifiers_and_typedefs_keep_nominal_pointer_sharing_without_losing_value_types() {
+fn qualifiers_and_typedefs_share_nominal_values_and_keep_concrete_tags_in_children() {
     for wrapper in
         [Kind::Const(TypeId(1)), Kind::Volatile(TypeId(1)), Kind::Restrict(TypeId(1)), Kind::Typedef(TypeId(1))]
     {
@@ -99,17 +99,17 @@ fn qualifiers_and_typedefs_keep_nominal_pointer_sharing_without_losing_value_typ
             }
         };
         // The input budget includes 15 type references and six bindings.
-        // Synthetic aliases need 24 references internally, but the emitted
-        // shared/private dictionaries need only 20 including their bindings.
+        // Nominal values reuse these wrappers instead of cloning aliases.
         let limits = Limits { max_references: 21, ..Limits::default() };
         let output = merge(vec![make(b"a", 4), make(b"b", 8), make(b"c", 16)], limits).unwrap();
         let parent = &output.entries[0].dictionary;
         assert!(parent.types.iter().any(|ty| ty.name == b"head"));
-        assert_eq!(parent.objects.len(), 3);
-        assert!(parent.objects.iter().all(|binding| !binding.name.ends_with(b"_value")));
+        assert_eq!(parent.objects.len(), 6);
+        assert_eq!(parent.objects.iter().filter(|binding| binding.name.ends_with(b"_value")).count(), 3);
         for child in &output.entries[1..] {
-            assert_eq!(child.dictionary.objects.len(), 1);
-            assert!(child.dictionary.objects[0].ty.0 & CHILD_BIT != 0);
+            assert!(child.dictionary.objects.is_empty());
+            assert_eq!(child.dictionary.types.len(), 1);
+            assert!(matches!(child.dictionary.types[0].kind, Kind::Struct { .. }));
         }
         let linked =
             merge(vec![Input { name: b"again.o".to_vec(), container: output.clone() }], Limits::default()).unwrap();

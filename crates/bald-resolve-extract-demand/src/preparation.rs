@@ -87,8 +87,8 @@ mod tests {
     }
 }
 
-/// Compiler-only helper references become visible at the plugin's trailing
-/// library rescan. IR references retain their original input positions.
+/// Compiler-only references first appear after the initial input scan;
+/// archive shadowing separately follows the generated objects' insertion point.
 #[derive(Clone)]
 pub(super) struct PluginRescan {
     pub inputs: std::ops::Range<usize>,

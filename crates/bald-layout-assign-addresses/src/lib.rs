@@ -1,5 +1,6 @@
 //! Built-in and scripted output address assignment.
 mod insert;
+mod paged;
 mod unpaged;
 use anyhow::Result;
 use bald_address_domains::FileOffset;
@@ -144,6 +145,14 @@ pub fn assign_addresses(
         let regroup =
             !control.ld_lld && script.is_none() && !headerless && magic != Magic::Normal && !section_start.is_empty();
         let original = regroup.then(|| segments.iter().map(|s| (s.first, s.last, s.flags)).collect::<Vec<_>>());
+        let recount = (!control.ld_lld
+            && script.is_none()
+            && magic == Magic::Normal
+            && !headerless
+            && !headers_apart
+            && (!section_start.is_empty() || control.rodata_segment.is_some() || control.ldata_segment.is_some()))
+        .then(|| paged::Headers::new(&segments, outsecs, order, arch, headers_size))
+        .flatten();
         let original_count = segments.len();
         let mut current_headers = headers_size;
         if regroup {
@@ -159,6 +168,7 @@ pub fn assign_addresses(
                     segments: &mut segments,
                     section_start,
                     control,
+                    arch,
                     magic,
                     now,
                     got_plt_header: arch.got_plt_reserved() * arch.word_size(),
@@ -169,10 +179,8 @@ pub fn assign_addresses(
                     page,
                     bss_word: if control.ld_lld || script.is_some_and(|s| s.insert().is_none()) {
                         0
-                    } else if arch.is_32bit() {
-                        4
                     } else {
-                        8
+                        arch.word_size()
                     },
                     relro_enabled,
                     headerless,
@@ -186,21 +194,31 @@ pub fn assign_addresses(
                 },
                 reuse,
             )?;
-            let Some(original) = &original else {
+            let (next, planned_headers) = if let Some(original) = &original {
+                let next = unpaged::groups(original, outsecs, order, page, section_start);
+                let count = (headers_size - bald_layout_placement::ehdr_size(arch))
+                    / bald_layout_placement::phdr_size(arch)
+                    - original_count as u64
+                    + next.len() as u64;
+                let planned_headers =
+                    bald_layout_placement::ehdr_size(arch) + count * bald_layout_placement::phdr_size(arch);
+                adjusted_phnum = Some(count);
+                if unpaged::same(&segments, &next) && current_headers == planned_headers {
+                    break;
+                }
+                (next, planned_headers)
+            } else if let Some(recount) = &recount {
+                bald_layout_segments::omit_empty_loads(&mut segments, outsecs, order, &mut off, current_headers);
+                let (count, planned_headers) = recount.settled(segments.len());
+                adjusted_phnum = Some(count);
+                if current_headers == planned_headers {
+                    break;
+                }
+                (recount.restart(outsecs), planned_headers)
+            } else {
                 break;
             };
-            let next = unpaged::groups(original, outsecs, order, page, section_start);
-            let count = (headers_size - bald_layout_placement::ehdr_size(arch))
-                / bald_layout_placement::phdr_size(arch)
-                - original_count as u64
-                + next.len() as u64;
-            let planned_headers =
-                bald_layout_placement::ehdr_size(arch) + count * bald_layout_placement::phdr_size(arch);
-            adjusted_phnum = Some(count);
-            if unpaged::same(&segments, &next) && current_headers == planned_headers {
-                break;
-            }
-            anyhow::ensure!(attempt <= original_count, "unpaged LOAD grouping did not converge");
+            anyhow::ensure!(attempt <= original_count, "LOAD header planning did not converge");
             current_headers = planned_headers;
             segments = next;
             base = inputs_base;
@@ -210,7 +228,7 @@ pub fn assign_addresses(
             relro_end = 0;
         }
         if !control.ld_lld && script.is_none() {
-            bald_layout_segments::omit_empty_loads(&mut segments, outsecs, order, &mut off, headers_size);
+            bald_layout_segments::omit_empty_loads(&mut segments, outsecs, order, &mut off, current_headers);
         }
         match script {
             Some(sc) => {

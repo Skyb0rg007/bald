@@ -250,7 +250,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
             b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
             b"__global_pointer$" => self.prep.gp_anchor,
-            b".TOC." => self.layout.synthetic.got_addr + 0x8000,
+            b".TOC." => {
+                let got = self.layout.synthetic.got_addr;
+                let toc = (!self.lld).then(|| self.bounds(b".toc", false).0).filter(|&toc| toc != 0);
+                bald_elf_ppc64::toc_pointer(got, toc, self.lld)
+            }
             b"_SDA_BASE_" => match self.bounds(b".sdata", false).0 {
                 0 => 0,
                 sdata => sdata + 0x8000,

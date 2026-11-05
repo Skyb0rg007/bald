@@ -13,8 +13,8 @@ use bald_elf_types::{
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_records::{GnuProperty, Veneer};
 use bald_layout_script_types::ScriptWrite;
-use bald_layout_types::IfuncSections;
 use bald_layout_types::OutputRelocationSection;
+use bald_layout_types::{IfuncSections, Layout};
 use bald_output_build::DebugBlob;
 use bald_output_bytes::copy_bytes;
 use bald_x86_retpoline::{write_i386_iplt_stub, write_x86_64_iplt_stub};
@@ -54,7 +54,24 @@ pub struct VeneerLayout<'a> {
     pub arm_thunks: bald_elf_arm::branch::ThunkStyle,
 }
 
-impl VeneerLayout<'_> {
+impl<'a> VeneerLayout<'a> {
+    pub fn of(layout: &'a Layout<'_>) -> Self {
+        Self {
+            ppc64_toc: layout.synthetic.ppc64_toc,
+            ppc64_power10_stubs: layout.target.ppc64_power10_stubs,
+            outsecs: &layout.sections.outsecs,
+            veneers: &layout.relocations.veneers,
+            patches: &layout.relocations.erratum_patches,
+            arch: layout.target.arch,
+            arm_thunks: bald_elf_arm::branch::ThunkStyle::new(
+                layout.target.arm_cpu_arch,
+                layout.target.arm_m_profile,
+                layout.image.pie || layout.dynamic.shared || layout.target.arm.pic_veneer,
+            )
+            .without_literals(layout.sections.outsecs.iter().any(|s| s.flags & 0x2000_0000 != 0)),
+        }
+    }
+
     /// Bytes `write` writes for `veneer`: code fill, which runs beside it,
     /// must leave exactly these alone.
     #[expect(clippy::wildcard_enum_match_arm)]
@@ -616,7 +633,7 @@ pub fn write_auxiliary(
     emit_relocs: &[OutputRelocationSection],
     script_writes: &[ScriptWrite],
 ) -> anyhow::Result<()> {
-    write_auxiliary_remapped(out, arch, outsecs, emit_relocs, script_writes, None)
+    write_auxiliary_remapped(out, arch, outsecs, emit_relocs, script_writes, None, None)
 }
 
 type ExidxOffsets = Vec<(u64, Option<u64>)>;
@@ -628,6 +645,7 @@ pub fn write_auxiliary_remapped(
     emit_relocs: &[OutputRelocationSection],
     script_writes: &[ScriptWrite],
     offsets: Option<&std::sync::Mutex<ExidxOffsets>>,
+    stubs: Option<VeneerLayout<'_>>,
 ) -> anyhow::Result<()> {
     let offsets = offsets.filter(|_| arch.is_arm()).map(|m| m.lock().unwrap());
     for relocations in emit_relocs {
@@ -672,6 +690,31 @@ pub fn write_auxiliary_remapped(
         }
     }
 
+    // Linker-owned code is not a script hole, including a reservation before
+    // an empty input. Use the writer's actual extents on every architecture.
+    let mut reserved = stubs.map_or_else(Vec::new, |layout| {
+        let veneers = layout.veneers.iter().filter_map(|veneer| {
+            let at = veneer_offset(outsecs, veneer)?;
+            Some((at, at + layout.veneer_len(veneer) as usize))
+        });
+        let patches = layout.patches.iter().filter_map(|patch| {
+            let at = offset_in(outsecs, patch.section, patch.stub)?;
+            Some((at, at + layout.patch_len(patch) as usize))
+        });
+        veneers.chain(patches).collect::<Vec<_>>()
+    });
+    reserved.sort_unstable();
+    let mut count = 0;
+    for index in 0..reserved.len() {
+        let range = reserved[index];
+        if count != 0 && range.0 <= reserved[count - 1].1 {
+            reserved[count - 1].1 = reserved[count - 1].1.max(range.1);
+        } else {
+            reserved[count] = range;
+            count += 1;
+        }
+    }
+    reserved.truncate(count);
     for write in script_writes {
         let section = &outsecs[write.out_sec];
         if section.is_nobits() || write.pattern.is_empty() {
@@ -685,20 +728,36 @@ pub fn write_auxiliary_remapped(
         // Stored in target order: data values turned for a big-endian
         // target, fill patterns most significant byte first everywhere.
         let pattern = &write.pattern;
-        let table = &mut out[start..end];
-        if pattern.len() == 1 {
-            table.fill(pattern[0]);
-            continue;
+        let mut at = start;
+        let first = reserved.partition_point(|&(_, end)| end <= start);
+        for &(from, to) in &reserved[first..] {
+            if from >= end {
+                break;
+            }
+            if from > at {
+                fill_pattern(&mut out[at..from], pattern, (at - start) % pattern.len());
+            }
+            at = at.max(to).min(end);
         }
-        let mut filled = pattern.len().min(table.len());
-        table[..filled].copy_from_slice(&pattern[..filled]);
-        while filled < table.len() {
-            let count = filled.min(table.len() - filled);
-            table.copy_within(..count, filled);
-            filled += count;
-        }
+        fill_pattern(&mut out[at..end], pattern, (at - start) % pattern.len());
     }
     Ok(())
+}
+
+fn fill_pattern(table: &mut [u8], pattern: &[u8], phase: usize) {
+    if pattern.len() == 1 {
+        table.fill(pattern[0]);
+        return;
+    }
+    let mut filled = pattern.len().min(table.len());
+    let first = filled.min(pattern.len() - phase);
+    table[..first].copy_from_slice(&pattern[phase..phase + first]);
+    table[first..filled].copy_from_slice(&pattern[..filled - first]);
+    while filled < table.len() {
+        let count = filled.min(table.len() - filled);
+        table.copy_within(..count, filled);
+        filled += count;
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! Claim IR, settle plugin symbols and integrate generated native objects.
 #![cfg_attr(windows, allow(dead_code))]
+mod initial_bindings;
 pub mod summaries;
 use anyhow::Result;
 use bald_dynamic::DsoRefKind;
@@ -595,7 +596,7 @@ pub fn run<'link: 'options, 'options>(
         bald_lto_symbols::order::retain_members(storage, &mut raw, &selection.live, &selection.extracted)?;
     }
     let ClaimedInputs {
-        kept,
+        mut kept,
         kept_positions,
         claimed,
         claimed_member,
@@ -641,6 +642,9 @@ pub fn run<'link: 'options, 'options>(
         }
     }
     let (lto_references, mut lto_undefined) = strong_references(&claimed);
+    if !options.symbols.extraction.ld_lld {
+        initial_bindings::preserve(&mut kept, &lto_references);
+    }
     if options.symbols.extraction.ld_lld {
         for name in options.symbols.wrap {
             if claimed

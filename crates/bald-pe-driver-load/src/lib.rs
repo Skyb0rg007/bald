@@ -254,6 +254,7 @@ pub fn load<'link>(
             let _ = mmap_input(input_context, path);
         }
     }
+    input_context.note_dependency_inputs(paths.iter().map(|path| path.as_path()));
     let staged = load_unique_inputs(&paths, |path| mmap_input(input_context, path))?;
     let mut datas = staged.data;
     let same_bytes = if pe_args.lld_link || request.ld_lld {

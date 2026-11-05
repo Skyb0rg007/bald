@@ -777,6 +777,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &self.overlay,
             (vma_region, lma_region),
             (inputs.lld, in_overlay),
+            self.outsecs[section].perm(),
         );
         pass::warn_inherited_backwards(
             script,

@@ -285,6 +285,7 @@ fn apply_relocations_loop<
     let debug_tombstones = if LLD_DEBUG { bald_output_debug_relocs::Tombstones::new(obj, layout, job) } else { None };
     let dtp_relocs = tls::DtpRelocations::new(layout.arch);
     let mut twins = bald_output_apply_routing::KeptTwinCache::new(obj, layout, job);
+    let mut discarded_location = false;
     let mut i = 0;
     let mut aarch64_plt = (usize::MAX, None);
     let mut decoded = std::mem::MaybeUninit::uninit();
@@ -368,6 +369,7 @@ fn apply_relocations_loop<
         }
         if value == 0 && !is_merge {
             if symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0 {
+                discarded_location = true;
                 if unallocated {
                     if let Some(tombstone) = tombstone {
                         match twins.find(sym_idx, rela.r_offset)? {
@@ -692,6 +694,18 @@ fn apply_relocations_loop<
         )? {
             i += 1;
         }
+    }
+    if discarded_location
+        && unallocated
+        && !layout.lld
+        && matches!(obj.section_name(&obj.sections[shndx]), b".debug_loc" | b".zdebug_loc")
+    {
+        bald_output_debug_relocs::preserve_locations(
+            layout,
+            src,
+            dst,
+            relas.iter().filter(|r| r.rtype() != R_X86_64_NONE).map(|r| r.r_offset),
+        );
     }
     Ok(())
 }

@@ -34,6 +34,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
     state: State<'_, 'arg>,
 ) -> Result<bool> {
     match arg {
+        "--toc-sort" | "--no-toc-sort" => {
+            state.elf_layout.control.no_toc_sort = arg == "--no-toc-sort";
+            return Ok(true);
+        }
         "--split-stack-adjust-size" => {
             let value = bald_args_values::required_value(argv, arg)?;
             value.parse::<u64>().map_err(|_| anyhow::anyhow!("invalid split-stack adjustment: {value}"))?;

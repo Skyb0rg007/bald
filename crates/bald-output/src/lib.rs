@@ -225,6 +225,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 merge: &layout.sections.merge,
                 got: &layout.synthetic.got,
                 got_addr: layout.synthetic.got_addr,
+                ppc64_toc: layout.synthetic.ppc64_toc,
                 got_sec: layout.synthetic.got_sec,
                 interp_sec: layout.synthetic.interp_phdr,
                 ifuncs: (&layout.synthetic.iplt, &layout.synthetic.iplt_resolvers),
@@ -376,6 +377,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     &layout.relocations.emit_relocs,
                     &layout.script.script_writes,
                     prepared.as_ref().map(|p| &p.arm_relocation_offsets),
+                    (!layout.script.script_writes.is_empty()
+                        && (!layout.relocations.veneers.is_empty() || !layout.relocations.erratum_patches.is_empty()))
+                    .then(|| bald_output_synthetic::VeneerLayout::of(layout)),
                 );
             }
             if content_res.is_ok() && dyn_eh_res.is_ok() {

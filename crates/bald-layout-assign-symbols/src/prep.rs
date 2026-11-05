@@ -187,6 +187,9 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub lld: bool,
     pub ldata_segment: Option<u64>,
     pub bss_placed: bool,
+    pub data_cursor_placed: bool,
+    pub empty_text_cursor: Option<u64>,
+    pub empty_rodata_cursor: Option<u64>,
     pub empty_data_cursor: bald_layout_user_placement::empty_data::Cursor,
     pub empty_data_alignment: u64,
     pub empty_data_skew: bool,
@@ -220,6 +223,9 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         lld,
         ldata_segment,
         bss_placed,
+        data_cursor_placed,
+        empty_text_cursor,
+        empty_rodata_cursor,
         empty_data_cursor,
         empty_data_alignment,
         empty_data_skew,
@@ -267,7 +273,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                 }))
     };
     let file = image.iter().rfind(initialized);
-    let mut file_backed_end = file.map_or(base, end_of);
+    let mut file_backed_end = file.map_or(empty_text_cursor.unwrap_or(base), end_of);
     let bss = by_name.get(b".bss".as_slice()).map(|section| &outsecs[*section]);
     let missing_data_cursor = if !lld
         && script.is_none_or(|s| s.insert().is_some())
@@ -299,23 +305,48 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                             && (position < data1_statement || position == data1_statement && !after)
                     }))
         });
-    let virtual_empty_data = empty_data && !lld && script.is_none();
+    let real_bss = image.iter().any(|section| section.is_nobits() && section.flags & bald_elf_types::SHF_WRITE != 0);
+    let virtual_empty_data = empty_data && !lld && script.is_none() && (!real_bss || data_cursor_placed || bss_placed);
+    let rodata_bounds = empty_rodata_cursor
+        .filter(|_| empty_data && file.is_none_or(|s| s.flags & SHF_EXECINSTR != 0))
+        .map(|address| empty_data_cursor.bounds(address, bald_elf_types::PF_R, bss.map_or(1, |s| s.align)));
     if virtual_empty_data {
         // Empty -Tdata descriptions move their successor, not the preceding
         // _edata assignment. A zero-size output may still have address zero.
-        (file_backed_end, bss_start) = empty_data_cursor.bounds(
-            file_backed_end.max(relro_range.1),
-            file.map_or(0, |s| s.perm_for(false)),
-            bss.map_or(1, |s| s.align),
-        );
+        (file_backed_end, bss_start) = rodata_bounds.unwrap_or_else(|| {
+            empty_data_cursor.bounds(
+                file_backed_end.max(relro_range.1),
+                file.map_or(
+                    if empty_text_cursor.is_some() { bald_elf_types::PF_R | bald_elf_types::PF_X } else { 0 },
+                    |s| s.perm_for(false),
+                ),
+                bss.map_or(1, |s| s.align),
+            )
+        });
     } else if empty_data {
-        file_backed_end = by_name.get(b".data1".as_slice()).or_else(|| by_name.get(b".data".as_slice())).map_or(
-            bss_start,
-            |section| {
-                let section = &outsecs[*section];
-                section.addr + section.size
-            },
-        );
+        file_backed_end = if !lld && script.is_none() && file.is_some() {
+            empty_data_cursor
+                .bounds(
+                    file_backed_end.max(relro_range.1),
+                    file.map_or(0, |s| s.perm_for(false)),
+                    bss.map_or(1, |s| s.align),
+                )
+                .0
+                .min(bss_start)
+        } else if !lld && script.is_none() {
+            bss_start
+        } else {
+            by_name.get(b".data1".as_slice()).or_else(|| by_name.get(b".data".as_slice())).map_or(
+                bss_start,
+                |section| {
+                    let section = &outsecs[*section];
+                    section.addr + section.size
+                },
+            )
+        };
+        if let Some((logical_end, _)) = rodata_bounds {
+            file_backed_end = logical_end;
+        }
     }
     if !lld && bss_placed && !virtual_empty_data && script.is_none_or(|s| s.insert().is_some()) {
         bss_start = file_backed_end;
@@ -364,7 +395,12 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // End of the executable region, for the traditional etext/_etext/__etext:
     // the last of the first run of code sections.
     let is_exec = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0 && (!lld || ordinary(s));
-    let exec_end = image.iter().skip_while(|s| !is_exec(s)).take_while(|s| is_exec(s)).last().map_or(base, end_of);
+    let exec_end = image
+        .iter()
+        .skip_while(|s| !is_exec(s))
+        .take_while(|s| is_exec(s))
+        .last()
+        .map_or_else(|| empty_text_cursor.map_or(base, |cursor| empty_data_cursor.text_end(cursor)), end_of);
     let owner = |section: Option<&&OutputSection>| {
         section.and_then(|section| {
             outsecs

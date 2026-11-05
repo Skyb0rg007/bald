@@ -81,7 +81,7 @@ fn functions(name: &[u8], size: u64) -> Input {
 }
 
 #[test]
-fn function_signatures_cite_nominal_structs_while_aggregate_members_keep_layouts() {
+fn signatures_and_members_cite_nominal_tags_while_conflicting_outer_layouts_stay_private() {
     let output = merge(vec![functions(b"a", 4), functions(b"b", 8)], Limits::default()).unwrap();
     let parent = &output.entries[0].dictionary;
     assert_eq!(parent.functions.len(), 4);
@@ -97,8 +97,9 @@ fn function_signatures_cite_nominal_structs_while_aggregate_members_keep_layouts
         let dictionary = &entry.dictionary;
         let box_type = dictionary.types.iter().find(|ty| ty.name == b"box").unwrap();
         let Kind::Struct { members, .. } = &box_type.kind else { panic!() };
-        assert_ne!(members[0].ty.0 & CHILD_BIT, 0);
-        assert!(matches!(dictionary.types[(members[0].ty.0 & !CHILD_BIT) as usize - 1].kind, Kind::Struct { .. }));
+        assert_eq!(members[0].ty.0 & CHILD_BIT, 0);
+        assert_eq!(parent.types[members[0].ty.0 as usize - 1].kind, Kind::Forward { kind: 6 });
+        assert!(dictionary.types.iter().any(|ty| ty.name == b"s" && matches!(ty.kind, Kind::Struct { .. })));
     }
     let again = merge(vec![Input { name: b"again.o".to_vec(), container: output.clone() }], Limits::default()).unwrap();
     assert_eq!(again, output);
@@ -217,7 +218,7 @@ fn recursive_typedef_arguments_terminate_when_other_functions_need_nominal_forwa
 }
 
 #[test]
-fn generated_nominal_aliases_never_vote_for_the_most_common_typedef_definition() {
+fn nominal_typedefs_count_only_source_occurrences_for_ordinary_name_majorities() {
     let mut inputs = Vec::new();
     for (index, size) in [4, 8, 16].into_iter().enumerate() {
         inputs.push(unit(
@@ -233,7 +234,7 @@ fn generated_nominal_aliases_never_vote_for_the_most_common_typedef_definition()
             },
         ));
     }
-    for name in [b"a", b"b"] {
+    for name in [b"a", b"b", b"c", b"d"] {
         inputs.push(unit(
             name,
             Dictionary {
@@ -251,5 +252,5 @@ fn generated_nominal_aliases_never_vote_for_the_most_common_typedef_definition()
     let alias = parent.types.iter().find(|ty| ty.name == b"T").unwrap();
     let Kind::Typedef(target) = alias.kind else { panic!() };
     assert_eq!(parent.types[target.0 as usize - 1].name, b"short");
-    assert_eq!(parent.objects.len(), 2);
+    assert_eq!(parent.objects.len(), 4);
 }

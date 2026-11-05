@@ -74,7 +74,7 @@ impl Reuse {
             return None;
         }
         let mut key = Key::default();
-        key.bytes(b"elf-section-transform-v7");
+        key.bytes(b"elf-section-transform-v8");
         key.word(layout.arch as u64);
         if layout.lld && matches!(layout.arch, Arch::Arm | Arch::ArmBe) {
             key.word(layout.segments.len() as u64);

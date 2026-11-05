@@ -18,6 +18,7 @@ pub struct Attempt {
     gc: bool,
     relax: bool,
     lld: bool,
+    dead_reloc: Vec<(String, u64)>,
     /// Why the in-place patch declined, for `--stats`.
     miss: FastRelinkMiss,
     stats: bool,
@@ -126,6 +127,7 @@ pub fn prepare(
         gc: elf.layout.gc_sections,
         relax: elf.optimization.relax,
         lld: elf.linking.ld_lld,
+        dead_reloc: elf.linking.z_flags.dead_reloc.clone(),
         miss: *miss,
         stats: args.common.stats,
         required: required.clone(),
@@ -272,7 +274,8 @@ pub fn run(
     if attempt.lld {
         ctf::unchanged(&parsed.elf, loaded, &changed)?;
     }
-    let options = Options { gc: attempt.gc, relax: attempt.relax, lld: attempt.lld, unused };
+    let options =
+        Options { gc: attempt.gc, relax: attempt.relax, lld: attempt.lld, dead_reloc: &attempt.dead_reloc, unused };
     let mut patched = bald_elf_replace::patch(image, state.clone(), &changed, &options, loaded.generation)?;
     if !attempt.lld {
         let ctf_inputs: Vec<_> = changed.iter().map(|input| (input.key.as_str(), input.object.elf.data)).collect();

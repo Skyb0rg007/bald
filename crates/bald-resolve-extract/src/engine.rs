@@ -150,6 +150,11 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         Vec::new()
     };
     if lto.count != 0 {
+        if !ld_lld {
+            for seed in &mut file_seeds[lto.start..lto.start + lto.count] {
+                bald_resolve_extract_types::demand::plugin_references(&mut seed.demand_hits);
+            }
+        }
         let seed = &mut file_seeds[lto.start];
         for name in lto.undefined {
             let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
@@ -222,7 +227,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                     }
                 } else if !lto.library_rescan.map_or_else(
                     || shadows.hides(&entry, index, lazy.order()),
-                    |boundary| shadows.hides_plugin_reference(&entry, boundary),
+                    |_| shadows.hides_plugin_reference(&entry, lto.start + lto.count),
                 ) {
                     entry.after_provider = true;
                     codegen.queue.push(entry);

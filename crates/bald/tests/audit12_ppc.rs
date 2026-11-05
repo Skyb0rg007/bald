@@ -186,3 +186,64 @@ fn ppc64_small_model_toc_sections_are_placed_before_medium_model_ones() {
         assert_eq!(code, 42, "bald-linked program read the wrong TOC entry");
     }
 }
+
+/// A small-model relocation in writable data still constrains the TOC order.
+#[test]
+fn ppc64_non_executable_toc16_relocations_keep_the_small_toc_first() {
+    if !have(AS) {
+        eprintln!("skipping: {AS} not installed");
+        return;
+    }
+    let t = TestDir::new();
+    let big =
+        assemble(&t, "big-data-toc", ".abiversion 2\n.section .toc,\"aw\",@progbits\n.rept 9000\n.quad 0\n.endr\n");
+    let small = assemble(
+        &t,
+        "small-data-toc",
+        ".abiversion 2\n.text\n.globl _start\n_start:\nli 3,42\nli 0,1\nsc\n\
+         .data\n.short .Lslot@toc\n.section .toc,\"aw\",@progbits\n.Lslot:\n.quad 42\n",
+    );
+    let reference = reference_lld_path(Flavor::LdLld);
+    let linkers = [
+        ("gnu", PathBuf::from(GNU_LD)),
+        ("lld", reference),
+        ("bald-gnu", bald_as(&t, "ld")),
+        ("bald-lld", bald_as(&t, "ld.lld")),
+    ];
+    for (name, linker) in linkers {
+        if !have(linker.to_str().unwrap()) {
+            continue;
+        }
+        for (order, inputs) in [("inversion", [&big, &small]), ("already-ordered", [&small, &big])] {
+            let exe = t.path(&format!("{name}-{order}.exe"));
+            let out = output(Command::new(&linker).args(inputs).arg("-o").arg(&exe));
+            assert!(out.status.success(), "{name} {order}: {}", describe(&out));
+            if let Some(code) = run(&exe) {
+                assert_eq!(code, 42, "{name} {order}");
+            }
+        }
+    }
+}
+
+/// The TOC16 halfword must fit even when no enclosing instruction is present.
+#[test]
+fn ppc64_data_toc16_rejects_a_truncated_halfword() {
+    if !have(AS) {
+        eprintln!("skipping: {AS} not installed");
+        return;
+    }
+    let t = TestDir::new();
+    let object = assemble(
+        &t,
+        "truncated-data-toc",
+        ".abiversion 2\n.text\n.globl _start\n_start:\nli 3,42\nli 0,1\nsc\n\
+         .data\n.Lfield:\n.byte 0\n.reloc .Lfield,R_PPC64_TOC16,.Lslot\n\
+         .section .toc,\"aw\",@progbits\n.Lslot:\n.quad 42\n",
+    );
+    for driver in ["ld", "ld.lld"] {
+        let out = output(Command::new(bald_as(&t, driver)).arg(&object).arg("-o").arg(t.path("bad.exe")));
+        assert!(!out.status.success(), "{driver} accepted a one-byte TOC16 field");
+        let message = describe(&out);
+        assert!(message.contains("R_PPC64_TOC16") && message.contains("out-of-bounds"), "{message}");
+    }
+}

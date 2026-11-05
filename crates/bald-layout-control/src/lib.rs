@@ -77,6 +77,8 @@ pub struct LayoutControl {
     pub linker_version: bool,
     /// GNU NMAGIC retains default-script RELRO placement without a RELRO header.
     pub nmagic_relro: bool,
+    /// GNU `--no-toc-sort` preserves command-line order of PPC64 TOC inputs.
+    pub no_toc_sort: bool,
     /// `--section-order=ORDER`: the whole allocated image, in order.
     pub section_order: Vec<OrderToken>,
     /// `--section-align=SECTION=ALIGN`, later entries overriding earlier.

@@ -15,6 +15,7 @@ use bald_dynamic::{DsoRef, DsoRefKind, DsoSym, SharedObject};
 use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
+use bald_resolve_extract_types::demand::{FirstSeen, Kind as DemandKind, plugin_references};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::name_confirm;
@@ -22,15 +23,6 @@ use bald_resolve_types::name_confirm;
 mod preparation;
 
 const NOWHERE: usize = usize::MAX;
-
-#[derive(Clone, Copy)]
-pub enum DemandKind {
-    Reference,
-    WeakDefinition,
-    StrongDefinition,
-    Common,
-}
-const _: [(); 16] = [(); std::mem::size_of::<(usize, DemandKind)>()];
 
 /// For each --as-needed shared library at the ascending input indices
 /// `libraries`, whether the link keeps it given the inputs `live` now.
@@ -156,16 +148,6 @@ impl Interest {
     }
 }
 
-/// Where the live regular inputs first reference (strongly) and first
-/// define each name of interest.
-#[derive(Clone)]
-struct FirstSeen {
-    reference: Vec<usize>,
-    definition: Vec<usize>,
-    common: Vec<usize>,
-    strong_definition: Vec<usize>,
-}
-
 /// One scan of the regular inputs for the names some --as-needed libraries
 /// define. A drain only makes more inputs live, so a later question about
 /// the same libraries scans just the members it extracted.
@@ -271,6 +253,7 @@ impl DemandScan {
             libraries,
             seen: FirstSeen {
                 reference: vec![NOWHERE; interest.slots.len()],
+                plugin_reference: Vec::new(),
                 definition: vec![NOWHERE; interest.slots.len()],
                 common: vec![NOWHERE; interest.slots.len()],
                 strong_definition: vec![NOWHERE; interest.slots.len()],
@@ -312,6 +295,7 @@ impl DemandScan {
             slots: self.slots.clone(),
             seen: FirstSeen {
                 reference: vec![NOWHERE; slots],
+                plugin_reference: Vec::new(),
                 definition: vec![NOWHERE; slots],
                 common: vec![NOWHERE; slots],
                 strong_definition: vec![NOWHERE; slots],
@@ -369,6 +353,7 @@ impl DemandScan {
             libraries,
             seen: FirstSeen {
                 reference: vec![NOWHERE; interest.slots.len()],
+                plugin_reference: Vec::new(),
                 definition: vec![NOWHERE; interest.slots.len()],
                 common: vec![NOWHERE; interest.slots.len()],
                 strong_definition: vec![NOWHERE; interest.slots.len()],
@@ -400,7 +385,6 @@ impl DemandScan {
         let limit = self.scanned.len();
         self.scanned.copy_from_slice(&live[..limit]);
     }
-
     fn merge(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
         if self.plugin_rescan.is_some() {
             self.merge_impl::<true>(hits);
@@ -409,41 +393,36 @@ impl DemandScan {
         }
     }
     fn merge_impl<const LATE: bool>(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
-        for (file, hits) in hits.enumerate() {
+        for (file, hits) in hits.enumerate().filter(|(_, hits)| !hits.is_empty()) {
+            let policy = self.plugin_rescan.as_ref().filter(|policy| LATE && policy.inputs.contains(&file));
             for (slot, kind) in hits {
-                let first = if matches!(kind, DemandKind::Reference) {
-                    &mut self.seen.reference[slot]
-                } else {
-                    &mut self.seen.definition[slot]
-                };
-                let at = if LATE {
-                    self.plugin_rescan
-                        .as_ref()
-                        .filter(|policy| {
-                            matches!(kind, DemandKind::Reference)
-                                && policy.inputs.contains(&file)
-                                && !policy.original.contains(&slot)
-                        })
-                        .map_or(file, |policy| policy.boundary)
-                } else {
-                    file
+                let (first, at) = match kind {
+                    DemandKind::Reference => (&mut self.seen.reference[slot], file),
+                    DemandKind::PluginReference => {
+                        if self.seen.plugin_reference.is_empty() {
+                            self.seen.plugin_reference.resize(self.seen.reference.len(), NOWHERE);
+                        }
+                        let at = policy.filter(|policy| !policy.original.contains(&slot)).map_or(file, |p| p.boundary);
+                        (&mut self.seen.plugin_reference[slot], at)
+                    }
+                    DemandKind::WeakDefinition | DemandKind::StrongDefinition | DemandKind::Common => {
+                        (&mut self.seen.definition[slot], file)
+                    }
                 };
                 *first = (*first).min(at);
                 let first = match kind {
                     DemandKind::Common => &mut self.seen.common[slot],
                     DemandKind::StrongDefinition => &mut self.seen.strong_definition[slot],
-                    DemandKind::Reference | DemandKind::WeakDefinition => continue,
+                    DemandKind::Reference | DemandKind::PluginReference | DemandKind::WeakDefinition => continue,
                 };
                 *first = (*first).min(file);
             }
         }
     }
-
     fn position(&self, library: usize) -> Option<usize> {
         self.libraries.binary_search(&library).ok()
     }
 }
-
 struct Demand<'a, T> {
     name_hash_keys: &'a NameHashKeys,
     files: &'a [T],
@@ -458,48 +437,79 @@ struct Demand<'a, T> {
     /// reference it, built on first use.
     strong_referrers: Option<FxHashMap<&'a [u8], Vec<usize>>>,
 }
-
 /// What `demanded` needs of one library beyond the evolving kept set.
 struct Candidates<'link> {
-    /// Its definitions, in table order, whose first-seen positions allow a
-    /// regular reference or COMMON demand.
+    /// Definitions in table order whose positions allow reference or COMMON demand.
     guarded: Vec<(&'link [u8], &'link DsoSym<'link>, usize)>,
-    /// The earlier shared libraries (ascending) that strongly reference a
-    /// name it defines that no regular input before it defines: those
-    /// `demanded_by_shared` follows (its `leaves`).
+    /// Earlier shared libraries (ascending) referring to otherwise undefined
+    /// names here: the `leaves` followed by `demanded_by_shared`.
     referrers: Vec<usize>,
 }
-
 impl<'link> Candidates<'link> {
     fn of(
         seen: &FirstSeen,
         index: &FxHashMap<&[u8], Vec<usize>>,
+        (keys, interest): (&NameHashKeys, &Interest),
+        (library, boundary): (usize, usize),
+        dso: &SharedObject<'link>,
+        slots: &[usize],
+    ) -> Self {
+        if seen.plugin_reference.is_empty() {
+            Self::of_impl::<false>(seen, index, (keys, interest), (library, boundary), dso, slots)
+        } else {
+            Self::of_impl::<true>(seen, index, (keys, interest), (library, boundary), dso, slots)
+        }
+    }
+    fn of_impl<const PLUGIN: bool>(
+        seen: &FirstSeen,
+        index: &FxHashMap<&[u8], Vec<usize>>,
+        (keys, interest): (&NameHashKeys, &Interest),
         (library, boundary): (usize, usize),
         dso: &SharedObject<'link>,
         slots: &[usize],
     ) -> Self {
         let guarded = (dso.defs.iter().zip(slots))
-            .filter(|&((_, symbol), &slot)| {
-                seen.reference[slot] < boundary && seen.definition[slot] >= library
+            .filter(|&((&name, symbol), &slot)| {
+                (seen.reference[slot] < boundary
+                    || PLUGIN
+                        && seen
+                            .plugin_reference
+                            .get(slot)
+                            .is_some_and(|&at| at < boundary && (symbol.version.is_none() || name.contains(&b'@'))))
+                    && seen.definition[slot] >= library
                     || seen.common[slot] < boundary
                         && dso.displaces_common(symbol)
                         && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { boundary }
             })
             .map(|((&name, &symbol), &slot)| (name, symbol, slot))
             .collect();
-        let mut referrers: Vec<usize> = (dso.defs.keys().zip(slots))
-            .filter(|&(_, &slot)| seen.definition[slot] >= library)
-            .filter_map(|(name, _)| index.get(name))
-            .flatten()
-            .copied()
-            .filter(|&other| other < boundary && other != library)
-            .collect();
+        let mut referrers: Vec<usize> = if index.len() < dso.defs.len() {
+            let mut referrers = Vec::new();
+            for (&name, libraries) in index {
+                // Raw names recover the same Interest slots without replaying wraps.
+                if dso.defs.contains_key(name)
+                    && interest
+                        .find(name_confirm(keys, name), name.len())
+                        .is_some_and(|slot| seen.definition[slot] >= library)
+                {
+                    referrers.extend(libraries.iter().copied().filter(|&other| other < boundary && other != library));
+                }
+            }
+            referrers
+        } else {
+            (dso.defs.keys().zip(slots))
+                .filter(|&(_, &slot)| seen.definition[slot] >= library)
+                .filter_map(|(name, _)| index.get(name))
+                .flatten()
+                .copied()
+                .filter(|&other| other < boundary && other != library)
+                .collect()
+        };
         referrers.sort_unstable();
         referrers.dedup();
         Self { guarded, referrers }
     }
 }
-
 impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     fn boundary(&self, library: usize) -> usize {
         if self.rescan_groups { group_limit(self.files, library) } else { library }
@@ -510,13 +520,11 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
         }
     }
-
     /// Whether the link keeps the shared library at `index`, as far as it is
     /// known: an --as-needed one not asked yet is taken as dropped.
     fn kept(&self, index: usize, dso: &SharedObject<'_>) -> bool {
         !dso.as_needed || self.known.get(&index).copied().unwrap_or(false)
     }
-
     fn evaluate(&mut self, libraries: &[usize], cache: Option<&mut Option<DemandScan>>) {
         let mut asked = Vec::new();
         let mut dsos = Vec::new();
@@ -577,13 +585,14 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         // definitions that pass them, and its earlier strong referrers, in
         // parallel; the rounds below then visit only those.
         let boundaries: Vec<usize> = asked.iter().map(|&library| self.boundary(library)).collect();
+        let keys = self.name_hash_keys;
         let referrers = self.strong_referrers();
         let candidates: Vec<Option<Candidates<'link>>> = {
             use rayon::prelude::*;
             (asked.par_iter().zip(&dsos).zip(&boundaries))
                 .map(|((&library, dso), &boundary)| {
                     let slots = &scan.slots[scan.position(library)?];
-                    Some(Candidates::of(&scan.seen, referrers, (library, boundary), dso, slots))
+                    Some(Candidates::of(&scan.seen, referrers, (keys, &scan.interest), (library, boundary), dso, slots))
                 })
                 .collect()
         };
@@ -607,7 +616,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             }
         }
     }
-
     /// Every live regular input before `limit` not scanned yet, by the
     /// names of interest it references strongly or defines.
     fn hits(&self, interest: &Interest, limit: usize, scanned: &[bool]) -> Vec<Vec<(usize, DemandKind)>> {
@@ -615,7 +623,8 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             .par_iter()
             .zip(&self.live[..limit])
             .zip(scanned)
-            .map(|((file, &live), &scanned)| {
+            .enumerate()
+            .map(|(index, ((file, &live), &scanned))| {
                 let mut hits = Vec::new();
                 if live && !scanned {
                     match file.extraction_view() {
@@ -627,12 +636,16 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                         }
                         ExtractionView::Dso(_) => {}
                     }
+                    if file.is_plugin_input()
+                        || self.plugin_rescan.as_ref().is_some_and(|policy| policy.inputs.contains(&index))
+                    {
+                        plugin_references(&mut hits);
+                    }
                 }
                 hits
             })
             .collect()
     }
-
     /// The shared libraries before `library`.
     fn shared_before(&self, library: usize) -> impl Iterator<Item = (usize, &'a SharedObject<'link>)> {
         let end = self.shared.partition_point(|&index| index < library);
@@ -642,7 +655,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
         })
     }
-
     /// Whether a kept shared library before `library` defines `name`.
     fn shared_definition_before(&mut self, library: usize, name: &[u8]) -> bool {
         // A preceding provider can be needed even when none of its references
@@ -661,7 +673,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         self.evaluate(&unasked, None);
         unasked.into_iter().any(|index| self.known.get(&index) == Some(&true))
     }
-
     /// For each name, the shared libraries (ascending) that strongly
     /// reference it.
     fn strong_referrers(&mut self) -> &FxHashMap<&'a [u8], Vec<usize>> {
@@ -682,7 +693,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         }
         self.strong_referrers.as_ref().unwrap_or_else(|| unreachable!())
     }
-
     fn demanded(
         &mut self,
         interest: &Interest,
@@ -693,9 +703,10 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     ) -> bool {
         let boundary = self.boundary(library);
         let regular = candidates.guarded.iter().any(|&(name, symbol, slot)| {
-            let reference = seen.reference[slot] < boundary
+            let first_reference = seen.reference(slot, name, symbol);
+            let reference = first_reference < boundary
                 && seen.definition[slot] >= library
-                && (seen.reference[slot] < library
+                && (first_reference < library
                     || seen.definition[slot] >= boundary
                     || !self.settled_at_group_end(boundary, name, dso))
                 && !self.shared_definition_before(library, name);
@@ -712,7 +723,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         });
         regular || self.demanded_by_shared(interest, seen, library, dso, &candidates.referrers)
     }
-
     #[cold]
     fn settled_at_group_end(&mut self, boundary: usize, name: &[u8], dso: &SharedObject<'_>) -> bool {
         let files = self.files;
@@ -745,7 +755,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         });
         definitions.contains(name) || dso.definition(name).is_none_or(|symbol| !dso.displaces_common(symbol))
     }
-
     /// Whether a kept shared library before `library` strongly references a
     /// name it defines that nothing earlier defines. An --as-needed one is
     /// asked first, which only a link with such a chain does.
@@ -779,7 +788,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 })
         })
     }
-
     /// Whether `reference` is a strong one to a name the library `dso` at
     /// `library` defines that no regular input before it defines.
     fn leaves(
@@ -797,7 +805,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 .is_none_or(|slot| seen.definition[slot] >= library)
     }
 }
-
 fn scan_object(
     name_hash_keys: &NameHashKeys,
     object: &ObjectFile<'_>,
@@ -852,7 +859,6 @@ fn scan_object(
         }
     }
 }
-
 fn scan_summary(syms: &[LazySym<'_>], meta: &[GsymMeta], interest: &Interest, hits: &mut Vec<(usize, DemandKind)>) {
     for (meta, symbol) in meta.iter().zip(syms) {
         let (confirm, len) =
@@ -877,7 +883,6 @@ fn scan_summary(syms: &[LazySym<'_>], meta: &[GsymMeta], interest: &Interest, hi
         }
     }
 }
-
 /// A grouped DSO is reconsidered after every input sharing its scan rank.
 fn group_limit<'link, T: ExtractionInput<'link>>(files: &[T], library: usize) -> usize {
     if !matches!(files[library].extraction_view(), ExtractionView::Dso(dso) if dso.grouped) {

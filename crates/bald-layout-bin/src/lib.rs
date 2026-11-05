@@ -28,6 +28,7 @@ pub struct BinFinishOptions<'a> {
     pub linker_version: bool,
     pub relocatable: bool,
     pub lld: bool,
+    pub toc_sort: bool,
     pub no_warn_mismatch: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub build_id: Option<&'a bald_args_elf::BuildId>,
@@ -131,6 +132,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let scripted = opts.script.is_some();
     let build_id = opts.build_id;
     let incremental = core_options.incremental;
+    if !relocatable
+        && !scripted
+        && (opts.lld || opts.toc_sort)
+        && files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_PPC64)
+    {
+        bald_layout_bin_order::ppc64::sort_toc(files, deletions, &mut outsecs.secs, &mut placements, incremental)?;
+    }
     ordering::sort_init_priority(
         files,
         (

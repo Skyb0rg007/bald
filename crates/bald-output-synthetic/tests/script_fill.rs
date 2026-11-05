@@ -3,7 +3,7 @@ use bald_address_domains::Lma;
 use bald_elf_types::{Arch, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::ScriptWrite;
-use bald_output_synthetic::write_auxiliary;
+use bald_output_synthetic::{VeneerLayout, write_auxiliary, write_auxiliary_remapped};
 
 fn section(nobits: bool) -> OutputSection {
     OutputSection {
@@ -89,4 +89,65 @@ fn overlapping_skipped_and_truncated_writes_keep_exact_byte_order() {
     assert_eq!(actual, expected);
     assert_eq!(&actual[8..19], &[0xde, 0xad, 1, 2, 0xad, 0xbe, 0xde, 0xad, 0xbe, 0xde, 0xad]);
     assert!(actual[..8].iter().chain(&actual[19..]).all(|&b| b == 0xa5));
+}
+
+#[test]
+fn script_patterns_skip_exact_stub_extents_without_restarting_the_phase() {
+    use bald_aarch64_errata_types::{Patch, PatchKind};
+    use bald_elf_arm::branch::ThunkStyle;
+    use bald_layout_records::Veneer;
+    let mut code = section(false);
+    code.addr = 0x1000;
+    code.size = 144;
+    code.flags = bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_EXECINSTR;
+    let sections = [code];
+    for (arch, style, target) in [
+        (Arch::Aarch64, ThunkStyle::Interworking, 0x2000),
+        (Arch::Aarch64Be, ThunkStyle::Interworking, 0x2_0000_0000),
+        (Arch::Arm, ThunkStyle::PreV7, 0x2001),
+        (Arch::ArmBe, ThunkStyle::Interworking, 0x2001),
+        (Arch::Ppc32, ThunkStyle::Interworking, 0x2000),
+        (Arch::Ppc64, ThunkStyle::Interworking, 0x2000),
+        (Arch::Ppc64Be, ThunkStyle::Interworking, 0x2001),
+        (Arch::Ppc64V1, ThunkStyle::Interworking, 0x2000),
+    ] {
+        // Deliberately unordered, with overlapping veneer reservations and
+        // a separate patch: both the union and the intervening gap matter.
+        let veneers = [Veneer::new(0x1044, target), Veneer::new(0x1010, target), Veneer::new(0x1040, target)];
+        let patches = [Patch { site: 0x1000, stub: 0x1070, adr: false, kind: PatchKind::V4bx, section: 0 }];
+        let layout = VeneerLayout {
+            ppc64_toc: 0x8000,
+            ppc64_power10_stubs: true,
+            outsecs: &sections,
+            veneers: &veneers,
+            patches: &patches,
+            arch,
+            arm_thunks: style,
+        };
+        for width in [1, 3, 4, 7, 33] {
+            for (offset, len) in [(0, 144), (17, 100), (32, 5), (56, 40), (113, 15)] {
+                let writes = [ScriptWrite {
+                    out_sec: OutputSectionId::from_u32(0),
+                    offset,
+                    len,
+                    pattern: (0..width).map(|i| i * 7 + 1).collect(),
+                }];
+                let original: Vec<_> = (0..160).map(|i| i as u8 ^ 0xa5).collect();
+                let mut actual = original.clone();
+                let mut expected = original.clone();
+                oracle(&mut expected, &sections, &writes);
+                let ranges = veneers
+                    .iter()
+                    .map(|veneer| (veneer.address, layout.veneer_len(veneer)))
+                    .chain(patches.iter().map(|patch| (patch.stub, layout.patch_len(patch))));
+                for (address, length) in ranges {
+                    let start = (sections[0].offset + (address - sections[0].addr)).get() as usize;
+                    let end = start + length as usize;
+                    expected[start..end].copy_from_slice(&original[start..end]);
+                }
+                write_auxiliary_remapped(&mut actual, arch, &sections, &[], &writes, None, Some(layout)).unwrap();
+                assert_eq!(actual, expected, "{arch:?} width={width} offset={offset} len={len}");
+            }
+        }
+    }
 }
