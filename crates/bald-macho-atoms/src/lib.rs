@@ -2,10 +2,11 @@
 
 use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_input::{MachoObject, MachoSection};
+use bald_macho_types::pairs::paired_relocations;
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, CPU_TYPE_X86_64, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, N_WEAK_REF, RelocationInfo,
-    S_4BYTE_LITERALS, S_8BYTE_LITERALS, S_16BYTE_LITERALS, S_ATTR_PURE_INSTRUCTIONS, S_LITERAL_POINTERS,
-    X86_64_RELOC_BRANCH, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
+    CPU_TYPE_X86_64, MH_SUBSECTIONS_VIA_SYMBOLS, N_ALT_ENTRY, N_WEAK_REF, RelocationInfo, S_4BYTE_LITERALS,
+    S_8BYTE_LITERALS, S_16BYTE_LITERALS, S_ATTR_PURE_INSTRUCTIONS, S_LITERAL_POINTERS, X86_64_RELOC_BRANCH,
+    X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
 };
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -244,10 +245,11 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         }
     }
     for sec in &old {
-        for r in &sec.relocs {
-            // ARM64_RELOC_ADDEND carries the next entry's addend in
-            // `r_symbolnum`, not a section index.
-            if r.r_type() == ARM64_RELOC_ADDEND || r.is_extern() {
+        // ARM64_RELOC_ADDEND carries the next entry's addend in
+        // `r_symbolnum`, not a section index.
+        for paired in paired_relocations(&sec.relocs, obj.cputype) {
+            let r = &paired.reloc;
+            if r.is_extern() {
                 continue;
             }
             let Some(target_section) = InputSectionId::from_macho_ordinal(r.symbolnum()) else {
@@ -389,15 +391,9 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         // `r_symbolnum` — the same field a section-based relocation uses
         // for its section index. Rewriting it as if it were an index
         // corrupts the addend, so it is tracked and skipped here.
-        let mut pend: Option<(usize, i64)> = None;
-        for i in 0..fixed.len() {
-            let r = fixed[i];
-            if r.r_type() == ARM64_RELOC_ADDEND {
-                pend = Some((i, r.arm64_addend()));
-                continue;
-            }
-            // Consumed whether or not this entry is one we renumber.
-            let addend = pend.take();
+        let mut edits = Vec::new();
+        for paired in paired_relocations(&fixed, obj.cputype) {
+            let (i, r, addend) = (paired.index, paired.reloc, paired.explicit_addend);
             if r.is_extern() {
                 continue; // a symbol index, which splitting does not move
             }
@@ -410,7 +406,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             }
             if pieces[ts].len() == 1 {
                 let idx = pieces[ts][0].2;
-                fixed[i].r_info = with_symbolnum(fixed[i].r_info, idx as u32 + 1);
+                edits.push((i, idx as u32 + 1));
                 continue;
             }
             // Where in the target section this points. Two different
@@ -426,7 +422,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             } else {
                 match addend {
                     // A negative addend points before the section: its first piece.
-                    Some((_, a)) => u64::try_from(a).unwrap_or(0),
+                    Some(addend) => u64::try_from(addend.value).unwrap_or(0),
                     None => field_at(r.r_address as usize, r.field_width())
                         .unwrap_or(old[ts].addr)
                         .saturating_sub(old[ts].addr),
@@ -434,14 +430,17 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
             };
             let &(start, _, idx) =
                 find_piece(&pieces[ts], target).or_else(|| pieces[ts].last()).unwrap_or(&pieces[ts][0]);
-            fixed[i].r_info = with_symbolnum(fixed[i].r_info, idx as u32 + 1);
+            edits.push((i, idx as u32 + 1));
             // The addend was measured from the whole section's base; the
             // relocation now names a piece that starts later.
-            if let Some((ai, a)) = addend {
+            if let Some(addend) = addend {
                 // Stored back as the signed 24-bit field it came from.
-                let rebased = (a - start as i64) as u32 & 0x00ff_ffff;
-                fixed[ai].r_info = with_symbolnum(fixed[ai].r_info, rebased);
+                let rebased = (addend.value - start as i64) as u32 & 0x00ff_ffff;
+                edits.push((addend.index, rebased));
             }
+        }
+        for (i, symbolnum) in edits {
+            fixed[i].r_info = with_symbolnum(fixed[i].r_info, symbolnum);
         }
         old[si].relocs = fixed;
     }
@@ -570,6 +569,7 @@ mod tests {
     #[test]
     fn relocation_distribution_preserves_pairs_order_and_range_boundaries() {
         use super::*;
+        use bald_macho_types::ARM64_RELOC_ADDEND;
         let pieces = [(0, 8, 2), (8, 16, 0), (20, 24, 1)];
         let ordered: Vec<_> = [-1, 24, 23, 20, 19, 16, 15, 8, 8, 7, 0]
             .into_iter()

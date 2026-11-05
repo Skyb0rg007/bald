@@ -8,9 +8,9 @@ use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmen
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_loh::import_ord;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_macho_types::pairs::{Pairing, paired_relocations};
 use bald_macho_types::{
-    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_TYPE_X86_64, RelocationInfo,
-    S_THREAD_LOCAL_VARIABLES, X86_64_RELOC_SUBTRACTOR,
+    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_UNSIGNED, RelocationInfo, S_THREAD_LOCAL_VARIABLES,
 };
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -47,10 +47,6 @@ fn fixup_section_addr(out_sections: &[OutSec], placements: &MachoPlacements, oi:
 }
 
 /// `*_RELOC_SUBTRACTOR` for the object's architecture.
-fn subtractor_type(obj: &MachoObject<'_>) -> u8 {
-    if obj.cputype == CPU_TYPE_X86_64 { X86_64_RELOC_SUBTRACTOR } else { ARM64_RELOC_SUBTRACTOR }
-}
-
 /// An 8-byte data pointer. An authenticated pointer is one too; what differs
 /// is that dyld signs it.
 #[inline]
@@ -132,12 +128,11 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
             let Some(out_addr) = fixup_section_addr(out_sections, placements, oi, si) else {
                 continue;
             };
-            let subtractor = subtractor_type(obj);
-            let mut minuend = false;
-            for r in &sec.relocs {
+            for paired in paired_relocations(&sec.relocs, obj.cputype) {
+                let r = &paired.reloc;
                 // The UNSIGNED half of a SUBTRACTOR pair stores a
                 // difference, which no slide changes.
-                if std::mem::replace(&mut minuend, r.r_type() == subtractor) {
+                if paired.pairing == Pairing::Minuend {
                     continue;
                 }
                 let narrow = r.r_type() == ARM64_RELOC_UNSIGNED && !r.pcrel() && r.field_width() == 4;

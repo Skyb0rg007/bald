@@ -2,9 +2,9 @@
 //! reaches it by, and the changed objects' own references sent there.
 
 use bald_macho_incr_place::place::{Mini, THUNK_SIZE};
+use bald_macho_types::pairs::{Pairing, paired_relocations};
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12,
-    ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED,
+    ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12, ARM64_RELOC_UNSIGNED,
 };
 use rustc_hash::FxHashMap;
 
@@ -37,25 +37,14 @@ pub fn redirect(
         };
         let object = &mini.objects[object_index];
         let atom = &object.sections[atom_index];
-        let mut addend = 0i64;
-        let mut subtracted = false;
-        for relocation in &atom.relocs {
+        for paired in paired_relocations(&atom.relocs, object.cputype) {
+            let (relocation, pending) = (&paired.reloc, paired.addend());
             let r_type = relocation.r_type();
-            if mini.arch == bald_macho_core::Arch::Arm64 && r_type == ARM64_RELOC_ADDEND {
-                addend = relocation.arm64_addend();
-                continue;
-            }
-            if (mini.arch == bald_macho_core::Arch::Arm64 && r_type == ARM64_RELOC_SUBTRACTOR)
-                || (mini.arch == bald_macho_core::Arch::X86_64 && r_type == bald_macho_types::X86_64_RELOC_SUBTRACTOR)
-            {
-                subtracted = true;
-                continue;
-            }
-            let pending = std::mem::take(&mut addend);
             // A symbol difference measures the code where it is, as the
             // relocation already wrote it: no pointer to redirect.
-            if std::mem::take(&mut subtracted) {
-                continue;
+            match paired.pairing {
+                Pairing::Single => {}
+                Pairing::Subtrahend(_) | Pairing::Minuend => continue,
             }
             if !relocation.is_extern() {
                 continue;
