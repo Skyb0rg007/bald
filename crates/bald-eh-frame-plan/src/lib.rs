@@ -112,17 +112,23 @@ fn classify(context: &Context<'_, '_>, relocation: bald_elf_abi::Rela, pc_enc: u
 /// Per-input proof state: no metadata is retained for individual FDEs.
 #[derive(Default)]
 pub struct Tracker {
-    cached: Option<Target>,
     key: Option<(u64, u8, bool)>,
     builder: bald_eh_frame_policy::HeaderPlanBuilder,
+    /// The FDEs being counted against one known target. A run ends when the
+    /// key changes, when an FDE has no relocation, or as soon as it proves
+    /// uncertain, since nothing more is counted after that.
+    run: Option<Run>,
+    omitted: bool,
+    uncertain: bool,
+}
+/// Consecutive FDEs whose `pc_begin` names the same known target.
+struct Run {
+    coordinate: Coordinate,
     first: i64,
     last: i64,
     count: usize,
     unordered: bool,
     exact: bool,
-    omitted: bool,
-    uncertain: bool,
-    width: usize,
 }
 impl Tracker {
     #[inline]
@@ -152,10 +158,8 @@ impl Tracker {
         let key = (relocation.r_info, pc_enc, converted);
         if self.key != Some(key) {
             self.flush();
-            let target = classify(context, relocation, pc_enc, converted);
-            self.cached = Some(target);
             self.key = Some(key);
-            match target {
+            match classify(context, relocation, pc_enc, converted) {
                 Target::Omit => {
                     self.omitted = true;
                     self.builder.push_omit();
@@ -167,48 +171,60 @@ impl Tracker {
                     return;
                 }
                 Target::Known(coordinate) => {
-                    self.width = coordinate.width;
                     if coordinate.exact || context.unsorted {
                         self.uncertain = true;
                         self.builder.push_unknown();
                         return;
                     }
+                    if !self.uncertain {
+                        let addend = relocation.r_addend;
+                        self.run = Some(Run {
+                            coordinate,
+                            first: addend,
+                            last: addend,
+                            count: 0,
+                            unordered: false,
+                            exact: false,
+                        });
+                    }
                 }
             }
         }
-        if self.uncertain {
+        let Some(run) = &mut self.run else {
+            return;
+        };
+        if run.count != 0 {
+            run.unordered |= relocation.r_addend <= run.last;
+        }
+        run.last = relocation.r_addend;
+        run.count += 1;
+        if run.unordered {
+            run.exact = true;
+            self.flush();
             return;
         }
-        if self.count == 0 {
-            self.first = relocation.r_addend;
-        } else {
-            self.unordered |= relocation.r_addend <= self.last;
-        }
-        self.last = relocation.r_addend;
-        self.count += 1;
-        if self.unordered {
-            self.exact = true;
-            self.uncertain = true;
-            return;
-        }
-        let range = at + self.width as u64;
-        self.exact |= (relas.len() > 1
+        let width = run.coordinate.width;
+        let range = at + width as u64;
+        run.exact |= (relas.len() > 1
             && (relas.iter().any(|row| {
-                row.r_offset >= at && row.r_offset < range + self.width as u64 && row.r_offset != relocation.r_offset
+                row.r_offset >= at && row.r_offset < range + width as u64 && row.r_offset != relocation.r_offset
             }) || relas.iter().filter(|row| row.r_offset == at).take(2).count() > 1))
-            || match self.width {
+            || match width {
                 4 => bald_binary_read::read_u32_le(context.data, range as usize).is_none_or(|v| v == 0),
                 8 => bald_binary_read::read_u64_le(context.data, range as usize).is_none_or(|v| v == 0),
                 _ => true,
             };
-        self.uncertain |= self.exact;
+        if run.exact {
+            self.flush();
+        }
     }
 
+    /// End the current run, if any, recording its span.
     fn flush(&mut self) {
-        if self.count == 0 {
+        let Some(run) = self.run.take() else {
             return;
-        }
-        let Some(Target::Known(coordinate)) = self.cached else { unreachable!("known PC run") };
+        };
+        let coordinate = run.coordinate;
         // With a constant symbol/placement, signed-monotonic addends remain
         // inside the same disjoint input byte interval if both endpoints do.
         // Any reversal or endpoint, overflow, or end label uses writer replay.
@@ -218,21 +234,18 @@ impl Tracker {
                 .checked_add_signed(addend)
                 .is_none_or(|offset| offset >= coordinate.size || coordinate.base.checked_add(offset).is_none())
         };
-        let exact = self.exact || self.unordered || outside(self.first) || outside(self.last);
+        let exact = run.exact || run.unordered || outside(run.first) || outside(run.last);
         self.uncertain |= exact;
         self.builder.push_span(
-            self.count,
+            run.count,
             bald_eh_frame_policy::Span {
                 section: coordinate.output,
-                low: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(self.first),
-                high: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(self.last),
+                low: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(run.first),
+                high: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(run.last),
             },
             exact,
-            self.unordered,
+            run.unordered,
         );
-        self.count = 0;
-        self.exact = false;
-        self.unordered = false;
     }
     pub fn finish(mut self) -> bald_eh_frame_policy::HeaderPlanBuilder {
         self.flush();
