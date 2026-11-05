@@ -4,7 +4,7 @@ use bald_script_parse_directives::{
     parse_target,
 };
 use bald_script_parse_expr::{AssignmentOrName, ExprParser};
-use bald_script_parse_state::{Acc, Parser, Result};
+use bald_script_parse_state::{Acc, InputTarget, Parser, Result, SectionsSeen};
 use bald_script_sections::{Command, OutputSection, SecCommand};
 use bald_script_types::ScriptInput;
 pub trait TopParser {
@@ -49,14 +49,16 @@ impl<'a> TopParser for Parser<'a> {
             match if quoted { "" } else { command } {
                 "SECTIONS" => {
                     self.expect("{")?;
-                    acc.saw_sections = true;
+                    if acc.sections == SectionsSeen::None {
+                        acc.sections = SectionsSeen::Inserting;
+                    }
                     let start = acc.commands.len();
                     self.sections_body(&mut acc.commands)?;
                     // LLD recognizes INSERT only as the immediate SECTIONS trailer.
                     if self.st.lld && self.eat("INSERT") {
                         parse_insert(self, acc, start)?;
                     } else {
-                        acc.replacing_sections = true;
+                        acc.sections = SectionsSeen::Replacing;
                     }
                 }
                 // lld's: descriptions that replace SECTIONS' own of the same
@@ -298,14 +300,14 @@ impl<'a> TopParser for Parser<'a> {
                 self.pos = save;
                 return Err(format!("unexpected `(` in a file list {}", self.here()).into());
             }
-            self.st.unsupported_target_used |= self.st.unsupported_target;
+            self.st.unsupported_target_used |= self.st.input_target == InputTarget::Unsupported;
             out.push(ScriptInput {
                 path: w,
                 quoted,
                 include: None,
                 as_needed,
                 group: 0,
-                binary: self.st.binary_inputs,
+                binary: self.st.input_target == InputTarget::Binary,
             });
         }
     }
@@ -695,7 +697,7 @@ fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc, start: usize) -> Result<
     };
     // Each INSERT moves the commands since the previous one.
     acc.inserts.push(Insert {
-        start: if parser.st.lld && acc.replacing_sections {
+        start: if parser.st.lld && acc.sections.replacing() {
             start
         } else {
             acc.inserts.last().map_or(0, |insert| insert.end)

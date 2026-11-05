@@ -165,7 +165,7 @@ fn parse_with_inner(
     }
     // An inherited namespace must not turn an empty/INPUT-only script into
     // a new layout, or turn plain assignments into MEMORY-only placement.
-    if !acc.saw_sections
+    if !acc.sections.any()
         && memory.is_some_and(|memory| {
             acc.regions == memory.regions
                 && acc.aliases.len() == memory.aliases.len()
