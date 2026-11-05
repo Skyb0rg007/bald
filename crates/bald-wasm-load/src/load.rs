@@ -89,6 +89,19 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             .map(|()| lazy_positions.resize(lazy.len(), objects.len()))
         };
     }
+    // The one way to queue an eager object: it parses any queued lazy
+    // members first, keeping eager inputs ahead of lazy ones.
+    macro_rules! queue_eager {
+        ($name:expr, $bytes:expr) => {
+            if !pending_lazy.0.is_empty() {
+                flush!()?;
+            }
+            eager.0.push(($name, $bytes));
+            if opts.trace || opts.verbose {
+                objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
+            }
+        };
+    }
     for (input_index, (path, whole)) in opts.inputs.iter().enumerate() {
         input_names.push(bald_input_file_name::of_path(path));
         let input = match preloaded.as_mut() {
@@ -253,10 +266,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                         lazy_positions.push(objects.len());
                     }
                 } else if *whole {
-                    eager.0.push((member.name.to_owned(), member.data));
-                    if opts.trace || opts.verbose {
-                        objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
-                    }
+                    queue_eager!(member.name.to_owned(), member.data);
                 } else {
                     lazy.push(
                         crate::archive::Lazy::new(member.name, member.data)
@@ -288,16 +298,10 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             lto.add(&bald_input_file_name::of_path(path), bytes, opts)?;
             bitcode_positions.push((objects.len(), lazy.len()));
         } else {
-            if !pending_lazy.0.is_empty() {
-                flush!()?;
-            }
             if let Some(file) = files.last_mut() {
                 file.kind = InputKind::Object;
             }
-            eager.0.push((bald_input_file_name::of_path(path).into_owned(), bytes));
-            if opts.trace || opts.verbose {
-                objects.extend(eager.parse(opts, environment, &mut archive_pool)?);
-            }
+            queue_eager!(bald_input_file_name::of_path(path).into_owned(), bytes);
         }
     }
     flush!()?;
