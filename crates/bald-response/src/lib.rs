@@ -67,11 +67,20 @@ pub struct Arguments {
     buffers: Vec<String>,
     decoded: Vec<u8>,
     expanded: Vec<Span>,
-    windows_quoting: bool,
+    quoting: Quoting,
     gnu_response: bool,
+}
+
+/// How response files split into arguments.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Quoting {
+    #[default]
+    Posix,
+    Windows,
     /// Nothing has chosen the quoting yet: the first response file read
-    /// selects Windows quoting if it names an lld-link output (`/out:`).
-    quoting_open: bool,
+    /// selects Windows quoting if it names an lld-link output (`/out:`),
+    /// and POSIX quoting otherwise.
+    Undecided,
 }
 
 impl Arguments {
@@ -145,13 +154,19 @@ impl Arguments {
             }
             arguments.add_link_environment(&mut unexpanded)?;
         }
-        arguments.windows_quoting = cfg!(windows)
+        let windows_quoting = cfg!(windows)
             || program_is_link
             || (!explicit_flavor
                 && unexpanded.iter().any(|&span| names_lld_link_output(arguments.text(span).as_bytes())));
-        arguments.quoting_open = !arguments.windows_quoting && !explicit_flavor;
+        arguments.quoting = if windows_quoting {
+            Quoting::Windows
+        } else if explicit_flavor {
+            Quoting::Posix
+        } else {
+            Quoting::Undecided
+        };
         arguments.gnu_response = !explicit_flavor
-            && !arguments.windows_quoting
+            && !windows_quoting
             && !arguments.program().is_some_and(bald_args_spelling::names_ld_lld)
             && bald_args_spelling::program::flavor(arguments.program()).is_none()
             && bald_args_spelling::program::name(arguments.program()) != Some("bald-macho");
@@ -164,11 +179,10 @@ impl Arguments {
                 _ => None,
             };
             match mode {
-                Some("windows") => arguments.windows_quoting = true,
-                Some("posix") => arguments.windows_quoting = false,
+                Some("windows") => arguments.quoting = Quoting::Windows,
+                Some("posix") => arguments.quoting = Quoting::Posix,
                 _ => continue,
             }
-            arguments.quoting_open = false;
         }
         arguments.expand_all(unexpanded, 0)?;
         Ok(arguments)
@@ -320,32 +334,34 @@ impl Arguments {
         if response_depth >= MAX_RESPONSE_DEPTH {
             bail!("response-file nesting exceeds {MAX_RESPONSE_DEPTH} levels at {}", self.text(argument));
         }
-        let (data, truncated) = match bald_response_bytes::read(bytes, self.gnu_response, self.quoting_open)
-            .with_context(|| format!("cannot decode {}", self.text(argument)))?
-        {
-            bald_response_bytes::Content::Text(data, truncated) => (data, truncated),
-            bald_response_bytes::Content::Native(bytes) => {
-                return self.expand_native_response(&bytes, response_depth);
-            }
-        };
+        let (data, truncated) =
+            match bald_response_bytes::read(bytes, self.gnu_response, self.quoting == Quoting::Undecided)
+                .with_context(|| format!("cannot decode {}", self.text(argument)))?
+            {
+                bald_response_bytes::Content::Text(data, truncated) => (data, truncated),
+                bald_response_bytes::Content::Native(bytes) => {
+                    return self.expand_native_response(&bytes, response_depth);
+                }
+            };
         let buffer = self.buffers.len();
         self.buffers.push(data);
         // A command line all in a response file (`bald @link.rsp`): the first
         // one read decides, by whether it names an lld-link output. The
         // option is looked for among the file's tokens as Windows quoting
         // reads them: rustc writes `"/out:a b.exe"` for a path with a space.
-        if std::mem::take(&mut self.quoting_open) {
+        if self.quoting == Quoting::Undecided {
+            self.quoting = Quoting::Posix;
             let decoded = self.decoded.len();
             let spans = self.tokenize_windows_response(buffer)?;
-            self.windows_quoting = (spans.iter()).any(|&span| names_lld_link_output(self.text(span).as_bytes()));
-            if self.windows_quoting {
+            if (spans.iter()).any(|&span| names_lld_link_output(self.text(span).as_bytes())) {
+                self.quoting = Quoting::Windows;
                 anyhow::ensure!(!truncated, "non-UTF-8 argument in response file");
                 self.gnu_response = false;
                 return self.expand_all(spans, response_depth + 1);
             }
             self.decoded.truncate(decoded);
         }
-        let spans = if self.windows_quoting {
+        let spans = if self.quoting == Quoting::Windows {
             self.tokenize_windows_response(buffer)?
         } else {
             self.tokenize_response(buffer)?
@@ -354,13 +370,17 @@ impl Arguments {
     }
 
     fn expand_native_response(&mut self, bytes: &[u8], depth: usize) -> Result<()> {
-        if std::mem::take(&mut self.quoting_open) {
-            self.windows_quoting = bald_response_bytes::tokens(bytes, true, self.gnu_response)?
+        if self.quoting == Quoting::Undecided {
+            self.quoting = Quoting::Posix;
+            if bald_response_bytes::tokens(bytes, true, self.gnu_response)?
                 .iter()
-                .any(|arg| names_lld_link_output(arg.as_bytes()));
-            self.gnu_response &= !self.windows_quoting;
+                .any(|arg| names_lld_link_output(arg.as_bytes()))
+            {
+                self.quoting = Quoting::Windows;
+                self.gnu_response = false;
+            }
         }
-        let mut tokens = bald_response_bytes::tokens(bytes, self.windows_quoting, self.gnu_response)?;
+        let mut tokens = bald_response_bytes::tokens(bytes, self.quoting == Quoting::Windows, self.gnu_response)?;
         let header =
             tokens.iter().position(|token| token == bald_native_argv::HEADER).expect("native transport header");
         tokens.remove(header);
@@ -659,7 +679,7 @@ mod tests {
                 r#"/OUT:"C:\build path\app.dll" C:\obj\one.obj 'literal' "" a\\\"b "a""b" "trailing\\" C:\end\ next"#
                     .into(),
             ],
-            windows_quoting: true,
+            quoting: Quoting::Windows,
             ..Arguments::default()
         };
         args.expanded = args.tokenize_windows_response(0).unwrap();
@@ -686,7 +706,7 @@ mod tests {
             ([&link, &gnu], &[r"/out:a.exe", r"C:\nonexist\p.obj", r"one\", "two", r"C:\q.obj"][..]),
             ([&gnu, &link], &["one two", "C:q.obj", "/out:a.exe", "C:nonexistp.obj"]),
         ] {
-            let mut arguments = Arguments { quoting_open: true, ..Arguments::default() };
+            let mut arguments = Arguments { quoting: Quoting::Undecided, ..Arguments::default() };
             let responses = files.map(|file| format!("@{}", file.display()));
             let spans = arguments.push_joined(&responses);
             arguments.expand_all(spans, 0).unwrap();
@@ -700,7 +720,7 @@ mod tests {
     #[test]
     fn quoted_lld_link_output_picks_windows_quoting() {
         let link = response_file(r#""/out:a b.exe" /entry:main x\y.obj "-OUT:c d.exe""#);
-        let mut arguments = Arguments { quoting_open: true, ..Arguments::default() };
+        let mut arguments = Arguments { quoting: Quoting::Undecided, ..Arguments::default() };
         let spans = arguments.push_joined(&[format!("@{}", link.display())]);
         arguments.expand_all(spans, 0).unwrap();
         assert_eq!(arguments.iter().collect::<Vec<_>>(), ["/out:a b.exe", "/entry:main", r"x\y.obj", "-OUT:c d.exe"]);
