@@ -122,3 +122,22 @@ fn gnu_stripped_outputs_can_keep_relocations() {
     assert!(parsed("ld", &["-s", "--emit-relocs", "a.o"]).is_ok());
     assert!(parsed("ld.lld", &["-s", "--emit-relocs", "a.o"]).is_err());
 }
+
+#[test]
+fn gnu_pe_exact_and_abbreviated_long_options_keep_their_values() {
+    // An exact `--output` is not an abbreviation of PE's `--output-def`.
+    for argv in [&["-m", "i386pep", "--output", "x.exe", "a.o"][..], &["-m", "i386pep", "--output=x.exe", "a.o"]] {
+        let args = parsed("ld", argv).unwrap();
+        assert_eq!(args.common.output, std::path::Path::new("x.exe"), "{argv:?}");
+        assert_eq!(args.pe.output_def, None, "{argv:?}");
+    }
+    // `--section-align=SIZE` abbreviates `--section-alignment`, keeping SIZE.
+    for argv in [
+        &["-m", "i386pep", "--section-align=0x2000", "a.o"][..],
+        &["-m", "i386pep", "--section-align", "0x2000", "a.o"],
+    ] {
+        let args = parsed("ld", argv).unwrap();
+        assert_eq!(args.pe.section_alignment, 0x2000, "{argv:?}");
+        assert_eq!(args.common.inputs.len(), 1, "{argv:?}");
+    }
+}

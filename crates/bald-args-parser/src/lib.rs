@@ -194,7 +194,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             })
             .map_err(anyhow::Error::msg)?
         {
-            argv.prepend(Box::leak(expanded.into_boxed_str()));
+            argv.retry_expanded(expanded);
             continue;
         }
         let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
@@ -295,7 +295,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
                 && let Some(expanded) =
                     bald_args_spelling::gnu_abbreviation(original_arg).map_err(anyhow::Error::msg)?
             {
-                argv.prepend(Box::leak(expanded.into_boxed_str()));
+                argv.retry_expanded(expanded);
                 continue;
             }
             return Err(error);

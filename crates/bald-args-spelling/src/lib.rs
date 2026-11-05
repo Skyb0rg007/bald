@@ -444,6 +444,17 @@ impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
         self.value = Some(value);
     }
 
+    /// Retry `option`, the expansion of an abbreviated option, before reading
+    /// another operand. A value [`Self::split`] took from the abbreviation
+    /// and nothing has read yet is joined back on.
+    pub fn retry_expanded(&mut self, option: String) {
+        let option = match self.value.take() {
+            Some(value) => format!("{option}={value}"),
+            None => option,
+        };
+        self.value = Some(Box::leak(option.into_boxed_str()));
+    }
+
     /// The option part of a joined `--name=value`, queueing the value as
     /// the next argument; anything else unchanged.
     pub fn split(&mut self, arg: &'arg str) -> &'arg str {
@@ -542,7 +553,12 @@ pub fn names_lld_link_or_ld64(program: &std::ffi::OsStr) -> bool {
 /// GNU-only exact long names remain valid when another port also knows them.
 /// The ordinary driver's trie handles shared spellings before this cold check.
 pub fn known_gnu_long_option(arg: &str) -> bool {
-    let name = arg.trim_start_matches('-').split('=').next().unwrap_or("");
+    exact_gnu_long_option(arg.trim_start_matches('-').split('=').next().unwrap_or(""))
+}
+
+/// getopt takes an exact long option name over any longer one it prefixes,
+/// in either of GNU ld's option tables.
+fn exact_gnu_long_option(name: &str) -> bool {
     GNU_LONG_OPTIONS.iter().any(|&(start, len, _)| {
         let start = usize::from(start);
         &GNU_OPTION_NAMES[start..start + usize::from(len)] == name
@@ -572,6 +588,7 @@ pub fn gnu_abbreviation_iter<'a>(
         || name.len() < 2 && value.is_none()
         || (parsed_long_option(name) && !extras.clone().any(|option| option.starts_with(name)))
         || extras.clone().any(|option| option == name)
+        || exact_gnu_long_option(name)
         || parsed_single_option(name)
         || short_with_one_dash(name) && !arg.starts_with("--")
     {
