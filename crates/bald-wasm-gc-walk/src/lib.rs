@@ -135,7 +135,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     || (opts.export_dynamic && {
                         // Export the chosen definition's visibility, rather
                         // than a discarded weak copy's input visibility.
-                        let r = resolve((i, si));
+                        let r = original_export((i, si)).unwrap_or_else(|| resolve((i, si)));
                         dynamic_definition = Some(r);
                         selection.objects[r.0].symbols[r.1].flags & 4 == 0
                     }));
@@ -188,6 +188,10 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             };
             let original = original_export((i, si));
             let r = original.unwrap_or_else(|| resolve((i, si)));
+            // Only the prevailing definition contributes an explicit export name.
+            if original.is_none() && !o.symbols[si].undefined() && r != (i, si) {
+                continue;
+            }
             add_export(&mut selection.exports, (*name).to_owned(), r)?;
             queue.push(r);
         }
@@ -408,6 +412,10 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     };
                 if live {
                     live_symbols.insert(r);
+                    // An explicit export name replaces the weak symbol name too.
+                    if symbol.kind == 0 && object.exports.iter().any(|&(_, index)| index == symbol.index) {
+                        continue;
+                    }
                     add_export(
                         &mut selection.exports,
                         bald_wasm_wrap::wrap::output_name(opts, symbol.name).to_owned(),

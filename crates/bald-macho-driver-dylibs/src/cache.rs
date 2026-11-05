@@ -86,6 +86,7 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
         return Ok(ParsedDylibs {
             dylibs: rows.dylibs,
             implicit_parents: rows.implicit_parents,
+            early_reexports: None,
             redirected_inputs: rows.redirected_inputs,
             dependency_paths: Vec::new(),
         });
@@ -108,6 +109,7 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
         return Ok(ParsedDylibs {
             dylibs: rows.dylibs,
             implicit_parents: rows.implicit_parents,
+            early_reexports: None,
             redirected_inputs: rows.redirected_inputs,
             dependency_paths: result.dependency_paths,
         });

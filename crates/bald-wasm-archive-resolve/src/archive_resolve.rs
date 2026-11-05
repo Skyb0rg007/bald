@@ -451,6 +451,8 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     shared_definitions: &shared_definitions,
                     input_order: &input_order,
                     first_met: &first_met,
+                    file_parse: &order.file_parse,
+                    bitcode_parse: &order.bitcode_parse,
                     roots: &roots,
                     runtime: &mut runtime,
                 })? {

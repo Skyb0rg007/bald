@@ -117,7 +117,7 @@ mod tests {
     }
 }
 
-/// Original IR symbol-table facts retained only by the LLD personality.
+/// Settled original symbol facts retained across codegen and archive replay.
 /// Backend elimination does not undo definition or weak-reference history.
 #[derive(Default)]
 pub struct IrFacts {

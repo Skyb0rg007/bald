@@ -53,13 +53,27 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
         syms: &[LazySym<'link>],
         slots: &mut [Option<EntryRef<'table>>],
     ) {
-        if self.lazy.filters_definitions() {
-            self.resolve_filtered::<SHADOWS, true>(index, syms, slots);
+        if !self.lazy.order().is_lld()
+            && self.lazy_metadata[index].0.first().is_some_and(|meta| meta.flags & GsymMeta::PLUGIN_IR_SOURCE != 0)
+        {
+            self.resolve_kind::<SHADOWS, true>(index, syms, slots);
         } else {
-            self.resolve_filtered::<SHADOWS, false>(index, syms, slots);
+            self.resolve_kind::<SHADOWS, false>(index, syms, slots);
         }
     }
-    fn resolve_filtered<const SHADOWS: bool, const FILTER: bool>(
+    fn resolve_kind<const SHADOWS: bool, const PLUGIN: bool>(
+        &self,
+        index: usize,
+        syms: &[LazySym<'link>],
+        slots: &mut [Option<EntryRef<'table>>],
+    ) {
+        if self.lazy.filters_definitions() {
+            self.resolve_filtered::<SHADOWS, true, PLUGIN>(index, syms, slots);
+        } else {
+            self.resolve_filtered::<SHADOWS, false, PLUGIN>(index, syms, slots);
+        }
+    }
+    fn resolve_filtered<const SHADOWS: bool, const FILTER: bool, const PLUGIN: bool>(
         &self,
         index: usize,
         syms: &[LazySym<'link>],
@@ -82,6 +96,15 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
                     self.lazy.entry(meta.h, meta.c, name.len())
                 }
             };
+            // Defer GNU's lenient backward fallback until the optimized
+            // native object actually retains this IR reference.
+            if PLUGIN
+                && matches!(symbol, LazySym::StrongUndef(_))
+                && slot
+                    .is_some_and(|entry| self.lazy.order().common_backward(self.lazy.pick(entry, index).index(), index))
+            {
+                *slot = None;
+            }
             if SHADOWS
                 && matches!(symbol, LazySym::StrongUndef(_))
                 && slot.is_some_and(|entry| {

@@ -80,7 +80,7 @@ fn scan_gcc_lto_symbols<'link>(
             symbol?;
             count += 1;
         }
-        return Some(retain_gcc_summary(storage, name_hash_keys, count, decode(data).flatten()));
+        return Some(retain_ir_summary(storage, name_hash_keys, count, decode(data).flatten()));
     }
     // Several tables: a relocatable link (`ld -r`) of LTO objects keeps each
     // input's. A name one of them defines is no longer undefined.
@@ -98,16 +98,16 @@ fn scan_gcc_lto_symbols<'link>(
             LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_) => true,
         })
         .collect::<Vec<_>>();
-    Some(retain_gcc_summary(storage, name_hash_keys, symbols.len(), symbols.into_iter()))
+    Some(retain_ir_summary(storage, name_hash_keys, symbols.len(), symbols.into_iter()))
 }
 
-fn retain_gcc_summary<'link>(
+pub fn retain_ir_summary<'link>(
     storage: &'link LinkStorage,
     keys: &NameHashKeys,
     count: usize,
     symbols: impl Iterator<Item = LazySym<'link>>,
 ) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
-    retain_summary_flags(storage, keys, count, symbols, GsymMeta::GCC_IR_DEFINITION)
+    retain_summary_flags(storage, keys, count, symbols, GsymMeta::PLUGIN_IR_DEFINITION)
 }
 
 /// LLVM bitcode's IR symbol table as an archive summary, as lld reads it to
@@ -122,7 +122,7 @@ fn scan_bitcode_symbols<'link>(
     if dependencies {
         storage.note_dependent_libraries();
     }
-    let summary = retain_summary(
+    let summary = retain_ir_summary(
         storage,
         name_hash_keys,
         symbols.len(),
@@ -168,6 +168,7 @@ fn retain_summary_flags<'link>(
         *row = GsymMeta {
             len: name.len() as u32,
             flags: default_version_flag(matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_)), name)
+                | if definition_flags != 0 { GsymMeta::PLUGIN_IR_SOURCE } else { 0 }
                 | if matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_) | LazySym::Common(_)) {
                     definition_flags
                 } else {

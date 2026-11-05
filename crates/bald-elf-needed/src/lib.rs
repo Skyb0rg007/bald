@@ -81,6 +81,7 @@ pub fn copied<'link>(
     let mut libraries = found.libraries;
     for library in &mut libraries {
         library.as_needed = true;
+        library.copied_dependency = true;
     }
     Ok(libraries)
 }
@@ -389,6 +390,7 @@ impl<'link> Search<'_, 'link> {
         library.name = file.to_string_lossy().into_owned();
         library.as_needed = false;
         library.copy_needed = false;
+        library.copied_dependency = false;
         library.indirect = false;
         library.archive_mode = None;
         (library.rank, library.grouped) = (0, false);
@@ -439,14 +441,15 @@ pub fn bind_weak<'link>(
     dsos: &mut Vec<SharedObject<'link>>,
     indices: &mut Vec<usize>,
 ) {
-    if libraries.is_empty() {
+    if libraries.is_empty() && !dsos.iter().any(|library| library.copied_dependency) {
         return;
     }
     // Tiny provider tables can reject most names before hashing them.
-    let bounds: Vec<_> = libraries
+    let libraries: Vec<_> = libraries
         .iter()
+        .chain(dsos.iter().filter(|library| library.copied_dependency))
         .map(|library| {
-            if library.defs.len() <= 16 {
+            let bounds = if library.defs.len() <= 16 {
                 library
                     .defs
                     .keys()
@@ -454,7 +457,8 @@ pub fn bind_weak<'link>(
                     .fold((usize::MAX, 0), |(min, max), len| (min.min(len), max.max(len)))
             } else {
                 (0, usize::MAX)
-            }
+            };
+            (library, bounds)
         })
         .collect();
     use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -462,7 +466,7 @@ pub fn bind_weak<'link>(
     let mut weak: rustc_hash::FxHashSet<&[u8]> = files
         .par_iter()
         .flat_map_iter(|file| {
-            let (libraries, bounds) = (libraries, &bounds);
+            let libraries = &libraries;
             file.symbols[file.first_global..].iter().enumerate().filter_map(move |(index, symbol)| {
                 if !symbol.is_undef() || symbol.binding() != bald_elf_types::STB_WEAK {
                     return None;
@@ -472,8 +476,9 @@ pub fn bind_weak<'link>(
                     .get(index)
                     .and_then(|meta| file.strtab.get(symbol.st_name as usize..)?.get(..meta.len as usize))
                     .unwrap_or_else(|| file.sym_name(symbol));
-                (libraries.iter().zip(bounds))
-                    .any(|(library, &(min, max))| (min..=max).contains(&name.len()) && library.defs.contains_key(name))
+                libraries
+                    .iter()
+                    .any(|&(library, (min, max))| (min..=max).contains(&name.len()) && library.defs.contains_key(name))
                     .then_some(name)
             })
         })
@@ -510,11 +515,19 @@ pub fn bind_weak<'link>(
     if weak.is_empty() {
         return;
     }
-    for library in libraries {
-        let defs = library.defs.iter().filter(|(name, _)| weak.contains(*name)).map(|(&name, &symbol)| (name, symbol));
-        let mut provider = library.with_defs(defs.collect());
-        provider.indirect = true;
-        provider.as_needed = true;
+    let providers: Vec<_> = libraries
+        .into_iter()
+        .map(|(library, _)| {
+            let defs =
+                library.defs.iter().filter(|(name, _)| weak.contains(*name)).map(|(&name, &symbol)| (name, symbol));
+            let mut provider = library.with_defs(defs.collect());
+            provider.indirect = true;
+            provider.as_needed = true;
+            provider.copied_dependency = false;
+            provider
+        })
+        .collect();
+    for provider in providers {
         indices.push(indices.iter().copied().max().unwrap_or(0).saturating_add(1));
         dsos.push(provider);
     }

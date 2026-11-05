@@ -27,7 +27,7 @@ fn earlier_graphs_without_note_edges_are_recomputed_instead_of_reused() {
     // The previous encoder left this word reserved and zero in cache blobs.
     encoded[20..24].fill(0);
     assert!(GcPreParts::decode(&encoded, 1, 0).is_none());
-    encoded[20..24].copy_from_slice(&3u32.to_le_bytes());
+    encoded[20..24].copy_from_slice(&4u32.to_le_bytes());
     assert!(GcPreParts::decode(&encoded, 1, 0).is_none());
 }
 
@@ -38,7 +38,7 @@ fn pre_note_edge_cache_revisions_cannot_replay_an_incomplete_graph() {
     let mut bytes = vec![0; plan.encoded_len()];
     plan.encode_into(&mut bytes).unwrap();
     assert!(GcPreParts::decode(&bytes, 0, 0).is_some());
-    for revision in [0u32, 1, 3, u32::MAX] {
+    for revision in [0u32, 1, 2, 4, u32::MAX] {
         bytes[20..24].copy_from_slice(&revision.to_le_bytes());
         assert!(GcPreParts::decode(&bytes, 0, 0).is_none());
     }

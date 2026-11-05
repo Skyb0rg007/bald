@@ -1,7 +1,8 @@
-use bald_input_name::{name_bytes_hash, name_confirm};
+mod script_opening_fixture;
+use bald_input_materialize::materialize_raw;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{GsymMeta, LazySym, LtoUnit, RawInput};
-use bald_resolve_extract::select_raw;
+use bald_input_types::{LazySym, LtoUnit, RawInput};
+use bald_resolve_extract::select_live_pipelined;
 use bald_resolve_extract_types::Roots;
 use bald_resolve_extract_types::Selection;
 use bald_resolve_extract_types::expressions::{Plan, Read};
@@ -25,32 +26,14 @@ fn select_scope(
     event_order: Option<[u64; 2]>,
 ) -> Selection {
     let storage = LinkStorage::new();
-    let keys = storage.name_hash().keys();
-    let metadata: Vec<Vec<_>> = inputs
-        .iter()
-        .map(|(symbols, _)| {
-            symbols
-                .iter()
-                .map(|symbol| {
-                    let name = match symbol {
-                        LazySym::StrongUndef(name)
-                        | LazySym::WeakUndef(name)
-                        | LazySym::StrongDef(name)
-                        | LazySym::Def(name)
-                        | LazySym::Common(name) => name,
-                    };
-                    GsymMeta { len: name.len() as u32, flags: 0, h: name_bytes_hash(name), c: name_confirm(keys, name) }
-                })
-                .collect()
-        })
-        .collect();
+    let images: Vec<_> = inputs.iter().map(|(symbols, _)| script_opening_fixture::image(symbols)).collect();
     let units: Vec<_> = inputs
         .iter()
-        .zip(&metadata)
+        .zip(&images)
         .enumerate()
-        .map(|(index, ((syms, lazy), meta))| LtoUnit {
+        .map(|(index, ((syms, lazy), data))| LtoUnit {
             grouped: grouped.into(),
-            name: if *lazy { "a.a(member)" } else { "regular.bc" },
+            name: if *lazy { "a.a(member)" } else { "regular.o" },
             archive_name_len: if *lazy { 3 } else { 0 },
             archive_offset: None,
             rank: if !grouped {
@@ -60,13 +43,14 @@ fn select_scope(
             } else {
                 4
             },
-            data: &[],
+            data,
             syms: Some(syms),
-            meta,
+            meta: &[],
             lazy: *lazy,
         })
         .collect();
     let raw: Vec<_> = units.iter().map(RawInput::Lto).collect();
+    let native = materialize_raw(&storage, raw, lld).unwrap();
     let definitions = [(b"xa".to_vec(), at, mode != 3)];
     let plan = Plan {
         reads: if mode == 2 { vec![Read { name: "xa".into(), position: at, scan_position: at }] } else { Vec::new() },
@@ -90,17 +74,19 @@ fn select_scope(
         },
         ..Default::default()
     };
-    select_raw(
+    select_live_pipelined(
         &storage,
-        &raw,
+        &native,
         Roots {
             definitions: if mode == 0 || mode == 3 || mode == 4 { &definitions } else { &[] },
             expressions: Some(&plan),
             ld_lld: lld,
             ..Default::default()
         },
+        None,
+        None,
+        None,
     )
-    .unwrap()
     .unwrap()
 }
 #[test]
@@ -241,4 +227,53 @@ fn consecutive_empty_scripts_keep_original_input_order() {
     let inputs = [(&[][..], false), (&definition[..], true)];
     assert_eq!(select_scope(&inputs, 1, false, 4, false, false, Some([3, 5])).live, [true, true]);
     assert_eq!(select_scope(&inputs, 1, false, 4, false, false, Some([5, 3])).live, [true, false]);
+}
+
+#[test]
+fn native_backward_fallback_is_deferred_for_pre_codegen_ir_but_not_lld() {
+    use bald_input_name::{name_bytes_hash, name_confirm};
+    use bald_input_types::{GsymMeta, LoadedFile};
+    use bald_resolve_extract::select_raw;
+    let storage = LinkStorage::new();
+    let definition = [LazySym::StrongDef(b"called")];
+    let reference = [LazySym::StrongUndef(b"called")];
+    let images = [script_opening_fixture::image(&definition), script_opening_fixture::image(&reference)];
+    let unit = |name, data, syms, meta, lazy| LtoUnit {
+        name,
+        data,
+        syms: Some(syms),
+        meta,
+        lazy,
+        archive_name_len: if lazy { 5 } else { 0 },
+        archive_offset: None,
+        rank: 0,
+        grouped: false.into(),
+    };
+    let native_units = [
+        unit("lib.a(member)", images[0].as_slice(), &definition[..], &[][..], true),
+        unit("caller.o", images[1].as_slice(), &reference[..], &[][..], false),
+    ];
+    let native = materialize_raw(&storage, native_units.iter().map(RawInput::Lto).collect(), false).unwrap();
+    let native_selection = select_live_pipelined(&storage, &native, Roots::default(), None, None, None).unwrap();
+    assert_eq!(native_selection.live, [true, true], "ordinary native fallback retains its provider");
+    let LoadedFile::Lazy(member) = &native[0] else { panic!("native archive member expected") };
+    let metadata = [GsymMeta {
+        len: 6,
+        flags: GsymMeta::PLUGIN_IR_SOURCE,
+        h: name_bytes_hash(b"called"),
+        c: name_confirm(storage.name_hash().keys(), b"called"),
+    }];
+    // The extraction API consumes the plugin's summary, before any backend
+    // object exists. The real GCC/LLVM integration regressions cover codegen.
+    let ir = unit("caller.bc", &[][..], &reference[..], &metadata[..], false);
+    let backward = [RawInput::Member(member), RawInput::Lto(&ir)];
+    let selected = select_raw(&storage, &backward, Roots::default()).unwrap().unwrap();
+    assert_eq!(selected.live, [false, true], "IR optimization decides whether this backward reference survives");
+    let forward = [RawInput::Lto(&ir), RawInput::Member(member)];
+    assert_eq!(select_raw(&storage, &forward, Roots::default()).unwrap().unwrap().live, [true, true]);
+    assert_eq!(
+        select_raw(&storage, &backward, Roots { ld_lld: true, ..Default::default() }).unwrap().unwrap().live,
+        [true, true],
+        "LLD's backward archive semantics remain unchanged"
+    );
 }

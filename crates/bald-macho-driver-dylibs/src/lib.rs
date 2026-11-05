@@ -9,7 +9,7 @@ use bald_macho_input::MachoObject;
 use bald_macho_load_types::DylibKind;
 use bald_symbol_pattern::bytes::BytePattern;
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
@@ -56,6 +56,8 @@ pub struct ParsedDylibs {
     /// For each re-exported public library after the inputs, the input
     /// that re-exports it.
     pub implicit_parents: Vec<usize>,
+    /// Earlier re-export owners of explicit inputs, needed only for lazy LTO selection.
+    pub early_reexports: Option<Box<FxHashMap<usize, usize>>>,
     /// Inputs whose symbol-level previous directives redirect library ownership.
     pub redirected_inputs: Vec<usize>,
 }
@@ -398,6 +400,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         dylibs: Vec::with_capacity(inputs.len()),
         dependency_paths: Vec::new(),
         implicit_parents: Vec::new(),
+        early_reexports: None,
         redirected_inputs: Vec::new(),
     };
     let mut implicit = Vec::new();
@@ -417,8 +420,16 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         (inputs.iter()).map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd)).collect()
     };
     for ((library, tbd), parent) in implicit {
-        if let Some(existing) = result.dylibs.iter_mut().find(|dylib| dylib.install_name == library.install_name) {
-            bald_macho_dylib_merge::merge(existing, library);
+        if let Some(index) = result.dylibs.iter().position(|dylib| dylib.install_name == library.install_name) {
+            if EARLY && index < inputs.len() && parent < index {
+                result
+                    .early_reexports
+                    .get_or_insert_with(Default::default)
+                    .entry(index)
+                    .and_modify(|old| *old = (*old).min(parent))
+                    .or_insert(parent);
+            }
+            bald_macho_dylib_merge::merge(&mut result.dylibs[index], library);
         } else {
             result.dylibs.push(library);
             result.implicit_parents.push(parent);

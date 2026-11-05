@@ -93,6 +93,11 @@ pub fn closure<'a>(
         loaded: vec![false; needed.libraries.len()],
         missing: Vec::new(),
     };
+    // An empty search records GNU's decision not to load DT_NEEDED symbols,
+    // as under --allow-shlib-undefined. Loader availability is separate.
+    if needed.line.is_empty() {
+        return kept;
+    }
     let entries = |by: By| {
         let count = match by {
             By::Line(index) => dsos[index].needed.len(),

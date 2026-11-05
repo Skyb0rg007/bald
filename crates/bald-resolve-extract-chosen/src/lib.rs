@@ -204,6 +204,9 @@ impl<'tracking> Chosen<'tracking> {
         R: Fn(&[u8]) -> Option<&'tracking [u8]> + Sync,
     {
         let mut chosen = Self::in_scan_order(lazy, files.len());
+        for (visit, file) in chosen.visits_mut().unwrap().iter_mut().zip(files) {
+            *visit = visit.with_group_pass(file.group_event_pass());
+        }
         chosen.map_walk.track_commons(keys, files, lazy, rename);
         chosen.map_walk.track_weak(
             keys,
@@ -803,7 +806,8 @@ where
     };
     members(member).is_some_and(|(symbols, metadata, resolved)| {
         symbols.iter().zip(metadata).zip(resolved).any(|((symbol, meta), slot)| {
-            (defines(symbol) || meta.flags & GsymMeta::GCC_IR_DEFINITION != 0) && slot.is_some_and(|e| e.key() == key)
+            (defines(symbol) || meta.flags & GsymMeta::PLUGIN_IR_DEFINITION != 0)
+                && slot.is_some_and(|e| e.key() == key)
         })
     })
 }

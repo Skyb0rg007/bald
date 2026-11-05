@@ -70,6 +70,106 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// Inspect the entry's reachable target rather than rejecting unrelated,
+/// retained function bodies elsewhere in the image (LLD retains those too).
+struct PeEntry {
+    data: Vec<u8>,
+    optional: usize,
+    sections: usize,
+    count: usize,
+}
+impl PeEntry {
+    fn new(path: &Path) -> Self {
+        let data = std::fs::read(path).unwrap();
+        let pe = u32::from_le_bytes(data[60..64].try_into().unwrap()) as usize;
+        assert_eq!(&data[pe..pe + 4], b"PE\0\0");
+        let optional = pe + 24;
+        assert_eq!(u16::from_le_bytes(data[optional..optional + 2].try_into().unwrap()), 0x20b);
+        let sections = optional + u16::from_le_bytes(data[pe + 20..pe + 22].try_into().unwrap()) as usize;
+        let count = u16::from_le_bytes(data[pe + 6..pe + 8].try_into().unwrap()) as usize;
+        Self { data, optional, sections, count }
+    }
+    fn u32(&self, at: usize) -> u32 {
+        u32::from_le_bytes(self.data[at..at + 4].try_into().unwrap())
+    }
+    fn at(&self, rva: u32) -> usize {
+        for index in 0..self.count {
+            let section = self.sections + index * 40;
+            let address = self.u32(section + 12);
+            let size = self.u32(section + 8).max(self.u32(section + 16));
+            if rva >= address && rva - address < size {
+                return self.u32(section + 20) as usize + (rva - address) as usize;
+            }
+        }
+        panic!("unmapped fixture RVA {rva:#x}");
+    }
+    fn name(&self, rva: u32) -> Vec<u8> {
+        self.data[self.at(rva)..].split(|byte| *byte == 0).next().unwrap().to_vec()
+    }
+    fn relative(&self, rva: u32, length: u32, displacement: usize) -> u32 {
+        let delta = i32::from_le_bytes(self.data[displacement..displacement + 4].try_into().unwrap());
+        u32::try_from(i64::from(rva) + i64::from(length) + i64::from(delta)).unwrap()
+    }
+    fn entry_return(&self) -> u32 {
+        let mut rva = self.u32(self.optional + 16);
+        for _ in 0..8 {
+            let at = self.at(rva);
+            match self.data[at] {
+                0xe9 => rva = self.relative(rva, 5, at + 1),
+                0xeb => rva = u32::try_from(i64::from(rva) + 2 + i64::from(self.data[at + 1] as i8)).unwrap(),
+                0xb8 if self.data[at + 5] == 0xc3 => return self.u32(at + 1),
+                other => panic!("unexpected entry-target opcode {other:#x} at {rva:#x}"),
+            }
+        }
+        panic!("fixture entry jump chain did not reach its return");
+    }
+    fn first_call_import(&self) -> (Vec<u8>, Vec<u8>) {
+        let mut rva = self.u32(self.optional + 16);
+        let mut target = None;
+        for _ in 0..16 {
+            let at = self.at(rva);
+            match self.data[at] {
+                0x50..=0x57 => rva += 1,
+                0x48 if self.data[at + 1..at + 3] == [0x83, 0xec] => rva += 4,
+                0xe8 => {
+                    target = Some(self.relative(rva, 5, at + 1));
+                    break;
+                }
+                other => panic!("unexpected pre-call opcode {other:#x} at {rva:#x}"),
+            }
+        }
+        let target = target.expect("fixture entry has no direct call");
+        let at = self.at(target);
+        assert_eq!(&self.data[at..at + 2], &[0xff, 0x25], "entry's first call must reach an IAT thunk");
+        let iat = self.relative(target, 6, at + 2);
+        let mut descriptor = self.u32(self.optional + 112 + 8);
+        loop {
+            let at = self.at(descriptor);
+            let dll = self.u32(at + 12);
+            assert_ne!(dll, 0, "reachable thunk's IAT slot absent from import descriptors");
+            let first = self.u32(at + 16);
+            let lookup = match self.u32(at) {
+                0 => first,
+                value => value,
+            };
+            let mut index = 0;
+            loop {
+                let slot = self.at(lookup + index * 8);
+                let thunk = u64::from_le_bytes(self.data[slot..slot + 8].try_into().unwrap());
+                if thunk == 0 {
+                    break;
+                }
+                if first + index * 8 == iat {
+                    let name = u32::try_from(thunk).expect("fixture expects a named import, not an ordinal");
+                    return (self.name(dll), self.name(name + 2));
+                }
+                index += 1;
+            }
+            descriptor += 20;
+        }
+    }
+}
+
 /// Severity: rejection. Input: compiler-generated (clang `-flto` C with an
 /// optional hook: one translation unit tests `if (hook)` on a
 /// `__attribute__((weak))` declaration, another refers to it plainly).
@@ -547,12 +647,9 @@ fn earlier_import_thunk_beats_a_later_weak_definition() {
     let [(reference, ref_out), (bald, bald_out)] = link_both(&t, "thunk", "exe", &args);
     assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
     assert!(bald_out.status.success(), "bald: {}", stderr(&bald_out));
-    if has("llvm-objdump") {
-        let weak_copy =
-            |image: &Path| run(Command::new("llvm-objdump").args(["-d"]).arg(image)).contains("movl\t$0x2, %eax");
-        assert!(!weak_copy(&reference), "the reference calls dl.dll's f2");
-        assert!(!weak_copy(&bald), "bald keeps w.obj's weak f2");
-    }
+    let expected = (b"dl.dll".to_vec(), b"f2".to_vec());
+    assert_eq!(PeEntry::new(&reference).first_call_import(), expected, "the reference calls dl.dll's f2");
+    assert_eq!(PeEntry::new(&bald).first_call_import(), expected, "the entry must call the earlier import");
     if let (Some(expected), Some(actual)) = (exit_code(&reference), exit_code(&bald)) {
         assert_eq!(expected, 9);
         assert_eq!(actual, expected, "which f2 runs");
@@ -598,12 +695,8 @@ fn forced_duplicates_keep_the_first_copy_across_ir_comdats() {
     let [(reference, ref_out), (bald, bald_out)] = link_both(&t, "forced", "exe", &args);
     assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
     assert!(bald_out.status.success(), "bald: {}", stderr(&bald_out));
-    if has("llvm-objdump") {
-        let native_copy =
-            |image: &Path| run(Command::new("llvm-objdump").args(["-d"]).arg(image)).contains("movl\t$0x4, %eax");
-        assert!(!native_copy(&reference), "the reference keeps c.obj's first copy");
-        assert!(!native_copy(&bald), "bald keeps s.obj's later native copy");
-    }
+    assert_eq!(PeEntry::new(&reference).entry_return(), 3, "the reference keeps c.obj's first copy");
+    assert_eq!(PeEntry::new(&bald).entry_return(), 3, "the entry must reach c.obj's first copy");
     if let (Some(expected), Some(actual)) = (exit_code(&reference), exit_code(&bald)) {
         assert_eq!(expected, 3);
         assert_eq!(actual, expected, "which f0 runs");

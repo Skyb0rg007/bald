@@ -3,7 +3,7 @@ use bald_input_types::RawInput;
 use rustc_hash::FxHashSet;
 
 #[cold]
-pub(super) fn preserve(inputs: &mut [RawInput<'_>], references: &[&[u8]]) {
+pub fn preserve(inputs: &mut [RawInput<'_>], references: &[&[u8]]) {
     if references.is_empty() {
         return;
     }

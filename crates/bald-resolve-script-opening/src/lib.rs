@@ -284,13 +284,18 @@ impl State {
             let Some(entry) = lazy.entry_by_name(keys, name.as_bytes()) else {
                 continue;
             };
+            // Ordinary seeds have already been filtered against these definitions.
+            if provider.expression && entry.definition_state(lazy).is_defined() {
+                continue;
+            }
             let position = provider.scan_position.min(lazy.order().inputs().saturating_sub(1));
             let mut queued = QueueEntry::reference_from(lazy, entry, position);
             queued.after_provider = provider.position > queued.target();
             queued.in_group = queued.after_provider
                 && provider.group
                 && lazy.order().read(queued.target()).group_pass().0 == lazy.order().read(position).group_pass().0;
-            queued.blocked = queued.after_provider && !queued.in_group;
+            queued.blocked =
+                queued.after_provider && !queued.in_group && !lazy.order().rescanned_at_end(queued.target());
             seeds.push(Seed { entry: queued, name: name.clone(), position, command, external: !provider.expression });
         }
         seeds

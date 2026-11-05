@@ -31,13 +31,19 @@ pub fn update<'link, T: ExtractionInput<'link>>(
     seeds: &[FileSeed<'link, '_>],
     live: &[bool],
     (active, shadows, scan): (&mut [bool], &mut bald_resolve_extract_shadows::DsoShadows, &mut Option<DemandScan>),
+    group_passes: Option<&[Option<u32>]>,
 ) -> bool {
     let next = eager(keys, files, seeds, live, scan);
     let Some(input) = next.iter().zip(active.iter()).position(|(&new, &old)| new && !old) else {
         return false;
     };
-    let at_read = !files[input].grouped()
-        || bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(keys, files, input, live, scan);
+    let at_read = group_passes.map_or_else(
+        || {
+            !files[input].grouped()
+                || bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(keys, files, input, live, scan)
+        },
+        |passes| passes[input] == Some(0),
+    );
     apply_input(files, seeds, input, shadows, at_read);
     active[input] = true;
     true

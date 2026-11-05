@@ -113,3 +113,40 @@ fn boundary_advancement_processes_ready_providers_once() {
     state.advance(&order, at);
     assert_eq!(state.next, 1);
 }
+
+#[test]
+fn tracked_expression_seeds_observe_already_applied_regular_definitions() {
+    use bald_resolve_lazy_table::{Definition, raise_definition_state};
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let symbols = [LazySym::StrongDef(b"x")];
+    let metadata = [GsymMeta { h: name_bytes_hash(b"x"), c: name_confirm(keys, b"x"), len: 1, flags: 0 }];
+    let member = MemberUnit {
+        name: "lib.a(x)",
+        archive_name_len: 5,
+        rank: 2,
+        read_until: Default::default(),
+        data: &[],
+        syms: &symbols,
+        meta: &metadata,
+        grouped: false.into(),
+        has_deplibs: false,
+    };
+    let files = [LoadedFile::Lazy(&member)];
+    let lazy_metadata = [(&metadata[..], 1)];
+    let table = build_lazy_table(keys, &files, &lazy_metadata);
+    let entry = table.entry_by_name(keys, b"x").unwrap();
+    let mut expression = tracker(Key::Table(entry.key()), table.order().read(0), true);
+    expression.providers[0].expression = true;
+    expression.providers[0].position = 0;
+    expression.providers[0].scan_position = 0;
+    assert_eq!(expression.seeds(keys, &table).len(), 1, "undefined expression read still requests its provider");
+    for definition in [Definition::Weak, Definition::Common, Definition::Real] {
+        table.reset_states();
+        raise_definition_state(entry.state(&table), definition);
+        assert!(expression.seeds(keys, &table).is_empty(), "an earlier regular definition settles an alias read");
+        expression.providers[0].expression = false;
+        assert_eq!(expression.seeds(keys, &table).len(), 1, "explicit EXTERN keeps its independent root policy");
+        expression.providers[0].expression = true;
+    }
+}

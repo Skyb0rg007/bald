@@ -1,7 +1,7 @@
 //! Object-local section identities are shared by all private weak defaults.
 use bald_pe_incr_state::state::State;
 use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::{P, pe_section_bytes, read_at_rva, tools};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_section_bytes, read_at_rva, tools};
 use std::process::Command;
 
 fn object(machine: u16, delta: u32) -> Vec<u8> {
@@ -107,6 +107,77 @@ fn many_private_defaults_keep_duplicate_section_identities_across_edits() {
                 assert_eq!(read_at_rva(&image, value - state.image_base, 1), [expected as u8]);
             }
             assert!(link(false).contains("null-link"));
+        }
+    }
+}
+
+#[test]
+fn strict_lld_last_weak_owner_matches_fresh_after_both_owners_change() {
+    if !tools() {
+        return;
+    }
+    for (target, machine) in [("x86_64-pc-windows-msvc", 0x8664), ("aarch64-pc-windows-msvc", 0xaa64)] {
+        for reverse in [false, true] {
+            let t = P::new();
+            let mut source = String::from("int entry(void){return 42;}\n");
+            for i in 0..16 {
+                source.push_str(&format!("extern char w{i:06};\n"));
+            }
+            source.push_str("void *pointers[]={");
+            for i in 0..16 {
+                source.push_str(&format!("&w{i:06},"));
+            }
+            source.push_str("};\n");
+            let entry = t.cc_target(target, "entry.c", &source);
+            let owners = [t.path("a.obj"), t.path("b.obj")];
+            let mut deltas = [0, 5];
+            std::fs::write(&owners[1], object(machine, deltas[1])).unwrap();
+            for (generation, (owner, delta)) in [(0, 0), (1, 9), (0, 3), (1, 2), (0, 6)].into_iter().enumerate() {
+                deltas[owner] = delta;
+                std::fs::write(&owners[owner], object(machine, delta)).unwrap();
+                let link = |fresh: bool| {
+                    let prefix = if fresh { "fresh" } else { "warm" };
+                    let output = bald_as_lld_link(t.dir.path())
+                        .args([
+                            "--threads=1",
+                            "--stats",
+                            "/incremental",
+                            "/opt:noref",
+                            "/force:multiple",
+                            "/nodefaultlib",
+                            "/entry:entry",
+                            "/subsystem:console",
+                        ])
+                        .arg(format!("/out:{}", t.path(&format!("{prefix}.exe")).display()))
+                        .arg(&entry)
+                        .arg(&owners[usize::from(reverse)])
+                        .arg(&owners[usize::from(!reverse)])
+                        .env("BALD_CACHE", if fresh { "0".into() } else { t.path("strict.cache").into_os_string() })
+                        .output()
+                        .unwrap();
+                    let log = String::from_utf8(output.stderr).unwrap();
+                    assert!(output.status.success(), "{target} reverse={reverse}: {log}");
+                    log
+                };
+                let log = link(false);
+                if generation > 0 {
+                    assert!(log.contains("patch-link"), "{target} reverse={reverse}: {log}");
+                }
+                link(true);
+                let bytes = std::fs::read(t.path("strict.cache.pe-incr")).unwrap();
+                let state = State::decode(&bytes).unwrap();
+                assert_ne!(state.binding_root, [0; 16], "strict last-wins retains the weak forest");
+                let image = t.path("warm.exe");
+                let pointers = pe_section_bytes(&image, b".data");
+                assert_eq!(&pointers[..128], &pe_section_bytes(&t.path("fresh.exe"), b".data")[..128]);
+                let selected_delta = deltas[usize::from(!reverse)] as usize;
+                for i in 0..16 {
+                    let value = u64::from_le_bytes(pointers[i * 8..i * 8 + 8].try_into().unwrap());
+                    let expected = ((i * 7 % 24) * 3 + (i + selected_delta) % 64) % 251;
+                    assert_eq!(read_at_rva(&image, value - state.image_base, 1), [expected as u8]);
+                }
+                assert!(link(false).contains("null-link"));
+            }
         }
     }
 }

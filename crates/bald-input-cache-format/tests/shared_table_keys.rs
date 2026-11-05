@@ -1,5 +1,5 @@
 //! Shared key checksums preserve wire bytes and independent corruption checks.
-use bald_input_cache_check::key_check;
+use bald_input_cache_check::{fields_check, key_check};
 use bald_input_cache_format::{CacheEntryRecord, CacheHeader, CacheOutputIdentity, load, seal_notes};
 use bald_input_name::NameHashContext;
 use bald_input_storage::LinkStorage;
@@ -136,4 +136,33 @@ fn sharing_the_key_checksum_still_rejects_each_damaged_table_and_key_block() {
         assert!(entry.tables_intact(loaded.key_check));
         assert!(!entry.patch_intact());
     });
+}
+
+#[test]
+fn old_writer_tables_are_rejected_even_with_valid_checksums_and_old_ir_flags() {
+    for old_flags in [0, 64] {
+        // Former LLVM and GCC summary flags.
+        let (mut data, base) = image();
+        let old_row = GsymMeta { len: 1, flags: old_flags, h: 9, c: 11 };
+        let at = base + 16;
+        data[at..at + size_of::<GsymMeta>()].copy_from_slice(bytemuck::bytes_of(&old_row));
+        seal_all(&mut data, 3);
+        assert!(CacheHeader::decode(&data).is_some());
+        inspect(&data, |loaded| {
+            let entry = &loaded.index[b"a.o".as_slice()];
+            assert!(entry.tables_intact(loaded.key_check));
+            assert_eq!(entry.meta[0].flags, old_flags);
+        });
+        let current = data.clone();
+        // Change only writer identity, then independently reseal the static
+        // header so rejection cannot be attributed to a checksum mismatch.
+        let writer = u64::from_le_bytes(data[104..112].try_into().unwrap());
+        data[104..112].copy_from_slice(&(writer ^ 2).to_le_bytes());
+        let check = fields_check([&data[..32], &data[64..102], &data[103..112]]);
+        data[60..64].copy_from_slice(&check.to_le_bytes());
+        assert_eq!(u32::from_le_bytes(data[60..64].try_into().unwrap()), check);
+        assert!(CacheHeader::decode(&data).is_none(), "another writer cannot serve stale derived flags");
+        // Same-writer native records keep their existing admission path.
+        assert!(CacheHeader::decode(&current).is_some());
+    }
 }

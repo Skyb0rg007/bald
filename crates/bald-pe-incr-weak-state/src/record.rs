@@ -3,7 +3,7 @@ use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_incr_model::ObjectState;
 use bald_pe_incr_record_types::Inputs;
 use bald_pe_incr_state::state::name_key;
-use bald_pe_incr_weak_frontier::{initial_choice, order};
+use bald_pe_incr_weak_frontier::{Policy, initial_choice_with_policy, order, record_with_policy};
 use bald_relink_frontier::initial as frontier;
 use bald_relink_state_map::initial;
 use rustc_hash::FxHashSet;
@@ -86,7 +86,13 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
     let mut recorded = Vec::new();
     let mut managed = FxHashSet::default();
     let mut strong_names = FxHashSet::default();
-    let prefer = inputs.options.duplicate_weak.is_none();
+    let policy = if inputs.options.gnu_ld {
+        Policy::First
+    } else if inputs.options.duplicate_weak.is_some() {
+        Policy::Last
+    } else {
+        Policy::PreferNonzero
+    };
     for (key, rows) in groups {
         let name = spellings.remove(&key)?;
         let strong = bald_pe_write_plan::image_base::is_symbol(&name)
@@ -110,7 +116,8 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
                 active.entry(row.fallback).or_default();
             }
         }
-        let (_, chosen) = initial_choice(&rows, prefer, |key| Some(public.get(&key).copied().unwrap_or(false)))??;
+        let (_, chosen) =
+            initial_choice_with_policy(&rows, policy, |key| Some(public.get(&key).copied().unwrap_or(false)))??;
         if !strong && chosen.public {
             active.entry(chosen.fallback).or_default().insert(key, vec![1]);
         }
@@ -118,10 +125,7 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
         if strong {
             strong_names.insert(key);
         }
-        recorded.push((
-            key,
-            GroupInfo { root: bald_pe_incr_weak_frontier::record(session, &rows, prefer)?, strong, name }.encode(),
-        ));
+        recorded.push((key, GroupInfo { root: record_with_policy(session, &rows, policy)?, strong, name }.encode()));
     }
     let active = active
         .into_iter()
@@ -141,7 +145,7 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
             (4, count),
             (6, users.to_vec()),
             (7, user_owners.to_vec()),
-            (5, b"PWEAKF05".to_vec()),
+            (5, b"PWEAKF06".to_vec()),
             (8, initial(session, placements)?.to_vec()),
         ],
     )?;

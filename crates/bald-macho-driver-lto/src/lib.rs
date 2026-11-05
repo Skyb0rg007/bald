@@ -1,5 +1,7 @@
 mod order;
 pub mod settings;
+#[cfg(test)]
+mod tests;
 mod weak;
 
 use anyhow::{Context, Result};
@@ -112,7 +114,8 @@ pub fn run_lto<'link>(
                 .bitcode
                 .sort_by_key(|input| order.get(&(input.bytes().as_ptr() as usize)).map(|&(position, _)| position));
         }
-        native_visible.extend(weak::select(state, &lto)?);
+        let (visible_weak, strong_references) = weak::select(state, &lto)?;
+        native_visible.extend(visible_weak);
         let hidden = hidden_definitions(state, &lto)?;
         let bitcode_count = state.bitcode.len();
         let tuning = settings.adapter.save_temps.then(|| bald_llvm_lto_types::Tuning {
@@ -219,6 +222,15 @@ pub fn run_lto<'link>(
             }
             let mut object = macho_input::parse_bytes(name, generated).map_err(bald_error::Error::into_anyhow)?;
             for index in 0..object.symbols.len() {
+                let symbol = &object.symbols[index];
+                if symbol.is_ext()
+                    && symbol.is_undef()
+                    && !symbol.is_common()
+                    && symbol.n_desc & bald_macho_types::N_WEAK_REF != 0
+                    && strong_references.contains(object.sym_name(symbol))
+                {
+                    object.symbols[index].n_desc &= !bald_macho_types::N_WEAK_REF;
+                }
                 let symbol = &object.symbols[index];
                 // Native visibility requirements can make LLVM drop the original
                 // canBeOmittedFromSymbolTable marker. Restore it on weak output;
@@ -343,7 +355,7 @@ fn select_bitcode_archive_members<'link>(
             .copied()
             .unwrap_or((usize::MAX, 0))
     };
-    let positions: Vec<_> = state
+    let mut positions: Vec<_> = state
         .bitcode_members
         .iter()
         .map(|(_, module)| position(module.bytes()))
@@ -353,15 +365,17 @@ fn select_bitcode_archive_members<'link>(
                 bald_macho_load_types::ArchiveMember::Parsed(object) => object.data,
             })
         }))
+        .enumerate()
+        .map(|(index, position)| (position, index))
         .collect();
     let mut providers = FxHashMap::default();
     for (index, symbols) in symbols.iter().enumerate() {
         for &name in &symbols.defined {
-            if exports.get(names.get(name)).is_some_and(|&dylib| dylib < positions[index].0) {
+            if exports.get(names.get(name)).is_some_and(|&dylib| dylib < positions[index].0.0) {
                 continue;
             }
             let entry = providers.entry(name).or_insert(index);
-            if positions[index] < positions[*entry] {
+            if positions[index].0 < positions[*entry].0 {
                 *entry = index;
             }
         }
@@ -392,10 +406,11 @@ fn select_bitcode_archive_members<'link>(
         Vec::new()
     };
     let forced = if force_objc { [forced, vec![false; symbols.len() - bitcode_count]].concat() } else { forced };
+    positions.sort_unstable();
     let selected = if force_objc {
-        select_lto_members::<true, _>(&symbols, &forced, &providers, &mut live)
+        select_lto_members::<true, _>(&symbols, &positions, &forced, &providers, &mut live)
     } else {
-        select_lto_members::<false, _>(&symbols, &forced, &providers, &mut live)
+        select_lto_members::<false, _>(&symbols, &positions, &forced, &providers, &mut live)
     };
     for ((name, input), &selected) in std::mem::take(&mut state.bitcode_members).into_iter().zip(&selected) {
         if selected {
@@ -434,6 +449,7 @@ fn select_bitcode_archive_members<'link>(
 // free of per-member Objective-C flag or vector bounds checks.
 fn select_lto_members<const OBJC: bool, S: std::hash::BuildHasher + Default>(
     symbols: &[LtoModuleSymbols],
+    positions: &[((usize, usize), usize)],
     forced: &[bool],
     providers: &FxHashMap<NameId, usize>,
     live: &mut bald_archive_providers::SymbolState<NameId, S>,
@@ -441,23 +457,38 @@ fn select_lto_members<const OBJC: bool, S: std::hash::BuildHasher + Default>(
     let mut selected = vec![false; symbols.len()];
     loop {
         let mut progress = false;
-        for (index, symbols) in symbols.iter().enumerate() {
-            if selected[index]
-                || !(OBJC && forced[index])
-                    && !symbols.defined.iter().any(|name| {
-                        providers.get(name) == Some(&index)
-                            && live.references().contains(name)
-                            && !live.is_defined(name)
-                    })
-            {
-                continue;
+        let mut start = 0;
+        while start < positions.len() {
+            let end = start + positions[start..].partition_point(|&(position, _)| position.0 == positions[start].0.0);
+            // Force categories in this archive before considering any lazy member.
+            for force in [true, false] {
+                if force && !OBJC {
+                    continue;
+                }
+                for &(_, index) in &positions[start..end] {
+                    let symbols = &symbols[index];
+                    if selected[index]
+                        || if force {
+                            !forced[index]
+                        } else {
+                            !symbols.defined.iter().any(|name| {
+                                providers.get(name) == Some(&index)
+                                    && live.references().contains(name)
+                                    && !live.is_defined(name)
+                            })
+                        }
+                    {
+                        continue;
+                    }
+                    selected[index] = true;
+                    progress = true;
+                    live.add_definitions(symbols.defined.iter().copied());
+                    for &name in &symbols.undefined {
+                        live.reference(name);
+                    }
+                }
             }
-            selected[index] = true;
-            progress = true;
-            live.add_definitions(symbols.defined.iter().copied());
-            for &name in &symbols.undefined {
-                live.reference(name);
-            }
+            start = end;
         }
         if !progress {
             break;

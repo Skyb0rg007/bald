@@ -264,7 +264,10 @@ fn dylib_first_exporters<'link>(
     )?;
     let mut first = FxHashMap::default();
     for (index, dylib) in parsed.dylibs.iter().enumerate() {
-        let position = (index.checked_sub(inputs.len())).map_or(index, |implicit| parsed.implicit_parents[implicit]);
+        let position =
+            parsed.early_reexports.as_deref().and_then(|parents| parents.get(&index)).copied().unwrap_or_else(|| {
+                index.checked_sub(inputs.len()).map_or(index, |implicit| parsed.implicit_parents[implicit])
+            });
         let weak: FxHashSet<_> = dylib.weak_exports.iter().collect();
         for name in &dylib.exports {
             if weak.contains(name) {

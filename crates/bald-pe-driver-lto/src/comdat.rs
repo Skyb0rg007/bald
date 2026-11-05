@@ -1,7 +1,6 @@
 //! Resolve generated selection objects before LLVM performs cross-module optimization.
 use anyhow::Result;
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId};
 use bald_llvm_lto_bridge::Probe;
 use bald_pe_comdat::{Comdat, comdat_info, select_comdats};
 use rustc_hash::FxHashMap;
@@ -20,6 +19,8 @@ pub struct Selection {
     pub force_multiple: bool,
     /// The duplicates the last selection kept the first copy of.
     pub duplicates: Vec<String>,
+    /// Contracts emitted by loaded IR probes survive losing definitions.
+    pub directives: Vec<u8>,
 }
 impl Selection {
     pub fn select(
@@ -29,39 +30,29 @@ impl Selection {
         positions: (&[usize], &[usize]),
         weak: &[rustc_hash::FxHashSet<Vec<u8>>],
     ) -> Result<Vec<(usize, Vec<u8>)>> {
-        let mut rejected = self.weak.select(native, weak)?;
+        self.directives.clear();
         // Reparse original views: prior extraction rounds may carry decisions
         // that must be reconsidered when another archive member is selected.
         let mut objects = native
             .iter()
             .map(|o| -> bald_error::Result<_> {
-                let mut object = CoffObject::parse(o.name.clone(), o.data)?;
-                self.weak.apply(&mut object);
+                let object = CoffObject::parse(o.name.clone(), o.data)?;
                 Ok(object)
             })
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for probe in probes {
-            let mut object = CoffObject::parse(format!("<lto-selection:{}>", probe.module), probe.bytes)?;
-            // A native strong definition already displaced these IR weak
-            // definitions. Their private COFF fallback leaders must not
-            // collide under NODUPLICATES before codegen can reject them.
-            let targets = object
-                .symbols
-                .iter()
-                .enumerate()
-                .filter_map(|(index, symbol)| {
-                    (symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                        && rejected.iter().any(|(module, name)| {
-                            *module == probe.module && name.strip_prefix(b"\0") == Some(object.symbol_name(symbol))
-                        }))
-                    .then(|| object.weak_external(SymbolId::from_usize_unchecked(index)).map(|(target, _)| target))
-                    .flatten()
-                })
-                .collect::<Vec<_>>();
-            for target in targets {
-                object.symbols[target.index()].storage_class = IMAGE_SYM_CLASS_STATIC;
+            let object = CoffObject::parse(format!("<lto-selection:{}>", probe.module), probe.bytes)?;
+            for (index, section) in object.sections.iter().enumerate() {
+                if object.section_name_at(index) == b".drectve" {
+                    self.directives.extend_from_slice(object.section_data(section));
+                    self.directives.push(b' ');
+                }
             }
             objects.push(object);
+        }
+        let mut rejected = self.weak.select(&objects.iter().collect::<Vec<_>>(), weak)?;
+        for object in &mut objects {
+            self.weak.apply(object);
         }
         let mut order: Vec<_> = (0..objects.len()).collect();
         order.sort_by_key(|&index| {

@@ -47,8 +47,10 @@ pub(crate) fn collect(
                                 && (globals.all
                                     || globals.exported.is_some_and(|exported| exported(object.sym_name(symbol))))))
                     {
-                        commons
-                            .push(object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index)));
+                        let name = object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
+                        if definitions.get(name.index()).is_none_or(|atoms| atoms.is_empty()) {
+                            commons.push(name);
+                        }
                     }
                     continue;
                 }

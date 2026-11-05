@@ -137,6 +137,7 @@ fn unit_key<'link>(unit: &impl ExtractionInput<'link>) -> Option<[u8; 16]> {
             key.bytes(dso.soname.as_slice());
             key.word(u64::from(dso.as_needed));
             key.word(u64::from(dso.copy_needed));
+            key.word(u64::from(dso.copied_dependency));
             // The map is filled in dynsym order with a fixed hasher, so
             // its iteration order is a function of the library alone; a
             // different order can only miss. Sorting the thousands of

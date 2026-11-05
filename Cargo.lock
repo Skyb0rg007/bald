@@ -3294,6 +3294,7 @@ dependencies = [
  "bald-gc-edges",
  "bald-input-cache-state",
  "bald-input-cache-store",
+ "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
@@ -13628,6 +13629,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-coff-archive",
  "bald-coff-types",
  "rustc-hash",
 ]

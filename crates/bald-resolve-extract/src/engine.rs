@@ -302,10 +302,30 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .iter()
             .any(|seed| !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty());
     let seeded_groups = std::cell::OnceCell::new();
-    let ordered_gnu =
-        || Chosen::in_scan_order_seeded(name_hash_keys, files, &lazy, undefined, &rename, &file_seeds, &seeded_groups);
+    let mut group_libraries = if ld_lld {
+        crate::group_libraries::Libraries::default()
+    } else {
+        crate::group_libraries::Libraries::new(name_hash_keys, files, &file_seeds, &lazy, &live)
+    };
+    let ordered_gnu = |libraries: &crate::group_libraries::Libraries| {
+        if libraries.passes.is_empty() {
+            Chosen::in_scan_order_seeded(name_hash_keys, files, &lazy, undefined, &rename, &file_seeds, &seeded_groups)
+        } else {
+            let views = libraries.inputs(files);
+            Chosen::in_scan_order_seeded(
+                name_hash_keys,
+                &views,
+                &lazy,
+                undefined,
+                &rename,
+                &file_seeds,
+                &std::cell::OnceCell::new(),
+            )
+        }
+    };
     let direct_gnu = !ld_lld
-        && (load_order
+        && (!group_libraries.passes.is_empty()
+            || load_order
             || !reads.tracked.is_empty()
             || !expressions.is_none_or(|p| p.externs.is_empty())
             || conditional_providers
@@ -313,7 +333,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             || lazy.is_partitioned()
                 && EXTRACTION.ordered_gnu(live.iter().filter(|&&is_live| !is_live).count(), files.len()));
     let mut chosen = if direct_gnu {
-        ordered_gnu()
+        ordered_gnu(&group_libraries)
     } else {
         initial_choice(ld_lld, compact || lazy.is_partitioned() || !forced.is_empty() || conditional || load_order)
     };
@@ -333,19 +353,50 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     if !ld_lld && !chosen.in_order() && (chosen.contested() || !selected.order.is_sorted()) {
         forget_attempt(&lazy, why.as_deref_mut(), recorded);
-        chosen = ordered_gnu();
+        chosen = ordered_gnu(&group_libraries);
         selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
     if !ld_lld && held::requires_replay(name_hash_keys, files, &file_seeds, &selected.live, &mut scan.clone()) {
         let live = selected.live.clone();
         forget_attempt(&lazy, why.as_deref_mut(), recorded);
-        chosen = ordered_gnu();
+        chosen = ordered_gnu(&group_libraries);
         let replay = Link { demand_live: Some(&live), ..link };
         selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
+    while group_libraries.update(name_hash_keys, files, &lazy, &selected.live, &chosen) {
+        forget_attempt(&lazy, why.as_deref_mut(), recorded);
+        chosen = ordered_gnu(&group_libraries);
+        selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
+    }
     if !ld_lld
         && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active)
-        && bald_resolve_extract_members::metadata::conditional_definitions(&selected.live, &shadows)
+        && (bald_resolve_extract_members::metadata::conditional_definitions(&selected.live, &shadows)
+            || shadows.selected_later_boundary(&selected.live).is_some_and(|boundary| {
+                let eager =
+                    file_seeds.iter().enumerate().filter(|(file, seed)| *file > boundary && !seed.dso).flat_map(
+                        |(file, seed)| {
+                            seed.queue
+                                .iter()
+                                .filter(|entry| !entry.local && !entry.upgrade_common && !entry.blocked)
+                                .map(move |entry| (file, entry.entry.key()))
+                        },
+                    );
+                let members = selected.order.iter().copied().filter(|&file| file > boundary).flat_map(|file| {
+                    let (syms, meta) = match files[file].extraction_view() {
+                        ExtractionView::Summary { syms, meta, lazy: true, .. } => (syms, meta),
+                        _ => (&[][..], &[][..]),
+                    };
+                    syms.iter().zip(resolved.member(file)).enumerate().filter_map(move |(index, (symbol, entry))| {
+                        (matches!(symbol, bald_input_types::LazySym::StrongUndef(_))
+                            && meta
+                                .get(index)
+                                .is_none_or(|m| m.flags & bald_input_types::GsymMeta::LOCAL_REFERENCE == 0))
+                        .then(|| entry.map(|entry| (file, entry.key())))
+                        .flatten()
+                    })
+                });
+                eager.chain(members).any(|(file, key)| shadows.later_selected_reference(&selected.live, key, file))
+            }))
     {
         let mut active = active;
         let mut activated = shadows.clone();
@@ -356,6 +407,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             &file_seeds,
             &selected.live,
             (&mut active, &mut activated, &mut activation_scan),
+            (!group_libraries.passes.is_empty()).then_some(group_libraries.passes.as_slice()),
         ) {
             if !bald_resolve_extract_members::metadata::shadowed_definitions(
                 files,
@@ -388,7 +440,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                 scan: &activation_scan,
                 ..link
             };
-            chosen = ordered_gnu();
+            chosen = ordered_gnu(&group_libraries);
             selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
             // The next question starts over: the replay may drop members.
             activation_scan = activation_scan.as_ref().map(DemandScan::restarted);

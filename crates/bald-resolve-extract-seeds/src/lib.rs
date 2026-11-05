@@ -108,6 +108,7 @@ where
 {
     let lld = lazy.order().is_lld();
     let track_weak = !lld || files.iter().any(|file| matches!(file.extraction_view(), ExtractionView::Dso(_)));
+    let shared_weak = std::sync::Mutex::new(FxHashMap::default());
     let mut seeds: Vec<_> = files
         .par_iter()
         .enumerate()
@@ -143,6 +144,7 @@ where
                     }
                 }
                 ExtractionView::Summary { syms, meta, lazy: false, .. } => {
+                    let plugin = !lld && file.is_plugin_input();
                     collect_summary_seed(
                         name_hash_keys,
                         file_index,
@@ -152,11 +154,12 @@ where
                         rename,
                         has_wrap,
                         want_why,
+                        plugin,
                         &mut seed,
                     );
                     if let Some(demand) = demand {
                         demand.note_summary(syms, meta, &mut seed.demand_hits);
-                        if !lld && file.is_plugin_input() {
+                        if plugin {
                             plugin_references(&mut seed.demand_hits);
                         }
                     }
@@ -169,10 +172,21 @@ where
                     // library needs defined, as for an object's references.
                     // A versioned need never extracts a plain definition.
                     // LLD can extract the exact qualified name below.
-                    let strong = dso.refs.iter().filter(|reference| {
-                        matches!(reference.kind, DsoRefKind::Strong) && (lld || !reference.versioned)
-                    });
-                    for &DsoRef { name, symbol_index, .. } in strong {
+                    for &DsoRef { name, symbol_index, kind, versioned, .. } in &dso.refs {
+                        if lld
+                            && kind == DsoRefKind::Weak
+                            && let Some(entry) = lazy.entry_by_name(name_hash_keys, name)
+                        {
+                            shared_weak
+                                .lock()
+                                .unwrap()
+                                .entry(entry.key())
+                                .and_modify(|at: &mut (usize, u32)| *at = (*at).min((file_index, symbol_index)))
+                                .or_insert((file_index, symbol_index));
+                        }
+                        if kind != DsoRefKind::Strong || !lld && versioned {
+                            continue;
+                        }
                         if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
                             if !lld
                                 && dso.extraction_resolved.contains(name)
@@ -233,11 +247,29 @@ where
     if lld && track_weak {
         let weak: rustc_hash::FxHashSet<_> =
             seeds.iter().flat_map(|seed| seed.weak_undefined.iter().map(|entry| entry.key())).collect();
+        let mut shared_weak = shared_weak.into_inner().unwrap_or_else(|error| error.into_inner());
         for (file, seed) in seeds.iter_mut().enumerate().filter(|(_, seed)| seed.dso) {
+            let mut references = (!shared_weak.is_empty())
+                .then(|| seed.ordered_dso.iter().filter(|event| event.reference && event.state == Definition::None));
             let mut index = 0;
             let mut kept = 0;
             seed.queue.retain(|entry| {
-                let keep = lazy.order().precedes(entry.target(), file) || !weak.contains(&entry.entry.key());
+                let shared = references
+                    .as_mut()
+                    .and_then(|events| events.next())
+                    .and_then(|event| {
+                        shared_weak.get(&entry.entry.key()).copied().map(|first| {
+                            if first < (file, event.symbol) {
+                                true
+                            } else {
+                                shared_weak.remove(&entry.entry.key());
+                                false
+                            }
+                        })
+                    })
+                    .unwrap_or(false);
+                let keep =
+                    !shared && (lazy.order().precedes(entry.target(), file) || !weak.contains(&entry.entry.key()));
                 if keep && want_why {
                     seed.names[kept] = seed.names[index];
                 }
@@ -302,7 +334,7 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
             let name = match *symbol {
                 LazySym::StrongDef(name) => name,
                 LazySym::Def(name) | LazySym::Common(name)
-                    if !lazy.order().is_lld() && meta.flags & GsymMeta::GCC_IR_DEFINITION != 0 =>
+                    if !lazy.order().is_lld() && meta.flags & GsymMeta::PLUGIN_IR_DEFINITION != 0 =>
                 {
                     name
                 }
@@ -635,6 +667,7 @@ fn collect_summary_seed<'link, 'table, R>(
     rename: &R,
     has_wrap: bool,
     want_why: bool,
+    plugin: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) where
     R: Fn(&[u8]) -> Option<&'link [u8]>,
@@ -650,7 +683,9 @@ fn collect_summary_seed<'link, 'table, R>(
         {
             let (hash, confirm) = (name_hash(renamed), name_confirm(name_hash_keys, renamed));
             if let Some(entry) = lazy.entry(hash, confirm, renamed.len()) {
-                seed.queue.push(QueueEntry::reference_from(lazy, entry, file_index));
+                let mut queued = QueueEntry::reference_from(lazy, entry, file_index);
+                queued.blocked |= plugin && lazy.order().common_backward(queued.target(), file_index);
+                seed.queue.push(queued);
                 if want_why {
                     seed.names.push(renamed);
                 }
@@ -681,7 +716,9 @@ fn collect_summary_seed<'link, 'table, R>(
         } else if state != Definition::None {
             define(lazy, file_index, target, state, seed);
         } else {
-            seed.queue.push(QueueEntry::reference_from(lazy, target, file_index));
+            let mut queued = QueueEntry::reference_from(lazy, target, file_index);
+            queued.blocked |= plugin && lazy.order().common_backward(queued.target(), file_index);
+            seed.queue.push(queued);
             if want_why {
                 seed.names.push(name);
             }

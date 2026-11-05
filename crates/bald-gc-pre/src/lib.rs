@@ -110,7 +110,7 @@ pub struct GcPre<'link> {
     /// Global edge words carry the dense index already (rewritten at
     /// precompute); this is for the FDE skeleton's raw symbol indices.
     pub rank: Vec<&'link [u32]>,
-    /// Per file: .eh_frame FDE structure — (func sym, lsda sym list).
+    /// Per file: .eh_frame FDE structure — (func sym, LSDA/personality dependencies).
     /// Keeping the file index in the outer vector lets the extraction
     /// pipeline move each member's prepared descriptors into place without
     /// copying and rewriting every FDE after live-file indices are known.
@@ -462,7 +462,7 @@ pub fn precompute<'link>(
         edges: GcFileEdges<'link>,
         referenced: &'link [u64],
         rank: &'link [u32],
-        /// Flat FDE stream: `[func_sym, n_lsda, lsda_sym * n]*`.
+        /// Flat FDE stream: `[func_sym, n_deps, dependency_sym * n]*`.
         fdes: &'link [u32],
         /// Pinned root SECTION indices (owning file implied).
         pinned: &'link [u32],
@@ -611,6 +611,7 @@ pub fn precompute<'link>(
                             Relocations::Full(&reordered)
                         };
                         let mut cursor = 0usize;
+                        let mut personalities: std::collections::BTreeMap<usize, Vec<u32>> = Default::default();
                         for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
                             let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
                                 break;
@@ -626,28 +627,18 @@ pub fn precompute<'link>(
                             };
                             let (lo, hi) = (below(&mut cursor, record.offset()), below(&mut cursor, record.end()));
                             if record.is_cie() {
-                                // A CIE. Its only relocation is the personality
-                                // routine, reached through a `DW.ref.*` pointer in
-                                // a section of its own that nothing else names, so
-                                // without an edge here collection takes that
-                                // section while the CIE pointing at it survives —
-                                // and the first throw walks into a dead address.
-                                // One section per link, needed whenever anything
-                                // can throw, so the edge is unconditional, which
-                                // is what GNU ld's collected output keeps too.
+                                // Local personality pointers retain their existing roots.
+                                // Direct external personalities instead follow each live FDE.
                                 for r in &relas.slice(lo..hi) {
                                     let sym = r.sym() as usize;
                                     if sym >= obj.symbols.len() {
                                         continue;
                                     }
-                                    // The personality pointer is a weak global
-                                    // defined in the same object that names it, so
-                                    // marking it referenced is not enough — that
-                                    // records a use, not a root. Pin the section
-                                    // holding it, and record the reference too so
-                                    // a definition elsewhere is still kept.
                                     if sym >= obj.first_global {
                                         referenced_bits.mark(sym);
+                                        if obj.symbols[sym].is_undef() {
+                                            personalities.entry(record.offset()).or_default().push(r.sym());
+                                        }
                                     }
                                     if let Some(target) = obj.sym_real_section(sym) {
                                         pinned.push(target.get());
@@ -657,11 +648,21 @@ pub fn precompute<'link>(
                             if record.is_fde() {
                                 let frelas = &relas.slice(lo..hi);
                                 if let Some(first) = frelas.first() {
+                                    let personality = if personalities.is_empty() {
+                                        &[][..]
+                                    } else {
+                                        record
+                                            .id_offset()
+                                            .checked_sub(record.id() as usize)
+                                            .and_then(|cie| personalities.get(&cie))
+                                            .map_or(&[][..], Vec::as_slice)
+                                    };
                                     fdes.push(first.sym());
-                                    fdes.push((frelas.len() - 1) as u32);
+                                    fdes.push((frelas.len() - 1 + personality.len()) as u32);
                                     for r in &frelas.slice(1..) {
                                         fdes.push(r.sym());
                                     }
+                                    fdes.extend_from_slice(personality);
                                     for r in frelas {
                                         let si = r.sym() as usize;
                                         if si < obj.symbols.len() && si >= obj.first_global {

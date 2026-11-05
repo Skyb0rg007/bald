@@ -45,6 +45,10 @@ pub struct Resolution<'a> {
     /// input wasm-ld meets defining it first: Some LTO input, or None for a
     /// native object. Equally weak definitions keep that one.
     pub first_met: &'a hashbrown::HashMap<String, Option<usize>>,
+    /// LTO input indices in wasm-ld parse order.
+    pub module_order: &'a [usize],
+    /// Joint native/bitcode parse rank for each LTO input.
+    pub comdat_order: &'a [usize],
     pub visible: &'a hashbrown::HashSet<String>,
 }
 
@@ -375,10 +379,23 @@ impl<'a> Lto<'a> {
             native: resolution.native.iter().map(|(n, v)| (n.clone(), v.clone())).collect(),
             input_order: resolution.input_order.iter().map(|(n, v)| (n.clone(), *v)).collect(),
             first_met: resolution.first_met.iter().map(|(n, v)| (n.clone(), *v)).collect(),
+            module_order: resolution.module_order.to_vec(),
+            comdat_order: resolution.comdat_order.to_vec(),
             visible: resolution.visible.iter().cloned().collect(),
             skipped: skipped.to_vec(),
             generated: Vec::new(),
         });
+        let module_order: Vec<_> = if resolution.module_order.is_empty() {
+            (0..self.inputs.len()).collect()
+        } else {
+            resolution.module_order.to_vec()
+        };
+        ensure!(module_order.len() == self.inputs.len(), "incomplete LTO parse order");
+        let mut module_positions = vec![usize::MAX; self.inputs.len()];
+        for (position, &input) in module_order.iter().enumerate() {
+            ensure!(input < self.inputs.len() && module_positions[input] == usize::MAX, "invalid LTO parse order");
+            module_positions[input] = position;
+        }
         self.winning_bitcode.clear();
         let groups = if self.inputs.iter().any(|(_, metadata)| {
             metadata.symbols.iter().any(|(_, flags)| flags & bald_llvm_wasm_metadata::wasm_metadata::COMDAT != 0)
@@ -402,7 +419,14 @@ impl<'a> Lto<'a> {
             .iter()
             .map(|name| bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf))
             .collect();
-        let saved_output = opts.saved_lto.as_ref().map(|saved| saved.begin(&compiler_names)).transpose()?;
+        let saved_output = opts
+            .saved_lto
+            .as_ref()
+            .map(|saved| {
+                let names: Vec<_> = module_order.iter().map(|&i| compiler_names[i].clone()).collect();
+                saved.begin(&names)
+            })
+            .transpose()?;
         let skipped_names: Vec<_> = skipped
             .iter()
             .map(|name| bald_input_archive::lto::encoded_name(name, bald_input_archive::lto::Port::Elf).into_owned())
@@ -410,12 +434,15 @@ impl<'a> Lto<'a> {
         let mut adapter = opts.lto_adapter.clone();
         adapter.stage_wasm_temps = opts.saved_lto.is_some();
         adapter.preserve_relocation_model = opts.relocatable();
-        adapter.discarded_comdats.extend(groups.discarded.iter().cloned());
+        adapter
+            .discarded_comdats
+            .extend(groups.discarded.iter().map(|(input, name)| (module_positions[*input], name.clone())));
         let output = {
             // Lookup-only tables: symbol/input traversal, not hash iteration,
             // determines winners and the worker's resolution order.
             let mut selected = hashbrown::HashMap::<&[u8], (usize, bool)>::new();
-            for (i, (_, metadata)) in self.inputs.iter().enumerate() {
+            for &i in &module_order {
+                let (_, metadata) = &self.inputs[i];
                 for (name, flags) in &metadata.symbols {
                     let kind = flags & 0x700;
                     if matches!(kind, 0x400 | 0x500) || groups.lost(i, name) {
@@ -456,7 +483,8 @@ impl<'a> Lto<'a> {
                 }
             }
             let mut worker_modules = Vec::with_capacity(self.inputs.len());
-            for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
+            for &i in &module_order {
+                let (bytes, metadata) = &self.inputs[i];
                 use bald_llvm_lto_types::Resolutions;
                 let mut resolutions = if metadata.adapter_symbols_ordered && groups.discarded.is_empty() {
                     Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))

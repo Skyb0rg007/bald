@@ -1,6 +1,5 @@
 //! Claim IR, settle plugin symbols and integrate generated native objects.
 #![cfg_attr(windows, allow(dead_code))]
-mod initial_bindings;
 pub mod summaries;
 use anyhow::Result;
 use bald_dynamic::DsoRefKind;
@@ -584,9 +583,7 @@ pub fn run<'link: 'options, 'options>(
             }
         }
     }
-    if options.symbols.extraction.ld_lld
-        && let Some(selection) = &selection
-    {
+    if let Some(selection) = &selection {
         bald_lto_symbols::order::retain_members(storage, &mut raw, &selection.live, &selection.extracted)?;
     }
     let ClaimedInputs {
@@ -635,9 +632,10 @@ pub fn run<'link: 'options, 'options>(
             }
         }
     }
-    let (lto_references, mut lto_undefined, ir) = strong_references(&claimed, options.symbols.extraction.ld_lld);
+    let (lto_references, mut lto_undefined, mut ir) = strong_references(&claimed, options.symbols.extraction.ld_lld);
     if !options.symbols.extraction.ld_lld {
-        initial_bindings::preserve(&mut kept, &lto_references);
+        bald_lto_symbols::initial_bindings::preserve(&mut kept, &lto_references);
+        ir = native.settled_ir_references(&lto_undefined);
     }
     if options.symbols.extraction.ld_lld {
         for name in options.symbols.wrap {
@@ -680,7 +678,11 @@ pub fn run<'link: 'options, 'options>(
     let generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
-        kept_positions.partition_point(|&position| position < claimed[0].position.index)
+        bald_input_rank::plugin_insertion(
+            &kept,
+            kept_positions.partition_point(|&position| position < claimed[0].position.index),
+            claimed_member,
+        )
     };
     let mut generated = GeneratedInputs { objects: Vec::new(), libraries: Vec::new(), library_paths: Vec::new() };
     let has_regular = kept.iter().zip(&kept_positions).any(|(unit, &position)| {
@@ -734,7 +736,7 @@ pub fn run<'link: 'options, 'options>(
     let library_rescan =
         (!options.symbols.extraction.ld_lld && generated_count != 0).then_some(kept.len() + generated_count);
     if generated_count != 0 || !generated.libraries.is_empty() {
-        bald_input_rank::rescan_after_plugin(&kept, generated_at, claimed_member);
+        bald_input_rank::rescan_after_plugin(&kept, generated_at, false);
     }
     for setup in &mut plugins {
         setup.gcc_wrapper = None;

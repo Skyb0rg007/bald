@@ -83,6 +83,58 @@ pub fn preserve_runtime(
     Ok(roots.len() != before)
 }
 
+/// Keep the original IR binding even when optimization removes its only use.
+/// These declarations retire with the generated objects on the next LTO round.
+pub fn strong_references<'a>(
+    lto: &bald_wasm_lto::lto::Lto<'_>,
+    objects: &[bald_wasm_object::object::Object<'a>],
+    active: &[bool],
+) -> Vec<bald_wasm_object::object::Object<'a>> {
+    let mut strong: HashSet<&[u8]> = lto
+        .input_symbols()
+        .flatten()
+        .filter(|(_, flags)| flags & 0x700 == 0x400)
+        .map(|(name, _)| name.as_ref())
+        .collect();
+    let mut declarations = Vec::new();
+    for (object, _) in objects.iter().zip(active).filter(|(_, active)| **active) {
+        let symbols: Vec<_> = object
+            .symbols
+            .iter()
+            .filter(|s| s.undefined() && s.weak() && !s.local() && strong.remove(s.name.as_bytes()))
+            .collect();
+        if symbols.is_empty() {
+            continue;
+        }
+        let mut proxy = bald_wasm_object::object::Object {
+            name: format!("<LTO strong references {}>", object.name),
+            memory64: object.memory64,
+            type_info: object.type_info.clone(),
+            ..Default::default()
+        };
+        for symbol in symbols {
+            let mut symbol = symbol.clone();
+            symbol.flags &= !1;
+            let (source, target) = match symbol.kind {
+                0 => (&object.imports, &mut proxy.imports),
+                2 => (&object.globals, &mut proxy.globals),
+                4 => (&object.tag_imports, &mut proxy.tag_imports),
+                5 => (&object.tables, &mut proxy.tables),
+                _ => {
+                    proxy.symbols.push(symbol);
+                    continue;
+                }
+            };
+            let import = source[symbol.index as usize].clone();
+            symbol.index = target.len() as u32;
+            target.push(import);
+            proxy.symbols.push(symbol);
+        }
+        declarations.push(proxy);
+    }
+    declarations
+}
+
 /// COMDAT ownership is decided when a module joins, before following its refs.
 pub fn comdat_order(lto: &bald_wasm_lto::lto::Lto<'_>, order: &[usize], first: &mut HashMap<String, Option<usize>>) {
     let inputs: Vec<_> = lto.input_symbols().collect();

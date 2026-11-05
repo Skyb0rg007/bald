@@ -14,6 +14,10 @@ pub enum ExtractionView<'a, 'link> {
 }
 
 pub trait ExtractionInput<'link>: Sync {
+    /// The earliest group pass in which a conditional input publishes events.
+    fn group_event_pass(&self) -> u32 {
+        0
+    }
     fn is_plugin_input(&self) -> bool {
         false
     }

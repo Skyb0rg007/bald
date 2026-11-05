@@ -94,6 +94,12 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
     let mut later = DsoShadows::default();
     later.conditional(&table, table.entry_by_name(keys, b"unique").unwrap(), 2, true);
     assert!(!conditional_definitions(&[false, true, false], &later));
+    let unique = table.entry_by_name(keys, b"unique").unwrap().key();
+    assert_eq!(later.selected_later_boundary(&[false, true, false]), Some(2));
+    assert!(!later.later_selected_reference(&[false, true, false], unique, 1));
+    assert!(!later.later_selected_reference(&[false, true, false], unique, 2));
+    assert!(later.later_selected_reference(&[false, true, false], unique, 3));
+    assert!(!later.later_selected_reference(&[false, false, false], unique, 3));
     for registrations in [[true, false], [false, true]] {
         let mut merged = DsoShadows::default();
         for unaliased in registrations {

@@ -53,8 +53,62 @@ pub struct Selection<'a> {
     zero: FxHashMap<&'a [u8], (Alias<'a>, usize, usize)>,
     anti: FxHashMap<&'a [u8], (Alias<'a>, usize, usize)>,
     nonzero: Option<FxHashSet<&'a [u8]>>,
+    last: bool,
+    imports: std::cell::OnceCell<FxHashMap<Vec<u8>, usize>>,
 }
 impl<'a> Selection<'a> {
+    /// Strict lld-link weak aliases replace an earlier conflicting fallback,
+    /// even when /FORCE:MULTIPLE turns their duplicate error into a warning.
+    pub fn last_wins(mut self, last: bool) -> Self {
+        self.last = last;
+        self
+    }
+    /// Replay one object's aliases with the same import ownership as GC.
+    pub fn add_object<const ORDERED: bool>(
+        &mut self,
+        objects: &'a [CoffObject<'a>],
+        object: usize,
+        prefer_nonzero: bool,
+        imports: Option<&[bald_coff_archive::ShortImport]>,
+    ) -> Result<()> {
+        for index in 0..objects[object].symbols.len() {
+            if let Some(alias) = Alias::at(&objects[object], object, index)? {
+                self.insert_imported::<ORDERED>(objects, alias, prefer_nonzero, imports);
+            }
+        }
+        Ok(())
+    }
+    /// A previously loaded import is a definition that a later weak alias
+    /// cannot displace. Build this small index only when an alias occurs.
+    pub fn insert_imported<const ORDERED: bool>(
+        &mut self,
+        objects: &'a [CoffObject<'a>],
+        alias: Alias<'a>,
+        prefer_nonzero: bool,
+        imports: Option<&[bald_coff_archive::ShortImport]>,
+    ) {
+        if let Some(imports) = imports
+            && self
+                .imports
+                .get_or_init(|| {
+                    let mut ranks = FxHashMap::<Vec<u8>, usize>::default();
+                    for import in
+                        imports.iter().filter(|import| import.import_type == bald_coff_archive::IMPORT_TYPE_CODE)
+                    {
+                        ranks
+                            .entry(import.name.to_vec())
+                            .and_modify(|rank| *rank = (*rank).min(import.member.0))
+                            .or_insert(import.member.0);
+                    }
+                    ranks
+                })
+                .get(alias.name)
+                .is_some_and(|&rank| rank < objects[alias.object].origin.rank() as usize)
+        {
+            return;
+        }
+        self.insert::<ORDERED>(objects, alias, prefer_nonzero);
+    }
     #[inline]
     pub fn insert<const ORDERED: bool>(
         &mut self,
@@ -80,8 +134,8 @@ impl<'a> Selection<'a> {
                 }
                 let replacement = if !self.anti.is_empty() { self.anti.remove(alias.name) } else { None };
                 let anti = replacement.is_some();
-                let replacement =
-                    replacement.or_else(|| (prefer_nonzero && !zero).then(|| self.zero.remove(alias.name)).flatten());
+                let replacement = replacement
+                    .or_else(|| (self.last || prefer_nonzero && !zero).then(|| self.zero.remove(alias.name)).flatten());
                 let Some((old, index, local)) = replacement else {
                     return;
                 };
@@ -89,6 +143,7 @@ impl<'a> Selection<'a> {
                 // Resolve public fallback strength once, lazily, rather than
                 // scanning all input symbols for each optional hook.
                 if !anti
+                    && !self.last
                     && objects[old.object].symbols[old.target.index()].storage_class == IMAGE_SYM_CLASS_EXTERNAL
                     && self.nonzero.get_or_insert_with(|| nonzero_definitions(objects)).contains(old.fallback)
                 {
@@ -112,7 +167,7 @@ impl<'a> Selection<'a> {
             local_position = self.local.len();
             self.local.push(alias);
         }
-        if prefer_nonzero && zero {
+        if self.last || prefer_nonzero && zero {
             self.zero.insert(alias.name, (alias, position, local_position));
         }
         if alias.search == IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {

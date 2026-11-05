@@ -56,10 +56,7 @@ enum LazyDefinition {
 
 /// `lazy_definition` for every name in `expected` at once: a definition of
 /// the name itself (versioned when it holds `@`), or a `name@@VER` alias.
-fn expected_definitions<'a>(
-    lazy: &[&'a [u8]],
-    expected: &FxHashSet<Vec<u8>>,
-) -> FxHashMap<&'a [u8], LazyDefinition> {
+fn expected_definitions<'a>(lazy: &[&'a [u8]], expected: &FxHashSet<Vec<u8>>) -> FxHashMap<&'a [u8], LazyDefinition> {
     use rayon::prelude::*;
     let longest = expected.iter().map(Vec::len).max().unwrap_or(0);
     let mut lengths = vec![false; longest + 1];
@@ -78,8 +75,7 @@ fn expected_definitions<'a>(
         .flat_map_iter(|&candidate| {
             // Lengths reject nearly every candidate before it is hashed.
             let direct = wanted(candidate).then(|| {
-                let kind =
-                    if candidate.contains(&b'@') { LazyDefinition::Versioned } else { LazyDefinition::Plain };
+                let kind = if candidate.contains(&b'@') { LazyDefinition::Versioned } else { LazyDefinition::Plain };
                 (candidate, kind)
             });
             let aliases = (default_version_base(candidate).filter(|base| wanted(base)))

@@ -115,6 +115,8 @@ pub struct SharedObject<'link> {
     /// Read under `--copy-dt-needed-entries`: the libraries it needs join
     /// the link, binding its references as GNU ld's do.
     pub copy_needed: bool,
+    /// Loaded as an explicit --copy-dt-needed-entries dependency.
+    pub copied_dependency: bool,
     /// Defines GLIBC_ABI_DT_RELR: RELR outputs must depend on this version.
     /// Store one bit here to keep the hot DSO record compact.
     pub provides_relr_ver: bool,
@@ -161,6 +163,7 @@ impl<'link> SharedObject<'link> {
             indirect,
             archive_mode,
             copy_needed,
+            copied_dependency,
             provides_relr_ver,
             is_pie,
             e_machine,
@@ -191,6 +194,7 @@ impl<'link> SharedObject<'link> {
             indirect: *indirect,
             archive_mode: *archive_mode,
             copy_needed: *copy_needed,
+            copied_dependency: *copied_dependency,
             provides_relr_ver: *provides_relr_ver,
             is_pie: *is_pie,
             e_machine: *e_machine,
@@ -650,6 +654,7 @@ impl<'link> SharedObject<'link> {
             rank: 0,
             grouped: false,
             copy_needed: false,
+            copied_dependency: false,
         })
     }
 }

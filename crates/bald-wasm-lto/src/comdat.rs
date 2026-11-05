@@ -28,7 +28,8 @@ pub fn select(compiler: &Compiler, modules: &[(&str, &[u8])], resolution: &Resol
     let mut owners: HashMap<Vec<u8>, (usize, Option<usize>)> =
         resolution.native_comdats.iter().map(|(name, &order)| (name.as_bytes().to_vec(), (order, None))).collect();
     for (module, groups) in groups.iter().enumerate() {
-        let order = resolution.input_order[modules[module].0];
+        let order =
+            resolution.comdat_order.get(module).copied().unwrap_or_else(|| resolution.input_order[modules[module].0]);
         for (name, _) in groups {
             let owner = owners.entry(name.clone()).or_insert((order, Some(module)));
             if order < owner.0 {

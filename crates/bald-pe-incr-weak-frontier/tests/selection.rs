@@ -4,7 +4,7 @@ use bald_env::CacheMode;
 use bald_input_cache_state::{CacheHandles, open_for_output};
 use bald_input_storage::LinkStorage;
 use bald_pe_incr_weak_frontier::source::{Candidate, Source};
-use bald_pe_incr_weak_frontier::{Group, order, record};
+use bald_pe_incr_weak_frontier::{Group, Policy, initial_choice_with_policy, order, record, record_with_policy};
 use bald_pe_weak::{Alias, Selection};
 use bald_relink_reuse::Session;
 use std::path::Path;
@@ -44,6 +44,10 @@ fn object(row: Candidate, weak: bool) -> Vec<u8> {
     bytes
 }
 fn full_choice(rows: &[(u128, Candidate)], prefer: bool, strong: Option<u32>) -> Option<u32> {
+    full_choice_policy(rows, if prefer { Policy::PreferNonzero } else { Policy::First }, strong)
+}
+fn full_choice_policy(rows: &[(u128, Candidate)], policy: Policy, strong: Option<u32>) -> Option<u32> {
+    let prefer = policy == Policy::PreferNonzero;
     let mut rows = rows.to_vec();
     rows.sort_by_key(|row| row.0);
     let mut buffers = Vec::new();
@@ -53,7 +57,7 @@ fn full_choice(rows: &[(u128, Candidate)], prefer: bool, strong: Option<u32>) ->
     buffers.extend(rows.iter().map(|(_, row)| object(*row, true)));
     let objects: Vec<_> =
         buffers.iter().enumerate().map(|(i, b)| CoffObject::parse(format!("o{i}"), b).unwrap()).collect();
-    let mut selection = Selection::default();
+    let mut selection = Selection::default().last_wins(policy == Policy::Last);
     let skip = usize::from(strong.is_some());
     for (position, (_, row)) in rows.iter().enumerate() {
         let oi = position + skip;
@@ -162,4 +166,55 @@ fn source_codec_rejects_noncanonical_and_truncated_coordinates() {
     let mut bytes = candidate(0, 0, false).encode();
     bytes[42] = 1;
     assert!(Candidate::decode(&bytes).is_none());
+}
+
+#[test]
+fn last_policy_tracks_source_identity_through_edits_retirement_and_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rows =
+        vec![(0, candidate(0, 7, false)), (order(1, 1), candidate(1, 7, true)), (u128::MAX, candidate(2, 0, false))];
+    let s = session(dir.path());
+    let mut root = record_with_policy(&s, &rows, Policy::Last).unwrap();
+    s.save();
+    for (at, next) in [
+        (0, Some(candidate(0, 99, false))),
+        (u128::MAX, Some(candidate(2, 7, false))),
+        (u128::MAX, None),
+        (u128::MAX - 1, Some(candidate(3, 7, true))),
+        (order(1, 1), None),
+        (u128::MAX - 1, None),
+        (0, None),
+    ] {
+        let s = session(dir.path());
+        let mut group = Group::open(&s, root).unwrap();
+        assert_eq!(group.get(at), Some(rows.iter().find(|row| row.0 == at).map(|row| row.1)));
+        group.set(at, next).unwrap();
+        rows.retain(|row| row.0 != at);
+        if let Some(next) = next {
+            rows.push((at, next));
+        }
+        let expected = full_choice_policy(&rows, Policy::Last, None);
+        let chosen = group.selected(|_| panic!("last policy does not ask optional-zero strength")).unwrap();
+        assert_eq!(chosen.map(|row| row.1.owner), expected);
+        assert_eq!(initial_choice_with_policy(&rows, Policy::Last, |_| None), Some(chosen));
+        root = group.root();
+        drop(group);
+        s.save();
+    }
+}
+
+#[test]
+fn unknown_persisted_election_policy_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let root = record_with_policy(&s, &[(0, candidate(0, 1, false))], Policy::Last).unwrap();
+    s.save();
+    let s = session(dir.path());
+    let tree = bald_relink_state_map::Tree::new(&s, root).unwrap();
+    let rows =
+        vec![(0, tree.get(0).unwrap().unwrap().to_vec()), (1, tree.get(1).unwrap().unwrap().to_vec()), (2, vec![3])];
+    let invalid = bald_relink_state_map::initial(&s, rows).unwrap();
+    s.save();
+    let s = session(dir.path());
+    assert!(Group::open(&s, invalid).is_none());
 }

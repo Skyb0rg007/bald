@@ -82,6 +82,26 @@ impl DsoShadows {
             Some(member) => selected[member.index()] && provider.libraries.iter().any(|&input| input < member.index()),
         })
     }
+    /// A later DSO matters only if a selected member and a still-later reference straddle it.
+    pub fn selected_later_boundary(&self, selected: &[bool]) -> Option<usize> {
+        self.needed
+            .values()
+            .filter_map(|provider| {
+                let member = provider.unique_member?.index();
+                selected[member]
+                    .then(|| provider.libraries.iter().copied().filter(|&input| input > member).min())
+                    .flatten()
+            })
+            .min()
+    }
+    pub fn later_selected_reference(&self, selected: &[bool], key: usize, source: usize) -> bool {
+        self.needed.get(&key).is_some_and(|provider| {
+            provider.unique_member.is_some_and(|member| {
+                selected[member.index()]
+                    && provider.libraries.iter().any(|&input| member.index() < input && input < source)
+            })
+        })
+    }
     pub fn shared_before_member(&self, key: usize, member: usize) -> bool {
         self.first.get(&key).is_some_and(|&input| self.is_active(input))
             || self.after_group.get(&key).is_some_and(|&end| end < member)

@@ -42,6 +42,8 @@ pub struct Round<'view, 'ctx, 'a> {
     pub input_order: &'view HashMap<String, usize>,
     /// See bald_wasm_lto::lto::Resolution::first_met.
     pub first_met: &'view HashMap<String, Option<usize>>,
+    pub file_parse: &'view [usize],
+    pub bitcode_parse: &'view [usize],
     pub roots: &'view [String],
     pub runtime: &'view mut Runtime,
 }
@@ -66,6 +68,8 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         shared_definitions,
         input_order,
         first_met,
+        file_parse,
+        bitcode_parse,
         roots,
         runtime,
     } = round;
@@ -104,6 +108,19 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
     referenced.clear();
     for object in objects.iter_mut() {
         object.rejected_comdats.clear();
+    }
+    // Claim native groups when their file begins parsing, before any
+    // archive member its references extract. Physical layout order can differ.
+    let mut native_groups = HashSet::new();
+    for &file in file_parse {
+        if file < objects.len() && active[file] {
+            objects[file].rejected_comdats = objects[file]
+                .comdats
+                .iter()
+                .filter(|group| !native_groups.insert(group.name))
+                .map(|group| group.name.to_owned())
+                .collect();
+        }
     }
     select_comdats(objects, active, &mut HashSet::new());
     // Recompute after retiring generated objects: the previous merged
@@ -176,16 +193,21 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         )
         .collect();
     timer.phase("wasm-lto-prepare");
+    let mut parse_rank = vec![usize::MAX; objects.len() + lto.input_count()];
+    for (rank, &file) in file_parse.iter().enumerate() {
+        parse_rank[file] = rank;
+    }
     let native_comdats = objects
         .iter()
-        .zip(active.iter())
-        .filter(|(_, active)| **active)
-        .flat_map(|(object, _)| {
+        .enumerate()
+        .filter(|(oi, _)| active[*oi])
+        .flat_map(|(oi, object)| {
+            let rank = parse_rank[oi];
             object
                 .comdats
                 .iter()
                 .filter(|group| object.comdat_discarded(group) != Some(true))
-                .map(|group| (group.name.to_owned(), input_order[&object.name]))
+                .map(move |group| (group.name.to_owned(), rank))
         })
         .collect();
     let generated = lto.compile(
@@ -201,6 +223,8 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
             native_comdats: &native_comdats,
             input_order,
             first_met,
+            module_order: bitcode_parse,
+            comdat_order: &parse_rank[objects.len()..],
             visible: &visible,
         },
         &skipped,
@@ -209,12 +233,13 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
     timer.phase("wasm-lto-adapter");
     for (object, active) in objects.iter_mut().zip(active.iter()) {
         if *active {
-            object.rejected_comdats = object
-                .comdats
-                .iter()
-                .filter(|group| lto.winning_comdats.contains(group.name))
-                .map(|group| group.name.to_owned())
-                .collect();
+            object.rejected_comdats.extend(
+                object
+                    .comdats
+                    .iter()
+                    .filter(|group| lto.winning_comdats.contains(group.name))
+                    .map(|group| group.name.to_owned()),
+            );
         }
     }
 
@@ -229,6 +254,11 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         let bytes = storage.retain(bytes);
         lto.generated.push(objects.len());
         objects.push(bald_wasm_reports::reports::parse(opts, format!("<LTO object {index}>"), bytes)?);
+        active.push(true);
+    }
+    for object in stubs::strong_references(lto, objects, active) {
+        lto.generated.push(objects.len());
+        objects.push(object);
         active.push(true);
     }
     Ok(Action::Generated)

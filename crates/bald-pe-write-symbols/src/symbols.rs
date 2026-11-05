@@ -85,13 +85,10 @@ pub fn plan<'a>(
         }
     }
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
-    let mut choices = bald_pe_weak::Selection::default();
-    for (oi, object) in objects.iter().enumerate() {
-        for index in 0..object.symbols.len() {
-            if let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)? {
-                choices.insert::<true>(objects, alias, prefer_nonzero_weak);
-            }
-        }
+    let mut choices = bald_pe_weak::Selection::default().last_wins(!gnu_ld && !prefer_nonzero_weak);
+    let imported = one_hop.filter(|_| !gnu_ld).map(|hop| hop.imports);
+    for (oi, _) in objects.iter().enumerate() {
+        choices.add_object::<true>(objects, oi, prefer_nonzero_weak, imported)?;
     }
     let weak_aliases = choices.ordered;
     let local_weak = choices.local;

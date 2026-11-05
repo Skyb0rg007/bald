@@ -31,15 +31,12 @@ pub fn select(
     for object in objects {
         let address = object.data.as_ptr() as usize;
         let ir = modules.get(&address);
-        let roles = if ir.is_none() { bald_pe_comdat::comdat_info(object)? } else { Vec::new() };
         for (index, symbol) in object.symbols.iter().enumerate() {
             if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
                 continue;
             }
             let name = object.symbol_name(symbol);
-            if ir.is_some_and(|(_, strong)| !strong.contains(name))
-                || roles.get(symbol.section_number as usize - 1).is_some_and(Option::is_some)
-            {
+            if ir.is_some_and(|(_, strong)| !strong.contains(name)) {
                 continue;
             }
             let module = ir.map(|(module, _)| *module);
@@ -75,6 +72,16 @@ pub fn undefined(
     objects: &[&CoffObject<'_>],
     summaries: &FxHashSet<usize>,
     imports: &[bald_coff_archive::ShortImport],
+) -> Result<()> {
+    undefined_with_weak(objects, summaries, imports, &FxHashSet::default())
+}
+/// Weak IR declarations remain optional even when another IR module has a
+/// plain undefined declaration, as in lld-link's merged symbol table.
+pub fn undefined_with_weak(
+    objects: &[&CoffObject<'_>],
+    summaries: &FxHashSet<usize>,
+    imports: &[bald_coff_archive::ShortImport],
+    weak_undefined: &FxHashSet<&[u8]>,
 ) -> Result<()> {
     let mut defined: FxHashSet<Vec<u8>> = objects
         .iter()
@@ -116,6 +123,7 @@ pub fn undefined(
             }
             let name = object.symbol_name(symbol);
             if defined.contains(name)
+                || weak_undefined.contains(name)
                 || name.strip_prefix(b"__imp_").is_some_and(|local| defined.contains(local))
                 || synthetic(name)
                 || !seen.insert(name)

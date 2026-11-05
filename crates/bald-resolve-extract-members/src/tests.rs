@@ -419,3 +419,71 @@ fn gnu_definition_walk_skips_only_proven_unused_names() {
     assert!(raise_definitions(&lazy, invalid).is_err());
     assert!(raise_and_record_definitions(&lazy, invalid, |_, _| {}).is_err());
 }
+
+#[test]
+fn only_pre_codegen_gnu_backward_ir_references_wait_for_native_codegen() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    for (lld, ir, forward, grouped, rescan) in [
+        (false, true, false, false, false),
+        (false, false, false, false, false),
+        (true, true, false, false, false),
+        (false, true, true, false, false),
+        (false, true, false, true, false),
+        (false, true, false, false, true),
+    ] {
+        let provider = [LazySym::StrongDef(b"hook")];
+        let reference = [LazySym::StrongUndef(b"hook")];
+        let row = GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") };
+        let defined = [row];
+        let referenced = [GsymMeta { flags: if ir { GsymMeta::PLUGIN_IR_SOURCE } else { 0 }, ..row }];
+        let member = |syms, meta| MemberUnit {
+            name: "lib.a(member)",
+            archive_name_len: 5,
+            data: &[],
+            syms,
+            meta,
+            rank: 2,
+            read_until: Default::default(),
+            grouped: grouped.into(),
+            has_deplibs: false,
+        };
+        let mut members = [member(&provider[..], &defined[..]), member(&reference[..], &referenced[..])];
+        if forward {
+            members.swap(0, 1);
+        }
+        for (index, member) in members.iter_mut().enumerate() {
+            member.rank = if grouped { 2 } else { 2 + index as u32 * 2 };
+        }
+        let referrer = usize::from(!forward);
+        let owner = usize::from(forward);
+        if rescan {
+            members[owner].read_until.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
+        }
+        let files = members.each_ref().map(LoadedFile::Lazy);
+        let metadata = files
+            .iter()
+            .enumerate()
+            .map(|(index, _)| (members[index].meta, usize::from(index == owner)))
+            .collect::<Vec<_>>();
+        let mut table = build_lazy_table(keys, &files, &metadata);
+        if lld {
+            table.choose_as_lld();
+        }
+        let shadows = DsoShadows::default();
+        for on_demand in [false, true] {
+            let resolver = MemberResolver {
+                name_hash_keys: keys,
+                lazy_metadata: &metadata,
+                lazy: &table,
+                rename: &|_| None,
+                has_wrap: false,
+                shadows: &shadows,
+            };
+            let resolved =
+                if on_demand { resolve_on_demand(&files, resolver) } else { resolve_eagerly(&files, resolver) };
+            assert_eq!(resolved.member(referrer)[0].is_some(), lld || !ir || forward || grouped || rescan);
+            assert!(resolved.member(owner)[0].is_some(), "provider definitions remain available");
+        }
+    }
+}

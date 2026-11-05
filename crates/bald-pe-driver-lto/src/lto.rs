@@ -315,7 +315,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
             };
             let linker_options = bitcode.linker_options(session)?;
-            let mut summary = summary_with_options(machine, metadata, linker_options)?;
+            let mut summary = summary_with_options(machine, metadata, linker_options, !self.comdats.gnu_ld)?;
             if let Some(renamed) = bald_pe_command_symbols::rewrite(&summary, &self.wrap.renames) {
                 summary = renamed;
             }
@@ -329,7 +329,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             self.inputs.insert(key, Input { bitcode, name: name.clone(), summary, empty, machine, compiled: false });
         }
         let input = &self.inputs[&key];
-        let data = if input.compiled { input.empty } else { input.summary };
+        let data = if input.compiled && self.comdats.gnu_ld { input.empty } else { input.summary };
         coff::CoffObject::parse(name, data)
             .map(|mut object| {
                 if self.comdats.gnu_ld {
@@ -388,10 +388,22 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         // Its COMDATs may displace IR that callers previously inlined.
         self.selected_native = native_ids;
         if roots.filter.lld && !unresolved.1 {
-            bald_pe_lto_policy::undefined(
+            let mut weak_undefined = rustc_hash::FxHashSet::default();
+            for key in &self.selected {
+                weak_undefined.extend(
+                    self.inputs[key]
+                        .bitcode
+                        .metadata(self.session.as_ref().unwrap())?
+                        .symbols
+                        .iter()
+                        .filter_map(|(name, flags)| (flags & 0x700 == 0x500).then_some(name.as_slice())),
+                );
+            }
+            bald_pe_lto_policy::undefined_with_weak(
                 &objects.iter().map(Arc::as_ref).collect::<Vec<_>>(),
                 &self.summaries.keys().copied().collect(),
                 unresolved.0,
+                &weak_undefined,
             )?;
         }
         self.visible.extend(roots.collect(objects)?);
@@ -483,7 +495,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     .metadata(session)?
                     .symbols
                     .iter()
-                    .filter_map(|(name, flags)| (flags & 0x700 == 0x100 && flags & 0x4000 == 0).then_some(name.clone()))
+                    .filter_map(|(name, flags)| {
+                        (flags & 0x700 == 0x100 || flags & 0x700 == 0x300 && flags & 0x4000 != 0)
+                            .then_some(name.clone())
+                    })
                     .collect();
                 modules.insert(input.summary.as_ptr() as usize, (module, strong));
             }
@@ -519,7 +534,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     .collect())
             })
             .collect::<Result<_>>()?;
-        let generated = {
+        let mut generated = {
             let mut native = std::collections::BTreeSet::new();
             for object in objects {
                 let address = object.data.as_ptr() as usize;
@@ -561,6 +576,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             self.emitted = Some(bald_pe_lto_support::emit::files(&self.output, generated, self.tuning.emit_asm));
             return Ok(None);
         }
+        if !self.comdats.directives.is_empty() {
+            generated.push(summary_object(machine, &self.comdats.directives, &[])?);
+        }
         ensure!(generated.iter().all(|object| coff::is_coff(object)), "libLTO did not produce a supported COFF object");
         Ok(Some(
             generated
@@ -583,18 +601,18 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     }
 }
 pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<Vec<u8>> {
-    summary_with_options(machine, metadata, &metadata.linker_options)
+    summary_with_options(machine, metadata, &metadata.linker_options, false)
 }
-fn summary_with_options(machine: u16, metadata: &ModuleMetadata, linker_options: &[u8]) -> Result<Vec<u8>> {
+fn summary_with_options(machine: u16, metadata: &ModuleMetadata, linker_options: &[u8], lld: bool) -> Result<Vec<u8>> {
     let mut symbols = Vec::new();
     for (name, attributes) in &metadata.symbols {
-        // Internal symbols are invisible, and weak undefineds do not pull
-        // archive members.
+        // LLD reads weak IR undefineds as ordinary archive demand; native
+        // COFF weak externals and GNU links keep their existing policy.
         let definition = attributes & 0x700;
-        if attributes & 0x3800 == 0x800 || definition == 0x500 {
+        if attributes & 0x3800 == 0x800 || !lld && definition == 0x500 {
             continue;
         }
-        let section = if definition == 0x400 || definition == 0x200 { 0i16 } else { 1 };
+        let section = if matches!(definition, 0x400 | 0x500 | 0x200) { 0i16 } else { 1 };
         // Tentative definitions satisfy roots.
         let value = u32::from(definition == 0x200);
         symbols.push((name.as_slice(), section, value));

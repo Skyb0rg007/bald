@@ -22,7 +22,7 @@ pub fn collect<'link, T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&
         } {
             return;
         }
-        let visit = order.read(index);
+        let visit = order.read(index).with_group_pass(file.group_event_pass());
         let mut add = |name: &'link [u8], kind: Event, cached: Option<u64>| {
             let renamed = match kind {
                 Event::StrongReference | Event::WeakReference => rename(name),

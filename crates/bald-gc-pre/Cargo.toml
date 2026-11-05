@@ -25,6 +25,9 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-script-sections = { path = "../bald-script-sections" }
 
+[dev-dependencies]
+bald-input-parse = { path = "../bald-input-parse" }
+
 [lints]
 workspace = true
 

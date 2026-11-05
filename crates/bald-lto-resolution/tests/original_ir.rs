@@ -45,3 +45,22 @@ fn original_ir_facts_preserve_definition_visibility_and_regular_binding_without_
         assert!(native.references.contains(b"optional".as_slice()));
     }
 }
+
+#[test]
+fn gnu_rescan_barrier_uses_only_referenced_loaded_regular_definitions() {
+    let mut native = NativeSymbols::default();
+    for (index, symbol, loaded) in [
+        (0, LazySym::StrongDef(b"strong"), true),
+        (1, LazySym::Def(b"weak"), true),
+        (2, LazySym::Common(b"tentative"), true),
+        (3, LazySym::StrongDef(b"unloaded"), false),
+        (4, LazySym::StrongDef(b"unmentioned"), true),
+    ] {
+        native.record(symbol, "input.o", Place::at(index), loaded);
+    }
+    let facts = native.settled_ir_references(&[b"missing", b"weak", b"tentative", b"strong", b"unloaded"]).unwrap();
+    assert_eq!(facts.definitions, [(b"weak".to_vec(), 0), (b"strong".to_vec(), 0)]);
+    assert!(facts.weak_undefined.is_empty());
+    assert!(native.settled_ir_references(&[]).is_none());
+    assert!(native.settled_ir_references(&[b"tentative", b"unloaded", b"missing"]).is_none());
+}

@@ -78,7 +78,7 @@ impl ScanOrder {
     }
 
     pub fn blocks(&self, provider: usize, referrer: usize) -> bool {
-        self.skip_backward && self.backward(provider, referrer)
+        self.skip_backward && self.common_backward(provider, referrer)
     }
 
     /// GNU ld leaves a shared library's references that may stay undefined
@@ -118,6 +118,11 @@ impl ScanOrder {
     /// Original command position survives raw/member table repacking.
     pub fn precedes(&self, first: usize, second: usize) -> bool {
         (self.rank[first], first) < (self.rank[second], second)
+    }
+
+    /// A plugin schedules this archive after every original input was read.
+    pub fn rescanned_at_end(&self, provider: usize) -> bool {
+        self.read_until.as_ref().is_some_and(|until| until[provider] == u32::MAX)
     }
 
     pub fn common_backward(&self, provider: usize, referrer: usize) -> bool {
@@ -244,6 +249,10 @@ pub struct Visit {
 }
 
 impl Visit {
+    /// Keep the input's position while publishing it on a later group pass.
+    pub fn with_group_pass(self, pass: u32) -> Self {
+        Self { pass, ..self }
+    }
     pub fn next_group_pass(self) -> Self {
         Self { pass: self.pass + 1, ..self }
     }
@@ -296,6 +305,25 @@ fn derive_unknown_ranks(rank: &mut [u32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_archive_frontier_allows_regular_rescan_without_opening_other_archives() {
+        let order = ScanOrder {
+            rank: vec![2, 4, 6],
+            read_until: Some(vec![2, u32::MAX, 6]),
+            explicit_groups: Vec::new(),
+            start: vec![0, 1, 2],
+            lld: false,
+            keeps_commons: false,
+            skip_backward: true,
+            skip_backward_from_dsos: false,
+        };
+        assert!(order.backward(1, 2), "physical input positions remain unchanged");
+        assert!(!order.blocks(1, 2), "the plugin reopens this archive at end of input");
+        assert!(order.blocks(0, 2), "an earlier unrescanned archive stays closed");
+        assert!(order.rescanned_at_end(1));
+        assert!(!order.rescanned_at_end(0));
+    }
 
     #[test]
     fn a_group_revisits_its_earlier_archives_in_the_next_pass() {
