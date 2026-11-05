@@ -113,7 +113,11 @@ struct Grouper<'a> {
 
 impl<'a> Grouper<'a> {
     fn new(expected: usize) -> Self {
-        Self { symbols: Vec::with_capacity(expected), by_name: HashTable::with_capacity(expected) }
+        // The hash table rounds its buckets up to a power of two; the
+        // symbol list does not, and on Chrome debug every shard outgrew the
+        // estimate by ~10%, copying ~110 MiB. Reserve it twice over: pages
+        // past the shard's real count are never touched.
+        Self { symbols: Vec::with_capacity(expected * 2), by_name: HashTable::with_capacity(expected) }
     }
 
     #[inline(always)]
