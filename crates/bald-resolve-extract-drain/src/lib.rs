@@ -12,6 +12,7 @@ use bald_resolve_lazy_buffers::seen::DefinitionSet;
 use bald_resolve_lazy_providers::MemberIndex;
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_scan_order::Visit;
+use std::collections::BTreeSet;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
@@ -266,6 +267,10 @@ where
 {
     let order = lazy.order();
     let mut pending = Waiting::default();
+    // The visits of references whose member is already live: popping one
+    // only advances the script walk and group passes, so only its visit is
+    // kept, and it is passed over in order before the next popped reference.
+    let mut passed = BTreeSet::new();
     for (position, entry) in queue.iter().enumerate().skip(*head) {
         let from = causes.get(position).and_then(|cause| chosen.map_walk.script_source(lazy, cause.0)).unwrap_or_else(
             || match (causes.get(position), &chosen.visits) {
@@ -274,7 +279,7 @@ where
             },
         );
         let target = entry.target();
-        pending.push((order.next_visit(target, from), 0), target, position);
+        wait(&mut pending, &mut passed, live, (order.next_visit(target, from), 0), target, position);
     }
     *head = queue.len();
     // The names the members extracted in the current visit define, as
@@ -282,11 +287,13 @@ where
     // other is to them).
     let mut defined = (Visit::default(), DefinitionSet::new(lazy.name_key_bound(), lazy.is_partitioned()));
     while let Some((visit, sweep, position)) = pending.pop() {
+        pass_over(lazy, chosen, &mut passed, visit.sweep_key(sweep));
         let script_growth = chosen.map_walk.script_visit(lazy, visit);
         if !chosen.group_passes.allows(visit) && !script_growth {
             continue;
         }
         if live[queue[position].target()] {
+            pending.discard_current(queue[position].target());
             continue;
         }
         chosen.map_walk.advance(lazy, members, (visit, sweep, queue[position].target()), read_definitions);
@@ -358,11 +365,43 @@ where
                 entry.member = MemberIndex::new(later);
                 next_sweep = sweep;
             }
-            pending.push((next, next_sweep), entry.target(), position);
+            wait(&mut pending, &mut passed, live, (next, next_sweep), entry.target(), position);
         }
         *head = queue.len();
     }
+    pass_over(lazy, chosen, &mut passed, u128::MAX);
     Ok(())
+}
+/// Queue a reference, or only its visit when its member is already live:
+/// such a reference is passed over whenever it is popped.
+#[inline]
+fn wait(
+    pending: &mut Waiting,
+    passed: &mut BTreeSet<u128>,
+    live: &[bool],
+    (visit, sweep): (Visit, u32),
+    target: usize,
+    position: usize,
+) {
+    if live[target] {
+        passed.insert(visit.sweep_key(sweep));
+    } else {
+        pending.push((visit, sweep), target, position);
+    }
+}
+/// Pass over the live references' visits up to `until`, in order, as
+/// popping them would: each only advances the script walk and group passes,
+/// which repeat nothing for a visit seen again.
+#[inline]
+fn pass_over(lazy: &LazyTable, chosen: &mut Chosen<'_>, passed: &mut BTreeSet<u128>, until: u128) {
+    while let Some(&key) = passed.first()
+        && key <= until
+    {
+        passed.pop_first();
+        let (visit, _) = Visit::from_sweep_key(key);
+        chosen.map_walk.script_visit(lazy, visit);
+        chosen.group_passes.allows(visit);
+    }
 }
 /// Decide the reference at `position`, and return the member it extracts.
 #[expect(clippy::too_many_arguments)]

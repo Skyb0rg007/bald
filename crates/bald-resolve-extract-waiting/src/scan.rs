@@ -1,15 +1,15 @@
 //! GNU scan priorities with an inline minimum and heap-backed remaining ties.
 
 use bald_resolve_scan_order::Visit;
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, VecDeque};
 
-/// One pending reference needs no allocation or heap operation. Once promoted,
-/// the remainder keeps its capacity even when subsequent buckets have one tie.
+/// One bucket's `(member, position)` ties. One pending reference needs no
+/// allocation; the rest group by member, so a member that became live drops
+/// all its remaining references at once.
 #[derive(Default)]
 struct Ties {
     first: Option<u64>,
-    rest: BinaryHeap<Reverse<u64>>,
+    rest: BTreeMap<u32, VecDeque<u32>>,
 }
 impl Ties {
     #[inline]
@@ -21,17 +21,45 @@ impl Ties {
         match self.first {
             None => self.first = Some(tie),
             Some(first) if tie < first => {
-                self.rest.push(Reverse(first));
+                self.stash(first);
                 self.first = Some(tie);
             }
-            Some(_) => self.rest.push(Reverse(tie)),
+            Some(_) => self.stash(tie),
+        }
+    }
+    /// Positions mostly arrive in increasing order: append, else insert.
+    fn stash(&mut self, tie: u64) {
+        let (target, position) = ((tie >> 32) as u32, tie as u32);
+        let positions = self.rest.entry(target).or_default();
+        if positions.back().is_none_or(|&last| last < position) {
+            positions.push_back(position);
+        } else {
+            let at = positions.partition_point(|&other| other < position);
+            positions.insert(at, position);
         }
     }
     #[inline]
     fn pop(&mut self) -> Option<u64> {
         let first = self.first?;
-        self.first = self.rest.pop().map(|Reverse(tie)| tie);
+        self.first = self.take_least();
         Some(first)
+    }
+    fn take_least(&mut self) -> Option<u64> {
+        let mut entry = self.rest.first_entry()?;
+        let target = *entry.key();
+        let positions = entry.get_mut();
+        let position = positions.pop_front()?;
+        if positions.is_empty() {
+            entry.remove();
+        }
+        Some((u64::from(target) << 32) | u64::from(position))
+    }
+    /// Drop every remaining tie of `target`.
+    fn discard(&mut self, target: u32) {
+        self.rest.remove(&target);
+        if self.first.is_some_and(|first| (first >> 32) as u32 == target) {
+            self.first = self.take_least();
+        }
     }
 }
 
@@ -82,6 +110,12 @@ impl Waiting {
         let tie = self.current.pop()?;
         let (visit, sweep) = Visit::from_sweep_key(self.priority);
         Some((visit, sweep, tie as u32 as usize))
+    }
+    /// Drop the current visit's remaining references to `target`: popping
+    /// them, in a row, would only repeat this visit for a live member.
+    #[inline]
+    pub fn discard_current(&mut self, target: usize) {
+        self.current.discard(target as u32);
     }
     #[cold]
     #[inline(never)]
