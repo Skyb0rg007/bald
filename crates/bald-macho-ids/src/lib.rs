@@ -168,6 +168,35 @@ impl InputSymbolId {
 const _: [(); 8] = [(); std::mem::size_of::<AtomId>()];
 const _: [(); 8] = [(); std::mem::size_of::<InputSymbolId>()];
 
+/// How the symbols naming an atom divide between a marked kind and the
+/// rest, as they are noted one by one: a losing weak copy, a private name,
+/// an address no table marks significant.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Naming {
+    /// No symbol names it.
+    #[default]
+    Unnamed,
+    /// Only marked symbols name it.
+    Marked,
+    /// Some unmarked symbol names it.
+    Unmarked,
+}
+
+impl Naming {
+    /// Note one more symbol naming the atom.
+    pub fn note(&mut self, marked: bool) {
+        *self = match (*self, marked) {
+            (Self::Unnamed | Self::Marked, true) => Self::Marked,
+            (Self::Unmarked, _) | (_, false) => Self::Unmarked,
+        };
+    }
+
+    /// Named, and only by marked symbols.
+    pub fn only_marked(self) -> bool {
+        self == Self::Marked
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +210,17 @@ mod tests {
         assert_eq!(atom.section().index(), 7);
         assert_eq!(symbol.symbol().index(), 7);
         assert_eq!(std::mem::size_of::<OutputSectionId>(), 4);
+    }
+
+    #[test]
+    fn naming_is_marked_only_while_every_name_is() {
+        let mut naming = Naming::default();
+        assert!(!naming.only_marked());
+        naming.note(true);
+        assert!(naming.only_marked());
+        naming.note(false);
+        naming.note(true);
+        assert_eq!(naming, Naming::Unmarked);
     }
 
     #[test]

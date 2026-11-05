@@ -1,7 +1,7 @@
 //! Coalescing of weak copies for Mach-O links that do not dead strip.
 use bald_macho_atoms::Folds;
 
-use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, Naming, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_live_state::LiveSections;
 use bald_macho_names::{NameTable, ObjectNames};
@@ -99,8 +99,8 @@ fn coalesced_row(
     definitions: &[Option<(AtomId, bool)>],
     object_names: &ObjectNames,
 ) -> Vec<bool> {
-    // 0: unnamed, 1: only unchosen weak copies, 2: kept.
-    let mut state = vec![0u8; object.sections.len()];
+    // Marked: named only by unchosen weak copies.
+    let mut state = vec![Naming::Unnamed; object.sections.len()];
     for (index, symbol) in object.symbols.iter().enumerate() {
         if symbol.is_stab() || !symbol.is_defined_sect() {
             continue;
@@ -118,13 +118,11 @@ fn coalesced_row(
                 .is_some_and(|(chosen, _)| chosen != AtomId::from_indices_unchecked(object_index, atom))
         };
         let label = !symbol.is_ext() && object.sym_name(symbol).starts_with(b"l");
-        if unchosen {
-            *slot = (*slot).max(1);
-        } else if !label {
-            *slot = 2;
+        if unchosen || !label {
+            slot.note(unchosen);
         }
     }
-    let mut live: Vec<bool> = state.iter().map(|&state| state != 1).collect();
+    let mut live: Vec<bool> = state.iter().map(|state| !state.only_marked()).collect();
     if live.iter().all(|&live| live) {
         return live;
     }

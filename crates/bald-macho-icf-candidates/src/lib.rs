@@ -1,5 +1,5 @@
 use bald_macho_atoms::{IcfMode, splittable};
-use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, Naming, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
 use bald_macho_types::{
@@ -87,8 +87,8 @@ pub(crate) fn target_of(
 /// local and hidden functions and auto-hidden weak definitions, and keeps
 /// an exported function's address its own.
 fn unobservable_atoms(obj: &MachoObject) -> Vec<bool> {
-    // 0: unnamed, 1: named privately, 2: exported.
-    let mut state = vec![0u8; obj.sections.len()];
+    // Marked: named only privately.
+    let mut state = vec![Naming::Unnamed; obj.sections.len()];
     for (index, symbol) in obj.symbols.iter().enumerate() {
         if symbol.is_stab() || !symbol.is_defined_sect() {
             continue;
@@ -103,13 +103,11 @@ fn unobservable_atoms(obj: &MachoObject) -> Vec<bool> {
         let exported = symbol.is_ext() && !symbol.is_private_ext() && !auto_hidden;
         // Assembler-local labels (`ltmp0`, `l_...`) name nothing.
         let label = !symbol.is_ext() && obj.sym_name(symbol).starts_with(b"l");
-        if exported {
-            *slot = 2;
-        } else if !label {
-            *slot = (*slot).max(1);
+        if exported || !label {
+            slot.note(!exported);
         }
     }
-    state.into_iter().map(|state| state == 1).collect()
+    state.into_iter().map(Naming::only_marked).collect()
 }
 
 /// Everything about an atom that does not depend on what its relocations

@@ -1,5 +1,5 @@
 use crate::graph::Definitions;
-use bald_macho_ids::{AtomId, InputSymbolId};
+use bald_macho_ids::{AtomId, InputSymbolId, Naming};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_macho_types::{
@@ -31,8 +31,8 @@ pub(crate) fn collect(
         .enumerate()
         .map(|(object_index, object)| {
             let mut roots = Vec::new();
-            // 0: unnamed, 1: only losing weak definitions, 2: another definition.
-            let mut ownership = vec![0u8; object.sections.len()];
+            // Marked: named only by losing weak definitions.
+            let mut ownership = vec![Naming::Unnamed; object.sections.len()];
             let mut commons = Vec::new();
             let mut private_common = false;
             for (symbol_index, symbol) in object.symbols.iter().enumerate() {
@@ -59,10 +59,8 @@ pub(crate) fn collect(
                     let losing = symbol.is_ext()
                         && symbol.is_weak_def()
                         && definitions.get(name.index()).is_some_and(|selected| !selected.contains(&atom));
-                    if losing {
-                        *owner = (*owner).max(1);
-                    } else if symbol.is_ext() || !object.sym_name(symbol).starts_with(b"l") {
-                        *owner = 2;
+                    if losing || symbol.is_ext() || !object.sym_name(symbol).starts_with(b"l") {
+                        owner.note(losing);
                     }
                 }
                 // ld64 and ld64.lld keep a global marked referenced
@@ -95,7 +93,7 @@ pub(crate) fn collect(
                     .sections
                     .iter()
                     .enumerate()
-                    .filter(|(index, section)| ownership[*index] != 1 && is_root(section))
+                    .filter(|(index, section)| !ownership[*index].only_marked() && is_root(section))
                     .map(|(section, _)| AtomId::from_indices_unchecked(object_index, section)),
             );
             (roots, commons, private_common)

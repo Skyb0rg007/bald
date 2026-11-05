@@ -8,7 +8,7 @@
 //! `-faddrsig`, an assembler, another compiler) makes every symbol it
 //! defines or references significant, so nothing it touches is folded.
 
-use bald_macho_ids::{InputSymbolId, ObjectId, SymbolId};
+use bald_macho_ids::{InputSymbolId, Naming, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames};
 use rustc_hash::FxHashSet;
@@ -56,8 +56,8 @@ pub(crate) fn insignificant_atoms(
 ) -> Option<Vec<bool>> {
     let listed = table(obj)?;
     let listed: FxHashSet<usize> = listed.into_iter().map(SymbolId::index).collect();
-    // 0: unnamed, 1: named insignificantly, 2: significant.
-    let mut state = vec![0u8; obj.sections.len()];
+    // Marked: named only insignificantly.
+    let mut state = vec![Naming::Unnamed; obj.sections.len()];
     for (index, symbol) in obj.symbols.iter().enumerate() {
         if symbol.is_stab() || !symbol.is_defined_sect() {
             continue;
@@ -71,7 +71,7 @@ pub(crate) fn insignificant_atoms(
         } else {
             listed.contains(&index)
         };
-        *slot = (*slot).max(if observed { 2 } else { 1 });
+        slot.note(!observed);
     }
-    Some(state.into_iter().map(|state| state == 1).collect())
+    Some(state.into_iter().map(Naming::only_marked).collect())
 }
