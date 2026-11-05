@@ -347,6 +347,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         if ahead_on
             && let Some(ahead) = obj.sections.get(shndx + 8)
             && obj.sec_class.get(shndx + 8).is_some_and(|class| class.named())
+            && !comdat_mask.is_some_and(|m| m[shndx + 8])
             && let Some(name) = obj.shstrtab.get(ahead.sh_name as usize)
         {
             prefetch_read(name);
