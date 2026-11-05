@@ -93,6 +93,7 @@ impl Patcher<'_, '_> {
             bytes.extend_from_slice(&chunk.bytes[previous..rel.offset]);
             let old_offset = rel.offset;
             rel.offset = bytes.len();
+            // A type index (R_WASM_TYPE_INDEX_LEB) has no symbol to resolve.
             let r = if rel.kind == 6 { None } else { Some(resolve((oi, rel.index()))) };
             if r.is_some_and(|target| !symbol_ids.contains_key(&target)) {
                 ensure!(debug, "live relocation targets a discarded symbol");
@@ -102,54 +103,52 @@ impl Patcher<'_, '_> {
                 previous = old_offset + old_width;
                 continue;
             }
-            let value = match rel.kind {
-                6 => Some(u64::from(type_maps[oi][rel.index()])),
-                9 => {
-                    let target = r.unwrap();
-                    let section = objects[target.0].symbols[target.1].index as usize;
-                    rel.addend +=
-                        *self.section_offsets.get(&(target.0, section)).context("missing partial section offset")?
-                            as i64;
-                    Some(u64::from(rel.addend as u32))
-                }
-                8 | 22 => {
-                    let target = r.unwrap();
-                    let object = &objects[target.0];
-                    let symbol = &object.symbols[target.1];
-                    let value = if symbol.undefined() {
-                        0
-                    } else {
-                        let code = (target.0, symbol.index as usize - object.imports.len());
-                        let location = code_locations.get(&code).context("missing partial function location")?;
-                        self.code_starts.get(&code).copied().unwrap_or(0).wrapping_add_signed(if rel.addend < 0 {
-                            rel.addend
+            let value = match r {
+                None => Some(u64::from(type_maps[oi][rel.index()])),
+                Some(target) => match rel.kind {
+                    9 => {
+                        let section = objects[target.0].symbols[target.1].index as usize;
+                        rel.addend +=
+                            *self.section_offsets.get(&(target.0, section)).context("missing partial section offset")?
+                                as i64;
+                        Some(u64::from(rel.addend as u32))
+                    }
+                    8 | 22 => {
+                        let object = &objects[target.0];
+                        let symbol = &object.symbols[target.1];
+                        let value = if symbol.undefined() {
+                            0
                         } else {
-                            location.address(rel.addend)? as i64
-                        })
-                    };
-                    Some(if rel.kind == 8 { value & u64::from(u32::MAX) } else { value })
-                }
-                1 | 2 | 12 | 18 | 19 | 24 => {
-                    let function = values.get(&r.unwrap()).context("missing function relocation value")?;
-                    Some(
-                        self.table_indices
-                            .get(u64::from(*function))
-                            .context("missing function table index")?
-                            .wrapping_add_signed(rel.addend),
-                    )
-                }
-                7 | 13 => Some(u64::from(
-                    *got.get(&r.unwrap())
-                        .or_else(|| values.get(&r.unwrap()))
-                        .context("missing global relocation value")?,
-                )),
-                0 | 10 | 20 | 26 => {
-                    Some(u64::from(*values.get(&r.unwrap()).context("missing index relocation value")?))
-                }
-                3 | 4 | 5 | 11 | 14 | 15 | 16 | 17 | 21 | 23 | 25 | 27 => {
-                    Some(self.address(r.unwrap(), &rel, place + old_offset as u64)?)
-                }
-                _ => None,
+                            let code = (target.0, symbol.index as usize - object.imports.len());
+                            let location = code_locations.get(&code).context("missing partial function location")?;
+                            self.code_starts.get(&code).copied().unwrap_or(0).wrapping_add_signed(if rel.addend < 0 {
+                                rel.addend
+                            } else {
+                                location.address(rel.addend)? as i64
+                            })
+                        };
+                        Some(if rel.kind == 8 { value & u64::from(u32::MAX) } else { value })
+                    }
+                    1 | 2 | 12 | 18 | 19 | 24 => {
+                        let function = values.get(&target).context("missing function relocation value")?;
+                        Some(
+                            self.table_indices
+                                .get(u64::from(*function))
+                                .context("missing function table index")?
+                                .wrapping_add_signed(rel.addend),
+                        )
+                    }
+                    7 | 13 => Some(u64::from(
+                        *got.get(&target).or_else(|| values.get(&target)).context("missing global relocation value")?,
+                    )),
+                    0 | 10 | 20 | 26 => {
+                        Some(u64::from(*values.get(&target).context("missing index relocation value")?))
+                    }
+                    3 | 4 | 5 | 11 | 14 | 15 | 16 | 17 | 21 | 23 | 25 | 27 => {
+                        Some(self.address(target, &rel, place + old_offset as u64)?)
+                    }
+                    _ => None,
+                },
             };
             if let Some(value) = value {
                 let start = bytes.len();
