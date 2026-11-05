@@ -187,7 +187,7 @@ fn write_cache_rename_fields(write: &mut impl FnMut(usize, &[u8]) -> bool, plan:
     // Invalidate the only route which could interpret a partly-renamed
     // manifest. The strict hash still names the OLD command until every path
     // field is in place, and the relaxed hash is restored as the final marker.
-    write_hash_header(write, CacheHeader::rename_args_hash_patch(0))
+    write_hash_header(write, CacheHeader::withdraw_rename_patch())
         && plan.writes.iter().all(|(offset, path)| write(*offset, path.as_bytes()))
         && plan.key_checks.iter().all(|&(offset, check)| write(offset, &check.to_le_bytes()))
         && write_hash_header(write, CacheHeader::args_hash_patch(plan.args_hash))

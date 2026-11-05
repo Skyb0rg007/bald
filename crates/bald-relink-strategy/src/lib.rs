@@ -2,6 +2,7 @@
 //! never substitute for the relink cache's input/output correctness proofs.
 use bald_args_types::Args;
 use bald_cache_path_policy::{CachePaths, opened::Inputs as OpenedInputs};
+use bald_input_cache_format::recorded::RecordedCommand;
 use bald_input_cache_notes::DecodedCacheNotes;
 use bald_input_cache_state::{CacheCommit, CacheHandles};
 use bald_input_format::InputFormat;
@@ -159,11 +160,12 @@ impl<'link> Strategy<'link> {
         let mut history = read_history(strategy.path.as_ref().unwrap(), &fresh).unwrap_or(fresh);
         // A newer successful preparation makes any surviving skipped-refresh
         // advice stale (for example, if its replacement could not be written).
-        if history.skipped && (loaded.args_hash != 0 || loaded.rename_args_hash != 0) {
+        let recorded = loaded.recorded_command();
+        if history.skipped && recorded != RecordedCommand::Unrecorded {
             history = fresh_history(cache);
         }
         if history.skip_pays(work, history.probe_cost(work), 0)
-            && (loaded.args_hash == history.arguments || (history.skipped && loaded.args_hash == 0))
+            && (loaded.args_hash == history.arguments || (history.skipped && recorded.strict().is_none()))
         {
             let probe = Snapshot::now();
             let previous = history

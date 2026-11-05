@@ -13,6 +13,8 @@ use std::mem::{align_of, size_of};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
+pub mod recorded;
+
 const MAGIC: &[u8; 8] = b"BALDHCE\0";
 /// Cache header: [0..8] magic, [8..12] entry len, [12..16] GsymMeta size,
 /// [16..24] entry count, [24..32] total file len, [32..40] args hash
@@ -338,6 +340,17 @@ impl CacheHeader {
         CacheHeaderPatch::new(HEADER_RENAME_ARGS, value.to_le_bytes())
     }
 
+    /// Clear the rename-tolerant hash, leaving at most a strict command.
+    pub fn withdraw_rename_patch() -> CacheHeaderPatch<8> {
+        Self::rename_args_hash_patch(0)
+    }
+
+    /// Clear the strict hash; after `withdraw_rename_patch` the command
+    /// reads as `RecordedCommand::Unrecorded`.
+    pub fn withdraw_strict_patch() -> CacheHeaderPatch<8> {
+        Self::args_hash_patch(0)
+    }
+
     pub fn output_identity_patch(identity: CacheOutputIdentity) -> CacheHeaderPatch<OUTPUT_FIELD_LEN> {
         CacheHeaderPatch::new(HEADER_OUT_SIZE, identity.encode())
     }
@@ -628,6 +641,10 @@ pub struct Loaded<'link> {
 }
 
 impl Loaded<'_> {
+    /// The command the previous link recorded, decoded from its hashes.
+    pub fn recorded_command(&self) -> recorded::RecordedCommand {
+        recorded::RecordedCommand::decode(self.args_hash, self.rename_args_hash)
+    }
     /// Refresh only the path binding after a proved positional rename.
     pub fn renamed_key_check(&self, entry: &EntryView<'_>, old: &[u8], new: &[u8]) -> Option<(usize, u32)> {
         let offset = entry.entry_off + ENTRY_KEY_CHECK;

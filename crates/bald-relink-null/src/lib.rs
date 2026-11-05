@@ -2,6 +2,7 @@
 use bald_args_types::Args;
 use bald_cache_session_config::Recovery;
 use bald_env::CacheMode;
+use bald_input_cache_format::recorded::RecordedCommand;
 use bald_input_cache_state::{CacheSession, open_for_output};
 use bald_input_format::InputFormat;
 use bald_input_storage::LinkStorage;
@@ -27,7 +28,7 @@ pub fn prefer<'a>(
     if primary
         .as_ref()
         .and_then(CacheSession::loaded)
-        .is_some_and(|loaded| loaded.args_hash == 0 && loaded.rename_args_hash == 0)
+        .is_some_and(|loaded| loaded.recorded_command() == RecordedCommand::Unrecorded)
         && let Some((session, broad)) = select(storage, primary, args, format, paths)
         && (!broad || allow_broad(primary.as_ref().unwrap()))
     {
@@ -54,7 +55,7 @@ fn select<'a>(
     }
     let main = primary.as_ref()?;
     let loaded = main.loaded()?;
-    if loaded.args_hash != 0 || loaded.rename_args_hash != 0 {
+    if loaded.recorded_command() != RecordedCommand::Unrecorded {
         return None;
     }
     let arguments = main.arguments();
@@ -82,10 +83,9 @@ fn prefilter(
     paths: Option<&bald_cache_path_policy::CachePaths>,
     compact: &Path,
 ) -> Option<(u64, bool, bool)> {
-    if proof.args_hash != arguments
+    // A compact proof records only the strict command.
+    if !matches!(proof.recorded_command(), RecordedCommand::Strict(strict) if strict.get() == arguments)
         || !proof.index.is_empty()
-        || proof.args_hash == 0
-        || proof.rename_args_hash != 0
         || proof.out_digest.is_none()
     {
         return None;
