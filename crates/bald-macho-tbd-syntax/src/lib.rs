@@ -61,24 +61,54 @@ fn unquote(value: &str) -> &str {
         .unwrap_or(value)
 }
 
+/// A quoted YAML scalar's delimiter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Quote {
+    Single,
+    Double,
+}
+
+impl Quote {
+    /// Inside the scalar, at `bytes[at]`: the offset past it, and whether it
+    /// closed the scalar. A backslash in a double-quoted scalar escapes the
+    /// next byte; a doubled single quote stands for one.
+    pub(crate) fn step(self, bytes: &[u8], at: usize) -> (usize, bool) {
+        match (self, bytes[at]) {
+            (Self::Double, b'\\') => ((at + 2).min(bytes.len()), false),
+            (Self::Double, b'"') => (at + 1, true),
+            (Self::Single, b'\'') if bytes.get(at + 1) == Some(&b'\'') => (at + 2, false),
+            (Self::Single, b'\'') => (at + 1, true),
+            (Self::Single | Self::Double, _) => (at + 1, false),
+        }
+    }
+}
+
+/// Where a YAML scan is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lexical {
+    Plain,
+    /// From a `#` to the end of its line.
+    Comment,
+    Quoted(Quote),
+}
+
 // Scan delimiters outside quoted YAML scalars. A doubled single quote and
 // backslash-escaped double quote stay inside their scalar.
 fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_ {
     let bytes = text.as_bytes();
     let carriage_returns = records && memchr::memchr(b'\r', bytes).is_some();
     let mut offset = 0;
-    let mut quote = 0;
+    let mut lexical = Lexical::Plain;
     let mut depth = 0usize;
-    let mut comment = false;
     let mut structure_at = None;
     std::iter::from_fn(move || {
         while offset < bytes.len() {
             let tail = &bytes[offset..];
-            let next = if comment {
+            let next = if lexical == Lexical::Comment {
                 memchr::memchr2(b'\n', b'\r', tail)
-            } else if quote == b'"' {
+            } else if lexical == Lexical::Quoted(Quote::Double) {
                 memchr::memchr2(b'"', b'\\', tail)
-            } else if quote == b'\'' {
+            } else if lexical == Lexical::Quoted(Quote::Single) {
                 memchr::memchr(b'\'', tail)
             } else if records {
                 // Retain the next structural byte across scalar delimiters
@@ -107,31 +137,29 @@ fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_
             let at = offset;
             let byte = bytes[offset];
             offset += 1;
-            if comment && byte != b'\n' && byte != b'\r' {
-                continue;
-            }
-            if quote != 0 {
-                if quote == b'"' && byte == b'\\' {
-                    offset = (offset + 1).min(bytes.len());
-                } else if byte == quote {
-                    if quote == b'\'' && bytes.get(offset) == Some(&quote) {
-                        offset += 1;
-                    } else {
-                        quote = 0;
+            match lexical {
+                Lexical::Comment if byte != b'\n' && byte != b'\r' => continue,
+                Lexical::Quoted(quote) => {
+                    let closed;
+                    (offset, closed) = quote.step(bytes, at);
+                    if closed {
+                        lexical = Lexical::Plain;
                     }
+                    continue;
                 }
-                continue;
+                Lexical::Comment | Lexical::Plain => {}
             }
             match byte {
-                b'\'' | b'"' => quote = byte,
+                b'\'' => lexical = Lexical::Quoted(Quote::Single),
+                b'"' => lexical = Lexical::Quoted(Quote::Double),
                 b'#' if records && (at == 0 || bytes[at - 1].is_ascii_whitespace()) => {
-                    comment = true;
+                    lexical = Lexical::Comment;
                     return Some(at);
                 }
                 b'[' if records => depth += 1,
                 b']' if records => depth = depth.saturating_sub(1),
                 b'\n' | b'\r' if records => {
-                    comment = false;
+                    lexical = Lexical::Plain;
                     if byte == b'\r' && bytes.get(offset) == Some(&b'\n') {
                         offset += 1;
                     }

@@ -1,4 +1,5 @@
 //! Rare YAML node-property route; ordinary SDK records keep the streaming path.
+use crate::{Lexical, Quote};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -138,7 +139,7 @@ pub fn has_properties(text: &str) -> bool {
     } else {
         0
     };
-    let (mut start, mut checked, mut quote, mut comment, mut scalar_start) = (begin, begin, 0, false, true);
+    let (mut start, mut checked, mut lexical, mut scalar_start) = (begin, begin, Lexical::Plain, true);
     let mut flow = 0usize;
     while let Some(relative) = memchr::memchr3(b'&', b'*', b'!', &bytes[start..]) {
         let at = start + relative;
@@ -146,26 +147,24 @@ pub fn has_properties(text: &str) -> bool {
         // Ordinary SDK symbol lists therefore do not pay a byte-at-a-time pass.
         while checked < at {
             let byte = bytes[checked];
-            if comment {
-                comment = !matches!(byte, b'\n' | b'\r');
-                if !comment {
+            if lexical == Lexical::Comment {
+                if matches!(byte, b'\n' | b'\r') {
+                    lexical = Lexical::Plain;
                     scalar_start = true;
                 }
-            } else if quote != 0 {
-                if quote == b'"' && byte == b'\\' {
-                    checked += 1;
-                } else if byte == quote {
-                    if quote == b'\'' && bytes.get(checked + 1) == Some(&quote) {
-                        checked += 1;
-                    } else {
-                        quote = 0;
-                        scalar_start = false;
-                    }
+            } else if let Lexical::Quoted(quote) = lexical {
+                let (after, closed) = quote.step(bytes, checked);
+                if closed {
+                    lexical = Lexical::Plain;
+                    scalar_start = false;
                 }
+                checked = after;
+                continue;
             } else {
                 match byte {
-                    b'#' if checked == 0 || bytes[checked - 1].is_ascii_whitespace() => comment = true,
-                    b'\'' | b'"' if scalar_start => quote = byte,
+                    b'#' if checked == 0 || bytes[checked - 1].is_ascii_whitespace() => lexical = Lexical::Comment,
+                    b'\'' if scalar_start => lexical = Lexical::Quoted(Quote::Single),
+                    b'"' if scalar_start => lexical = Lexical::Quoted(Quote::Double),
                     b' ' | b'\t' => {}
                     b'[' | b'{' => {
                         flow += 1;
@@ -185,15 +184,14 @@ pub fn has_properties(text: &str) -> bool {
         }
         let header_tag = text[at..].starts_with("!tapi-tbd")
             && text[..at].rsplit(['\n', '\r']).next().is_some_and(|prefix| prefix.trim_ascii() == "---");
-        if !comment
-            && quote == 0
+        if lexical == Lexical::Plain
             && scalar_start
             && (at == 0 || bytes[at - 1].is_ascii_whitespace() || b"[,{".contains(&bytes[at - 1]))
             && !header_tag
         {
             return true;
         }
-        if !comment && quote == 0 && scalar_start && header_tag {
+        if lexical == Lexical::Plain && scalar_start && header_tag {
             // Document tags are properties too; a following anchor still
             // precedes the root mapping rather than continuing a plain scalar.
             checked = at + text[at..].find(char::is_whitespace).unwrap_or(text.len() - at);
