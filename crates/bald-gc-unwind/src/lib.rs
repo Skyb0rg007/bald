@@ -94,7 +94,15 @@ fn link_order_group(fi: usize, obj: FileRef<'_>) -> Option<ArmedFdeGroup> {
     // few vector growth steps without reserving for unrelated sections.
     let dependents = if obj.may_have_link_order { obj.sections.len().min(16) } else { 0 };
     let mut group = ArmedFdeGroup { fdes: Vec::with_capacity(dependents), lsdas: Vec::with_capacity(dependents) };
-    for (index, section) in obj.sections.iter().enumerate() {
+    // Off ARM, a dependent is a link-order section, which parse listed.
+    let listed = obj.e_machine != bald_elf_types::EM_ARM && !obj.link_order_sections.is_empty();
+    let candidates: Box<dyn Iterator<Item = usize>> = if listed {
+        Box::new(obj.link_order_sections.iter().map(|&index| index as usize))
+    } else {
+        Box::new(0..obj.sections.len())
+    };
+    for index in candidates {
+        let section = &obj.sections[index];
         let dependent = section.sh_flags & SHF_LINK_ORDER != 0 || section.sh_type == SHT_ARM_EXIDX;
         if !dependent {
             continue;
