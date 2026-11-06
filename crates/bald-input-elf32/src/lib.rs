@@ -37,7 +37,9 @@ use bald_elf_byteorder::{
     ELF32, get32, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
 };
 use bald_elf_i386::i386_rel_addend_width;
-use bald_elf_loongarch::{R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_LD_PCADD_HI20};
+use bald_elf_loongarch::{
+    R_LARCH_TLS_DESC_PCADD_HI20, R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_LD_PCADD_HI20,
+};
 use bald_elf_sh4::addend_in_place;
 use bald_elf_types::{
     DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELF_MAGIC, ELFCLASS32, ELFCLASS64,
@@ -499,7 +501,10 @@ fn widen_in<'link, const BE: bool>(
                 let info = u32_at::<BE>(record, 4)?;
                 if !matches!(
                     info & 255,
-                    R_LARCH_TLS_IE_PCADD_HI20 | R_LARCH_TLS_LD_PCADD_HI20 | R_LARCH_TLS_GD_PCADD_HI20
+                    R_LARCH_TLS_IE_PCADD_HI20
+                        | R_LARCH_TLS_LD_PCADD_HI20
+                        | R_LARCH_TLS_GD_PCADD_HI20
+                        | R_LARCH_TLS_DESC_PCADD_HI20
                 ) {
                     continue;
                 }

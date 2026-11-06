@@ -10,7 +10,11 @@ use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, stderr
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
+fn gnu_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld".into())
+}
 
 /// The lld-link tools (clang, llvm-readobj, llvm-dlltool), or a skip message.
 fn have_msvc() -> bool {
@@ -29,8 +33,8 @@ fn have_mingw() -> bool {
             return false;
         }
     }
-    if !Path::new(GNU_LD).exists() {
-        eprintln!("skipping: {GNU_LD} missing");
+    if !gnu_ld().exists() {
+        eprintln!("skipping: {} missing", gnu_ld().display());
         return false;
     }
     true
@@ -107,7 +111,7 @@ fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
     if !link.exists() {
         std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
     }
-    [(Command::new(GNU_LD), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
+    [(Command::new(gnu_ld()), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
         let output =
             command.env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).arg("-o").arg(&out).output().unwrap();
@@ -319,7 +323,7 @@ fn gnu_direct_dll_export_replaces_a_weak_default() {
     let dll_dir = t.path("dlls");
     mingw_kernel32(&t, &dll_dir);
     let dll = mingw_cc(&t, "dll.c", "__declspec(dllexport) int f2(void) { return 9; }\n");
-    run(Command::new(GNU_LD).arg("--shared").arg(&dll).arg("-o").arg(dll_dir.join("dl.dll")));
+    run(Command::new(gnu_ld()).arg("--shared").arg(&dll).arg("-o").arg(dll_dir.join("dl.dll")));
     // Runtime DLL lookup starts beside the executable; linking still searches -Ldlls.
     std::fs::copy(dll_dir.join("dl.dll"), t.path("dl.dll")).unwrap();
     mingw_cc(

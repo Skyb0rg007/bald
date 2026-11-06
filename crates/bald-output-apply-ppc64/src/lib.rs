@@ -165,7 +165,21 @@ impl Section<'_, '_> {
             self.resolution,
             InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym)),
         )?;
-        Ok((self.layout.got_addr + self.layout.got.offset_of(kind(target))?) as i64)
+        let entry = kind(target);
+        if let Some(offset) = self.layout.got.get(&entry) {
+            return Ok((self.layout.got_addr + offset) as i64);
+        }
+        if matches!(entry, GotEntry::Addr(_))
+            && let Some(slot) = bald_output_apply_routing::ifunc_address_slot(
+                self.obj,
+                self.resolution,
+                self.layout,
+                InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym)),
+            )?
+        {
+            return Ok(slot as i64);
+        }
+        Ok((self.layout.got_addr + self.layout.got.offset_of(entry)?) as i64)
     }
     fn address_slot(&self, sym: usize, addend: i64) -> Result<i64> {
         if self.layout.lld || addend == 0 {
@@ -298,7 +312,7 @@ fn apply_in<'link, A: Abi>(
             R_PPC64_REL32 | R_PPC64_REL64
                 if !layout.lld
                     && obj.sections[shndx].sh_flags & bald_elf_types::SHF_WRITE != 0
-                    && s.interposable(sym)
+                    && s.flags(sym) & (GF_INTERPOSABLE | bald_reloc_scan::GF_RELAXABLE) == GF_INTERPOSABLE
                     && (layout.pie
                         || layout.shared
                         || s.global(sym).is_some_and(|id| {

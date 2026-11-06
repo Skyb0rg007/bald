@@ -401,21 +401,3 @@ pub fn module_name(
     }
     std::borrow::Cow::Owned(format!("{}({basename})", &name[..prefix]))
 }
-
-pub fn next_claim_name<'link>(
-    unit: &bald_input_types::LtoUnit<'link>,
-    names: &mut rustc_hash::FxHashMap<std::borrow::Cow<'link, str>, usize>,
-    lld: bool,
-    index_options: Option<(&[String], bool)>,
-) -> String {
-    let mut base = module_name(unit.name, unit.archive_name_len, unit.archive_offset, lld);
-    if let Some((options, plain)) = index_options
-        && (plain || unit.archive_name_len != 0)
-        && let Some(replaced) = bald_lto_index::skipped::replace_object_suffix(&base, options)
-    {
-        base = std::borrow::Cow::Owned(replaced);
-    }
-    let seen = names.entry(base.clone()).or_default();
-    *seen += 1;
-    if *seen == 1 { base.into_owned() } else { format!("{base}#{seen}") }
-}

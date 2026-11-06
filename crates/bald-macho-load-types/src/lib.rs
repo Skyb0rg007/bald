@@ -196,6 +196,7 @@ pub enum DylibKind {
 }
 
 pub struct LoadedInputs<'link> {
+    pub lto_references: Vec<(Vec<u8>, bool)>,
     pub paths: Vec<PathBuf>,
     pub duplicate_archives: Vec<PathBuf>,
     pub hidden_archives: Vec<PathBuf>,
@@ -234,6 +235,7 @@ pub enum LoadedInput<'link> {
 
 #[derive(Default)]
 pub struct LoadedState<'link> {
+    pub lto_references: Vec<(Vec<u8>, bool)>,
     pub input_order: Option<Box<rustc_hash::FxHashMap<usize, (usize, usize)>>>,
     pub next_input: usize,
     pub hidden_archives: Vec<PathBuf>,

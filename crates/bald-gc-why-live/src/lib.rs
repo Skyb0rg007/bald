@@ -74,11 +74,8 @@ pub fn why_live(
     for (fi, obj) in files.iter().enumerate() {
         for si in 0..obj.sections.len() {
             let source = InputSectionId::from_usize_unchecked(fi, si);
-            // FDE relocations describe a function; they do not retain it.
-            if obj.sections[si].sh_flags & SHF_ALLOC == 0
-                || !live(source)
-                || obj.section_name(&obj.sections[si]) == b".eh_frame"
-            {
+            // Only allocated, live sections can carry retaining edges.
+            if obj.sections[si].sh_flags & SHF_ALLOC == 0 || !live(source) {
                 continue;
             }
             let name = obj.section_name(&obj.sections[si]);

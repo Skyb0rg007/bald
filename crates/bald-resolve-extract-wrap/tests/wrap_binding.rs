@@ -1,6 +1,6 @@
 use bald_input_types::LazySym;
-use bald_resolve_extract_types::wrap::{forces_wrapper, real_root};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_extract_wrap::{forces_wrapper, real_root};
 
 struct Input<'a>(&'a [LazySym<'a>]);
 impl<'a> ExtractionInput<'a> for Input<'a> {
@@ -33,7 +33,7 @@ impl<'a> ExtractionInput<'a> for LazyInput<'a> {
 }
 #[test]
 fn real_demand_waits_for_original_definitions_and_stops_after_extraction() {
-    use bald_resolve_extract_types::wrap::late_roots;
+    use bald_resolve_extract_wrap::late_roots;
     let wrap = ["foo".to_owned()];
     let reference = [LazySym::StrongUndef(b"__real_foo")];
     let provider = [LazySym::StrongDef(b"foo")];
@@ -47,7 +47,7 @@ fn real_demand_waits_for_original_definitions_and_stops_after_extraction() {
 
 #[test]
 fn batched_roots_match_individual_weak_common_and_forced_bindings() {
-    use bald_resolve_extract_types::wrap::roots;
+    use bald_resolve_extract_wrap::roots;
     let first = [
         LazySym::StrongUndef(b"a"),
         LazySym::WeakUndef(b"b"),
@@ -74,7 +74,7 @@ fn batched_roots_match_individual_weak_common_and_forced_bindings() {
 
 #[test]
 fn batched_roots_differential_binding_matrix() {
-    use bald_resolve_extract_types::wrap::roots;
+    use bald_resolve_extract_wrap::roots;
     let names: [&[u8]; 8] = [b"a", b"b", b"c", b"d", b"e", b"f", b"g", b"h"];
     let wrap: Vec<String> = names.iter().map(|name| std::str::from_utf8(name).unwrap().to_owned()).collect();
     let mut seed = 1796u64;
@@ -117,7 +117,7 @@ fn batched_roots_differential_binding_matrix() {
 
 #[test]
 fn a_satisfied_version_alias_is_not_demanded_repeatedly() {
-    use bald_resolve_extract_types::wrap::RealRoots;
+    use bald_resolve_extract_wrap::RealRoots;
     let reference = [LazySym::StrongUndef(b"__real_foo")];
     let provider = [LazySym::StrongDef(b"foo@@V")];
     let files = [LazyInput(&reference), LazyInput(&provider)];
@@ -129,7 +129,7 @@ fn a_satisfied_version_alias_is_not_demanded_repeatedly() {
 
 #[test]
 fn late_real_demand_preserves_an_existing_weak_original_reference() {
-    use bald_resolve_extract_types::wrap::late_roots;
+    use bald_resolve_extract_wrap::late_roots;
     let refs = [LazySym::WeakUndef(b"foo"), LazySym::StrongUndef(b"__real_foo")];
     let provider = [LazySym::StrongDef(b"foo")];
     assert!(late_roots(&[Input(&refs)], &[true], &["foo".into()]).is_empty());

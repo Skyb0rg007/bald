@@ -1,0 +1,21 @@
+[package]
+name = "bald-resolve-extract-wrap"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-byte-search = { path = "../bald-byte-search" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-input-types = { path = "../bald-input-types" }
+bald-name-routes = { path = "../bald-name-routes" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-script-name = { path = "../bald-script-name" }
+
+[lints]
+workspace = true

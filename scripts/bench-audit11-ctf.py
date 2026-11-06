@@ -19,6 +19,8 @@ def main():
     parser.add_argument('baseline', type=Path)
     parser.add_argument('candidate', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--profile-label', default='release default features Rust1.99.0 ThinLTO codegen-units1',
+                        help='Describe the matched build profile recorded in the report')
     parser.add_argument('--calibrate', action='store_true')
     parser.add_argument('--verify-only', action='store_true')
     parser.add_argument('--reuse-fixtures', action='store_true',
@@ -90,7 +92,7 @@ def main():
         driver.symlink_to(binary)
         drivers[arm] = driver
     fixtures = {p.name: digest(p) for p in fixture_paths}
-    report = {'profile': 'release default features Rust1.99.0 ThinLTO codegen-units1',
+    report = {'profile': args.profile_label,
               'scope': 'Parent linker Callgrind instructions; one worker, cache off, no fork; three alternating pairs',
               'cpu': cpu, 'calibration': args.calibrate, 'case_order': list(cases),
               'reuse_fixtures': args.reuse_fixtures,

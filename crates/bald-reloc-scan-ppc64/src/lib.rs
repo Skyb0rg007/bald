@@ -225,8 +225,8 @@ pub fn marker_site(relas: &Relocations<'_>, at: usize) -> MarkerSite {
 /// Absolute or PC-relative forms that materialize a symbol's address in the
 /// instruction stream or in data narrower than a pointer. Against a symbol
 /// in a shared library, an executable needs a copy of the data in its own
-/// image. A full-width REL64 can also reach an ELFv2 canonical function
-/// entry; narrow forms cannot assume a library's function address fits.
+/// image. REL32/REL64 can also reach an ELFv2 canonical function entry;
+/// other narrow forms cannot assume a library's function address fits.
 fn address_form(rtype: u32) -> bool {
     matches!(
         rtype,
@@ -520,10 +520,12 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         match rtype {
             // GNU ld leaves writable PC-relative words to the loader in
             // PIC output, including functions and undefined weak symbols.
+            // Protected definitions bind relative fields locally.
             // A non-PIC executable retains its existing data-only rule.
             R_PPC64_REL32 | R_PPC64_REL64
                 if !s.cx.common.lld
                     && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0
+                    && s.flags() & bald_reloc_scan::GF_RELAXABLE == 0
                     && let Some(global) = s.interposable()
                     && (s.cx.common.pic
                         || s.dso().is_some() && !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, global)) =>
@@ -570,7 +572,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                         s.cx.common.resolution.globals[g.index()].def,
                         Definition::Dynamic { sym_type: STT_FUNC | STT_GNU_IFUNC, .. }
                     );
-                    if shared || function && (rtype != R_PPC64_REL64 || A::V1) {
+                    if shared || (function && (A::V1 || !matches!(rtype, R_PPC64_REL32 | R_PPC64_REL64))) {
                         return Err(bald_error::unsupported(format!(
                             "{}: {} against `{}`, which a shared library defines, cannot \
                              be resolved at link time; recompile with -fPIC",
@@ -579,7 +581,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                             s.symbol_name()
                         )));
                     }
-                    // Data gets a copy; ELFv2 REL64 words can use the same
+                    // Data gets a copy; ELFv2 REL32/REL64 use the same
                     // canonical function entry as a read-only ADDR64 pointer.
                     out.import(g, ImportKind::AbsRef);
                     out.import(g, ImportKind::Direct);

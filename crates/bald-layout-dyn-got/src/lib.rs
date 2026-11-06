@@ -38,6 +38,10 @@ impl IfuncRouting {
 }
 
 #[expect(clippy::wildcard_enum_match_arm)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "IFUNC routing depends independently on output personality and script placement."
+)]
 pub fn configure_ifunc_sections(
     outsecs: &mut OutSecs,
     iplt: &IpltTable,
@@ -46,6 +50,7 @@ pub fn configure_ifunc_sections(
     lld: bool,
     retpoline: bool,
     pac: bool,
+    replacing_script: bool,
 ) -> Option<IfuncSections> {
     if iplt.keys.is_empty() {
         return None;
@@ -57,7 +62,8 @@ pub fn configure_ifunc_sections(
     // GNU PowerPC64 scripts place `.iplt` with loader-filled data, even inside
     // RELRO. Its executable IFUNC stubs belong with `.text.*`, separately
     // from the regular PLT's `.glink` payload and its independent sizing.
-    let name = if arch.is_ppc64() && !lld { b".text.iplt".as_slice() } else { b".iplt".as_slice() };
+    let script_iplt = arch.is_ppc64() && !lld || replacing_script && matches!(arch, Arch::Ppc64 | Arch::Ppc64Be);
+    let name = if script_iplt { b".text.iplt".as_slice() } else { b".iplt".as_slice() };
     let iplt_section = outsecs.get_payload_sec(name, SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
     outsecs.secs[iplt_section].flags |= SHF_ALLOC | SHF_EXECINSTR;
 
@@ -75,8 +81,9 @@ pub fn configure_ifunc_sections(
     };
 
     outsecs.secs[iplt_section].set_generated_alignment(16);
-    let slots = if arch.is_ppc64() && !lld { b".iplt".as_slice() } else { b".igot".as_slice() };
+    let slots = if script_iplt { b".iplt".as_slice() } else { b".igot".as_slice() };
     let igot_section = outsecs.get_payload_sec(slots, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    outsecs.secs[igot_section].flags |= SHF_ALLOC | SHF_WRITE;
 
     // An ELFv1 slot is a function descriptor, which the loader fills.
     let slot = match arch {

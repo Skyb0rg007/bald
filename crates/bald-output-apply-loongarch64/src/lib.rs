@@ -488,11 +488,15 @@ pub fn apply_section<'link>(
                 write32(dst, off + 4, k12(ADDI_D | (r << 5) | r, sa));
                 i += 3;
             }
-            // A relaxed descriptor is materialized by the load/call slots;
-            // its address-building pair no longer carries a value.
-            R_LARCH_TLS_DESC_PCADD_HI20 | R_LARCH_TLS_DESC_PCADD_LO12 if desc() != TlsDescForm::Descriptor => {}
             R_LARCH_PCADD_HI20..=R_LARCH_TLS_DESC_PCADD_LO12 => {
+                // Relaxed load/call slots materialize the address. The low
+                // relocation is already rebound to its high partner here.
+                if rela.rtype() == R_LARCH_TLS_DESC_PCADD_HI20 && desc() != TlsDescForm::Descriptor {
+                    write32(dst, off, 0x0340_0000);
+                    continue;
+                }
                 let target = match rela.rtype() {
+                    R_LARCH_TLS_DESC_PCADD_HI20 => slot(sym, GotEntry::TlsDesc)?.wrapping_add_signed(a),
                     R_LARCH_GOT_PCADD_HI20 => got_entry(sym)?.wrapping_add_signed(a),
                     R_LARCH_TLS_IE_PCADD_HI20 => {
                         if a != 0 {
@@ -504,7 +508,6 @@ pub fn apply_section<'link>(
                         (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?).wrapping_add_signed(a)
                     }
                     R_LARCH_TLS_GD_PCADD_HI20 => slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a),
-                    R_LARCH_TLS_DESC_PCADD_HI20 => slot(sym, GotEntry::TlsDesc)?.wrapping_add_signed(a),
                     _ => sa,
                 };
                 let high_offset = dels.map_or(rela.r_offset, |d| d.remap(rela.r_offset));

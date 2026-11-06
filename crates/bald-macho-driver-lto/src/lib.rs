@@ -38,8 +38,7 @@ pub fn run_lto<'link>(
     let library = match request.options.lto_library.clone() {
         Some(library) => Some(library),
         None => {
-            // Archive members count unless only they need a release that is
-            // not installed: the link may never extract them.
+            // Unselected archive members need not have an installed LLVM release.
             let producer = |input: &NativeInput<'_>| bald_llvm_irsymtab::producer_major(input.bytes());
             let inputs = state.bitcode.iter().filter_map(producer).max();
             let apple = |input: &NativeInput<'_>| bald_llvm_irsymtab::apple_producer(input.bytes());
@@ -72,9 +71,7 @@ pub fn run_lto<'link>(
     let backend = [request.llvm_options, &settings.backend].concat();
     let lto = Session::open_with_options(&library, &backend)?;
     mmap_input(input_context, lto.runtime().image())?;
-
-    // This cache belongs to one immutable input arena and one libLTO session.
-    // No native-input state or ordinary non-ObjC link needs category metadata.
+    // Cache category metadata only for ObjC in this immutable arena/libLTO session.
     let mut objc_members: Option<Box<FxHashMap<(usize, usize), bool>>> =
         request.options.objc_load.then(Default::default);
     let mut native_visible = FxHashSet::default();
@@ -139,8 +136,7 @@ pub fn run_lto<'link>(
             bald_input_probe::record_file_probe(input_context, path)
         }) {
             Ok(worker) => Some(worker),
-            // No helper can be built for Xcode's libLTO (Apple ships its LLVM
-            // without headers), so libLTO compiles on its own.
+            // Xcode ships no LLVM headers for a helper; use libLTO directly.
             Err(error) if explicit.is_none() && !settings.need_helper() && NativeLink::no_matching_adapter(&error) => {
                 if input_context.verbose() {
                     eprintln!("bald: using libLTO C API without a helper: {error:#}");
@@ -190,8 +186,7 @@ pub fn run_lto<'link>(
                     },
                     true,
                 )?,
-                // A name a native object also defines stays external, so the
-                // native link chooses between the two definitions.
+                // Keep native definitions external for final arbitration.
                 None => compilation.compile_liblto(
                     &preserve.iter().chain(native.iter().map(|name| name.as_bytes())).collect::<Vec<_>>(),
                 )?,
@@ -201,8 +196,7 @@ pub fn run_lto<'link>(
         if index_only {
             return Ok(());
         }
-        // --lto-emit-llvm: the bitcode is the output. ld64.lld writes each
-        // task's module to it in turn; the last, as with one ThinLTO job.
+        // ld64.lld writes the final task's module for --lto-emit-llvm.
         if settings.adapter.emit_llvm {
             let last = objects.into_iter().last().context("LTO emitted no bitcode")?;
             state.lto_emitted = Some(input_context.storage().retain(last).as_slice());
@@ -232,9 +226,7 @@ pub fn run_lto<'link>(
                     object.symbols[index].n_desc &= !bald_macho_types::N_WEAK_REF;
                 }
                 let symbol = &object.symbols[index];
-                // Native visibility requirements can make LLVM drop the original
-                // canBeOmittedFromSymbolTable marker. Restore it on weak output;
-                // the ordinary resolver intersects it with every native copy.
+                // Restore canBeOmittedFromSymbolTable for intersection with native copies.
                 if symbol.is_ext()
                     && symbol.is_weak_def()
                     && let Some(&may_hide) = auto_hidden.get(object.sym_name(symbol))
@@ -256,21 +248,18 @@ pub fn run_lto<'link>(
             state.objects.push(object);
         }
         let generated_end = state.objects.len();
-        // The mixed native/IR provider table also supplies definitions LLVM
-        // internalized, so newly generated references retain archive precedence.
+        // Include internalized IR providers so generated references retain archive precedence.
         select_bitcode_archive_members(state, roots, &lto, objc_members.as_deref_mut(), request, dylib_exports)?;
         if state.objects.len() == generated_end && state.bitcode.len() == bitcode_count {
             break;
         }
-        // Newly selected native references/definitions must participate in
-        // optimization. Keep those inputs, replace only the generated objects.
+        // Reoptimize with newly selected native inputs; replace only generated objects.
         state.objects.drain(native_count..generated_end);
         state.lto_objects.clear();
     }
     phase("lto");
     Ok(())
 }
-
 fn select_bitcode_archive_members<'link>(
     state: &mut LoadedState<'link>,
     roots: &[&[u8]],
@@ -318,7 +307,6 @@ fn select_bitcode_archive_members<'link>(
             anyhow::bail!("Mach-O LTO symbol-name count exceeds u32");
         }
     }
-
     let mut symbols: Vec<LtoModuleSymbols> = state
         .bitcode_members
         .iter()
@@ -340,8 +328,7 @@ fn select_bitcode_archive_members<'link>(
                 .collect::<Result<_>>()?,
         });
     }
-    // Resolve all lazy providers together. Separate native and IR scans lose
-    // command-line precedence when one archive references the other's names.
+    // Resolve native/IR providers together to retain cross-archive precedence.
     let exports = if state.dylibs.is_empty() {
         FxHashMap::default()
     } else {
@@ -445,8 +432,7 @@ fn select_bitcode_archive_members<'link>(
     Ok(())
 }
 
-// Select the rare force-load policy once, keeping ordinary LTO archive scans
-// free of per-member Objective-C flag or vector bounds checks.
+// Specialize force-load policy so ordinary scans avoid per-member ObjC checks.
 fn select_lto_members<const OBJC: bool, S: std::hash::BuildHasher + Default>(
     symbols: &[LtoModuleSymbols],
     positions: &[((usize, usize), usize)],

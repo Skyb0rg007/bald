@@ -132,10 +132,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                         || arch.is_aarch64()
                         || arch.is_riscv()
                         || arch.is_ppc64()
-                        || matches!(
-                            arch,
-                            bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::Ppc64V1
-                        ))
+                        || matches!(arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64))
                     && irelative_site(object, resolution, (global_flags, Some(iplt)), target).is_some()
                 {
                     // An x86 IRELATIVE record, after the RELATIVE prefix.

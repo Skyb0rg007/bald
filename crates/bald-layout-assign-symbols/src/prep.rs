@@ -288,16 +288,26 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     } else {
         file_backed_end
     };
+    // NMAGIC omits empty sections from placement, but their alignment still
+    // advances the default script's logical BSS cursor.
+    let bss_address = |section: &OutputSection| {
+        if !lld && script.is_none_or(|s| s.insert().is_some()) && !bss_placed && section.size == 0 && section.addr == 0
+        {
+            bald_arithmetic::align_up_pow2(missing_data_cursor.max(relro_range.1), section.align.max(1))
+        } else {
+            section.addr
+        }
+    };
     let mut bss_start = if !lld && arch.is_riscv() {
         by_name
             .get(b".sbss".as_slice())
             .map(|id| outsecs[*id].addr)
             .into_iter()
-            .chain(bss.map(|section| section.addr))
+            .chain(bss.map(bss_address))
             .min()
             .unwrap_or(missing_data_cursor.max(relro_range.1))
     } else {
-        bss.map_or(missing_data_cursor.max(if !lld { relro_range.1 } else { 0 }), |section| section.addr)
+        bss.map_or(missing_data_cursor.max(if !lld { relro_range.1 } else { 0 }), bss_address)
     };
     // Empty data descriptions still establish the cursor. An INSERT inside
     // the data statements, including BEFORE .data1, precedes edata too.

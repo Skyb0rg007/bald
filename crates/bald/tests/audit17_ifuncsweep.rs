@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use bald_test_support_base::cross::sysroot_path;
 use bald_test_support_base::elf_tools::available;
 
 fn tools(names: &[&str]) -> bool {
@@ -53,7 +54,7 @@ impl Target {
             return false;
         }
         if let Some((qemu, sysroot)) = self.qemu
-            && (!tools(&[qemu]) || !Path::new(sysroot).join("lib").exists())
+            && (!tools(&[qemu]) || !sysroot_path(sysroot).join("lib").exists())
         {
             eprintln!("skipping: no {qemu} sysroot");
             return false;
@@ -74,7 +75,7 @@ impl Target {
         let mut command = match self.qemu {
             Some((qemu, sysroot)) => {
                 let mut command = Command::new(qemu);
-                command.args(["-L", sysroot, &format!("./{exe}")]);
+                command.arg("-L").arg(sysroot_path(sysroot)).arg(format!("./{exe}"));
                 command
             }
             None => Command::new(format!("./{exe}")),

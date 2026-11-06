@@ -377,8 +377,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 !self.summaries.contains_key(&address)
                     && !self.generated_data.contains(&address)
                     && object.symbols.iter().any(|symbol| {
-                        symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                            && (symbol.section_number != 0 || symbol.value != 0)
+                        (symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            && (symbol.section_number != 0 || symbol.value != 0))
+                            || symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     })
             })
             .map(|o| o.as_ref())

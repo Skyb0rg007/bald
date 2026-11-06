@@ -621,9 +621,7 @@ pub fn scan_pre(
     if opts.arch == Arch::Ppc32 && !pic && !opts.prepare.lld_exports {
         bald_reloc_scan_ppc32::protected::mark(dsos, resolution, &mut gflags);
     }
-    // Scan relocations per file, then merge GOT demands in input order for
-    // deterministic slot assignment. Indexed collect + serial unwrap preserves
-    // diagnostic order; see `par_collect_ok`.
+    // Indexed collection preserves input order for GOT slots and diagnostics.
     // SAFETY: scan_pre's placement slices stay valid; only offsets may change concurrently.
     let eh = unsafe { bald_reloc_scan::EhInputs::new(files, placements) };
     let scan_context = ScanContext {
@@ -695,7 +693,9 @@ pub fn scan_pre(
             let indices = preemptible.iter().filter(|id| !local.contains(id)).collect();
             for &id in &local {
                 gflags[id.index()] = (gflags[id.index()] & !GF_INTERPOSABLE)
-                    | if matches!(opts.arch, Arch::X86 | Arch::X86_64) || opts.arch.is_riscv() {
+                    | if matches!(opts.arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64 | Arch::Ppc64Be)
+                        || opts.arch.is_riscv()
+                    {
                         GF_INTERPOSABLE
                     } else {
                         0
@@ -724,7 +724,7 @@ pub fn scan_pre(
                     ifunc_exports,
                 }),
             )?;
-            if opts.arch.is_ppc64() {
+            if opts.arch == Arch::Ppc64V1 {
                 ifunc_binding::retain_calls(&per_file_got, &mut rescanned.per_file_got, &local);
             }
             return Ok(rescanned);

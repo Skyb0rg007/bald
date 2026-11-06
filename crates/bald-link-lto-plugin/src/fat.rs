@@ -42,3 +42,42 @@ pub fn extract<'link>(storage: &'link LinkStorage, raw: &mut [RawInput<'link>]) 
     }
     Ok(())
 }
+
+/// An unclaimed ELF LTO member, at a gap in the retained pre-plugin input list.
+pub struct Pending<'link> {
+    pub position: usize,
+    pub unit: &'link LtoUnit<'link>,
+}
+
+/// Preserve unused GCC fat members for the native post-plugin archive rescan.
+pub fn native_member<'link>(storage: &'link LinkStorage, unit: &LtoUnit<'link>) -> Result<Option<RawInput<'link>>> {
+    if is_bitcode(unit.data) {
+        return Ok(None);
+    }
+    let scan = bald_input_scan::scan_elf_member(storage, unit.name, unit.data)?;
+    if scan.symbols.iter().any(|symbol| {
+        matches!(
+            symbol,
+            bald_input_types::LazySym::StrongDef(b"__gnu_lto_slim")
+                | bald_input_types::LazySym::Def(b"__gnu_lto_slim")
+                | bald_input_types::LazySym::StrongUndef(b"__gnu_lto_slim")
+                | bald_input_types::LazySym::WeakUndef(b"__gnu_lto_slim")
+                | bald_input_types::LazySym::Common(b"__gnu_lto_slim")
+        )
+    }) {
+        return Ok(None);
+    }
+    let member = bald_input_types::MemberUnit {
+        grouped: unit.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
+        has_deplibs: scan.has_deplibs,
+        name: unit.name,
+        archive_name_len: unit.archive_name_len,
+        rank: unit.rank,
+        read_until: unit.rank.into(),
+        data: unit.data,
+        syms: scan.symbols,
+        meta: scan.metadata,
+    };
+    // SAFETY: the arena owns all input bytes and the retained symbol tables.
+    Ok(Some(RawInput::Member(storage.with_arena(|arena| unsafe { arena.boxed_borrowed(member) }))))
+}

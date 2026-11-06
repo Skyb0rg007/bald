@@ -61,6 +61,18 @@ enum Part<'a> {
     Object(u32, FileRef<'a>),
 }
 
+/// Runs longer than this are split: one indexed archive can name hundreds
+/// of thousands of symbols, each looked up in a parallel pass by part.
+const NAMES_PER_PART: usize = 1 << 13;
+
+/// Append `range` of the names as parts of at most `NAMES_PER_PART`.
+fn push_names(parts: &mut Vec<Part<'_>>, range: std::ops::Range<usize>) {
+    parts.extend(
+        (range.clone().step_by(NAMES_PER_PART))
+            .map(|start| Part::Names(start..(start + NAMES_PER_PART).min(range.end))),
+    );
+}
+
 impl<'a> Part<'a> {
     fn len(&self) -> usize {
         match self {
@@ -73,7 +85,8 @@ impl<'a> Part<'a> {
 impl<'a> Insertions<'a> {
     /// Names already materialized, in input order.
     pub fn from_names(names: Vec<Name<'a>>) -> Self {
-        let parts = if names.is_empty() { Vec::new() } else { vec![Part::Names(0..names.len())] };
+        let mut parts = Vec::new();
+        push_names(&mut parts, 0..names.len());
         Self { names, parts }
     }
 }
@@ -166,7 +179,7 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
                     parts.push(Part::Object(position, file));
                 }
             }
-            _ if len != 0 => parts.push(Part::Names(at..at + len)),
+            _ if len != 0 => push_names(&mut parts, at..at + len),
             _ => {}
         }
         at += len;
@@ -232,7 +245,7 @@ pub fn insertion_ranks<'a>(
     roots: impl Iterator<Item = &'a [u8]>,
 ) -> Vec<usize> {
     let insertions = Insertions::from_names(names.to_vec());
-    plan(resolution, None, leading, &insertions, members, roots).replay(true).finish(resolution)
+    plan(resolution, (None, &[]), leading, &insertions, members, roots).replay(true).finish(resolution)
 }
 /// `insertion_ranks` with its name lookups done: what the serial member
 /// replay needs, which reads no resolution state, so it can run alongside
@@ -251,11 +264,11 @@ pub struct Replayed {
 }
 /// `files`, when given, are the resolved inputs: an input object's names
 /// then take the globals resolution stored for its symbols, unless its
-/// names may resolve otherwise than as written (versioned names; callers
-/// pass `None` under `--wrap`).
+/// names may resolve otherwise than as written (versioned names, and the
+/// spellings `--wrap` renames: `wrap` lists its names).
 pub fn plan<'m, 'a>(
     resolution: &bald_resolve_types::Resolution<'_>,
-    files: Option<&[FileRef<'_>]>,
+    (files, wrap): (Option<&[FileRef<'_>]>, &[String]),
     leading: impl Iterator<Item = &'a [u8]>,
     insertions: &'m Insertions<'a>,
     members: &'m [(usize, FileRef<'a>)],
@@ -289,6 +302,10 @@ pub fn plan<'m, 'a>(
         })
         .map(|(fi, file)| (file.gsym_meta.as_ptr() as usize, fi))
         .collect();
+    let spellings: Vec<Vec<u8>> = (wrap.iter())
+        .flat_map(|name| ["", "__real_", "__wrap_"].map(|prefix| format!("{prefix}{name}").into_bytes()))
+        .collect();
+    let renamed = bald_name_routes::Routes::new(spellings.iter().map(|name| (name.as_slice(), 0)));
     let total: usize = parts.iter().map(Part::len).sum();
     let mut keys: Vec<u32> = Vec::with_capacity(total);
     let mut entries: Vec<Entry> = Vec::with_capacity(total);
@@ -324,7 +341,11 @@ pub fn plan<'m, 'a>(
                         let meta = meta.map(|meta| &meta[at]);
                         // A measured length is the name's: parse found its end.
                         let id = match (ids, meta) {
-                            (Some(ids), Some(meta)) if meta.len != 0 => {
+                            (Some(ids), Some(meta))
+                                if meta.len != 0
+                                    && (wrap.is_empty()
+                                        || renamed.find(meta.len, meta.h, || file.sym_name(symbol)).is_none()) =>
+                            {
                                 // A later default-version definition can alias an
                                 // earlier unversioned reference to a different
                                 // spelling. The resolved map remains authoritative.
@@ -371,11 +392,21 @@ pub fn plan<'m, 'a>(
         .map(|(_, file)| {
             let symbols = &file.symbols[file.first_global..];
             let meta = (file.gsym_meta.len() == symbols.len()).then_some(file.gsym_meta);
+            // A loaded member is a resolved input too: take its stored ids
+            // as an input object's, instead of probing the table per name.
+            let ids = direct.get(&(file.gsym_meta.as_ptr() as usize)).map(|&fi| &*resolution.file_globals[fi]);
             // The parse-time row carries the length too: no strlen per symbol.
-            let key = |(at, s): (usize, &_)| match meta {
-                Some(meta) => (resolution.lookup_hashed(meta[at].h, meta[at].c, meta[at].len as usize))
+            let key = |(at, s): (usize, &_)| match (ids, meta) {
+                (Some(ids), Some(meta))
+                    if meta[at].len != 0
+                        && (wrap.is_empty()
+                            || renamed.find(meta[at].len, meta[at].h, || file.sym_name(s)).is_none()) =>
+                {
+                    ids[at].index() as u32
+                }
+                (_, Some(meta)) => (resolution.lookup_hashed(meta[at].h, meta[at].c, meta[at].len as usize))
                     .map_or(NONE, |id| id.index() as u32),
-                None => id(file.sym_name(s)),
+                (_, None) => id(file.sym_name(s)),
             };
             if symbols.len() >= 1 << 14 {
                 symbols.par_iter().enumerate().map(key).collect()

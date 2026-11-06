@@ -4923,6 +4923,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-address-domains",
+ "bald-arithmetic",
  "bald-bumpalloc",
  "bald-elf-abi",
  "bald-elf-ppc32",
@@ -7055,6 +7056,8 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-dynamic",
+ "bald-elf-types",
  "bald-input",
  "bald-input-file-name",
  "bald-input-load",
@@ -7064,9 +7067,12 @@ dependencies = [
  "bald-link-lto-plugin",
  "bald-llvm-irsymtab",
  "bald-lto",
+ "bald-lto-index",
+ "bald-lto-resolution",
  "bald-lto-wrap",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-resolve-extract-types",
  "bald-resolve-scan-order",
  "bald-script-name",
  "rustc-hash",
@@ -9367,6 +9373,13 @@ name = "bald-msvc-syntax"
 version = "1.0.0"
 dependencies = [
  "bald-demangle-tables",
+]
+
+[[package]]
+name = "bald-name-routes"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
 ]
 
 [[package]]
@@ -14744,6 +14757,7 @@ dependencies = [
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
+ "bald-resolve-extract-wrap",
  "bald-resolve-group-growing",
  "bald-resolve-lazy-table",
  "bald-resolve-load-order",
@@ -14920,13 +14934,11 @@ dependencies = [
 name = "bald-resolve-extract-types"
 version = "1.0.0"
 dependencies = [
- "bald-byte-search",
  "bald-dynamic",
  "bald-input-script",
  "bald-input-types",
  "bald-lto-abi",
  "bald-parallel-write",
- "bald-rayon",
  "bald-script-name",
  "rustc-hash",
 ]
@@ -14960,6 +14972,20 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
+ "bald-script-name",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract-wrap"
+version = "1.0.0"
+dependencies = [
+ "bald-byte-search",
+ "bald-dynamic",
+ "bald-input-types",
+ "bald-name-routes",
+ "bald-rayon",
+ "bald-resolve-extract-types",
  "bald-script-name",
  "rustc-hash",
 ]
@@ -15199,12 +15225,12 @@ dependencies = [
  "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
+ "bald-name-routes",
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-shard-state",
  "bald-resolve-types",
- "bald-resolve-wrap-metadata",
  "rustc-hash",
  "tempfile",
 ]
@@ -15257,6 +15283,7 @@ dependencies = [
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
+ "bald-name-routes",
  "bald-rayon",
  "bald-resolve-types",
  "rustc-hash",
@@ -16004,6 +16031,7 @@ dependencies = [
  "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
+ "bald-name-routes",
  "bald-rayon",
  "bald-resolve-types",
  "rustc-hash",

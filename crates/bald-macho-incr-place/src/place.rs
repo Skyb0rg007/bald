@@ -174,11 +174,27 @@ pub fn prepare(
     let mut weak_copies: FxHashMap<NameId, Vec<(usize, usize)>> = FxHashMap::default();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() || !(symbol.is_defined_sect() || symbol.is_absolute()) {
+            if symbol.is_stab()
+                || !symbol.is_ext()
+                || !(symbol.is_defined_sect() || symbol.is_absolute() || symbol.is_common())
+            {
                 continue;
             }
             let name = name_of(object_index, symbol_index);
-            if symbol.is_weak_def() && symbol.is_defined_sect() {
+            if symbol.is_common() || (symbol.is_weak_def() && symbol.is_defined_sect()) {
+                // A loose weak or common definition satisfies demand before archive
+                // search, even if the old archive winner was strong.
+                if let Some(definer) = global_of(name).and_then(|global| global.definer)
+                    && definer.index() < state.object_count()
+                    && !old_set.contains(&definer.get())
+                    && state.object_name(definer.index()).ends_with(')')
+                    && state.object_name(definer.index()).contains('(')
+                {
+                    return fail(format!("{} may preempt an archive member", text(name)));
+                }
+                if symbol.is_common() {
+                    continue;
+                }
                 if global_of(name).is_none() && state.import(&text(name)).is_some() {
                     return fail(format!("{} becomes a definition instead of an import", text(name)));
                 }

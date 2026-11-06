@@ -114,7 +114,7 @@ fn settled_native_definitions_do_not_reopen_lazy_providers_after_codegen() {
                     meta: summary.metadata,
                 };
                 let mut raw = [RawInput::Member(&member)];
-                bald_lto_symbols::lld::preserve(&storage, &mut raw, &[3], &[], &native, keep_commons).unwrap();
+                bald_lto_symbols::lld::preserve(&storage, &mut raw, &[3], None, &[], (keep_commons, &native)).unwrap();
                 let RawInput::Member(actual) = &raw[0] else { panic!("lazy provider changed kind") };
                 let has = |name: &[u8]| {
                     actual

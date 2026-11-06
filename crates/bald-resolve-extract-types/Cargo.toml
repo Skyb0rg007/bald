@@ -9,13 +9,11 @@ edition.workspace = true
 
 [dependencies]
 bald-lto-abi = { path = "../bald-lto-abi" }
-rayon.workspace = true
 rustc-hash.workspace = true
 bald-input-script = { path = "../bald-input-script" }
 bald-script-name = { path = "../bald-script-name" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-dynamic = { path = "../bald-dynamic" }
-bald-byte-search = { path = "../bald-byte-search" }
 bald-input-types = { path = "../bald-input-types" }
 
 [lints]

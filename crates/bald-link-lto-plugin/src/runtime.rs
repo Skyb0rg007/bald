@@ -125,6 +125,25 @@ pub fn select<'link>(
                             // SAFETY: metadata teardown never reads borrowed inputs.
                             RawInput::Lto(context.storage().with_arena(|arena| unsafe { arena.boxed_borrowed(copy) }))
                         }
+                        RawInput::Member(input) if *live => {
+                            // A previously extracted native member is irrevocable too.
+                            // This eager summary is used only by the extractor, never
+                            // submitted to an LTO plugin or reparsed as bitcode.
+                            let copy = bald_input_types::LtoUnit {
+                                has_object_only: false,
+                                grouped: input.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
+                                archive_offset: None,
+                                name: input.name,
+                                archive_name_len: input.archive_name_len,
+                                rank: input.rank,
+                                data: input.data,
+                                syms: Some(input.syms),
+                                meta: input.meta,
+                                lazy: false,
+                            };
+                            // SAFETY: metadata teardown never reads borrowed inputs.
+                            RawInput::Lto(context.storage().with_arena(|arena| unsafe { arena.boxed_borrowed(copy) }))
+                        }
                         RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => unit.clone(),
                     }
                 })

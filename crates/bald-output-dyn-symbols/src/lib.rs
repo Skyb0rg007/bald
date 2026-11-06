@@ -262,13 +262,11 @@ pub fn write_symbols<'link>(
                         || layout.arch == Arch::Ppc64V1
                         || (!layout.lld || !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
                             && (layout.pic
-                                || layout.arch == Arch::X86_64
-                                    && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx))
                                 || (layout.arch.is_aarch64() || layout.arch.is_riscv())
                                     && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
                             && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
-                                || !layout.lld && layout.arch.is_ppc64()
                                 || layout.arch.is_arm()
+                                || layout.arch.is_ppc64()
                                 || layout.arch.is_aarch64()
                                 || layout.arch.is_riscv()));
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {
@@ -286,8 +284,8 @@ pub fn write_symbols<'link>(
                 };
                 let mut info = g.defined_info(plain_binding(sym.st_info, layout.gnu_unique));
                 // An IFUNC this module binds itself exports the address its
-                // own references use — its `.iplt` stub, or ppc64 ELFv1's
-                // stub — which another module calls as a function. ELFv1
+                // own references use — its `.iplt` stub, which another
+                // module calls as a function. ELFv1
                 // exports the original resolver descriptor: copying an .igot
                 // descriptor during eager binding would copy unfilled words.
                 if resolver.is_some_and(|resolver| value != resolver) {

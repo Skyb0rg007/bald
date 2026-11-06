@@ -18,6 +18,7 @@ pub fn relro_bounds(
         (Some((start, _)), Some((end, pad_end, prefix))) if start <= end || adjusted => {
             let data_start = start;
             let inside = (outsecs.iter()).filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
+            let data_start = start;
             let start = inside
                 .clone()
                 .filter(|o| o.size > 0 && !(o.sh_type == SHT_NOBITS && o.flags & SHF_TLS != 0))

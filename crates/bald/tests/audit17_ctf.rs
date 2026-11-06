@@ -211,7 +211,9 @@ fn losing_typedef_citer_keeps_its_units_concrete_struct() {
 /// with conflicting CTF types fails.
 #[test]
 fn gnu_i386_partial_link_ctf_archive_links_again() {
-    let gnu = Path::new("/opt/bald-test/binutils-2.44/bin/ld");
+    let gnu = std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"));
     if !gnu.exists() || !have("gcc", "--version") {
         eprintln!("skipping: GNU ld 2.44 or gcc not available");
         return;
@@ -228,9 +230,9 @@ fn gnu_i386_partial_link_ctf_archive_links_again() {
             return;
         }
     }
-    let partial = run(Command::new(gnu).args(["-m", "elf_i386", "-r", "a.o", "b.o", "-o", "gp.o"]).current_dir(d));
+    let partial = run(Command::new(&gnu).args(["-m", "elf_i386", "-r", "a.o", "b.o", "-o", "gp.o"]).current_dir(d));
     assert!(partial.status.success(), "GNU ld -r failed:\n{}", show(&partial));
-    let again = run(Command::new(gnu).args(["-m", "elf_i386", "-r", "gp.o", "c.o", "-o", "gnu.o"]).current_dir(d));
+    let again = run(Command::new(&gnu).args(["-m", "elf_i386", "-r", "gp.o", "c.o", "-o", "gnu.o"]).current_dir(d));
     assert!(again.status.success(), "GNU ld relinks its own output:\n{}", show(&again));
     let ld = gnu_ld(d);
     let result = run(Command::new(&ld).args(["-m", "elf_i386", "-r", "gp.o", "c.o", "-o", "bald.o"]).current_dir(d));

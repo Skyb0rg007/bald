@@ -13,9 +13,9 @@ pub fn preserve<'link>(
     storage: &'link LinkStorage,
     raw: &mut [RawInput<'link>],
     positions: &[usize],
+    ranks: Option<&[usize]>,
     claimed: &[ClaimedFile<'_>],
-    native: &NativeSymbols<'_>,
-    keep_commons: bool,
+    (keep_commons, native): (bool, &NativeSymbols<'_>),
 ) -> Result<()> {
     let mut definitions = FxHashSet::default();
     let mut strong = FxHashSet::default();
@@ -42,7 +42,9 @@ pub fn preserve<'link>(
             }
         }
     }
-    let defined = |name: &[u8]| definitions.contains(name) || native.archive_definition_is_settled(name, keep_commons);
+    // Selected native members are eager now. Consult the existing resolution
+    // table only for lazy names, avoiding a second scan of native symbols.
+    let settled = |name: &[u8]| definitions.contains(name) || native.defines(name, keep_commons);
     for (index, unit) in raw.iter_mut().enumerate() {
         match unit {
             RawInput::Member(member) => {
@@ -50,7 +52,7 @@ pub fn preserve<'link>(
                 // must not extract another provider during the final replay.
                 if !member.syms.iter().any(|symbol| {
                     matches!(symbol,
-                    LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) if defined(name))
+                    LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) if settled(name))
                 }) {
                     continue;
                 }
@@ -61,7 +63,7 @@ pub fn preserve<'link>(
                     .zip(member.meta.iter().copied())
                     .filter(|(symbol, _)| {
                         !matches!(symbol,
-                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) if defined(name))
+                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) if settled(name))
                     })
                     .unzip();
                 // SAFETY: all symbol-name borrows refer to this link's storage.
@@ -96,7 +98,9 @@ pub fn preserve<'link>(
                 for reference in &mut dso.refs {
                     if reference.kind == DsoRefKind::Strong
                         && !strong.contains(reference.name)
-                        && weak.get(reference.name).is_some_and(|&at| at < positions[index])
+                        && weak
+                            .get(reference.name)
+                            .is_some_and(|&at| at < ranks.map_or(positions[index], |ranks| ranks[positions[index]]))
                     {
                         reference.kind = DsoRefKind::Weak;
                     }

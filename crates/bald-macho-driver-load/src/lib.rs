@@ -184,6 +184,7 @@ pub fn load<'link>(
     let mut lto_strong_references: Vec<_> = state.lto_strong_references.into_iter().collect();
     lto_strong_references.sort_unstable();
     Ok(LoadedInputs {
+        lto_references: state.lto_references,
         paths: paths.into_iter().map(|(path, _, _, _)| path).collect(),
         duplicate_archives,
         hidden_archives: state.hidden_archives,

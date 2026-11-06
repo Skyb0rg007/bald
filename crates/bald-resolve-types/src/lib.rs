@@ -590,6 +590,8 @@ pub const SCRIPT_ABSOLUTE: u32 = u32::MAX;
 /// A script assignment's symbol type and section (see `Resolution::script_symbols`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScriptSymbol {
+    /// GNU ARM function assignments retain their source instruction state.
+    pub thumb: bool,
     pub global: GlobalId,
     pub sym_type: u8,
     pub section: ScriptSection,

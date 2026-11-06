@@ -14,7 +14,7 @@ use bald_link_lto_plugin::generated::{
 };
 use bald_link_lto_plugin::runtime::ArchiveSelection;
 use bald_link_lto_plugin::{
-    BackendShape, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins, module_name, next_claim_name,
+    BackendShape, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins, module_name,
 };
 use bald_lto::GeneratedInputs;
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
@@ -22,7 +22,6 @@ use bald_lto_comdat::Selection;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
-
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
@@ -66,7 +65,7 @@ fn select_archive_ir<'link>(
         Option<&bald_args_diagnostics::Diagnostics>,
         &mut Option<Box<bald_lto_extraction_history::History<'link>>>,
     ),
-) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
+) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>, Vec<bald_link_lto_plugin::fat::Pending<'link>>)> {
     let (trace, trace_output) = tracing;
     if !raw.iter().any(|unit| matches!(unit, RawInput::Lto(_)))
         || !raw.iter().any(|unit| matches!(unit, RawInput::Member(_)) || matches!(unit, RawInput::Lto(lto) if lto.lazy))
@@ -90,7 +89,7 @@ fn select_archive_ir<'link>(
                 Vec::new(),
             )));
         }
-        return Ok((raw, None));
+        return Ok((raw, None, Vec::new()));
     }
     let Some(selected) = bald_link_lto_plugin::runtime::select(
         input_context,
@@ -100,7 +99,7 @@ fn select_archive_ir<'link>(
         report.0 || roots.ld_lld && bald_lto_index::skipped::enabled(index_options),
     )?
     else {
-        return Ok((raw, None));
+        return Ok((raw, None, Vec::new()));
     };
     let selection = selected.selection;
     if report.0 {
@@ -139,8 +138,9 @@ fn select_archive_ir<'link>(
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
+    let mut pending_fat = Vec::new();
     let mut claimed_members = FxHashMap::default();
-    for (index, ((mut unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
+    for (index, ((unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
         // GNU can rediscover a COMMON IR member in repeated archives; claim its immutable bytes only once.
         if live
             && let RawInput::Lto(member) = &unit
@@ -157,29 +157,6 @@ fn select_archive_ir<'link>(
                 std::collections::hash_map::Entry::Occupied(_) => {}
             }
         }
-        if !live
-            && !roots.ld_lld
-            && let RawInput::Lto(member) = &unit
-            && member.lazy
-            && !bald_input_scan::is_bitcode(member.data)
-            && !bald_input_scan::is_slim_lto(input_context.storage(), member.name, member.data)
-        {
-            let scan = bald_input_scan::scan_elf_member(input_context.storage(), member.name, member.data)?;
-            let member = bald_input_types::MemberUnit {
-                grouped: member.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
-                has_deplibs: scan.has_deplibs,
-                name: member.name,
-                archive_name_len: member.archive_name_len,
-                rank: member.rank,
-                read_until: member.rank.into(),
-                data: member.data,
-                syms: scan.symbols,
-                meta: scan.metadata,
-            };
-            // SAFETY: teardown drops metadata without reading its borrowed inputs.
-            unit =
-                RawInput::Member(input_context.storage().with_arena(|arena| unsafe { arena.boxed_borrowed(member) }));
-        }
         if live || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
             kept.push(unit);
             kept_selection.live.push(live);
@@ -187,6 +164,11 @@ fn select_archive_ir<'link>(
             if let Some(order) = &mut kept_selection.index_order {
                 order.push(index_order.as_ref().unwrap()[index]);
             }
+        } else if !roots.ld_lld
+            && let RawInput::Lto(unit) = &unit
+            && !bald_input_scan::is_bitcode(unit.data)
+        {
+            pending_fat.push(bald_link_lto_plugin::fat::Pending { position: kept.len(), unit });
         } else if bald_lto_index::skipped::enabled(index_options)
             && let RawInput::Lto(unit) = unit
         {
@@ -197,9 +179,8 @@ fn select_archive_ir<'link>(
             )?;
         }
     }
-    Ok((kept, Some(kept_selection)))
+    Ok((kept, Some(kept_selection), pending_fat))
 }
-
 struct ClaimedInputs<'link, 'names> {
     kept: Vec<RawInput<'link>>,
     kept_positions: Vec<usize>,
@@ -211,7 +192,6 @@ struct ClaimedInputs<'link, 'names> {
     comdats: Option<Selection>,
     temporary_directory: Option<tempfile::TempDir>,
 }
-
 #[expect(
     clippy::too_many_arguments,
     reason = "Claiming borrows the selection, plugins, symbols, and index inputs independently."
@@ -320,7 +300,7 @@ fn claim_inputs<'link: 'names, 'names>(
                             .chain(following)
                             .map(|unit| {
                                 (
-                                    next_claim_name(
+                                    bald_link_lto_generated::index_order::next_claim_name(
                                         unit,
                                         &mut claim_names,
                                         symbol_options.extraction.ld_lld,
@@ -337,9 +317,15 @@ fn claim_inputs<'link: 'names, 'names>(
                 }
                 let (claim_name, preclaimed) = match prepared.pop_front() {
                     Some((name, handle)) => (name, Some(handle)),
-                    None => {
-                        (next_claim_name(unit, &mut claim_names, symbol_options.extraction.ld_lld, index_options), None)
-                    }
+                    None => (
+                        bald_link_lto_generated::index_order::next_claim_name(
+                            unit,
+                            &mut claim_names,
+                            symbol_options.extraction.ld_lld,
+                            index_options,
+                        ),
+                        None,
+                    ),
                 };
                 let mut claim = reconstructed.as_mut().and_then(|claims| claims.take(unit, plugins));
                 for (owner, setup) in plugins.iter_mut().enumerate() {
@@ -487,11 +473,9 @@ impl<'link> RunOutput<'link> {
         }
     }
 }
-
 fn text(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
 }
-
 pub fn run<'link: 'options, 'options>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
@@ -573,7 +557,7 @@ pub fn run<'link: 'options, 'options>(
     );
     let mut trace = bald_elf_reports::symbol_trace::Deferred::default();
     let mut history = None;
-    let (mut raw, selection) = select_archive_ir(
+    let (mut raw, selection, pending_fat) = select_archive_ir(
         input_context,
         raw,
         options.symbols.extraction,
@@ -592,6 +576,13 @@ pub fn run<'link: 'options, 'options>(
             setup.plugin.cleanup()?;
         }
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
+        bald_link_lto_generated::pending_fat::without_codegen(
+            storage,
+            &mut raw,
+            pending_fat,
+            options.symbols.extraction,
+            !options.plugin.kind.is_relocatable(),
+        )?;
         return Ok(RunOutput::unchanged(raw, trace, history, version_definitions));
     }
     if reconstructed.is_none() {
@@ -599,6 +590,13 @@ pub fn run<'link: 'options, 'options>(
     }
     if plugins.is_empty() {
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
+        bald_link_lto_generated::pending_fat::without_codegen(
+            storage,
+            &mut raw,
+            pending_fat,
+            options.symbols.extraction,
+            !options.plugin.kind.is_relocatable(),
+        )?;
         return Ok(RunOutput::unchanged(raw, trace, history, version_definitions));
     }
     if !options.symbols.extraction.ld_lld {
@@ -651,9 +649,15 @@ pub fn run<'link: 'options, 'options>(
             setup.plugin.cleanup()?;
         }
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
+        bald_link_lto_generated::pending_fat::without_codegen(
+            storage,
+            &mut kept,
+            pending_fat,
+            options.symbols.extraction,
+            !options.plugin.kind.is_relocatable(),
+        )?;
         return Ok(RunOutput::unchanged(kept, trace, history, version_definitions));
     }
-
     if plugins.len() > 1 {
         let definitions: FxHashMap<&[u8], usize> = claimed
             .iter()
@@ -718,14 +722,14 @@ pub fn run<'link: 'options, 'options>(
             storage,
             &mut kept,
             &kept_positions,
+            selection.as_ref().and_then(|s| s.index_order.as_deref()),
             &claimed,
-            &native,
-            options.symbols.extraction.keep_commons,
+            (options.symbols.extraction.keep_commons, &native),
         )?;
     }
     let prevailing =
         options.symbols.extraction.ld_lld.then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
-    let generated_at = if options.symbols.extraction.ld_lld {
+    let mut generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
         let at = kept_positions.partition_point(|&position| position < claimed[0].position.index);
@@ -806,6 +810,17 @@ pub fn run<'link: 'options, 'options>(
             &gcc_objects,
         ),
     )?;
+    let (start, restored) = bald_link_lto_generated::pending_fat::restore(
+        storage,
+        &mut out,
+        pending_fat,
+        &kept_positions,
+        (generated_at, generated_count, claimed[0].position.index, claimed_member),
+        options.symbols.extraction,
+        (&lto_undefined, &resolutions.visibility, Some(&native), !options.plugin.kind.is_relocatable()),
+    )?;
+    generated_at = start;
+    let library_rescan = library_rescan.map(|at| at + restored);
     let plugin_count = plugins.len();
     let mut held = bald_lto_symbols::groups::preserve(
         storage,

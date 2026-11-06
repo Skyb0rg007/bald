@@ -45,6 +45,7 @@ pub struct Prepared<'link> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub lto_references: &'a [(Vec<u8>, bool)],
     pub lto_strong_references: &'a [Vec<u8>],
     pub sectcreate: &'a [(String, String, Vec<u8>)],
     pub kind: OutputKind,
@@ -264,6 +265,30 @@ pub fn prepare<'link>(
     }
     let section_boundaries =
         bald_macho_link_synthetics::boundaries::plan(&boundary_names, &mut out_secs, &mut globals)?;
+    // Preserve pre-codegen binding without reviving removed atoms. Process
+    // explicit -u roots afterwards so they can strengthen weak IR references.
+    for (name, weak) in opts
+        .lto_references
+        .iter()
+        .map(|(name, weak)| (name, *weak))
+        .chain(opts.lto_strong_references.iter().map(|name| (name, false)))
+    {
+        if let Some(id) = names.find(name) {
+            let id = import_aliases.get(&id).copied().unwrap_or(id);
+            resolved_imports.push(id);
+            let forced_weak = dylib_plan
+                .import_ordinal
+                .get(&id)
+                .filter(|ordinal| ordinal.raw() > 0)
+                .and_then(|ordinal| dylib_plan.uses.get(ordinal.raw() as usize - 1))
+                .is_some_and(|usage| usage.weak);
+            if weak || forced_weak {
+                weak_imports.insert(id);
+            } else {
+                weak_imports.remove(&id);
+            }
+        }
+    }
     // Initial undefined names follow the same policy as object references.
     for name in opts.undefined {
         let id = names.find(name.as_bytes()).unwrap();
@@ -302,21 +327,6 @@ pub fn prepare<'link>(
                 || import_aliases.contains_key(&id)
         }) {
             anyhow::bail!("undefined symbol {name}, referenced from -exported_symbol(s_list)");
-        }
-    }
-    for name in opts.lto_strong_references {
-        if let Some(id) = names.find(name) {
-            let id = import_aliases.get(&id).copied().unwrap_or(id);
-            resolved_imports.push(id);
-            let forced_weak = dylib_plan
-                .import_ordinal
-                .get(&id)
-                .filter(|ordinal| ordinal.raw() > 0)
-                .and_then(|ordinal| dylib_plan.uses.get(ordinal.raw() as usize - 1))
-                .is_some_and(|usage| usage.weak);
-            if !forced_weak {
-                weak_imports.remove(&id);
-            }
         }
     }
     // Aliases have remapped object names, and native definitions/commons

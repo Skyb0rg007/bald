@@ -307,6 +307,31 @@ pub fn plan<'link>(
         &surviving_group,
     )?;
     let mut object_references = vec![false; resolution.globals.len()];
+    // Command-line -u roots select members but do not strengthen weak ELF declarations.
+    let mut input_bindings = Vec::new();
+    if !options.lld
+        && resolution.globals.iter().any(|global| {
+            global.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
+                && matches!(
+                    global.def,
+                    Definition::WeakUndef
+                        | Definition::DeferredUndef
+                        | Definition::Dynamic { source: bald_resolve_types::DynamicSource::UNRESOLVED, .. }
+                )
+        })
+    {
+        input_bindings.resize(resolution.globals.len(), 0);
+        for (fi, obj) in files.iter().enumerate() {
+            for (si, symbol) in obj.symbols.iter().enumerate().skip(obj.first_global) {
+                if symbol.is_undef() {
+                    let binding = &mut input_bindings[resolution.file_globals[fi][si - obj.first_global].index()];
+                    if symbol.binding() != STB_WEAK || *binding == 0 {
+                        *binding = symbol.binding();
+                    }
+                }
+            }
+        }
+    }
     if options.lld {
         for (fi, obj) in files.iter().enumerate() {
             for (si, symbol) in obj.symbols.iter().enumerate().skip(obj.first_global) {
@@ -322,7 +347,6 @@ pub fn plan<'link>(
         }
     }
     let mut script_locals = false;
-    let mut forced_undefined = FxHashMap::default();
     for (index, g) in resolution.globals.iter().enumerate() {
         if !options.lld
             && g.lost_copy == bald_resolve_types::LostCopy::Strong
@@ -338,14 +362,17 @@ pub fn plan<'link>(
             global_map.push(0);
             continue;
         }
-        if !options.lld
-            && matches!(g.strong_ref, Some(bald_resolve_types::StrongReference::Forced))
-            && (matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef)
-                || matches!(g.def, Definition::Dynamic { source, .. } if source.dso().is_none()))
-            && g.lost_copy == bald_resolve_types::LostCopy::None
-        {
-            forced_undefined.insert(index, 0u8);
-        }
+        let unresolved_binding = || {
+            input_bindings
+                .get(index)
+                .filter(|&&binding| {
+                    binding != 0
+                        && g.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
+                        && g.lost_copy == bald_resolve_types::LostCopy::None
+                })
+                .copied()
+                .unwrap_or_else(|| g.unresolved_binding())
+        };
         let (st_info, st_other, shndx, value, size) = match g.def {
             Definition::DiscardedCommon { .. } => {
                 global_map.push(0);
@@ -419,10 +446,14 @@ pub fn plan<'link>(
                 ((STB_GLOBAL << 4) | sym_type, g.visibility(), SecIdx::Reserved(SHN_ABS), value, size)
             }
             Definition::WeakUndef => {
-                ((g.unresolved_binding() << 4) | g.unresolved_type(), g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)
+                ((unresolved_binding() << 4) | g.unresolved_type(), g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)
             }
-            Definition::Dynamic { weak, sym_type, .. } => {
-                let bind = if g.lost_copy == bald_resolve_types::LostCopy::Unique {
+            Definition::Dynamic { source, weak, sym_type, .. } => {
+                let bind = if source == bald_resolve_types::DynamicSource::UNRESOLVED
+                    && g.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
+                {
+                    unresolved_binding()
+                } else if g.lost_copy == bald_resolve_types::LostCopy::Unique {
                     bald_elf_types::STB_GNU_UNIQUE
                 } else if weak {
                     STB_WEAK
@@ -471,7 +502,7 @@ pub fn plan<'link>(
             }
             // Left for the final link to define: keep how it was referenced.
             Definition::LinkerDefined | Definition::DeferredUndef => {
-                ((g.unresolved_binding() << 4) | g.unresolved_type(), g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)
+                ((unresolved_binding() << 4) | g.unresolved_type(), g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)
             }
         };
         // Preserve the alias's own binding and size through partial links.
@@ -491,25 +522,6 @@ pub fn plan<'link>(
             st_value: value,
             st_size: size,
         });
-    }
-    if !forced_undefined.is_empty() {
-        for (file, object) in files.iter().enumerate() {
-            for (symbol, global) in
-                object.symbols[object.first_global..].iter().zip(resolution.file_globals[file].iter())
-            {
-                if symbol.is_undef()
-                    && let Some(flags) = forced_undefined.get_mut(&global.index())
-                {
-                    *flags |= if symbol.binding() == STB_WEAK { 1 } else { 2 };
-                }
-            }
-        }
-        for (global, flags) in forced_undefined {
-            if flags == 1 && global_map[global] != 0 {
-                let symbol = &mut syms[global_map[global] as usize];
-                symbol.st_info = (STB_WEAK << 4) | (symbol.st_info & 15);
-            }
-        }
     }
     if script_locals || !resolution.rejected_symbols.is_empty() {
         let start = first_global as usize;

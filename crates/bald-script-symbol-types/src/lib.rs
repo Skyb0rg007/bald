@@ -113,7 +113,7 @@ fn script_symbols_observed(
         } else {
             ScriptSection::Evaluated
         };
-        let (sym_type, visibility) = types[index];
+        let (sym_type, visibility, thumb) = types[index];
         if !ld_lld && last[name] == index {
             let symbol = &mut resolution.globals[global.index()];
             symbol.visibility = bald_resolve_types::merge_visibility(symbol.visibility(), visibility);
@@ -144,7 +144,7 @@ fn script_symbols_observed(
                     _ => break None,
                 }
             };
-            symbols.push(ScriptSymbol { global, sym_type, section, alias });
+            symbols.push(ScriptSymbol { global, sym_type, section, alias, thumb });
         }
     }
     // Direct aliases inherit metadata before relocation scanning, as their
@@ -176,7 +176,7 @@ fn script_symbols_observed(
 
 #[derive(Clone, Copy)]
 enum TypeSource {
-    Value((u8, u8)),
+    Value((u8, u8, bool)),
     Assignment(usize, u8),
     Visiting,
 }
@@ -193,7 +193,7 @@ fn assignment_types(
     ld_lld: bool,
     choices: Option<(&bald_script_type_choices::Choices, &[bald_script_expr::AssignId])>,
     segment: &dyn Fn(&str) -> Option<u64>,
-) -> Vec<(u8, u8)> {
+) -> Vec<(u8, u8, bool)> {
     let condition_values = std::cell::OnceCell::new();
     let mut previous = (assigned.len() != last.len()).then(FxHashMap::default);
     let mut nondefault_history = false;
@@ -202,13 +202,26 @@ fn assignment_types(
     for (index, &(name, expr)) in assigned.iter().enumerate() {
         let source = |name: &[u8]| {
             Some(match native_types.get(name, files, resolution)? {
-                Native::Value(value) => TypeSource::Value(value),
+                Native::Value((kind, visibility)) => {
+                    let thumb = !ld_lld
+                        && files.first().is_some_and(|f| f.e_machine == bald_elf_types::EM_ARM)
+                        && resolution.lookup(name).is_some_and(|g| match g.def {
+                            Definition::Section(r) => {
+                                let file = &files[r.file.index()];
+                                file.e_machine == bald_elf_types::EM_ARM
+                                    && file.symbols[r.sym.index()].st_value & 1 != 0
+                                    && kind == bald_elf_types::STT_FUNC
+                            }
+                            _ => false,
+                        });
+                    TypeSource::Value((kind, visibility, thumb))
+                }
                 Native::Script(visibility) => previous
                     .as_ref()
                     .and_then(|previous| previous.get(name))
                     .or_else(|| last.get(name))
                     .copied()
-                    .map_or(TypeSource::Value((STT_NOTYPE, visibility)), |index| {
+                    .map_or(TypeSource::Value((STT_NOTYPE, visibility, false)), |index| {
                         TypeSource::Assignment(index, visibility)
                     }),
             })
@@ -235,7 +248,7 @@ fn assignment_types(
                     |name| name.as_ref().map(|name| name.as_bytes()),
                 )
                 .and_then(source)
-                .unwrap_or(TypeSource::Value((STT_NOTYPE, 0)))
+                .unwrap_or(TypeSource::Value((STT_NOTYPE, 0, false)))
         } else {
             let mut named = Vec::new();
             symbols_named(expr, &mut named, &condition);
@@ -256,7 +269,7 @@ fn assignment_types(
                             }
                             _ => STT_NOTYPE,
                         };
-                        TypeSource::Value((kind, 0))
+                        TypeSource::Value((kind, 0, false))
                     },
                     |index| TypeSource::Assignment(index, 0),
                 ),
@@ -267,7 +280,7 @@ fn assignment_types(
             previous.insert(name, index);
             if !ld_lld {
                 nondefault_history |= match kind {
-                    TypeSource::Value((_, visibility)) | TypeSource::Assignment(_, visibility) => visibility != 0,
+                    TypeSource::Value((_, visibility, _)) | TypeSource::Assignment(_, visibility) => visibility != 0,
                     TypeSource::Visiting => unreachable!("sources have not been visited"),
                 };
             }
@@ -288,7 +301,7 @@ fn assignment_types(
                     at = target;
                 }
                 TypeSource::Value(value) => break value,
-                TypeSource::Visiting => break (STT_NOTYPE, 0),
+                TypeSource::Visiting => break (STT_NOTYPE, 0, false),
             }
         };
         for (index, visibility) in path.drain(..).rev() {
@@ -298,7 +311,9 @@ fn assignment_types(
     }
     if let Some(history) = history {
         for (source, inherited) in sources.iter_mut().zip(history) {
-            let TypeSource::Value((_, visibility)) = source else { unreachable!("every assignment type was settled") };
+            let TypeSource::Value((_, visibility, _)) = source else {
+                unreachable!("every assignment type was settled")
+            };
             *visibility = bald_resolve_types::merge_visibility(*visibility, inherited);
         }
     }

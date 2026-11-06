@@ -17,8 +17,7 @@ struct Unit {
     parent: Option<usize>,
     retain_identity: bool,
 }
-/// Merge independent CTF graphs, retaining conflicting definitions in their
-/// translation units. No reference ever crosses between output children.
+/// Merge CTF graphs; conflicting definitions stay local and references never cross children.
 pub fn merge(inputs: Vec<Input>, limits: Limits) -> Result<Container> {
     merge_with_usage(inputs, limits).map(|(output, _)| output)
 }
@@ -123,7 +122,6 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
             };
             let nodes: Vec<_> = (local..local + dictionary.types.len()).collect();
             let visibility = dictionary.types.iter().map(|ty| ty.root).collect();
-            // Move types without retaining duplicate buffers and member names.
             graph.types.append(&mut dictionary.types);
             dictionary.types = Vec::new();
             for &node in &nodes {
@@ -162,7 +160,6 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
     }
     Ok((graph, units, model))
 }
-/// Redirect and remove forwards without copying each matched concrete definition.
 fn resolve_forwards(graph: &mut Graph, units: &mut [Unit], limits: Limits) -> Result<()> {
     if !graph.types.iter().any(|ty| matches!(ty.kind, Kind::Forward { .. })) {
         return Ok(());
@@ -206,9 +203,7 @@ fn resolve_forwards(graph: &mut Graph, units: &mut [Unit], limits: Limits) -> Re
     graph.types = types;
     Ok(())
 }
-// Encode all concrete candidates in a bisimulation graph; a forward marker
-// matches only when every candidate does. Shared shapes avoid copying large
-// definitions, and one O((N+E) log N) refinement also handles cyclic chains.
+// Bisimulation resolves forwards only when all candidate layouts agree, including cycles.
 fn forward_aliases(graph: &Graph, limits: Limits) -> Result<Vec<usize>> {
     let mut tags: BTreeMap<(u8, Vec<u8>), Vec<usize>> = BTreeMap::new();
     for (node, ty) in graph.types.iter().enumerate() {
@@ -425,13 +420,12 @@ fn nominal_forwards(
                 if index >= original_count {
                     break current;
                 }
+                if protected[index] {
+                    path.clear();
+                    break target;
+                }
                 if let Some(id) = aliases[index] {
                     break id;
-                }
-                // Pointers and qualifiers must not bypass a protected concrete typedef.
-                if protected[index] {
-                    aliases[index] = Some(current);
-                    break current;
                 }
                 let ty = &graph.types[index];
                 if let Kind::Typedef(id) | Kind::Const(id) | Kind::Volatile(id) | Kind::Restrict(id) = ty.kind {
@@ -562,6 +556,15 @@ fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<
                 }
             });
         }
+        for unit in units {
+            for binding in
+                unit.dictionary.objects.iter().chain(&unit.dictionary.functions).chain(&unit.dictionary.variables)
+            {
+                if binding.ty.0 != 0 {
+                    frequency[partition.class_of[binding.ty.0 as usize - 1]] += 1;
+                }
+            }
+        }
     }
     if !ordinary.is_empty() {
         for (name, classes) in ordinary {
@@ -582,7 +585,6 @@ fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<
         }
     }
     propagate_private(&mut private, &reverse);
-    // The most cited enum claims its names first; source order breaks ties.
     if enums.len() > 1 {
         enums.sort_unstable_by_key(|&class| (std::cmp::Reverse(frequency[class]), class));
     }
@@ -949,8 +951,6 @@ fn unique_name(base: &[u8], used: &mut BTreeSet<Vec<u8>>, next: &mut HashMap<Vec
         }
     }
 }
-// Bound expanding private closures before cloning their owned records. The final
-// validator charges all exact wire records as well; these are safe lower bounds.
 #[derive(Clone, Copy, Default)]
 struct Cost {
     types: usize,

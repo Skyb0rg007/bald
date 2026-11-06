@@ -118,12 +118,14 @@ impl Demands {
     /// the symbol is interposable.
     #[inline(always)]
     pub fn got_address(&mut self, site: &Site<'_>) {
-        let bound = site.interposable().filter(|_| {
+        let bound = site.interposable().filter(|id| {
             site.flags() & (bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_RELAXABLE)
                 != (bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_RELAXABLE)
-                // GNU's protected ARM/s390 IFUNC exports still bind GOT
-                // addresses through GLOB_DAT, even though calls bind locally.
-                || matches!(site.cx.obj.e_machine, bald_elf_types::EM_ARM | bald_elf_types::EM_S390)
+                // GNU resolves exported protected ARM/s390 IFUNC addresses
+                // through GLOB_DAT even though calls bind to this image.
+                || !site.cx.common.lld && site.shared()
+                    && matches!(site.cx.obj.e_machine, bald_elf_types::EM_ARM | bald_elf_types::EM_S390)
+                    && site.cx.common.resolution.globals[id.index()].visibility() == 3
         });
         self.slot(GotEntry::Addr(site.got_target()), bound, ImportKind::Got);
     }

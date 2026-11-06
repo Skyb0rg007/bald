@@ -672,11 +672,16 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
             }
         }
+        let renamed: HashSet<_> = objects
+            .iter()
+            .enumerate()
+            .flat_map(|(oi, object)| object.exports.iter().map(move |&(_, index)| (oi, index)))
+            .collect();
         let mut got_order = Vec::new();
         for r in imported_addresses {
             let s = &objects[r.0].symbols[r.1];
-            if !s.undefined() && !(s.kind == 0 && objects[r.0].exports.iter().any(|&(_, index)| index == s.index)) {
-                // Even --no-export-dynamic must expose definitions needed by GOT lookup.
+            if !s.undefined() && !(s.kind == 0 && renamed.contains(&(r.0, s.index))) {
+                // Explicit export names also govern definitions reached by GOT lookup.
                 add_export(&mut exports, output_name(opts, s.name).into(), r)?;
             }
             let module = if s.kind == 0 { "GOT.func" } else { "GOT.mem" };

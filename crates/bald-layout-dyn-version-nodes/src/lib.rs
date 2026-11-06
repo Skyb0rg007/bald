@@ -154,8 +154,13 @@ fn append<'link>(
                 *version_name = true;
             }
             if matches!(global.def, Definition::LinkerDefined) {
-                let record =
-                    ScriptSymbol { global: id, sym_type: STT_OBJECT, section: ScriptSection::Evaluated, alias: None };
+                let record = ScriptSymbol {
+                    thumb: false,
+                    global: id,
+                    sym_type: STT_OBJECT,
+                    section: ScriptSection::Evaluated,
+                    alias: None,
+                };
                 match state.script_symbols.binary_search_by_key(&id, |symbol| symbol.global) {
                     Ok(at) => state.script_symbols[at].sym_type = STT_OBJECT,
                     Err(at) => state.script_symbols.insert(at, record),

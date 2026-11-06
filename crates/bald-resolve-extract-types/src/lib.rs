@@ -1,7 +1,6 @@
 pub mod demand;
 pub mod expressions;
 pub mod lookahead;
-pub mod wrap;
 
 use bald_input_types::{FileId, GsymMeta, LazySym, LoadedFile, ObjectFile, RawInput};
 use std::sync::atomic::Ordering;

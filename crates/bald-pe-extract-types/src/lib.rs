@@ -143,7 +143,7 @@ impl<'a> ExtractionCache<'a> {
             scan_groups: self.scan_groups.clone(),
             same_bytes: self.same_bytes.clone(),
             eager_imports: self.eager_imports.clone(),
-            retained_native_members: self.retained_native_members.clone(),
+            retained_native_members: std::mem::take(&mut self.retained_native_members),
             rewrite_member: self.rewrite_member,
             ..Self::default()
         };

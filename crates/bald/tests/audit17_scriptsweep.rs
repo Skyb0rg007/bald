@@ -235,3 +235,26 @@ fn gnu_nmagic_image_without_bss_keeps_bss_start_and_end_at_the_data_end() {
          __bss_start {bss_start:#x}, _end {end:#x}"
     );
 }
+
+#[test]
+fn gnu_nmagic_empty_bss_still_aligns_its_logical_cursor() {
+    if !available("as") {
+        return;
+    }
+    for alignment in [8, 4096] {
+        let t = TestDir::new();
+        let object = assemble(
+            &t,
+            &["as"],
+            "prog",
+            &format!(".globl _start\n.text\n_start: ret\n.data\n.quad 1\n.bss\n.balign {alignment}\n"),
+        );
+        let out = gnu_ld(&t, &["-n", object.to_str().unwrap(), "-o", "prog"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let image = t.path("prog");
+        let data_end = sym_addr(&image, "_edata");
+        let expected = (data_end + alignment - 1) & !(alignment - 1);
+        assert_eq!(sym_addr(&image, "__bss_start"), expected);
+        assert_eq!(sym_addr(&image, "_end"), expected);
+    }
+}

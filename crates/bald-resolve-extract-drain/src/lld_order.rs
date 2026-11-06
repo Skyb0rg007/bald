@@ -7,6 +7,14 @@ use bald_resolve_extract_queue::{Cause, QueueEntry};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_waiting::Waiting;
 use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Binding {
+    Unseen,
+    DsoWeak,
+    DsoStrong,
+    RegularWeak,
+    RegularStrong,
+}
 /// Drain the queue from `head` depth first, each reference when lld reads
 /// it. `causes` name every reference's referrer.
 #[inline(never)]
@@ -51,10 +59,10 @@ where
     let mut defined = 0;
     let mut stack = Vec::new();
     // Only DSO demands need binding history; ordinary archive links allocate nothing.
-    let mut regular_bindings: rustc_hash::FxHashMap<usize, Option<bool>> = read_definitions
+    let mut regular_bindings: rustc_hash::FxHashMap<usize, Binding> = read_definitions
         .iter()
         .filter(|event| event.reference)
-        .map(|event| (std::ptr::from_ref(event.state) as usize, None))
+        .map(|event| (std::ptr::from_ref(event.state) as usize, Binding::Unseen))
         .collect();
     let mut eager_strong = rustc_hash::FxHashMap::<usize, usize>::default();
     if !regular_bindings.is_empty() {
@@ -102,9 +110,15 @@ where
                         raise_definition_state(event.state, event.value);
                     } else if let Some(binding) = regular_bindings.get_mut(&(std::ptr::from_ref(event.state) as usize))
                     {
-                        // Shared declarations preserve the first binding;
-                        // only regular strong references may strengthen it.
-                        binding.get_or_insert(event.value != bald_resolve_lazy_table::Definition::Weak);
+                        // Shared declarations preserve their first binding;
+                        // extracted regular references establish their own provenance.
+                        if *binding == Binding::Unseen {
+                            *binding = if event.value == bald_resolve_lazy_table::Definition::Weak {
+                                Binding::DsoWeak
+                            } else {
+                                Binding::DsoStrong
+                            };
+                        }
                     }
                     defined += 1;
                 }
@@ -117,12 +131,15 @@ where
             if dso
                 && file.index() < lazy.order().archive_start(queue[position].target())
                 && eager_strong.get(&(std::ptr::from_ref(entry.state(lazy)) as usize)).is_none_or(|at| *at > now)
-                && regular_bindings.get(&(std::ptr::from_ref(entry.state(lazy)) as usize)) == Some(&Some(false))
+                && matches!(
+                    regular_bindings.get(&(std::ptr::from_ref(entry.state(lazy)) as usize)),
+                    Some(Binding::DsoWeak | Binding::RegularWeak)
+                )
             {
                 continue;
             }
             if !dso && let Some(binding) = regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize)) {
-                *binding = Some(true);
+                *binding = Binding::RegularStrong;
             }
         }
         // A name defined since the reference was made needs nothing more.
@@ -159,14 +176,16 @@ where
                             if let Some(binding) =
                                 regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
                             {
-                                binding.get_or_insert(false);
+                                if *binding != Binding::RegularStrong {
+                                    *binding = Binding::RegularWeak;
+                                }
                             }
                         }
                         bald_input_types::LazySym::StrongUndef(_) => {
                             if let Some(binding) =
                                 regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
                             {
-                                *binding = Some(true);
+                                *binding = Binding::RegularStrong;
                             }
                         }
                         bald_input_types::LazySym::Def(_)

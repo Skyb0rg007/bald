@@ -76,6 +76,10 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         let aux = o
             .first_aux_record(i)
             .with_context(|| format!("{}: COMDAT section {sidx} has no auxiliary record", o.name))?;
+        if let Some(Some(keep)) = o.selected_comdats.get(sidx) {
+            info[sidx] = Some(if *keep { Comdat::Unique } else { Comdat::Discarded });
+            continue;
+        }
         if info[sidx].is_some() {
             bail!("{}: COMDAT section {} has multiple section-definition symbols", o.name, sidx + 1);
         }

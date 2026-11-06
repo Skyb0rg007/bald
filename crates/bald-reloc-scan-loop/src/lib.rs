@@ -574,7 +574,9 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
             && !((matches!(
                 cx.obj.e_machine,
                 bald_elf_types::EM_386 | bald_elf_types::EM_X86_64 | bald_elf_types::EM_ARM | bald_elf_types::EM_RISCV
-            ) || cx.obj.e_machine == bald_elf_types::EM_PPC64 && cx.obj.e_flags & 3 == 2)
+            ) || cx.obj.e_machine == bald_elf_types::EM_PPC64
+                && cx.obj.e_flags & 3 == 2
+                && site.flags() & bald_reloc_scan::GF_RELAXABLE == 0)
                 && arch.absolute(class)
                 && site.gidx().is_some_and(|id| {
                     cx.global_flags[id.index()] & (bald_reloc_scan::GF_IFUNC | GF_INTERPOSABLE)

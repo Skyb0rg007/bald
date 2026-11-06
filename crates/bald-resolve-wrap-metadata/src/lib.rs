@@ -192,29 +192,30 @@ pub fn transfer<'a>(
     }
 }
 
-/// Capture real-name binding for LLD duplicate diagnostics.
-pub fn real_bindings(files: &[FileRef], wrap: &[String]) -> rustc_hash::FxHashMap<Vec<u8>, bool> {
-    let mut bindings = rustc_hash::FxHashMap::default();
-    if wrap.is_empty() {
-        return bindings;
-    }
-    let wrapped: rustc_hash::FxHashSet<&[u8]> = wrap.iter().map(|n| n.as_bytes()).collect();
-    for (original, strong) in real_references(files, &wrapped).into_iter().flatten() {
-        *bindings.entry(original.to_vec()).or_insert(false) |= strong;
-    }
-    bindings
-}
-
 /// Each input's undefined `__real_` references to a wrapped name, in symbol
 /// order: (original name, whether the reference is strong). Inputs are
 /// scanned in parallel; matches are rare, so callers merge them serially.
 fn real_references<'a>(files: &[FileRef<'a>], wrapped: &rustc_hash::FxHashSet<&[u8]>) -> Vec<Vec<(&'a [u8], bool)>> {
     use rayon::prelude::*;
+    let reals: Vec<Vec<u8>> = wrapped.iter().map(|name| [b"__real_".as_slice(), name].concat()).collect();
+    let routes = bald_name_routes::Routes::new(reals.iter().map(|real| (real.as_slice(), 0)));
     files
         .par_iter()
         .map(|file| {
             let mut found = Vec::new();
-            for sym in &file.symbols[file.first_global..] {
+            let globals = &file.symbols[file.first_global..];
+            if file.gsym_meta.len() == globals.len() {
+                // Parse-time lengths and route samples reject nearly every
+                // global without reading its name.
+                for (sym, meta) in globals.iter().zip(file.gsym_meta) {
+                    if routes.find(meta.len, meta.h, || file.sym_name(sym)).is_some() && sym.is_undef() {
+                        found
+                            .push((&file.sym_name(sym)[b"__real_".len()..], sym.binding() != bald_elf_types::STB_WEAK));
+                    }
+                }
+                return found;
+            }
+            for sym in globals {
                 // Test the prefix in place before measuring the (long) name.
                 if sym.is_undef()
                     && file.strtab.get(sym.st_name as usize..).is_none_or(|tail| tail.starts_with(b"__real_"))

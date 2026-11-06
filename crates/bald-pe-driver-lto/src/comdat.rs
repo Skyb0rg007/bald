@@ -1,6 +1,7 @@
 //! Resolve generated selection objects before LLVM performs cross-module optimization.
 use anyhow::Result;
 use bald_coff::CoffObject;
+use bald_coff_types::{IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId};
 use bald_llvm_lto_bridge::Probe;
 use bald_pe_comdat::{Comdat, comdat_info, select_comdats};
 use rustc_hash::FxHashMap;
@@ -31,17 +32,39 @@ impl Selection {
         weak: &[rustc_hash::FxHashSet<Vec<u8>>],
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.directives.clear();
+        let mut rejected = self.weak.select(native, weak)?;
         // Reparse original views: prior extraction rounds may carry decisions
         // that must be reconsidered when another archive member is selected.
         let mut objects = native
             .iter()
-            .map(|o| -> bald_error::Result<_> {
-                let object = CoffObject::parse(o.name.clone(), o.data)?;
+            .map(|o| -> Result<_> {
+                let mut object = CoffObject::parse(o.name.clone(), o.data)?;
+                self.strong.apply(&mut object)?;
+                self.weak.apply(&mut object);
                 Ok(object)
             })
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for probe in probes {
-            let object = CoffObject::parse(format!("<lto-selection:{}>", probe.module), probe.bytes)?;
+            let mut object = CoffObject::parse(format!("<lto-selection:{}>", probe.module), probe.bytes)?;
+            // Native strong winners reject IR weak definitions before COMDAT
+            // selection. Localize their private fallback leaders so they do
+            // not collide under NODUPLICATES before codegen rejects them.
+            let targets = object
+                .symbols
+                .iter()
+                .enumerate()
+                .filter_map(|(index, symbol)| {
+                    (symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                        && rejected.iter().any(|(module, name)| {
+                            *module == probe.module && name.strip_prefix(b"\0") == Some(object.symbol_name(symbol))
+                        }))
+                    .then(|| object.weak_external(SymbolId::from_usize_unchecked(index)).map(|(target, _)| target))
+                    .flatten()
+                })
+                .collect::<Vec<_>>();
+            for target in targets {
+                object.symbols[target.index()].storage_class = IMAGE_SYM_CLASS_STATIC;
+            }
             for (index, section) in object.sections.iter().enumerate() {
                 if object.section_name_at(index) == b".drectve" {
                     self.directives.extend_from_slice(object.section_data(section));
@@ -49,12 +72,6 @@ impl Selection {
                 }
             }
             objects.push(object);
-        }
-        // Probes model the IR definitions being selected; they are not native
-        // overrides and must never reject their own original weak definitions.
-        let mut rejected = self.weak.select(&objects[..native.len()].iter().collect::<Vec<_>>(), weak)?;
-        for object in &mut objects[..native.len()] {
-            self.weak.apply(object);
         }
         let mut order: Vec<_> = (0..objects.len()).collect();
         order.sort_by_key(|&index| {
