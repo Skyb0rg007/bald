@@ -1,18 +1,15 @@
-//! Preflight checks that the planned copy jobs fit the output image before
-//! workers write through shared, unchecked ranges.
+//! Check copy-job bounds and sources before workers write through shared, unchecked ranges.
 
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
-use bald_error::InternalErrorExt as _;
-use bald_error::implementation::integer_context as int_context;
+use bald_error::{InternalErrorExt as _, implementation::integer_context as int_context};
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
 use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, prefetch_job_source};
 use rayon::prelude::*;
 
-/// Check that `jobs` are in bounds and ordered without overlap and, given
-/// the inputs, that each matches its section's bytes less deletions. A
-/// writer that omits the inputs must check each job before copying it.
+/// Check ordered, disjoint output bounds and optional source lengths after deletions.
+/// Without sources, the writer must check each job before copying it.
 pub fn validate_jobs(
     jobs: &[Job],
     sources: Option<(&[FileRef<'_>], &bald_layout_placement::Deletions)>,
@@ -133,8 +130,7 @@ pub fn validate_reused_gaps(jobs: &[Job], spans: &[JobSpan], gaps: &[JobGap], ou
     Ok(())
 }
 
-/// Proof from the copy preflight that the layout's content fits the mapped
-/// output, for the fresh jobs and merge writes the retained plan omits.
+/// Proof that fresh copy jobs and retained-plan merge writes fit the mapped output.
 #[derive(Clone, Copy)]
 pub struct ValidatedOutput {
     len: usize,
@@ -159,8 +155,7 @@ impl ValidatedOutput {
         if end > self.len {
             return Err(bald_error::internal("internal error: copy job extends past the output image"));
         }
-        // SAFETY: the checked addition above proved this ordered range lies
-        // inside the mapped output.
+        // SAFETY: checked addition proved this ordered range lies inside the mapped output.
         Ok(unsafe { OutputRange::new_unchecked(start, len) })
     }
 
