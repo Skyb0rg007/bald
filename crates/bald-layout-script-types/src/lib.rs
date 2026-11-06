@@ -538,6 +538,9 @@ pub struct EhFrames {
     pub header_proof: Option<Box<bald_eh_frame_policy::HeaderProof>>,
     pub generated: Option<Box<bald_plt_unwind_types::Plan>>,
     pub input: bald_eh_frame_policy::Input,
+    /// `fde_count` already leaves out FDEs presumed to share an address
+    /// (see `bald_eh_frame`): the settled layout must check it.
+    pub count_estimated: bool,
 }
 // Larger inline metadata multiplies stack frames through layout's value copies.
 const _: () = assert!(core::mem::size_of::<EhFrames>() <= 96);

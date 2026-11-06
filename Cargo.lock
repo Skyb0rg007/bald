@@ -4589,6 +4589,7 @@ dependencies = [
  "bald-layout-dyn",
  "bald-layout-dyn-claims",
  "bald-layout-dyn-inputs",
+ "bald-layout-dyn-options",
  "bald-layout-dyn-plt",
  "bald-layout-dyn-scan",
  "bald-layout-dyn-version-nodes",

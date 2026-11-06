@@ -80,6 +80,8 @@ struct Found {
     relative: bool,
     /// Unparsable, kept whole as GNU ld does.
     opaque: bool,
+    /// A kept FDE describes an empty section (see `aliased_fdes`).
+    empty_target: bool,
 }
 /// Parse and lay out all input .eh_frame sections.
 ///
@@ -156,6 +158,7 @@ pub fn collect_with_policy<'link>(
             input.cfi |= found.cfi;
             input.relative |= found.relative;
             input.opaque |= found.opaque;
+            input.empty_target |= found.empty_target;
             if let Some(proof) = proof {
                 header.as_mut().unwrap().append((*proof).finish());
             }
@@ -192,7 +195,86 @@ pub fn collect_with_policy<'link>(
     if input.relative {
         bald_eh_frame_convert::prepare(files, &mut eh)?;
     }
+    if policy.lld && input.empty_target && eh.table != bald_eh_frame_policy::Table::Omit {
+        let aliased = aliased_fdes(files, resolution, placements, &eh)?;
+        if aliased != 0 {
+            // Guessing the recount right spares the relayout it would force;
+            // the settled layout still checks it.
+            eh.fde_count = eh.fde_count.saturating_sub(aliased);
+            eh.count_estimated = true;
+            eh.table = bald_eh_frame_policy::Table::Unique;
+        }
+    }
     Ok(eh)
+}
+
+/// Whether the FDE at `record` covers no code (`pc_range` zero): an empty
+/// function, or GCC's zero-length `.cold` part, starts where the next does.
+fn empty_range(data: &[u8], record: usize, pc_enc: u8, elf32: bool) -> bool {
+    let size = match pc_enc & 0x0f {
+        0 if elf32 => 4,
+        0 => 8,
+        0x02 | 0x0a => 2,
+        0x03 | 0x0b => 4,
+        0x04 | 0x0c => 8,
+        _ => return false,
+    };
+    data.get(record + 8 + size..record + 8 + 2 * size).is_some_and(|range| range.iter().all(|&byte| byte == 0))
+}
+
+/// FDEs whose function shares another FDE's address in an empty section's
+/// group, known from placements before addresses: with function sections an
+/// empty function (an unreachable body) starts where the next one does, and
+/// LLD's `.eh_frame_hdr` writes one row per address. Only links with such a
+/// section pay for this walk.
+fn aliased_fdes<'link>(
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    placements: &[&'link mut [Placement]],
+    eh: &EhFrames,
+) -> Result<usize> {
+    use rayon::prelude::*;
+    // Each FDE's (output section, offset), and whether it describes an empty section.
+    let location = |frag: &Frag| -> Result<Option<((usize, u64), bool)>> {
+        let FragKind::Fde { pc_enc, .. } = frag.kind else {
+            return Ok(None);
+        };
+        let section = frag.section;
+        let obj = &files[section.file().index()];
+        if obj.elf32 {
+            return Ok(None);
+        }
+        let relas = obj.relas_for(section.section().index())?;
+        let at = u64::from(frag.in_off) + 8;
+        let Some(r) = (match relas.binary_search_by_key(&at, |r| r.r_offset) {
+            Ok(index) => relas.get(index),
+            Err(_) => relas.iter().find(|r| r.r_offset == at),
+        }) else {
+            return Ok(None);
+        };
+        let Some((target, value)) = bald_eh_frame_policy::section_target(files, resolution, section.file(), r.sym())
+        else {
+            return Ok(None);
+        };
+        let Some(placement) = placements[target.file().index()].get(target.section().index()) else {
+            return Ok(None);
+        };
+        let Some(output) = placement.out_sec.output_section() else {
+            return Ok(None);
+        };
+        let empty = files[target.file().index()].sections[target.section().index()].sh_size == 0
+            || empty_range(obj.section_bytes(section.section().index())?, frag.in_off as usize, pc_enc, false);
+        Ok(Some(((output.index(), placement.offset.wrapping_add(value).wrapping_add(r.r_addend as u64)), empty)))
+    };
+    let locations: Vec<Option<((usize, u64), bool)>> = eh.frags.par_iter().map(location).collect::<Result<_>>()?;
+    let empties: rustc_hash::FxHashSet<(usize, u64)> =
+        locations.par_iter().flatten().filter(|&&(_, empty)| empty).map(|&(key, _)| key).collect();
+    if empties.is_empty() {
+        return Ok(0);
+    }
+    // Every empty location is hit at least by its own FDE.
+    let hits = locations.par_iter().flatten().filter(|(key, _)| empties.contains(key)).count();
+    Ok(hits - empties.len())
 }
 /// The fragment list built in parallel: per-section counts, a serial plan
 /// over CIEs only, then each section's fragments into its own slice.
@@ -623,6 +705,19 @@ fn parse_records<'link, const HEADER: bool>(
                 if !keep {
                     dropped_fde = true;
                     continue;
+                }
+                // Cheap, from this record and the usual local section symbol:
+                // flags the link for `aliased_fdes`.
+                let symbol = r.sym() as usize;
+                if policy.lld
+                    && !found.empty_target
+                    && (empty_range(data, pos, pc_enc, obj.elf32)
+                        || symbol < obj.first_global
+                            && obj
+                                .sym_real_section(symbol)
+                                .is_some_and(|target| obj.sections[target.index()].sh_size == 0))
+                {
+                    found.empty_target = true;
                 }
             } else if policy.lld {
                 continue;

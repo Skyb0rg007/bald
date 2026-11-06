@@ -476,7 +476,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         } else {
             Vec::new()
         },
-        lld_symbol_names: Vec::new(),
+        lld_symbol_names: Default::default(),
         lto_undefined: Vec::new(),
         lto_ir: None,
         lazy_definitions: Vec::new(),

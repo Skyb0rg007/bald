@@ -117,7 +117,22 @@ fn observe<'link, T: ExtractionInput<'link>>(
 ) {
     match file.extraction_view() {
         ExtractionView::Object(object) => {
+            // A slot names the whole symbol name, or a definition's name before
+            // its default version, so it starts the name. Test the first byte
+            // and then the prefixes on the string table before measuring or
+            // hashing millions of long mangled names.
+            let mut first = [false; 256];
+            for name in slots.keys() {
+                first[usize::from(name.first().copied().unwrap_or(0))] = true;
+            }
+            let candidate = |tail: &[u8]| {
+                first[usize::from(tail.first().copied().unwrap_or(0))]
+                    && slots.keys().any(|name| tail.starts_with(name))
+            };
             for symbol in &object.symbols[object.first_global..] {
+                if !object.strtab.get(symbol.st_name as usize..).is_none_or(candidate) {
+                    continue;
+                }
                 if let Some(&slot) = slots.get(symbol_name(object.sym_name(symbol), !symbol.is_undef())) {
                     stats[slot].note(!symbol.is_undef(), symbol.binding() != 2);
                 }
@@ -331,7 +346,10 @@ fn real_facts<'link, T: ExtractionInput<'link>>(
     match file.extraction_view() {
         ExtractionView::Object(object) => {
             for symbol in &object.symbols[object.first_global..] {
-                if symbol.is_undef() {
+                // Test the prefix in place before measuring the (long) name.
+                if symbol.is_undef()
+                    && object.strtab.get(symbol.st_name as usize..).is_none_or(|tail| tail.starts_with(b"__real_"))
+                {
                     read(object.sym_name(symbol));
                 }
             }

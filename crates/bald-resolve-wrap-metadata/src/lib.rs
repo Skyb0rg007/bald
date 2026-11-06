@@ -215,7 +215,9 @@ fn real_references<'a>(files: &[FileRef<'a>], wrapped: &rustc_hash::FxHashSet<&[
         .map(|file| {
             let mut found = Vec::new();
             for sym in &file.symbols[file.first_global..] {
+                // Test the prefix in place before measuring the (long) name.
                 if sym.is_undef()
+                    && file.strtab.get(sym.st_name as usize..).is_none_or(|tail| tail.starts_with(b"__real_"))
                     && let Some(original) = file.sym_name(sym).strip_prefix(b"__real_")
                     && wrapped.contains(original)
                 {

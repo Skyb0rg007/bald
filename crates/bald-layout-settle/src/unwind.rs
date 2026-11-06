@@ -11,6 +11,9 @@ pub(super) fn needed(layout: &Layout<'_>) -> bool {
     if layout.synthetic.eh_hdr_sec.is_none() || eh.table == Table::Omit {
         return false;
     }
+    if eh.count_estimated {
+        return true;
+    }
     let Some(proof) = &eh.header_proof else {
         return eh.fde_count != 0;
     };

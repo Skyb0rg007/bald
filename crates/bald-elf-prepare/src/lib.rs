@@ -77,7 +77,7 @@ pub fn prepare_link_expanded<'link>(
     let mut expression_plan = bald_elf_expression_demand::plan(args, input_positions, raw.len());
     let (extract_only, entry_root) = extraction_roots(args);
     let lld_symbol_names =
-        if linking.ld_lld { bald_symbol_insertion::names(input_context.storage(), &raw) } else { Vec::new() };
+        if linking.ld_lld { bald_symbol_insertion::names(input_context.storage(), &raw) } else { Default::default() };
     let mut raw = raw;
     let mut dependent_libraries = bald_elf_driver_inputs::DependentLibraries::default();
     dependent_libraries.append(

@@ -33,8 +33,13 @@ pub struct LayoutInputs<'a, 'opts, 'link> {
     pub merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
     pub folds: &'a [SectionFold],
 }
+/// The binning of a first x86-64 layout that may reach past rel32 GOT
+/// relaxation: the far-target relayout only rescans relocations, so it bins
+/// from a copy of this instead of from scratch.
+type KeptBin<'link> = std::sync::Mutex<Option<bald_layout_bin_types::Bin<'link>>>;
 #[derive(Clone, Copy)]
 struct BuildInputs<'a, 'link> {
+    kept_bin: Option<&'a KeptBin<'link>>,
     storage: &'link LinkStorage,
     output_transaction: &'a bald_output_io::OutputTransaction,
     files: &'a [FileRef<'link>],
@@ -54,6 +59,7 @@ where
 {
     LayoutPlan {
         build_inputs: BuildInputs {
+            kept_bin: None,
             storage: inputs.storage,
             output_transaction: inputs.output_transaction,
             files: inputs.files,
@@ -76,11 +82,13 @@ pub fn compute<'link>(
     let branch_to_branch = inputs.options.target.branch_to_branch && !inputs.options.image.relocatable;
     let (files, relax) = (inputs.files, inputs.options.target.relax);
     let malformed = ErrorKind::MalformedInput;
-    let mut layout = compute_impl(diagnostics, cache, inputs, resolution, pre, None).with_kind(malformed)?;
+    let kept = KeptBin::default();
+    let mut layout = compute_impl(diagnostics, cache, inputs, resolution, pre, (None, &kept)).with_kind(malformed)?;
     let mut far = rustc_hash::FxHashSet::default();
     while bald_got_reach::extend_far_targets(files, resolution, &layout, relax, &mut far).with_kind(malformed)? {
         drop(layout);
-        layout = compute_impl(diagnostics, cache, inputs, resolution, None, Some(&far)).with_kind(malformed)?;
+        layout =
+            compute_impl(diagnostics, cache, inputs, resolution, None, (Some(&far), &kept)).with_kind(malformed)?;
     }
     if inputs.options.image.noinhibit_exec {
         bald_reloc_recovery::preflight::discarded(
@@ -110,7 +118,7 @@ fn compute_impl<'link>(
     inputs: LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,
     mut pre: Option<PreLayout<'link>>,
-    far_got: Option<&rustc_hash::FxHashSet<bald_got_types::GotTarget>>,
+    far: (Option<&rustc_hash::FxHashSet<bald_got_types::GotTarget>>, &KeptBin<'link>),
 ) -> Result<Layout<'link>> {
     bald_script_type_choices::settle(
         inputs.options.script.sections,
@@ -123,7 +131,7 @@ fn compute_impl<'link>(
                 before,
             )
         },
-        |resolution| compute_untyped(diagnostics, cache, inputs, resolution, pre.take(), far_got),
+        |resolution| compute_untyped(diagnostics, cache, inputs, resolution, pre.take(), far),
     )
 }
 fn compute_untyped<'link>(
@@ -132,11 +140,12 @@ fn compute_untyped<'link>(
     inputs: LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<PreLayout<'link>>,
-    far_got: Option<&rustc_hash::FxHashSet<bald_got_types::GotTarget>>,
+    (far_got, kept): (Option<&rustc_hash::FxHashSet<bald_got_types::GotTarget>>, &KeptBin<'link>),
 ) -> Result<Layout<'link>> {
     let pack_relative_relocs = inputs.options.dynamic.pack_relative_relocs;
     let mut plan = layout_plan(inputs);
     plan.build_options.scan.x86_far_got = far_got;
+    plan.build_inputs.kept_bin = Some(kept);
     let retry = plan.retry;
     if pack_relative_relocs
         && !retry.arch.calls_need_thunks()
@@ -661,13 +670,12 @@ fn prepare_base<'link>(
     hints: Hints,
 ) -> Result<Prepared<'link>> {
     bald_layout_dyn_version_nodes::reset(resolution);
-    let BuildInputs { storage, output_transaction, files, dsos, discarded, merge_roots, folds } = *inputs;
+    let BuildInputs { kept_bin, storage, output_transaction, files, dsos, discarded, merge_roots, .. } = *inputs;
     let bin_core = options.bin_core;
     let bin_finish = options.bin_finish;
     let mut scan_options = options.scan;
     scan_options.prepare.diagnostics = Some(diagnostics);
-    let mut dynamic_options = options.dynamic;
-    let eh_frame_hdr = options.eh_frame_hdr;
+    let dynamic_options = options.dynamic;
     bald_layout_dyn_inputs::weak::settle_dropped(
         files,
         dsos,
@@ -688,6 +696,40 @@ fn prepare_base<'link>(
         merge_roots,
     };
     let serial = rayon::current_num_threads() == 1;
+    // A far-target relayout bins exactly as the first layout did.
+    let reuse = |kept: &KeptBin<'link>| {
+        let kept = kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        kept.as_ref().map(|bin| {
+            let mut copy = bin.duplicate(storage);
+            copy.merge_writes = bin.merge_writes.clone();
+            copy
+        })
+    };
+    if let Some(bin) = kept_bin.filter(|_| options.scan.x86_far_got.is_some()).and_then(reuse) {
+        let scan_prepare = bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, scan_options.prepare);
+        let mut scan_prepare = scan_prepare?;
+        bald_layout_build_options::exports::check(
+            &mut scan_prepare,
+            (files, dsos),
+            resolution,
+            (discarded, inputs.folds),
+            (bin_finish.gc_sections, &dynamic_options),
+        )?;
+        let flags: Vec<u64> = bin.outsecs.secs.iter().map(|s| s.flags).collect();
+        let views: Vec<(usize, usize)> = bin.placements.iter().map(|p| (p.as_ptr() as usize, p.len())).collect();
+        let scanned =
+            bald_layout_dyn_scan::scan_pre(files, dsos, resolution, &views, &flags, scan_options, Some(scan_prepare));
+        return prepare_shape(
+            diagnostics,
+            inputs,
+            options,
+            resolution,
+            deletions,
+            hints,
+            (bin, scanned?),
+            dynamic_options,
+        );
+    }
     let (core, scan_prepare) = bald_join::join(
         serial,
         || match pre {
@@ -741,11 +783,45 @@ fn prepare_base<'link>(
         || bald_layout_bin::bin_finish(bin_inputs, core),
         || bald_layout_dyn_scan::scan_pre(files, dsos, resolution, &views, &flags, scan_options, Some(scan_prepare)),
     );
-    let mut bin = bin_res?;
+    let bin = bin_res?;
+    // The far-target check (`bald_got_reach`) walks relocations only for an
+    // image spanning most of rel32's reach or holding a large symbol value:
+    // one parse found, or a label deep in a giant (debug) section.
+    let large = bald_input_types::symbol_flags::SMALL_ADDRESS_LIMIT;
+    if let Some(kept) = kept_bin
+        && options.scan.x86_far_got.is_none()
+        && options.scan.arch == Arch::X86_64
+        && (files.iter().any(|file| file.symbol_features.has_large_offset())
+            || bin.outsecs.secs.iter().any(|s| s.size >= large)
+            || (bin.outsecs.secs.iter()).filter(|s| s.flags & SHF_ALLOC != 0).map(|s| s.size).sum::<u64>() >= 7 << 28)
+    {
+        let mut copy = bin.duplicate(storage);
+        copy.merge_writes = bin.merge_writes.clone();
+        *kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(copy);
+    }
+    prepare_shape(diagnostics, inputs, options, resolution, deletions, hints, (bin, scan_res?), dynamic_options)
+}
+/// `prepare_base` past binning and the relocation scan.
+#[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
+fn prepare_shape<'d, 'link>(
+    diagnostics: &'d Diagnostics,
+    inputs: &BuildInputs<'_, 'link>,
+    options: &BuildOptions<'_>,
+    resolution: &mut Resolution<'link>,
+    deletions: &Deletions,
+    hints: Hints,
+    (mut bin, scanned): (bald_layout_bin_types::Bin<'link>, bald_layout_dyn_scan::ScanPre),
+    mut dynamic_options: bald_layout_dyn_options::DynamicOptions<'d>,
+) -> Result<Prepared<'link>> {
+    let BuildInputs { storage, files, dsos, folds, .. } = *inputs;
+    let serial = rayon::current_num_threads() == 1;
+    let bin_finish = options.bin_finish;
+    let scan_options = options.scan;
+    let eh_frame_hdr = options.eh_frame_hdr;
     dynamic_options.output.ibt_plt |= bin.metadata.landing_pads;
     dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
-    let shape_pre = Some(scan_res?);
+    let shape_pre = Some(scanned);
     let scans = |state: &Resolution| {
         bald_layout_settle::scans::collect(
             diagnostics,
