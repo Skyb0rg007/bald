@@ -48,6 +48,8 @@ pub struct QueueEntry<'table> {
     /// An explicit -u reference, read before any inputs by LLD.
     pub early: bool,
     pub blocked: bool,
+    /// An expression read needs no archive upgrade once any definition exists.
+    pub expression: bool,
 }
 
 impl<'table> QueueEntry<'table> {
@@ -63,6 +65,7 @@ impl<'table> QueueEntry<'table> {
             local: false,
             early: false,
             blocked: false,
+            expression: false,
         }
     }
 
@@ -79,6 +82,7 @@ impl<'table> QueueEntry<'table> {
             local: false,
             early: false,
             blocked: false,
+            expression: false,
         }
     }
 
@@ -106,7 +110,7 @@ impl<'table> QueueEntry<'table> {
     #[inline]
     pub fn settled(&self, lazy: &LazyTable) -> bool {
         let state = if self.local { self.entry.regular_state(lazy) } else { self.entry.definition_state(lazy) };
-        self.blocked || (self.after_provider && state.is_defined())
+        self.blocked || ((self.after_provider || self.expression) && state.is_defined())
     }
 }
 

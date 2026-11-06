@@ -143,9 +143,6 @@ pub fn seed<'link, 'table>(
     // follows the exact seed through queue filtering and extraction replay.
     let mut expression_names = Vec::new();
     for read in reads {
-        if read.scan_position >= seeds.len() && !lazy.order().is_lld() {
-            continue;
-        }
         let index = read.scan_position.min(seeds.len().saturating_sub(1));
         let Some(seed) = seeds.get_mut(index) else {
             continue;
@@ -153,8 +150,9 @@ pub fn seed<'link, 'table>(
         let Some(target) = lazy.entry_by_name(keys, read.name.as_bytes()) else {
             continue;
         };
-        let mut queued = bald_resolve_extract_queue::QueueEntry::reference_from(lazy, target, read.scan_position);
-        queued.blocked |= lazy.order().backward(queued.target(), read.scan_position);
+        let mut queued = bald_resolve_extract_queue::QueueEntry::reference_from(lazy, target, index);
+        queued.blocked |= lazy.order().expression_backward(queued.target(), read.scan_position);
+        queued.expression = !lazy.order().is_lld();
         seed.queue.push(queued);
         if want_why {
             let name = storage.retain(read.name.clone().into_bytes());
