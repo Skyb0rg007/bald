@@ -11,8 +11,13 @@ pub fn forward_options(
     diagnostics: &Diagnostics,
     flags: &mut slash::Flags,
 ) -> Result<()> {
-    for option in options.into_iter().map(|text| &*Box::leak(text.into_boxed_str())) {
-        if !slash::handle(option, state, diagnostics, flags)? {
+    let mut options = options.into_iter().map(|text| &*Box::leak(text.into_boxed_str()));
+    while let Some(option) = options.next() {
+        if !option.starts_with(['-', '/']) || slash::is_nested_absolute_path(option) {
+            state.input.push_file(option);
+        } else if !slash::handle(option, state, diagnostics, flags)?
+            && !bald_args_lto::handle(option, &mut options, state, true)?
+        {
             if bald_driver_options::validate(Driver::Coff, option).is_none() {
                 diagnostics.warn(format_args!("ignoring unknown argument '{option}'"));
             } else {

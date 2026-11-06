@@ -48,3 +48,19 @@ fn forwarded_options_follow_mingw_defaults_and_translated_options() {
     assert!(!args.common.strip_all && !args.common.strip_debug);
     assert!(args.pe.debug_dwarf && args.pe.debug_symtab);
 }
+
+#[test]
+fn forwarded_inputs_and_backend_options_reach_their_parsers() {
+    let args = parse(&["--Xlink=extra.o", "--Xlink=-mllvm:-time-passes"]);
+    assert_eq!(args.common.llvm_options, ["-time-passes"]);
+    let inputs: Vec<_> = args
+        .common
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            bald_args_common::InputKind::File(path) => Some(path.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(inputs, ["input.o", "extra.o"]);
+}
