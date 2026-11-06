@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf64-view = { path = "../bald-elf64-view" }
 bald-lto-assembly = { path = "../bald-lto-assembly" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 bald-input-rank = { path = "../bald-input-rank" }

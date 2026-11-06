@@ -5,7 +5,7 @@ use bald_input_types::{FileRef, LtoUnit};
 
 const SHT_GNU_OBJECT_ONLY: u32 = 0x6fff_fff9;
 
-pub(super) fn extract<'link>(storage: &'link LinkStorage, unit: &LtoUnit<'link>) -> Result<Option<FileRef<'link>>> {
+pub fn extract<'link>(storage: &'link LinkStorage, unit: &LtoUnit<'link>) -> Result<Option<FileRef<'link>>> {
     // LLVM bitcode has no ELF section container. The normal GCC ELF64 route
     // visits headers only, without parsing or copying the IR or symbol tables.
     if !unit.data.starts_with(b"\x7fELF") {

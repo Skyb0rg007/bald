@@ -1,6 +1,5 @@
 //! Claim IR, settle plugin symbols and integrate generated native objects.
 #![cfg_attr(windows, allow(dead_code))]
-mod object_only;
 pub mod summaries;
 use anyhow::Result;
 use bald_dynamic::DsoRefKind;
@@ -67,7 +66,7 @@ fn select_archive_ir<'link>(
         Option<&bald_args_diagnostics::Diagnostics>,
         &mut Option<Box<bald_lto_extraction_history::History<'link>>>,
     ),
-) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
+) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>, Vec<bald_link_lto_plugin::fat::Pending<'link>>)> {
     let (trace, trace_output) = tracing;
     if !raw.iter().any(|unit| matches!(unit, RawInput::Lto(_)))
         || !raw.iter().any(|unit| matches!(unit, RawInput::Member(_)) || matches!(unit, RawInput::Lto(lto) if lto.lazy))
@@ -91,7 +90,7 @@ fn select_archive_ir<'link>(
                 Vec::new(),
             )));
         }
-        return Ok((raw, None));
+        return Ok((raw, None, Vec::new()));
     }
     let Some(selected) = bald_link_lto_plugin::runtime::select(
         input_context,
@@ -101,7 +100,7 @@ fn select_archive_ir<'link>(
         report.0 || roots.ld_lld && bald_lto_index::skipped::enabled(index_options),
     )?
     else {
-        return Ok((raw, None));
+        return Ok((raw, None, Vec::new()));
     };
     let selection = selected.selection;
     if report.0 {
@@ -140,6 +139,7 @@ fn select_archive_ir<'link>(
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
+    let mut pending_fat = Vec::new();
     let mut claimed_members = FxHashMap::default();
     for (index, ((unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
         // GNU's archive scan can rediscover a COMMON-bearing IR member at a
@@ -172,14 +172,9 @@ fn select_archive_ir<'link>(
             }
         } else if !roots.ld_lld
             && let RawInput::Lto(unit) = &unit
-            && let Some(native) = bald_link_lto_plugin::fat::native_member(input_context.storage(), unit)?
+            && !bald_input_scan::is_bitcode(unit.data)
         {
-            kept.push(native);
-            kept_selection.live.push(false);
-            kept_selection.extracted.push(0);
-            if let Some(order) = &mut kept_selection.index_order {
-                order.push(index_order.as_ref().unwrap()[index]);
-            }
+            pending_fat.push(bald_link_lto_plugin::fat::Pending { position: kept.len(), unit });
         } else if bald_lto_index::skipped::enabled(index_options)
             && let RawInput::Lto(unit) = unit
         {
@@ -190,7 +185,7 @@ fn select_archive_ir<'link>(
             )?;
         }
     }
-    Ok((kept, Some(kept_selection)))
+    Ok((kept, Some(kept_selection), pending_fat))
 }
 
 struct ClaimedInputs<'link, 'names> {
@@ -203,23 +198,6 @@ struct ClaimedInputs<'link, 'names> {
     native: NativeSymbols<'names>,
     comdats: Option<Selection>,
     temporary_directory: Option<tempfile::TempDir>,
-}
-fn next_claim_name<'link>(
-    unit: &bald_input_types::LtoUnit<'link>,
-    names: &mut FxHashMap<std::borrow::Cow<'link, str>, usize>,
-    lld: bool,
-    index_options: Option<(&[String], bool)>,
-) -> String {
-    let mut base = module_name(unit.name, unit.archive_name_len, unit.archive_offset, lld);
-    if let Some((options, plain)) = index_options
-        && (plain || unit.archive_name_len != 0)
-        && let Some(replaced) = bald_lto_index::skipped::replace_object_suffix(&base, options)
-    {
-        base = std::borrow::Cow::Owned(replaced);
-    }
-    let seen = names.entry(base.clone()).or_default();
-    *seen += 1;
-    if *seen == 1 { base.into_owned() } else { format!("{base}#{seen}") }
 }
 #[expect(
     clippy::too_many_arguments,
@@ -332,7 +310,7 @@ fn claim_inputs<'link: 'names, 'names>(
                             .chain(following)
                             .map(|unit| {
                                 (
-                                    next_claim_name(
+                                    bald_link_lto_generated::index_order::next_claim_name(
                                         unit,
                                         &mut claim_names,
                                         symbol_options.extraction.ld_lld,
@@ -349,9 +327,15 @@ fn claim_inputs<'link: 'names, 'names>(
                 }
                 let (claim_name, preclaimed) = match prepared.pop_front() {
                     Some((name, handle)) => (name, Some(handle)),
-                    None => {
-                        (next_claim_name(unit, &mut claim_names, symbol_options.extraction.ld_lld, index_options), None)
-                    }
+                    None => (
+                        bald_link_lto_generated::index_order::next_claim_name(
+                            unit,
+                            &mut claim_names,
+                            symbol_options.extraction.ld_lld,
+                            index_options,
+                        ),
+                        None,
+                    ),
                 };
                 let mut claim = reconstructed.as_mut().and_then(|claims| claims.take(unit, plugins));
                 for (owner, setup) in plugins.iter_mut().enumerate() {
@@ -373,7 +357,7 @@ fn claim_inputs<'link: 'names, 'names>(
                 }
                 if let Some((owner, handle, symbols)) = claim {
                     if plugins[owner].gcc
-                        && let Some(object) = object_only::extract(storage, unit)?
+                        && let Some(object) = bald_link_lto_plugin::object_only::extract(storage, unit)?
                     {
                         kept_positions.push(index);
                         kept.push(RawInput::Object(object));
@@ -568,7 +552,7 @@ pub fn run<'link: 'options, 'options>(
     );
     let mut trace = bald_elf_reports::symbol_trace::Deferred::default();
     let mut history = None;
-    let (mut raw, selection) = select_archive_ir(
+    let (mut raw, selection, pending_fat) = select_archive_ir(
         input_context,
         raw,
         options.symbols.extraction,
@@ -587,6 +571,13 @@ pub fn run<'link: 'options, 'options>(
             setup.plugin.cleanup()?;
         }
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
+        bald_link_lto_generated::pending_fat::without_codegen(
+            storage,
+            &mut raw,
+            pending_fat,
+            options.symbols.extraction,
+            !options.plugin.kind.is_relocatable(),
+        )?;
         return Ok(RunOutput::unchanged(raw, trace, history, version_definitions));
     }
     if reconstructed.is_none() {
@@ -594,6 +585,13 @@ pub fn run<'link: 'options, 'options>(
     }
     if plugins.is_empty() {
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
+        bald_link_lto_generated::pending_fat::without_codegen(
+            storage,
+            &mut raw,
+            pending_fat,
+            options.symbols.extraction,
+            !options.plugin.kind.is_relocatable(),
+        )?;
         return Ok(RunOutput::unchanged(raw, trace, history, version_definitions));
     }
     if !options.symbols.extraction.ld_lld {
@@ -646,6 +644,13 @@ pub fn run<'link: 'options, 'options>(
             setup.plugin.cleanup()?;
         }
         bald_link_lto_plugin::finish_empty_assembly(options.plugin.arguments)?;
+        bald_link_lto_generated::pending_fat::without_codegen(
+            storage,
+            &mut kept,
+            pending_fat,
+            options.symbols.extraction,
+            !options.plugin.kind.is_relocatable(),
+        )?;
         return Ok(RunOutput::unchanged(kept, trace, history, version_definitions));
     }
 
@@ -716,7 +721,7 @@ pub fn run<'link: 'options, 'options>(
     }
     let prevailing =
         options.symbols.extraction.ld_lld.then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
-    let generated_at = if options.symbols.extraction.ld_lld {
+    let mut generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
         let at = kept_positions.partition_point(|&position| position < claimed[0].position.index);
@@ -797,6 +802,17 @@ pub fn run<'link: 'options, 'options>(
             &gcc_objects,
         ),
     )?;
+    let (start, restored) = bald_link_lto_generated::pending_fat::restore(
+        storage,
+        &mut out,
+        pending_fat,
+        &kept_positions,
+        (generated_at, generated_count, claimed[0].position.index, claimed_member),
+        options.symbols.extraction,
+        (&lto_undefined, &resolutions.visibility, Some(&native), !options.plugin.kind.is_relocatable()),
+    )?;
+    generated_at = start;
+    let library_rescan = library_rescan.map(|at| at + restored);
     let plugin_count = plugins.len();
     let mut held = bald_lto_symbols::groups::preserve(
         storage,

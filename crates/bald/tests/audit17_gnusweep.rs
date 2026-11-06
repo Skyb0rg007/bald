@@ -259,6 +259,87 @@ fn post_plugin_rescan_loads_a_fat_lto_member() {
     assert_eq!(bald.as_deref(), Ok("1\n"), "the rescan must load libfat.a(fat.o) from its machine code");
 }
 
+fn fat_rescan_fixture(label: &str, source: &str) -> PathBuf {
+    let dir = scratch(label);
+    cc(
+        &dir,
+        "main",
+        &["-flto"],
+        "#include <stdio.h>\nint use(void);\nint main(void) { printf(\"%d\\n\", use()); return 0; }\n",
+    );
+    cc(&dir, "use", &["-flto"], "int f3(void);\nint use(void) { return f3(); }\n");
+    cc(&dir, "fat", &["-flto", "-ffat-lto-objects"], source);
+    dir
+}
+
+fn check_fat_rescan(dir: &Path, message: &str) {
+    let args = ["-flto", "main.o", "libfat.a", "use.o"];
+    if gnu_ld().is_file() {
+        assert_eq!(gcc_link_and_run(dir, "ref", &args).as_deref(), Ok("1\n"), "GNU ld 2.44: {message}");
+    }
+    let bald = gcc_link_and_run(dir, "bald", &args);
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(bald.as_deref(), Ok("1\n"), "{message}");
+}
+
+/// A native assembly alias is absent from GCC's IR symbol summary. LLVM ar
+/// retains it in the archive index, so GNU's native rescan can discover it.
+#[test]
+fn post_plugin_rescan_keeps_native_only_fat_exports() {
+    if !have(&["gcc", "llvm-ar"]) || !have_gcc_lto() {
+        return;
+    }
+    let dir = fat_rescan_fixture(
+        "fat-native-export",
+        "int placeholder(void) { return 1; }\n__asm__(\".globl f3\\n.set f3,placeholder\\n\");\n",
+    );
+    ok(Command::new("llvm-ar").args(["rcs", "libfat.a", "fat.o"]).current_dir(&dir), "llvm-ar");
+    check_fat_rescan(&dir, "the native-only assembly export must survive deferred fat-member scanning");
+}
+
+/// A rescan must inspect the earlier fat member before a later native
+/// provider, including when its machine-code definition is weak.
+#[test]
+fn post_plugin_rescan_prefers_an_earlier_weak_fat_member() {
+    if !have(&["gcc", "llvm-ar"]) || !have_gcc_lto() {
+        return;
+    }
+    let dir = fat_rescan_fixture("fat-weak-first", "__attribute__((weak)) int f3(void) { return 1; }\n");
+    cc(&dir, "later", &[], "int f3(void) { return 2; }\n");
+    ok(Command::new("llvm-ar").args(["rcs", "libfat.a", "fat.o", "later.o"]).current_dir(&dir), "llvm-ar");
+    check_fat_rescan(&dir, "the earlier weak fat definition must load before the later native definition");
+}
+
+/// A native-only forced export still needs its provider when no IR was
+/// selected, so the plugin path returns without generating an object.
+#[test]
+fn unclaimed_fat_native_export_satisfies_a_forced_root() {
+    if !have(&["gcc", "llvm-ar", "readelf"]) || !have_gcc_lto() {
+        return;
+    }
+    let dir = fat_rescan_fixture(
+        "fat-forced-native-export",
+        "int placeholder(void) { return 1; }\n__asm__(\".globl f3\\n.set f3,placeholder\\n\");\n",
+    );
+    cc(&dir, "main", &[], "int main(void) { return 0; }\n");
+    ok(Command::new("llvm-ar").args(["rcs", "libfat.a", "fat.o"]).current_dir(&dir), "llvm-ar");
+    let defined = |linker: &str| {
+        let output = ok(Command::new("readelf").args(["-sW", &format!("{linker}.out")]).current_dir(&dir), "readelf");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|line| line.ends_with(" f3") && line.split_whitespace().nth(6) != Some("UND"))
+    };
+    let args = ["-flto", "main.o", "-Wl,-u,f3", "libfat.a"];
+    if gnu_ld().is_file() {
+        assert_eq!(gcc_link_and_run(&dir, "ref", &args).as_deref(), Ok(""), "GNU ld 2.44");
+        assert!(defined("ref"), "GNU ld retains the forced native export");
+    }
+    assert_eq!(gcc_link_and_run(&dir, "bald", &args).as_deref(), Ok(""));
+    let retained = defined("bald");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(retained, "the no-codegen return must retain the native-only forced export");
+}
+
 /// Severity: runtime. Input: compiler-generated (legacy `-fcommon` C built
 /// with `-flto`, linked against a static library mixing GCC IR and native
 /// members; round-17 GNU resolution fuzzer seed 5238).

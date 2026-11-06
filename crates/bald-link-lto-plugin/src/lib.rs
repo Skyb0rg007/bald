@@ -2,6 +2,7 @@
 #![cfg_attr(windows, allow(dead_code))]
 pub mod fat;
 pub mod generated;
+pub mod object_only;
 pub mod runtime;
 pub mod saved;
 use anyhow::{Result, bail};

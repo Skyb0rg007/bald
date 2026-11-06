@@ -42,6 +42,12 @@ pub fn extract<'link>(storage: &'link LinkStorage, raw: &mut [RawInput<'link>]) 
     Ok(())
 }
 
+/// An unclaimed ELF LTO member, at a gap in the retained pre-plugin input list.
+pub struct Pending<'link> {
+    pub position: usize,
+    pub unit: &'link LtoUnit<'link>,
+}
+
 /// Preserve unused GCC fat members for the native post-plugin archive rescan.
 pub fn native_member<'link>(storage: &'link LinkStorage, unit: &LtoUnit<'link>) -> Result<Option<RawInput<'link>>> {
     if is_bitcode(unit.data) {

@@ -1,4 +1,5 @@
 pub mod index_order;
+pub mod pending_fat;
 use anyhow::{Context, Result};
 use bald_args_common::{Input, InputKind};
 use bald_input::expand_inputs;

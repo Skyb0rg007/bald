@@ -1,6 +1,7 @@
 //! Public ThinLTO input order follows loading, independently of resolution positions.
 use bald_input_types::{LtoUnit, RawInput};
 use bald_resolve_scan_order::ScanOrder;
+use rustc_hash::FxHashMap;
 
 pub fn ranks(
     raw: &[RawInput<'_>],
@@ -89,4 +90,22 @@ impl<'link> Inputs<'link> {
         }
         units
     }
+}
+
+pub fn next_claim_name<'link>(
+    unit: &bald_input_types::LtoUnit<'link>,
+    names: &mut FxHashMap<std::borrow::Cow<'link, str>, usize>,
+    lld: bool,
+    index_options: Option<(&[String], bool)>,
+) -> String {
+    let mut base = bald_link_lto_plugin::module_name(unit.name, unit.archive_name_len, unit.archive_offset, lld);
+    if let Some((options, plain)) = index_options
+        && (plain || unit.archive_name_len != 0)
+        && let Some(replaced) = bald_lto_index::skipped::replace_object_suffix(&base, options)
+    {
+        base = std::borrow::Cow::Owned(replaced);
+    }
+    let seen = names.entry(base.clone()).or_default();
+    *seen += 1;
+    if *seen == 1 { base.into_owned() } else { format!("{base}#{seen}") }
 }
