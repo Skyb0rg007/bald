@@ -1,6 +1,7 @@
 //! Preserve symbol constraints from IR after the plugin replaces its inputs.
 
 pub mod groups;
+pub mod lld;
 pub mod order;
 
 use anyhow::Result;

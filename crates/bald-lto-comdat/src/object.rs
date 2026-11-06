@@ -115,3 +115,25 @@ pub fn holder<'link>(storage: &'link LinkStorage, keys: &[&[u8]]) -> Result<File
     let data = storage.retain(bytes(keys)?);
     Ok(parse_object(storage, "<bald IR COMDAT owners>", data.as_slice())?)
 }
+
+/// Weak undefined records retain visibility when codegen removes the only IR
+/// symbol carrying it. They supply no definition or strong extraction demand.
+pub fn visibility_holder<'link>(storage: &'link LinkStorage, symbols: &[(&[u8], u8)]) -> Result<FileRef<'link>> {
+    let names: Vec<_> = symbols.iter().map(|&(name, _)| name).collect();
+    let mut data = bytes(&names)?;
+    let headers = u64::from_le_bytes(data[40..48].try_into().unwrap()) as usize;
+    let symtab = headers + (names.len() + 3) * 64;
+    let table = u64::from_le_bytes(data[symtab + 24..symtab + 32].try_into().unwrap()) as usize;
+    // The null record is the only local symbol.
+    data[symtab + 44..symtab + 48].copy_from_slice(&1u32.to_le_bytes());
+    for (index, &(_, visibility)) in symbols.iter().enumerate() {
+        let symbol = table + (index + 1) * 24;
+        data[symbol + 4] = 2 << 4; // STB_WEAK, STT_NOTYPE
+        data[symbol + 5] = visibility;
+        // This holder carries constraints, not COMDAT ownership.
+        let group = headers + (index + 1) * 64;
+        data[group + 4..group + 8].copy_from_slice(&0u32.to_le_bytes());
+    }
+    let data = storage.retain(data);
+    Ok(parse_object(storage, "<bald IR visibility>", data.as_slice())?)
+}

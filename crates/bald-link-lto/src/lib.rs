@@ -414,7 +414,7 @@ fn claim_inputs<'link: 'names, 'names>(
         |file| plugins[file.plugin].plugin.comdat_keys(file.handle / plugin_count),
         &mut native,
     )?;
-    if index_order.is_some() {
+    if index_order.is_some() && !symbol_options.extraction.ld_lld {
         let mut physical: Vec<_> = kept.into_iter().zip(kept_positions).collect();
         physical.sort_by_key(|&(_, position)| position);
         (kept, kept_positions) = physical.into_iter().unzip();
@@ -600,7 +600,7 @@ pub fn run<'link: 'options, 'options>(
         bald_lto_symbols::order::retain_members(storage, &mut raw, &selection.live, &selection.extracted)?;
     }
     let ClaimedInputs {
-        kept,
+        mut kept,
         kept_positions,
         claimed,
         claimed_member,
@@ -681,6 +681,15 @@ pub fn run<'link: 'options, 'options>(
     }
     if options.symbols.extraction.ld_lld && options.symbols.version_script.is_some() {
         version_definitions.extend(version_definitions_of_claims(storage, &claimed, &resolutions));
+    }
+    if options.symbols.extraction.ld_lld {
+        bald_lto_symbols::lld::preserve(
+            storage,
+            &mut kept,
+            &kept_positions,
+            &claimed,
+            options.symbols.extraction.keep_commons,
+        )?;
     }
     let prevailing =
         options.symbols.extraction.ld_lld.then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
@@ -766,7 +775,7 @@ pub fn run<'link: 'options, 'options>(
         ),
     )?;
     let plugin_count = plugins.len();
-    let held = bald_lto_symbols::groups::preserve(
+    let mut held = bald_lto_symbols::groups::preserve(
         storage,
         &mut out,
         generated_at..generated_at + generated_count,
@@ -774,6 +783,19 @@ pub fn run<'link: 'options, 'options>(
         &claimed,
         |file| plugins[file.plugin].plugin.comdat_keys(file.handle / plugin_count),
     )?;
+    if options.symbols.extraction.ld_lld && !resolutions.visibility.is_empty() {
+        let names: Vec<_> = resolutions
+            .visibility
+            .iter()
+            .filter(|(name, _)| native.redefined.contains(name.as_slice()))
+            .map(|(name, &visibility)| (name.as_slice(), visibility))
+            .collect();
+        if !names.is_empty() {
+            let holder = bald_lto_comdat::object::visibility_holder(storage, &names)?;
+            out.insert(generated_at, RawInput::Object(holder));
+            held += 1;
+        }
+    }
     if let Some(prevailing) = prevailing {
         bald_lto_symbols::order::suppress_native(
             storage,
