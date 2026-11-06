@@ -341,6 +341,22 @@ pub fn assign_addresses<'link>(
             !defined_in_folded(files, global, folded) || (!aliases.is_empty() && aliases.contains(&index))
         })
     };
+    let versions = options.sections.lld && files.iter().any(|file| file.versioned_globals);
+    // LLD lists a defined global under its name before any default version.
+    // Only a versioned input (or a name from no input) can spell one: strip
+    // it here, where the definition is at hand, not by searching every name.
+    let unversioned = |mut record: bald_layout_assign_values::FastGlobalOut<'link>,
+                       global: &bald_resolve_types::Global<'link>| {
+        let from_versioned = if let Definition::Section(origin) = global.def {
+            files[origin.file.index()].versioned_globals
+        } else {
+            true
+        };
+        if versions && from_versioned {
+            record.name = bald_layout_assign_records::symtab_record(record.symbol, record.name, false, true).1;
+        }
+        record
+    };
     let mut global_records = if prep.emit_symtab {
         if fast_regular_globals {
             GlobalRecords::Fast(collect_global_records(
@@ -352,7 +368,7 @@ pub fn assign_addresses<'link>(
                     } else {
                         resolve_context.resolve_fast::<false>(index, global)
                     }?;
-                    Ok(record.filter(|_| keep_record(index, global)))
+                    Ok(record.filter(|_| keep_record(index, global)).map(|record| unversioned(record, global)))
                 },
                 |global, stage| resolve_context.prefetch(global, stage),
             )?)
@@ -554,7 +570,6 @@ pub fn assign_addresses<'link>(
         retain: retain_set.as_ref(),
         folded,
     };
-    let versions = options.sections.lld && files.iter().any(|file| file.versioned_globals);
     let ((global_syms, mut global_origins, local_globals), per_file) = rayon::join(
         || {
             if !prep.emit_symtab {
@@ -571,7 +586,7 @@ pub fn assign_addresses<'link>(
                     records,
                     false,
                     |record| is_local_record(&record.symbol, record.name),
-                    |r, local| (symtab_record(r.symbol, r.name, local, versions), None),
+                    |r, local| (symtab_record(r.symbol, r.name, local, false), None),
                 ),
             }
         },
