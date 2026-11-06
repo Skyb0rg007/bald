@@ -470,6 +470,7 @@ pub fn build_dynamic_shape(
         &iplt,
         ifunc_routing,
         opts.output.arch,
+        opts.output.lld,
         opts.output.retpoline_plt,
         opts.output.pac_plt,
     );

@@ -293,14 +293,15 @@ fn apply_in<'link, A: Abi>(
             }
             R_PPC64_REL32 | R_PPC64_REL64
                 if !layout.lld
-                    && !layout.shared
                     && obj.sections[shndx].sh_flags & bald_elf_types::SHF_WRITE != 0
                     && s.interposable(sym)
-                    && s.global(sym).is_some_and(|id| {
-                        matches!(resolution.globals[id.index()].def,
-                        bald_resolve_types::Definition::Dynamic { source, .. } if source.dso().is_some())
-                            && !bald_reloc_scan::dynamic_pc32(resolution, id)
-                    }) =>
+                    && (layout.pie
+                        || layout.shared
+                        || s.global(sym).is_some_and(|id| {
+                            matches!(resolution.globals[id.index()].def,
+                            bald_resolve_types::Definition::Dynamic { source, .. } if source.dso().is_some())
+                                && !bald_reloc_scan::dynamic_pc32(resolution, id)
+                        })) =>
             {
                 if rtype == R_PPC64_REL32 {
                     write32::<A>(dst, off, 0);

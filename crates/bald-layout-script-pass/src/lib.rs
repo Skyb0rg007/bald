@@ -165,7 +165,7 @@ fn check_assertions(failures: &[Vec<u8>]) -> Result<()> {
 }
 fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
     let discarded = |o: &&OutputSection| {
-        matches!(o.name.as_ref(), b".plt" | b".iplt" | b".glink")
+        matches!(o.name.as_ref(), b".plt" | b".iplt" | b".glink" | b".text.iplt")
             && o.size > 0
             && sc.claim_linker_made(&o.name) == Some(bald_script_sections::Place::Discard)
     };

@@ -517,12 +517,15 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         let shared = s.shared();
         let interposable = s.interposable().is_some();
         match rtype {
+            // GNU ld leaves writable PC-relative words to the loader in
+            // PIC output, including functions and undefined weak symbols.
+            // A non-PIC executable retains its existing data-only rule.
             R_PPC64_REL32 | R_PPC64_REL64
-                if !shared
-                    && !s.cx.common.lld
+                if !s.cx.common.lld
                     && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0
-                    && let Some(global) = s.dso()
-                    && !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, global) =>
+                    && let Some(global) = s.interposable()
+                    && (s.cx.common.pic
+                        || s.dso().is_some() && !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, global)) =>
             {
                 out.loader_word(s, global);
             }
