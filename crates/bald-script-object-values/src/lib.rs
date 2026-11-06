@@ -40,15 +40,25 @@ pub fn object_symbols(
                 Definition::Section(reference) => {
                     let object = &files[reference.file.index()];
                     let symbol = object.symbols.get(reference.sym.index())?;
+                    // GNU ARM expressions address the instruction, while
+                    // relocations and symbol tables retain the Thumb bit.
+                    let value = if !sc.lld
+                        && object.e_machine == bald_elf_types::EM_ARM
+                        && symbol.sym_type() == bald_elf_types::STT_FUNC
+                    {
+                        symbol.st_value & !1
+                    } else {
+                        symbol.st_value
+                    };
                     if symbol.st_shndx == SHN_ABS {
-                        ObjSym::Abs(symbol.st_value)
+                        ObjSym::Abs(value)
                     } else {
                         let section = object.sym_real_section(reference.sym.index())?;
                         let placement = placements[reference.file.index()].get(section.index())?;
                         if placement.out_sec == bald_layout_placement::MERGE_SEC {
                             let index = placement.merge_map().index();
                             let map = &merge[index];
-                            let off = map.map_offset(symbol.st_value).ok()?;
+                            let off = map.map_offset(value).ok()?;
                             let block = blocks.iter().enumerate().find(|(_, b)| b.maps.contains(&index));
                             return Some((
                                 name.to_vec(),
@@ -62,7 +72,7 @@ pub fn object_symbols(
                         }
                         let Some(sec) = placement.out_sec.output_section() else {
                             return if matches!(g.def, Definition::LinkerDefined) {
-                                Some((name.to_vec(), ObjSym::Undefined(symbol.st_value)))
+                                Some((name.to_vec(), ObjSym::Undefined(value)))
                             } else if !sc.lld {
                                 Some((name.to_vec(), ObjSym::Abs(0)))
                             } else {
@@ -71,9 +81,9 @@ pub fn object_symbols(
                         };
                         ObjSym::Sec {
                             sec,
-                            off: placement.offset + symbol.st_value,
+                            off: placement.offset + value,
                             input: InputSectionId::new(reference.file, section),
-                            val: symbol.st_value,
+                            val: value,
                         }
                     }
                 }

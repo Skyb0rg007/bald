@@ -99,10 +99,14 @@ fn textrel_warning_overrides_match_gnu_for_inferred_x86_and_non_x86_targets() {
     )
     .unwrap();
     for (compiler, reference, x86) in [
-        ("gcc", "/opt/bald-test/binutils-2.44/bin/ld", true),
+        ("gcc", "ld", true),
         ("aarch64-linux-gnu-gcc", "aarch64-linux-gnu-ld", false),
         ("riscv64-linux-gnu-gcc", "riscv64-linux-gnu-ld", false),
     ] {
+        if !bald_test_support_base::elf_tools::available(compiler) {
+            eprintln!("skipping {compiler}: compiler not available");
+            continue;
+        }
         let object = format!("{compiler}.o");
         let output = Command::new(compiler)
             .current_dir(t.dir.path())
@@ -116,7 +120,14 @@ fn textrel_warning_overrides_match_gnu_for_inferred_x86_and_non_x86_targets() {
                 Some("--no-warn-textrel" | "notext") => false,
                 _ => x86,
             };
-            for linker in [std::path::PathBuf::from(reference), bald_executable()] {
+            let reference = if x86 {
+                std::env::var_os("BALD_REFERENCE_GNU_LD")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| reference.into())
+            } else {
+                reference.into()
+            };
+            for linker in [reference, bald_executable()] {
                 let output = Command::new(&linker)
                     .env("BALD_CACHE", "0")
                     .current_dir(t.dir.path())
