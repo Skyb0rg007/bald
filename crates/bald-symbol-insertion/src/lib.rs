@@ -325,9 +325,10 @@ pub fn plan<'m, 'a>(
                         // A measured length is the name's: parse found its end.
                         let id = match (ids, meta) {
                             (Some(ids), Some(meta)) if meta.len != 0 => {
-                                let id = ids[at].index() as u32;
-                                debug_assert_eq!(id, hashed(file.sym_name(symbol), Some(meta)));
-                                id
+                                // A later default-version definition can alias an
+                                // earlier unversioned reference to a different
+                                // spelling. The resolved map remains authoritative.
+                                ids[at].index() as u32
                             }
                             _ => hashed(file.sym_name(symbol), meta),
                         };
