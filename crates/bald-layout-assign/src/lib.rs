@@ -280,7 +280,14 @@ pub fn assign_addresses<'link>(
             | Definition::DiscardedCommon { .. } => false,
         });
     let header_index = resolution.lookup_idx(b"__ehdr_start");
-    let headers = header_index
+    let header_value = header_index.or_else(|| {
+        options
+            .sections
+            .lld
+            .then(|| resolution.lookup_idx(b"__executable_start").or_else(|| resolution.lookup_idx(b"__dso_handle")))
+            .flatten()
+    });
+    let headers = header_value
         .map(|_| {
             bald_elf_reserved_symbols::headers::Policy::new(
                 options.sections.lld,

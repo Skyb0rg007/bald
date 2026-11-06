@@ -170,22 +170,40 @@ impl Arguments {
             && !arguments.program().is_some_and(bald_args_spelling::names_ld_lld)
             && bald_args_spelling::program::flavor(arguments.program()).is_none()
             && bald_args_spelling::program::name(arguments.program()) != Some("bald-macho");
+        arguments.take_quoting(&unexpanded);
+        arguments.expand_all(unexpanded, 0)?;
+        Ok(arguments)
+    }
+
+    /// Expand MinGW's forwarded arguments as lld-link does, without rereading argv or LINK.
+    #[cold]
+    pub fn from_lld_link_options(options: &[impl AsRef<str>]) -> bald_error::Result<Self> {
+        (|| -> Result<Self> {
+            let mut arguments = Self { quoting: Quoting::Windows, ..Self::default() };
+            let spans = arguments.push_joined(options);
+            arguments.take_quoting(&spans);
+            arguments.expand_all(spans, 0)?;
+            Ok(arguments)
+        })()
+        .with_kind(ErrorKind::InvalidInvocation)
+    }
+
+    #[inline]
+    fn take_quoting(&mut self, unexpanded: &[Span]) {
         let mut options = unexpanded.iter();
         while let Some(&span) = options.next() {
-            let mode = match arguments.text(span) {
+            let mode = match self.text(span) {
                 "--rsp-quoting=windows" | "-rsp-quoting=windows" => Some("windows"),
                 "--rsp-quoting=posix" | "-rsp-quoting=posix" => Some("posix"),
-                "--rsp-quoting" | "-rsp-quoting" => options.next().map(|&s| arguments.text(s)),
+                "--rsp-quoting" | "-rsp-quoting" => options.next().map(|&s| self.text(s)),
                 _ => None,
             };
             match mode {
-                Some("windows") => arguments.quoting = Quoting::Windows,
-                Some("posix") => arguments.quoting = Quoting::Posix,
+                Some("windows") => self.quoting = Quoting::Windows,
+                Some("posix") => self.quoting = Quoting::Posix,
                 _ => continue,
             }
         }
-        arguments.expand_all(unexpanded, 0)?;
-        Ok(arguments)
     }
 
     /// lld-link's `LINK` and `_LINK_` environment variables: options,

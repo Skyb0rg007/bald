@@ -20,6 +20,7 @@ bald-args-spelling = { path = "../bald-args-spelling" }
 bald-args-state = { path = "../bald-args-state" }
 bald-driver-options = { path = "../bald-driver-options" }
 bald-native-argv = { path = "../bald-native-argv" }
+bald-response = { path = "../bald-response" }
 bald-args-native = { path = "../bald-args-native" }
 bald-args-lto = { path = "../bald-args-lto" }
 bald-args-pe-compat = { path = "../bald-args-pe-compat" }

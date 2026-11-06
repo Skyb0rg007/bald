@@ -9,6 +9,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 mod selection;
+pub mod visibility;
 
 pub fn extract_archive_members<'link>(
     objects: &mut Vec<macho_input::MachoObject<'link>>,

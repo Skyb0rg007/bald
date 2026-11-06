@@ -42,6 +42,7 @@ pub struct SymbolOptions<'a> {
     pub allow_multiple_definitions: bool,
     pub demangle: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    pub no_undefined_version: bool,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
     pub extraction: bald_resolve_extract_types::Roots<'a>,
@@ -270,9 +271,10 @@ fn claim_inputs<'link: 'names, 'names>(
         native.redefined.extend(symbol_options.defsyms.iter().map(|(name, _)| name.as_bytes()));
         let aliases = symbol_options.defsym_aliases.iter();
         native.redefined.extend(aliases.map(|(alias, _)| alias.as_bytes()));
-        let assigned = (symbol_options.script.iter()).flat_map(|script| script.symbols());
-        let assigned = assigned.filter(|&(_, provide, _)| !provide);
-        native.redefined.extend(assigned.map(|(name, ..)| name));
+        let assigned = (symbol_options.script.iter()).flat_map(|script| script.effective_assignments());
+        let assigned = assigned
+            .filter(|a| !a.provide && (symbol_options.extraction.ld_lld || !a.expr.reads_value(a.name.as_bytes())));
+        native.redefined.extend(assigned.map(|a| a.name.as_bytes()));
     }
     for dso in symbol_options.needed {
         native.dynamic.extend(dso.defs.keys().copied());
@@ -489,8 +491,8 @@ pub fn run<'link: 'options, 'options>(
         plugin_wrap.extend(options.symbols.defsyms.iter().map(|(name, _)| name.clone()));
         plugin_wrap.extend(options.symbols.defsym_aliases.iter().map(|(name, _)| name.clone()));
         if let Some(script) = options.symbols.script {
-            plugin_wrap
-                .extend(script.symbols().into_iter().map(|(name, _, _)| String::from_utf8_lossy(name).into_owned()));
+            let overrides = script.effective_assignments().filter(|a| !a.provide);
+            plugin_wrap.extend(overrides.map(|a| String::from_utf8_lossy(a.name.as_bytes()).into_owned()));
         }
         for unit in &raw {
             if let RawInput::Object(object) = unit {
@@ -707,14 +709,13 @@ pub fn run<'link: 'options, 'options>(
         },
     )?;
     if options.symbols.extraction.ld_lld {
-        excluded_symbols = bald_lto_symbols::order::excluded(&claimed, &resolutions)
-            .into_iter()
-            .filter(|name| {
-                !options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))
-            })
-            .collect();
+        excluded_symbols = bald_lto_symbols::order::excluded(&claimed, &resolutions, |name| {
+            options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))
+        });
     }
-    if options.symbols.extraction.ld_lld && options.symbols.version_script.is_some() {
+    if (options.symbols.extraction.ld_lld || options.symbols.no_undefined_version)
+        && options.symbols.version_script.is_some()
+    {
         version_definitions.extend(version_definitions_of_claims(storage, &claimed, &resolutions));
     }
     if options.symbols.extraction.ld_lld {

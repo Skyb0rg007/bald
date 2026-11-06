@@ -220,8 +220,10 @@ pub fn prepare_link_expanded<'link>(
                         script: args.elf.script.script_sections.as_deref(),
                         exclude_libs: &args.elf.dynamic.exclude_libs,
                         version_script: args.elf.dynamic.version_script.as_ref(),
+                        no_undefined_version: args.elf.dynamic.no_undefined_version,
                         exports_all: args.elf.output_kind.is_shared()
                             || args.elf.exports_dynamic(has_dsos)
+                            || !args.elf.linking.ld_lld && args.elf.linking.export_dynamic
                             || args.elf.output_kind.is_relocatable(),
                         allow_multiple_definitions: args.common.allow_multiple_def,
                         demangle: diagnostics.demangles(),
@@ -440,7 +442,7 @@ pub fn prepare_link_expanded<'link>(
         use rayon::prelude::*;
         let spells_default = |name: &&[u8]| name.windows(2).any(|pair| pair == b"@@");
         let wanted = |name: &&[u8]| args.elf.dynamic.version_script.is_some() || provide_names.contains(name);
-        let member_names = raw.par_iter().filter_map(|unit| match unit {
+        let member_names = raw.par_iter().filter(|_| args.elf.linking.ld_lld).filter_map(|unit| match unit {
             input_types::RawInput::Member(member)
                 if member.meta.len() == member.syms.len()
                     && member

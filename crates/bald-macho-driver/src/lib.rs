@@ -355,6 +355,7 @@ fn link_inner(
     bald_relink_artifact::forget(input_context);
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let LoadedInputs {
+        lto_hidden_definitions,
         lto_references,
         mut paths,
         duplicate_archives,
@@ -581,6 +582,7 @@ fn link_inner(
         diagnostics.warn(format_args!("-objc_stubs_small is not supported on x86_64; using fast stubs"));
     }
     let mut options = MachoOpts {
+        lto_hidden_definitions: &lto_hidden_definitions,
         lto_strong_references: &lto_strong_references,
         lto_references: &lto_references,
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),

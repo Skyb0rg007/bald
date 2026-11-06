@@ -6,7 +6,6 @@ use bald_input_types::{LazySym, LtoUnit, RawInput};
 use bald_link_lto_plugin::PluginSetup;
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, PluginSym};
 use rustc_hash::FxHashMap;
-
 type Claim = (usize, usize, Vec<PluginSym>, String);
 #[derive(Default)]
 pub(super) struct Claims(FxHashMap<usize, Claim>);

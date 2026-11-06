@@ -111,9 +111,13 @@ pub fn run_lto<'link>(
                 .bitcode
                 .sort_by_key(|input| order.get(&(input.bytes().as_ptr() as usize)).map(|&(position, _)| position));
         }
-        let (visible_weak, strong_references) = weak::select(state, &lto)?;
+        let (visible_weak, strong_references) = weak::select(
+            state,
+            &lto,
+            request.options.exported_symbols.is_some() || request.options.reexported_symbols.is_some(),
+        )?;
         native_visible.extend(visible_weak);
-        let hidden = hidden_definitions(state, &lto)?;
+        let hidden = bald_macho_driver_archive::visibility::hidden_definitions(state, &lto)?;
         let bitcode_count = state.bitcode.len();
         let tuning = settings.adapter.save_temps.then(|| bald_llvm_lto_types::Tuning {
             save_macho_objects: true,
@@ -235,6 +239,7 @@ pub fn run_lto<'link>(
                         object.symbols[index].n_desc |= bald_macho_types::N_WEAK_REF;
                     } else {
                         object.symbols[index].n_desc &= !bald_macho_types::N_WEAK_REF;
+                        object.symbols[index].n_type &= !bald_macho_types::N_PEXT;
                     }
                 }
                 let symbol = &object.symbols[index];
@@ -578,26 +583,4 @@ fn lto_preserve_set(
     preserve.sort_unstable_by(|&left, &right| names.get(left).cmp(names.get(right)));
     preserve.dedup();
     Ok(LtoPreserveSet { names, ids: preserve })
-}
-
-fn hidden_definitions(state: &LoadedState<'_>, lto: &Session) -> Result<FxHashSet<Vec<u8>>> {
-    let prefixes: Vec<_> = state.hidden_archives.iter().map(|p| format!("{}(", p.display())).collect();
-    if prefixes.is_empty() {
-        return Ok(FxHashSet::default());
-    }
-    let mut winners: rustc_hash::FxHashMap<&[u8], (u32, bool)> = Default::default();
-    for module in &state.bitcode {
-        let hidden = module.name().is_some_and(|name| prefixes.iter().any(|p| name.starts_with(p)));
-        for (name, flags) in &module.metadata(lto)?.symbols {
-            let kind = flags & 0x700;
-            if matches!(kind, 0x400 | 0x500) {
-                continue;
-            }
-            let entry = winners.entry(name).or_insert((kind, hidden));
-            if (entry.0 == 0x300 && kind != 0x300) || (entry.0 == 0x200 && kind == 0x100) {
-                *entry = (kind, hidden);
-            }
-        }
-    }
-    Ok(winners.into_iter().filter(|(_, (_, hidden))| *hidden).map(|(name, _)| name.to_vec()).collect())
 }

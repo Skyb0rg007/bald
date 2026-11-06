@@ -308,6 +308,8 @@ impl HeaderOptions {
 
 #[derive(Clone)]
 pub struct MachoOpts<'a> {
+    /// Original hidden IR definitions still own their external names after optimization.
+    pub lto_hidden_definitions: &'a FxHashSet<Vec<u8>>,
     /// Pre-codegen strong imports affect library use, not emitted dead symbols.
     pub lto_strong_references: &'a [Vec<u8>],
     /// Binding seen before optimization, including references LTO removed.

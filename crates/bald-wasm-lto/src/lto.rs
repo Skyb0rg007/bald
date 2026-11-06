@@ -546,7 +546,7 @@ impl<'a> Lto<'a> {
                     let visible = opts.relocatable()
                         || opts.export_all
                         || resolution.visible.contains(name)
-                        || ((opts.export_dynamic || (opts.pic() && kind == 0x300)) && public)
+                        || ((opts.export_dynamic || (opts.shared() && kind == 0x300)) && public)
                         || opts.wrap.iter().any(|wrapped| {
                             name == wrapped
                                 || name == format!("__real_{wrapped}")

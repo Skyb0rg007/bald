@@ -95,8 +95,25 @@ pub fn hide_excluded(
     }
     for name in lto_symbols {
         if let Some(id) = resolution.lookup_idx(name) {
-            let global = &mut resolution.globals[id.index()];
-            global.visibility = merge_visibility(global.visibility(), 2);
+            // A claimed GNU name can be the lookup alias of its emitted @@ definition.
+            // Follow the exact selected symbol record, never another matching basename.
+            let canonical = match resolution.globals[id.index()].def {
+                Definition::Section(def) if !resolution.is_defsym_alias(id) => def
+                    .sym
+                    .index()
+                    .checked_sub(files[def.file.index()].first_global)
+                    .and_then(|local| resolution.file_globals[def.file.index()].get(local))
+                    .copied()
+                    .filter(|&other| other != id
+                            && matches!(resolution.globals[other.index()].def, Definition::Section(selected) if selected == def)
+                            && resolution.globals[other.index()].name.split(|&b| b == b'@').next()
+                                == resolution.globals[id.index()].name.split(|&b| b == b'@').next()),
+                _ => None,
+            };
+            for id in std::iter::once(id).chain(canonical) {
+                let global = &mut resolution.globals[id.index()];
+                global.visibility = merge_visibility(global.visibility(), 2);
+            }
         }
     }
 }

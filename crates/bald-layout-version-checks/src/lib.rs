@@ -122,7 +122,7 @@ pub fn check(
     // The checks below ask about each exact global and its versioned
     // spellings: answer those from one parallel scan, which finds them by
     // length instead of hashing and sorting every lazy definition.
-    let expected: FxHashSet<Vec<u8>> = if script.lld {
+    let expected: FxHashSet<Vec<u8>> = if script.lld || strict {
         (script.exact_globals())
             .flat_map(|(name, version, _)| {
                 let versioned = version.into_iter().flat_map(move |version| {
@@ -168,7 +168,7 @@ pub fn check(
     };
     let has = |name: &[u8]| {
         resolution.lookup(name).is_some_and(|g| defined(g.def))
-            || (script.lld && lazy_definition(name) != LazyDefinition::Absent)
+            || ((script.lld || strict) && lazy_definition(name) != LazyDefinition::Absent)
     };
     // A plain reference can have its own global ID. Its winning versioned
     // spelling, including hidden definitions, owns the version-script policy.
@@ -185,7 +185,7 @@ pub fn check(
     };
     let plain = |name: &[u8]| {
         resolution.lookup_idx(name).is_some_and(|id| defined(resolution.globals[id.index()].def) && !explicit(id, name))
-            || (script.lld && lazy_definition(name) == LazyDefinition::Plain)
+            || ((script.lld || strict) && lazy_definition(name) == LazyDefinition::Plain)
     };
     if !strict && !script.lld {
         return Ok(());
@@ -285,18 +285,41 @@ pub fn check(
             all_cpp.insert(name);
         }
     }
-    if cpp && script.lld {
+    if cpp && (script.lld || strict) {
+        // In GNU mode this list contains only prevailing claimed IR definitions.
         for &name in &resolution.lazy_definitions {
             // Only @@ supplies a plain lazy alias. A nondefault @ spelling
             // remains literal until its member is extracted, as in LLD.
-            let base = default_version_base(name).unwrap_or(name);
-            let demangled = bald_demangle::llvm(base);
+            let gnu_at = (!script.lld).then(|| name.iter().position(|&b| b == b'@')).flatten();
+            let base = gnu_at.map_or_else(|| default_version_base(name).unwrap_or(name), |at| &name[..at]);
+            let demangled = if script.lld { bald_demangle::llvm(base) } else { bald_demangle::gnu(base) };
             let Some(&demangled) = exact.get(demangled.as_ref().map_or(base, |name| name.as_bytes())) else {
                 continue;
             };
             all_cpp.insert(demangled);
+            if let Some(at) = gnu_at {
+                let version = &name[at..];
+                let version = &version[version.iter().position(|&b| b != b'@').unwrap_or(version.len())..];
+                for (index, node) in script.nodes.iter().enumerate() {
+                    if node.name().is_some_and(|name| AsRef::<[u8]>::as_ref(name) == version) {
+                        assigned_cpp[index].insert(demangled);
+                    }
+                }
+                continue;
+            }
             if base.len() != name.len() {
                 versioned_cpp.insert(demangled);
+                continue;
+            }
+            if !script.lld {
+                let node = match script.classify(base) {
+                    Some(ExportVersion::Node(node)) => Some(node),
+                    Some(ExportVersion::Base) if script.nodes[0].name.is_none() => Some(0),
+                    _ => None,
+                };
+                if let Some(node) = node {
+                    assigned_cpp[node].insert(demangled);
+                }
                 continue;
             }
             for (index, node) in script.nodes.iter().enumerate() {

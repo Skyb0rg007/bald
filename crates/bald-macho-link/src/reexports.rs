@@ -35,6 +35,7 @@ pub(crate) fn plan<'a>(request: Request<'a>, imports: &mut FxHashSet<NameId>) ->
     let from_dylib = |id: &NameId| {
         !globals.contains_key(id)
             && !commons.contains_key(id)
+            && (opts.lto_hidden_definitions.is_empty() || !opts.lto_hidden_definitions.contains(&names[*id]))
             && import_ordinal.get(&canonical(id)).is_some_and(|ordinal| ordinal.raw() > 0)
     };
     let plain = |patterns: Option<&'a [BytePattern]>| {

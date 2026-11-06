@@ -44,16 +44,24 @@ pub fn finish_xlink(
     // The MinGW driver implicitly adds /DEBUG:DWARF, adjusted by -s/-S.
     state.pe.debug_dwarf = !state.common.strip_all && !state.common.strip_debug;
     state.pe.debug_symtab = !state.common.strip_all && (state.pe.pdb.is_none() || state.common.strip_debug);
-    for option in options {
-        let debug = option
-            .split(':')
-            .next()
-            .is_some_and(|key| key.trim_start_matches(['/', '-']).eq_ignore_ascii_case("debug"));
-        forward_options(vec![option], state, diagnostics, flags)?;
-        if debug {
-            state.common.strip_all = !state.pe.debug_dwarf && !state.pe.debug_symtab;
-            state.common.strip_debug = !state.pe.debug_dwarf && state.pe.debug_symtab;
-        }
+    let options = if options.iter().any(|option| option.starts_with('@')) {
+        let expanded = bald_response::Arguments::from_lld_link_options(&options)?;
+        let hash = expanded
+            .iter()
+            .flat_map(|option| option.bytes().chain([0]))
+            .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3));
+        state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ hash;
+        expanded.iter().map(str::to_owned).collect()
+    } else {
+        options
+    };
+    let debug = options.iter().any(|option| {
+        option.split(':').next().is_some_and(|key| key.trim_start_matches(['/', '-']).eq_ignore_ascii_case("debug"))
+    });
+    forward_options(options, state, diagnostics, flags)?;
+    if debug {
+        state.common.strip_all = !state.pe.debug_dwarf && !state.pe.debug_symtab;
+        state.common.strip_debug = !state.pe.debug_dwarf && state.pe.debug_symtab;
     }
     Ok(())
 }

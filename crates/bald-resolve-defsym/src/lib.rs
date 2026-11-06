@@ -66,7 +66,7 @@ pub fn default_bounds<'link>(
 ) -> DefaultBounds {
     let mut names = vec![b"_edata".as_slice(), b"__bss_start", b"_end"];
     match machine {
-        183 => names.extend([b"__bss_start__".as_slice(), b"__bss_end__", b"_bss_end__", b"__end__"]),
+        40 | 183 => names.extend([b"__bss_start__".as_slice(), b"__bss_end__", b"_bss_end__", b"__end__"]),
         243 => names.extend([b"__DATA_BEGIN__".as_slice(), b"__SDATA_BEGIN__", b"__BSS_END__", b"__global_pointer$"]),
         _ => {}
     }

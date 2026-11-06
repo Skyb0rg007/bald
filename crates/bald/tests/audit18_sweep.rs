@@ -51,3 +51,60 @@ fn xlink_response_file_is_expanded_like_an_lld_link_argument() {
     assert!(reference.status.success(), "reference: {}", stderr(&reference));
     assert!(bald.status.success(), "bald does not expand the --Xlink response file: {}", stderr(&bald));
 }
+
+/// A changed response option must invalidate a warm native PE link with identical argv.
+#[test]
+fn xlink_response_option_changes_invalidate_incremental_cache() {
+    if !tools() {
+        eprintln!("skipping: clang or llvm-readobj missing");
+        return;
+    }
+    let t = P::new();
+    std::fs::write(t.path("main.c"), "int e1(void) { return 0; }\n").unwrap();
+    run(Command::new("clang")
+        .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "main.c", "-o", "main.o"])
+        .current_dir(t.dir.path()));
+    let link = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let cache = t.path("warm.cache");
+    let header_subsystem = |name| {
+        let bytes = std::fs::read(t.path(name)).unwrap();
+        let pe = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
+        assert_eq!(&bytes[pe..pe + 4], b"PE\0\0");
+        let field = pe + 4 + 20 + 68;
+        u16::from_le_bytes(bytes[field..field + 2].try_into().unwrap())
+    };
+    // Repeating each state warms the cache; every candidate invocation below has identical argv.
+    for (subsystem, expected) in [("console", 3), ("console", 3), ("windows", 2), ("windows", 2)] {
+        std::fs::write(t.path("options.rsp"), format!("/subsystem:{subsystem}\n")).unwrap();
+        let reference = Command::new(reference_lld_path(Flavor::LdLld))
+            .args(["-m", "i386pep", "-e", "e1", "-o", "reference.exe", "main.o", "--Xlink=@options.rsp"])
+            .current_dir(t.dir.path())
+            .output()
+            .unwrap();
+        assert!(reference.status.success(), "reference: {}", stderr(&reference));
+        assert_eq!(header_subsystem("reference.exe"), expected, "reference {subsystem}");
+        let bald = Command::new(&link)
+            .args([
+                "--no-fork",
+                "--threads=1",
+                "--stats",
+                "--incremental",
+                "-m",
+                "i386pep",
+                "-e",
+                "e1",
+                "-o",
+                "warm.exe",
+                "main.o",
+                "--Xlink=@options.rsp",
+            ])
+            .env("BALD_CACHE", &cache)
+            .current_dir(t.dir.path())
+            .output()
+            .unwrap();
+        assert!(bald.status.success(), "cached {subsystem}: {}", stderr(&bald));
+        assert!(t.path("warm.cache.pe-incr").is_file(), "native PE incremental state was not created");
+        assert_eq!(header_subsystem("warm.exe"), expected, "cached {subsystem}: {}", stderr(&bald));
+    }
+}
