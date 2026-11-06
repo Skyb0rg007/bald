@@ -54,6 +54,7 @@ fn gnu_empty_data_moves_real_bss_but_keeps_logical_bounds() {
     for flags in [
         vec!["-Tdata=0x20000000"],
         vec!["-Tdata=0x20000003"],
+        vec!["-Tdata=0x10000"],
         vec!["--section-start=.data=0x20000000", "-Tbss=0x30000000"],
     ] {
         compare(&source, &flags, false);

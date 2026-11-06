@@ -187,6 +187,8 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub lld: bool,
     pub ldata_segment: Option<u64>,
     pub bss_placed: bool,
+    /// An empty default description passed an explicit address to a successor.
+    pub empty_data_placed: bool,
     pub empty_data_cursor: bald_layout_user_placement::empty_data::Cursor,
     pub empty_data_alignment: u64,
     pub empty_data_skew: bool,
@@ -220,6 +222,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         lld,
         ldata_segment,
         bss_placed,
+        empty_data_placed,
         empty_data_cursor,
         empty_data_alignment,
         empty_data_skew,
@@ -301,19 +304,24 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         });
     let live_bss = bss.is_some_and(|s| s.size != 0)
         || arch.is_riscv() && by_name.get(b".sbss".as_slice()).is_some_and(|id| outsecs[*id].size != 0);
-    let virtual_empty_data = empty_data && !lld && script.is_none() && (bss_placed || !live_bss);
+    let virtual_empty_data = empty_data && !lld && script.is_none();
     if virtual_empty_data {
-        // Empty -Tdata descriptions move their successor, not the preceding
-        // _edata assignment. A zero-size output may still have address zero.
-        (file_backed_end, bss_start) = empty_data_cursor.bounds(
+        let logical = empty_data_cursor.bounds(
             file_backed_end.max(relro_range.1),
             file.map_or(0, |s| s.perm_for(false)),
             bss.map_or(1, |s| s.align),
         );
-    } else if empty_data && !lld && script.is_none() {
-        // A real BSS run has already established the writable cursor,
-        // including RISC-V's earlier .sbss contributions.
-        file_backed_end = bss_start;
+        if live_bss && !bss_placed && !empty_data_placed {
+            // DATA_SEGMENT_END can replay the real writable run earlier than
+            // the virtual cursor. Its bounds must still include all BSS,
+            // including RISC-V's preceding .sbss. Keep valid data skew before
+            // an aligned BSS start, rather than rounding _edata up to BSS.
+            file_backed_end = logical.0.min(bss_start);
+        } else {
+            // An explicitly moved successor does not move the preceding
+            // logical _edata and __bss_start assignments.
+            (file_backed_end, bss_start) = logical;
+        }
     } else if empty_data {
         file_backed_end = by_name.get(b".data1".as_slice()).or_else(|| by_name.get(b".data".as_slice())).map_or(
             bss_start,

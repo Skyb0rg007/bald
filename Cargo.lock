@@ -4658,6 +4658,7 @@ dependencies = [
  "bald-layout-assign-symbols",
  "bald-layout-assign-values",
  "bald-layout-bin-types",
+ "bald-layout-builtin-segments",
  "bald-layout-control",
  "bald-layout-dyn",
  "bald-layout-placement",

@@ -183,6 +183,14 @@ pub fn assign_addresses<'link>(
             .section_start
             .iter()
             .any(|(name, _)| name == ".bss" || name == ".sbss" && options.sections.arch.is_riscv()),
+        empty_data_placed: !options.sections.lld
+            && !options.sections.section_start.is_empty()
+            && !bald_layout_builtin_segments::empty_starts(
+                options.sections.section_start,
+                &layout.sections.outsecs,
+                &layout.sections.order,
+            )
+            .is_empty(),
         relro_range: (layout.image.relro_addr, layout.image.relro_addr + layout.image.relro_size),
         empty_data_cursor: bald_layout_user_placement::empty_data::Cursor::new(
             options.sections.arch,
