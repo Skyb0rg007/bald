@@ -65,6 +65,7 @@ impl<'link> PreparedLink<'link> {
             lto_undefined: Vec::new(),
             lto_ir: None,
             lazy_definitions: Vec::new(),
+            lazy_default_versions: Vec::new(),
             early_defined: None,
             undefined: Vec::new(),
             archive_counts: Vec::new(),
