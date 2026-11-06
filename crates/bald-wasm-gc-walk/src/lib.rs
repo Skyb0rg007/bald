@@ -10,6 +10,14 @@ use bald_wasm_reachability::reachability;
 use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::add_export;
 
+#[derive(Clone, Copy)]
+enum ExportSymbol {
+    Empty,
+    First(usize),
+    RetainedAlias(usize),
+}
+const _: () = assert!(std::mem::size_of::<ExportSymbol>() == std::mem::size_of::<Option<usize>>());
+
 /// Queue the symbols a live chunk references; type-index relocations are not edges.
 fn push_relocs(queue: &mut Vec<(usize, usize)>, object: &Object<'_>, oi: usize, chunk: &Chunk<'_>) {
     queue.extend(object.relocs(chunk).iter().filter(|r| !matches!(r.kind, 6 | 9)).map(|r| (oi, r.index())));
@@ -174,22 +182,35 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         // first matching alias, including symbols skipped by the root scan.
         let mut export_symbols = Vec::new();
         if !o.exports.is_empty() {
-            export_symbols.resize(o.imports.len() + o.functions.len(), None);
+            export_symbols.resize(o.imports.len() + o.functions.len(), ExportSymbol::Empty);
             for (si, symbol) in o.symbols.iter().enumerate().filter(|(_, s)| s.kind == 0) {
                 if let Some(slot) = export_symbols.get_mut(symbol.index as usize) {
-                    slot.get_or_insert(si);
+                    match slot {
+                        ExportSymbol::Empty => *slot = ExportSymbol::First(si),
+                        ExportSymbol::First(first)
+                            if !symbol.undefined()
+                                && !o.discarded(symbol)
+                                && (original_export((i, si)).is_some() || resolve((i, si)) == (i, si)) =>
+                        {
+                            *slot = ExportSymbol::RetainedAlias(*first);
+                        }
+                        ExportSymbol::First(_) | ExportSymbol::RetainedAlias(_) => {}
+                    }
                 }
             }
         }
         for (name, index) in &o.exports {
-            let Some(si) = export_symbols.get(*index as usize).copied().flatten() else {
+            let (si, retained_alias) = match export_symbols.get(*index as usize) {
+                Some(ExportSymbol::First(si)) => (*si, false),
+                Some(ExportSymbol::RetainedAlias(si)) => (*si, true),
                 // Signature recovery may remove this body and its old index.
-                continue;
+                _ => continue,
             };
             let original = original_export((i, si));
             let r = original.unwrap_or_else(|| resolve((i, si)));
-            // Only the prevailing definition contributes an explicit export name.
-            if original.is_none() && !o.symbols[si].undefined() && r != (i, si) {
+            // A losing definition contributes no name unless another alias
+            // retains its body. Such exports still bind through the first alias.
+            if !retained_alias && original.is_none() && !o.symbols[si].undefined() && r != (i, si) {
                 continue;
             }
             add_export(&mut selection.exports, (*name).to_owned(), r)?;
