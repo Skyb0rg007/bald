@@ -92,10 +92,15 @@ pub fn compute_rooted(
     let mut definitions = graph::definitions(objects, object_names, names);
     definitions.add_aliases(aliases, names);
     graph::add_objc_dispatcher(&mut definitions, objects, object_names, names);
-    let (roots, commons, private_common) =
+    let (mut roots, commons, private_common) =
         roots::collect(objects, root_candidates, globals, &definitions, names, object_names);
     let taken = not_taken(names.len());
     for name in commons {
+        // A tentative public definition can have a hidden section override.
+        // Marking the name taken must also enqueue that selected definition.
+        if let Some(atoms) = definitions.get(name.index()) {
+            roots.extend_from_slice(atoms);
+        }
         taken[name.index()].store(true, Ordering::Relaxed);
     }
     for candidate in root_candidates {

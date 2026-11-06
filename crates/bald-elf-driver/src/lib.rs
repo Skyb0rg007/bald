@@ -299,6 +299,10 @@ fn link_full<'arg: 'link, 'link>(
     // into the input list); then parse everything in parallel.
     timer.phase("startup");
     input_context.storage().classify_gc_names(args.elf.layout.gc_sections);
+    if let Some(script) = args.elf.dynamic.version_script.as_ref().filter(|script| script.classifies_by_name()) {
+        let script = script.clone();
+        input_context.storage().classify_names(Box::new(move |name| script.class_code(name)));
+    }
     input_context.storage().validate_lld_inputs(args.elf.linking.ld_lld);
     let _compact_arena = compact_wide_arena
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))

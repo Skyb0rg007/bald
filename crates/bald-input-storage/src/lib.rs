@@ -34,6 +34,13 @@ impl LinkStorage {
         self.parse.gc_names.store(enabled, Ordering::Relaxed);
     }
     #[inline]
+    /// Classify each defined global's name at parse; see `ParsePolicy::name_classes`.
+    pub fn classify_names(&self, classifier: bald_input_policy::NameClassifier) {
+        let _ = self.parse.name_classes.set(classifier);
+    }
+    pub fn name_classifier(&self) -> Option<&bald_input_policy::NameClassifier> {
+        self.parse.name_classes.get()
+    }
     pub fn gc_names_enabled(&self) -> bool {
         self.parse.gc_names.load(Ordering::Relaxed)
     }

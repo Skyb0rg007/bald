@@ -17,7 +17,13 @@ pub struct ParsePolicy {
     pub lld: AtomicBool,
     pub relocatable_lto: AtomicBool,
     pub native_names: OnceLock<Mutex<Vec<bald_input_origin::native::Registration>>>,
+    /// The link's name classifier (its version script's), applied to each
+    /// defined global while parse has its name in cache.
+    pub name_classes: OnceLock<NameClassifier>,
 }
+
+/// A name's version-script class as a nonzero code (see `bald_version_script`).
+pub type NameClassifier = Box<dyn Fn(&[u8]) -> u32 + Send + Sync>;
 
 /// OS- and processor-specific symbol bindings remain valid extensions.
 #[inline]

@@ -553,7 +553,7 @@ pub fn assign_addresses<'link>(
     if prep.emit_symtab
         && let Some(script) = options.version_script
     {
-        localize_script_records(&mut global_records, resolution, script);
+        localize_script_records(&mut global_records, files, resolution, script);
     }
     if let Some(dynamic) = layout.synthetic.dyn_info.as_ref() {
         bald_layout_assign_records::imported_version_names(&mut global_records, dynamic, storage);

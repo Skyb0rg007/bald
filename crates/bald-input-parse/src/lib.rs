@@ -357,11 +357,8 @@ fn reject_slim_lto(
     has_lto: bool,
     allow_slim_lto: bool,
 ) -> Result<()> {
-    // GCC slim LTO objects (default -flto) carry only intermediate
-    // representation — the __gnu_lto_slim marker means there is no
-    // machine code to link. Erroring beats silently linking an object
-    // whose every function is missing. (Fat LTO objects lack the marker
-    // and link fine via their machine-code sections.)
+    // GCC slim LTO has no machine code: reject __gnu_lto_slim rather than silently lose functions.
+    // Fat LTO lacks this marker and remains linkable through its machine-code sections.
     if !allow_slim_lto
         && has_lto
         && symbols.symbols.iter().any(|s| c_str(symbols.strtab, s.st_name) == b"__gnu_lto_slim")
@@ -380,9 +377,8 @@ fn lookup_cache<'link>(
     symbols: SymbolTables<'link>,
     cache_key: Option<Key<'link>>,
 ) -> CacheLookup<'link> {
-    // After size, time, shape and content validation, cached global-name
-    // and COMDAT hashes skip the c_str_hash2 scans. Both paths record their
-    // tables for cache refresh by the teardown child.
+    // Validated cached global-name and COMDAT hashes skip c_str_hash2 scans;
+    // both paths record tables for cache refresh by the teardown child.
     let mut tables = None;
     let mut probe = 0u64;
     if let Some(key) = cache_key
@@ -412,10 +408,8 @@ fn global_symbol_metadata<'link>(
     lookup: CacheLookup<'link>,
     prehashed_globals: Option<&'link [GsymMeta]>,
 ) -> &'link [GsymMeta] {
-    // Name-length + deterministic route + keyed identity hash for every
-    // global. Build this before COMDAT decoding: most group signatures
-    // name a global symbol, so their metadata can be reused instead of
-    // scanning and hashing the same long mangled name twice.
+    // Compute every global's name length, deterministic route and keyed identity before COMDAT decoding.
+    // Most group signatures name globals, so reuse this metadata to avoid hashing long names twice.
     if symbols.symbols.len() <= symbols.first_global {
         return &[];
     }
@@ -441,6 +435,28 @@ fn global_symbol_metadata<'link>(
         };
     }
     m
+}
+/// Classify defined globals under the version script while names are cached, avoiding later name reads.
+/// Empty without a classifier.
+fn version_codes<'link>(storage: &'link LinkStorage, symbols: SymbolTables<'link>, meta: &[GsymMeta]) -> &'link [u32] {
+    let Some(classify) = storage.name_classifier() else {
+        return &[];
+    };
+    let globals = &symbols.symbols[symbols.first_global.min(symbols.symbols.len())..];
+    if globals.is_empty() || meta.len() != globals.len() {
+        return &[];
+    }
+    let codes = storage.with_arena(|arena| arena.slice_zeroed::<u32>(globals.len()));
+    for ((code, symbol), meta) in codes.iter_mut().zip(globals).zip(meta) {
+        if symbol.st_shndx == bald_elf_types::SHN_UNDEF || meta.len == 0 {
+            continue;
+        }
+        let start = symbol.st_name as usize;
+        if let Some(name) = symbols.strtab.get(start..start + meta.len as usize) {
+            *code = classify(name);
+        }
+    }
+    codes
 }
 #[expect(clippy::too_many_arguments, reason = "COMDAT parsing needs nine independent table views and policies")]
 fn parse_comdat_tables<'link>(
@@ -551,10 +567,8 @@ fn parse_comdat_tables<'link>(
         signatures: &sig_out[..n.min(sig_out.len())],
     })
 }
-/// Each group's copied member bytes, for live-size estimates after COMDAT
-/// dedup that would otherwise re-read every losing member's header. Any
-/// member shared between groups (or listed twice) makes the whole file
-/// unknown: a mask counts such a section once.
+/// Copy group-member bytes for post-dedup live-size estimates without rereading losing headers.
+/// Repeated members make the file estimate unknown, since a mask counts each section once.
 fn comdat_group_bytes<'link>(
     storage: &'link LinkStorage,
     sections: &[Shdr],
@@ -617,8 +631,7 @@ fn section_name_lengths<'link>(
         }
     }
 }
-/// Parse one object, already arena-boxed: constructing in place spares each
-/// caller moves of the wide `ObjectFile` through result rewraps.
+/// Parse an arena-boxed object in place, avoiding moves of the wide `ObjectFile` through result rewraps.
 fn object_parse_impl<'link>(
     storage: &'link LinkStorage,
     name: &'link str,
@@ -668,6 +681,7 @@ fn object_parse_impl<'link>(
     };
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(storage, name_hash_keys, symbols, lookup, options.prehashed_globals);
+    let version_codes = version_codes(storage, symbols, gsym_meta);
     let comdats = parse_comdat_tables(
         storage,
         name_hash_keys,
@@ -785,6 +799,7 @@ fn object_parse_impl<'link>(
             has_merge_symbol: symbols.has_merge_symbol,
             may_have_link_order,
             unknown_alloc_type,
+            version_codes,
             versioned_globals: bald_byte_search::find(b'@', symbols.strtab).is_some(),
             decompressed,
         })
