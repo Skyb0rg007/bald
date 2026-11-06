@@ -455,6 +455,28 @@ impl VersionScript {
     pub fn classify(&self, name: &[u8]) -> Option<ExportVersion> {
         self.classify_with(name, false, true, true)
     }
+    /// Whether `classify` reads only the name's bytes, cheaply enough to run
+    /// on every defined global at parse: no C++ patterns to demangle for.
+    pub fn classifies_by_name(&self) -> bool {
+        !self.has_cpp
+    }
+    /// `classify` as a nonzero code: 1 hidden, 2 base, 3 + node.
+    pub fn class_code(&self, name: &[u8]) -> u32 {
+        match self.classify(name) {
+            None => 1,
+            Some(ExportVersion::Base) => 2,
+            Some(ExportVersion::Node(node)) => u32::try_from(node + 3).unwrap_or(0),
+        }
+    }
+    /// A `class_code`, or `None` for 0 (unknown).
+    pub fn decode_class(code: u32) -> Option<Option<ExportVersion>> {
+        match code {
+            0 => None,
+            1 => Some(None),
+            2 => Some(Some(ExportVersion::Base)),
+            node => Some(Some(ExportVersion::Node(node as usize - 3))),
+        }
+    }
     /// Classify only names explicitly matched by the script.
     pub fn classify_explicit(&self, name: &[u8], accelerate: bool) -> Option<ExportVersion> {
         self.classify_with(name, accelerate, false, true)

@@ -188,11 +188,30 @@ pub fn alias_records(records: &mut GlobalRecords<'_>, resolution: &Resolution<'_
 /// Mark the definitions the version script localizes `STB_LOCAL`.
 pub fn localize_script_records(
     records: &mut GlobalRecords<'_>,
+    files: &[bald_input_types::FileRef<'_>],
     resolution: &bald_resolve_types::Resolution<'_>,
     script: &bald_version_script::VersionScript,
 ) {
     use rayon::prelude::*;
     let globals = &resolution.globals;
+    // Parse classified each defined global by its name; a definition in an
+    // object without versioned names is spelled exactly as its global.
+    let parsed = |index: usize| {
+        let Definition::Section(origin) = globals[index].def else {
+            return None;
+        };
+        let file = &files[origin.file.index()];
+        let at = origin.sym.index().checked_sub(file.first_global)?;
+        let code = file.version_codes.get(at).copied().filter(|_| !file.versioned_globals)?;
+        bald_version_script::VersionScript::decode_class(code)
+    };
+    let classify = |index: usize, name: &[u8]| match parsed(index) {
+        Some(class) => {
+            debug_assert_eq!(class, script.classify_global(globals, index, name, false));
+            class
+        }
+        None => script.classify_global(globals, index, name, false),
+    };
     let localize = |index: usize, symbol: &mut Sym, name: &[u8]| {
         if !symbol.is_undef()
             && !resolution
@@ -203,7 +222,7 @@ pub fn localize_script_records(
                 && matches!(globals[index].def, Definition::LinkerDefined)
                 && bald_resolve_types::start_stop_suffix(name).is_some())
             && !matches!(globals[index].def, Definition::Absolute { version_name: true, .. })
-            && script.classify_global(globals, index, name, false).is_none()
+            && classify(index, name).is_none()
         {
             symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
         }

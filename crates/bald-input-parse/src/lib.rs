@@ -434,6 +434,29 @@ fn global_symbol_metadata<'link>(
     }
     m
 }
+/// Each defined global's class under the storage's name classifier (the
+/// version script), while parse still has the names in cache: later passes
+/// over millions of globals then need no name. Empty without a classifier.
+fn version_codes<'link>(storage: &'link LinkStorage, symbols: SymbolTables<'link>, meta: &[GsymMeta]) -> &'link [u32] {
+    let Some(classify) = storage.name_classifier() else {
+        return &[];
+    };
+    let globals = &symbols.symbols[symbols.first_global.min(symbols.symbols.len())..];
+    if globals.is_empty() || meta.len() != globals.len() {
+        return &[];
+    }
+    let codes = storage.with_arena(|arena| arena.slice_zeroed::<u32>(globals.len()));
+    for ((code, symbol), meta) in codes.iter_mut().zip(globals).zip(meta) {
+        if symbol.st_shndx == bald_elf_types::SHN_UNDEF || meta.len == 0 {
+            continue;
+        }
+        let start = symbol.st_name as usize;
+        if let Some(name) = symbols.strtab.get(start..start + meta.len as usize) {
+            *code = classify(name);
+        }
+    }
+    codes
+}
 #[expect(clippy::too_many_arguments, reason = "COMDAT parsing needs nine independent table views and policies")]
 fn parse_comdat_tables<'link>(
     storage: &'link LinkStorage,
@@ -660,6 +683,7 @@ fn object_parse_impl<'link>(
     };
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(storage, name_hash_keys, symbols, lookup, options.prehashed_globals);
+    let version_codes = version_codes(storage, symbols, gsym_meta);
     let comdats = parse_comdat_tables(
         storage,
         name_hash_keys,
@@ -777,6 +801,7 @@ fn object_parse_impl<'link>(
             has_merge_symbol: symbols.has_merge_symbol,
             may_have_link_order,
             unknown_alloc_type,
+            version_codes,
             versioned_globals: bald_byte_search::find(b'@', symbols.strtab).is_some(),
             decompressed,
         })
