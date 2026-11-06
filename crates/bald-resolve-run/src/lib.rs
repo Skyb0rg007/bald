@@ -590,6 +590,7 @@ pub fn resolve_finish<'link>(
         script_sections: None,
         cross_ref_sections: None,
         lazy_definitions: Vec::new(),
+        lazy_default_versions: Vec::new(),
         name_hash_keys,
         file_globals,
         shards,

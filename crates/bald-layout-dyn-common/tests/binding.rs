@@ -19,6 +19,7 @@ fn resolution<'a>(keys: &'a NameHashKeys, definition: Definition, visibility: u8
     Resolution {
         lld_symbol_ranks: Vec::new(),
         lazy_definitions: Vec::new(),
+        lazy_default_versions: Vec::new(),
         name_hash_keys: keys,
         globals: vec![global],
         file_globals: Vec::new(),

@@ -342,6 +342,9 @@ impl GsymMeta {
     pub const NATIVE_PLUGIN_SUMMARY: u32 = 1 << 12;
     /// First global row marks a materialized native payload's original scan boundary.
     pub const NATIVE_PLUGIN_OBJECT: u32 = 1 << 13;
+    /// First archive-summary row: some name in the member's string table
+    /// holds `@`. Without it, no member definition is versioned.
+    pub const MEMBER_NAMES_HOLD_AT: u32 = 1 << 16;
 }
 /// Shared width of the name-route partitions used by resolution and COMDAT.
 pub const NAME_SHARDS: usize = 16;

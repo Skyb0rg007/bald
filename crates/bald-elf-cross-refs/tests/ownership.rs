@@ -40,6 +40,7 @@ fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resolutio
         script_sections: None,
         cross_ref_sections: None,
         lazy_definitions: Vec::new(),
+        lazy_default_versions: Vec::new(),
     }
 }
 

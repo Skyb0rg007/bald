@@ -413,6 +413,9 @@ pub struct Resolution<'link> {
     /// LLD parse-time global insertion ranks, independent of reference rewriting.
     pub lld_symbol_ranks: Vec<usize>,
     pub lazy_definitions: Vec<&'link [u8]>,
+    /// The lazy definitions that may spell a default version (`name@@V`):
+    /// only these can be another name's versioned alias.
+    pub lazy_default_versions: Vec<&'link [u8]>,
     /// Key material shared with parse-time metadata and this link's cache.
     pub name_hash_keys: &'link NameHashKeys,
     pub globals: Vec<Global<'link>>,
