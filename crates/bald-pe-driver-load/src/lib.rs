@@ -757,7 +757,7 @@ pub fn load<'link>(
                         datas.push(object);
                     }
                 }
-                extraction_cache.reset();
+                extraction_cache.reset_after_lto(&objects, &imports, |data| !lto.is_summary(data));
                 eager_entry_definitions = None;
                 timer.phase("pe-lto");
                 continue;

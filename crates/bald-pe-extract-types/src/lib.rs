@@ -113,6 +113,8 @@ pub struct ExtractionCache<'a> {
     /// Validated identical native COFF bytes; distinct files retain their identities.
     pub same_bytes: rustc_hash::FxHashMap<usize, usize>,
     pub eager_imports: Vec<coff_archive::ShortImport>,
+    /// Committed before codegen: later generated definitions cannot unload them.
+    pub retained_native_members: Vec<((usize, u64), ParsedCoff<'a>)>,
     pub names: ArchiveNames<'a>,
     pub indexed_inputs: usize,
     pub object_slots: Vec<usize>,
@@ -132,18 +134,42 @@ pub struct ExtractionCache<'a> {
     pub rewrite_member: Option<&'a MemberRewrite<'a>>,
 }
 
-impl ExtractionCache<'_> {
+impl<'a> ExtractionCache<'a> {
     /// Restart resolution after adding synthetic inputs or replacing codegen.
-    /// Retain immutable input policy; rebuild every index and binding history.
+    /// Retain input policy and members committed by codegen; rebuild indexes.
     pub fn reset(&mut self) {
         *self = Self {
             archive_origins: self.archive_origins.clone(),
             scan_groups: self.scan_groups.clone(),
             same_bytes: self.same_bytes.clone(),
             eager_imports: self.eager_imports.clone(),
+            retained_native_members: self.retained_native_members.clone(),
             rewrite_member: self.rewrite_member,
             ..Self::default()
         };
+    }
+    pub fn reset_after_lto(
+        &mut self,
+        objects: &[ParsedCoff<'a>],
+        imports: &[coff_archive::ShortImport],
+        native: impl Fn(&[u8]) -> bool,
+    ) {
+        // This join runs only after successful codegen. Speculative parses
+        // never match an Arc in the extractor's actual ordered result.
+        let selected: rustc_hash::FxHashSet<_> =
+            objects.iter().filter(|o| native(o.data)).map(|o| Arc::as_ptr(o) as usize).collect();
+        let locations: rustc_hash::FxHashMap<_, _> = self
+            .objects
+            .iter()
+            .filter(|(loc, o)| loc.1 != u64::MAX && selected.contains(&(Arc::as_ptr(o) as usize)))
+            .map(|(loc, o)| (Arc::as_ptr(o) as usize, *loc))
+            .collect();
+        self.retained_native_members = objects
+            .iter()
+            .filter_map(|o| locations.get(&(Arc::as_ptr(o) as usize)).map(|loc| (*loc, self.objects[loc].clone())))
+            .collect();
+        self.eager_imports = imports.to_vec();
+        self.reset();
     }
 }
 

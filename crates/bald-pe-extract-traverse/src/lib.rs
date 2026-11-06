@@ -3,6 +3,7 @@ use bald_archive_extract as archive_extract;
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
 use rayon::prelude::*;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bald_pe_driver_lto::lto;
@@ -30,6 +31,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         names,
         scan_groups,
         eager_imports,
+        retained_native_members,
         object_slots,
         definers: ar_index,
         definer_ranks,
@@ -60,10 +62,23 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     let keyed: Vec<_> =
         objects.iter().zip(object_slots.iter()).map(|(object, &slot)| (object.as_ref(), (slot, u64::MAX))).collect();
     let mut summaries = cached_archive_symbols_all(&keyed, names, symbol_cache, exports.gnu);
+    let eager_count = summaries.len();
+    let slots: Cow<'_, [usize]> = if retained_native_members.is_empty() {
+        Cow::Borrowed(object_slots)
+    } else {
+        let mut slots = object_slots.clone();
+        for (loc, object) in retained_native_members.iter() {
+            cached_objects.insert(*loc, object.clone());
+            summaries.push(cached_archive_symbols(object, *loc, names, symbol_cache, exports.gnu));
+            slots.push(loc.0);
+            objects.push(object.clone());
+        }
+        Cow::Owned(slots)
+    };
     // GNU ld treats a weak external as no definition and pulls a member that
     // defines the name; only lld-link lets the alias keep the member out.
     let weak_defined =
-        if !exports.gnu { weak_definitions(&objects, &summaries, object_slots, ar_index, names) } else { Vec::new() };
+        if !exports.gnu { weak_definitions(&objects, &summaries, &slots, ar_index, names) } else { Vec::new() };
     phase("pe-archive-names");
     // A command-line local export is the same liveness root as an embedded
     // `.drectve` export. Forwarders name another DLL and therefore pull no
@@ -87,10 +102,9 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     // location and the triggering claim across outer fixpoint rounds, or the
     // same lying member is appended again each time extraction restarts.
     let mut loaded_archive_members: rustc_hash::FxHashSet<(usize, u64)> =
-        imports.iter().map(|import| import.member).collect();
+        imports.iter().map(|import| import.member).chain(retained_native_members.iter().map(|(loc, _)| *loc)).collect();
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
     let mut previous_state: Option<archive_extract::IdState> = None;
-    let eager_count = summaries.len();
     let keep_out: rustc_hash::FxHashSet<usize> =
         (weak_defined.iter().copied()).chain(import_ids.iter().flat_map(|&(public, slot)| [public, slot])).collect();
     // Generated objects (`<lto:N>`, `<auto-import>`) stand for definitions
@@ -101,13 +115,12 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             if generated { 0 } else { slot }
         })
         .collect();
-    let gnu = exports
-        .gnu
-        .then(|| gnu::Providers::new(paths, scan_groups, archives, names, &summaries, object_slots, ar_index));
+    let gnu =
+        exports.gnu.then(|| gnu::Providers::new(paths, scan_groups, archives, names, &summaries, &slots, ar_index));
     let initial_definers = gnu.as_ref().map(|g| g.initial(ar_index));
     let command_line_roots = command_line::roots(
         command_line::Inputs {
-            summaries: &summaries,
+            summaries: &summaries[..eager_count],
             slots: object_slots,
             definition_slots: &definition_slots,
             definers: initial_definers.as_deref().unwrap_or(ar_index),

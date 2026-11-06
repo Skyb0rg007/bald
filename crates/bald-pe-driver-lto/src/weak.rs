@@ -1,7 +1,9 @@
 //! COFF's IR weak definitions replace native weak externals before codegen.
 use anyhow::Result;
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId};
+use bald_coff_types::{
+    IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Default)]
@@ -33,7 +35,11 @@ impl Selection {
                     strong.insert(name);
                 } else if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     && let Some((target, _)) = object.weak_external(SymbolId::from_usize_unchecked(index))
-                    && object.symbols[target.index()].section_number > 0
+                    // An optional native declaration may use absolute zero
+                    // as its fallback; a real IR weak definition replaces it.
+                    && (object.symbols[target.index()].section_number > 0
+                        || object.symbols[target.index()].section_number == IMAGE_SYM_ABSOLUTE
+                            && object.symbols[target.index()].value == 0)
                 {
                     self.losers.entry(object.data.as_ptr() as usize).or_default().push((index, target.index()));
                 }
