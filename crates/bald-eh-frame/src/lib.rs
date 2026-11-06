@@ -208,6 +208,20 @@ pub fn collect_with_policy<'link>(
     Ok(eh)
 }
 
+/// Whether the FDE at `record` covers no code (`pc_range` zero): an empty
+/// function, or GCC's zero-length `.cold` part, starts where the next does.
+fn empty_range(data: &[u8], record: usize, pc_enc: u8, elf32: bool) -> bool {
+    let size = match pc_enc & 0x0f {
+        0 if elf32 => 4,
+        0 => 8,
+        0x02 | 0x0a => 2,
+        0x03 | 0x0b => 4,
+        0x04 | 0x0c => 8,
+        _ => return false,
+    };
+    data.get(record + 8 + size..record + 8 + 2 * size).is_some_and(|range| range.iter().all(|&byte| byte == 0))
+}
+
 /// FDEs whose function shares another FDE's address in an empty section's
 /// group, known from placements before addresses: with function sections an
 /// empty function (an unreachable body) starts where the next one does, and
@@ -222,9 +236,9 @@ fn aliased_fdes<'link>(
     use rayon::prelude::*;
     // Each FDE's (output section, offset), and whether it describes an empty section.
     let location = |frag: &Frag| -> Result<Option<((usize, u64), bool)>> {
-        if !matches!(frag.kind, FragKind::Fde { .. }) {
+        let FragKind::Fde { pc_enc, .. } = frag.kind else {
             return Ok(None);
-        }
+        };
         let section = frag.section;
         let obj = &files[section.file().index()];
         if obj.elf32 {
@@ -248,7 +262,8 @@ fn aliased_fdes<'link>(
         let Some(output) = placement.out_sec.output_section() else {
             return Ok(None);
         };
-        let empty = files[target.file().index()].sections[target.section().index()].sh_size == 0;
+        let empty = files[target.file().index()].sections[target.section().index()].sh_size == 0
+            || empty_range(obj.section_bytes(section.section().index())?, frag.in_off as usize, pc_enc, false);
         Ok(Some(((output.index(), placement.offset.wrapping_add(value).wrapping_add(r.r_addend as u64)), empty)))
     };
     let locations: Vec<Option<((usize, u64), bool)>> = eh.frags.par_iter().map(location).collect::<Result<_>>()?;
@@ -691,13 +706,16 @@ fn parse_records<'link, const HEADER: bool>(
                     dropped_fde = true;
                     continue;
                 }
-                // Cheap for the usual local section symbol: flags the link
-                // for `aliased_fdes`.
+                // Cheap, from this record and the usual local section symbol:
+                // flags the link for `aliased_fdes`.
                 let symbol = r.sym() as usize;
                 if policy.lld
                     && !found.empty_target
-                    && symbol < obj.first_global
-                    && obj.sym_real_section(symbol).is_some_and(|target| obj.sections[target.index()].sh_size == 0)
+                    && (empty_range(data, pos, pc_enc, obj.elf32)
+                        || symbol < obj.first_global
+                            && obj
+                                .sym_real_section(symbol)
+                                .is_some_and(|target| obj.sections[target.index()].sh_size == 0))
                 {
                     found.empty_target = true;
                 }
