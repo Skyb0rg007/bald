@@ -40,7 +40,7 @@ struct Replay<'r, 'a> {
     member_events: Vec<Vec<u32>>,
     emitted: Vec<bool>,
     flags: Vec<u8>,
-    stack: Vec<(usize, usize, u32)>,
+    stack: Vec<(usize, usize)>,
 }
 
 /// Rank the replay with parallel passes, or `false` (leaving `table`
@@ -130,11 +130,18 @@ pub(super) fn replay<'a>(
             }
             next_member += 1;
         }
+        let deferred = names.get(epoch.names.start).is_some_and(|entry| entry.2);
         let mut from = epoch.names.start as u32;
+        if deferred {
+            runs.push(Run { member: NONE, from, to: epoch.names.end as u32 });
+            from = epoch.names.end as u32;
+        }
         for &at in events {
             if let Some(member) = replay.load(keys[at as usize], names[at as usize].1, position) {
-                runs.push(Run { member: NONE, from, to: at + 1 });
-                from = at + 1;
+                if !deferred {
+                    runs.push(Run { member: NONE, from, to: at + 1 });
+                    from = at + 1;
+                }
                 replay.expand(member, position, &mut runs);
             }
         }
@@ -222,34 +229,20 @@ impl Replay<'_, '_> {
     /// Expand `member` and everything it loads, depth first, as the serial
     /// pending stack does.
     fn expand(&mut self, member: usize, position: usize, runs: &mut Vec<Run>) {
-        self.stack.push((member, 0, 0));
-        while let Some(&(member, next, from)) = self.stack.last() {
+        runs.push(Run { member: member as u32, from: 0, to: self.member_keys[member].len() as u32 });
+        self.stack.push((member, 0));
+        while let Some((member, next)) = self.stack.pop() {
             let file = self.members[member].1;
             let symbols = &file.symbols[file.first_global..];
-            let mut loaded = None;
-            let mut cursor = next;
-            while let Some(&at) = self.member_events[member].get(cursor) {
-                cursor += 1;
-                let symbol = &symbols[at as usize];
-                let key = self.member_keys[member][at as usize];
+            for cursor in next..self.member_events[member].len() {
+                let at = self.member_events[member][cursor] as usize;
+                let symbol = &symbols[at];
+                let key = self.member_keys[member][at];
                 if let Some(found) = self.load(key, kind(symbol.is_undef(), symbol.binding() == 2), position) {
-                    loaded = Some((found, at + 1));
+                    self.stack.push((member, cursor + 1));
+                    runs.push(Run { member: found as u32, from: 0, to: self.member_keys[found].len() as u32 });
+                    self.stack.push((found, 0));
                     break;
-                }
-            }
-            let top = self.stack.len() - 1;
-            match loaded {
-                Some((found, to)) => {
-                    runs.push(Run { member: member as u32, from, to });
-                    self.stack[top] = (member, cursor, to);
-                    self.stack.push((found, 0, 0));
-                }
-                None => {
-                    let to = symbols.len() as u32;
-                    if from < to {
-                        runs.push(Run { member: member as u32, from, to });
-                    }
-                    self.stack.pop();
                 }
             }
         }
