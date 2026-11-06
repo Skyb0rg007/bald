@@ -304,7 +304,14 @@ where
         } else {
             header
         };
-        if !bald_section_class::keeps_pin(object.section_name(header), header, lld, replacing) {
+        // Constructor arrays are intrinsic roots of partial links, even
+        // when a GNU script replaces the default KEEP statements.
+        let partial_array = relocatable
+            && matches!(
+                header.sh_type,
+                bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY | bald_elf_types::SHT_PREINIT_ARRAY
+            );
+        if !partial_array && !bald_section_class::keeps_pin(object.section_name(header), header, lld, replacing) {
             continue;
         }
         if live.mark(section) {
