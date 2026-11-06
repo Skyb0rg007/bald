@@ -10,10 +10,12 @@ use bald_layout_merge_types::OutputSection;
 use bald_output_apply_types::{Job, JobGap, JobSpan, OutputRange, prefetch_job_source};
 use rayon::prelude::*;
 
+/// Check that `jobs` are in bounds and ordered without overlap and, given
+/// the inputs, that each matches its section's bytes less deletions. A
+/// writer that omits the inputs must check each job before copying it.
 pub fn validate_jobs(
     jobs: &[Job],
-    files: &[FileRef<'_>],
-    deletions: &bald_layout_placement::Deletions,
+    sources: Option<(&[FileRef<'_>], &bald_layout_placement::Deletions)>,
     output_len: usize,
 ) -> Result<()> {
     let mut consumed = 0usize;
@@ -23,6 +25,9 @@ pub fn validate_jobs(
         }
         consumed = job.output.end();
     }
+    let Some((files, deletions)) = sources else {
+        return Ok(());
+    };
     jobs.par_iter().enumerate().try_for_each(|(index, job)| -> Result<()> {
         prefetch_job_source(files, jobs, index, false);
         let object = files.get(job.section.file().index()).with_internal_context(|| {
