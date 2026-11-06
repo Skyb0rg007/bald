@@ -9853,6 +9853,7 @@ dependencies = [
  "bald-i386-tls",
  "bald-input-types",
  "bald-layout-bin-names",
+ "bald-layout-ifunc-aliases",
  "bald-layout-placement",
  "bald-output-apply-m68k",
  "bald-output-apply-sh4",

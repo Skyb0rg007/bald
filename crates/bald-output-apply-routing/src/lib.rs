@@ -241,8 +241,8 @@ impl<'a, 'data, 'link> KeptTwinCache<'a, 'data, 'link> {
         Ok(self.value)
     }
 }
-/// The loader-filled address slot of a locally bound IFUNC in a PIC x86
-/// image. Callers try the ordinary GOT-offset cache before this rare path.
+/// The loader-filled address slot of a locally bound IFUNC whose GOT
+/// references use its resolver result. Callers try ordinary GOT entries first.
 #[cold]
 pub fn ifunc_address_slot(
     obj: &ObjectFile<'_>,
@@ -255,7 +255,9 @@ pub fn ifunc_address_slot(
     let Some(ifunc) = bald_reloc_scan::ifunc_target(obj, layout.global_flags, global, target) else {
         return Ok(None);
     };
-    if (layout.lld || layout.arch.is_riscv() && !layout.pie && !layout.shared) && layout.iplt.canonical.contains(&ifunc)
+    let canonical = layout.iplt.canonical.contains(&ifunc);
+    if layout.lld && canonical
+        || !bald_layout_ifunc_aliases::resolver_got(layout.arch, layout.lld, layout.pie || layout.shared, canonical)
     {
         return Ok(None);
     }
@@ -266,7 +268,7 @@ pub fn ifunc_address_slot(
         .ok_or_else(|| anyhow::anyhow!("internal error: an IFUNC reference without an .iplt slot"))?;
     Ok(Some(layout.igot_addr.wrapping_add(slot.index() as u64 * layout.arch.word_size())))
 }
-/// The ordinary GOT offset, or an IFUNC resolver-result slot in a PIC image.
+/// The ordinary GOT offset, or an IFUNC resolver-result slot.
 #[inline(always)]
 pub fn got_addr_offset(
     obj: &ObjectFile,
@@ -281,7 +283,7 @@ pub fn got_addr_offset(
             return Ok(offset.get() as u64);
         }
     }
-    if (layout.pie || !layout.lld)
+    if (layout.pie || !layout.lld || !layout.iplt.keys.is_empty())
         && let Some(slot) = ifunc_address_slot(obj, resolution, layout, target)?
     {
         return Ok(slot.wrapping_sub(layout.got_addr));

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-ifunc-aliases = { path = "../bald-layout-ifunc-aliases" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }

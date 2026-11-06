@@ -321,7 +321,15 @@ impl RelocScan for I386 {
                         "without a base register cannot be used in a position-independent output",
                     ));
                 }
-                out.got_address(s)
+                // This image's GNU PIC IFUNC uses its existing resolver slot,
+                // even when its data-word binding remains interposable.
+                if s.cx.common.lld
+                    || !s.cx.common.pic
+                    || !s.alloc
+                    || ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target()).is_none()
+                {
+                    out.got_address(s);
+                }
             }
             // Initial-exec: a GOT slot holding the TP-relative offset,
             // filled by the loader for an imported thread-local. `@indntpoff`

@@ -28,11 +28,23 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     // In a PIC image a word or slot naming this image's own IFUNC takes the
     // resolver's answer (R_386_IRELATIVE), the canonical stub being no use
     // to a caller in another module; a GOT load reuses the `.igot` slot.
-    let ifunc = (layout.pie && matches!(rtype, R_386_32 | R_386_GOT32 | R_386_GOT32X))
-        .then(|| irelative_site(obj, resolution, (layout.global_flags, Some(layout.iplt)), target))
-        .flatten()
-        .map(|ifunc| ifunc_slot(&site, ifunc))
-        .transpose()?;
+    let ifunc = match rtype {
+        R_386_GOT32 | R_386_GOT32X
+            if !layout.lld
+                && (layout.pie || layout.shared)
+                && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0 =>
+        {
+            let global = (target.sym.index() >= obj.first_global)
+                .then(|| resolution.file_globals[job.section.file().index()][target.sym.index() - obj.first_global]);
+            bald_reloc_scan::ifunc_target(obj, layout.global_flags, global, target)
+        }
+        R_386_32 | R_386_GOT32 | R_386_GOT32X if layout.pie => {
+            irelative_site(obj, resolution, (layout.global_flags, Some(layout.iplt)), target)
+        }
+        _ => None,
+    }
+    .map(|ifunc| ifunc_slot(&site, ifunc))
+    .transpose()?;
     let imported = || layout.tls_loader_bound(obj, resolution, target);
     let tls_slot = |kind, policy| -> Result<u64> {
         let key = bald_reloc::got_target(obj, resolution, target)?;
@@ -101,18 +113,24 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
         let sym_idx = target.sym.index();
         let global = (sym_idx >= obj.first_global)
             .then(|| resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]);
+        let allocated = obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0;
         // An import's plain PLT entry (calls only) is no address the word
         // could hold: the loader fills it, as the dynamic writer decided.
         let symbol = match global {
-            Some(_) if site.symbol != 0 && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0 => {
-                match global {
-                    Some(g) if layout.global_flags[g.index()] & bald_reloc_scan::GF_BASE_REL == 0 => 0,
-                    _ => site.symbol,
-                }
-            }
+            Some(_) if site.symbol != 0 && allocated => match global {
+                Some(g) if layout.global_flags[g.index()] & bald_reloc_scan::GF_BASE_REL == 0 => 0,
+                _ => site.symbol,
+            },
             _ => site.symbol,
         };
         layout.symbolic_word(obj, resolution, job, global, symbol)
+            // GNU can bind an IFUNC's GOT locally while leaving its data
+            // words symbolic. Match the dynamic writer's retained flag pair:
+            // REL stores A here, so adding a local stub would corrupt S + A.
+            || layout.shared && allocated && global.is_some_and(|id| {
+                let mask = bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_INTERPOSABLE;
+                layout.global_flags[id.index()] & mask == mask
+            })
     };
     let symbol = if symbolic {
         0
