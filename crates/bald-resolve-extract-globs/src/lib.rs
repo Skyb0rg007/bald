@@ -8,6 +8,7 @@
 /// works in hashes: it has no names to match against, and giving it some
 /// would cost every link that never asked.
 pub fn expand<'link>(
+    lld: bool,
     undefined: &[bald_script_name::Name],
     undefined_globs: &[String],
     lazy_symbols: impl Iterator<Item = &'link [bald_input_types::LazySym<'link>]>,
@@ -18,6 +19,8 @@ pub fn expand<'link>(
     }
     let patterns: Vec<bald_symbol_pattern::Pattern> =
         undefined_globs.iter().map(|p| bald_symbol_pattern::Pattern::parse(p)).collect();
+    let ordered = lld && patterns.len() > 1;
+    let mut ranked = Vec::new();
     let mut seen: rustc_hash::FxHashSet<&[u8]> = Default::default();
     for syms in lazy_symbols {
         for sym in syms {
@@ -27,10 +30,22 @@ pub fn expand<'link>(
                 | bald_input_types::LazySym::Common(n) => *n,
                 bald_input_types::LazySym::StrongUndef(_) | bald_input_types::LazySym::WeakUndef(_) => continue,
             };
-            if patterns.iter().any(|p| p.matches(name)) && seen.insert(name) {
-                out.push(name.into());
+            if let Some(rank) = patterns.iter().position(|p| p.matches(name))
+                && seen.insert(name)
+            {
+                if ordered {
+                    ranked.push((rank, name));
+                } else {
+                    out.push(name.into());
+                }
             }
         }
+    }
+    // LLD processes each glob after reading the inputs, in option order.
+    // Stable ranking keeps archive/symbol order inside each matching option.
+    if ordered {
+        ranked.sort_by_key(|&(rank, _)| rank);
+        out.extend(ranked.into_iter().map(|(_, name)| name.into()));
     }
     out
 }

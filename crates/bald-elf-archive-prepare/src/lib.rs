@@ -266,6 +266,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         || options.reports.backrefs.is_some();
     let mut why = want_why.then_some(&mut why_records);
     let undefined = expand_undefined_globs(
+        options.roots.ld_lld,
         options.roots.undefined,
         options.roots.undefined_glob,
         population.units().iter().filter_map(P::lazy_symbols),

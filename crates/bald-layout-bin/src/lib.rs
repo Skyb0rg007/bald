@@ -176,13 +176,17 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut placements,
         incremental,
     )?;
+    // An INSERT-only script may contribute no sections and therefore no plans.
+    // Its remaining inputs still use default-layout symbol/profile ordering.
+    let ordering_scripted = scripted
+        && !(opts.lld && script_plans.is_empty() && opts.script.is_some_and(|script| script.insert().is_some()));
     let symbol_order = |outsecs: &mut _, placements: &mut [_], script_plans: &mut [_]| {
         ordering::apply_symbol_order(
             diagnostics,
             files,
             resolution,
             relocatable,
-            scripted,
+            ordering_scripted,
             opts.lld,
             if opts.lld { script_plans } else { &mut [] },
             opts.symbol_order,
@@ -218,7 +222,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             files,
             resolution,
             relocatable,
-            scripted,
+            ordering_scripted,
             if opts.lld { &mut script_plans } else { &mut [] },
             opts.call_graph_profile_sort,
             opts.call_graph_order,

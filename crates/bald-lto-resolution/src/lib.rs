@@ -519,7 +519,10 @@ fn resolve_one(
                 if options.preserve_all
                     || native.references.contains(name)
                     || native.definitions.contains_key(name)
-                    || (options.lld && exportable && native.dynamic.contains(name))
+                    || (options.lld
+                        && exportable
+                        && (native.dynamic.contains(name)
+                            || options.dynamic_list.is_some_and(|list| list.matches(name, false))))
                 {
                     LDPR_PREVAILING_DEF
                 } else if exportable

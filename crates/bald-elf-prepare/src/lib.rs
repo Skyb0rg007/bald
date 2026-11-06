@@ -170,6 +170,7 @@ pub fn prepare_link_expanded<'link>(
         let mut raw = raw;
         loop {
             let mut lto_roots = bald_elf_driver_inputs::expand_undefined_globs(
+                args.elf.linking.ld_lld,
                 &args.elf.dynamic.undefined,
                 &args.elf.dynamic.undefined_glob,
                 raw.iter().filter_map(|unit| match unit {

@@ -275,11 +275,12 @@ fn report_shlib_undefined(
 
 /// Pattern roots shared with reconstructed IR selection.
 pub fn expand_undefined_globs<'link>(
+    lld: bool,
     undefined: &[bald_script_name::Name],
     undefined_globs: &[String],
     lazy_symbols: impl Iterator<Item = &'link [bald_input_types::LazySym<'link>]>,
 ) -> Vec<bald_script_name::Name> {
-    bald_resolve_extract_globs::expand(undefined, undefined_globs, lazy_symbols)
+    bald_resolve_extract_globs::expand(lld, undefined, undefined_globs, lazy_symbols)
 }
 
 /// `.deplibs`: the libraries an object asks the link to include.
@@ -429,6 +430,7 @@ impl DependentLibraries {
         }
         bald_input_cache_state::veto_rename(input_context.cache_recorder());
         let mut undefined = expand_undefined_globs(
+            args.elf.linking.ld_lld,
             &args.elf.dynamic.undefined,
             &args.elf.dynamic.undefined_glob,
             raw.iter().filter_map(|unit| match unit {
