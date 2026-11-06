@@ -1,4 +1,5 @@
 //! GNU provider preference follows references forward through the input scan.
+use anyhow::{Result, ensure};
 use bald_pe_extract_types::names::ArchiveNames;
 use bald_pe_extract_types::{ArchiveSymbols, CachedArchive};
 use rustc_hash::FxHashMap;
@@ -6,8 +7,10 @@ use std::{cell::RefCell, path::PathBuf, sync::Arc};
 type Member = (usize, u64);
 pub struct Providers {
     candidates: FxHashMap<usize, Vec<Member>>,
-    references: RefCell<Vec<usize>>,
+    // Eligibility rank and arrival event share the former 8-byte reference slot.
+    references: RefCell<Vec<u64>>,
     ranks: Vec<usize>,
+    group_ends: Option<Vec<usize>>,
 }
 impl Providers {
     pub fn new(
@@ -18,7 +21,8 @@ impl Providers {
         summaries: &[Arc<ArchiveSymbols>],
         slots: &[usize],
         fallback: &[Option<Member>],
-    ) -> Self {
+    ) -> Result<Self> {
+        ensure!(paths.len() <= 0x3fff_ffff, "too many PE inputs for arrival-order metadata");
         let mut first = FxHashMap::default();
         let ranks: Vec<_> = paths
             .iter()
@@ -28,6 +32,13 @@ impl Providers {
                 group => *first.entry(group).or_insert(slot),
             })
             .collect();
+        let group_ends = (!first.is_empty()).then(|| {
+            let mut ends = vec![0; paths.len()];
+            for (slot, &rank) in ranks.iter().enumerate() {
+                ends[rank] = slot;
+            }
+            ends
+        });
         let mut candidates: FxHashMap<usize, Vec<Member>> = FxHashMap::default();
         let mut ordered: Vec<_> = archives.iter().collect();
         ordered.sort_unstable_by_key(|&(slot, _)| *slot);
@@ -44,24 +55,42 @@ impl Providers {
                 }
             }
         }
-        let this = Self { candidates, references: RefCell::new(vec![usize::MAX; names.symbol_count()]), ranks };
+        let this =
+            Self { candidates, references: RefCell::new(vec![u64::MAX; names.symbol_count()]), ranks, group_ends };
         for (symbols, &slot) in summaries.iter().zip(slots) {
             this.references(symbols, slot);
         }
-        this
+        Ok(this)
     }
     pub fn references(&self, symbols: &ArchiveSymbols, slot: usize) {
+        self.references_at(symbols, slot, 2 * slot as u32);
+    }
+    pub fn references_at(&self, symbols: &ArchiveSymbols, slot: usize, arrival: u32) {
         let mut references = self.references.borrow_mut();
         for &id in &symbols.undefined {
             if references.len() <= id {
-                references.resize(id + 1, usize::MAX);
+                references.resize(id + 1, u64::MAX);
             }
-            references[id] = references[id].min(self.ranks[slot]);
+            let rank = (references[id] >> 32).min(self.ranks[slot] as u64);
+            let arrival = (references[id] as u32).min(arrival);
+            references[id] = (rank << 32) | u64::from(arrival);
+        }
+    }
+    pub fn arrival(&self, id: usize, slot: usize) -> u32 {
+        let reference = self.references.borrow().get(id).copied().unwrap_or(u64::MAX) as u32;
+        let natural = 2 * slot as u32;
+        if reference == u32::MAX || reference <= natural {
+            natural
+        } else {
+            let end = self.group_ends.as_ref().map_or(slot, |ends| ends[self.ranks[slot]]);
+            // Odd events occur after the input/group's first scan, before the
+            // next input. A rescan may load a member from an earlier archive.
+            (reference | 1).max(2 * end as u32 + 1)
         }
     }
     pub fn resolve(&self, id: usize, fallback: &[Option<Member>]) -> Option<Member> {
         let references = self.references.borrow();
-        let rank = references.get(id).copied().unwrap_or(usize::MAX);
+        let rank = (references.get(id).copied().unwrap_or(u64::MAX) >> 32) as usize;
         let first = fallback.get(id).copied().flatten();
         if first.is_some_and(|(slot, _)| self.ranks[slot] >= rank) {
             return first;
@@ -101,13 +130,30 @@ mod tests {
         let paths: Vec<PathBuf> = ["a.a", "main.o", "b.a"].into_iter().map(Into::into).collect();
         let summaries = [Arc::new(ArchiveSymbols { undefined: vec![id], ..Default::default() })];
         let fallback = [Some((0, 42))];
-        let forward = Providers::new(&paths, &FxHashMap::default(), &archives, &names, &summaries, &[1], &fallback);
+        let forward =
+            Providers::new(&paths, &FxHashMap::default(), &archives, &names, &summaries, &[1], &fallback).unwrap();
         assert_eq!(forward.resolve(id, &fallback), Some((2, 42)));
         let groups = [(paths[0].clone(), 1), (paths[1].clone(), 1)].into_iter().collect();
-        let grouped = Providers::new(&paths, &groups, &archives, &names, &summaries, &[1], &fallback);
+        let grouped = Providers::new(&paths, &groups, &archives, &names, &summaries, &[1], &fallback).unwrap();
         assert_eq!(grouped.resolve(id, &fallback), Some((0, 42)));
-        let selected = Providers::new(&paths, &FxHashMap::default(), &archives, &names, &[], &[], &fallback);
+        assert_eq!(grouped.arrival(id, 0), 3, "a backward group member follows its referencing input");
+        let selected = Providers::new(&paths, &FxHashMap::default(), &archives, &names, &[], &[], &fallback).unwrap();
         selected.references(&summaries[0], 1);
         assert_eq!(selected.resolve(id, &fallback), Some((2, 42)));
+    }
+    #[test]
+    fn arrivals_interleave_direct_inputs_and_post_group_rescans() {
+        let mut names = ArchiveNames::default();
+        let initial = names.intern(b"initial");
+        let backward = names.intern(b"backward");
+        let paths: Vec<PathBuf> = ["main.o", "a.a", "b.a", "inside.o", "c.a"].into_iter().map(Into::into).collect();
+        let groups = paths[1..].iter().cloned().map(|path| (path, 1)).collect();
+        let summaries = [Arc::new(ArchiveSymbols { undefined: vec![initial], ..Default::default() })];
+        let providers = Providers::new(&paths, &groups, &FxHashMap::default(), &names, &summaries, &[0], &[]).unwrap();
+        assert_eq!(providers.arrival(initial, 1), 2, "initial archive load precedes later direct inputs");
+        let b = providers.arrival(initial, 2);
+        providers.references_at(&ArchiveSymbols { undefined: vec![backward], ..Default::default() }, 2, b);
+        assert_eq!(providers.arrival(backward, 1), 9, "a rescan follows every first-scan group input");
+        assert!(providers.arrival(initial, 4) < providers.arrival(backward, 1));
     }
 }

@@ -115,8 +115,18 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             if generated { 0 } else { slot }
         })
         .collect();
-    let gnu =
-        exports.gnu.then(|| gnu::Providers::new(paths, scan_groups, archives, names, &summaries, &slots, ar_index));
+    let gnu = exports
+        .gnu
+        .then(|| {
+            gnu::Providers::new(paths, scan_groups, archives, names, &summaries[..eager_count], object_slots, ar_index)
+        })
+        .transpose()?;
+    if let Some(gnu) = &gnu {
+        for (index, (loc, object)) in retained_native_members.iter().enumerate() {
+            let arrival = object.origin.load_order().checked_sub(1).unwrap_or(2 * loc.0 as u32);
+            gnu.references_at(&summaries[eager_count + index], loc.0, arrival);
+        }
+    }
     let initial_definers = gnu.as_ref().map(|g| g.initial(ar_index));
     let command_line_roots = command_line::roots(
         command_line::Inputs {
@@ -299,8 +309,9 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                     u32::try_from(bald_input_file_name::of_path(&paths[loc.0]).len())?
                 };
                 let rank = u32::try_from(loc.0)?;
+                let arrival = gnu.as_ref().map_or(0, |gnu| gnu.arrival(*reason, loc.0) + 1);
                 let object = if let Some(object) = cached_objects.get_mut(&loc) {
-                    set_origin(object, length, rank);
+                    set_origin(object, length, rank, arrival);
                     object.clone()
                 } else {
                     let name = match &thin_path {
@@ -317,14 +328,14 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                     } else {
                         lto.parse_archive(name, bytes, &paths[loc.0], datas[loc.0], loc.1)?
                     };
-                    set_origin(&mut object, length, rank);
+                    set_origin(&mut object, length, rank, arrival);
                     cached_objects.insert(loc, object.clone());
                     object
                 };
                 let symbols = cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
                 let selected = symbols.clone();
                 if let Some(gnu) = &gnu {
-                    gnu.references(&symbols, loc.0);
+                    gnu.references_at(&symbols, loc.0, arrival - 1);
                 }
                 summaries.push(symbols);
                 objects.push(object);
@@ -415,8 +426,15 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         live_state.add_definitions(archive_claims.iter().copied())?;
         previous_state = Some(live_state);
     }
-    // Archive rescans append newly extracted members in load order. Their
-    // command-line ranks govern eligibility, not section placement.
+    if exports.gnu {
+        let arrival = |object: &ParsedCoff<'_>| {
+            let order = object.origin.load_order();
+            if order == 0 { 2 * object.origin.rank() + 1 } else { order }
+        };
+        if objects.windows(2).any(|pair| arrival(&pair[0]) > arrival(&pair[1])) {
+            objects.sort_by_key(arrival);
+        }
+    }
     phase("pe-archive-extract");
     Ok((objects, imports))
 }
@@ -482,8 +500,15 @@ fn coff_member<'a>(
     }
 }
 
-fn set_origin(object: &mut ParsedCoff<'_>, length: u32, rank: u32) {
-    if object.origin.archive_name_len() != length || object.origin.rank() != rank {
-        Arc::make_mut(object).origin = object.origin.with_archive_name_len(length).with_rank(rank);
+fn set_origin(object: &mut ParsedCoff<'_>, length: u32, rank: u32, arrival: u32) {
+    if object.origin.archive_name_len() != length
+        || object.origin.rank() != rank
+        || arrival != 0 && object.origin.load_order() != arrival
+    {
+        let mut origin = object.origin.with_archive_name_len(length).with_rank(rank);
+        if arrival != 0 {
+            origin = origin.with_load_order(arrival, true);
+        }
+        Arc::make_mut(object).origin = origin;
     }
 }
