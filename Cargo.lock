@@ -7472,6 +7472,7 @@ name = "bald-lto-symbols"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-input-parse",
  "bald-input-scan",
  "bald-input-storage",
