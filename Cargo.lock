@@ -14697,6 +14697,7 @@ name = "bald-resolve-extract"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-error",
  "bald-input-materialize",
  "bald-input-name",

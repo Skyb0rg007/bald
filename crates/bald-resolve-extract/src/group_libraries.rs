@@ -1,7 +1,7 @@
 //! Conditional DSO events are published only at the group pass that keeps them.
 use bald_input_name::NameHashKeys;
 use bald_resolve_extract_chosen::Chosen;
-use bald_resolve_extract_demand::{as_needed_libraries_demanded, as_needed_libraries_demanded_at_read};
+use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded, as_needed_libraries_demanded_at_read};
 use bald_resolve_extract_seeds::FileSeed;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
@@ -9,6 +9,7 @@ use bald_resolve_lazy_table::LazyTable;
 #[derive(Default)]
 pub(super) struct Libraries {
     pub passes: Vec<Option<u32>>,
+    scan: Option<Box<Option<DemandScan>>>,
 }
 impl Libraries {
     pub fn new<'link, T: ExtractionInput<'link>>(
@@ -18,8 +19,6 @@ impl Libraries {
         lazy: &LazyTable,
         live: &[bool],
     ) -> Self {
-        // Ordinary links and groups with no conditional archive queries keep
-        // the existing tracker and allocate no additional event state.
         if !lazy.order().has_explicit_groups()
             || !files.iter().zip(seeds).any(|(file, seed)| {
                 file.grouped() && seed.as_needed && (!seed.queue.is_empty() || !seed.codegen_shadows.is_empty())
@@ -27,11 +26,14 @@ impl Libraries {
         {
             return Self::default();
         }
-        let mut result = Self { passes: seeds.iter().map(|seed| (!seed.as_needed).then_some(0)).collect() };
+        let mut result = Self {
+            passes: seeds.iter().map(|seed| (!seed.as_needed).then_some(0)).collect(),
+            scan: Some(DemandScan::for_group_libraries(keys, files, live)),
+        };
         for (input, _) in seeds.iter().enumerate().filter(|(_, seed)| seed.as_needed) {
             let mut views = result.inputs(files);
             views[input].visible = true;
-            if as_needed_libraries_demanded_at_read(keys, &views, input, live, &mut None) {
+            if as_needed_libraries_demanded_at_read(keys, &views, input, live, result.scan.as_deref_mut().unwrap()) {
                 result.passes[input] = Some(0);
             }
         }
@@ -83,7 +85,9 @@ impl Libraries {
                     view.visible &= lazy.order().read(index).with_group_pass(view.pass) <= at;
                 }
                 views[input].visible = true;
-                if as_needed_libraries_demanded(keys, &views, &[input], &before, &mut None)[0] {
+                let scan = self.scan.as_deref_mut().unwrap();
+                scan.as_mut().unwrap().reset();
+                if as_needed_libraries_demanded(keys, &views, &[input], &before, scan)[0] {
                     self.passes[input] = Some(pass);
                     changed = true;
                     break;

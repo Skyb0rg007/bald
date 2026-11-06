@@ -1,3 +1,4 @@
+mod group_demand_cache;
 mod script_opening_fixture;
 use bald_input_materialize::materialize_raw;
 use bald_input_storage::LinkStorage;

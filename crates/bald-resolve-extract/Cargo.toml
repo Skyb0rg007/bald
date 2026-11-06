@@ -38,5 +38,6 @@ bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 workspace = true
 
 [dev-dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
 bald-input-script = { path = "../bald-input-script" }
 bald-resolve-map-walk = { path = "../bald-resolve-map-walk" }
