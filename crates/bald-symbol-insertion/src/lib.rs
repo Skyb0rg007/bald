@@ -392,11 +392,21 @@ pub fn plan<'m, 'a>(
         .map(|(_, file)| {
             let symbols = &file.symbols[file.first_global..];
             let meta = (file.gsym_meta.len() == symbols.len()).then_some(file.gsym_meta);
+            // A loaded member is a resolved input too: take its stored ids
+            // as an input object's, instead of probing the table per name.
+            let ids = direct.get(&(file.gsym_meta.as_ptr() as usize)).map(|&fi| &*resolution.file_globals[fi]);
             // The parse-time row carries the length too: no strlen per symbol.
-            let key = |(at, s): (usize, &_)| match meta {
-                Some(meta) => (resolution.lookup_hashed(meta[at].h, meta[at].c, meta[at].len as usize))
+            let key = |(at, s): (usize, &_)| match (ids, meta) {
+                (Some(ids), Some(meta))
+                    if meta[at].len != 0
+                        && (wrap.is_empty()
+                            || renamed.find(meta[at].len, meta[at].h, || file.sym_name(s)).is_none()) =>
+                {
+                    ids[at].index() as u32
+                }
+                (_, Some(meta)) => (resolution.lookup_hashed(meta[at].h, meta[at].c, meta[at].len as usize))
                     .map_or(NONE, |id| id.index() as u32),
-                None => id(file.sym_name(s)),
+                (_, None) => id(file.sym_name(s)),
             };
             if symbols.len() >= 1 << 14 {
                 symbols.par_iter().enumerate().map(key).collect()
