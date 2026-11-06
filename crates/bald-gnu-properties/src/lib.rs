@@ -520,8 +520,8 @@ type FeatureReport = (u32, &'static str, &'static str, CetReport);
 /// The feature word reports read (x86's or AArch64's `FEATURE_1_AND`) and
 /// the reports asked for: `-z cet-report` (or a warning under `-z
 /// force-ibt`, as lld gives) on x86; `-z bti-report` (or a
-/// warning under `-z force-bti`, as ld and lld give) and, under `-z
-/// gcs=always`, `-z gcs-report` on AArch64. GNU ld does not report a bit
+/// warning under `-z force-bti`, as ld and lld give) and `-z gcs-report`
+/// on AArch64 (GNU requires `-z gcs=always`). GNU ld does not report a bit
 /// that `-z ibt`, `-z shstk` or `-z lam-u48`/`-z lam-u57` sets in the
 /// output; lld checks the inputs whatever it forces.
 fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool, lld: bool) -> (u32, Vec<FeatureReport>) {
@@ -580,10 +580,11 @@ fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool, lld: bool) -> (u32
         }
     }
     if aarch64 {
-        // As in GNU ld, objects are checked only under `-z gcs=always`, which
-        // makes the report a warning unless given.
+        // GNU checks only under gcs=always; LLD also honors an explicit
+        // report independently of the output feature bit.
         let gcs = match cet.gcs {
             Some(true) => cet.gcs_report.unwrap_or(CetReport::Warning),
+            _ if lld => cet.gcs_report.unwrap_or(CetReport::None),
             _ => CetReport::None,
         };
         if gcs != CetReport::None {
@@ -683,7 +684,7 @@ pub fn finish_bindings(properties: &mut [GnuProperty], forced: Option<bool>, loc
 #[cfg(test)]
 mod tests {
     use super::{GnuProperty, aarch64_attributes, attribute_features, feature_reports};
-    use bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND;
+    use bald_aarch64_encoding::{GNU_PROPERTY_AARCH64_FEATURE_1_AND, GNU_PROPERTY_AARCH64_FEATURE_1_GCS};
     use bald_args_elf::{CetOptions, CetReport};
     use bald_elf_types::{
         GNU_PROPERTY_X86_FEATURE_1_IBT, GNU_PROPERTY_X86_FEATURE_1_LAM_U48, GNU_PROPERTY_X86_FEATURE_1_LAM_U57,
@@ -724,6 +725,28 @@ mod tests {
         assert_eq!(reported(force, false), all);
         let forced_all = CetOptions { shstk: true, ..u48 };
         assert_eq!(reported(forced_all, true), all);
+    }
+
+    #[test]
+    fn lld_gcs_input_reports_do_not_require_forcing_the_output_feature() {
+        for gcs in [None, Some(false)] {
+            for report in [CetReport::Warning, CetReport::Error] {
+                let cet = CetOptions { gcs, gcs_report: Some(report), ..CetOptions::default() };
+                assert!(feature_reports(cet, false, true, false).1.is_empty());
+                let (feature, reports) = feature_reports(cet, false, true, true);
+                assert_eq!(feature, GNU_PROPERTY_AARCH64_FEATURE_1_AND);
+                assert_eq!(
+                    reports,
+                    [(GNU_PROPERTY_AARCH64_FEATURE_1_GCS, "GNU_PROPERTY_AARCH64_FEATURE_1_GCS", "gcs-report", report)]
+                );
+            }
+        }
+        for lld in [false, true] {
+            let forced = CetOptions { gcs: Some(true), ..CetOptions::default() };
+            assert_eq!(feature_reports(forced, false, true, lld).1[0].3, CetReport::Warning);
+            let disabled = CetOptions { gcs_report: Some(CetReport::None), ..forced };
+            assert!(feature_reports(disabled, false, true, lld).1.is_empty());
+        }
     }
 
     fn blob(bits: u32) -> Vec<u8> {
