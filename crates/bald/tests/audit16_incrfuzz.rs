@@ -12,9 +12,13 @@ fn tool_available(tool: &str) -> bool {
 }
 
 /// A scratch directory holding an `ld` symlink to bald for `gcc -B`.
-fn gnu_dir() -> tempfile::TempDir {
+fn gnu_dir(lld: bool) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld")).unwrap();
+    let linker = temp.path().join(if lld { "ld.lld" } else { "bald-gnu" });
+    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    std::fs::write(temp.path().join("ld"), format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", linker.display())).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(temp.path().join("ld"), std::fs::Permissions::from_mode(0o755)).unwrap();
     temp
 }
 
@@ -71,16 +75,26 @@ fn in_slot_patch_writes_the_current_section_sizes_to_the_map() {
         eprintln!("skipping: gcc not available");
         return;
     }
-    let temp = gnu_dir();
+    check_map(false);
+    check_map(true);
+}
+
+fn check_map(lld: bool) {
+    let temp = gnu_dir(lld);
     let dir = temp.path();
     write(dir, "m.c", "#include <stdio.h>\nint work(int);\nint main(void) { printf(\"%d\\n\", work(3)); return 0; }\n");
-    write(dir, "a.c", "int work(int x) { x = x * 21 + 31; x = x * 42 + 554; return x; }\n");
+    write(
+        dir,
+        "a.c",
+        "int work(int x) { __asm__ volatile(\"nop;nop;nop;nop\"); x = x * 21 + 31; x = x * 42 + 554; return x; }\n",
+    );
     gcc(dir, "0", &["-O1", "-c", "m.c", "a.c"]);
     let cache = dir.join("app.cache");
     let cache = cache.to_str().unwrap();
     let link = ["-Wl,--stats,--no-fork,--incremental", "m.o", "a.o"];
     gcc(dir, cache, &[&link[..], &["-Wl,-Map=app.map", "-o", "app"]].concat());
-    write(dir, "a.c", "int work(int x) { x = x * 21 + 31; return x; }\n");
+    let previous = map_lines(dir, "app.map");
+    write(dir, "a.c", "int work(int x) { __asm__ volatile(\"nop;nop;nop;nop\"); x = x * 21 + 31; return x; }\n");
     gcc(dir, "0", &["-O1", "-c", "a.c"]);
     let stats = gcc(dir, cache, &[&link[..], &["-Wl,-Map=app.map", "-o", "app"]].concat());
     gcc(dir, "0", &[&link[..], &["-Wl,-Map=fresh.map", "-o", "fresh"]].concat());
@@ -89,7 +103,10 @@ fn in_slot_patch_writes_the_current_section_sizes_to_the_map() {
         "the patched executable should match the fresh link\n{stats}"
     );
     let fresh = map_lines(dir, "fresh.map");
-    assert!(fresh.iter().any(|line| line.contains(" 0xc a.o")), "fresh map: {fresh:?}");
+    assert!(!fresh.is_empty(), "fresh map: {fresh:?}");
+    assert_ne!(previous, fresh, "edit must change section size");
+    assert!(stats.contains("patch-link"), "edit must patch in place: {stats}");
     let patched = map_lines(dir, "app.map");
     assert_eq!(patched, fresh, "the patched link's map keeps the old section sizes\n{stats}");
+    assert_eq!(std::fs::read(dir.join("app.map")).unwrap(), std::fs::read(dir.join("fresh.map")).unwrap());
 }
