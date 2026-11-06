@@ -20,6 +20,7 @@ use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::name_confirm;
 
 mod preparation;
+use bald_resolve_demand_state::{FirstSeen, PluginRescan};
 
 const NOWHERE: usize = usize::MAX;
 
@@ -156,16 +157,6 @@ impl Interest {
     }
 }
 
-/// Where the live regular inputs first reference (strongly) and first
-/// define each name of interest.
-#[derive(Clone)]
-struct FirstSeen {
-    reference: Vec<usize>,
-    definition: Vec<usize>,
-    common: Vec<usize>,
-    strong_definition: Vec<usize>,
-}
-
 /// One scan of the regular inputs for the names some --as-needed libraries
 /// define. A drain only makes more inputs live, so a later question about
 /// the same libraries scans just the members it extracted.
@@ -182,12 +173,22 @@ pub struct DemandScan {
     slots: Vec<Vec<usize>>,
     seen: FirstSeen,
     scanned: Vec<bool>,
+    arrivals: Vec<(usize, usize)>,
     /// The --as-needed libraries found needed so far.
     kept: Vec<usize>,
-    plugin_rescan: Option<Arc<preparation::PluginRescan>>,
+    plugin_rescan: Option<Arc<PluginRescan>>,
 }
 
 impl DemandScan {
+    /// Replay demand at actual backward-load positions, rather than the
+    /// earlier archive positions those members were originally listed at.
+    pub fn after_loads(&self, loads: &[(usize, usize)]) -> Self {
+        let mut scan = self.restarted();
+        scan.interest.renames = self.interest.renames.clone();
+        scan.arrivals = loads.to_vec();
+        scan.arrivals.sort_unstable_by_key(|load| load.0);
+        scan
+    }
     /// Preserve the compiler's original IR reference positions while generated
     /// library calls are first read at its requested library rescan.
     pub fn plugin_rescan(
@@ -204,7 +205,7 @@ impl DemandScan {
                 self.interest.renames.get(&raw).copied().unwrap_or(raw)
             })
             .collect();
-        let mut policy = preparation::PluginRescan { inputs, boundary, names, original: FxHashSet::default() };
+        let mut policy = PluginRescan { inputs, boundary, names, original: FxHashSet::default() };
         policy.bind(&self.interest.slots);
         self.plugin_rescan = Some(Arc::new(policy));
     }
@@ -261,7 +262,7 @@ impl DemandScan {
         libraries: Vec<usize>,
         dsos: &[&SharedObject<'link>],
         renames: FxHashMap<(u64, usize), (u64, usize)>,
-        plugin_rescan: Option<Arc<preparation::PluginRescan>>,
+        plugin_rescan: Option<Arc<PluginRescan>>,
     ) -> Self {
         let (mut interest, slots) = Interest::new(demand.name_hash_keys, dsos);
         interest.renames = renames;
@@ -278,6 +279,7 @@ impl DemandScan {
             interest,
             slots,
             scanned: vec![false; limit],
+            arrivals: Vec::new(),
             kept: Vec::new(),
             plugin_rescan: None,
         };
@@ -317,6 +319,7 @@ impl DemandScan {
                 strong_definition: vec![NOWHERE; slots],
             },
             scanned: vec![false; self.scanned.len()],
+            arrivals: self.arrivals.clone(),
             kept: Vec::new(),
             plugin_rescan: self.plugin_rescan.clone(),
         }
@@ -376,6 +379,7 @@ impl DemandScan {
             interest,
             slots,
             scanned: vec![false; limit],
+            arrivals: Vec::new(),
             kept: Vec::new(),
             plugin_rescan: None,
         })
@@ -402,7 +406,7 @@ impl DemandScan {
     }
 
     fn merge(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
-        if self.plugin_rescan.is_some() {
+        if self.plugin_rescan.is_some() || !self.arrivals.is_empty() {
             self.merge_impl::<true>(hits);
         } else {
             self.merge_impl::<false>(hits);
@@ -417,6 +421,10 @@ impl DemandScan {
                     &mut self.seen.definition[slot]
                 };
                 let at = if LATE {
+                    let arrival = self
+                        .arrivals
+                        .binary_search_by_key(&file, |load| load.0)
+                        .map_or(file, |index| self.arrivals[index].1);
                     self.plugin_rescan
                         .as_ref()
                         .filter(|policy| {
@@ -424,7 +432,7 @@ impl DemandScan {
                                 && policy.inputs.contains(&file)
                                 && !policy.original.contains(&slot)
                         })
-                        .map_or(file, |policy| policy.boundary)
+                        .map_or(arrival, |policy| policy.boundary)
                 } else {
                     file
                 };
@@ -434,7 +442,7 @@ impl DemandScan {
                     DemandKind::StrongDefinition => &mut self.seen.strong_definition[slot],
                     DemandKind::Reference | DemandKind::WeakDefinition => continue,
                 };
-                *first = (*first).min(file);
+                *first = (*first).min(at);
             }
         }
     }
@@ -448,7 +456,7 @@ struct Demand<'a, T> {
     name_hash_keys: &'a NameHashKeys,
     files: &'a [T],
     live: &'a [bool],
-    plugin_rescan: Option<Arc<preparation::PluginRescan>>,
+    plugin_rescan: Option<Arc<PluginRescan>>,
     known: FxHashMap<usize, bool>,
     /// The shared libraries' input indices, ascending.
     shared: Vec<usize>,

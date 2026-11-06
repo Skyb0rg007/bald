@@ -329,7 +329,17 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     {
         let mut active = active;
         let mut activated = shadows.clone();
-        let mut activation_scan = scan.as_ref().map(|scan| scan.after_loads(&selected.load_at));
+        let mut activation_scan = scan.clone();
+        if !selected.load_at.is_empty() {
+            bald_resolve_extract_seeds::activation::eager(
+                name_hash_keys,
+                files,
+                &file_seeds,
+                &selected.live,
+                &mut activation_scan,
+            );
+            activation_scan = activation_scan.as_ref().map(|scan| scan.after_loads(&selected.load_at));
+        }
         while bald_resolve_extract_seeds::activation::update(
             name_hash_keys,
             files,
@@ -371,7 +381,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             chosen = ordered_gnu();
             selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
             // The next question starts over: the replay may drop members.
-            activation_scan = activation_scan.as_ref().map(DemandScan::restarted);
+            activation_scan = activation_scan.as_ref().map(|scan| scan.after_loads(&selected.load_at));
         }
     }
     if !expression_names.is_empty()
@@ -529,8 +539,17 @@ where
         } else {
             worklist.queue.clear();
             worklist.causes.clear();
-            let needed =
-                release_needed_libraries(name_hash_keys, files, shadows, want_why, &mut held, &mut scan, &mut worklist);
+            let needed = release_needed_libraries(
+                name_hash_keys,
+                files,
+                shadows,
+                want_why,
+                &mut held,
+                &mut scan,
+                &mut worklist,
+                chosen,
+                rename,
+            );
             conditional
                 .as_mut()
                 .is_some_and(|references| references.release(name_hash_keys, files, want_why, &mut worklist))
@@ -587,7 +606,7 @@ where
         }
     }
 }
-fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
+fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
     shadows: &DsoShadows,
@@ -595,6 +614,8 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     held: &mut Vec<HeldReferences<'_, 'link, 'table>>,
     scan: &mut Option<DemandScan>,
     worklist: &mut Worklist<'link, 'table>,
+    chosen: &mut Chosen<'link>,
+    rename: &R,
 ) -> bool {
     let lazy = worklist.lazy;
     let order = lazy.order();
@@ -617,6 +638,15 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     held.retain(|library| {
         if demanded.next() != Some(true) {
             return true;
+        }
+        if chosen.group_passes.active()
+            && let ExtractionView::Dso(dso) = files[library.library].extraction_view()
+        {
+            let symbols = bald_resolve_group_growing::eager::dso_symbols(dso);
+            let entries = vec![None; symbols.len()];
+            let visit = order.read(library.library);
+            chosen.group_passes.allows(visit);
+            chosen.group_passes.extracted(lazy, (usize::MAX, visit), &symbols, &[], &entries, rename);
         }
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
         for (index, entry) in library.seed.queue.iter().enumerate() {

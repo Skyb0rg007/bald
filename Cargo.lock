@@ -14654,6 +14654,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-demand-state"
+version = "1.0.0"
+dependencies = [
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-resolve-dso-commons"
 version = "1.0.0"
 dependencies = [
@@ -14696,6 +14703,7 @@ name = "bald-resolve-extract"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-error",
  "bald-input-materialize",
  "bald-input-name",
@@ -14714,6 +14722,7 @@ dependencies = [
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
+ "bald-resolve-group-growing",
  "bald-resolve-lazy-table",
  "bald-resolve-load-order",
  "bald-resolve-map-walk",
@@ -14754,6 +14763,7 @@ dependencies = [
  "bald-input-types",
  "bald-pool-topology",
  "bald-rayon",
+ "bald-resolve-demand-state",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",

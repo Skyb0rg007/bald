@@ -63,6 +63,7 @@ pub fn collect<'link, T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&
                     }
                 }
             }
+            ExtractionView::Dso(dso) if dso.as_needed => {}
             ExtractionView::Dso(dso) => {
                 for reference in &dso.refs {
                     add(
@@ -102,4 +103,19 @@ pub fn has_weak_definition<'link, T: ExtractionInput<'link>>(files: &[T]) -> boo
         ExtractionView::Summary { syms, .. } => syms.iter().any(|symbol| matches!(symbol, LazySym::Def(_))),
         ExtractionView::Dso(_) => false,
     })
+}
+
+/// Retained --as-needed input events, released at its actual group visit.
+pub fn dso_symbols<'link>(dso: &bald_dynamic::SharedObject<'link>) -> Vec<LazySym<'link>> {
+    dso.refs
+        .iter()
+        .map(|reference| {
+            if reference.kind == bald_dynamic::DsoRefKind::Strong {
+                LazySym::StrongUndef(reference.name)
+            } else {
+                LazySym::WeakUndef(reference.name)
+            }
+        })
+        .chain(dso.defs.keys().copied().map(LazySym::StrongDef))
+        .collect()
 }
