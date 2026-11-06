@@ -241,7 +241,11 @@ fn apply_in<'link, A: Abi>(
             (layout.values, layout.symbol_flags),
             layout.global_flags,
             layout.shared,
-            layout.outsecs,
+            (!layout.iplt.keys.is_empty()).then_some((
+                layout.iplt_addr,
+                layout.iplt.keys.len() as u64,
+                layout.igot_addr,
+            )),
             layout.dynamic.as_ref().and_then(|dynamic| {
                 let plt = &layout.outsecs[dynamic.plt_sec?];
                 Some((plt.addr + dynamic.plt_header_size, dynamic.plt_map))

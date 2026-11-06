@@ -10,13 +10,12 @@ use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
     R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN, R_PPC64_REL24, R_PPC64_REL24_NOTOC,
-    R_PPC64_REL24_P9NOTOC, R_PPC64_TLSGD, R_PPC64_TLSLD, V1_DESCRIPTOR, iplt_count, iplt_notoc_shift, iplt_toc_shift,
+    R_PPC64_REL24_P9NOTOC, R_PPC64_TLSGD, R_PPC64_TLSLD, V1_DESCRIPTOR, iplt_notoc_shift, iplt_toc_shift,
     local_entry_offset, plt_notoc_shift, preserves_r2,
 };
 use bald_elf_ppc64_abi::R_PPC64_ADDR64;
 use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION};
 use bald_input_types::{FileRef, GlobalId, ObjectFile, SymbolId, SymbolValue};
-use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{PLT_ENTRY_SIZE, PltSlotId};
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{GF_IFUNC, GF_INTERPOSABLE};
@@ -42,7 +41,7 @@ pub struct Calls<'a, 'link> {
     global_flags: &'a [u8],
     shared: bool,
     plt: Option<PltStubs<'a>>,
-    /// `.iplt`'s address and IFUNC count.
+    /// Generated IFUNC code address and resolver count.
     iplt: Option<(u64, u64)>,
     /// ELFv1: the input objects, to read a callee's descriptor wherever it
     /// is defined, and `.igot`'s address (an IFUNC's value is its slot).
@@ -56,16 +55,14 @@ impl<'a, 'link> Calls<'a, 'link> {
         symbols: (&'a [&'link [SymbolValue]], &'a [&'link [u8]]),
         global_flags: &'a [u8],
         shared: bool,
-        outsecs: &[OutputSection],
+        ifunc: Option<(u64, u64, u64)>,
         plt: Option<(u64, &'a FxHashMap<GlobalId, PltSlotId>)>,
         v1: bool,
     ) -> Self {
         let (values, symbol_flags) = symbols;
-        let find = |name: &[u8]| outsecs.iter().find(|section| &*section.name == name);
-        let iplt = find(b".iplt").map(|section| {
-            let count = if v1 { bald_elf_ppc64::v1_iplt_count(section.size) } else { iplt_count(section.size) };
-            (section.addr, count)
-        });
+        // Script hosts may contain unrelated bytes, and GNU scripts retain an
+        // empty data `.iplt`. The generated layout owns the actual stub count.
+        let iplt = ifunc.map(|(code, count, _)| (code, count));
         Calls {
             resolution,
             values,
@@ -74,7 +71,7 @@ impl<'a, 'link> Calls<'a, 'link> {
             shared,
             plt: plt.map(|(first, map)| PltStubs { first, map }),
             iplt,
-            v1: v1.then(|| (&[][..], find(b".igot").map_or(0, |igot| igot.addr))),
+            v1: v1.then(|| (&[][..], ifunc.map_or(0, |(_, _, slots)| slots))),
         }
     }
 

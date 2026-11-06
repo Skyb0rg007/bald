@@ -9,6 +9,7 @@ use std::sync::Arc;
 mod branches;
 mod cheap;
 mod needs;
+mod ppc64;
 mod scope;
 pub mod slots;
 mod state;

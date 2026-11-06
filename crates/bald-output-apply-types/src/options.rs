@@ -61,6 +61,7 @@ impl<'a> RelocationOptions<'a> {
             unapplied: _,
             iplt: _,
             iplt_resolvers: _,
+            iplt_addr: _, // PPC IFUNC call dependencies are bound by Scope::complete.
             igot_addr: _,
             dead_reloc,
         } = layout;

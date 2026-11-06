@@ -297,6 +297,8 @@ pub struct RelocationLayout<'a, 'link> {
     /// the `.igot` slots the loader fills with the resolvers' answers.
     pub iplt: &'a IpltTable,
     pub iplt_resolvers: &'a [u64],
+    /// The generated IFUNC code base, independent of script host names/extents.
+    pub iplt_addr: u64,
     pub igot_addr: u64,
     /// `-z dead-reloc-in-nonalloc=GLOB=VALUE` rules, in order.
     pub dead_reloc: &'a [(String, u64)],
@@ -361,6 +363,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             unapplied: None,
             iplt: &layout.synthetic.iplt,
             iplt_resolvers: &layout.synthetic.iplt_resolvers,
+            iplt_addr: layout.synthetic.iplt_addr,
             igot_addr: layout.synthetic.igot_addr,
         }
     }

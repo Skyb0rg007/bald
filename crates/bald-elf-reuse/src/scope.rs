@@ -74,6 +74,7 @@ impl Scope {
         let file = scope.file;
         let object = l.files.get(file)?;
         let mut special = Key::default();
+        let mut ifunc_call_pending = l.arch.is_ppc64() && !l.iplt.keys.is_empty();
         let merge_layout = bald_output_apply_merge::MergeLayout::new(&l, job, object, r);
         let mut merge = bald_output_apply_merge::MergeState::<false>::new(job, object, &merge_layout);
         for rela in object.relas_for(job.section.section().index()).ok()? {
@@ -83,6 +84,25 @@ impl Scope {
             if l.deletions.section(job.section).is_some_and(|d| d.erased(rela.r_offset)) {
                 continue;
             }
+            crate::ppc64::bind_ifunc_call(
+                &mut special,
+                &mut ifunc_call_pending,
+                rela.rtype(),
+                || {
+                    let symbol = rela.sym() as usize;
+                    if symbol < object.first_global {
+                        return Some(object.symbols.get(symbol)?.sym_type() == bald_elf_types::STT_GNU_IFUNC);
+                    }
+                    let global = *r.file_globals.get(file)?.get(symbol - object.first_global)?;
+                    let flags = *l.global_flags.get(global.index())?;
+                    Some(
+                        flags & bald_reloc_scan::GF_IFUNC != 0
+                            && !(flags & bald_reloc_scan::GF_INTERPOSABLE != 0
+                                && l.dynamic.is_some_and(|d| d.plt_sec.is_some() && d.plt_map.contains_key(&global))),
+                    )
+                },
+                || (l.iplt_addr, l.iplt.keys.len() as u64, l.igot_addr),
+            )?;
             let (symbol, addend) = match l.x86_jump_flips.get(&job.section).filter(|f| f.offset == rela.r_offset) {
                 Some(f) => ((f.target_info >> 32) as usize, f.target_addend),
                 None => (rela.sym() as usize, rela.r_addend),
@@ -151,7 +171,7 @@ impl Scope {
                 (l.values, l.symbol_flags),
                 l.global_flags,
                 l.shared,
-                l.outsecs,
+                (!l.iplt.keys.is_empty()).then_some((l.iplt_addr, l.iplt.keys.len() as u64, l.igot_addr)),
                 None,
                 true,
             )

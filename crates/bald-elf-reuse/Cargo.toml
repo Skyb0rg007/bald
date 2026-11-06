@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-got-types = { path = "../bald-got-types" }
 bald-reloc-records = { path = "../bald-reloc-records" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-comdat-twins = { path = "../bald-comdat-twins" }
 bald-ppc64-calls = { path = "../bald-ppc64-calls" }

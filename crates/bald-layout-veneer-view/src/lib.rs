@@ -45,7 +45,9 @@ pub fn of<'view, 'link>(
                 (&layout.symbols.values, &layout.symbols.symbol_flags),
                 &layout.relocations.global_flags,
                 layout.dynamic.shared,
-                &layout.sections.outsecs,
+                layout.synthetic.ifunc_sections.as_ref().map(|_| {
+                    (layout.synthetic.iplt_addr, layout.synthetic.iplt.keys.len() as u64, layout.synthetic.igot_addr)
+                }),
                 dynamic.and_then(|dynamic| {
                     let plt = dynamic.layout.plt.entries()?;
                     let code = &layout.sections.outsecs[plt.code];

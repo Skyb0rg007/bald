@@ -2993,6 +2993,7 @@ dependencies = [
  "bald-relink-reuse",
  "bald-reloc",
  "bald-reloc-records",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "bytemuck",
 ]
@@ -13991,7 +13992,6 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
- "bald-layout-merge-types",
  "bald-layout-types",
  "bald-reloc-records",
  "bald-reloc-scan",
