@@ -1,6 +1,7 @@
 //! ELF output policies for compression, root retention and partial-link validation.
 #![forbid(clippy::pub_use)]
 mod format;
+pub mod object_only;
 
 /// Select compression without adding allocation to ordinary partial links.
 pub fn compression(

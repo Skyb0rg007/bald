@@ -1,11 +1,7 @@
-//! Whether GNU ld keeps an --as-needed shared library: something read
-//! before it strongly references a name it defines that nothing earlier
-//! defines. A regular input's reference counts, and so does one from a
-//! shared library the link keeps, unless that library lists the other among
-//! its own DT_NEEDED entries. Only libraries whose references would still
-//! extract an archive member are asked, and the seed pass notes what the
-//! eager inputs reference and define of their names as it reads them, so
-//! only members extracted since are read again.
+//! GNU --as-needed retention from earlier unresolved strong references.
+//! Kept DSOs count unless their own DT_NEEDED already supplies the library.
+//! Only libraries with references to archive providers are queried; seed facts
+//! cover eager inputs so later queries scan only newly extracted members.
 
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -23,6 +19,16 @@ use bald_resolve_types::name_confirm;
 mod preparation;
 
 const NOWHERE: usize = usize::MAX;
+
+fn first_seen(slots: usize) -> FirstSeen {
+    FirstSeen {
+        reference: vec![NOWHERE; slots],
+        plugin_reference: Vec::new(),
+        definition: vec![NOWHERE; slots],
+        common: vec![NOWHERE; slots],
+        strong_definition: vec![NOWHERE; slots],
+    }
+}
 
 /// For each --as-needed shared library at the ascending input indices
 /// `libraries`, whether the link keeps it given the inputs `live` now.
@@ -148,17 +154,15 @@ impl Interest {
     }
 }
 
-/// One scan of the regular inputs for the names some --as-needed libraries
-/// define. A drain only makes more inputs live, so a later question about
-/// the same libraries scans just the members it extracted.
+/// Tracks names defined by --as-needed libraries. Later drain queries scan
+/// only newly extracted members.
 #[derive(Clone)]
 pub struct DemandScan {
     /// The libraries this scan answers for: the last set asked, or the
     /// candidates. Asking about others restarts it, with nothing kept.
     asked: Vec<usize>,
-    /// The libraries whose names it tracks: every set asked so far. Facts
-    /// for one library do not depend on the others tracked, so a restart
-    /// that asks about tracked libraries needs no new scan of the inputs.
+    /// Every library tracked so far; querying another tracked subset can
+    /// reuse these independent facts without rescanning inputs.
     libraries: Vec<usize>,
     interest: Interest,
     slots: Vec<Vec<usize>>,
@@ -251,13 +255,7 @@ impl DemandScan {
         let mut scan = Self {
             asked: libraries.clone(),
             libraries,
-            seen: FirstSeen {
-                reference: vec![NOWHERE; interest.slots.len()],
-                plugin_reference: Vec::new(),
-                definition: vec![NOWHERE; interest.slots.len()],
-                common: vec![NOWHERE; interest.slots.len()],
-                strong_definition: vec![NOWHERE; interest.slots.len()],
-            },
+            seen: first_seen(interest.slots.len()),
             interest,
             slots,
             scanned: vec![false; limit],
@@ -280,10 +278,8 @@ impl DemandScan {
         self.scanned.copy_from_slice(&demand.live[..limit]);
     }
 
-    /// The scan a fresh question about the same libraries starts from, for
-    /// an input set that may also have lost members: no input scanned,
-    /// nothing kept, and no renames, as a newly built scan has. The name
-    /// tables, which depend only on the libraries, are kept.
+    /// Restart after inputs may have disappeared: clear scanned, kept and
+    /// rename facts while retaining library-only name tables.
     pub fn restarted(&self) -> Self {
         let slots = self.interest.slots.len();
         let mut interest = self.interest.clone();
@@ -293,22 +289,15 @@ impl DemandScan {
             libraries: self.libraries.clone(),
             interest,
             slots: self.slots.clone(),
-            seen: FirstSeen {
-                reference: vec![NOWHERE; slots],
-                plugin_reference: Vec::new(),
-                definition: vec![NOWHERE; slots],
-                common: vec![NOWHERE; slots],
-                strong_definition: vec![NOWHERE; slots],
-            },
+            seen: first_seen(slots),
             scanned: vec![false; self.scanned.len()],
             kept: Vec::new(),
             plugin_rescan: self.plugin_rescan.clone(),
         }
     }
 
-    /// A scan for every --as-needed library that strongly references a name
-    /// an archive member defines, the only ones the extraction asks about,
-    /// or none. The seed pass fills it as it reads the eager inputs.
+    /// Seed-pass scan for --as-needed libraries referencing archive providers,
+    /// the only libraries extraction queries; none if no candidates exist.
     pub fn for_candidates<'link, T: ExtractionInput<'link>>(
         name_hash_keys: &NameHashKeys,
         files: &[T],
@@ -351,13 +340,7 @@ impl DemandScan {
         Some(Self {
             asked: libraries.clone(),
             libraries,
-            seen: FirstSeen {
-                reference: vec![NOWHERE; interest.slots.len()],
-                plugin_reference: Vec::new(),
-                definition: vec![NOWHERE; interest.slots.len()],
-                common: vec![NOWHERE; interest.slots.len()],
-                strong_definition: vec![NOWHERE; interest.slots.len()],
-            },
+            seen: first_seen(interest.slots.len()),
             interest,
             slots,
             scanned: vec![false; limit],
@@ -375,8 +358,13 @@ impl DemandScan {
         scan_object(name_hash_keys, object, &self.interest, hits);
     }
 
-    pub fn note_summary(&self, syms: &[LazySym<'_>], meta: &[GsymMeta], hits: &mut Vec<(usize, DemandKind)>) {
-        scan_summary(syms, meta, &self.interest, hits);
+    pub fn note_summary<const PLUGIN: bool>(
+        &self,
+        syms: &[LazySym<'_>],
+        meta: &[GsymMeta],
+        hits: &mut Vec<(usize, DemandKind)>,
+    ) {
+        scan_summary::<PLUGIN>(syms, meta, &self.interest, hits);
     }
 
     /// Take in what the seed pass saw of the inputs `live` before it.
@@ -627,19 +615,23 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             .map(|(index, ((file, &live), &scanned))| {
                 let mut hits = Vec::new();
                 if live && !scanned {
+                    let plugin = file.is_plugin_input()
+                        || self.plugin_rescan.as_ref().is_some_and(|policy| policy.inputs.contains(&index));
                     match file.extraction_view() {
                         ExtractionView::Object(object) => {
                             scan_object(self.name_hash_keys, object, interest, &mut hits);
+                            if plugin {
+                                plugin_references(&mut hits);
+                            }
                         }
                         ExtractionView::Summary { syms, meta, .. } => {
-                            scan_summary(syms, meta, interest, &mut hits);
+                            if plugin {
+                                scan_summary::<true>(syms, meta, interest, &mut hits);
+                            } else {
+                                scan_summary::<false>(syms, meta, interest, &mut hits);
+                            }
                         }
                         ExtractionView::Dso(_) => {}
-                    }
-                    if file.is_plugin_input()
-                        || self.plugin_rescan.as_ref().is_some_and(|policy| policy.inputs.contains(&index))
-                    {
-                        plugin_references(&mut hits);
                     }
                 }
                 hits
@@ -755,9 +747,8 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         });
         definitions.contains(name) || dso.definition(name).is_none_or(|symbol| !dso.displaces_common(symbol))
     }
-    /// Whether a kept shared library before `library` strongly references a
-    /// name it defines that nothing earlier defines. An --as-needed one is
-    /// asked first, which only a link with such a chain does.
+    /// Whether an earlier kept DSO strongly references an otherwise undefined
+    /// name this library supplies; recursively query as-needed predecessors.
     fn demanded_by_shared(
         &mut self,
         interest: &Interest,
@@ -859,7 +850,13 @@ fn scan_object(
         }
     }
 }
-fn scan_summary(syms: &[LazySym<'_>], meta: &[GsymMeta], interest: &Interest, hits: &mut Vec<(usize, DemandKind)>) {
+fn scan_summary<const PLUGIN: bool>(
+    syms: &[LazySym<'_>],
+    meta: &[GsymMeta],
+    interest: &Interest,
+    hits: &mut Vec<(usize, DemandKind)>,
+) {
+    let mixed = PLUGIN && meta.first().is_some_and(|m| m.flags & GsymMeta::NATIVE_PLUGIN_SUMMARY != 0);
     for (meta, symbol) in meta.iter().zip(syms) {
         let (confirm, len) =
             if !interest.renames.is_empty() && matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_)) {
@@ -871,6 +868,9 @@ fn scan_summary(syms: &[LazySym<'_>], meta: &[GsymMeta], interest: &Interest, hi
             continue;
         }
         let kind = match symbol {
+            LazySym::StrongUndef(_) if PLUGIN && (!mixed || meta.flags & GsymMeta::PLUGIN_IR_SOURCE != 0) => {
+                DemandKind::PluginReference
+            }
             LazySym::StrongUndef(_) => DemandKind::Reference,
             LazySym::WeakUndef(_) => continue,
             LazySym::Common(_) if meta.flags & GsymMeta::LOCAL_REFERENCE != 0 => DemandKind::StrongDefinition,

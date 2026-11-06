@@ -1989,7 +1989,9 @@ dependencies = [
  "bald-error",
  "bald-gc-pre",
  "bald-gnu-properties",
+ "bald-input-cache-state",
  "bald-input-load",
+ "bald-input-parse",
  "bald-input-script",
  "bald-input-types",
  "bald-join",
@@ -2444,12 +2446,16 @@ dependencies = [
  "bald-error",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-bin-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
  "bald-output-rel-metadata",
  "bald-resolve-types",
  "bald-script-name",
  "bald-script-targets",
  "bald-symbol-pattern",
  "bald-version-script",
+ "tempfile",
 ]
 
 [[package]]

@@ -133,3 +133,16 @@ fn identifier_prefix_summary_includes_lazy_metadata_names() {
         }
     }
 }
+
+#[test]
+fn relocatable_lto_permission_is_scoped_to_one_link() {
+    let bytes = object(true);
+    let partial = LinkStorage::new();
+    assert!(parse_object(&partial, "slim.o", &bytes).is_err());
+    partial.allow_relocatable_lto();
+    let scan = scan_elf_member(&partial, "slim.o", &bytes).unwrap();
+    assert!(parse_object(&partial, "slim.o", &bytes).is_ok());
+    assert!(parse_object_prehashed(&partial, "slim.o", &bytes, scan.metadata).is_ok());
+    let executable = LinkStorage::new();
+    assert!(parse_object(&executable, "slim.o", &bytes).is_err());
+}

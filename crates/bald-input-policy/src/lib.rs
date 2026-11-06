@@ -15,6 +15,7 @@ pub struct ParsePolicy {
     pub gc_names: AtomicBool,
     pub dependent_libraries: AtomicBool,
     pub lld: AtomicBool,
+    pub relocatable_lto: AtomicBool,
     pub native_names: OnceLock<Mutex<Vec<bald_input_origin::native::Registration>>>,
 }
 

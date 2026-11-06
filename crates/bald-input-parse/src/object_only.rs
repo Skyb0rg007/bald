@@ -1,0 +1,58 @@
+//! Materialize the native half of a plugin-claimed GNU partial object.
+use anyhow::{Result, ensure};
+use bald_input_storage::LinkStorage;
+use bald_input_types::FileRef;
+
+/// The payload joins at its container's original file/member position.
+pub fn load<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+    (archive_name_len, rank): (u32, u32),
+) -> Result<Vec<FileRef<'link>>> {
+    let payloads = bald_input_scan::object_only::payloads(storage, name, data)?;
+    let mut objects = Vec::with_capacity(payloads.len());
+    for (index, payload) in payloads.into_iter().enumerate() {
+        let name = storage.retain(format!("{name}(.gnu_object_only.{index})")).as_str();
+        let scan = bald_input_scan::scan_elf_member(storage, name, payload)?;
+        ensure!(!scan.is_lto && !scan.has_object_only, "{name}: expected a native relocatable payload");
+        let object = super::parse_object_prehashed(storage, name, payload, scan.metadata)?;
+        object.origin = object.origin.with_archive_name_len(archive_name_len).with_rank(rank);
+        objects.push(&*object);
+    }
+    Ok(objects)
+}
+
+/// The native-only pass is cold: ordinary links never build this subset.
+/// Standalone files and embedded payloads precede selected archive members,
+/// which retain physical input/member order rather than extraction order.
+pub fn native_inputs<'link>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
+    file_indices: &[usize],
+    unclaimed: &[usize],
+) -> Result<Option<Vec<FileRef<'link>>>> {
+    let ir: std::collections::HashSet<_> = unclaimed.iter().copied().collect();
+    let mut ordered: Vec<_> = files.iter().copied().zip(file_indices.iter().copied()).collect();
+    ordered.sort_by_key(|(_, index)| *index);
+    let mut standalone = Vec::new();
+    let mut archived = Vec::new();
+    let mut selected_ir = false;
+    for (file, index) in ordered {
+        if ir.contains(&index) {
+            selected_ir = true;
+            standalone.extend(load(
+                storage,
+                file.name,
+                file.data,
+                (file.origin.archive_name_len(), file.origin.rank()),
+            )?);
+        } else if file.origin.archive_name_len() == 0 {
+            standalone.push(file);
+        } else {
+            archived.push(file);
+        }
+    }
+    standalone.extend(archived);
+    Ok((selected_ir && !standalone.is_empty()).then_some(standalone))
+}

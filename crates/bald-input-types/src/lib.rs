@@ -338,6 +338,8 @@ impl GsymMeta {
     /// First archive-summary row certifies an ordinary, all-strong native member.
     /// Optimization only; consumers must not interpret it as a symbol property.
     pub const PLAIN_NATIVE_MEMBER: u32 = 128;
+    /// First summary row also contains native definitions/references beside plugin IR.
+    pub const NATIVE_PLUGIN_SUMMARY: u32 = 1 << 12;
 }
 /// Shared width of the name-route partitions used by resolution and COMDAT.
 pub const NAME_SHARDS: usize = 16;
@@ -868,6 +870,8 @@ pub struct LtoUnit<'link> {
     /// An archive member outside --whole-archive, which — if no plugin
     /// claims it — joins the extraction fixpoint like any member.
     pub lazy: bool,
+    /// The ELF section scan found native payload preserved by GNU `-r`.
+    pub has_object_only: bool,
 }
 
 /// Payload of `RawInput::Member`, arena-boxed for the same reason.

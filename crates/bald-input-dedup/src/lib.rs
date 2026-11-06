@@ -223,6 +223,7 @@ mod tests {
             meta: &[],
         };
         let lto = LtoUnit {
+            has_object_only: false,
             grouped: false.into(),
             archive_offset: None,
             name: "a(member)",

@@ -1,3 +1,4 @@
+pub mod object_only;
 use anyhow::{Context, Result, anyhow, bail};
 
 use bald_dynamic::validate_elf_string_table;
@@ -206,9 +207,10 @@ pub struct MemberScan<'link> {
     pub is_lto: bool,
     pub summary_known: bool,
     pub has_deplibs: bool,
+    pub has_object_only: bool,
 }
 
-const _: [(); std::mem::size_of::<(&'static [LazySym<'static>], &'static [GsymMeta], bool, bool, bool)>()] =
+const _: [(); std::mem::size_of::<(&'static [LazySym<'static>], &'static [GsymMeta], bool, bool, bool, bool)>()] =
     [(); std::mem::size_of::<MemberScan<'static>>()];
 
 #[inline]
@@ -236,7 +238,10 @@ pub fn scan_member_retained<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<MemberScan<'link>> {
-    let scan = scan_member_impl(storage, name, data, true)?;
+    let mut scan = scan_member_impl(storage, name, data, true)?;
+    if scan.is_lto && scan.has_object_only {
+        scan = object_only::with_native_symbols(storage, name, data, scan)?;
+    }
     if scan.has_deplibs {
         storage.note_dependent_libraries();
     }
@@ -309,6 +314,7 @@ fn scan_member_impl<'link>(
             symbols: summary.map_or(&[], |summary| summary.0),
             metadata: summary.map_or(&[], |summary| summary.1),
             has_deplibs: false,
+            has_object_only: false,
             is_lto: true,
             summary_known: summary.is_some(),
         });
@@ -327,12 +333,14 @@ fn scan_member_impl<'link>(
     // fixpoint like any other member.
     let mut lto = false;
     let mut has_deplibs = false;
+    let mut has_object_only = false;
     let mut lto_symtabs: Vec<&[u8]> = Vec::new();
     let mut symtab_section = None;
     let mut extended_indices = None;
     let mut plain = native && view.object_type() == bald_elf_types::ET_REL;
     for (i, sh) in view.sections().enumerate() {
         has_deplibs |= sh.section_type() == bald_elf_types::SHT_LLVM_DEPENDENT_LIBRARIES;
+        has_object_only |= sh.section_type() == bald_elf_types::SHT_GNU_OBJECT_ONLY;
         // Names sit scattered through a cold section-name table; fetch the
         // name a few headers ahead.
         if prefetch_names
@@ -396,6 +404,7 @@ fn scan_member_impl<'link>(
     {
         return Ok(MemberScan {
             has_deplibs,
+            has_object_only,
             symbols: summary.0,
             metadata: summary.1,
             is_lto: true,
@@ -524,6 +533,7 @@ fn scan_member_impl<'link>(
     }
     Ok(MemberScan {
         has_deplibs,
+        has_object_only,
         symbols: syms,
         metadata: meta,
         is_lto: lto,

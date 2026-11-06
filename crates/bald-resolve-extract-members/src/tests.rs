@@ -424,19 +424,23 @@ fn gnu_definition_walk_skips_only_proven_unused_names() {
 fn only_pre_codegen_gnu_backward_ir_references_wait_for_native_codegen() {
     let context = NameHashContext::default();
     let keys = context.keys();
-    for (lld, ir, forward, grouped, rescan) in [
-        (false, true, false, false, false),
-        (false, false, false, false, false),
-        (true, true, false, false, false),
-        (false, true, true, false, false),
-        (false, true, false, true, false),
-        (false, true, false, false, true),
+    for (lld, ir, forward, grouped, rescan, mixed) in [
+        (false, true, false, false, false, false),
+        (false, false, false, false, false, false),
+        (true, true, false, false, false, false),
+        (false, true, true, false, false, false),
+        (false, true, false, true, false, false),
+        (false, true, false, false, true, false),
+        (false, false, false, false, false, true),
     ] {
         let provider = [LazySym::StrongDef(b"hook")];
-        let reference = [LazySym::StrongUndef(b"hook")];
+        let reference = [LazySym::WeakUndef(b"hook"), LazySym::StrongUndef(b"hook")];
         let row = GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") };
         let defined = [row];
-        let referenced = [GsymMeta { flags: if ir { GsymMeta::PLUGIN_IR_SOURCE } else { 0 }, ..row }];
+        let referenced = [
+            GsymMeta { flags: GsymMeta::PLUGIN_IR_SOURCE | GsymMeta::NATIVE_PLUGIN_SUMMARY, ..row },
+            GsymMeta { flags: if ir { GsymMeta::PLUGIN_IR_SOURCE } else { 0 }, ..row },
+        ];
         let member = |syms, meta| MemberUnit {
             name: "lib.a(member)",
             archive_name_len: 5,
@@ -448,7 +452,10 @@ fn only_pre_codegen_gnu_backward_ir_references_wait_for_native_codegen() {
             grouped: grouped.into(),
             has_deplibs: false,
         };
-        let mut members = [member(&provider[..], &defined[..]), member(&reference[..], &referenced[..])];
+        let mut members = [
+            member(&provider[..], &defined[..]),
+            member(&reference[usize::from(!mixed)..], &referenced[usize::from(!mixed)..]),
+        ];
         if forward {
             members.swap(0, 1);
         }
@@ -482,7 +489,10 @@ fn only_pre_codegen_gnu_backward_ir_references_wait_for_native_codegen() {
             };
             let resolved =
                 if on_demand { resolve_on_demand(&files, resolver) } else { resolve_eagerly(&files, resolver) };
-            assert_eq!(resolved.member(referrer)[0].is_some(), lld || !ir || forward || grouped || rescan);
+            assert_eq!(
+                resolved.member(referrer)[usize::from(mixed)].is_some(),
+                lld || !ir || forward || grouped || rescan
+            );
             assert!(resolved.member(owner)[0].is_some(), "provider definitions remain available");
         }
     }

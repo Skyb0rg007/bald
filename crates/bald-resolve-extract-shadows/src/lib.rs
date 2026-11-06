@@ -4,6 +4,7 @@ use bald_resolve_scan_order::ScanOrder;
 use rustc_hash::{FxHashMap, FxHashSet};
 pub mod common_names;
 pub mod commons;
+mod native;
 use bald_resolve_lazy_providers::MemberIndex;
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 #[derive(Clone)]
@@ -22,6 +23,8 @@ use std::ops::Range;
 #[derive(Clone, Default)]
 pub struct DsoShadows {
     pub plugin_inputs: FxHashSet<usize>,
+    /// Native references embedded beside IR still carry ordinary reference flags.
+    native_plugin_references: FxHashSet<(usize, usize)>,
     /// Conditional default-version aliases do not inherit GNU's IR reference flag.
     pub plugin_version_aliases: FxHashSet<(usize, usize)>,
     pub first: FxHashMap<usize, usize>,
@@ -145,7 +148,8 @@ impl DsoShadows {
                     .find(|&&library| {
                         (self.is_active(library)
                             || !self.plugin_inputs.contains(&file)
-                            || !self.plugin_version_aliases.contains(&(key, library)))
+                            || !self.plugin_version_aliases.contains(&(key, library))
+                            || self.native_plugin_references.contains(&(file, key)))
                             && ((self.is_active(library) && library < file)
                                 || conditional_first(order, library, entry, file))
                     })

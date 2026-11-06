@@ -483,6 +483,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         lazy_definitions: Vec::new(),
         early_defined: None,
         archive_members,
+        unclaimed_ir: None,
         write_workers: None,
         undefined,
         archive_counts,

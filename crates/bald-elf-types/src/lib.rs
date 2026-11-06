@@ -419,6 +419,7 @@ pub const SHT_HASH: u32 = 5;
 pub const SHT_DYNAMIC: u32 = 6;
 pub const SHT_DYNSYM: u32 = 11;
 pub const SHT_GNU_HASH: u32 = 0x6fff_fff6;
+pub const SHT_GNU_OBJECT_ONLY: u32 = 0x6fff_fff9;
 pub const SHT_GNU_VERDEF: u32 = 0x6fff_fffd;
 pub const SHT_GNU_VERNEED: u32 = 0x6fff_fffe;
 pub const SHT_GNU_VERSYM: u32 = 0x6fff_ffff;

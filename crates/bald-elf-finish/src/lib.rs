@@ -34,6 +34,7 @@ pub fn finish_link_expanded<'link>(
         undefined,
         archive_counts,
         archive_members,
+        unclaimed_ir,
         mut files,
         excluded_lto_symbols,
         mut file_indices,
@@ -48,6 +49,12 @@ pub fn finish_link_expanded<'link>(
         write_workers: link_write_workers,
     } = prepared;
     let storage = input_context.storage();
+    let object_only_native = match &unclaimed_ir {
+        Some(indices) => {
+            bald_input_parse::object_only::native_inputs(storage, &files, &file_indices, indices.as_slice())?
+        }
+        None => None,
+    };
     let wrap_args = bald_elf_provide_facts::adjusted(args, &files, &dsos, early_defined.as_deref());
     let args = &LinkArgs { common: args.common, elf: wrap_args.as_ref().unwrap_or(args.elf) };
     if !args.elf.linking.ld_lld {
@@ -511,7 +518,7 @@ pub fn finish_link_expanded<'link>(
             bald_elf_partial_policy::compression(args.elf.layout.compress_debug, &args.elf.layout.compress_rules);
         let compress = args.elf.layout.compress_debug != bald_args_elf::DebugCompress::None
             || !args.elf.layout.compress_rules.is_empty();
-        let script_data = if let Some(sc) = script.filter(|_| !bin.script_data.is_empty()) {
+        let mut script_data = if let Some(sc) = script.filter(|_| !bin.script_data.is_empty()) {
             let mut objects = bald_script_object_values::object_symbols(
                 Some(sc),
                 &resolution,
@@ -539,6 +546,16 @@ pub fn finish_link_expanded<'link>(
         };
         script_warnings.flush();
         partial_warnings(args, &files, &bin.link_warnings, &resolution, diagnostics)?;
+        if let Some(native) = object_only_native {
+            bald_elf_partial_policy::object_only::append(
+                args,
+                native,
+                &files,
+                &mut bin,
+                &mut script_data,
+                |args, files| native_object_only(input_context, args, layout_tuning, files),
+            )?;
+        }
         bald_output_rel::write(
             storage,
             bald_output_rel::RelocatableOutput {
@@ -900,4 +917,27 @@ pub fn finish_link_expanded<'link>(
         let _retained_link = ProcessLifetime::new((files, dsos, resolution, discarded, layout));
     }
     Ok(())
+}
+
+/// Write the selected native-only inputs using the same partial-link backend.
+/// The caller owns a temporary output path and has removed scripts and reports.
+fn native_object_only<'link>(
+    input: &bald_input_load::InputContext<'link>,
+    args: &LinkArgs<'_, '_>,
+    tuning: bald_layout_options::Tuning,
+    files: Vec<bald_input_types::FileRef<'link>>,
+) -> Result<Vec<u8>> {
+    let context = bald_input_load::InputContext::new(
+        input.storage(),
+        bald_input_cache_state::CacheRecorder::disabled(),
+        false,
+        false,
+        None,
+    );
+    let diagnostics = bald_args_diagnostics::Diagnostics::default();
+    diagnostics.silence();
+    let transaction = bald_output_io::OutputTransaction::default();
+    let mut timer = bald_timing::Timer::new(false, false, std::time::Instant::now(), None, None);
+    finish_link_expanded(&context, &diagnostics, &transaction, args, &mut timer, tuning, PreparedLink::native(files))?;
+    std::fs::read(transaction.resolve(&args.common.output)).context("cannot read GNU native-only partial object")
 }

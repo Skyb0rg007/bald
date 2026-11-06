@@ -27,6 +27,7 @@ pub fn extract<'link>(storage: &'link LinkStorage, raw: &mut [RawInput<'link>]) 
         // SAFETY: the link arena owns both the payload and every borrowed table.
         *unit = RawInput::Lto(storage.with_arena(|arena| unsafe {
             arena.boxed_borrowed(LtoUnit {
+                has_object_only: false,
                 grouped: false.into(),
                 archive_offset: None,
                 name: object.name,

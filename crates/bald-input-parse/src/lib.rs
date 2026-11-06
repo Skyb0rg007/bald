@@ -1,4 +1,5 @@
 mod alignment;
+pub mod object_only;
 use anyhow::{Context, Result};
 use bald_dynamic::validate_elf_string_table;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
@@ -349,7 +350,13 @@ fn parse_symbol_tables<'link, const LLD: bool>(
     }
     Ok(SymbolTables { has_large_common, symbols, strtab, shndx_ext, first_global, symbol_features, has_merge_symbol })
 }
-fn reject_slim_lto(name: &str, symbols: SymbolTables<'_>, has_lto: bool, allow_slim_lto: bool) -> Result<()> {
+fn reject_slim_lto(
+    storage: &LinkStorage,
+    name: &str,
+    symbols: SymbolTables<'_>,
+    has_lto: bool,
+    allow_slim_lto: bool,
+) -> Result<()> {
     // GCC slim LTO objects (default -flto) carry only intermediate
     // representation — the __gnu_lto_slim marker means there is no
     // machine code to link. Erroring beats silently linking an object
@@ -358,6 +365,7 @@ fn reject_slim_lto(name: &str, symbols: SymbolTables<'_>, has_lto: bool, allow_s
     if !allow_slim_lto
         && has_lto
         && symbols.symbols.iter().any(|s| c_str(symbols.strtab, s.st_name) == b"__gnu_lto_slim")
+        && !storage.relocatable_lto_allowed()
     {
         return Err(msg(format!(
             "{name}: GCC LTO object with no machine code (slim LTO), which only GCC's \
@@ -630,7 +638,7 @@ fn object_parse_impl<'link>(
     } else {
         parse_symbol_tables::<false>(storage, name, headers, &scan)
     }?;
-    reject_slim_lto(name, symbols, scan.has_lto, options.allow_slim_lto)?;
+    reject_slim_lto(storage, name, symbols, scan.has_lto, options.allow_slim_lto)?;
     let bald_input_relocations::Parsed { relas, alloc_rela_count, lazy: lazy_relas, allocated_ordered } =
         bald_input_relocations::parse_with_mode(
             storage,

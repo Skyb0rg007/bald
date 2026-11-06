@@ -80,6 +80,7 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
         slots: &mut [Option<EntryRef<'table>>],
     ) {
         let metadata = self.lazy_metadata[index].0;
+        let mixed = PLUGIN && metadata.first().is_some_and(|m| m.flags & GsymMeta::NATIVE_PLUGIN_SUMMARY != 0);
         for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
             *slot = match *symbol {
                 LazySym::WeakUndef(name) if self.lazy.order().is_lld() => self.lazy.entry(meta.h, meta.c, name.len()),
@@ -99,6 +100,7 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
             // Defer GNU's lenient backward fallback until the optimized
             // native object actually retains this IR reference.
             if PLUGIN
+                && (!mixed || meta.flags & GsymMeta::PLUGIN_IR_SOURCE != 0)
                 && matches!(symbol, LazySym::StrongUndef(_))
                 && slot
                     .is_some_and(|entry| self.lazy.order().common_backward(self.lazy.pick(entry, index).index(), index))

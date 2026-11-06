@@ -25,7 +25,7 @@ where
     let mut aliases: Vec<Option<bool>> = Vec::new();
     for (file_index, file) in file_seeds.iter().enumerate() {
         if gnu && files[file_index].is_plugin_input() {
-            shadows.plugin_inputs.insert(file_index);
+            shadows.plugin_input(name_hash_keys, lazy, file_index, &files[file_index], rename);
         }
         for entry in &file.shadows {
             shadows.first.entry(entry.key()).or_insert(file_index);

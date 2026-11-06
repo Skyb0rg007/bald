@@ -12,7 +12,7 @@ use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_extract_demand::DemandScan;
 use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_shadows::common_names::Names;
-use bald_resolve_extract_types::demand::{Kind as DemandKind, plugin_references};
+use bald_resolve_extract_types::demand::Kind as DemandKind;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_providers::MemberIndex;
 use bald_resolve_lazy_table::Definition;
@@ -82,12 +82,10 @@ pub struct FileSeed<'link, 'table> {
     /// The input is a shared library linked --as-needed: its references
     /// extract members only once something before it needs the library.
     pub as_needed: bool,
-    /// Commons read after their first provider, settled once every
-    /// input's are known (`settle_late_commons`).
+    /// Commons after their first provider, settled once all inputs are known.
     pub late_commons: Vec<(EntryRef<'table>, &'link [u8])>,
-    /// Late commons a later archive's member upgrades: their state is raised
-    /// only once the references read before them, which extract the earlier
-    /// provider in GNU ld, are queued.
+    /// Later archive upgrades, raised after earlier references have queued
+    /// their lookups of the earlier provider (GNU input chronology).
     pub deferred_commons: Vec<DefinitionSeed<'table>>,
     /// Native reference, COMMON or definition facts for `DemandScan` names.
     pub demand_hits: Vec<(usize, DemandKind)>,
@@ -158,9 +156,10 @@ where
                         &mut seed,
                     );
                     if let Some(demand) = demand {
-                        demand.note_summary(syms, meta, &mut seed.demand_hits);
                         if plugin {
-                            plugin_references(&mut seed.demand_hits);
+                            demand.note_summary::<true>(syms, meta, &mut seed.demand_hits);
+                        } else {
+                            demand.note_summary::<false>(syms, meta, &mut seed.demand_hits);
                         }
                     }
                 }
@@ -673,7 +672,9 @@ fn collect_summary_seed<'link, 'table, R>(
     R: Fn(&[u8]) -> Option<&'link [u8]>,
 {
     debug_assert_eq!(symbols.len(), metadata.len());
+    let mixed = plugin && metadata.first().is_some_and(|m| m.flags & GsymMeta::NATIVE_PLUGIN_SUMMARY != 0);
     for (symbol, meta) in symbols.iter().zip(metadata) {
+        let plugin = plugin && (!mixed || meta.flags & GsymMeta::PLUGIN_IR_SOURCE != 0);
         if meta.flags & GsymMeta::REGISTER_REFERENCE != 0 {
             continue;
         }
@@ -684,6 +685,7 @@ fn collect_summary_seed<'link, 'table, R>(
             let (hash, confirm) = (name_hash(renamed), name_confirm(name_hash_keys, renamed));
             if let Some(entry) = lazy.entry(hash, confirm, renamed.len()) {
                 let mut queued = QueueEntry::reference_from(lazy, entry, file_index);
+                queued.local = meta.flags & GsymMeta::LOCAL_REFERENCE != 0;
                 queued.blocked |= plugin && lazy.order().common_backward(queued.target(), file_index);
                 seed.queue.push(queued);
                 if want_why {
@@ -709,14 +711,14 @@ fn collect_summary_seed<'link, 'table, R>(
         let Some(target) = lazy.entry(meta.h, meta.c, name.len()) else {
             continue;
         };
-        // A definition raises its state; a strong reference, and a common
-        // that a real definition may still upgrade, queues a lookup.
+        // Definitions raise state; references and upgradeable COMMON queue lookups.
         if upgrade {
             common(lazy, file_index, target, name, want_why, seed);
         } else if state != Definition::None {
             define(lazy, file_index, target, state, seed);
         } else {
             let mut queued = QueueEntry::reference_from(lazy, target, file_index);
+            queued.local = meta.flags & GsymMeta::LOCAL_REFERENCE != 0;
             queued.blocked |= plugin && lazy.order().common_backward(queued.target(), file_index);
             seed.queue.push(queued);
             if want_why {

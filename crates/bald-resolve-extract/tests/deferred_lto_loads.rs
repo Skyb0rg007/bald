@@ -20,6 +20,7 @@ fn recorded_lld_roots_retain_actual_lazy_ir_load_frontiers() {
     let a_meta = metadata(&[b"a", b"b"]);
     let b_meta = metadata(&[b"b"]);
     let archive = LtoUnit {
+        has_object_only: false,
         grouped: false.into(),
         name: "lib.a(a.o)",
         archive_name_len: 5,
@@ -31,6 +32,7 @@ fn recorded_lld_roots_retain_actual_lazy_ir_load_frontiers() {
         lazy: true,
     };
     let direct = LtoUnit {
+        has_object_only: false,
         grouped: false.into(),
         name: "b.o",
         archive_name_len: 0,

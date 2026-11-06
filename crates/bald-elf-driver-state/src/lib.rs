@@ -30,6 +30,9 @@ pub struct PreparedLink<'link> {
     pub archive_counts: Vec<(String, usize, usize)>,
     /// The map's archive-member section, when a map was asked for.
     pub archive_members: Option<Vec<u8>>,
+    /// Cold GNU partial-link raw indices for unclaimed LTO inputs. Their native
+    /// fallback stays in the outer object, outside its object-only payload.
+    pub unclaimed_ir: Option<Box<Vec<usize>>>,
     pub files: Vec<input::FileRef<'link>>,
     pub file_indices: Vec<usize>,
     pub dsos: Vec<bald_dynamic::SharedObject<'link>>,
@@ -47,4 +50,36 @@ pub struct PreparedLink<'link> {
     pub layout_prepopulate: Option<LayoutPrepopulate>,
     /// The output write's width when narrower than the link pool's.
     pub write_workers: Option<usize>,
+}
+
+impl<'link> PreparedLink<'link> {
+    /// The GNU object-only pass reuses selected native inputs without LTO,
+    /// extraction reports, or speculative work from the outer link.
+    pub fn native(files: Vec<input::FileRef<'link>>) -> Self {
+        let file_indices = (0..files.len()).collect();
+        Self {
+            lld_symbol_names: Default::default(),
+            lld_member_names: Vec::new(),
+            lto_undefined: Vec::new(),
+            lto_ir: None,
+            lazy_definitions: Vec::new(),
+            early_defined: None,
+            undefined: Vec::new(),
+            archive_counts: Vec::new(),
+            archive_members: None,
+            unclaimed_ir: None,
+            files,
+            file_indices,
+            dsos: Vec::new(),
+            dso_indices: Vec::new(),
+            load_order: None,
+            needed: Default::default(),
+            merge_pipeline: None,
+            gc_pipeline: None,
+            lto: None,
+            excluded_lto_symbols: Default::default(),
+            layout_prepopulate: None,
+            write_workers: None,
+        }
+    }
 }

@@ -32,6 +32,7 @@ pub fn lto_unit<'link>(
     // SAFETY: metadata teardown does not read borrowed input.
     RawInput::Lto(storage.with_arena(|arena| unsafe {
         arena.boxed_borrowed(LtoUnit {
+            has_object_only: scan.has_object_only,
             grouped: false.into(),
             name,
             archive_name_len,

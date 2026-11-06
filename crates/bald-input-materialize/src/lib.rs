@@ -7,6 +7,9 @@ use bald_input_scan::{is_bitcode, scan_elf_member};
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileRef, GsymMeta, LoadedFile, MemberUnit, ObjectFile, RawInput};
 
+/// Loaded files and optional raw indices of unclaimed partial-link IR.
+pub type Materialized<'link> = (Vec<LoadedFile<'link>>, Option<Box<Vec<usize>>>);
+
 #[inline]
 fn with_archive_origin<'link>(
     object: &'link mut ObjectFile<'link>,
@@ -28,8 +31,31 @@ pub fn materialize_raw<'link>(
     raw: Vec<RawInput<'link>>,
     lld: bool,
 ) -> Result<Vec<LoadedFile<'link>>> {
+    materialize_partial(storage, raw, lld, false).map(|(loaded, _)| loaded)
+}
+
+/// Capture IR identity only in the existing unclaimed-LTO materialization path.
+pub fn materialize_partial<'link>(
+    storage: &'link LinkStorage,
+    raw: Vec<RawInput<'link>>,
+    lld: bool,
+    partial: bool,
+) -> Result<Materialized<'link>> {
     if raw.iter().any(|u| matches!(u, RawInput::Lto(_))) {
-        return raw.into_par_iter().map(|unit| materialize_one(storage, unit, lld)).collect();
+        let unclaimed = partial.then(|| {
+            storage.allow_relocatable_lto();
+            Box::new(
+                raw.iter()
+                    .enumerate()
+                    .filter_map(|(index, unit)| match unit {
+                        RawInput::Lto(_) => Some(index),
+                        RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
+                    })
+                    .collect(),
+            )
+        });
+        let loaded = raw.into_par_iter().map(|unit| materialize_one(storage, unit, lld)).collect::<Result<_>>()?;
+        return Ok((loaded, unclaimed));
     }
     // Reserve up front: collecting into `Result<Vec<_>>` discards the size
     // hint, and `LoadedFile` is wide enough that the doubling re-copies show
@@ -38,7 +64,7 @@ pub fn materialize_raw<'link>(
     for u in raw {
         out.push(materialize_one(storage, u, lld)?);
     }
-    Ok(out)
+    Ok((out, None))
 }
 
 fn materialize_one<'link>(storage: &'link LinkStorage, raw: RawInput<'link>, lld: bool) -> Result<LoadedFile<'link>> {

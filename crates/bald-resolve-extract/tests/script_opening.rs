@@ -32,6 +32,7 @@ fn select_scope(
         .zip(&images)
         .enumerate()
         .map(|(index, ((syms, lazy), data))| LtoUnit {
+            has_object_only: false,
             grouped: grouped.into(),
             name: if *lazy { "a.a(member)" } else { "regular.o" },
             archive_name_len: if *lazy { 3 } else { 0 },
@@ -239,6 +240,7 @@ fn native_backward_fallback_is_deferred_for_pre_codegen_ir_but_not_lld() {
     let reference = [LazySym::StrongUndef(b"called")];
     let images = [script_opening_fixture::image(&definition), script_opening_fixture::image(&reference)];
     let unit = |name, data, syms, meta, lazy| LtoUnit {
+        has_object_only: false,
         name,
         data,
         syms: Some(syms),
@@ -293,6 +295,7 @@ fn generated_native_demands_and_explicit_roots_are_distinct_from_original_ir_hin
                     let generated = if actual_reference { &reference[..] } else { &[][..] };
                     let images = [script_opening_fixture::image(&definition), script_opening_fixture::image(generated)];
                     let unit = |name, data, syms, lazy| LtoUnit {
+                        has_object_only: false,
                         name,
                         data,
                         syms: Some(syms),

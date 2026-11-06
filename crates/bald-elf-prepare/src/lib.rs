@@ -457,7 +457,12 @@ pub fn prepare_link_expanded<'link>(
         )
         .and_then(|prepared| resume_output_preparation(prepared, args));
     }
-    let loaded = input_materialize::materialize_raw(input_context.storage(), raw, args.elf.linking.ld_lld)?;
+    let (loaded, unclaimed_ir) = input_materialize::materialize_partial(
+        input_context.storage(),
+        raw,
+        args.elf.linking.ld_lld,
+        args.elf.output_kind.is_relocatable() && !args.elf.linking.ld_lld,
+    )?;
     timer.phase("parse");
 
     let mut prepared = bald_elf_archive_prepare::prepare_loaded(
@@ -471,6 +476,7 @@ pub fn prepare_link_expanded<'link>(
         excluded_lto_symbols,
         layout_prepopulate,
     )?;
+    prepared.unclaimed_ir = unclaimed_ir;
     if let Some(metadata) = lto_objects.metadata {
         prepared.lto_ir = metadata.ir;
         if !args.elf.output_kind.is_relocatable() {

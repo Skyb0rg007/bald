@@ -342,6 +342,18 @@ fn claim_inputs<'link: 'names, 'names>(
                     }
                 }
                 if let Some((owner, handle, symbols)) = claim {
+                    if unit.has_object_only {
+                        let objects = bald_input_parse::object_only::load(
+                            storage,
+                            unit.name,
+                            unit.data,
+                            (unit.archive_name_len, unit.rank),
+                        )?;
+                        for object in objects {
+                            kept_positions.push(index);
+                            kept.push(RawInput::Object(object));
+                        }
+                    }
                     let excluded = archive_member_is_excluded(
                         unit.name,
                         unit.archive_name_len,
