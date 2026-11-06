@@ -588,7 +588,13 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                     {
                         out.ifunc_targets.push(t);
                         if alloc
-                            && bald_reloc_scan::canonical_ifunc_address(cx.obj.e_machine, rela.rtype())
+                            && (bald_reloc_scan::canonical_ifunc_address(cx.obj.e_machine, rela.rtype())
+                                // GNU's fixed x86-64 executable publishes an
+                                // actually called IFUNC at its canonical PLT.
+                                || !cx.common.lld
+                                    && !cx.common.pic
+                                    && cx.obj.e_machine == bald_elf_types::EM_X86_64
+                                    && rela.rtype() == bald_elf_types::R_X86_64_PLT32)
                             // GNU can resolve writable full-width words in place.
                             // Read-only or narrow addresses need a canonical stub.
                             && (cx.common.lld

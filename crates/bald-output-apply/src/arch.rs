@@ -50,7 +50,11 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     let slot_of = |entry| layout.got_slot(obj, resolution, target_id, entry);
     let got_slot = match rtype {
-        R_ARM_GOT_PREL | R_ARM_GOT_BREL => Some(slot_of(GotEntry::Addr)?),
+        R_ARM_GOT_PREL | R_ARM_GOT_BREL => Some(
+            layout
+                .got_addr
+                .wrapping_add(bald_output_apply_routing::got_addr_offset(obj, resolution, layout, target_id)?),
+        ),
         R_ARM_TLS_GD32 => Some(slot_of(GotEntry::TlsIndex)?),
         R_ARM_TLS_IE32 => Some(slot_of(GotEntry::TpOff)?),
         R_ARM_TLS_LDM32 => Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?),

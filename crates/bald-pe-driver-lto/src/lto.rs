@@ -500,7 +500,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     .iter()
                     .filter_map(|(name, flags)| {
                         (flags & 0x700 == 0x100 || flags & 0x700 == 0x300 && flags & 0x4000 != 0)
-                            .then_some((name.clone(), flags & 0x700 == 0x100))
+                            .then_some(name.clone())
                     })
                     .collect();
                 modules.insert(input.summary.as_ptr() as usize, (module, strong));

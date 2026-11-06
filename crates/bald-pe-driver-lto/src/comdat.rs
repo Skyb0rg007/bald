@@ -50,8 +50,10 @@ impl Selection {
             }
             objects.push(object);
         }
-        let mut rejected = self.weak.select(&objects.iter().collect::<Vec<_>>(), weak)?;
-        for object in &mut objects {
+        // Probes model the IR definitions being selected; they are not native
+        // overrides and must never reject their own original weak definitions.
+        let mut rejected = self.weak.select(&objects[..native.len()].iter().collect::<Vec<_>>(), weak)?;
+        for object in &mut objects[..native.len()] {
             self.weak.apply(object);
         }
         let mut order: Vec<_> = (0..objects.len()).collect();

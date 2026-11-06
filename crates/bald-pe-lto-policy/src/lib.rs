@@ -56,13 +56,13 @@ impl Selection {
         Ok(())
     }
 }
-/// Each strong IR name records whether it is a regular, rather than weak COMDAT, definition.
+/// `modules` maps each summary's address to its module and strong IR names.
 pub fn select(
     objects: &[&CoffObject<'_>],
-    modules: &FxHashMap<usize, (usize, FxHashMap<Vec<u8>, bool>)>,
+    modules: &FxHashMap<usize, (usize, FxHashSet<Vec<u8>>)>,
 ) -> Result<Selection> {
     let mut selection = Selection::default();
-    let mut winners = FxHashMap::<Vec<u8>, (Option<usize>, &CoffObject<'_>, usize)>::default();
+    let mut winners = FxHashMap::<Vec<u8>, (Option<usize>, String)>::default();
     for object in objects {
         let address = object.data.as_ptr() as usize;
         let ir = modules.get(&address);
@@ -71,36 +71,21 @@ pub fn select(
                 continue;
             }
             let name = object.symbol_name(symbol);
-            if ir.is_some_and(|(_, strong)| !strong.contains_key(name)) {
+            if ir.is_some_and(|(_, strong)| !strong.contains(name)) {
                 continue;
             }
             let module = ir.map(|(module, _)| *module);
-            if let Some((first, first_object, first_index)) = winners.get_mut(name) {
+            if let Some((first, first_name)) = winners.get(name) {
                 if module.is_none() && first.is_none() {
                     continue;
                 }
                 selection.warnings.push(format!(
                     "duplicate symbol: {} in {} and {}",
                     String::from_utf8_lossy(name),
-                    first_object.name,
+                    first_name,
                     object.name
                 ));
-                let first_section = first_object.symbols[*first_index].section_number.wrapping_sub(1) as usize;
-                if first.is_none()
-                    && ir.is_some_and(|(_, strong)| strong.get(name) == Some(&true))
-                    && first_object
-                        .sections
-                        .get(first_section)
-                        .is_some_and(|s| s.characteristics & IMAGE_SCN_LNK_COMDAT != 0)
-                {
-                    // A native COMDAT is replaceable by a regular IR definition,
-                    // even if its object appeared first on the command line.
-                    selection.losers.entry(first_object.data.as_ptr() as usize).or_default().push(*first_index);
-                    selection.ir_winners.insert(name.to_vec());
-                    *first = module;
-                    *first_object = object;
-                    *first_index = index;
-                } else if let Some(module) = module {
+                if let Some(module) = module {
                     selection.rejected.push((module, [b"\0".as_slice(), name].concat()));
                 } else {
                     selection.losers.entry(address).or_default().push(index);
@@ -109,7 +94,7 @@ pub fn select(
                 if module.is_some() {
                     selection.ir_winners.insert(name.to_vec());
                 }
-                winners.insert(name.to_vec(), (module, object, index));
+                winners.insert(name.to_vec(), (module, object.name.clone()));
             }
         }
     }

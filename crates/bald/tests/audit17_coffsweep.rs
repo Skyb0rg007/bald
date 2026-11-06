@@ -125,7 +125,8 @@ fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
 /// come from bitcode or native objects: `main.obj o2.obj o1.obj` (or
 /// `o1.lib`), with bitcode `o2.obj` defining `f4` (109) and native `o1.obj`
 /// an `inline` `f4` plus the `d0` (112) `main` reads, links with "warning:
-/// duplicate symbol: f4" and exits 221 (`d0 + f4()`), in either input order.
+/// duplicate symbol: f4" and exits 221 (`d0 + f4()`) for bitcode first,
+/// or 217 for native first.
 /// bald accepts the same mix with `o2.obj` native, and the F1170/F2027
 /// repairs (`forced_duplicates_keep_the_first_copy_across_ir_comdats`)
 /// cover a bitcode COMDAT against a native plain copy; with the roles
@@ -155,7 +156,7 @@ fn forced_bitcode_definition_and_native_comdat_copy_link() {
     );
     for lto in ["-flto", "-flto=thin"] {
         let o2 = cc(&t, "o2.c", "int f4(void) { return 109; }\n", &[lto]);
-        for order in [[&o2, &o1], [&o1, &o2]] {
+        for (order, expected_exit) in [([&o2, &o1], 221), ([&o1, &o2], 217)] {
             let force = Path::new("/force:multiple");
             let args = [force, &main, order[0], order[1], &k32];
             let [(reference, ref_out), (bald, bald_out)] = lld_link_both(&t, "forced", &args);
@@ -167,7 +168,7 @@ fn forced_bitcode_definition_and_native_comdat_copy_link() {
                 stderr(&bald_out)
             );
             if let (Some(expected), Some(actual)) = (exit_code(&reference), exit_code(&bald)) {
-                assert_eq!(expected, 221);
+                assert_eq!(expected, expected_exit, "{lto}: the reference keeps the first copy");
                 assert_eq!(actual, expected, "which f4 runs");
             }
         }

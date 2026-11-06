@@ -129,12 +129,18 @@ pub fn select<'link>(
                     }
                 })
                 .collect();
-            why.clear();
+            let mut previous_why = std::mem::take(&mut why);
             let mut next = select_raw_recorded(context.storage(), &inputs, roots, record.then_some(&mut why))?.unwrap();
-            let same = next.live == selection.live;
             let mut order = selection.order.clone();
             order.extend(next.order.iter().copied().filter(|member| !selection.live[*member]));
             next.order = order;
+            previous_why.extend(why.drain(..).filter(|reason| !selection.live[reason.member.index()]));
+            why = previous_why;
+            let mut same = true;
+            for (live, &previous) in next.live.iter_mut().zip(&selection.live) {
+                same &= previous || !*live;
+                *live |= previous;
+            }
             for &position in &selection.load_at {
                 if !next.load_at.contains(&position) {
                     next.load_at.push(position);

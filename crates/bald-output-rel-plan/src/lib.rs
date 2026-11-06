@@ -340,7 +340,8 @@ pub fn plan<'link>(
         }
         if !options.lld
             && matches!(g.strong_ref, Some(bald_resolve_types::StrongReference::Forced))
-            && matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef)
+            && (matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef)
+                || matches!(g.def, Definition::Dynamic { source, .. } if source.dso().is_none()))
             && g.lost_copy == bald_resolve_types::LostCopy::None
         {
             forced_undefined.insert(index, 0u8);

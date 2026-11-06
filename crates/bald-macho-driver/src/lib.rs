@@ -495,6 +495,7 @@ fn link_inner(
         flat_namespace: macho_args.flat_namespace,
         implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
         roots: &(undefined.iter().map(String::as_bytes))
+            .chain(lto_strong_references.iter().map(Vec::as_slice))
             .chain((!shared && !macho_args.bundle).then_some(entry.as_bytes()))
             .chain(macho_args.export_patterns().map(|name| name.as_bytes()))
             .chain(macho_args.aliases.iter().map(|(real, _)| real.as_bytes()))
