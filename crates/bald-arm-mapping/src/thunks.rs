@@ -110,6 +110,12 @@ pub(super) fn target_names<'link>(
     // name targets in symbol order, globals before locals, as before.
     let globals: Vec<(u64, &'link [u8])> = (resolution.globals.par_iter().enumerate())
         .filter_map(|(index, global)| {
+            // The few target addresses rule out nearly every global before
+            // its (scattered) input symbol is read for its type.
+            let address = global.value()? & !1;
+            if !targets.contains_key(&address) {
+                return None;
+            }
             let kind = match global.def {
                 Definition::Section(origin) => files[origin.file.index()].symbols[origin.sym.index()].sym_type(),
                 Definition::Absolute { sym_type, .. } => sym_type,
@@ -122,21 +128,19 @@ pub(super) fn target_names<'link>(
                 | Definition::Dynamic { .. }
                 | Definition::DiscardedCommon { .. } => return None,
             };
-            let address = global.value().filter(|_| function(kind))? & !1;
-            targets.contains_key(&address).then_some((address, global.name))
+            function(kind).then_some((address, global.name))
         })
         .collect();
     // Original input locals remain available even under -x or a retain file.
     let locals: Vec<Vec<(u64, &'link [u8])>> = (files.par_iter().enumerate())
         .map(|(file, object)| {
             (object.symbols[..object.first_global].iter().enumerate())
-                .filter(|&(index, symbol)| {
-                    function(symbol.sym_type())
-                        && layout.symbols.symbol_flags[file][index] & bald_input_types::symbol_flags::DISCARDED == 0
-                })
                 .filter_map(|(index, symbol)| {
                     let address = layout.symbols.values[file][index].resolved_value() & !1;
-                    targets.contains_key(&address).then(|| (address, object.sym_name(symbol)))
+                    (targets.contains_key(&address)
+                        && function(symbol.sym_type())
+                        && layout.symbols.symbol_flags[file][index] & bald_input_types::symbol_flags::DISCARDED == 0)
+                        .then(|| (address, object.sym_name(symbol)))
                 })
                 .collect()
         })
