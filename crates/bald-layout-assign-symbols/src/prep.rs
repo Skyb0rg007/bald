@@ -299,7 +299,9 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                             && (position < data1_statement || position == data1_statement && !after)
                     }))
         });
-    let virtual_empty_data = empty_data && !lld && script.is_none();
+    let live_bss = bss.is_some_and(|s| s.size != 0)
+        || arch.is_riscv() && by_name.get(b".sbss".as_slice()).is_some_and(|id| outsecs[*id].size != 0);
+    let virtual_empty_data = empty_data && !lld && script.is_none() && (bss_placed || !live_bss);
     if virtual_empty_data {
         // Empty -Tdata descriptions move their successor, not the preceding
         // _edata assignment. A zero-size output may still have address zero.
@@ -308,6 +310,10 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             file.map_or(0, |s| s.perm_for(false)),
             bss.map_or(1, |s| s.align),
         );
+    } else if empty_data && !lld && script.is_none() {
+        // A real BSS run has already established the writable cursor,
+        // including RISC-V's earlier .sbss contributions.
+        file_backed_end = bss_start;
     } else if empty_data {
         file_backed_end = by_name.get(b".data1".as_slice()).or_else(|| by_name.get(b".data".as_slice())).map_or(
             bss_start,

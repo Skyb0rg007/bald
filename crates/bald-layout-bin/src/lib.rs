@@ -623,6 +623,19 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         sframe,
     };
     mark_metadata_storage(files, &metadata, &mut script_plans, &mut outsecs.secs);
+    if metadata.build_id.is_some()
+        && let Some(script) = opts.script
+    {
+        // Generated notes now have their payloads. Their position in the
+        // description participates in first-input ELF type selection.
+        bald_layout_script_input_order::merge_types(
+            &script_plans,
+            files,
+            &bald_layout_bin_script::linker_made(&outsecs.secs),
+            &mut outsecs.secs,
+            script,
+        );
+    }
     if script_plans.iter().any(|plan| plan.input_policy & (16 | 64) != 0) {
         bald_layout_script_input_order::order(
             &mut script_plans,

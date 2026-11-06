@@ -51,7 +51,12 @@ SECTIONS
   .data : { *(.data .data.* .gnu.linkonce.d.*) }
   _edata = .; PROVIDE(edata = .);
   __bss_start = .;
-  .bss : { *(.dynbss) *(.bss .bss.* .gnu.linkonce.b.*) *(COMMON) }
+  .bss :
+  {
+    *(.dynbss)
+    *(.bss .bss.* .gnu.linkonce.b.*)
+    *(COMMON)
+  }
   . = ALIGN(8); _end = .; PROVIDE(end = .);
   . = DATA_SEGMENT_END(.);
   .comment 0 : { *(.comment) }

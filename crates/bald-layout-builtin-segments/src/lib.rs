@@ -33,6 +33,12 @@ pub fn empty_starts(
                 && section.flags & bald_elf_types::SHF_ALLOC != 0
                 && default_order(&section.name, section.flags, section.sh_type) >= statement
         }) {
+            let successor = &outsecs[order[position]];
+            if default_order(&successor.name, successor.flags, successor.sh_type) == statement {
+                // Same-class orphans outlive the removed empty statement;
+                // its explicit address does not belong to those inputs.
+                continue;
+            }
             inherited.retain(|&(previous, _)| previous != position);
             inherited.push((position, address));
         }
