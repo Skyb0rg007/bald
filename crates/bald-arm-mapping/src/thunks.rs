@@ -106,6 +106,16 @@ pub(super) fn target_names<'link>(
 ) {
     use rayon::prelude::*;
     let function = |kind| matches!(kind, STT_FUNC | STT_GNU_IFUNC);
+    // Hundreds of thousands of targets do not stay in cache; a 512 KiB bit
+    // filter rejects nearly every symbol before the map is probed.
+    const FILTER_BITS: u32 = 22;
+    let bit = |address: u64| (address.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - FILTER_BITS)) as usize;
+    let mut filter = vec![0u64; 1 << (FILTER_BITS - 6)];
+    for &address in targets.keys() {
+        filter[bit(address) >> 6] |= 1 << (bit(address) & 63);
+    }
+    let target =
+        |address: u64| filter[bit(address) >> 6] & (1 << (bit(address) & 63)) != 0 && targets.contains_key(&address);
     // Millions of symbols, few targets: find each match in parallel, then
     // name targets in symbol order, globals before locals, as before.
     let globals: Vec<(u64, &'link [u8])> = (resolution.globals.par_iter().enumerate())
@@ -113,7 +123,7 @@ pub(super) fn target_names<'link>(
             // The few target addresses rule out nearly every global before
             // its (scattered) input symbol is read for its type.
             let address = global.value()? & !1;
-            if !targets.contains_key(&address) {
+            if !target(address) {
                 return None;
             }
             let kind = match global.def {
@@ -137,7 +147,7 @@ pub(super) fn target_names<'link>(
             (object.symbols[..object.first_global].iter().enumerate())
                 .filter_map(|(index, symbol)| {
                     let address = layout.symbols.values[file][index].resolved_value() & !1;
-                    (targets.contains_key(&address)
+                    (target(address)
                         && function(symbol.sym_type())
                         && layout.symbols.symbol_flags[file][index] & bald_input_types::symbol_flags::DISCARDED == 0)
                         .then(|| (address, object.sym_name(symbol)))
