@@ -843,9 +843,9 @@ pub fn load<'link>(
             }
             comdats.strong.apply(&mut object)?;
             comdats.weak.apply(&mut object);
-            object
+            Ok(object)
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     stdcall_fixups.append_warnings(pe_args.stdcall.fixup_warnings, pe_args.lld_link, &mut warnings);
     bald_pe_input_policy::script(request.script_targets, request.script_arch, request.script_sections, &objects)?;
     timer.phase("pe-parse");
