@@ -51,6 +51,7 @@ pub fn prepare<'link>(
         lld_member_names: Vec::new(),
         lto_undefined: Vec::new(),
         lazy_definitions: Vec::new(),
+        lazy_default_versions: Vec::new(),
         early_defined: None,
         undefined: prepared.undefined.clone(),
         archive_counts: Vec::new(),
