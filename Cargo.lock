@@ -1976,6 +1976,7 @@ dependencies = [
  "bald-elf-memory",
  "bald-elf-needed",
  "bald-elf-partial-align",
+ "bald-elf-partial-object-only",
  "bald-elf-partial-policy",
  "bald-elf-post",
  "bald-elf-prepare",
@@ -2428,6 +2429,24 @@ dependencies = [
  "bald-layout-script-types",
  "bald-output-rel-copy",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-partial-object-only"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-args-elf",
+ "bald-elf-driver-state",
+ "bald-input-cache-state",
+ "bald-input-load",
+ "bald-input-parse",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-options",
+ "bald-output-io",
+ "tempfile",
 ]
 
 [[package]]
@@ -6978,6 +6997,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-reports",
+ "bald-elf64-view",
  "bald-error",
  "bald-gcc-lto-discovery",
  "bald-input",

@@ -1,5 +1,6 @@
 //! Claim IR, settle plugin symbols and integrate generated native objects.
 #![cfg_attr(windows, allow(dead_code))]
+mod object_only;
 pub mod summaries;
 use anyhow::Result;
 use bald_dynamic::DsoRefKind;
@@ -354,6 +355,12 @@ fn claim_inputs<'link: 'names, 'names>(
                     }
                 }
                 if let Some((owner, handle, symbols)) = claim {
+                    if plugins[owner].gcc
+                        && let Some(object) = object_only::extract(storage, unit)?
+                    {
+                        kept_positions.push(index);
+                        kept.push(RawInput::Object(object));
+                    }
                     let excluded = archive_member_is_excluded(
                         unit.name,
                         unit.archive_name_len,

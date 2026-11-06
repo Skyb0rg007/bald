@@ -702,7 +702,8 @@ fn object_parse_impl<'link>(
     let mut may_have_link_order = false;
     let mut unknown_alloc_type = false;
     let mut name_flags = bald_section_class::features::NameFlags::new(headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU)
-        .with_gnu_warnings(scan.may_have_gnu_warning);
+        .with_gnu_warnings(scan.may_have_gnu_warning)
+        .with_gcc_ir(scan.has_lto);
     for (index, ((class, shdr), length)) in sec_class.iter_mut().zip(headers.sections).zip(sec_name_lens).enumerate() {
         if shdr.sh_flags & bald_elf_types::SHF_ALLOC == 0
             && (!relas.get(index).is_empty()

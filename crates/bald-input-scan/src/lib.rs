@@ -329,7 +329,6 @@ fn scan_member_impl<'link>(
     let mut lto = false;
     let mut has_deplibs = false;
     let mut lto_symtabs: Vec<&[u8]> = Vec::new();
-    let mut object_only = None;
     let mut symtab_section = None;
     let mut extended_indices = None;
     let mut plain = native && view.object_type() == bald_elf_types::ET_REL;
@@ -353,10 +352,6 @@ fn scan_member_impl<'link>(
         // discriminator with the preexisting GNU LTO check.
         match rest.get(1) {
             Some(b'g') => {
-                if prefer_lto_symbols && sh.section_type() == 0x6fff_fff9 {
-                    object_only =
-                        Some(sh.file_range(data.len()).with_context(|| format!("{name}: bad .gnu_object_only"))?);
-                }
                 if let Some(gnu_name) = rest.strip_prefix(b".gnu.") {
                     plain &= !gnu_name.starts_with(b"linkonce.");
                     if let Some(lto_name) = gnu_name.strip_prefix(b"lto_") {
@@ -400,6 +395,13 @@ fn scan_member_impl<'link>(
         && !lto_symtabs.is_empty()
         && let Some(summary) = scan_gcc_lto_symbols(storage, name_hash_keys, &lto_symtabs)
     {
+        // Only GCC IR containers can carry this native subobject. Keep its
+        // lookup out of the ordinary archive-member header walk.
+        let object_only = view
+            .sections()
+            .find(|section| section.section_type() == 0x6fff_fff9)
+            .map(|section| section.file_range(data.len()).with_context(|| format!("{name}: bad .gnu_object_only")))
+            .transpose()?;
         let (symbols, metadata) = if let Some(range) = object_only {
             let native = scan_member_impl(storage, name, &data[range], false)?;
             let mut symbols = summary.0.to_vec();

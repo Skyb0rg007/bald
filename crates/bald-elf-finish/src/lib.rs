@@ -22,8 +22,11 @@ pub fn finish_link_expanded<'link>(
     args: &LinkArgs<'_, '_>,
     timer: &mut bald_timing::Timer,
     layout_tuning: bald_layout_options::Tuning,
-    prepared: PreparedLink<'link>,
+    mut prepared: PreparedLink<'link>,
 ) -> Result<()> {
+    bald_elf_partial_object_only::prepare(input_context, args, &mut prepared, |context, transaction, args, native| {
+        finish_link_expanded(context, diagnostics, transaction, args, timer, layout_tuning, native)
+    })?;
     let PreparedLink {
         lld_symbol_names,
         lld_member_names,
