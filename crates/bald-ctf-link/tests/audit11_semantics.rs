@@ -149,7 +149,9 @@ fn a_shadowed_former_parent_typedef_stays_reachable_but_not_root_visible_in_the_
             },
         )
     };
-    let output = merge(vec![partial, short(b"c"), short(b"e")], Limits::default()).unwrap();
+    // The inherited pointer gives the former parent T a second citation.
+    // Three short definitions make it lose, preserving this shadowing witness.
+    let output = merge(vec![partial, short(b"c"), short(b"e"), short(b"f")], Limits::default()).unwrap();
     let child = &output.entries.iter().find(|entry| entry.dictionary.cu_name == b"b.c").unwrap().dictionary;
     assert_eq!(child.types.iter().filter(|ty| ty.name == b"T" && ty.root).count(), 1);
     assert!(child.types.iter().any(|ty| ty.name == b"T" && !ty.root));
