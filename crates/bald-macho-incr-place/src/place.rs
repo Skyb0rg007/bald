@@ -182,9 +182,10 @@ pub fn prepare(
             }
             let name = name_of(object_index, symbol_index);
             if symbol.is_common() || (symbol.is_weak_def() && symbol.is_defined_sect()) {
-                // A loose weak or common definition satisfies demand before archive
-                // search, even if the old archive winner was strong.
-                if let Some(definer) = global_of(name).and_then(|global| global.definer)
+                // A common can satisfy demand before archive search. Weak copies
+                // instead need choose_weak's recorded-copy and live-winner proof.
+                if symbol.is_common()
+                    && let Some(definer) = global_of(name).and_then(|global| global.definer)
                     && definer.index() < state.object_count()
                     && !old_set.contains(&definer.get())
                     && state.object_name(definer.index()).ends_with(')')

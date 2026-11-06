@@ -283,7 +283,7 @@ fn resolved_reference_uses_its_default_version_global() {
     let insertions = bald_symbol_insertion::names(&storage, &[bald_input_types::RawInput::Object(file)]);
     let ranks = bald_symbol_insertion::plan(
         &resolution,
-        Some(&[file]),
+        (Some(&[file]), &[]),
         std::iter::empty(),
         &insertions,
         &[],

@@ -64,6 +64,13 @@ pub struct ResolutionRequest<'a, 'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
     pub gc_work: GcWork<'link>,
 }
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::large_enum_variant,
+        reason = "single-use GC handoff stays inline to preserve allocation-free ownership transfer"
+    )
+)]
 pub enum GcWork<'link> {
     Disabled,
     Ready(GcPre<'link>),

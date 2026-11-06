@@ -108,7 +108,14 @@ pub fn hide_excluded(
                             && matches!(resolution.globals[other.index()].def, Definition::Section(selected) if selected == def)
                             && resolution.globals[other.index()].name.split(|&b| b == b'@').next()
                                 == resolution.globals[id.index()].name.split(|&b| b == b'@').next()),
-                _ => None,
+                Definition::Section(_)
+                | Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => None,
             };
             for id in std::iter::once(id).chain(canonical) {
                 let global = &mut resolution.globals[id.index()];

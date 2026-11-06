@@ -175,10 +175,9 @@ where
                         bald_input_types::LazySym::WeakUndef(_) => {
                             if let Some(binding) =
                                 regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
+                                && *binding != Binding::RegularStrong
                             {
-                                if *binding != Binding::RegularStrong {
-                                    *binding = Binding::RegularWeak;
-                                }
+                                *binding = Binding::RegularWeak;
                             }
                         }
                         bald_input_types::LazySym::StrongUndef(_) => {

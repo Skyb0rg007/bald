@@ -5,11 +5,9 @@ use bald_macho_load_types::LoadedState;
 use bald_macho_types::{N_EXT, N_UNDF, N_WEAK_DEF, N_WEAK_REF};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub fn select(
-    state: &mut LoadedState<'_>,
-    session: &Session,
-    record_hidden: bool,
-) -> Result<(FxHashSet<Vec<u8>>, FxHashSet<Vec<u8>>)> {
+type NameSet = FxHashSet<Vec<u8>>;
+
+pub fn select(state: &mut LoadedState<'_>, session: &Session, record_hidden: bool) -> Result<(NameSet, NameSet)> {
     let mut visible = FxHashSet::default();
     let order = state.input_order.as_ref();
     let mut strong = FxHashSet::default();
@@ -58,7 +56,7 @@ pub fn select(
         let position =
             order.and_then(|order| order.get(&(object.data.as_ptr() as usize))).copied().unwrap_or((usize::MAX, 0));
         let losers: Vec<_> = (0..object.symbols.len())
-            .filter_map(|index| {
+            .filter(|&index| {
                 let symbol = object.symbols[index];
                 if record && !symbol.is_stab() && symbol.is_ext() && (!symbol.is_undef() || symbol.is_common()) {
                     state.lto_strong_references.remove(object.sym_name(&symbol));
@@ -83,7 +81,7 @@ pub fn select(
                 if weak_external && !symbol.is_private_ext() && symbol.n_desc & N_WEAK_REF == 0 {
                     visible.insert(object.sym_name(&symbol).to_vec());
                 }
-                (weak_external && weak.get(object.sym_name(&symbol)).is_some_and(|&ir| ir < position)).then_some(index)
+                weak_external && weak.get(object.sym_name(&symbol)).is_some_and(|&ir| ir < position)
             })
             .collect();
         for index in losers {

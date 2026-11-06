@@ -363,9 +363,8 @@ fn nominal_forwards(
         .types
         .iter()
         .zip(&citers)
-        .filter_map(|(ty, &citer)| {
-            (citer && !ty.name.is_empty() && matches!(ty.kind, Kind::Typedef(_))).then(|| (0, ty.name.as_slice()))
-        })
+        .filter(|&(ty, &citer)| citer && !ty.name.is_empty() && matches!(ty.kind, Kind::Typedef(_)))
+        .map(|(ty, _)| (0, ty.name.as_slice()))
         .collect();
     let mut names = HashMap::new();
     let mut protected = BTreeSet::new();

@@ -103,8 +103,8 @@ const IMPL_F: &str = "_ZNK4ImplILi3EE1fEv";
 ///
 /// bald applies the F608 "IR-only, exported" answer to explicitly listed
 /// symbols too, so LTO internalises `Impl<3>::f() const` and the library's
-/// `.dynsym` lacks it in full and ThinLTO links (GNU mode agrees with GNU ld
-/// + LLVMgold, which also omits it). A consumer that `dlsym`s the listed
+/// `.dynsym` lacks it in full and ThinLTO links (GNU mode agrees with GNU ld +
+/// LLVMgold, which also omits it). A consumer that `dlsym`s the listed
 /// entry point, or links against it, does not find it.
 #[test]
 fn lld_explicitly_exported_omittable_ir_definition_stays_in_dynsym() {

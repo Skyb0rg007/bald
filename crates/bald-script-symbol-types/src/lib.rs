@@ -212,7 +212,13 @@ fn assignment_types(
                                     && file.symbols[r.sym.index()].st_value & 1 != 0
                                     && kind == bald_elf_types::STT_FUNC
                             }
-                            _ => false,
+                            Definition::Common { .. }
+                            | Definition::LinkerDefined
+                            | Definition::Absolute { .. }
+                            | Definition::WeakUndef
+                            | Definition::DeferredUndef
+                            | Definition::Dynamic { .. }
+                            | Definition::DiscardedCommon { .. } => false,
                         });
                     TypeSource::Value((kind, visibility, thumb))
                 }

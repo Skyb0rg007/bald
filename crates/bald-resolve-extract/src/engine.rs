@@ -578,9 +578,7 @@ where
             worklist.queue.clear();
             worklist.causes.clear();
             let needed = release_needed_libraries(
-                name_hash_keys,
-                files,
-                shadows,
+                (name_hash_keys, files, shadows),
                 want_why,
                 &mut held,
                 &mut scan,
@@ -645,9 +643,7 @@ where
     }
 }
 fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
-    name_hash_keys: &NameHashKeys,
-    files: &[T],
-    shadows: &DsoShadows,
+    (name_hash_keys, files, shadows): (&NameHashKeys, &[T], &DsoShadows),
     want_why: bool,
     held: &mut Vec<HeldReferences<'_, 'link, 'table>>,
     scan: &mut Option<DemandScan>,

@@ -59,7 +59,10 @@ fn forwarded_inputs_and_backend_options_reach_their_parsers() {
         .iter()
         .filter_map(|input| match &input.kind {
             bald_args_common::InputKind::File(path) => Some(path.as_ref()),
-            _ => None,
+            bald_args_common::InputKind::NativeFile(_)
+            | bald_args_common::InputKind::ScriptFile(_)
+            | bald_args_common::InputKind::Lib(_)
+            | bald_args_common::InputKind::Framework(_) => None,
         })
         .collect();
     assert_eq!(inputs, ["input.o", "extra.o"]);

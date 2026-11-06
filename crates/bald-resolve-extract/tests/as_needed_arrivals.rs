@@ -23,7 +23,7 @@ fn needed_dso_answers_later_reference_without_backward_archive_member() {
                 .map(|symbol| {
                     let name = match symbol {
                         LazySym::StrongUndef(n) | LazySym::StrongDef(n) => *n,
-                        _ => unreachable!(),
+                        LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::Common(_) => unreachable!(),
                     };
                     GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) }
                 })

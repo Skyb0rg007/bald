@@ -79,11 +79,6 @@ impl Case {
             .unwrap()
     }
 
-    /// Run `ld.lld args` directly (reference or bald).
-    fn ld(&self, bald: bool, args: &[&str]) -> std::process::Output {
-        Command::new(self.linker(bald)).env("BALD_CACHE", "0").args(args).current_dir(&self.dir).output().unwrap()
-    }
-
     fn run(&self, exe: &str) -> String {
         let out = Command::new(self.dir.join(exe)).current_dir(&self.dir).output().unwrap();
         format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
@@ -101,12 +96,6 @@ impl Case {
             format!("bald refused the link: {}", String::from_utf8_lossy(&bald.stderr))
         };
         (self.run("prog_ref"), bald)
-    }
-
-    /// Whether `file` defines the global `name` (`llvm-nm --defined-only`).
-    fn defines(&self, file: &str, name: &str) -> bool {
-        let out = Command::new("llvm-nm").arg("--defined-only").arg(self.dir.join(file)).output().unwrap();
-        String::from_utf8_lossy(&out.stdout).lines().any(|l| l.split_whitespace().last() == Some(name))
     }
 }
 

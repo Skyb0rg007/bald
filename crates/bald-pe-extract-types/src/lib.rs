@@ -399,6 +399,7 @@ mod tests {
             ],
         };
         let bytes = summary(0x8664, &metadata).unwrap();
+        let lld_bytes = summary_for_linker(0x8664, &metadata, true).unwrap();
         let object = coff::CoffObject::parse("summary", &bytes).unwrap();
         let mut names = ArchiveNames::default();
         let symbols = coff_archive_symbols(&object, &mut names);
@@ -411,8 +412,7 @@ mod tests {
         assert!(names.lookup(b"weak_undefined").is_none(), "GNU weak IR references do not demand archive extraction");
         assert!(names.lookup(b"internal").is_none());
         assert_eq!(object.directive_values(b"defaultlib").next().unwrap(), b"runtime");
-        let bytes = summary_for_linker(0x8664, &metadata, true).unwrap();
-        let object = coff::CoffObject::parse("lld-summary", &bytes).unwrap();
+        let object = coff::CoffObject::parse("lld-summary", &lld_bytes).unwrap();
         let symbols = coff_archive_symbols(&object, &mut names);
         assert!(
             symbols.undefined.contains(&names.lookup(b"weak_undefined").unwrap()),

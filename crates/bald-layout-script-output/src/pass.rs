@@ -16,7 +16,6 @@ pub fn relro_bounds(
 ) -> anyhow::Result<Option<RelroBounds>> {
     Ok(match (data_segment, relro_end) {
         (Some((start, _)), Some((end, pad_end, prefix))) if start <= end || adjusted => {
-            let data_start = start;
             let inside = (outsecs.iter()).filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
             let data_start = start;
             let start = inside
