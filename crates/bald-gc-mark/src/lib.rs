@@ -270,6 +270,14 @@ where
         .collect();
     let merge_slots = merge_slots
         .map_or_else(Vec::new, |slots| slots.into_iter().map(|slot| slot.into_inner().unwrap_or_default()).collect());
+    for &(file, symbol) in &pre.personalities {
+        let index = bald_gc_pre::dense_idx(pre.referenced[file.index()], pre.rank[file.index()], symbol.index());
+        if let Some(section) = targets[file.index()].get(index as usize).and_then(|target| target.section())
+            && live.mark(section)
+        {
+            worklist.push(section);
+        }
+    }
     if !lld {
         bald_gc_state::gnu_frame_roots(&pre, files, &live, &mut worklist, |file, index| {
             targets[file].get(index).and_then(|target| target.section())

@@ -59,10 +59,11 @@ pub fn load<'link>(
     args: &LinkArgs<'_, '_>,
     dsos: &[&SharedObject<'link>],
 ) -> Result<NeededLibraries<'link>> {
-    if args.elf.linking.ld_lld || !args.elf.checks_shlib_undefined() {
+    let check = args.elf.checks_shlib_undefined();
+    if args.elf.linking.ld_lld || !check && !dsos.iter().any(|dso| dso.copy_needed) {
         return Ok(NeededLibraries::default());
     }
-    search(input_context, args, dsos, |_| true, |dso| !dso.as_needed)
+    search(input_context, args, dsos, |dso| check || dso.copy_needed, |dso| !dso.as_needed)
 }
 /// `--copy-dt-needed-entries`: what the shared libraries read under it
 /// need, transitively, found as GNU ld finds them for [`load`]. They join
