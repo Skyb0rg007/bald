@@ -141,6 +141,19 @@ pub fn choose_weak<'state>(
             None
         } else {
             match global_of(name) {
+                // New weak copies may prevent archive extraction. A dropped
+                // archive definition must be resolved again even for old copies.
+                Some(global)
+                    if global.definer.is_some_and(|definer| {
+                        definer.index() < state.object_count() && !replaced.contains(&definer.get()) && {
+                            let provider = state.object_name(definer.index());
+                            provider.ends_with(')') && provider.contains('(')
+                        }
+                    }) && (global.addr == 0 && global.flags & GlobalState::ABSOLUTE == 0
+                        || copies.iter().any(|&(object, _)| !had_copy(old[object], global.name))) =>
+                {
+                    return Err(format!("weak {} may change its archive selection", global.name));
+                }
                 // A copy no changed object holds won, and is in the image.
                 Some(global)
                     if !global.definer.is_some_and(|definer| replaced.contains(&definer.get()))
@@ -149,18 +162,6 @@ pub fn choose_weak<'state>(
                     let Some(definer) = global.definer else {
                         return Err(format!("{} is weak and linker-made", global.name));
                     };
-                    // A new loose weak definition can satisfy the name before
-                    // archive extraction, leaving this strong member unloaded.
-                    // Existing losing copies do not change that selection.
-                    if global.flags & GlobalState::WEAK == 0
-                        && {
-                            let provider = state.object_name(definer.index());
-                            provider.ends_with(')') && provider.contains('(')
-                        }
-                        && copies.iter().any(|&(object, _)| !had_copy(old[object], global.name))
-                    {
-                        return Err(format!("a new weak {} may stop selecting its archive member", global.name));
-                    }
                     // A new earlier weak copy can replace this winner. Added
                     // objects have appended state indices, not link-order ranks.
                     // A previously added archive member can acquire a copy later.

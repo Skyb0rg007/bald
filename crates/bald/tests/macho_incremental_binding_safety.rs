@@ -499,3 +499,83 @@ fn new_common_definitions_replace_previous_imports() {
         assert_ne!(pointer(&cached, "_ptr"), 0);
     }
 }
+
+fn dead_strip_archive_link(p: &Project, fresh: bool) -> (PathBuf, String) {
+    let directory = p.t.path(if fresh { "fresh" } else { "cached" });
+    std::fs::create_dir_all(&directory).unwrap();
+    let output = directory.join("app.dylib");
+    let result = Command::new(bald_executable())
+        .args([
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dead_strip",
+            "-dylib",
+            "-arch",
+            p.arch,
+            "-platform_version",
+            "macos",
+            "14",
+            "14",
+            "-install_name",
+            "/bindings.dylib",
+            if p.chained { "-fixup_chains" } else { "-no_fixup_chains" },
+        ])
+        .args(["entry.o", "libb.a", "a.o"].map(|name| p.t.path(name)))
+        .arg("-o")
+        .arg(&output)
+        .env("BALD_CACHE", if fresh { PathBuf::from("0") } else { p.t.path("cache") })
+        .output()
+        .unwrap();
+    assert_success(&result, "dead archive binding safety link");
+    (output, String::from_utf8_lossy(&result.stderr).into_owned())
+}
+
+#[test]
+fn new_weak_copies_of_dead_archive_definitions_require_replanning() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        for chained in [false, true] {
+            for (old_weak, old_existing_copy) in [(false, false), (false, true), (true, false)] {
+                let p = Project::new(arch, chained);
+                p.object("entry", ".data\n.globl _root\n_root: .quad _keep\n");
+                p.object(
+                    "a",
+                    &(p.function("other", 0, false, false)
+                        + &if old_existing_copy { p.function("foo", 98, true, true) } else { String::new() }
+                        + ".data\n.globl _ptr\n_ptr: .quad 0\n"),
+                );
+                p.object("b", &(p.function("foo", 41, old_weak, true) + &p.function("keep", 43, false, false)));
+                p.t.archive("libb.a", &[&p.t.path("b.o")]);
+                let (initial, _) = dead_strip_archive_link(&p, false);
+                // _keep extracts the archive member; its private, unreferenced
+                // _foo atom has no placement or recorded runtime address.
+                assert!(!objdump(&["--macho", "--syms"], &initial).contains("_foo"));
+                p.object(
+                    "a",
+                    &(p.function("other", 1, false, false)
+                        + &p.function("foo", 99, true, true)
+                        + ".data\n.globl _ptr\n_ptr: .quad _foo\n"),
+                );
+                let (cached, log) = dead_strip_archive_link(&p, false);
+                let (fresh, _) = dead_strip_archive_link(&p, true);
+                assert!(log.contains("fast relink declined:"), "{log}");
+                assert!(!log.contains("patch-link:"), "{log}");
+                assert!(
+                    log.contains("_foo may preempt an archive member")
+                        || log.contains("weak _foo may change its archive selection"),
+                    "{log}"
+                );
+                let expected = if old_weak { 99 } else { 41 };
+                assert_eq!(p.function_value(&fresh, "_foo"), expected);
+                assert_eq!(p.function_value(&cached, "_foo"), expected, "{log}");
+                if !old_weak {
+                    assert_eq!(pointer(&cached, "_ptr"), sym_addr(&cached, "_foo"), "{log}");
+                }
+            }
+        }
+    }
+}
