@@ -16,6 +16,8 @@ pub struct Plan {
     pub import_aliases: FxHashMap<NameId, NameId>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub weak_imports: FxHashSet<NameId>,
+    /// Original undefined references, collected only for dead-strip dylib policy.
+    pub resolved_imports: Vec<NameId>,
     /// Weak names whose merged visibility is hidden: every copy is private
     /// extern or auto-hidden. They stay out of the exports.
     pub hidden_weak: FxHashSet<NameId>,
@@ -35,6 +37,7 @@ pub struct ResolveInputs<'a, 'n> {
     pub demangle: bool,
     /// Dead-strip liveness, which drops commons nothing live names.
     pub live: Option<&'a bald_macho_live_state::LiveSections>,
+    pub track_resolved_imports: bool,
     /// See `MachoOpts::max_default_common_align`.
     pub max_default_common_align: u8,
 }
@@ -52,13 +55,14 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
         object_names,
         demangle,
         live,
+        track_resolved_imports,
         max_default_common_align,
     } = input;
     // Weak imports read only the objects' references, so they are found
     // while definitions resolve.
-    let (globals, weak_imports) = rayon::join(
+    let (globals, ImportFacts { weak_imports, mut resolved_imports }) = rayon::join(
         || defined_symbols(objects, object_names, demangle),
-        || weak_imports(objects, dylib_uses, import_ordinal, object_names),
+        || import_facts(objects, dylib_uses, import_ordinal, object_names, track_resolved_imports),
     );
     let (mut globals, mut weak) = globals?;
     // Canonical aliases were chosen before liveness. A selected strong alias
@@ -89,6 +93,9 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
         })
         .collect();
     let mut commons = common_symbols(objects, &globals, object_names, max_default_common_align);
+    // Resolution happens before GC. A common that later dies still
+    // satisfied its original references without using a dylib export.
+    resolved_imports.retain(|name| !globals.contains_key(name) && !commons.contains_key(name));
     if let Some(live) = live {
         commons.retain(|name, _| live.name_is_referenced(name.index()));
     }
@@ -104,7 +111,16 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     let alias_warnings = aliases.warnings;
     let alias_common_targets = aliases.commons;
     let import_aliases = aliases.imports;
-    Ok(Plan { alias_warnings, globals, commons, alias_common_targets, import_aliases, weak_imports, hidden_weak })
+    Ok(Plan {
+        alias_warnings,
+        globals,
+        commons,
+        alias_common_targets,
+        import_aliases,
+        weak_imports,
+        resolved_imports,
+        hidden_weak,
+    })
 }
 
 fn defined_symbols(
@@ -258,12 +274,18 @@ fn common_symbols(
     commons
 }
 
-pub fn weak_imports(
+pub struct ImportFacts {
+    pub weak_imports: FxHashSet<NameId>,
+    pub resolved_imports: Vec<NameId>,
+}
+
+pub fn import_facts(
     objects: &[MachoObject],
     dylib_uses: &[bald_macho_core::DylibUse],
     import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
     object_names: &ObjectNames,
-) -> FxHashSet<NameId> {
+    track_resolved: bool,
+) -> ImportFacts {
     // A name is weakly imported when every reference to it is weak. Most
     // links have no weak references at all, so gather those first and only
     // then strike the names some other reference needs strongly.
@@ -285,12 +307,44 @@ pub fn weak_imports(
                 })
         })
     };
-    let mut weak: FxHashSet<NameId> = references(true).collect();
-    if !weak.is_empty() {
-        for name in references(false).collect::<Vec<_>>() {
-            weak.remove(&name);
+    let (mut weak, resolved_imports) = if track_resolved {
+        // Use the existing first undefined-symbol walk to remember every
+        // reference. Its strength also replaces the second object walk.
+        let all: Vec<(NameId, bool)> = objects
+            .par_iter()
+            .enumerate()
+            .flat_map_iter(|(object_index, object)| {
+                object
+                    .symbols
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, symbol)| !symbol.is_stab() && symbol.is_ext() && symbol.is_undef())
+                    .map(move |(symbol_index, symbol)| {
+                        let name = object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
+                        (name, symbol.n_desc & N_WEAK_REF != 0)
+                    })
+            })
+            .collect();
+        let mut weak: FxHashSet<NameId> = all.iter().filter(|(_, weak)| *weak).map(|&(name, _)| name).collect();
+        if !weak.is_empty() {
+            for &(name, is_weak) in &all {
+                if !is_weak {
+                    weak.remove(&name);
+                }
+            }
         }
-    }
+        (weak, all.into_iter().map(|(name, _)| name).collect())
+    } else {
+        // Ordinary links retain the original weak-only walk and allocate
+        // no reference-history vector.
+        let mut weak: FxHashSet<NameId> = references(true).collect();
+        if !weak.is_empty() {
+            for name in references(false).collect::<Vec<_>>() {
+                weak.remove(&name);
+            }
+        }
+        (weak, Vec::new())
+    };
     let weak_ordinals: FxHashSet<DylibOrdinal> = dylib_uses
         .iter()
         .enumerate()
@@ -302,5 +356,5 @@ pub fn weak_imports(
             weak.insert(*name);
         }
     }
-    weak
+    ImportFacts { weak_imports: weak, resolved_imports }
 }

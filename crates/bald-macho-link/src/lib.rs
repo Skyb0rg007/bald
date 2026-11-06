@@ -138,6 +138,7 @@ pub fn link<'link>(
         alias_common_targets,
         import_aliases,
         mut weak_imports,
+        resolved_imports,
         hidden_weak,
     } = prepare(
         PrepareOptions {
@@ -311,10 +312,13 @@ pub fn link<'link>(
         },
         &mut import_all,
     )?;
-    let unused = bald_macho_dylib_plan::unused(dylibs.len(), &import_all, &import_ordinal);
+    // Library load policy follows the references that resolution saw,
+    // including dead atoms. Emitted symbol/bind tables stay live-only.
+    let dylib_imports = || import_all.iter().chain(&resolved_imports);
+    let unused = bald_macho_dylib_plan::unused(dylibs.len(), dylib_imports(), &import_ordinal);
     let unused_dylibs =
         (unused.iter()).filter(|_| opts.warn_unused_dylibs).map(|&index| dylibs[index].install_name.clone()).collect();
-    bald_macho_dylib_plan::weaken_optional(&mut dylib_uses, &import_all, &import_ordinal, &weak_imports);
+    bald_macho_dylib_plan::weaken_optional(&mut dylib_uses, dylib_imports(), &import_ordinal, &weak_imports);
     bald_macho_dylib_plan::strip(&unused, opts.dead_strip_dylibs, &mut dylibs, &mut dylib_uses, &mut import_ordinal);
     let optional_dylibs = if opts.header.incremental {
         dylib_uses

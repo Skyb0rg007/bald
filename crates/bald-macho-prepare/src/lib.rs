@@ -39,6 +39,7 @@ pub struct Prepared<'link> {
     pub import_aliases: FxHashMap<NameId, NameId>,
     pub alias_common_targets: FxHashMap<NameId, NameId>,
     pub weak_imports: FxHashSet<NameId>,
+    pub resolved_imports: Vec<NameId>,
     pub hidden_weak: FxHashSet<NameId>,
 }
 
@@ -232,6 +233,7 @@ pub fn prepare<'link>(
         alias_common_targets,
         import_aliases,
         mut weak_imports,
+        mut resolved_imports,
         hidden_weak,
     } = symbols::resolve(symbols::ResolveInputs {
         aliases: opts.aliases,
@@ -245,17 +247,37 @@ pub fn prepare<'link>(
         object_names: &object_names,
         demangle: opts.demangle,
         live: live.as_ref(),
+        track_resolved_imports: opts.dead_strip && !dylib_plan.dylibs.is_empty(),
         max_default_common_align: opts.max_default_common_align,
     })?;
     if !import_aliases.is_empty() {
         object_names.remap(|id| import_aliases.get(&id).copied().unwrap_or(id));
-        weak_imports = symbols::weak_imports(&objects, &dylib_plan.uses, &dylib_plan.import_ordinal, &object_names);
+        weak_imports =
+            symbols::import_facts(&objects, &dylib_plan.uses, &dylib_plan.import_ordinal, &object_names, false)
+                .weak_imports;
+        // Preserve the pre-GC native/common filtering while applying the
+        // same canonical import aliases as the object-name table.
+        for name in &mut resolved_imports {
+            *name = import_aliases.get(name).copied().unwrap_or(*name);
+        }
     }
     let section_boundaries =
         bald_macho_link_synthetics::boundaries::plan(&boundary_names, &mut out_secs, &mut globals)?;
     // Initial undefined names follow the same policy as object references.
     for name in opts.undefined {
         let id = names.find(name.as_bytes()).unwrap();
+        let target = import_aliases.get(&id).copied().unwrap_or(id);
+        // -u contributes a strong reference even if every object references
+        // the name weakly. An explicitly weak-loaded library still wins.
+        let forced_weak = dylib_plan
+            .import_ordinal
+            .get(&target)
+            .filter(|ordinal| ordinal.raw() > 0)
+            .and_then(|ordinal| dylib_plan.uses.get(ordinal.raw() as usize - 1))
+            .is_some_and(|usage| usage.weak);
+        if !forced_weak {
+            weak_imports.remove(&target);
+        }
         if globals.contains_key(&id) || commons.contains_key(&id) || import_aliases.contains_key(&id) {
             continue;
         }
@@ -281,6 +303,12 @@ pub fn prepare<'link>(
             anyhow::bail!("undefined symbol {name}, referenced from -exported_symbol(s_list)");
         }
     }
+    // Aliases have remapped object names, and native definitions/commons
+    // still win over dylib exports. Keep resolution history only for the
+    // undefined references that actually chose an import provider.
+    resolved_imports.retain(|name| {
+        !globals.contains_key(name) && !commons.contains_key(name) && dylib_plan.import_ordinal.contains_key(name)
+    });
     phase("macho-resolve");
 
     Ok(Prepared {
@@ -307,6 +335,7 @@ pub fn prepare<'link>(
         alias_common_targets,
         import_aliases,
         weak_imports,
+        resolved_imports,
         hidden_weak,
     })
 }

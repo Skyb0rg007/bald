@@ -132,3 +132,53 @@ fn dead_strip_dylibs_keeps_a_dylib_referenced_only_from_stripped_code() {
          -dead_strip removed debug_dump (ld64.lld 23): {failures:#?}"
     );
 }
+
+/// A native common satisfies its references before GC. Once both the
+/// referencing function and common die, their name must not make an
+/// otherwise unused dylib look referenced just because it exports it too.
+#[test]
+fn dead_stripped_native_common_does_not_retain_a_dylib_exporting_the_same_name() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = Md::new();
+    let root = sdk(&t);
+    let reference = reference_lld_path(Flavor::Ld64Lld);
+    for arch in ["arm64", "x86_64"] {
+        let target = format!("{arch}-apple-macos11");
+        let main = t.compile(
+            &["clang", "-target", &target],
+            &format!("dead_common_main_{arch}.c"),
+            "extern int pool;\nint unused(void) { return pool; }\nint main(void) { return 0; }\n",
+            &["-O1"],
+        );
+        let common = t.compile(
+            &["clang", "-target", &target],
+            &format!("dead_common_native_{arch}.c"),
+            "int pool;\n",
+            &["-O1", "-fcommon"],
+        );
+        let provider = t.compile(
+            &["clang", "-target", &target],
+            &format!("dead_common_provider_{arch}.c"),
+            "int pool = 7;\n",
+            &["-O1"],
+        );
+        let dylib = t.path(&format!("libpool_{arch}.dylib"));
+        link(&reference, arch, &root, &dylib, &[&provider], &["-dylib", "-install_name", "/usr/lib/libpool.dylib"]);
+        for (policy, flags) in [
+            ("default", &["-dead_strip", "-dead_strip_dylibs"][..]),
+            ("explicit", &["-dead_strip", "-dead_strip_dylibs", "-commons", "ignore_dylibs"][..]),
+        ] {
+            for (who, program) in [("reference", &reference), ("bald", &bald_executable())] {
+                let image = t.path(&format!("dead_common_{who}_{arch}_{policy}"));
+                link(program, arch, &root, &image, &[&main, &common, &dylib], flags);
+                assert!(
+                    loads(&image).iter().all(|(_, name)| name != "/usr/lib/libpool.dylib"),
+                    "{who} {arch} {policy}: the native common resolved pool before GC; no dylib reference exists"
+                );
+            }
+        }
+    }
+}
