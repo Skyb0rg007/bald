@@ -67,6 +67,11 @@ pub fn hide_excluded(
             }
             if symbol.st_shndx != SHN_UNDEF {
                 let global = &mut resolution.globals[id.index()];
+                // Wrapping redirects a definition's file mapping to the
+                // wrapper. Archive exclusion still belongs to its own name.
+                if lld && global.name != file.sym_name(symbol) {
+                    continue;
+                }
                 // With --allow-multiple-definition, a rejected strong
                 // definition has no effect. Weak and COMMON declarations
                 // still constrain the merged symbol's visibility.

@@ -189,6 +189,9 @@ pub fn finish_link_expanded<'link>(
         &files,
         bald_script_wrap::roots::wrap_roots(undefined, &args.elf.dynamic.wrap, args.elf.linking.ld_lld),
     );
+    // Capturing original roots for wrapping must not turn LLD's unused
+    // -u names, supplied only by a DSO, into actual import demands.
+    let force_undefined = force_undefined.map(|roots| bald_elf_partial_policy::used_roots(args, &files, roots));
     let arch = opts.target.arch;
     if !args.elf.linking.ld_lld && bald_elf_link_options::ignores_byte_order(args.elf, arch) {
         diagnostics.warn(format_args!("could not find any targets that match endianness requirement"));
