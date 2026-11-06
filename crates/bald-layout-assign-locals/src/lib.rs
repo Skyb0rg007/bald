@@ -48,6 +48,21 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
     pub retain: Option<&'a FxHashSet<&'retain [u8]>>,
     /// Sections ICF folded away, whose symbols `.symtab` omits.
     pub folded: Option<&'a bald_folded_sections::FoldedSections>,
+    /// A thunk-planning layout values eligible locals on demand instead
+    /// (`bald_layout_local_value`); debug builds still assign and compare.
+    pub lazy_locals: bool,
+}
+
+impl<'a, 'link> FileSymbolContext<'a, 'link, '_> {
+    fn local_layout(&self) -> bald_layout_local_value::LocalLayout<'a, 'link> {
+        bald_layout_local_value::LocalLayout {
+            placements: &self.layout.sections.placements,
+            outsecs: &self.layout.sections.outsecs,
+            merge: &self.layout.sections.merge,
+            eh: &self.layout.synthetic.eh,
+            eh_sec: self.layout.synthetic.eh_sec,
+        }
+    }
 }
 
 /// Whether `.symtab` leaves out an assembler temporary placed so: GNU ld's
@@ -268,6 +283,14 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
             ));
         }
     }
+    debug_assert!(
+        CURSOR
+            || IFUNCS
+            || !context.deletions.is_empty()
+            || !bald_layout_local_value::eligible(object)
+            || value_slot.resolved_value()
+                == bald_layout_local_value::value(context.local_layout(), file_index, object, index)
+    );
     merge_slot.write(flags | (u8::from(WIDE && value_slot.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS));
     if !context.prep.emit_symtab || context.discard_locals || symbol_type == STT_SECTION || undefined || dropped {
         return None;
@@ -500,7 +523,18 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool,
             prefetch_local(object, file_placements, names, index);
         }
     };
-    if split {
+    let lazy = context.lazy_locals
+        && !CURSOR
+        && !IFUNCS
+        && !cfg!(debug_assertions)
+        && context.deletions.is_empty()
+        && bald_layout_local_value::eligible(object);
+    if lazy {
+        // Planning values these locals on demand: no record, no value.
+        for flag in &mut symbol_flags[..local_capacity] {
+            flag.write(0);
+        }
+    } else if split {
         // Ranges of locals in parallel, each collecting its own records;
         // the records then concatenate in symbol order.
         let parts: Vec<Vec<(Sym, &'link [u8], u32)>> = values[..local_capacity]
@@ -621,7 +655,13 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool,
     for offset in 0..AHEAD {
         prefetch_global(offset);
     }
-    for (global_offset, symbol) in object.symbols[local_capacity..].iter().enumerate() {
+    if lazy {
+        // Planning reads globals' values from the resolution too.
+        for flag in &mut symbol_flags[local_capacity..] {
+            flag.write(0);
+        }
+    }
+    for (global_offset, symbol) in object.symbols[local_capacity..].iter().enumerate().filter(|_| !lazy) {
         prefetch_global(global_offset + AHEAD);
         let index = local_capacity + global_offset;
         let symbol_type = symbol.sym_type();

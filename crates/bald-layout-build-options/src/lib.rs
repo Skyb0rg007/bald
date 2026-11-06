@@ -108,6 +108,7 @@ pub fn bin_finish_options<'opts>(opts: &'opts Options<'opts>) -> bald_layout_bin
 
 fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOptions<'opts> {
     bald_layout_assign::AssignOptions {
+        lazy_local_values: false,
         noinhibit_exec: opts.image.noinhibit_exec,
         no_cross_refs: opts.script.no_cross_refs,
         stats: opts.stats,

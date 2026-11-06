@@ -29,25 +29,9 @@ pub struct PreparedLayout<'link> {
 }
 
 impl PreparedLayout<'_> {
-    /// Locate an input .eh_frame label in its surviving record, the next record
-    /// in input-section order, or the terminator (including crtbeginT's label).
+    /// Locate an input .eh_frame label; see `EhFrames::label`.
     pub fn eh_frame_label(&self, section: InputSectionId, offset: u64) -> Option<u64> {
-        let eh_sec = self.synthetic.eh_sec?;
-        let eh = &self.synthetic.eh;
-        // Every AArch64 and ARM object labels its .eh_frame with a `$d`
-        // mapping symbol, so a scan per label is quadratic in a large link.
-        let at = eh.frags.partition_point(|f| (f.section, u64::from(f.in_off)) < (section, offset));
-        // Exact record starts retain the existing lookup. An interior label
-        // belongs to the preceding record, not to the next record's header.
-        if offset != 0
-            && let Some(previous) = at.checked_sub(1).map(|index| &eh.frags[index])
-            && previous.section == section
-            && offset - u64::from(previous.in_off) < u64::from(previous.len)
-        {
-            return Some(self.sections.outsecs[eh_sec].addr + eh.relocation_offset(section, offset)?);
-        }
-        let out_off = eh.frags.get(at).map_or(eh.size.saturating_sub(4), |f| f.out_off);
-        Some(self.sections.outsecs[eh_sec].addr + eh.base + out_off)
+        self.synthetic.eh.label((self.synthetic.eh_sec, &self.sections.outsecs), section, offset)
     }
 }
 

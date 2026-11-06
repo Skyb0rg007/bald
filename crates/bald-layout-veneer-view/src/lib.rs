@@ -22,6 +22,13 @@ pub fn of<'view, 'link>(
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
         symbol_flags: &layout.symbols.symbol_flags,
+        lazy_locals: layout.symbols.lazy_locals.then_some(bald_layout_local_value::LocalLayout {
+            placements: &layout.sections.placements,
+            outsecs: &layout.sections.outsecs,
+            merge: &layout.sections.merge,
+            eh: &layout.synthetic.eh,
+            eh_sec: layout.synthetic.eh_sec,
+        }),
         resolution: Some(resolution),
         arm: arch.is_arm().then(|| bald_elf_arm::branch::BranchContext {
             plt: (layout.dynamic.info.as_ref())
