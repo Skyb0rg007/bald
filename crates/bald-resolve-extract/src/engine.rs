@@ -175,12 +175,14 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             &ir.weak_undefined,
         );
     }
+    let mut group_libraries =
+        crate::group_libraries::Libraries::new(name_hash_keys, files, &file_seeds, &lazy, &live, &mut scan);
     if let Some(scan) = &mut scan {
         if let Some(boundary) = lto.library_rescan {
             scan.plugin_rescan(name_hash_keys, lto.start..lto.start + lto.count, lto.references, boundary);
         }
         let hits = file_seeds.iter_mut().map(|seed| std::mem::take(&mut seed.demand_hits));
-        scan.absorb(hits, &live);
+        scan.absorb(hits, &live, !group_libraries.passes.is_empty());
     }
     let active = bald_resolve_extract_seeds::activation::initial(&file_seeds);
     DemandScan::force_archive_roots(&mut scan, files, undefined, forced, (name_hash_keys, &lazy));
@@ -302,11 +304,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .iter()
             .any(|seed| !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty());
     let seeded_groups = std::cell::OnceCell::new();
-    let mut group_libraries = if ld_lld {
-        crate::group_libraries::Libraries::default()
-    } else {
-        crate::group_libraries::Libraries::new(name_hash_keys, files, &file_seeds, &lazy, &live)
-    };
     let ordered_gnu = |libraries: &crate::group_libraries::Libraries| {
         if libraries.passes.is_empty() {
             Chosen::in_scan_order_seeded(name_hash_keys, files, &lazy, undefined, &rename, &file_seeds, &seeded_groups)

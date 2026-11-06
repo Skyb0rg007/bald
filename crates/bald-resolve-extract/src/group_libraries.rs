@@ -18,8 +18,10 @@ impl Libraries {
         seeds: &[FileSeed<'link, '_>],
         lazy: &LazyTable,
         live: &[bool],
+        scan: &mut Option<DemandScan>,
     ) -> Self {
-        if !lazy.order().has_explicit_groups()
+        if lazy.order().is_lld()
+            || !lazy.order().has_explicit_groups()
             || !files.iter().zip(seeds).any(|(file, seed)| {
                 file.grouped() && seed.as_needed && (!seed.queue.is_empty() || !seed.codegen_shadows.is_empty())
             })
@@ -28,7 +30,7 @@ impl Libraries {
         }
         let mut result = Self {
             passes: seeds.iter().map(|seed| (!seed.as_needed).then_some(0)).collect(),
-            scan: Some(DemandScan::for_group_libraries(keys, files, live)),
+            scan: Some(DemandScan::for_group_libraries(keys, files, live, scan)),
         };
         for (input, _) in seeds.iter().enumerate().filter(|(_, seed)| seed.as_needed) {
             let mut views = result.inputs(files);
@@ -72,7 +74,7 @@ impl Libraries {
                 + 1;
             for pass in 1..=last {
                 let at = lazy.order().read(input).with_group_pass(pass);
-                let before: Vec<_> = live
+                let mut before: Vec<_> = live
                     .iter()
                     .enumerate()
                     .map(|(index, &live)| {
@@ -83,10 +85,11 @@ impl Libraries {
                 let mut views = self.inputs(files);
                 for (index, view) in views.iter_mut().enumerate() {
                     view.visible &= lazy.order().read(index).with_group_pass(view.pass) <= at;
+                    before[index] &= view.visible && !matches!(files[index].extraction_view(), ExtractionView::Dso(_));
                 }
                 views[input].visible = true;
                 let scan = self.scan.as_deref_mut().unwrap();
-                scan.as_mut().unwrap().reset();
+                scan.as_mut().unwrap().prepare_group_query(&before);
                 if as_needed_libraries_demanded(keys, &views, &[input], &before, scan)[0] {
                     self.passes[input] = Some(pass);
                     changed = true;

@@ -1,5 +1,4 @@
-//! GNU --as-needed retention from earlier unresolved strong references.
-//! Kept DSOs count unless their DT_NEEDED supplies it; cached seed facts limit later scans to newly extracted members.
+//! GNU --as-needed retention with cached first-read facts and DT_NEEDED-aware DSO references.
 
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -28,8 +27,7 @@ fn first_seen(slots: usize) -> FirstSeen {
     }
 }
 
-/// For each --as-needed shared library at the ascending input indices
-/// `libraries`, whether the link keeps it given the inputs `live` now.
+/// Whether ascending `libraries` are needed given the inputs `live` now.
 pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
@@ -46,8 +44,6 @@ pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
     libraries.iter().map(|library| demand.known.get(library).copied().unwrap_or(true)).collect()
 }
 
-/// Reuse the filtered demand facts, but distinguish first-read activation
-/// from a grouped library that becomes needed only on the group's rescan.
 pub fn as_needed_libraries_demanded_at_read<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,
     files: &[T],
@@ -60,9 +56,7 @@ pub fn as_needed_libraries_demanded_at_read<'link, T: ExtractionInput<'link>>(
     demand.known.get(&library).copied().unwrap_or(false)
 }
 
-/// The names some libraries define, keyed by keyed identity hash and length
-/// as the extraction table is, behind a Bloom filter: most symbols of the
-/// regular inputs die at one bit test.
+/// Library names indexed by keyed hash/length, behind a symbol-filtering Bloom table.
 #[derive(Clone)]
 struct Interest {
     slots: FxHashMap<(u64, usize), usize>,
@@ -125,52 +119,78 @@ impl Interest {
     }
 }
 
-/// Tracks names defined by --as-needed libraries. Later drain queries scan
-/// only newly extracted members.
+/// Cached --as-needed names and facts; later queries scan only new live inputs.
 #[derive(Clone)]
 pub struct DemandScan {
-    /// The libraries this scan answers for: the last set asked, or the
-    /// candidates. Asking about others restarts it, with nothing kept.
+    /// Current query scope; initially the extraction candidates.
     asked: Vec<usize>,
-    /// Every library tracked so far; querying another tracked subset can
-    /// reuse these independent facts without rescanning inputs.
+    /// Complete catalog; its subsets share independent first-read facts.
     libraries: Vec<usize>,
     interest: Interest,
     slots: Vec<Vec<usize>>,
     seen: FirstSeen,
     scanned: Vec<bool>,
-    /// The --as-needed libraries found needed so far.
     kept: Vec<usize>,
     plugin_rescan: Option<Arc<preparation::PluginRescan>>,
 }
 
 impl DemandScan {
-    /// Prehash every conditional library before group views can hide it.
+    /// Extend the pre-seed catalog without changing old slot IDs or query scope.
     #[cold]
     pub fn for_group_libraries<'link, T: ExtractionInput<'link>>(
         keys: &NameHashKeys,
         files: &[T],
         live: &[bool],
+        cache: &mut Option<Self>,
     ) -> Box<Option<Self>> {
         let demand = Demand::new(keys, files, live, &None, false);
         let libraries: Vec<_> =
-            demand.shared.iter().copied().filter(|&i| demand.dso(i).is_some_and(|d| d.as_needed)).collect();
-        let dsos: Vec<_> = libraries.iter().filter_map(|&i| demand.dso(i)).collect();
-        Box::new(Some(Self::new(&demand, libraries, &dsos, FxHashMap::default(), None)))
+            demand.shared.iter().filter_map(|&i| demand.dso(i).filter(|d| d.as_needed).map(|dso| (i, dso))).collect();
+        let scan = cache.get_or_insert_with(|| Self::new(&demand, Vec::new(), &[], FxHashMap::default(), None));
+        let bits = (libraries.iter().map(|(_, dso)| dso.defs.len()).sum::<usize>() * 16).next_power_of_two().max(64);
+        scan.interest.bloom = vec![0; bits / 64];
+        scan.interest.mask = bits as u64 - 1;
+        for &(confirm, _) in scan.interest.slots.keys() {
+            let bit = confirm & scan.interest.mask;
+            scan.interest.bloom[(bit / 64) as usize] |= 1 << (bit % 64);
+        }
+        let mut old = std::mem::take(&mut scan.libraries).into_iter().peekable();
+        let mut old_slots = std::mem::take(&mut scan.slots).into_iter();
+        scan.libraries = libraries.iter().map(|&(library, _)| library).collect();
+        scan.slots = libraries
+            .into_iter()
+            .map(|(library, dso)| {
+                if old.next_if_eq(&library).is_some() {
+                    old_slots.next().unwrap()
+                } else {
+                    dso.defs.keys().map(|name| scan.interest.insert(name_confirm(keys, name), name.len())).collect()
+                }
+            })
+            .collect();
+        debug_assert!(old.next().is_none());
+        let count = scan.interest.slots.len();
+        scan.seen = first_seen(count);
+        scan.scanned.resize(group_limit(files, *scan.libraries.last().unwrap_or(&0)), false);
+        let mut group = scan.restarted();
+        group.asked.clone_from(&group.libraries);
+        group.plugin_rescan = None;
+        Box::new(Some(group))
     }
 
-    /// Discard liveness facts in place; group queries keep immutable name slots.
-    pub fn reset(&mut self) {
+    /// Start an independent query; only removals invalidate regular-input facts.
+    pub fn prepare_group_query(&mut self, live: &[bool]) {
+        self.kept.clear();
+        if !self.scanned.iter().zip(live).any(|(&scanned, &live)| scanned && !live) {
+            return;
+        }
         self.seen.reference.fill(NOWHERE);
         self.seen.definition.fill(NOWHERE);
         self.seen.common.fill(NOWHERE);
         self.seen.strong_definition.fill(NOWHERE);
         self.seen.plugin_reference.clear();
         self.scanned.fill(false);
-        self.kept.clear();
     }
-    /// Preserve the compiler's original IR reference positions while generated
-    /// library calls are first read at its requested library rescan.
+    /// Keep original IR positions; generated calls first appear at the compiler rescan.
     pub fn plugin_rescan(
         &mut self,
         keys: &NameHashKeys,
@@ -189,8 +209,7 @@ impl DemandScan {
         policy.bind(&self.interest.slots);
         self.plugin_rescan = Some(Arc::new(policy));
     }
-    /// Command-line extraction roots retain archive DSOs, even though they
-    /// do not retain ordinary --as-needed libraries.
+    /// Extraction roots retain archive DSOs, unlike ordinary as-needed libraries.
     pub fn force_archive_roots<'link, T: ExtractionInput<'link>>(
         scan: &mut Option<Self>,
         files: &[T],
@@ -268,7 +287,6 @@ impl DemandScan {
         }
     }
 
-    /// Scan the live inputs not scanned yet.
     fn update<'a, 'link: 'a, T: ExtractionInput<'link>>(&mut self, demand: &Demand<'a, T>) {
         let limit = self.scanned.len();
         let hits = demand.hits(&self.interest, limit, &self.scanned);
@@ -286,8 +304,7 @@ impl DemandScan {
         scan
     }
 
-    /// Seed-pass scan for --as-needed libraries referencing archive providers,
-    /// the only libraries extraction queries; none if no candidates exist.
+    /// Seed catalog for conditional DSOs that reference archive providers.
     pub fn for_candidates<'link, T: ExtractionInput<'link>>(
         name_hash_keys: &NameHashKeys,
         files: &[T],
@@ -348,11 +365,14 @@ impl DemandScan {
         scan_summary::<PLUGIN>(syms, meta, &self.interest, hits);
     }
 
-    /// Take in what the seed pass saw of the inputs `live` before it.
-    pub fn absorb(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>, live: &[bool]) {
+    pub fn absorb(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>, live: &[bool], rescan: bool) {
         self.merge(hits);
         let limit = self.scanned.len();
-        self.scanned.copy_from_slice(&live[..limit]);
+        if rescan {
+            self.scanned.fill(false);
+        } else {
+            self.scanned.copy_from_slice(&live[..limit]);
+        }
     }
     fn merge(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
         if self.plugin_rescan.is_some() {
@@ -398,7 +418,6 @@ struct Demand<'a, T> {
     live: &'a [bool],
     plugin_rescan: Option<Arc<preparation::PluginRescan>>,
     known: FxHashMap<usize, bool>,
-    /// The shared libraries' input indices, ascending.
     shared: Vec<usize>,
     group_definitions: FxHashMap<usize, FxHashSet<&'a [u8]>>,
     rescan_groups: bool,
@@ -426,12 +445,9 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         }
     }
 }
-/// What `demanded` needs of one library beyond the evolving kept set.
 struct Candidates<'link> {
     /// Definitions in table order whose positions allow reference or COMMON demand.
     guarded: Vec<(&'link [u8], &'link DsoSym<'link>, usize)>,
-    /// Earlier shared libraries (ascending) referring to otherwise undefined
-    /// names here: the `leaves` followed by `demanded_by_shared`.
     referrers: Vec<usize>,
 }
 impl<'link> Candidates<'link> {
@@ -509,8 +525,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
         }
     }
-    /// Whether the link keeps the shared library at `index`, as far as it is
-    /// known: an --as-needed one not asked yet is taken as dropped.
+    /// Unqueried conditional DSOs count as dropped.
     fn kept(&self, index: usize, dso: &SharedObject<'_>) -> bool {
         !dso.as_needed || self.known.get(&index).copied().unwrap_or(false)
     }
@@ -565,14 +580,11 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         let Some(scan) = cache.as_ref() else {
             return;
         };
-        // Mark this batch before following shared-reference chains, so
-        // mutually dependent as-needed DSOs cannot recurse indefinitely.
+        // Mark the batch first to terminate mutually dependent DSO recursion.
         for &library in &asked {
             self.known.insert(library, false);
         }
-        // The first-seen tests depend only on the scan: find each library's
-        // definitions that pass them, and its earlier strong referrers, in
-        // parallel; the rounds below then visit only those.
+        // Filter scan-only candidates in parallel; rounds visit only the survivors.
         let boundaries: Vec<usize> = asked.iter().map(|&library| self.boundary(library)).collect();
         let keys = self.name_hash_keys;
         let referrers = self.strong_referrers();
@@ -605,8 +617,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             }
         }
     }
-    /// Every live regular input before `limit` not scanned yet, by the
-    /// names of interest it references strongly or defines.
     fn hits(&self, interest: &Interest, limit: usize, scanned: &[bool]) -> Vec<Vec<(usize, DemandKind)>> {
         self.files[..limit]
             .par_iter()
@@ -639,7 +649,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             })
             .collect()
     }
-    /// The shared libraries before `library`.
     fn shared_before(&self, library: usize) -> impl Iterator<Item = (usize, &'a SharedObject<'link>)> {
         let end = self.shared.partition_point(|&index| index < library);
         let files = self.files;
@@ -648,11 +657,8 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
         })
     }
-    /// Whether a kept shared library before `library` defines `name`.
     fn shared_definition_before(&mut self, library: usize, name: &[u8]) -> bool {
-        // A preceding provider can be needed even when none of its references
-        // extracts an archive member, so the ordinary candidate scan never
-        // asked about it. Resolve only the providers of this queried name.
+        // Resolve this name's preceding providers even if extraction never queried them.
         let mut unasked = Vec::new();
         for (index, dso) in self.shared_before(library) {
             if self.known.get(&index) == Some(&false) || !dso.defs.contains_key(name) {
@@ -666,8 +672,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         self.evaluate(&unasked, None);
         unasked.into_iter().any(|index| self.known.get(&index) == Some(&true))
     }
-    /// For each name, the shared libraries (ascending) that strongly
-    /// reference it.
     fn strong_referrers(&mut self) -> &FxHashMap<&'a [u8], Vec<usize>> {
         if self.strong_referrers.is_none() {
             let mut index: FxHashMap<&'a [u8], Vec<usize>> = FxHashMap::default();
@@ -703,8 +707,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                     || seen.definition[slot] >= boundary
                     || !self.settled_at_group_end(boundary, name, dso))
                 && !self.shared_definition_before(library, name);
-            // An initialized definition supplies a preceding tentative demand,
-            // while NOBITS/weak/TLS providers and hidden COMMONs do not.
+            // Only initialized nonweak/non-TLS providers displace visible COMMONs.
             let common = seen.common[slot] < boundary
                 && dso.displaces_common(symbol)
                 && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { boundary }
@@ -758,9 +761,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         candidates: &[usize],
     ) -> bool {
         let soname = dso.soname.as_slice();
-        // A library that needs this one by DT_NEEDED does not make it
-        // needed; one whose own dependencies are missing still does (GNU
-        // ld's rule).
+        // GNU excludes referrers whose DT_NEEDED already supplies this library.
         let referrers: Vec<(usize, &'a SharedObject<'link>)> = (candidates.iter().copied())
             .filter_map(|other| self.dso(other).map(|dso| (other, dso)))
             .filter(|(_, other)| !other.needed.contains(&soname))
@@ -779,8 +780,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 })
         })
     }
-    /// Whether `reference` is a strong one to a name the library `dso` at
-    /// `library` defines that no regular input before it defines.
+    /// A strong reference supplied here but not by an earlier regular input.
     fn leaves(
         &self,
         interest: &Interest,
