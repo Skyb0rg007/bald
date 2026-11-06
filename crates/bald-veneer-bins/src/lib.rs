@@ -149,7 +149,14 @@ pub struct Bins {
 
 impl Bins {
     #[must_use]
-    pub fn new(by_file: &[Vec<Call>], outputs: &[OutputSectionId], outsecs: &[OutputSection]) -> Self {
+    /// `by_file` indexes each file's calls within it; `branch_bases[file]`
+    /// is the file's first index among all branches.
+    pub fn new(
+        by_file: &[Vec<Call>],
+        branch_bases: &[usize],
+        outputs: &[OutputSectionId],
+        outsecs: &[OutputSection],
+    ) -> Self {
         let mut ranks = vec![u32::MAX; outsecs.len()];
         let mut runs = Vec::with_capacity(outputs.len());
         let mut bins = 0usize;
@@ -198,9 +205,11 @@ impl Bins {
         let mut order: Vec<Binned> = Vec::with_capacity(kept);
         let out = bald_parallel_write::SharedInit::new(&mut order.spare_capacity_mut()[..kept]);
         chunks.par_iter().zip(cursors).for_each(|(files, mut cursor)| {
-            for call in by_file[files.clone()].iter().flatten() {
+            let calls = (by_file[files.clone()].iter().zip(&branch_bases[files.clone()]))
+                .flat_map(|(calls, &base)| calls.iter().map(move |call| (call, base as u32)));
+            for (call, base) in calls {
                 let slot = &mut cursor[bin(call)];
-                let binned = Binned { site: call.site, target: call.target, index: call.index };
+                let binned = Binned { site: call.site, target: call.target, index: call.index + base };
                 // SAFETY: each chunk owns its cursor ranges, which
                 // partition `order`.
                 unsafe { out.write(*slot, binned) };
