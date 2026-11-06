@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_elf_types::{Arch, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
+use bald_elf_types::{Arch, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS};
 use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
 use bald_layout_types::{CopyRelocation, GlobalSet, PltSlotId};
@@ -448,6 +448,19 @@ fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlag
 
 fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>) -> Result<Slot> {
     let arch = policy.arch;
+    if candidate.is_import
+        && candidate.symbol_type == STT_TLS
+        && (candidate.flags.direct() || candidate.flags.abs_ref() || candidate.flags.plt_call())
+    {
+        return recover_direct(
+            policy,
+            candidate.flags,
+            format!(
+                "cannot refer directly to shared thread-local symbol `{}' from an executable (recompile with -fPIC)",
+                String::from_utf8_lossy(candidate.name)
+            ),
+        );
+    }
     // ppc64 code reaches data through `.toc` pointers, and ppc32 `-fPIC`
     // code through `.got2` ones, which take symbolic relocations as a GOT
     // would; only a direct access needs a copy (GNU ld and mold agree).

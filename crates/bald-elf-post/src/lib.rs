@@ -99,7 +99,9 @@ fn build_gdb_index<'a>(
         address_tombstones: [tombstones[1], tombstones[2], tombstones[3]],
     };
     if sections.info.is_empty() {
-        diagnostics.warn(format_args!("--gdb-index: no .debug_info in the output, so no index was built"));
+        if !lld {
+            diagnostics.warn(format_args!("--gdb-index: no .debug_info in the output, so no index was built"));
+        }
         return Ok(None);
     }
     let no_pubs = match input_pubs {

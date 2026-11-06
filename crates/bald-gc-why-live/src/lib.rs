@@ -66,7 +66,11 @@ pub fn why_live(
     for (fi, obj) in files.iter().enumerate() {
         for si in 0..obj.sections.len() {
             let source = InputSectionId::from_usize_unchecked(fi, si);
-            if obj.sections[si].sh_flags & SHF_ALLOC == 0 || !live(source) {
+            // FDE relocations describe a function; they do not retain it.
+            if obj.sections[si].sh_flags & SHF_ALLOC == 0
+                || !live(source)
+                || obj.section_name(&obj.sections[si]) == b".eh_frame"
+            {
                 continue;
             }
             for rela in obj.relas_for(si)? {
