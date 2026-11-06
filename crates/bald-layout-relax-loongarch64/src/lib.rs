@@ -38,7 +38,7 @@ use bald_reloc_records::Relocations;
 use rayon::prelude::*;
 
 use bald_elf_loongarch::{
-    R_LARCH_ALIGN, R_LARCH_CALL36, R_LARCH_GOT_PC_HI20, R_LARCH_PCALA_HI20, R_LARCH_TLS_DESC_LD,
+    R_LARCH_ALIGN, R_LARCH_CALL30, R_LARCH_CALL36, R_LARCH_GOT_PC_HI20, R_LARCH_PCALA_HI20, R_LARCH_TLS_DESC_LD,
     R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_LE_ADD_R, R_LARCH_TLS_LE_HI20_R, rd,
 };
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR};
@@ -276,7 +276,7 @@ fn plan_section(
             {
                 remove(4, &mut deleted);
             }
-            R_LARCH_CALL36 => {
+            R_LARCH_CALL30 | R_LARCH_CALL36 => {
                 let jirl =
                     bytes.get(off as usize + 4..off as usize + 8).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
                 if jirl.is_some_and(|j| rd(j) <= 1) && dist(cx).is_some_and(|(d, m)| reaches(d, m, -(1 << 27), 1 << 27))

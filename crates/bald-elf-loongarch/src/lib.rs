@@ -114,6 +114,7 @@ pub const R_LARCH_TLS_LD_PCREL20_S2: u32 = 124;
 pub const R_LARCH_TLS_GD_PCREL20_S2: u32 = 125;
 pub const R_LARCH_TLS_DESC_PCREL20_S2: u32 = 126;
 
+pub const R_LARCH_CALL30: u32 = 127;
 pub const R_LARCH_PCADD_HI20: u32 = 128;
 pub const R_LARCH_PCADD_LO12: u32 = 129;
 pub const R_LARCH_GOT_PCADD_HI20: u32 = 130;
@@ -222,6 +223,7 @@ pub fn rtype_name(rtype: u32) -> &'static str {
         R_LARCH_SUB_ULEB128 => "R_LARCH_SUB_ULEB128",
         R_LARCH_64_PCREL => "R_LARCH_64_PCREL",
         R_LARCH_CALL36 => "R_LARCH_CALL36",
+        R_LARCH_CALL30 => "R_LARCH_CALL30",
         R_LARCH_TLS_DESC_PC_HI20 => "R_LARCH_TLS_DESC_PC_HI20",
         R_LARCH_TLS_DESC_PC_LO12 => "R_LARCH_TLS_DESC_PC_LO12",
         R_LARCH_TLS_DESC64_PC_LO20 => "R_LARCH_TLS_DESC64_PC_LO20",
