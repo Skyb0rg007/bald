@@ -246,12 +246,16 @@ pub fn collect(
             if let bald_got_types::GotEntry::Addr(target) = key
                 && (has_ifuncs || matches!(target, bald_got_types::GotTarget::Global(_)))
                 && bald_layout_ifunc_aliases::is_ifunc(files, &global_flags, &iplt, target)
-                && !matches!(target, bald_got_types::GotTarget::Global(id) if import_flags.contains_key(&id))
+                && !matches!(target, bald_got_types::GotTarget::Global(id) if import_flags.contains_key(&id) && import_flags[&id].got())
                 && bald_layout_ifunc_aliases::resolver_got(
                     scan_options.arch,
                     scan_options.prepare.lld_exports,
                     pic,
-                    if gnu_canonical { iplt.canonical.contains(&target) } else { direct_ifuncs.contains(&target) },
+                    if gnu_canonical || scan_options.prepare.lld_exports {
+                        iplt.canonical.contains(&target)
+                    } else {
+                        direct_ifuncs.contains(&target)
+                    },
                 )
             {
                 continue;
@@ -376,6 +380,7 @@ pub fn collect(
     if scan_options.arch == bald_elf_types::Arch::Ppc32 && !scan_options.prepare.lld_exports {
         got.arrange_ppc32();
     }
+    iplt.direct = direct_ifuncs;
     Ok(DynamicInputs {
         direct_sites,
         exports,

@@ -29,7 +29,15 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     // resolver's answer (R_386_IRELATIVE), the canonical stub being no use
     // to a caller in another module; a GOT load reuses the `.igot` slot.
     let ifunc = (layout.pie && matches!(rtype, R_386_32 | R_386_GOT32 | R_386_GOT32X))
-        .then(|| irelative_site(obj, resolution, (layout.global_flags, Some(&layout.iplt.canonical)), target))
+        .then(|| {
+            if matches!(rtype, R_386_GOT32 | R_386_GOT32X) {
+                let global = (target.sym.index() >= obj.first_global)
+                    .then(|| resolution.file_globals[target.file.index()][target.sym.index() - obj.first_global]);
+                bald_reloc_scan::ifunc_target(obj, layout.global_flags, global, target)
+            } else {
+                irelative_site(obj, resolution, (layout.global_flags, Some(&layout.iplt.canonical)), target)
+            }
+        })
         .flatten()
         .map(|ifunc| ifunc_slot(&site, ifunc))
         .transpose()?;

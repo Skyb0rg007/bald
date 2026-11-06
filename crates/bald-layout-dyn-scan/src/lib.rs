@@ -634,7 +634,11 @@ pub fn scan_pre(
             let indices = preemptible.iter().filter(|id| !local.contains(id)).collect();
             for id in local {
                 gflags[id.index()] = (gflags[id.index()] & !GF_INTERPOSABLE)
-                    | if opts.arch == Arch::X86_64 { GF_INTERPOSABLE } else { 0 }
+                    | if matches!(opts.arch, Arch::X86_64 | Arch::X86) || opts.arch.is_riscv() {
+                        GF_INTERPOSABLE
+                    } else {
+                        0
+                    }
                     | bald_reloc_scan::GF_IFUNC
                     | bald_reloc_scan::GF_RELAXABLE;
             }

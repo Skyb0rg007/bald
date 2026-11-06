@@ -264,9 +264,12 @@ pub fn write_symbols<'link>(
                         || layout.arch == Arch::Ppc64V1
                         || (!layout.lld || !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
                             && (layout.pic
+                                || layout.arch == Arch::X86_64
+                                    && !dynamic.iplt.direct.contains(&GotTarget::global(gidx))
                                 || (layout.arch.is_aarch64() || layout.arch.is_riscv())
                                     && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
                             && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
+                                || layout.arch.is_arm()
                                 || layout.arch.is_aarch64()
                                 || layout.arch.is_riscv()));
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {

@@ -124,7 +124,8 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                     counts.symbolic += 1;
                     true
                 } else if pic
-                    && (arch.is_aarch64()
+                    && (arch.is_arm()
+                        || arch.is_aarch64()
                         || arch.is_riscv()
                         || matches!(
                             arch,

@@ -62,7 +62,7 @@ impl<'a, 'link> Calls<'a, 'link> {
     ) -> Self {
         let (values, symbol_flags) = symbols;
         let find = |name: &[u8]| outsecs.iter().find(|section| &*section.name == name);
-        let iplt = find(b".iplt").map(|section| {
+        let iplt = find(b".text.iplt").or_else(|| find(b".iplt")).map(|section| {
             let count = if v1 { bald_elf_ppc64::v1_iplt_count(section.size) } else { iplt_count(section.size) };
             (section.addr, count)
         });

@@ -239,7 +239,10 @@ pub fn base_relative_site(
         return false;
     }
     let resolver_word = addend == 0
-        && (arch.is_aarch64() || arch.is_riscv() || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1));
+        && (arch.is_arm()
+            || arch.is_aarch64()
+            || arch.is_riscv()
+            || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1));
     let relative = if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];

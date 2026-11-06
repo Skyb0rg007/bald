@@ -112,6 +112,8 @@ pub struct IpltTable {
     pub slots: FxHashMap<GotTarget, IpltSlotId>,
     pub keys: Vec<GotTarget>,
     pub canonical: FxHashSet<GotTarget>,
+    /// GNU fixed x86-64 references requiring a canonical stub address.
+    pub direct: FxHashSet<GotTarget>,
 }
 
 /// Synthetic sections that always exist as a pair when a link references an IFUNC. The relocation

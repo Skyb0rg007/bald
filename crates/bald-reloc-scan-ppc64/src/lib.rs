@@ -518,11 +518,10 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         let interposable = s.interposable().is_some();
         match rtype {
             R_PPC64_REL32 | R_PPC64_REL64
-                if !shared
-                    && !s.cx.common.lld
+                if !s.cx.common.lld
                     && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0
-                    && let Some(global) = s.dso()
-                    && !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, global) =>
+                    && let Some(global) = s.interposable()
+                    && (s.cx.common.pic || !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, global)) =>
             {
                 out.loader_word(s, global);
             }

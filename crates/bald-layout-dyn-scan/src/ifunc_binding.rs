@@ -27,7 +27,9 @@ pub fn local_ifuncs(
         preemptible.iter().filter(|&id| !binding.preemptible_export(files, resolution, id, false)).collect();
     for demand in demands {
         for &(id, kind) in &demand.imports {
-            if matches!(kind, ImportKind::PltCall) {
+            if matches!(kind, ImportKind::PltCall)
+                && !files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_ARM)
+            {
                 local.remove(&id);
             }
         }

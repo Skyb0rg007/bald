@@ -53,7 +53,10 @@ pub fn configure_ifunc_sections(
     let count = iplt.keys.len() as u64;
     let word = arch.word_size();
     let rel_bytes = arch.reloc_entry_size();
-    let iplt_section = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
+    // PowerPC scripts reserve .iplt for loader-written address slots.
+    // Keep its IFUNC code in .text independently of the ordinary .glink PLT.
+    let name = if arch.is_ppc64() { b".text.iplt".as_slice() } else { b".iplt".as_slice() };
+    let iplt_section = outsecs.get_payload_sec(name, SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
     outsecs.secs[iplt_section].flags |= SHF_ALLOC | SHF_EXECINSTR;
 
     // ppc64 has an address stub and two call stubs per IFUNC.
