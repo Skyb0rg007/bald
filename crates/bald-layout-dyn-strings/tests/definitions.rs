@@ -72,3 +72,36 @@ fn byte_version_names_parents_hashes_and_explicit_bindings_survive_emission() {
         assert_eq!(definitions.records[2].parent_name_offsets.len(), usize::from(!lld));
     }
 }
+
+#[test]
+fn empty_node_weakness_counts_explicit_definitions_and_preserves_lld_policy() {
+    for lld in [false, true] {
+        let script = VersionScript::parse_with("EMPTY {}; LOCAL { local: *; }; USED {};", lld).unwrap();
+        let mut defs =
+            build_definitions(&mut vec![0], Some(&script), "lib.so", Vec::new(), &FxHashMap::default(), false).unwrap();
+        bald_layout_dyn_strings::versions::mark_empty_definitions(&mut defs, &script, [b"hidden@@USED".as_slice()]);
+        assert_eq!(
+            defs.records.iter().map(|record| record.flags).collect::<Vec<_>>(),
+            [1, if lld { 0 } else { 2 }, 0, 0]
+        );
+    }
+}
+
+#[test]
+fn patterned_nodes_never_scan_definition_names_for_weakness() {
+    let script = VersionScript::parse_with("V { global: *; };", false).unwrap();
+    let mut defs =
+        build_definitions(&mut vec![0], Some(&script), "lib.so", Vec::new(), &FxHashMap::default(), false).unwrap();
+    let names = std::iter::from_fn(|| -> Option<&[u8]> { panic!("unnecessary definition scan") });
+    bald_layout_dyn_strings::versions::mark_empty_definitions(&mut defs, &script, names);
+    assert_eq!(defs.records[1].flags, 0);
+}
+
+#[test]
+fn synthesized_default_version_is_not_a_weak_empty_script_node() {
+    let script = VersionScript::default().with_default_version("lib.so");
+    let mut defs =
+        build_definitions(&mut vec![0], Some(&script), "lib.so", Vec::new(), &FxHashMap::default(), false).unwrap();
+    bald_layout_dyn_strings::versions::mark_empty_definitions(&mut defs, &script, std::iter::empty());
+    assert_eq!(defs.records[1].flags, 0);
+}

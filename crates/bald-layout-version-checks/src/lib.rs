@@ -176,15 +176,7 @@ pub fn check(
         if explicitly_versioned.contains_key(&id) {
             return true;
         }
-        if !script.lld {
-            return false;
-        }
-        let global = &resolution.globals[id.index()];
-        let canonical = if global.version_alias {
-            bald_layout_dyn_common::export_versions::exported_spelling(files, resolution, id)
-        } else {
-            id
-        };
+        let canonical = bald_layout_dyn_common::export_versions::exported_spelling(files, resolution, id);
         if canonical != id && explicitly_versioned.contains_key(&canonical) {
             return true;
         }

@@ -128,6 +128,52 @@ pub fn build_definitions(
     Ok(Definitions { exports, records, node_versions: node_indices, explicit_versions: explicit })
 }
 
+/// GNU marks pattern-free nodes weak until an actual definition's .symver
+/// uses them. Hidden definitions count too, independently of dynamic exports.
+/// Ordinary version scripts allocate no map and never traverse `names`.
+pub fn mark_empty_definitions<'a>(
+    definitions: &mut Definitions,
+    script: &VersionScript,
+    names: impl IntoIterator<Item = &'a [u8]>,
+) {
+    if script.lld {
+        return;
+    }
+    let mut unused: FxHashMap<&[u8], usize> = FxHashMap::default();
+    let mut record = 1;
+    for (index, node) in script.nodes.iter().enumerate() {
+        let Some(name) = node.name() else { continue };
+        if script.default_node() != Some(index)
+            && [
+                node.patterns(false, false),
+                node.patterns(false, true),
+                node.patterns(true, false),
+                node.patterns(true, true),
+            ]
+            .iter()
+            .all(|patterns| patterns.is_empty())
+        {
+            definitions.records[record].flags |= 2; // VER_FLG_WEAK
+            unused.insert(name.as_ref(), record);
+        }
+        record += 1;
+    }
+    if unused.is_empty() {
+        return;
+    }
+    for name in names {
+        if let Some(at) = name.iter().position(|&byte| byte == b'@') {
+            let version = name[at + 1..].strip_prefix(b"@").unwrap_or(&name[at + 1..]);
+            if let Some(record) = unused.remove(version) {
+                definitions.records[record].flags &= !2;
+                if unused.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 pub struct Requirements {
     pub symbols: Vec<u16>,
     pub needed: Vec<VerNeed>,
