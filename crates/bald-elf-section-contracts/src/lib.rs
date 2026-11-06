@@ -108,6 +108,11 @@ type OutputKinds<'a> = FxHashMap<&'a [u8], (u64, u64)>;
 
 /// A section type's compatibility class: mergeable types form one class,
 /// any other type only matches itself.
+/// The kind of a PROGBITS or NOBITS section with `tls` (its `SHF_TLS` bit).
+pub fn plain_kind(tls: u64) -> (u64, u64) {
+    (tls, class(bald_elf_types::SHT_PROGBITS))
+}
+
 fn class(kind: u32) -> u64 {
     if can_merge(kind) { 1 << 32 } else { u64::from(kind) }
 }

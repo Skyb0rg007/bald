@@ -1854,6 +1854,7 @@ dependencies = [
  "bald-process-lifetime",
  "bald-rayon",
  "bald-relink-artifact",
+ "bald-section-hints",
  "bald-timing",
 ]
 
@@ -5057,6 +5058,7 @@ dependencies = [
  "bald-elf-section-contracts",
  "bald-elf-types",
  "bald-error",
+ "bald-input-policy",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-chunks",
@@ -5071,6 +5073,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-script-sections",
+ "bald-section-hints",
  "rustc-hash",
 ]
 
@@ -15954,6 +15957,17 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
+ "bytemuck",
+]
+
+[[package]]
+name = "bald-section-hints"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-input-policy",
+ "bald-layout-bin-names",
  "bytemuck",
 ]
 

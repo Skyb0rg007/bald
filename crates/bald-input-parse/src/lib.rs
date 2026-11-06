@@ -700,6 +700,9 @@ fn object_parse_impl<'link>(
     )?;
     let sec_name_lens = section_name_lengths(storage, headers, lookup);
     let sec_class = storage.with_arena(|arena| arena.slice(headers.sections.len(), SectionClass::default()));
+    let hinter = storage.section_hinter();
+    let place_hints: &mut [u32] =
+        if hinter.is_some() { storage.with_arena(|arena| arena.slice(headers.sections.len(), 0u32)) } else { &mut [] };
     let (mut copied_bytes, mut merge_bytes) = (0u64, 0u64);
     let gc_names = storage.gc_names_enabled();
     let mut may_have_link_order = false;
@@ -717,6 +720,13 @@ fn object_parse_impl<'link>(
         }
         name_flags.note_ctf(length.get() == Some(4) && name_at(headers.shstrtab, shdr.sh_name).starts_with(b".ctf\0"));
         *class = SectionClass::of(shdr);
+        if let Some((_, hinter)) = hinter
+            && class.named()
+            && let Some(len) = length.get()
+            && let Some(section) = headers.shstrtab.get(shdr.sh_name as usize..).and_then(|rest| rest.get(..len))
+        {
+            place_hints[index] = hinter(shdr, section, headers.ehdr.e_machine, name);
+        }
         if shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0 {
             may_have_link_order = true;
             link_order_sections.push(index as u32);
@@ -811,6 +821,7 @@ fn object_parse_impl<'link>(
             unknown_alloc_type,
             link_order_sections: storage.with_arena(|arena| &*arena.copy_slice(&link_order_sections)),
             version_codes,
+            place_hints,
             versioned_globals,
             decompressed,
         })

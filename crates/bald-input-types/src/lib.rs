@@ -555,6 +555,9 @@ pub struct ObjectFile<'link> {
     /// Per global symbol, a defined one's version-script class code from
     /// the storage's name classifier (0 unknown); empty without one.
     pub version_codes: &'link [u32],
+    /// Per section, its placement hint from the storage's section hinter
+    /// (`bald_section_hints`, 0 none); empty without one.
+    pub place_hints: &'link [u32],
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
@@ -814,7 +817,7 @@ pub enum LoadedFile<'link> {
 }
 const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<LoadedFile<'static>>()];
 #[cfg(target_pointer_width = "64")]
-const _: [(); 392] = [(); std::mem::size_of::<ObjectFile<'static>>()];
+const _: [(); 408] = [(); std::mem::size_of::<ObjectFile<'static>>()];
 
 /// An input unit produced by path expansion. Expansion is the pass that has
 /// every input's bytes hot in cache (it just read them), so it also does the

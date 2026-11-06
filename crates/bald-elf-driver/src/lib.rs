@@ -303,6 +303,15 @@ fn link_full<'arg: 'link, 'link>(
         let script = script.clone();
         input_context.storage().classify_names(Box::new(move |name| script.class_code(name)));
     }
+    if args.elf.linking.ld_lld && args.elf.script.script_sections.is_none() && !args.elf.output_kind.is_relocatable() {
+        let keep_text_prefix = args.elf.layout.control.keep_text_section_prefix;
+        input_context.storage().hint_sections(
+            keep_text_prefix,
+            Box::new(move |shdr, name, machine, object| {
+                bald_section_hints::hint(shdr, name, machine, object, keep_text_prefix)
+            }),
+        );
+    }
     input_context.storage().validate_lld_inputs(args.elf.linking.ld_lld);
     let _compact_arena = compact_wide_arena
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
