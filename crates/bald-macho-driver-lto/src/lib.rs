@@ -147,6 +147,7 @@ pub fn run_lto<'link>(
             Err(error) => return Err(error),
         };
         let mut auto_hidden: FxHashMap<&[u8], bool> = FxHashMap::default();
+        let mut strong_imports = FxHashSet::default();
         let objects = {
             let mut native = std::collections::BTreeSet::new();
             for object in &state.objects {
@@ -163,6 +164,11 @@ pub fn run_lto<'link>(
             let mut interposable = Vec::new();
             for module in &state.bitcode {
                 for (name, flags) in &module.metadata(&lto)?.symbols {
+                    // libLTO can retain a weak declaration's attribute when
+                    // merging it with a strong demand from another module.
+                    if flags & 0x700 == 0x400 {
+                        strong_imports.insert(name.as_slice());
+                    }
                     if flags & 0x700 == 0x300 {
                         let may_hide = !native_visible.contains(name.as_slice())
                             && matches!(flags & 0x3800, 0x800 | 0x1000 | 0x2800);
@@ -219,6 +225,10 @@ pub fn run_lto<'link>(
             }
             let mut object = macho_input::parse_bytes(name, generated).map_err(bald_error::Error::into_anyhow)?;
             for index in 0..object.symbols.len() {
+                let symbol = &object.symbols[index];
+                if symbol.is_ext() && symbol.is_undef() && strong_imports.contains(object.sym_name(symbol)) {
+                    object.symbols[index].n_desc &= !bald_macho_types::N_WEAK_REF;
+                }
                 let symbol = &object.symbols[index];
                 // Native visibility requirements can make LLVM drop the original
                 // canBeOmittedFromSymbolTable marker. Restore it on weak output;
@@ -392,10 +402,12 @@ fn select_bitcode_archive_members<'link>(
         Vec::new()
     };
     let forced = if force_objc { [forced, vec![false; symbols.len() - bitcode_count]].concat() } else { forced };
+    let mut order: Vec<_> = (0..symbols.len()).collect();
+    order.sort_by_key(|&index| positions[index]);
     let selected = if force_objc {
-        select_lto_members::<true, _>(&symbols, &forced, &providers, &mut live)
+        select_lto_members::<true, _>(&symbols, &forced, &providers, &order, &mut live)
     } else {
-        select_lto_members::<false, _>(&symbols, &forced, &providers, &mut live)
+        select_lto_members::<false, _>(&symbols, &forced, &providers, &order, &mut live)
     };
     for ((name, input), &selected) in std::mem::take(&mut state.bitcode_members).into_iter().zip(&selected) {
         if selected {
@@ -436,12 +448,24 @@ fn select_lto_members<const OBJC: bool, S: std::hash::BuildHasher + Default>(
     symbols: &[LtoModuleSymbols],
     forced: &[bool],
     providers: &FxHashMap<NameId, usize>,
+    order: &[usize],
     live: &mut bald_archive_providers::SymbolState<NameId, S>,
 ) -> Vec<bool> {
     let mut selected = vec![false; symbols.len()];
+    if OBJC {
+        // -ObjC preloads category/class members before lazy extraction.
+        for &index in order.iter().filter(|&&index| forced[index]) {
+            selected[index] = true;
+            live.add_definitions(symbols[index].defined.iter().copied());
+            for &name in &symbols[index].undefined {
+                live.reference(name);
+            }
+        }
+    }
     loop {
         let mut progress = false;
-        for (index, symbols) in symbols.iter().enumerate() {
+        for &index in order {
+            let symbols = &symbols[index];
             if selected[index]
                 || !(OBJC && forced[index])
                     && !symbols.defined.iter().any(|name| {

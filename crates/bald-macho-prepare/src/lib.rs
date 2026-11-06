@@ -256,6 +256,16 @@ pub fn prepare<'link>(
     // Initial undefined names follow the same policy as object references.
     for name in opts.undefined {
         let id = names.find(name.as_bytes()).unwrap();
+        // Command-line undefined roots are strong references too. Explicitly
+        // weak-loaded libraries retain their option-selected binding policy.
+        let target = import_aliases.get(&id).copied().unwrap_or(id);
+        if !dylib_plan
+            .import_ordinal
+            .get(&target)
+            .is_some_and(|ordinal| ordinal.raw() > 0 && dylib_plan.uses[ordinal.raw() as usize - 1].weak)
+        {
+            weak_imports.remove(&target);
+        }
         if globals.contains_key(&id) || commons.contains_key(&id) || import_aliases.contains_key(&id) {
             continue;
         }

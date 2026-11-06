@@ -417,7 +417,11 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         (inputs.iter()).map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd)).collect()
     };
     for ((library, tbd), parent) in implicit {
-        if let Some(existing) = result.dylibs.iter_mut().find(|dylib| dylib.install_name == library.install_name) {
+        // Early archive resolution needs each discovery position, even if
+        // an explicit input later names the same installed library.
+        if !EARLY
+            && let Some(existing) = result.dylibs.iter_mut().find(|dylib| dylib.install_name == library.install_name)
+        {
             bald_macho_dylib_merge::merge(existing, library);
         } else {
             result.dylibs.push(library);

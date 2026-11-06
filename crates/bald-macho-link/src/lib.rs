@@ -311,10 +311,30 @@ pub fn link<'link>(
         },
         &mut import_all,
     )?;
-    let unused = bald_macho_dylib_plan::unused(dylibs.len(), &import_all, &import_ordinal);
+    // Dylib loading follows resolution, before dead stripping. A reference
+    // from removed code still requires the library and its initializers.
+    let resolved_imports = opts.dead_strip.then(|| {
+        let mut resolved = import_all.clone();
+        for (oi, object) in objects.iter().enumerate() {
+            for (si, symbol) in object.symbols.iter().enumerate() {
+                if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() {
+                    let name = object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si));
+                    if import_ordinal.contains_key(&name)
+                        && !globals.contains_key(&name)
+                        && !commons.contains_key(&name)
+                    {
+                        resolved.insert(name);
+                    }
+                }
+            }
+        }
+        resolved
+    });
+    let dylib_imports = resolved_imports.as_ref().unwrap_or(&import_all);
+    let unused = bald_macho_dylib_plan::unused(dylibs.len(), dylib_imports, &import_ordinal);
     let unused_dylibs =
         (unused.iter()).filter(|_| opts.warn_unused_dylibs).map(|&index| dylibs[index].install_name.clone()).collect();
-    bald_macho_dylib_plan::weaken_optional(&mut dylib_uses, &import_all, &import_ordinal, &weak_imports);
+    bald_macho_dylib_plan::weaken_optional(&mut dylib_uses, dylib_imports, &import_ordinal, &weak_imports);
     bald_macho_dylib_plan::strip(&unused, opts.dead_strip_dylibs, &mut dylibs, &mut dylib_uses, &mut import_ordinal);
     let optional_dylibs = if opts.header.incremental {
         dylib_uses
