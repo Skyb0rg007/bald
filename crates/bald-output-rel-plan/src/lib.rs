@@ -493,7 +493,9 @@ pub fn plan<'link>(
     }
     if !forced_undefined.is_empty() {
         for (file, object) in files.iter().enumerate() {
-            for (symbol, global) in object.symbols[object.first_global..].iter().zip(&resolution.file_globals[file]) {
+            for (symbol, global) in
+                object.symbols[object.first_global..].iter().zip(resolution.file_globals[file].iter())
+            {
                 if symbol.is_undef()
                     && let Some(flags) = forced_undefined.get_mut(&global.index())
                 {
