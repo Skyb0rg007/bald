@@ -159,25 +159,23 @@ where
                     seed.dso = true;
                     seed.as_needed = dso.as_needed;
                     collect_dso_definitions(name_hash_keys, dso, file_index, lazy, lld, commons, &mut seed);
-                    if lld {
-                        for reference in dso.refs.iter().filter(|r| r.kind == DsoRefKind::Weak) {
-                            if let Some(target) = lazy.entry_by_name(name_hash_keys, reference.name) {
-                                seed.ordered_dso.push(
-                                    DefinitionSeed::new(target.as_match(lazy), Definition::Weak)
-                                        .ordered(reference.symbol_index, true),
-                                );
-                            }
-                        }
-                    }
                     // GNU ld extracts archive members for what a shared
                     // library needs defined, as for an object's references.
                     // A versioned need never extracts a plain definition.
                     // LLD can extract the exact qualified name below.
-                    let strong = dso.refs.iter().filter(|reference| {
-                        matches!(reference.kind, DsoRefKind::Strong) && (lld || !reference.versioned)
+                    let references = dso.refs.iter().filter(|reference| {
+                        (reference.kind == DsoRefKind::Strong || lld && reference.kind == DsoRefKind::Weak)
+                            && (lld || !reference.versioned)
                     });
-                    for &DsoRef { name, symbol_index, .. } in strong {
+                    for &DsoRef { name, symbol_index, kind, .. } in references {
                         if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
+                            if kind == DsoRefKind::Weak {
+                                seed.ordered_dso.push(
+                                    DefinitionSeed::new(target.as_match(lazy), Definition::Weak)
+                                        .ordered(symbol_index, true),
+                                );
+                                continue;
+                            }
                             if !lld
                                 && dso.extraction_resolved.contains(name)
                                 && lazy.order().backward(target.as_match(lazy).member.index(), file_index)
