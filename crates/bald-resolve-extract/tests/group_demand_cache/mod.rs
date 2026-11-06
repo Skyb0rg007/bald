@@ -75,14 +75,16 @@ fn prepared_group_demand_matches_fresh_queries_after_visibility_and_liveness_cha
     }
     // A later reference in one group may activate a DSO on its rescan but
     // must never be mistaken for demand present at the first read.
-    inputs.swap(0, 3);
-    for input in &mut inputs {
+    let mut grouped_library = second.clone();
+    grouped_library.grouped = true;
+    let mut group = [provider(&grouped_library), regular()];
+    for input in &mut group {
         input.grouped = true;
         input.rank = 2;
     }
-    let mut prepared = DemandScan::for_group_libraries(keys, &inputs, &[true; 4]);
-    assert!(!as_needed_libraries_demanded_at_read(keys, &inputs, 0, &[true; 4], &mut prepared));
+    let mut prepared = DemandScan::for_group_libraries(keys, &group, &[true; 2]);
+    assert!(!as_needed_libraries_demanded_at_read(keys, &group, 0, &[true; 2], &mut prepared));
     prepared.as_mut().as_mut().unwrap().reset();
-    assert_eq!(as_needed_libraries_demanded(keys, &inputs, &[0], &[true; 4], &mut prepared), [true]);
-    assert_eq!(as_needed_libraries_demanded(keys, &inputs, &[0], &[true; 4], &mut None), [true]);
+    assert_eq!(as_needed_libraries_demanded(keys, &group, &[0], &[true; 2], &mut prepared), [true]);
+    assert_eq!(as_needed_libraries_demanded(keys, &group, &[0], &[true; 2], &mut None), [true]);
 }
