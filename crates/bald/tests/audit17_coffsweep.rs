@@ -320,6 +320,8 @@ fn gnu_direct_dll_export_replaces_a_weak_default() {
     mingw_kernel32(&t, &dll_dir);
     let dll = mingw_cc(&t, "dll.c", "__declspec(dllexport) int f2(void) { return 9; }\n");
     run(Command::new(GNU_LD).arg("--shared").arg(&dll).arg("-o").arg(dll_dir.join("dl.dll")));
+    // Runtime DLL lookup starts beside the executable; linking still searches -Ldlls.
+    std::fs::copy(dll_dir.join("dl.dll"), t.path("dl.dll")).unwrap();
     mingw_cc(
         &t,
         "mm.c",
