@@ -265,3 +265,31 @@ fn nested_member_follows_all_parent_names_with_serial_and_parallel_replay() {
         assert_eq!(ranks, [0, 1, 2, 3, 4], "workers={workers}");
     }
 }
+
+#[test]
+fn resolved_reference_uses_its_default_version_global() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let mut resolution = resolution(keys, &storage);
+    let external = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, b"external");
+    let versioned = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, b"foo@@V2");
+    // Resolution has folded the earlier plain reference into the later
+    // default-version definition. Its original hash no longer names a row.
+    let mut bytes = member();
+    bytes[422..424].copy_from_slice(&0u16.to_le_bytes());
+    let file = parse_object(&storage, "reference.o", &bytes).unwrap();
+    let mut globals = vec![versioned, external];
+    resolution.file_globals.push(&mut globals);
+    let insertions = bald_symbol_insertion::names(&storage, &[bald_input_types::RawInput::Object(file)]);
+    let ranks = bald_symbol_insertion::plan(
+        &resolution,
+        Some(&[file]),
+        std::iter::empty(),
+        &insertions,
+        &[],
+        std::iter::empty(),
+    )
+    .replay(false)
+    .finish(&resolution);
+    assert_eq!(ranks, [1, 0]);
+}

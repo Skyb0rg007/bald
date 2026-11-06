@@ -18,7 +18,7 @@ pub fn forward_options(
         } else if !slash::handle(option, state, diagnostics, flags)?
             && !bald_args_lto::handle(option, &mut options, state, true)?
         {
-            if bald_driver_options::validate(Driver::Coff, option).is_none() {
+            if option.starts_with('-') && bald_driver_options::validate(Driver::Coff, option).is_none() {
                 diagnostics.warn(format_args!("ignoring unknown argument '{option}'"));
             } else {
                 slash::check_input(option)?;
