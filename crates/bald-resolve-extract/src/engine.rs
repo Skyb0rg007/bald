@@ -149,7 +149,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     } else {
         Vec::new()
     };
-    if lto.count != 0 {
+    // GNU uses only surviving generated references after optimization.
+    // LLD retains its original IR roots, including synthesized wrap demand.
+    if ld_lld && lto.count != 0 {
         let seed = &mut file_seeds[lto.start];
         for name in lto.undefined {
             let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
@@ -202,20 +204,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     let mut codegen = CodegenSeeds::default();
     if !ld_lld && lto.count != 0 {
-        let ir: std::collections::HashSet<usize> = lto
-            .references
-            .iter()
-            .filter_map(|name| {
-                let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
-                lazy.entry_by_name(name_hash_keys, name).map(|entry| entry.key())
-            })
-            .collect();
         for (offset, seed) in file_seeds[lto.start..lto.start + lto.count].iter_mut().enumerate() {
             let index = lto.start + offset;
             let names = std::mem::take(&mut seed.names);
             let entries = std::mem::take(&mut seed.queue);
             for (slot, mut entry) in entries.into_iter().enumerate() {
-                if entry.upgrade_common || ir.contains(&entry.entry.key()) {
+                if entry.upgrade_common {
                     seed.queue.push(entry);
                     if why.is_some() {
                         seed.names.push(names[slot]);
@@ -335,7 +329,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     {
         let mut active = active;
         let mut activated = shadows.clone();
-        let mut activation_scan = scan.clone();
+        let mut activation_scan = scan.as_ref().map(|scan| scan.after_loads(&selected.load_at));
         while bald_resolve_extract_seeds::activation::update(
             name_hash_keys,
             files,

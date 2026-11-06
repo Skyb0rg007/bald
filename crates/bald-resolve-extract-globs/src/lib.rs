@@ -16,8 +16,11 @@ pub fn expand<'link>(
     if undefined_globs.is_empty() {
         return out;
     }
-    let patterns: Vec<bald_symbol_pattern::Pattern> =
-        undefined_globs.iter().map(|p| bald_symbol_pattern::Pattern::parse(p)).collect();
+    // Match in a single archive-summary pass, but append buckets in option
+    // order: LLD processes each late glob before the next one. Ordinary -u
+    // names above remain early roots in the extraction walk.
+    let patterns: Vec<_> = undefined_globs.iter().map(|p| bald_symbol_pattern::Pattern::parse(p)).collect();
+    let mut matches = vec![Vec::new(); patterns.len()];
     let mut seen: rustc_hash::FxHashSet<&[u8]> = Default::default();
     for syms in lazy_symbols {
         for sym in syms {
@@ -27,10 +30,13 @@ pub fn expand<'link>(
                 | bald_input_types::LazySym::Common(n) => *n,
                 bald_input_types::LazySym::StrongUndef(_) | bald_input_types::LazySym::WeakUndef(_) => continue,
             };
-            if patterns.iter().any(|p| p.matches(name)) && seen.insert(name) {
-                out.push(name.into());
+            if let Some(pattern) = patterns.iter().position(|p| p.matches(name))
+                && seen.insert(name)
+            {
+                matches[pattern].push(name);
             }
         }
     }
+    out.extend(matches.into_iter().flatten().map(Into::into));
     out
 }

@@ -504,13 +504,18 @@ fn resolve_one(
                 if options.preserve_all
                     || native.references.contains(name)
                     || native.definitions.contains_key(name)
-                    || (options.lld && exportable && native.dynamic.contains(name))
+                    // LLD treats an explicit export as visible to regular
+                    // objects, even for omittable linkonce_odr definitions.
+                    || (options.lld
+                        && exportable
+                        && (native.dynamic.contains(name)
+                            || options.dynamic_list.is_some_and(|list| list.matches(name, false))))
                 {
                     LDPR_PREVAILING_DEF
                 } else if exportable
                     && (native.dynamic.contains(name)
                         || options.exports_all
-                        || options.dynamic_list.is_some_and(|list| list.matches(name, false)))
+                        || (!options.lld && options.dynamic_list.is_some_and(|list| list.matches(name, false))))
                 {
                     LDPR_PREVAILING_DEF_IRONLY_EXP
                 } else {
@@ -807,6 +812,35 @@ mod tests {
         native.redefined.extend([&b"x"[..], b"y"]);
         let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
         assert_eq!(resolutions.values[0].1, [LDPR_PREEMPTED_REG, LDPR_RESOLVED_EXEC]);
+    }
+
+    #[test]
+    fn lld_explicit_exports_require_regular_visibility_but_default_exports_do_not() {
+        let mut claimed = [ClaimedFile {
+            handle: 0,
+            plugin: 0,
+            name: "ir.o",
+            position: Place::at(0),
+            symbols: vec![symbol("x", LDPK_WEAKDEF)],
+            excluded: false,
+        }];
+        let native = NativeSymbols::default();
+        let mut list = bald_version_script::DynamicList::default();
+        list.add_str("x");
+        for lld in [false, true] {
+            let opts = ResolutionOptions { lld, exports_all: true, ..options() };
+            let default = build_resolutions(&claimed, &native, opts).unwrap();
+            assert_eq!(default.values[0].1, [LDPR_PREVAILING_DEF_IRONLY_EXP]);
+            let explicit =
+                build_resolutions(&claimed, &native, ResolutionOptions { dynamic_list: Some(&list), ..opts }).unwrap();
+            assert_eq!(explicit.values[0].1, [if lld { LDPR_PREVAILING_DEF } else { LDPR_PREVAILING_DEF_IRONLY_EXP }]);
+        }
+        claimed[0].excluded = true;
+        let opts = ResolutionOptions { lld: true, dynamic_list: Some(&list), ..options() };
+        assert_eq!(build_resolutions(&claimed, &native, opts).unwrap().values[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
+        claimed[0].excluded = false;
+        claimed[0].symbols[0].visibility = 2;
+        assert_eq!(build_resolutions(&claimed, &native, opts).unwrap().values[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
     }
 
     #[test]

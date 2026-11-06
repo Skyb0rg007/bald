@@ -113,21 +113,29 @@ pub fn shifted<'link>(storage: &'link LinkStorage, unit: RawInput<'link>, shift:
     }))
 }
 
+/// GNU places output for a claimed archive member after the preceding
+/// plain input, before native members already extracted from intervening archives.
+pub fn plugin_insertion(kept: &[RawInput<'_>], at: usize, claimed_member: bool) -> usize {
+    if !claimed_member {
+        return at;
+    }
+    kept[..at]
+        .iter()
+        .rposition(|unit| match unit {
+            RawInput::Object(object) => object.origin.archive_name_len() == 0,
+            RawInput::Lto(unit) => !unit.lazy && unit.archive_name_len == 0,
+            RawInput::Member(_) => false,
+            RawInput::Dso(_) => true,
+        })
+        .map_or(0, |index| index + 1)
+}
+
 /// GNU ld scans again, once a linker plugin has added files, every archive
 /// after where they go (`kept[generated_at]`, or just after the last object
 /// before the first claimed file if that is an archive member), so a
 /// common read after such an archive still takes a member's definition.
 pub fn rescan_after_plugin(kept: &[RawInput<'_>], generated_at: usize, claimed_member: bool) {
-    let object = |unit: &RawInput<'_>| match unit {
-        RawInput::Object(object) => object.origin.archive_name_len() == 0,
-        RawInput::Lto(unit) => !unit.lazy && unit.archive_name_len == 0,
-        RawInput::Member(_) => false,
-        RawInput::Dso(_) => true,
-    };
-    let from = match claimed_member {
-        true => (kept[..generated_at].iter().rposition(object)).map_or(0, |index| index + 1),
-        false => generated_at,
-    };
+    let from = plugin_insertion(kept, generated_at, claimed_member);
     for unit in &kept[from..] {
         if let RawInput::Member(member) = unit
             && member.archive_name_len != 0

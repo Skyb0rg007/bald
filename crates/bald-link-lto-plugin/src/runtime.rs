@@ -79,6 +79,9 @@ pub fn select<'link>(
     plugin: Option<&str>,
     record: bool,
 ) -> Result<Option<Selected<'link>>> {
+    // GNU's lenient backward extraction applies after optimization: an
+    // unused IR reference may disappear before it needs any native member.
+    let roots = Roots { skip_backward: roots.skip_backward || !roots.ld_lld, ..roots };
     let mut why = Vec::new();
     let Some(mut selection) = select_raw_recorded(context.storage(), raw, roots, record.then_some(&mut why))? else {
         return Ok(None);

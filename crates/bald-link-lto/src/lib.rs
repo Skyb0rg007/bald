@@ -589,9 +589,7 @@ pub fn run<'link: 'options, 'options>(
             }
         }
     }
-    if options.symbols.extraction.ld_lld
-        && let Some(selection) = &selection
-    {
+    if let Some(selection) = &selection {
         bald_lto_symbols::order::retain_members(storage, &mut raw, &selection.live, &selection.extracted)?;
     }
     let ClaimedInputs {
@@ -682,7 +680,8 @@ pub fn run<'link: 'options, 'options>(
     let generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
-        kept_positions.partition_point(|&position| position < claimed[0].position.index)
+        let at = kept_positions.partition_point(|&position| position < claimed[0].position.index);
+        bald_input_rank::plugin_insertion(&kept, at, claimed_member)
     };
     let mut generated = GeneratedInputs { objects: Vec::new(), libraries: Vec::new(), library_paths: Vec::new() };
     let has_regular = kept.iter().zip(&kept_positions).any(|(unit, &position)| {

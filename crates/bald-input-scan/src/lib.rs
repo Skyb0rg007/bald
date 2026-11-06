@@ -80,7 +80,7 @@ fn scan_gcc_lto_symbols<'link>(
             symbol?;
             count += 1;
         }
-        return Some(retain_gcc_summary(storage, name_hash_keys, count, decode(data).flatten()));
+        return Some(retain_plugin_summary(storage, name_hash_keys, count, decode(data).flatten()));
     }
     // Several tables: a relocatable link (`ld -r`) of LTO objects keeps each
     // input's. A name one of them defines is no longer undefined.
@@ -98,10 +98,12 @@ fn scan_gcc_lto_symbols<'link>(
             LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_) => true,
         })
         .collect::<Vec<_>>();
-    Some(retain_gcc_summary(storage, name_hash_keys, symbols.len(), symbols.into_iter()))
+    Some(retain_plugin_summary(storage, name_hash_keys, symbols.len(), symbols.into_iter()))
 }
 
-fn retain_gcc_summary<'link>(
+/// Plugin IR definitions can satisfy GNU's archive upgrade of a COMMON,
+/// including weak and common rows whose plugin table has no native ELF type.
+pub fn retain_plugin_summary<'link>(
     storage: &'link LinkStorage,
     keys: &NameHashKeys,
     count: usize,
@@ -122,7 +124,7 @@ fn scan_bitcode_symbols<'link>(
     if dependencies {
         storage.note_dependent_libraries();
     }
-    let summary = retain_summary(
+    let summary = retain_plugin_summary(
         storage,
         name_hash_keys,
         symbols.len(),
@@ -327,6 +329,7 @@ fn scan_member_impl<'link>(
     let mut lto = false;
     let mut has_deplibs = false;
     let mut lto_symtabs: Vec<&[u8]> = Vec::new();
+    let mut object_only = None;
     let mut symtab_section = None;
     let mut extended_indices = None;
     let mut plain = native && view.object_type() == bald_elf_types::ET_REL;
@@ -350,6 +353,10 @@ fn scan_member_impl<'link>(
         // discriminator with the preexisting GNU LTO check.
         match rest.get(1) {
             Some(b'g') => {
+                if prefer_lto_symbols && sh.section_type() == 0x6fff_fff9 {
+                    object_only =
+                        Some(sh.file_range(data.len()).with_context(|| format!("{name}: bad .gnu_object_only"))?);
+                }
                 if let Some(gnu_name) = rest.strip_prefix(b".gnu.") {
                     plain &= !gnu_name.starts_with(b"linkonce.");
                     if let Some(lto_name) = gnu_name.strip_prefix(b"lto_") {
@@ -393,13 +400,18 @@ fn scan_member_impl<'link>(
         && !lto_symtabs.is_empty()
         && let Some(summary) = scan_gcc_lto_symbols(storage, name_hash_keys, &lto_symtabs)
     {
-        return Ok(MemberScan {
-            has_deplibs,
-            symbols: summary.0,
-            metadata: summary.1,
-            is_lto: true,
-            summary_known: true,
-        });
+        let (symbols, metadata) = if let Some(range) = object_only {
+            let native = scan_member_impl(storage, name, &data[range], false)?;
+            let mut symbols = summary.0.to_vec();
+            symbols.extend_from_slice(native.symbols);
+            let mut metadata = summary.1.to_vec();
+            metadata.extend_from_slice(native.metadata);
+            // SAFETY: summary rows borrow only this link's retained inputs.
+            (unsafe { storage.retain_borrowed(symbols) }.as_slice(), storage.retain(metadata).as_slice())
+        } else {
+            summary
+        };
+        return Ok(MemberScan { has_deplibs, symbols, metadata, is_lto: true, summary_known: true });
     }
 
     let mut syms: &'link [LazySym<'link>] = &[];

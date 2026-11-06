@@ -1,6 +1,6 @@
 //! Reconstruct opaque LLVM summaries before deciding which lazy IR to compile.
 use anyhow::{Result, ensure};
-use bald_input_scan::{is_bitcode, retain_summary};
+use bald_input_scan::{is_bitcode, retain_plugin_summary};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, LtoUnit, RawInput};
 use bald_link_lto_plugin::PluginSetup;
@@ -83,7 +83,7 @@ pub(super) fn claim<'link>(
                         _ => LazySym::WeakUndef(name),
                     }
                 });
-                let (syms, meta) = retain_summary(storage, storage.name_hash().keys(), symbols.len(), rows);
+                let (syms, meta) = retain_plugin_summary(storage, storage.name_hash().keys(), symbols.len(), rows);
                 (Some(syms), meta)
             } else {
                 (unit.syms, unit.meta)
