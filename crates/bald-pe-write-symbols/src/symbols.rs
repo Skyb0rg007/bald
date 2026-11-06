@@ -86,9 +86,15 @@ pub fn plan<'a>(
     }
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
     let mut choices = bald_pe_weak::Selection::default();
+    let imports = one_hop.map_or(&[][..], |policy| policy.imports);
+    let imported = bald_pe_weak::import_precedence(
+        imports.iter().filter_map(|i| (i.import_type == 0).then_some((&i.name[..], i.member.0))),
+    );
     for (oi, object) in objects.iter().enumerate() {
         for index in 0..object.symbols.len() {
-            if let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)? {
+            if let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)?
+                && !imported(alias.name, object.origin.rank())
+            {
                 choices.insert::<true>(objects, alias, prefer_nonzero_weak);
             }
         }
@@ -610,14 +616,8 @@ pub fn check_import_duplicates(
     }
     Ok(())
 }
-
 pub fn export_roots<'a>(exports: &'a [bald_pe_export_request::ExportRequest], entry: &'a str) -> Vec<&'a [u8]> {
-    exports
-        .iter()
-        .filter(|request| !request.forwarder)
-        .map(|request| request.target.as_slice())
-        .chain([entry.as_bytes()])
-        .collect()
+    exports.iter().filter_map(|r| (!r.forwarder).then_some(r.target.as_slice())).chain([entry.as_bytes()]).collect()
 }
 pub fn check_duplicate_weak(objects: &[CoffObject<'_>], symbols: &SymbolPlan<'_>, warn: bool) -> Result<Vec<String>> {
     let duplicates = duplicate_weak_definitions(objects, &symbols.defined, &symbols.absolute_names);

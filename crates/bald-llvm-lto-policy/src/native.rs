@@ -109,7 +109,7 @@ pub fn plan(
                 ensure!(force_multiple, "duplicate LLVM symbol: {}", String::from_utf8_lossy(symbol.name.as_ref()));
                 emit(3, i, symbol.name.as_ref());
             }
-            if (old.weak() && symbol.weak() && symbol.flags & 16 != 0)
+            if (old.weak() && symbol.weak() && symbol.flags & 16 != 0 && old.comdat < 0)
                 || (old.weak() && !symbol.weak() && !symbol.common())
                 || (old.common() && !symbol.common())
                 || (old.common() && symbol.common() && symbol.common_size > old.common_size)

@@ -195,10 +195,16 @@ pub fn retain_reachable_reusing<'a>(
         .collect();
     let mut definition_groups = Vec::with_capacity(objects.len());
     let mut choices = bald_pe_weak::Selection::default();
+    let imported = bald_pe_weak::import_precedence(
+        options.imports.iter().filter_map(|i| (i.import_type == 0).then_some((&i.name[..], i.member.0))),
+    );
     for scanned in scanned {
         let (definitions, aliases) = scanned?;
         definition_groups.push(definitions);
         for alias in aliases {
+            if !options.gnu_ld && imported(alias.name, objects[alias.object].origin.rank()) {
+                continue;
+            }
             choices.insert::<false>(objects, alias, options.prefer_nonzero_weak);
         }
     }

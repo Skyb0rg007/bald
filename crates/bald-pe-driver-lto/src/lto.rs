@@ -62,6 +62,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn is_summary(&self, data: &[u8]) -> bool {
         self.summaries.contains_key(&(data.as_ptr() as usize))
     }
+    pub fn directive_view(&self, data: &[u8]) -> Option<&'link [u8]> {
+        self.summaries.get(&(data.as_ptr() as usize)).map(|key| self.inputs[key].empty)
+    }
     #[inline]
     pub fn has_ir(&self) -> bool {
         self.session.is_some()
@@ -329,7 +332,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             self.inputs.insert(key, Input { bitcode, name: name.clone(), summary, empty, machine, compiled: false });
         }
         let input = &self.inputs[&key];
-        let data = if input.compiled { input.empty } else { input.summary };
+        let data = input.summary;
         coff::CoffObject::parse(name, data)
             .map(|mut object| {
                 if self.comdats.gnu_ld {
@@ -388,10 +391,19 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         // Its COMDATs may displace IR that callers previously inlined.
         self.selected_native = native_ids;
         if roots.filter.lld && !unresolved.1 {
+            let mut weak_undefined = rustc_hash::FxHashSet::default();
+            for key in &self.selected {
+                for (name, flags) in &self.inputs[key].bitcode.metadata(self.session.as_ref().unwrap())?.symbols {
+                    if flags & 0x700 == 0x500 {
+                        weak_undefined.insert(name.as_slice());
+                    }
+                }
+            }
             bald_pe_lto_policy::undefined(
                 &objects.iter().map(Arc::as_ref).collect::<Vec<_>>(),
                 &self.summaries.keys().copied().collect(),
                 unresolved.0,
+                &weak_undefined,
             )?;
         }
         self.visible.extend(roots.collect(objects)?);
@@ -483,7 +495,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     .metadata(session)?
                     .symbols
                     .iter()
-                    .filter_map(|(name, flags)| (flags & 0x700 == 0x100 && flags & 0x4000 == 0).then_some(name.clone()))
+                    .filter_map(|(name, flags)| (flags & 0x700 == 0x100 || flags & 0x4000 != 0).then_some(name.clone()))
                     .collect();
                 modules.insert(input.summary.as_ptr() as usize, (module, strong));
             }
@@ -588,13 +600,13 @@ pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<Vec<u8>> {
 fn summary_with_options(machine: u16, metadata: &ModuleMetadata, linker_options: &[u8]) -> Result<Vec<u8>> {
     let mut symbols = Vec::new();
     for (name, attributes) in &metadata.symbols {
-        // Internal symbols are invisible, and weak undefineds do not pull
-        // archive members.
+        // IR undefineds (including extern_weak) participate in archive
+        // extraction before code generation, as LLD reads its bitcode inputs.
         let definition = attributes & 0x700;
-        if attributes & 0x3800 == 0x800 || definition == 0x500 {
+        if attributes & 0x3800 == 0x800 {
             continue;
         }
-        let section = if definition == 0x400 || definition == 0x200 { 0i16 } else { 1 };
+        let section = if matches!(definition, 0x400 | 0x500 | 0x200) { 0i16 } else { 1 };
         // Tentative definitions satisfy roots.
         let value = u32::from(definition == 0x200);
         symbols.push((name.as_slice(), section, value));

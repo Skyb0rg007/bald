@@ -379,10 +379,9 @@ mod tests {
         for name in [b"ordinary_definition".as_slice(), b"common", b"weak_definition"] {
             assert!(symbols.defined.contains(&names.lookup(name).unwrap()));
         }
-        for name in [b"undefined".as_slice(), b"root"] {
+        for name in [b"undefined".as_slice(), b"weak_undefined", b"root"] {
             assert!(symbols.undefined.contains(&names.lookup(name).unwrap()));
         }
-        assert!(names.lookup(b"weak_undefined").is_none());
         assert!(names.lookup(b"internal").is_none());
         assert_eq!(object.directive_values(b"defaultlib").next().unwrap(), b"runtime");
     }

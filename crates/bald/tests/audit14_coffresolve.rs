@@ -5,7 +5,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, readobj, run, tools};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, has, header_field, pe_command, read_at_rva, readobj, run, tools};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -57,6 +57,27 @@ fn link_both(t: &P, stem: &str, ext: &str, args: &[&Path]) -> [(PathBuf, Output)
 /// Exit status of `image` under Wine (or natively), if a runner exists.
 fn exit_code(image: &Path) -> Option<i32> {
     pe_command(image).map(|mut command| command.output().unwrap().status.code().unwrap_or(-1))
+}
+
+// Plain non-COMDAT code may remain in an image even when its definition
+// lost. Inspect the entry's transfer target rather than searching all bodies.
+fn entry_transfer_bytes(image: &Path) -> Vec<u8> {
+    let field = |key| u64::from_str_radix(header_field(image, key).trim_start_matches("0x"), 16).unwrap();
+    let base = field("ImageBase");
+    let entry = base + field("AddressOfEntryPoint");
+    let text = run(Command::new("llvm-objdump")
+        .arg("-d")
+        .arg(format!("--start-address={entry}"))
+        .arg(format!("--stop-address={}", entry + 64))
+        .arg(image));
+    let target = text
+        .lines()
+        .find_map(|line| {
+            let operand = line.split_once("\tcallq\t").or_else(|| line.split_once("\tjmp\t"))?.1;
+            u64::from_str_radix(operand.split_whitespace().next()?.strip_prefix("0x")?, 16).ok()
+        })
+        .expect("entry has a direct call or jump");
+    read_at_rva(image, target - base, 6)
 }
 
 fn exports(image: &Path) -> Vec<String> {
@@ -384,6 +405,10 @@ fn bitcode_comdat_definition_prevails_over_a_later_bitcode_weak_one() {
 /// GNU ld 2.44 for x86_64 MinGW, the GNU personality's reference.
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
 
+fn gnu_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_LD").map(PathBuf::from).unwrap_or_else(|| GNU_LD.into())
+}
+
 /// The GNU-personality tools, or `None` (with a skip message).
 fn mingw(extra: &[&str]) -> bool {
     for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "llvm-readobj"].iter().chain(extra) {
@@ -392,8 +417,8 @@ fn mingw(extra: &[&str]) -> bool {
             return false;
         }
     }
-    if !Path::new(GNU_LD).exists() {
-        eprintln!("skipping: {GNU_LD} missing");
+    if !gnu_ld().exists() {
+        eprintln!("skipping: {} missing", gnu_ld().display());
         return false;
     }
     true
@@ -415,7 +440,7 @@ fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
     if !link.exists() {
         std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).unwrap();
     }
-    [(Command::new(GNU_LD), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
+    [(Command::new(gnu_ld()), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
         let output =
             command.env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).arg("-o").arg(&out).output().unwrap();
@@ -548,10 +573,8 @@ fn earlier_import_thunk_beats_a_later_weak_definition() {
     assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
     assert!(bald_out.status.success(), "bald: {}", stderr(&bald_out));
     if has("llvm-objdump") {
-        let weak_copy =
-            |image: &Path| run(Command::new("llvm-objdump").args(["-d"]).arg(image)).contains("movl\t$0x2, %eax");
-        assert!(!weak_copy(&reference), "the reference calls dl.dll's f2");
-        assert!(!weak_copy(&bald), "bald keeps w.obj's weak f2");
+        assert_eq!(&entry_transfer_bytes(&reference)[..2], &[0xff, 0x25], "reference calls the import thunk");
+        assert_eq!(&entry_transfer_bytes(&bald)[..2], &[0xff, 0x25], "bald must call the import thunk");
     }
     if let (Some(expected), Some(actual)) = (exit_code(&reference), exit_code(&bald)) {
         assert_eq!(expected, 9);
@@ -599,10 +622,8 @@ fn forced_duplicates_keep_the_first_copy_across_ir_comdats() {
     assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
     assert!(bald_out.status.success(), "bald: {}", stderr(&bald_out));
     if has("llvm-objdump") {
-        let native_copy =
-            |image: &Path| run(Command::new("llvm-objdump").args(["-d"]).arg(image)).contains("movl\t$0x4, %eax");
-        assert!(!native_copy(&reference), "the reference keeps c.obj's first copy");
-        assert!(!native_copy(&bald), "bald keeps s.obj's later native copy");
+        assert_eq!(&entry_transfer_bytes(&reference)[..5], &[0xb8, 3, 0, 0, 0], "reference selects the first copy");
+        assert_eq!(&entry_transfer_bytes(&bald)[..5], &[0xb8, 3, 0, 0, 0], "bald must select the first copy");
     }
     if let (Some(expected), Some(actual)) = (exit_code(&reference), exit_code(&bald)) {
         assert_eq!(expected, 3);

@@ -130,3 +130,18 @@ fn coff_weak_any_keeps_last_ir_definition() {
         assert_eq!(bits, if flags == 18 { [vec![4], vec![5]] } else { [vec![5], vec![4]] });
     }
 }
+
+#[test]
+fn coff_comdat_prevails_over_plain_weak_in_both_orders() {
+    for reverse in [false, true] {
+        let mut files = [
+            File { groups: vec![group(b"f", 0)], symbols: vec![symbol(b"f", 18, 0, 0)] },
+            file(vec![symbol(b"f", 18, 0, -1)]),
+        ];
+        if reverse {
+            files.reverse();
+        }
+        let bits = resolutions(&files, false, &[], &[], &[]).unwrap();
+        assert_eq!(bits, if reverse { [vec![4], vec![5]] } else { [vec![5], vec![4]] });
+    }
+}

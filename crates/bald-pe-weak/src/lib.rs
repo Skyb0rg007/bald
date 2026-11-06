@@ -142,3 +142,14 @@ fn nonzero_definitions<'a>(objects: &'a [CoffObject<'a>]) -> FxHashSet<&'a [u8]>
     }
     definitions.into_iter().filter_map(|(name, nonzero)| nonzero.then_some(name)).collect()
 }
+
+/// Only links with weak aliases need an import-name rank index.
+pub fn import_precedence<'a>(imports: impl Iterator<Item = (&'a [u8], usize)> + Clone) -> impl Fn(&[u8], u32) -> bool {
+    let ranks = std::cell::OnceCell::new();
+    move |name, rank| {
+        ranks
+            .get_or_init(|| imports.clone().collect::<FxHashMap<_, _>>())
+            .get(name)
+            .is_some_and(|&first| first < rank as usize)
+    }
+}
