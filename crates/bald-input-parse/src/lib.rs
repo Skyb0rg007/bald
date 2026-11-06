@@ -683,7 +683,10 @@ fn object_parse_impl<'link>(
     };
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(storage, name_hash_keys, symbols, lookup, options.prehashed_globals);
-    let version_codes = version_codes(storage, symbols, gsym_meta);
+    let versioned_globals = bald_byte_search::find(b'@', symbols.strtab).is_some();
+    // Records with versioned spellings use full classification at emission;
+    // preparing unused codes here only duplicates that work.
+    let version_codes = if versioned_globals { &[] } else { version_codes(storage, symbols, gsym_meta) };
     let comdats = parse_comdat_tables(
         storage,
         name_hash_keys,
@@ -803,7 +806,7 @@ fn object_parse_impl<'link>(
             may_have_link_order,
             unknown_alloc_type,
             version_codes,
-            versioned_globals: bald_byte_search::find(b'@', symbols.strtab).is_some(),
+            versioned_globals,
             decompressed,
         })
     })))
