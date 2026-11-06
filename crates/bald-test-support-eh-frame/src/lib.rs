@@ -103,6 +103,7 @@ impl Fixture {
             script_sections: None,
             cross_ref_sections: None,
             lazy_definitions: Vec::new(),
+            lazy_default_versions: Vec::new(),
         };
         f(&Diagnostics::default(), &[obj], &resolution, &[&mut placements])
     }

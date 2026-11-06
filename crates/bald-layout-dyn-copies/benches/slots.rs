@@ -115,6 +115,7 @@ fn main() {
         script_sections: None,
         cross_ref_sections: None,
         lazy_definitions: Vec::new(),
+        lazy_default_versions: Vec::new(),
     };
     let mut copies: Vec<_> = (0..count)
         .map(|i| CopyRelocation {

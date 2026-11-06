@@ -56,8 +56,10 @@ enum LazyDefinition {
 
 /// `lazy_definition` for every name in `expected` at once: a definition of
 /// the name itself (versioned when it holds `@`), or a `name@@VER` alias.
+/// Only `defaults`, the lazy definitions that may spell `@@`, are searched
+/// for aliases: scanning every (long, cold) name for one was most of the cost.
 fn expected_definitions<'a>(
-    lazy: &[&'a [u8]],
+    (lazy, defaults): (&[&'a [u8]], &[&'a [u8]]),
     expected: &FxHashSet<Vec<u8>>,
 ) -> FxHashMap<&'a [u8], LazyDefinition> {
     use rayon::prelude::*;
@@ -74,18 +76,19 @@ fn expected_definitions<'a>(
         }
         found
     };
-    (lazy.par_iter())
-        .flat_map_iter(|&candidate| {
-            // Lengths reject nearly every candidate before it is hashed.
-            let direct = wanted(candidate).then(|| {
-                let kind =
-                    if candidate.contains(&b'@') { LazyDefinition::Versioned } else { LazyDefinition::Plain };
-                (candidate, kind)
-            });
-            let aliases = (default_version_base(candidate).filter(|base| wanted(base)))
-                .map(|base| (base, LazyDefinition::Versioned));
-            direct.into_iter().chain(aliases)
+    let direct = (lazy.par_iter()).filter_map(|&candidate| {
+        // Lengths reject nearly every candidate before it is hashed.
+        wanted(candidate).then(|| {
+            let kind = if candidate.contains(&b'@') { LazyDefinition::Versioned } else { LazyDefinition::Plain };
+            (candidate, kind)
         })
+    });
+    let aliases = (defaults.par_iter()).filter_map(|&candidate| {
+        (default_version_base(candidate).filter(|base| wanted(base))).map(|base| (base, LazyDefinition::Versioned))
+    });
+    // The folds below are order-independent: Versioned wins over Plain.
+    direct
+        .chain(aliases)
         .fold(FxHashMap::default, note)
         .reduce(FxHashMap::default, |left, right| right.into_iter().fold(left, note))
 }
@@ -133,7 +136,9 @@ pub fn check(
     };
     let answers = std::cell::OnceCell::new();
     let answer = |name: &[u8]| {
-        let answers = answers.get_or_init(|| expected_definitions(&resolution.lazy_definitions, &expected));
+        let answers = answers.get_or_init(|| {
+            expected_definitions((&resolution.lazy_definitions, &resolution.lazy_default_versions), &expected)
+        });
         answers.get(name).copied().unwrap_or(LazyDefinition::Absent)
     };
     // Few other names are ever looked up, so the lazy definitions (and their

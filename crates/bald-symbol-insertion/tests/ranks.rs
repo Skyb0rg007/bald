@@ -10,6 +10,7 @@ fn resolution<'a>(keys: &'a NameHashKeys, storage: &'a LinkStorage) -> Resolutio
     Resolution {
         lld_symbol_ranks: Vec::new(),
         lazy_definitions: Vec::new(),
+        lazy_default_versions: Vec::new(),
         name_hash_keys: keys,
         globals: Vec::new(),
         file_globals: Vec::new(),

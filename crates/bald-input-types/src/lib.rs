@@ -336,6 +336,9 @@ impl GsymMeta {
     /// First archive-summary row certifies an ordinary, all-strong native member.
     /// Optimization only; consumers must not interpret it as a symbol property.
     pub const PLAIN_NATIVE_MEMBER: u32 = 128;
+    /// First archive-summary row: some name in the member's string table
+    /// holds `@`. Without it, no member definition is versioned.
+    pub const MEMBER_NAMES_HOLD_AT: u32 = 1 << 16;
 }
 /// Shared width of the name-route partitions used by resolution and COMDAT.
 pub const NAME_SHARDS: usize = 16;

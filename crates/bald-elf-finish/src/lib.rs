@@ -29,6 +29,7 @@ pub fn finish_link_expanded<'link>(
         lld_member_names,
         lto_undefined,
         lazy_definitions,
+        lazy_default_versions,
         early_defined,
         undefined,
         archive_counts,
@@ -296,6 +297,7 @@ pub fn finish_link_expanded<'link>(
     )?;
     bald_elf_partial_policy::validate(args, &resolution, &undefined, arch)?;
     resolution.lazy_definitions = lazy_definitions;
+    resolution.lazy_default_versions = lazy_default_versions;
     // The LLD rank replay reads no resolution state, and the passes below
     // keep the global identities and file maps it finishes from: overlap it.
     let rank_plan = args.elf.linking.ld_lld.then(|| {

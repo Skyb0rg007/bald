@@ -505,6 +505,9 @@ fn scan_member_impl<'link>(
         // versioned name; checking each name would cost every member.
         if bald_byte_search::find(b'@', strtab).is_some() {
             plain = false;
+            if let Some(first) = globals.first_mut() {
+                first.flags |= GsymMeta::MEMBER_NAMES_HOLD_AT;
+            }
             for (row, symbol) in globals.iter_mut().zip(syms.iter()) {
                 let (LazySym::Def(name) | LazySym::StrongDef(name)) = *symbol else {
                     continue;

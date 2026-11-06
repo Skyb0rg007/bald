@@ -425,8 +425,46 @@ pub fn prepare_link_expanded<'link>(
     } else {
         Vec::new()
     };
+    let members_end = lazy_definitions.len();
     lazy_definitions.extend(lazy_ir_definitions);
     lazy_definitions.extend_from_slice(lto_objects.version_definitions());
+    // Only a definition spelling `@@` can alias another name. A member's
+    // summary says whether its string table holds `@` at all; other sources
+    // are few and are scanned.
+    let lazy_default_versions: Vec<&[u8]> = if lazy_definitions.is_empty() {
+        Vec::new()
+    } else {
+        use rayon::prelude::*;
+        let spells_default = |name: &&[u8]| name.windows(2).any(|pair| pair == b"@@");
+        let wanted = |name: &&[u8]| args.elf.dynamic.version_script.is_some() || provide_names.contains(name);
+        let member_names = raw.par_iter().filter_map(|unit| match unit {
+            input_types::RawInput::Member(member)
+                if member.meta.len() == member.syms.len()
+                    && member
+                        .meta
+                        .first()
+                        .is_none_or(|row| row.flags & input_types::GsymMeta::MEMBER_NAMES_HOLD_AT == 0) =>
+            {
+                None
+            }
+            input_types::RawInput::Member(member) => Some(member.syms),
+            input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
+            input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) | input_types::RawInput::Lto(_) => None,
+        });
+        let mut names: Vec<&[u8]> = member_names
+            .flat_map_iter(|syms| {
+                (syms.iter()).filter_map(|symbol| match symbol {
+                    input_types::LazySym::Def(name)
+                    | input_types::LazySym::StrongDef(name)
+                    | input_types::LazySym::Common(name) => Some(*name),
+                    input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
+                })
+            })
+            .filter(|name| wanted(name) && spells_default(name))
+            .collect();
+        names.extend(lazy_definitions[members_end..].iter().copied().filter(|name| spells_default(name)));
+        names
+    };
     let raw_members = raw.iter().filter(|unit| matches!(unit, input_types::RawInput::Member(_))).count();
     let has_lto = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
     if bald_performance_policy::extraction::PRODUCTION.direct_raw_members(raw_members, has_lto) {
@@ -448,7 +486,7 @@ pub fn prepare_link_expanded<'link>(
         return secure_gateway_veneers(
             input_context,
             args,
-            PreparedLink { needed, lazy_definitions, lld_symbol_names, ..prepared },
+            PreparedLink { needed, lazy_definitions, lazy_default_versions, lld_symbol_names, ..prepared },
         )
         .and_then(|prepared| resume_output_preparation(prepared, args));
     }
@@ -470,8 +508,12 @@ pub fn prepare_link_expanded<'link>(
         prepared.lto_undefined = lto_objects.metadata.map_or_else(Vec::new, |m| m.undefined);
     }
     early::record(input_context.storage(), args, &mut prepared, &definitions, &provides, input_positions);
-    secure_gateway_veneers(input_context, args, PreparedLink { needed, lazy_definitions, lld_symbol_names, ..prepared })
-        .and_then(|prepared| resume_output_preparation(prepared, args))
+    secure_gateway_veneers(
+        input_context,
+        args,
+        PreparedLink { needed, lazy_definitions, lazy_default_versions, lld_symbol_names, ..prepared },
+    )
+    .and_then(|prepared| resume_output_preparation(prepared, args))
 }
 
 // Input mappings and archive parsing are complete; deferred output faults
