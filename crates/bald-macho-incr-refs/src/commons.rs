@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 
 /// Suppressed declarations have no allocation to preserve. A digest is zero
 /// when none of this object's common declarations allocate image storage.
-pub fn shape(object: &MachoObject<'_>, active: impl Fn(&[u8]) -> bool) -> u64 {
+pub fn shape(object: &MachoObject<'_>, mut active: impl FnMut(&[u8]) -> bool) -> u64 {
     let mut hash = FxHasher::default();
     let mut found = false;
     for symbol in &object.symbols {
