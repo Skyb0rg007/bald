@@ -120,21 +120,16 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
             };
             let nodes: Vec<_> = (local..local + dictionary.types.len()).collect();
             let visibility = dictionary.types.iter().map(|ty| ty.root).collect();
-            // Move decoded types into the shared graph. Cloning here retains
-            // a second type buffer in every unit and duplicates all member
-            // names before their originals are released.
+            // Move types without retaining duplicate buffers and member names.
             graph.types.append(&mut dictionary.types);
             dictionary.types = Vec::new();
             for &node in &nodes {
-                // CTF enums have the data model's int size (4 in ILP32/LP64).
-                // GCC can leave -fshort-enums sizes in this wire field; GNU
-                // canonicalizes it too. Narrow enum fields use slices.
+                // GNU canonicalizes enums to int; narrow fields use slices.
                 if let Kind::Enum { size, .. } = &mut graph.types[node].kind {
                     *size = 4;
                 }
                 graph.types[node].kind.map_refs(map);
-                // These constructors are anonymous in CTF. Function symbol
-                // and bitfield names belong to bindings and members instead.
+                // Constructor names belong to bindings and members instead.
                 if matches!(
                     graph.types[node].kind,
                     Kind::Function { .. }
@@ -318,7 +313,8 @@ fn nominal_forwards(
     // every containing type duplicates name hashing for large shared graphs.
     let mut terminals = vec![None; graph.types.len()];
     let mut needed = BTreeSet::new();
-    for ty in &graph.types {
+    let mut citers = vec![false; graph.types.len()];
+    for (node, ty) in graph.types.iter().enumerate() {
         let mut slot = 0;
         while let Some(mut target) = citation(&ty.kind, slot) {
             slot += 1;
@@ -347,6 +343,7 @@ fn nominal_forwards(
                 && matches!(tag.0, 6 | 7)
             {
                 needed.insert(tag);
+                citers[node] = true;
             }
         }
     }
@@ -376,6 +373,14 @@ fn nominal_forwards(
     }
     // Keep independently conflicting named containers concrete. Nominalization
     // only shares a citer whose own layout and typedef spelling agree.
+    let citer_names: BTreeSet<_> = graph
+        .types
+        .iter()
+        .zip(&citers)
+        .filter_map(|(ty, &citer)| {
+            (citer && !ty.name.is_empty()).then(|| (ty.tag().map_or(0, |(kind, _)| kind), ty.name.as_slice()))
+        })
+        .collect();
     let mut names = HashMap::new();
     let mut protected = BTreeSet::new();
     for (node, ty) in graph.types.iter().enumerate() {
@@ -383,6 +388,9 @@ fn nominal_forwards(
             continue;
         }
         let key = (ty.tag().map_or(0, |(kind, _)| kind), ty.name.as_slice());
+        if !citer_names.contains(&key) {
+            continue;
+        }
         if let Some(&previous) = names.get(&key) {
             let terminal = |node: usize| {
                 citation(&graph.types[node].kind, 0)
@@ -409,7 +417,7 @@ fn nominal_forwards(
     let mut aliases = vec![None; original_count];
     let mut changed = false;
     for node in 0..original_count {
-        if protected[node] {
+        if !citers[node] || protected[node] {
             continue;
         }
         let mut slot = 0;
