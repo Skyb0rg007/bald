@@ -135,7 +135,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     || (opts.export_dynamic && {
                         // Export the chosen definition's visibility, rather
                         // than a discarded weak copy's input visibility.
-                        let r = resolve((i, si));
+                        let r = original_export((i, si)).unwrap_or_else(|| resolve((i, si)));
                         dynamic_definition = Some(r);
                         selection.objects[r.0].symbols[r.1].flags & 4 == 0
                     }));
@@ -188,6 +188,11 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             };
             let original = original_export((i, si));
             let r = original.unwrap_or_else(|| resolve((i, si)));
+            // An explicit export belongs to its defining body. A discarded
+            // weak definition cannot give its export name to the winner.
+            if original.is_none() && !o.symbols[si].undefined() && r != (i, si) {
+                continue;
+            }
             add_export(&mut selection.exports, (*name).to_owned(), r)?;
             queue.push(r);
         }
@@ -395,6 +400,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     || symbol.flags & 4 != 0
                     || object.discarded(symbol)
                     || resolve(r) != r
+                    || (symbol.kind == 0 && object.exports.iter().any(|&(_, index)| index == symbol.index))
                 {
                     continue;
                 }

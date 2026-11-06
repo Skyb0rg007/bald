@@ -51,7 +51,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         archive_pool,
         diagnostics,
         environment,
-        input_names,
+        input_names: _,
         mut lazy,
         lazy_positions,
         bitcode_positions,
@@ -89,16 +89,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         .collect();
     debug_assert!(remaining.is_empty());
     let mut extraction = bald_wasm_archive_index::order(&names, provider_names, &lazy, &member_definitions)?;
-    let input_order: HashMap<String, usize> = if lto.dirty() || lazy.iter().any(|m| bald_llvm_lto::is_bitcode(m.bytes))
-    {
-        let mut order = HashMap::new();
-        for (index, name) in input_names.iter().enumerate() {
-            order.entry(name.to_string()).or_insert(index);
-        }
-        order
-    } else {
-        HashMap::new()
-    };
     timer.phase("wasm-inputs");
     let mut roots = opts.exports.clone();
     if let Some(entry) = &opts.entry {
@@ -404,6 +394,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     unselected.extend(order.unselected.into_iter().rev());
                     continue;
                 }
+                let parsed_order = bald_wasm_archive_lto::order::parse_ranks(&objects, &lto, &order.mixed_parse);
                 let unreached = order.unreached;
                 extract_as_wasm_ld(&mut active, &member_objects, &unreached);
                 extraction_rows.retain(|(member, _)| !unreached.contains(member));
@@ -449,7 +440,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     comdats: &mut comdats,
                     extraction: &extraction,
                     shared_definitions: &shared_definitions,
-                    input_order: &input_order,
+                    input_order: &parsed_order,
                     first_met: &first_met,
                     roots: &roots,
                     runtime: &mut runtime,

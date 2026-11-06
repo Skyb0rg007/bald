@@ -173,6 +173,9 @@ pub struct Order {
     pub contested: Vec<(usize, usize)>,
     pub shared_weak: Vec<(usize, usize)>,
     pub bitcode_parse: Vec<usize>,
+    /// Native and bitcode parse starts, recorded only for mixed LTO links.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mixed_parse: Vec<usize>,
     /// Lazy members wasm-ld extracts that the link has not selected, in the
     /// order it extracts them, each with the name that extracts it. A link
     /// selects members once nothing defines a referenced name, so it misses
@@ -237,6 +240,9 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
         if (member || self.input.active[object]) && self.progress[object] == Parse::Unplaced {
             self.progress[object] = Parse::Open;
             self.order.parse.push(object);
+            if self.input.bitcode.file_count() != 0 {
+                self.order.mixed_parse.push(object);
+            }
             if TRACE {
                 self.order.trace.push(Trace::File(object));
             }
@@ -246,6 +252,7 @@ impl<const TRACE: bool> Replay<'_, TRACE> {
 
     fn begin_bitcode(&mut self, file: usize) {
         self.order.bitcode_parse.push(file);
+        self.order.mixed_parse.push(self.input.active.len() + file);
         if TRACE {
             self.order.trace.push(Trace::File(self.input.active.len() + file));
         }
@@ -384,6 +391,7 @@ fn order_impl<const TRACE: bool>(input: &Input<'_>) -> Order {
             contested: Vec::new(),
             shared_weak: Vec::new(),
             bitcode_parse: Vec::new(),
+            mixed_parse: Vec::new(),
             unselected: Vec::new(),
             unreached: Vec::new(),
         },

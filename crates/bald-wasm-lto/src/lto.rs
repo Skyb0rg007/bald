@@ -410,7 +410,15 @@ impl<'a> Lto<'a> {
         let mut adapter = opts.lto_adapter.clone();
         adapter.stage_wasm_temps = opts.saved_lto.is_some();
         adapter.preserve_relocation_model = opts.relocatable();
-        adapter.discarded_comdats.extend(groups.discarded.iter().cloned());
+        let mut module_order: Vec<_> = (0..self.inputs.len()).collect();
+        module_order.sort_unstable_by_key(|&i| resolution.input_order[&self.names[i]]);
+        let mut module_rank = vec![0; module_order.len()];
+        for (rank, &input) in module_order.iter().enumerate() {
+            module_rank[input] = rank;
+        }
+        adapter
+            .discarded_comdats
+            .extend(groups.discarded.iter().map(|(input, name)| (module_rank[*input], name.clone())));
         let output = {
             // Lookup-only tables: symbol/input traversal, not hash iteration,
             // determines winners and the worker's resolution order.
@@ -456,7 +464,8 @@ impl<'a> Lto<'a> {
                 }
             }
             let mut worker_modules = Vec::with_capacity(self.inputs.len());
-            for (i, (bytes, metadata)) in self.inputs.iter().enumerate() {
+            for i in module_order {
+                let (bytes, metadata) = &self.inputs[i];
                 use bald_llvm_lto_types::Resolutions;
                 let mut resolutions = if metadata.adapter_symbols_ordered && groups.discarded.is_empty() {
                     Resolutions::Ordered(Vec::with_capacity(metadata.symbols.len()))
