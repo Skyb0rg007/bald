@@ -26,6 +26,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 
 [dev-dependencies]
+bald-input-parse = { path = "../bald-input-parse" }
 bald-input-storage = { path = "../bald-input-storage" }
 
 [lints]

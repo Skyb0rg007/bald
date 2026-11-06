@@ -101,6 +101,7 @@ pub fn suppress_native<'link>(
         *unit = match unit {
             RawInput::Object(original) => {
                 let parsed = parse_object(storage, name, bytes)?;
+                bald_input_parse::object_only::preserve_native_payload(parsed, original);
                 storage.with_arena(|arena| {
                     // SAFETY: all borrowed metadata belongs to link storage.
                     RawInput::Object(unsafe {

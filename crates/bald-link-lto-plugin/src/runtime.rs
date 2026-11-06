@@ -85,17 +85,21 @@ pub fn select<'link>(
     };
     if !roots.ld_lld
         && raw.iter().zip(&selection.live).any(|(unit, live)| {
-            *live && matches!(unit, RawInput::Lto(input)
-                if input.syms.into_iter().flatten().any(|symbol| matches!(symbol, bald_input_types::LazySym::Common(_))))
+            *live
+                && matches!(unit, RawInput::Lto(input)
+                if input.syms.into_iter().flatten().enumerate().any(|(index, symbol)| {
+                    matches!(symbol, bald_input_types::LazySym::Common(_))
+                        && (!input.has_object_only
+                            || input.meta.get(index).is_some_and(|meta| {
+                                meta.flags & bald_input_types::GsymMeta::PLUGIN_IR_SOURCE != 0
+                            }))
+                }))
         })
         && let Some((first, member)) =
-            raw.iter()
-                .zip(&selection.live)
-                .enumerate()
-                .find_map(|(i, (unit, live))| match unit {
-                    RawInput::Lto(unit) if *live => Some((i, unit.archive_name_len != 0)),
-                    RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
-                })
+            raw.iter().zip(&selection.live).enumerate().find_map(|(i, (unit, live))| match unit {
+                RawInput::Lto(unit) if *live => Some((i, unit.archive_name_len != 0)),
+                RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
+            })
     {
         // COMMON in claimed IR must see the same archive upgrades before
         // codegen chooses its prevailing definition, as in the plugin rescan.
@@ -111,40 +115,22 @@ pub fn select<'link>(
                     match unit {
                         RawInput::Lto(input) if *live && input.lazy => {
                             let copy = bald_input_types::LtoUnit {
-                                grouped: input
-                                    .grouped
-                                    .load(std::sync::atomic::Ordering::Relaxed)
-                                    .into(),
+                                grouped: input.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
                                 lazy: false,
                                 ..**input
                             };
                             // SAFETY: metadata teardown never reads borrowed inputs.
-                            RawInput::Lto(
-                                context
-                                    .storage()
-                                    .with_arena(|arena| unsafe { arena.boxed_borrowed(copy) }),
-                            )
+                            RawInput::Lto(context.storage().with_arena(|arena| unsafe { arena.boxed_borrowed(copy) }))
                         }
                         RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => unit.clone(),
                     }
                 })
                 .collect();
             why.clear();
-            let mut next = select_raw_recorded(
-                context.storage(),
-                &inputs,
-                roots,
-                record.then_some(&mut why),
-            )?
-            .unwrap();
+            let mut next = select_raw_recorded(context.storage(), &inputs, roots, record.then_some(&mut why))?.unwrap();
             let same = next.live == selection.live;
             let mut order = selection.order.clone();
-            order.extend(
-                next.order
-                    .iter()
-                    .copied()
-                    .filter(|member| !selection.live[*member]),
-            );
+            order.extend(next.order.iter().copied().filter(|member| !selection.live[*member]));
             next.order = order;
             for &position in &selection.load_at {
                 if !next.load_at.contains(&position) {

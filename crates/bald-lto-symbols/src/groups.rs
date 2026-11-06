@@ -180,6 +180,7 @@ pub fn preserve<'link, 'keys>(
         };
         let bytes = storage.retain(bytes);
         let parsed = parse_object(storage, object.name, bytes)?;
+        bald_input_parse::object_only::preserve_native_payload(parsed, object);
         let origin = object.origin;
         *unit = storage.with_arena(|arena| {
             // SAFETY: both parsed metadata and original origin are link-owned.

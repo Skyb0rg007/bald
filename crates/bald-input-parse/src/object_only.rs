@@ -1,7 +1,22 @@
 //! Materialize the native half of a plugin-claimed GNU partial object.
 use anyhow::{Result, ensure};
 use bald_input_storage::LinkStorage;
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, GsymMeta, ObjectFile};
+
+fn mark_native_payload(object: &mut ObjectFile<'_>) {
+    let mut metadata = object.gsym_meta.to_vec();
+    if let Some(first) = metadata.first_mut() {
+        first.flags |= GsymMeta::NATIVE_PLUGIN_OBJECT;
+        object.gsym_meta = object.storage.retain(metadata).as_slice();
+    }
+}
+
+/// Rewriting native bytes must retain their original archive-reference boundary.
+pub fn preserve_native_payload(parsed: &mut ObjectFile<'_>, original: &ObjectFile<'_>) {
+    if original.gsym_meta.first().is_some_and(|meta| meta.flags & GsymMeta::NATIVE_PLUGIN_OBJECT != 0) {
+        mark_native_payload(parsed);
+    }
+}
 
 /// The payload joins at its container's original file/member position.
 pub fn load<'link>(
@@ -17,6 +32,7 @@ pub fn load<'link>(
         let scan = bald_input_scan::scan_elf_member(storage, name, payload)?;
         ensure!(!scan.is_lto && !scan.has_object_only, "{name}: expected a native relocatable payload");
         let object = super::parse_object_prehashed(storage, name, payload, scan.metadata)?;
+        mark_native_payload(object);
         object.origin = object.origin.with_archive_name_len(archive_name_len).with_rank(rank);
         objects.push(&*object);
     }

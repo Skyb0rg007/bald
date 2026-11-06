@@ -502,7 +502,15 @@ pub fn run<'link: 'options, 'options>(
         plugin_wrap.sort_unstable();
         plugin_wrap.dedup();
     }
-    let opaque = summaries::needed(&raw);
+    let (opaque, mixed) = summaries::facts(&raw);
+    if mixed
+        && !opaque
+        && !options.symbols.extraction.ld_lld
+        && options.plugin.previous.is_empty()
+        && !bald_link_lto_plugin::requested(input_context, &raw, options.plugin)
+    {
+        return Ok(RunOutput::unchanged(raw, Default::default(), None, Vec::new()));
+    }
     let reconstructed = if opaque {
         plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
         Some(summaries::claim(

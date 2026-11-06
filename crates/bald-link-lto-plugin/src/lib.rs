@@ -76,6 +76,18 @@ pub fn finish_empty_assembly(arguments: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Whether this input/configuration requests a plugin rather than native fallback.
+pub fn requested(input_context: &InputContext<'_>, raw: &[RawInput<'_>], config: PluginOptions<'_>) -> bool {
+    let storage = input_context.storage();
+    let preserve_gcc = !config.lld && config.kind.is_relocatable() && config.previous.is_empty();
+    config.path.is_some()
+        || raw.iter().any(|unit| {
+            matches!(unit, RawInput::Lto(unit)
+                if (!preserve_gcc || bald_input_scan::is_bitcode(unit.data))
+                    && is_slim_lto(storage, unit.name, unit.data))
+        })
+}
+
 /// Configure and load the selected linker plugin, including the GCC wrapper
 /// environment that compiler drivers normally supply on our behalf. `None`
 /// when no plugin was named and every IR input also has machine code, or
@@ -87,17 +99,9 @@ pub fn load_plugin<'link>(
     wrap: &[String],
     session: std::rc::Rc<std::sync::MutexGuard<'static, ()>>,
 ) -> Result<Option<PluginSetup<'link>>> {
-    let storage = input_context.storage();
     // GNU -r without an explicit plugin preserves GCC IR, including slim
     // objects. Final links and LLVM bitcode still need their default plugin.
-    let preserve_gcc = !config.lld && config.kind.is_relocatable() && config.previous.is_empty();
-    if config.path.is_none()
-        && !raw.iter().any(|unit| {
-            matches!(unit, RawInput::Lto(unit)
-                if (!preserve_gcc || bald_input_scan::is_bitcode(unit.data))
-                    && is_slim_lto(storage, unit.name, unit.data))
-        })
-    {
+    if !requested(input_context, raw, config) {
         return Ok(None);
     }
     anyhow::ensure!(

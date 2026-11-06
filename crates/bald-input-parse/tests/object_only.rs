@@ -86,6 +86,11 @@ fn native_summary_and_materialization_preserve_distinct_ownership() {
     assert_eq!(loaded.len(), 1);
     assert_eq!(loaded[0].origin.archive_name_len(), 5);
     assert_eq!(loaded[0].origin.rank(), 17);
+    assert_ne!(loaded[0].gsym_meta[0].flags & GsymMeta::NATIVE_PLUGIN_OBJECT, 0);
+    let reparsed = parse_object(&storage, "rewritten.o", &native).unwrap();
+    assert_eq!(reparsed.gsym_meta[0].flags & GsymMeta::NATIVE_PLUGIN_OBJECT, 0);
+    object_only::preserve_native_payload(reparsed, loaded[0]);
+    assert_ne!(reparsed.gsym_meta[0].flags & GsymMeta::NATIVE_PLUGIN_OBJECT, 0);
     let names: Vec<_> = loaded[0].symbols[loaded[0].first_global..].iter().map(|s| loaded[0].sym_name(s)).collect();
     assert_eq!(names, [b"native_part".as_slice()]);
 }

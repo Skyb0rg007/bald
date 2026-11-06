@@ -31,8 +31,7 @@ impl<'table> DefinitionSeed<'table> {
     pub fn new(target: LazyMatch<'table>, state: Definition) -> Self {
         Self { symbol: 0, reference: false, target: target.state, state }
     }
-    /// A shared library's definition, which only default-visibility
-    /// references bind to.
+    /// A shared definition, bound only by default-visibility references.
     fn shared(lazy: &'table LazyTable, target: EntryRef<'table>, state: Definition) -> Self {
         Self { symbol: 0, reference: false, target: target.shared_state(lazy), state }
     }
@@ -65,8 +64,7 @@ pub struct FileSeed<'link, 'table> {
     pub queue: Vec<QueueEntry<'table>>,
     /// Lockstep with `queue`, and populated only under --why-extract.
     pub names: Vec<&'link [u8]>,
-    /// Entries this input defines after their first archive provider: a
-    /// reference read after the input binds to it rather than extracting.
+    /// Later regular definitions settle references instead of extracting.
     pub shadows: Vec<EntryRef<'table>>,
     /// Names this input defines strongly enough to stop COMMON upgrades:
     /// regular definitions and initialized, strong data from a GNU DSO.
@@ -84,8 +82,7 @@ pub struct FileSeed<'link, 'table> {
     pub as_needed: bool,
     /// Commons after their first provider, settled once all inputs are known.
     pub late_commons: Vec<(EntryRef<'table>, &'link [u8])>,
-    /// Later archive upgrades, raised after earlier references have queued
-    /// their lookups of the earlier provider (GNU input chronology).
+    /// Archive upgrades raised after earlier references queue their lookups.
     pub deferred_commons: Vec<DefinitionSeed<'table>>,
     /// Native reference, COMMON or definition facts for `DemandScan` names.
     pub demand_hits: Vec<(usize, DemandKind)>,
@@ -136,6 +133,11 @@ where
                             want_why,
                             &mut seed,
                         );
+                    }
+                    if !lld && object.gsym_meta.first().is_some_and(|m| m.flags & GsymMeta::NATIVE_PLUGIN_OBJECT != 0) {
+                        for entry in &mut seed.queue {
+                            entry.blocked |= !entry.upgrade_common && lazy.order().backward(entry.target(), file_index);
+                        }
                     }
                     if let Some(demand) = demand {
                         demand.note_object(name_hash_keys, object, &mut seed.demand_hits);
@@ -672,9 +674,7 @@ fn collect_summary_seed<'link, 'table, R>(
     R: Fn(&[u8]) -> Option<&'link [u8]>,
 {
     debug_assert_eq!(symbols.len(), metadata.len());
-    let mixed = plugin && metadata.first().is_some_and(|m| m.flags & GsymMeta::NATIVE_PLUGIN_SUMMARY != 0);
     for (symbol, meta) in symbols.iter().zip(metadata) {
-        let plugin = plugin && (!mixed || meta.flags & GsymMeta::PLUGIN_IR_SOURCE != 0);
         if meta.flags & GsymMeta::REGISTER_REFERENCE != 0 {
             continue;
         }

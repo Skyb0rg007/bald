@@ -54,7 +54,10 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
         slots: &mut [Option<EntryRef<'table>>],
     ) {
         if !self.lazy.order().is_lld()
-            && self.lazy_metadata[index].0.first().is_some_and(|meta| meta.flags & GsymMeta::PLUGIN_IR_SOURCE != 0)
+            && self.lazy_metadata[index]
+                .0
+                .first()
+                .is_some_and(|meta| meta.flags & (GsymMeta::PLUGIN_IR_SOURCE | GsymMeta::NATIVE_PLUGIN_SUMMARY) != 0)
         {
             self.resolve_kind::<SHADOWS, true>(index, syms, slots);
         } else {
@@ -80,7 +83,6 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
         slots: &mut [Option<EntryRef<'table>>],
     ) {
         let metadata = self.lazy_metadata[index].0;
-        let mixed = PLUGIN && metadata.first().is_some_and(|m| m.flags & GsymMeta::NATIVE_PLUGIN_SUMMARY != 0);
         for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
             *slot = match *symbol {
                 LazySym::WeakUndef(name) if self.lazy.order().is_lld() => self.lazy.entry(meta.h, meta.c, name.len()),
@@ -97,10 +99,9 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
                     self.lazy.entry(meta.h, meta.c, name.len())
                 }
             };
-            // Defer GNU's lenient backward fallback until the optimized
-            // native object actually retains this IR reference.
+            // Neither claimed IR nor its embedded native payload can reopen
+            // an archive already passed by GNU's original scan.
             if PLUGIN
-                && (!mixed || meta.flags & GsymMeta::PLUGIN_IR_SOURCE != 0)
                 && matches!(symbol, LazySym::StrongUndef(_))
                 && slot
                     .is_some_and(|entry| self.lazy.order().common_backward(self.lazy.pick(entry, index).index(), index))

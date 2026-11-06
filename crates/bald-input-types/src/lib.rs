@@ -340,6 +340,8 @@ impl GsymMeta {
     pub const PLAIN_NATIVE_MEMBER: u32 = 128;
     /// First summary row also contains native definitions/references beside plugin IR.
     pub const NATIVE_PLUGIN_SUMMARY: u32 = 1 << 12;
+    /// First global row marks a materialized native payload's original scan boundary.
+    pub const NATIVE_PLUGIN_OBJECT: u32 = 1 << 13;
 }
 /// Shared width of the name-route partitions used by resolution and COMDAT.
 pub const NAME_SHARDS: usize = 16;
