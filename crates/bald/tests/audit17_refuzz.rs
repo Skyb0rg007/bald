@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use bald_test_support_base::cross::sysroot_path;
 use bald_test_support_base::elf_tools::available;
 
 /// A cross target: gcc driver, qemu runner and glibc sysroot.
@@ -29,7 +30,7 @@ impl Target {
                 return false;
             }
         }
-        if !Path::new(self.sysroot).join("lib").exists() {
+        if !sysroot_path(self.sysroot).join("lib").exists() {
             eprintln!("skipping: no sysroot {}", self.sysroot);
             return false;
         }
@@ -52,7 +53,9 @@ impl Target {
     fn run(&self, dir: &Path, exe: &str) -> (String, bool) {
         let out = Command::new(self.qemu)
             .current_dir(dir)
-            .args(["-L", self.sysroot, "-E", &format!("LD_LIBRARY_PATH={}", dir.display()), exe])
+            .arg("-L")
+            .arg(sysroot_path(self.sysroot))
+            .args(["-E", &format!("LD_LIBRARY_PATH={}", dir.display()), exe])
             .output()
             .expect("run qemu");
         (String::from_utf8_lossy(&out.stdout).into_owned(), out.status.success())
@@ -160,7 +163,9 @@ fn lld_static_i386_lto_does_not_reextract_defined_libc_chk_members() {
         eprintln!("skipping: clang is not available");
         return;
     }
-    if !Path::new("/usr/lib32/libc.a").exists() {
+    let libc = Command::new("clang").args(["-m32", "-print-file-name=libc.a"]).output().expect("find i386 libc");
+    let libc = String::from_utf8_lossy(&libc.stdout);
+    if !Path::new(libc.trim()).exists() {
         eprintln!("skipping: no i386 libc.a");
         return;
     }
@@ -185,7 +190,16 @@ fn lld_static_i386_lto_does_not_reextract_defined_libc_chk_members() {
          for __memmove_chk); bald refused it: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let run = Command::new(dir.path().join("h")).output().expect("run program");
+    let mut command = match std::env::var_os("BALD_TEST_I386_RUNNER") {
+        Some(runner) => {
+            let mut command = Command::new(runner);
+            command.arg(dir.path().join("h"));
+            command
+        }
+        None => Command::new(dir.path().join("h")),
+    };
+    let run = command.output().expect("run program");
+    assert!(run.status.success(), "i386 program failed: {}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(String::from_utf8_lossy(&run.stdout), "hi\n");
 }
 

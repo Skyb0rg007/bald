@@ -123,7 +123,9 @@ impl DsoShadows {
                     .libraries
                     .iter()
                     .find(|&&library| {
-                        (self.is_active(library) && library < file) || conditional_first(order, library, entry, file)
+                        (self.is_active(library) && library < file)
+                            || (!entry.expression || self.is_active(library))
+                                && conditional_first(order, library, entry, file)
                     })
                     .is_some_and(|&library| read_first(order, library, entry, file))
             })

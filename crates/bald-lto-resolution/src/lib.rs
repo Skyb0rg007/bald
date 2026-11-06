@@ -60,6 +60,11 @@ impl<'a> NativeSymbols<'a> {
         self.record_binding(symbol, file, position, loaded, false);
     }
 
+    /// Whether loaded native inputs already settled this name before codegen.
+    pub fn defines(&self, name: &[u8], keep_commons: bool) -> bool {
+        self.definitions.get(name).is_some_and(|definition| keep_commons || definition.rank != RANK_COMMON)
+    }
+
     pub fn record_object(
         &mut self,
         object: &'a ObjectFile<'a>,

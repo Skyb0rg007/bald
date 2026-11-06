@@ -170,6 +170,16 @@ fn select_archive_ir<'link>(
             if let Some(order) = &mut kept_selection.index_order {
                 order.push(index_order.as_ref().unwrap()[index]);
             }
+        } else if !roots.ld_lld
+            && let RawInput::Lto(unit) = &unit
+            && let Some(native) = bald_link_lto_plugin::fat::native_member(input_context.storage(), unit)?
+        {
+            kept.push(native);
+            kept_selection.live.push(false);
+            kept_selection.extracted.push(0);
+            if let Some(order) = &mut kept_selection.index_order {
+                order.push(index_order.as_ref().unwrap()[index]);
+            }
         } else if bald_lto_index::skipped::enabled(index_options)
             && let RawInput::Lto(unit) = unit
         {
@@ -305,7 +315,14 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut prepared = std::collections::VecDeque::new();
     let mut inputs = bald_link_lto_generated::index_order::inputs(raw, index_order);
     while let Some((index, unit)) = inputs.next() {
-        let place = Place { index, extracted: selection.map_or(0, |selection| selection.extracted[index]) };
+        let place = Place {
+            index: if symbol_options.extraction.ld_lld {
+                index_order.map_or(index, |ranks| ranks[index])
+            } else {
+                index
+            },
+            extracted: selection.map_or(0, |selection| selection.extracted[index]),
+        };
         match unit {
             RawInput::Lto(unit) => {
                 if batch && prepared.is_empty() {
@@ -409,7 +426,12 @@ fn claim_inputs<'link: 'names, 'names>(
     let comdats = bald_lto_symbols::groups::select(
         storage,
         &kept,
-        (&kept_positions, selection.map(|s| s.live.as_slice()), selection.map(|s| s.extracted.as_slice())),
+        (
+            &kept_positions,
+            selection.map(|s| s.live.as_slice()),
+            selection.map(|s| s.extracted.as_slice()),
+            symbol_options.extraction.ld_lld.then_some(index_order).flatten(),
+        ),
         &claimed,
         |file| plugins[file.plugin].plugin.comdat_keys(file.handle / plugin_count),
         &mut native,
@@ -687,8 +709,9 @@ pub fn run<'link: 'options, 'options>(
             storage,
             &mut kept,
             &kept_positions,
+            selection.as_ref().and_then(|s| s.index_order.as_deref()),
             &claimed,
-            options.symbols.extraction.keep_commons,
+            (options.symbols.extraction.keep_commons, &native),
         )?;
     }
     let prevailing =

@@ -31,6 +31,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         scan_groups,
         eager_imports,
         object_slots,
+        retained_members,
         definers: ar_index,
         definer_ranks,
         archives,
@@ -41,6 +42,13 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         pending_export_mangles,
         ..
     } = cache;
+    let mut slots = std::borrow::Cow::Borrowed(object_slots.as_slice());
+    for ((slot, _), object) in retained_members.iter() {
+        slots.to_mut().push(*slot);
+        objects.push(object.clone());
+    }
+    let object_slots = slots.as_ref();
+    let mut selected_members = Vec::new();
     let mut imports = eager_imports.clone();
     // The public and `__imp_` name IDs of each selected import.
     let mut import_ids: Vec<(usize, usize)> = imports
@@ -87,7 +95,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     // location and the triggering claim across outer fixpoint rounds, or the
     // same lying member is appended again each time extraction restarts.
     let mut loaded_archive_members: rustc_hash::FxHashSet<(usize, u64)> =
-        imports.iter().map(|import| import.member).collect();
+        imports.iter().map(|import| import.member).chain(retained_members.iter().map(|(key, _)| *key)).collect();
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
     let mut previous_state: Option<archive_extract::IdState> = None;
     let eager_count = summaries.len();
@@ -95,9 +103,10 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         (weak_defined.iter().copied()).chain(import_ids.iter().flat_map(|&(public, slot)| [public, slot])).collect();
     // Generated objects (`<lto:N>`, `<auto-import>`) stand for definitions
     // the command line made earlier: they never pull a member themselves.
-    let definition_slots: Vec<usize> = (object_slots.iter())
-        .map(|&slot| {
-            let generated = paths[slot].as_os_str().as_encoded_bytes().starts_with(b"<");
+    let definition_slots: Vec<usize> = (object_slots.iter().enumerate())
+        .map(|(position, &slot)| {
+            let generated = position >= slots.len() - retained_members.len()
+                || paths[slot].as_os_str().as_encoded_bytes().starts_with(b"<");
             if generated { 0 } else { slot }
         })
         .collect();
@@ -314,6 +323,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                     gnu.references(&symbols, loc.0);
                 }
                 summaries.push(symbols);
+                selected_members.push((loc, objects.len()));
                 objects.push(object);
                 Ok(selected)
             },
@@ -401,6 +411,9 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         // aliases can legitimately omit their index spelling from definitions.
         live_state.add_definitions(archive_claims.iter().copied())?;
         previous_state = Some(live_state);
+    }
+    if lto.has_ir() {
+        retained_members.extend(selected_members.into_iter().map(|(key, index)| (key, objects[index].clone())));
     }
     phase("pe-archive-extract");
     Ok((objects, imports))

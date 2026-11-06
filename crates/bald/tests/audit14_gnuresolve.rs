@@ -401,8 +401,13 @@ fn lto_objects_for_an_archive_member_follow_the_last_object_before_its_archive()
 /// lazy definition count for a common in GNU mode).
 #[test]
 fn bitcode_weak_member_extracts_for_a_common_in_gnu_mode() {
-    if !have(&["clang", "ar"]) || !Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists() {
-        eprintln!("skipping: needs clang 18 with LLVMgold");
+    let llvm_gold = Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
+        || Command::new("llvm-config").arg("--libdir").output().is_ok_and(|output| {
+            output.status.success()
+                && Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("LLVMgold.so").is_file()
+        });
+    if !have(&["clang", "ar"]) || !llvm_gold {
+        eprintln!("skipping: needs clang with LLVMgold");
         return;
     }
     let dir = scratch("bitcode-common");

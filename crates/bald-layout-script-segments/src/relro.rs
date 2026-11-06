@@ -54,6 +54,7 @@ impl Run {
             }
             State::Before => {
                 self.0 = State::Open(RelroBounds {
+                    data_start: o.addr,
                     start: o.addr,
                     content_end: end,
                     prefix_end: end,

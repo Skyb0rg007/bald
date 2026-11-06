@@ -113,6 +113,8 @@ pub struct ExtractionCache<'a> {
     /// Validated identical native COFF bytes; distinct files retain their identities.
     pub same_bytes: rustc_hash::FxHashMap<usize, usize>,
     pub eager_imports: Vec<coff_archive::ShortImport>,
+    /// Members selected before LTO stay loaded after generated definitions arrive.
+    pub retained_members: Vec<((usize, u64), ParsedCoff<'a>)>,
     pub names: ArchiveNames<'a>,
     pub indexed_inputs: usize,
     pub object_slots: Vec<usize>,
@@ -141,6 +143,7 @@ impl ExtractionCache<'_> {
             scan_groups: self.scan_groups.clone(),
             same_bytes: self.same_bytes.clone(),
             eager_imports: self.eager_imports.clone(),
+            retained_members: std::mem::take(&mut self.retained_members),
             rewrite_member: self.rewrite_member,
             ..Self::default()
         };

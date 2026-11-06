@@ -36,6 +36,7 @@ impl Selection {
             .iter()
             .map(|o| -> bald_error::Result<_> {
                 let mut object = CoffObject::parse(o.name.clone(), o.data)?;
+                self.strong.apply(&mut object);
                 self.weak.apply(&mut object);
                 Ok(object)
             })

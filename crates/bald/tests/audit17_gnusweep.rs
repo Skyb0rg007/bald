@@ -8,7 +8,25 @@ use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
+fn gnu_ld() -> &'static Path {
+    static GNU_LD: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    GNU_LD.get_or_init(|| {
+        if let Some(path) = std::env::var_os("BALD_REFERENCE_GNU_LD") {
+            return path.into();
+        }
+        let pinned = PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld");
+        if !pinned.is_file()
+            && Command::new("/usr/bin/ld").arg("--version").output().is_ok_and(|out| {
+                out.status.success()
+                    && String::from_utf8_lossy(&out.stdout).lines().next().is_some_and(|line| line.ends_with(" 2.44"))
+            })
+        {
+            PathBuf::from("/usr/bin/ld")
+        } else {
+            pinned
+        }
+    })
+}
 
 fn have(tools: &[&str]) -> bool {
     for tool in tools {
@@ -35,8 +53,8 @@ fn scratch(name: &str) -> PathBuf {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
     std::os::unix::fs::symlink(bald_executable(), dir.join("bald/ld")).unwrap();
-    if Path::new(GNU_LD).is_file() {
-        std::os::unix::fs::symlink(GNU_LD, dir.join("ref/ld")).unwrap();
+    if gnu_ld().is_file() {
+        std::os::unix::fs::symlink(gnu_ld(), dir.join("ref/ld")).unwrap();
     }
     dir
 }
@@ -114,7 +132,7 @@ fn expression_read_does_not_settle_on_a_dropped_as_needed_library() {
     std::fs::write(dir.join("alias.ld"), "hook_alias = hook;\n").unwrap();
     for alias in ["-Wl,--defsym=hook_alias=hook", "alias.ld"] {
         let args = [alias, "main.o", "-L.", "-Wl,--as-needed", "-lhook", "-Wl,--no-as-needed", "libhook_static.a"];
-        if Path::new(GNU_LD).is_file() {
+        if gnu_ld().is_file() {
             assert_eq!(gcc_link_and_run(&dir, "ref", &args).as_deref(), Ok("archive\n"), "GNU ld 2.44 with {alias}");
         }
         let bald = gcc_link_and_run(&dir, "bald", &args);
@@ -159,9 +177,9 @@ fn partial_link_keeps_weak_binding_of_a_forced_undefined() {
             .and_then(|line| line.split_whitespace().nth(4).map(str::to_owned))
             .unwrap_or_default()
     };
-    if Path::new(GNU_LD).is_file() {
+    if gnu_ld().is_file() {
         ok(
-            Command::new(GNU_LD).args(["-r", "-u", "f1", "-u", "f2", "libpart.a", "-o", "ref.o"]).current_dir(&dir),
+            Command::new(gnu_ld()).args(["-r", "-u", "f1", "-u", "f2", "libpart.a", "-o", "ref.o"]).current_dir(&dir),
             "GNU ld -r",
         );
         assert_eq!(binding("ref.o"), "WEAK");
@@ -233,7 +251,7 @@ fn post_plugin_rescan_loads_a_fat_lto_member() {
     cc(&dir, "use", &["-flto"], "int f3(void);\nint use(void) { return f3(); }\n");
     ok(Command::new("ar").args(["rcs", "libfat.a", "fat.o"]).current_dir(&dir), "ar");
     let args = ["-flto", "main.o", "libfat.a", "use.o"];
-    if Path::new(GNU_LD).is_file() {
+    if gnu_ld().is_file() {
         assert_eq!(gcc_link_and_run(&dir, "ref", &args).as_deref(), Ok("1\n"), "GNU ld 2.44");
     }
     let bald = gcc_link_and_run(&dir, "bald", &args);
@@ -281,7 +299,7 @@ fn ir_common_extraction_continues_the_archive_walk() {
     );
     ok(Command::new("ar").args(["rcs", "lib.a", "a00.o", "a01.o", "a02.o"]).current_dir(&dir), "ar");
     let args = ["-flto", "main.o", "lib.a"];
-    if Path::new(GNU_LD).is_file() {
+    if gnu_ld().is_file() {
         assert_eq!(gcc_link_and_run(&dir, "ref", &args).as_deref(), Ok("ctor a02\n2\n"), "GNU ld 2.44");
     }
     let bald = gcc_link_and_run(&dir, "bald", &args);
@@ -333,7 +351,7 @@ fn post_plugin_rescan_counts_references_of_a_claimed_member() {
     ok(Command::new("ar").args(["rcs", "libnative.a", "native.o"]).current_dir(&dir), "ar");
     ok(Command::new("ar").args(["rcs", "libir.a", "ir.o"]).current_dir(&dir), "ar");
     let args = ["-flto", "main.o", "libnative.a", "libir.a"];
-    if Path::new(GNU_LD).is_file() {
+    if gnu_ld().is_file() {
         assert_eq!(gcc_link_and_run(&dir, "ref", &args).as_deref(), Ok("ctor native\nv0=193\n"), "GNU ld 2.44");
     }
     let bald = gcc_link_and_run(&dir, "bald", &args);

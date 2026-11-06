@@ -818,10 +818,25 @@ pub fn load<'link>(
             Ok(Arc::new(coff::CoffObject::parse(object.name.clone(), bytes)?))
         })
         .collect::<Result<Vec<_>>>()?;
-    // GNU's default layout and COMDAT election see archive contributions
-    // at the archive's input position, just as script selectors do.
+    // Archive rescans load members at the current scan position. Preserve
+    // that discovery order when an earlier archive supplies a later member.
     if lto.gnu_ld() {
-        objects.sort_by_key(|object| object.origin.rank());
+        let mut scan = 0;
+        let mut ordered: Vec<_> = objects
+            .into_iter()
+            .map(|object| {
+                let rank = object.origin.rank();
+                let position = if object.origin.archive_name_len() != 0 {
+                    scan = scan.max(rank);
+                    scan
+                } else {
+                    rank
+                };
+                (position, object)
+            })
+            .collect();
+        ordered.sort_by_key(|(position, _)| *position);
+        objects = ordered.into_iter().map(|(_, object)| object).collect();
     }
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();

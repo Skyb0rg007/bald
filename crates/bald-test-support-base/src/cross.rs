@@ -108,7 +108,7 @@ impl Cross {
         let qemu = qemus.iter().copied().find(|qemu| available(qemu));
         let usable = available(&format!("{prefix}gcc"))
             && (!cxx || available(&format!("{prefix}g++")))
-            && Path::new(sysroot).join("lib/libc.a").exists();
+            && sysroot_path(sysroot).join("lib/libc.a").exists();
         match qemu.filter(|_| usable) {
             Some(qemu) => Some(Cross::new(prefix, sysroot, qemu)),
             None => {
@@ -287,7 +287,7 @@ impl Cross {
             set.push_str(&format!(",{key}={value}"));
         }
         let out = Command::new(self.qemu)
-            .env("QEMU_LD_PREFIX", self.sysroot)
+            .env("QEMU_LD_PREFIX", sysroot_path(self.sysroot))
             .env("QEMU_SET_ENV", set)
             .arg(self.path(exe))
             .output()
@@ -331,3 +331,9 @@ pub const DSO_MODES: &[(&str, &[&str])] = &[
     ("pie", &["-fPIE", "-pie"]),
     ("pie-lazy", &["-fPIE", "-pie", "-Wl,-z,lazy"]),
 ];
+
+/// Resolve a cross sysroot under an optional extracted-toolchain prefix.
+pub fn sysroot_path(original: &str) -> PathBuf {
+    std::env::var_os("BALD_TEST_SYSROOT_PREFIX")
+        .map_or_else(|| PathBuf::from(original), |prefix| Path::new(&prefix).join(original.trim_start_matches('/')))
+}

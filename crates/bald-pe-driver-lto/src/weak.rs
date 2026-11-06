@@ -33,7 +33,6 @@ impl Selection {
                     strong.insert(name);
                 } else if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     && let Some((target, _)) = object.weak_external(SymbolId::from_usize_unchecked(index))
-                    && object.symbols[target.index()].section_number > 0
                 {
                     self.losers.entry(object.data.as_ptr() as usize).or_default().push((index, target.index()));
                 }

@@ -205,14 +205,8 @@ fn resolve_forwards(graph: &mut Graph, units: &mut [Unit], limits: Limits) -> Re
     graph.types = types;
     Ok(())
 }
-// A forward can become concrete iff *all* concrete candidates for its tag
-// become equivalent. Encode that condition in an ordinary bisimulation graph:
-// each source node is a wrapper pointing to its shape and a marker. A concrete
-// marker lists its first candidate repeatedly; a forward marker lists every
-// candidate. Those markers are equivalent exactly when all candidates are.
-// Sharing a representative shape avoids copying large definitions per forward.
-// Refinement propagates both ambiguity and equivalence through arbitrary cycles
-// in one O((N+E) log N) partition, including long chains of dependent forwards.
+// Wrapper-node bisimulation makes a forward concrete only when all candidate
+// layouts agree, including candidates joined through recursive reference cycles.
 fn forward_aliases(graph: &Graph, limits: Limits) -> Result<Vec<usize>> {
     let mut tags: BTreeMap<(u8, Vec<u8>), Vec<usize>> = BTreeMap::new();
     for (node, ty) in graph.types.iter().enumerate() {
@@ -284,8 +278,6 @@ fn forward_aliases(graph: &Graph, limits: Limits) -> Result<Vec<usize>> {
 fn synthetic(name: Vec<u8>, returns: TypeId, args: Vec<TypeId>) -> Type {
     Type { name, root: false, kind: Kind::Function { returns, args, variadic: false } }
 }
-// References cite conflicted struct/union tags by name, retaining the concrete
-// layouts in children and a nominal forward for shared containing types.
 fn citation(kind: &Kind, slot: usize) -> Option<TypeId> {
     match kind {
         Kind::Pointer(id) | Kind::Typedef(id) | Kind::Const(id) | Kind::Volatile(id) | Kind::Restrict(id) => {
@@ -309,8 +301,6 @@ fn nominal_forwards(
     partition: &Partition,
     shapes: &mut bald_ctf_dedup::InitialShapes,
 ) -> Result<Option<Vec<usize>>> {
-    // Only cited names need a nominal conflict index. Indexing
-    // every containing type duplicates name hashing for large shared graphs.
     let mut terminals = vec![None; graph.types.len()];
     let mut needed = BTreeSet::new();
     let mut citers = vec![false; graph.types.len()];
@@ -371,8 +361,6 @@ fn nominal_forwards(
     if ambiguous.is_empty() {
         return Ok(None);
     }
-    // Keep independently conflicting named containers concrete. Nominalization
-    // only shares a citer whose own layout and typedef spelling agree.
     let citer_names: BTreeSet<_> = graph
         .types
         .iter()
@@ -433,6 +421,10 @@ fn nominal_forwards(
                 let Some(index) = current.0.checked_sub(1).map(|id| id as usize) else { break current };
                 if index >= original_count {
                     break current;
+                }
+                if protected[index] {
+                    path.clear();
+                    break target;
                 }
                 if let Some(id) = aliases[index] {
                     break id;
@@ -515,8 +507,6 @@ fn nominal_forwards(
     }
     Ok(changed.then(|| ambiguous.iter().filter(|tag| forwards.contains_key(*tag)).map(|tag| tags[tag].1).collect()))
 }
-// CTF puts struct, union, enum tags in three distinct namespaces. Other named
-// types share a fourth namespace. Enumerators share the ordinary namespace.
 fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<bool> {
     let count = partition.classes.len();
     let mut private = vec![false; count];
@@ -550,14 +540,32 @@ fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<
             }
         });
     }
-    if !ordinary.is_empty() {
-        // Count original source records, never linker-made nominal aliases.
-        let mut frequency = vec![0usize; count];
+    let mut frequency = Vec::new();
+    if !ordinary.is_empty() || enums.len() > 1 {
+        frequency.resize(count, 0usize);
         for unit in units {
             for &node in &unit.nodes {
                 frequency[partition.class_of[node]] += 1;
+                graph.types[node].kind.for_each_ref(|id| {
+                    if id.0 != 0 {
+                        frequency[partition.class_of[id.0 as usize - 1]] += 1;
+                    }
+                });
             }
         }
+    }
+    if !frequency.is_empty() {
+        for unit in units {
+            for binding in
+                unit.dictionary.objects.iter().chain(&unit.dictionary.functions).chain(&unit.dictionary.variables)
+            {
+                if binding.ty.0 != 0 {
+                    frequency[partition.class_of[binding.ty.0 as usize - 1]] += 1;
+                }
+            }
+        }
+    }
+    if !ordinary.is_empty() {
         for (name, classes) in ordinary {
             let mut winner = classes[0];
             for &class in &classes[1..] {
@@ -576,8 +584,7 @@ fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<
         }
     }
     propagate_private(&mut private, &reverse);
-    // Only the later colliding enum moves to a child. A previously private
-    // enum cannot claim an enumerator in the shared dictionary.
+    enums.sort_by_key(|&class| std::cmp::Reverse(frequency[class]));
     let mut enum_conflict = false;
     for class in enums {
         if private[class] {
@@ -610,8 +617,6 @@ fn propagate_private(private: &mut [bool], reverse: &[Vec<usize>]) {
         }
     }
 }
-// A parent typedef to a forward can be shadowed by the same typedef to
-// that tag's concrete child definition, just as the tag itself can be.
 fn nominal_typedef_pair(graph: &Graph, a: usize, b: usize) -> bool {
     if !matches!(graph.types[a].kind, Kind::Typedef(_)) || !matches!(graph.types[b].kind, Kind::Typedef(_)) {
         return false;
@@ -711,8 +716,7 @@ fn emit(
         let mut local = Vec::new();
         let mut local_ids = HashMap::new();
         let labeled = !unit.dictionary.labels.is_empty();
-        // First source occurrence order preserves the prefix represented by
-        // local labels, even when several source IDs become one type.
+        // First occurrence preserves source label prefixes after deduplication.
         for &node in &unit.nodes {
             let class = partition.class_of[node];
             if (private[class] || labeled) && !local_ids.contains_key(&class) {
@@ -729,9 +733,9 @@ fn emit(
                 }
             }
         }
-        // A source child can reference a private type in its former parent.
-        // Copy the complete reachable private closure into this output child.
+        // A former parent's private closure must be copied into this child.
         let mut cursor = 0;
+        // Binding-only references can add another private dependency closure.
         while cursor < local.len() {
             let class = local[cursor];
             graph.types[partition.classes[class][0]].kind.for_each_ref(|id| {
@@ -748,7 +752,7 @@ fn emit(
                 add_private(class, private, &mut local, &mut local_ids);
             }
         }
-        // Binding-only references can add a new private dependency closure.
+        // Binding-only references can add another private dependency closure.
         while cursor < local.len() {
             let class = local[cursor];
             graph.types[partition.classes[class][0]].kind.for_each_ref(|id| {
@@ -828,8 +832,6 @@ fn emit(
     prune_redundant_variables(&mut output);
     Ok(output)
 }
-// Cache a former parent's classes once. Empty children of a large shared
-// parent must not repeatedly scan or clone its complete type/visibility table.
 struct UnitClasses {
     visible: BTreeSet<usize>,
     private: Vec<usize>,
@@ -862,9 +864,7 @@ fn unit_classes(units: &[Unit], partition: &Partition, private: &[bool], parent_
         })
         .collect()
 }
-// GCC can describe an ELF symbol both in the indexed symbol table and the
-// variable table. Keep variable records that add information, and remove exact
-// duplicates of an object/function binding, as GNU linking does.
+// GCC's variable table may duplicate indexed symbol bindings; prune exact copies.
 fn prune_redundant_variables(output: &mut Container) {
     let (parent, children) = output.entries.split_at_mut(1);
     let parent = &mut parent[0].dictionary;
@@ -949,8 +949,7 @@ fn unique_name(base: &[u8], used: &mut BTreeSet<Vec<u8>>, next: &mut HashMap<Vec
         }
     }
 }
-// Bound expanding private closures before cloning their owned records. The final
-// validator charges all exact wire records as well; these are safe lower bounds.
+// Bound expanding private closures before cloning their owned records.
 #[derive(Clone, Copy, Default)]
 struct Cost {
     types: usize,

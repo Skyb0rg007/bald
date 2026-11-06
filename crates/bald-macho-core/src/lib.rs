@@ -308,6 +308,8 @@ impl HeaderOptions {
 
 #[derive(Clone)]
 pub struct MachoOpts<'a> {
+    /// Binding seen before optimization, including references LTO removed.
+    pub lto_references: &'a [(Vec<u8>, bool)],
     pub replan: Option<std::sync::Arc<bald_relink_reuse::Session>>,
     pub kind: OutputKind,
     pub warn_unused_dylibs: bool,

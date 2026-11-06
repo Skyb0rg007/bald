@@ -45,6 +45,7 @@ pub fn configure_ifunc_sections(
     arch: Arch,
     retpoline: bool,
     pac: bool,
+    replacing_script: bool,
 ) -> Option<IfuncSections> {
     if iplt.keys.is_empty() {
         return None;
@@ -73,7 +74,15 @@ pub fn configure_ifunc_sections(
     };
 
     outsecs.secs[iplt_section].set_generated_alignment(16);
-    let igot_section = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    // GNU ELFv2 scripts place the resolver-written slots in .iplt,
+    // including inside the -z now RELRO region.
+    let igot_section = outsecs.get_payload_sec(
+        if replacing_script && matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) { b".iplt" } else { b".igot" },
+        SHF_ALLOC | SHF_WRITE,
+        SHT_PROGBITS,
+    );
+
+    outsecs.secs[igot_section].flags |= SHF_ALLOC | SHF_WRITE;
 
     // An ELFv1 slot is a function descriptor, which the loader fills.
     let slot = match arch {

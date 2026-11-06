@@ -112,7 +112,13 @@ fn definition_slots(
 pub fn resolver_got(arch: bald_elf_types::Arch, lld: bool, pic: bool, direct: bool) -> bool {
     use bald_elf_types::Arch;
     if lld {
-        return arch == Arch::X86_64 && (pic || !direct) || arch.is_aarch64() || arch.is_riscv();
+        return arch == Arch::X86_64 && (pic || !direct)
+            || arch.is_arm() && pic
+            || arch.is_aarch64()
+            || arch.is_riscv();
+    }
+    if arch.is_arm() || matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
+        return pic;
     }
     // Fixed i386 images keep canonical stub addresses in ordinary GOT words.
     (arch.is_aarch64() || arch.is_riscv() || matches!(arch, Arch::X86_64 | Arch::X86))

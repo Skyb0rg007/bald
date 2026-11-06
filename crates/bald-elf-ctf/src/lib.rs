@@ -74,14 +74,9 @@ pub fn merged(files: &[FileRef<'_>], capture_labels: bool) -> Result<Option<Merg
         }
         let (mut container, used) = read_with_usage(file.section_bytes(si)?, context, remaining)
             .with_context(|| format!("{}: cannot decode CTF", file.name))?;
-        // Raw dictionaries inherit the ELF model. An archive's explicit model
-        // must agree with its ELF, or implicit pointer sizes would be wrong.
+        // GNU partial links can stamp LP64 on an ELF32 CTF archive. Type
+        // records carry explicit sizes; use the containing ELF's pointer model.
         let model = if file.elf32 { 1 } else { 2 };
-        ensure!(
-            container.model == 0 || container.model == model,
-            "{}: CTF data model disagrees with ELF class",
-            file.name
-        );
         container.model = model;
         remaining.max_bytes =
             remaining.max_bytes.checked_sub(used.expanded_bytes).context("CTF aggregate byte limit exceeded")?;

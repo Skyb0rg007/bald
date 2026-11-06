@@ -24,7 +24,7 @@ pub(super) fn inherit<'a>(
         };
         for (index, (&(name, _), source)) in assigned.iter().zip(sources).enumerate() {
             let value = match *source {
-                TypeSource::Value((_, visibility)) => visibility,
+                TypeSource::Value((_, visibility, _)) => visibility,
                 TypeSource::Assignment(target, visibility) => {
                     edge(target, index);
                     visibility

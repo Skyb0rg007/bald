@@ -182,6 +182,7 @@ def main():
         'riscv-call': ('bald', [riscv]),
         'archive-lazy': ('ld.lld', [archive_entry, str(archive)]),
         'archive-regular': ('ld.lld', [archive_entry, *members]),
+        'gnu-partial': ('bald', ['-r', archive_entry, *members]),
         'wasm-archive-lazy': ('wasm-ld', ['--no-entry', '--export=run',
                                         wasm_archive_entry, str(wasm_archive)]),
     }

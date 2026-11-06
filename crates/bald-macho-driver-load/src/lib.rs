@@ -182,6 +182,7 @@ pub fn load<'link>(
 
     attach_copy_hashes(input_context, &mut state.objects);
     Ok(LoadedInputs {
+        lto_references: state.lto_references,
         paths: paths.into_iter().map(|(path, _, _, _)| path).collect(),
         duplicate_archives,
         hidden_archives: state.hidden_archives,

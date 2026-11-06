@@ -202,7 +202,7 @@ pub fn retain_reachable_reusing<'a>(
         let (definitions, aliases) = scanned?;
         definition_groups.push(definitions);
         for alias in aliases {
-            if !options.gnu_ld && imported(alias.name, objects[alias.object].origin.rank()) {
+            if imported(alias.name, if options.gnu_ld { u32::MAX } else { objects[alias.object].origin.rank() }) {
                 continue;
             }
             choices.insert::<false>(objects, alias, options.prefer_nonzero_weak);

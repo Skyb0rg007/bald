@@ -565,7 +565,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                         s.cx.common.resolution.globals[g.index()].def,
                         Definition::Dynamic { sym_type: STT_FUNC | STT_GNU_IFUNC, .. }
                     );
-                    if shared || function {
+                    if shared || (function && (A::V1 || !matches!(rtype, R_PPC64_REL32 | R_PPC64_REL64))) {
                         return Err(bald_error::unsupported(format!(
                             "{}: {} against `{}`, which a shared library defines, cannot \
                              be resolved at link time; recompile with -fPIC",

@@ -145,6 +145,40 @@ fn lto_dropped_references_still_count_for_dylib_use_and_weak_import() {
     );
 }
 
+/// References bound to another input's IR definition did not use a dylib.
+/// Losing both the definition and its dead caller during LTO must not turn
+/// that original reference into a demand for a same-named dylib export.
+#[test]
+fn dropped_ir_definitions_do_not_turn_internal_references_into_dylib_use() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let root = macho_sdk(&t);
+    let reference = reference_lld_path(Flavor::Ld64Lld);
+    let compiler = ["clang", "-target", "x86_64-apple-macos11"];
+    let main = t.compile(&compiler, "main.c", "int use(int); int main(int x, char **p) { return use(x); }", &["-O1"]);
+    for mode in ["-flto=full", "-flto=thin"] {
+        let definitions = t.compile(
+            &compiler,
+            "definitions.c",
+            "int use(int x) { return x; } int log_event(int x) { return x + 3; }",
+            &["-O1", mode],
+        );
+        let references = t.compile(
+            &compiler,
+            "references.c",
+            "int log_event(int); int other(int x) { return log_event(x); }",
+            &["-O1", mode],
+        );
+        let inputs = [main.as_path(), definitions.as_path(), references.as_path()];
+        for (label, linker) in [("reference", reference.clone()), ("bald", bald_executable())] {
+            let loads = liblog_loads(&linker, "x86_64", &root, &t.path(label), &inputs, &["-dead_strip_dylibs"]);
+            assert!(loads.is_empty(), "{label} {mode}: input definitions satisfied log_event before LTO");
+        }
+    }
+}
+
 fn tool_available(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
 }

@@ -149,13 +149,15 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     } else {
         Vec::new()
     };
-    // GNU uses only surviving generated references after optimization.
-    // LLD retains its original IR roots, including synthesized wrap demand.
-    if ld_lld && lto.count != 0 {
+    // LLD retains its original IR roots. GNU retains them only for native
+    // archives the plugin's trailing scan revisits, including removed uses.
+    if lto.count != 0 {
         let seed = &mut file_seeds[lto.start];
         for name in lto.undefined {
             let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
-            if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
+            if let Some(target) = lazy.entry_by_name(name_hash_keys, name)
+                && (ld_lld || files[lazy.pick(target, lto.start).index()].read_until() == u32::MAX)
+            {
                 seed.queue.push(QueueEntry::reference_from(&lazy, target, lto.start));
                 if why.is_some() {
                     seed.names.push(storage.retain(name.to_vec()).as_slice());

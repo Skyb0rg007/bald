@@ -10,7 +10,11 @@ use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, stderr
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
+fn gnu_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld".into())
+}
 
 /// The lld-link tools (clang, llvm-readobj, llvm-dlltool), or a skip message.
 fn have_msvc() -> bool {
@@ -29,8 +33,8 @@ fn have_mingw() -> bool {
             return false;
         }
     }
-    if !Path::new(GNU_LD).exists() {
-        eprintln!("skipping: {GNU_LD} missing");
+    if !gnu_ld().exists() {
+        eprintln!("skipping: {} missing", gnu_ld().display());
         return false;
     }
     true
@@ -107,7 +111,7 @@ fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
     if !link.exists() {
         std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
     }
-    [(Command::new(GNU_LD), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
+    [(Command::new(gnu_ld()), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
         let output =
             command.env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).arg("-o").arg(&out).output().unwrap();
@@ -125,7 +129,8 @@ fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
 /// come from bitcode or native objects: `main.obj o2.obj o1.obj` (or
 /// `o1.lib`), with bitcode `o2.obj` defining `f4` (109) and native `o1.obj`
 /// an `inline` `f4` plus the `d0` (112) `main` reads, links with "warning:
-/// duplicate symbol: f4" and exits 221 (`d0 + f4()`), in either input order.
+/// duplicate symbol: f4" and exits 221 (`d0 + f4()`) with bitcode first,
+/// or 217 with the native COMDAT first.
 /// bald accepts the same mix with `o2.obj` native, and the F1170/F2027
 /// repairs (`forced_duplicates_keep_the_first_copy_across_ir_comdats`)
 /// cover a bitcode COMDAT against a native plain copy; with the roles
@@ -167,7 +172,7 @@ fn forced_bitcode_definition_and_native_comdat_copy_link() {
                 stderr(&bald_out)
             );
             if let (Some(expected), Some(actual)) = (exit_code(&reference), exit_code(&bald)) {
-                assert_eq!(expected, 221);
+                assert_eq!(expected, if order[0] == &o2 { 221 } else { 217 });
                 assert_eq!(actual, expected, "which f4 runs");
             }
         }
@@ -318,7 +323,7 @@ fn gnu_direct_dll_export_replaces_a_weak_default() {
     let dll_dir = t.path("dlls");
     mingw_kernel32(&t, &dll_dir);
     let dll = mingw_cc(&t, "dll.c", "__declspec(dllexport) int f2(void) { return 9; }\n");
-    run(Command::new(GNU_LD).arg("--shared").arg(&dll).arg("-o").arg(dll_dir.join("dl.dll")));
+    run(Command::new(gnu_ld()).arg("--shared").arg(&dll).arg("-o").arg(dll_dir.join("dl.dll")));
     mingw_cc(
         &t,
         "mm.c",

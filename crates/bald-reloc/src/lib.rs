@@ -242,11 +242,16 @@ pub fn base_relative_site(
         && (arch.is_arm()
             || arch.is_aarch64()
             || arch.is_riscv()
-            || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1));
+            || arch.is_ppc64()
+            || matches!(arch, Arch::X86 | Arch::X86_64));
     let relative = if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
-        if resolver_word && flags & (GF_IFUNC | GF_BASE_REL | GF_INTERPOSABLE) == (GF_IFUNC | GF_BASE_REL) {
+        if resolver_word
+            && flags & (GF_IFUNC | GF_BASE_REL) == (GF_IFUNC | GF_BASE_REL)
+            && (flags & GF_INTERPOSABLE == 0
+                || matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) && flags & GF_RELAXABLE != 0)
+        {
             return false;
         }
         flags & GF_BASE_REL != 0
@@ -288,7 +293,10 @@ pub fn irelative_site(
     if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
-        (flags & GF_IFUNC != 0 && flags & GF_BASE_REL != 0 && flags & GF_INTERPOSABLE == 0)
+        (flags & GF_IFUNC != 0
+            && flags & GF_BASE_REL != 0
+            && (flags & GF_INTERPOSABLE == 0
+                || obj.e_machine == bald_elf_types::EM_PPC64 && obj.e_flags & 3 == 2 && flags & GF_RELAXABLE != 0))
             .then(|| GotTarget::global(gidx))
     } else {
         (sym.sym_type() == STT_GNU_IFUNC
@@ -360,6 +368,9 @@ pub fn symbolic_word_gidx(
     (global_flags[gidx.index()] & GF_DYNAMIC != 0
         || preemptible.contains(&gidx)
         || global_flags[gidx.index()] & (GF_IFUNC | GF_INTERPOSABLE) == (GF_IFUNC | GF_INTERPOSABLE)
+            && !(global_flags[gidx.index()] & GF_RELAXABLE != 0
+                && obj.e_machine == bald_elf_types::EM_PPC64
+                && obj.e_flags & 3 == 2)
         || weak_words
             && matches!(resolution.globals[gidx.index()].def, Definition::WeakUndef)
             && global_flags[gidx.index()] & GF_INTERPOSABLE != 0

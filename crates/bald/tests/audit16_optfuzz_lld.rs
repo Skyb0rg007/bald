@@ -108,7 +108,14 @@ const IMPL_F: &str = "_ZNK4ImplILi3EE1fEv";
 /// entry point, or links against it, does not find it.
 #[test]
 fn lld_explicitly_exported_omittable_ir_definition_stays_in_dynsym() {
-    if !have("clang++") || !have("llvm-nm") || !Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists() {
+    if !have("clang++")
+        || !have("llvm-nm")
+        || !(Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
+            || Command::new("llvm-config").arg("--libdir").output().is_ok_and(|output| {
+                output.status.success()
+                    && Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("LLVMgold.so").exists()
+            }))
+    {
         eprintln!("skipping: clang++/llvm-nm/LLVMgold not installed");
         return;
     }

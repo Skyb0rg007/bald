@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// An input's place in link order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Place {
-    /// Its index among the inputs.
+    /// Its input position (exact load rank when LLD recorded one).
     pub index: usize,
     /// For an archive member that is extracted, when (from 1); else 0.
     pub extracted: u32,
@@ -24,7 +24,7 @@ impl Place {
 
     /// Whether this input's definition beats an equal one of `other`'s: two
     /// extracted archive members go in extraction order, as GNU ld and lld
-    /// load them, and anything else in link order.
+    /// load them, and anything else in the recorded input order.
     pub fn before(self, other: Self) -> bool {
         if self.extracted != 0 && other.extracted != 0 {
             self.extracted < other.extracted

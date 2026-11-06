@@ -112,6 +112,16 @@ pub fn assign_addresses<'link>(
     if let (Some(script), Some(choices)) = (options.sections.script, layout.script.type_choices.as_deref()) {
         bald_script_symbol_types::apply_choices(script, files, resolution, choices);
     }
+    if !options.sections.lld && options.sections.arch.is_arm() {
+        for symbol in &resolution.script_symbols {
+            if symbol.thumb {
+                let name = resolution.globals[symbol.global.index()].name;
+                if let Some(value) = symbols.script_syms.get_mut(name) {
+                    *value |= 1;
+                }
+            }
+        }
+    }
     if options.no_cross_refs {
         bald_elf_cross_refs::record(
             resolution,

@@ -313,23 +313,38 @@ pub fn link<'link>(
     )?;
     // Dylib loading follows resolution, before dead stripping. A reference
     // from removed code still requires the library and its initializers.
-    let resolved_imports = opts.dead_strip.then(|| {
-        let mut resolved = import_all.clone();
-        for (oi, object) in objects.iter().enumerate() {
-            for (si, symbol) in object.symbols.iter().enumerate() {
-                if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() {
-                    let name = object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si));
-                    if import_ordinal.contains_key(&name)
-                        && !globals.contains_key(&name)
-                        && !commons.contains_key(&name)
-                    {
-                        resolved.insert(name);
+    let resolved_imports =
+        (opts.dead_strip || (!opts.lto_references.is_empty() && !import_ordinal.is_empty())).then(|| {
+            let mut resolved = import_all.clone();
+            for (bytes, weak) in opts.lto_references {
+                if let Some(name) = names.find(bytes)
+                    && import_ordinal.contains_key(&name)
+                    && !globals.contains_key(&name)
+                    && !commons.contains_key(&name)
+                {
+                    resolved.insert(name);
+                    if *weak {
+                        weak_imports.insert(name);
+                    } else {
+                        weak_imports.remove(&name);
                     }
                 }
             }
-        }
-        resolved
-    });
+            for (oi, object) in objects.iter().enumerate() {
+                for (si, symbol) in object.symbols.iter().enumerate() {
+                    if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() {
+                        let name = object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si));
+                        if import_ordinal.contains_key(&name)
+                            && !globals.contains_key(&name)
+                            && !commons.contains_key(&name)
+                        {
+                            resolved.insert(name);
+                        }
+                    }
+                }
+            }
+            resolved
+        });
     let dylib_imports = resolved_imports.as_ref().unwrap_or(&import_all);
     let unused = bald_macho_dylib_plan::unused(dylibs.len(), dylib_imports, &import_ordinal);
     let unused_dylibs =

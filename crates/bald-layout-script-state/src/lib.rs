@@ -525,6 +525,8 @@ pub struct ScriptLayoutInputs<'a> {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RelroBounds {
+    /// Cursor returned by DATA_SEGMENT_ALIGN, before section alignment.
+    pub data_start: u64,
     pub start: u64,
     pub content_end: u64,
     pub prefix_end: u64,

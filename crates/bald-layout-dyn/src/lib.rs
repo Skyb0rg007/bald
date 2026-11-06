@@ -472,6 +472,7 @@ pub fn build_dynamic_shape(
         opts.output.arch,
         opts.output.retpoline_plt,
         opts.output.pac_plt,
+        opts.script.is_some_and(|script| !script.default_precedes && script.insert().is_none()),
     );
     // GNU augmenting scripts use writable GOT orphans too.
     let writable = dyn_info.is_some()

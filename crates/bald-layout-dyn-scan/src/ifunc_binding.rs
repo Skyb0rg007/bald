@@ -25,10 +25,15 @@ pub fn local_ifuncs(
     };
     let mut local: FxHashSet<GlobalId> =
         preemptible.iter().filter(|&id| !binding.preemptible_export(files, resolution, id, false)).collect();
+    // ARM binds calls locally too; PowerPC keeps calls interposable while
+    // binding address references locally under -Bsymbolic-functions.
     for demand in demands {
         for &(id, kind) in &demand.imports {
             if matches!(kind, ImportKind::PltCall)
-                && !files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_ARM)
+                && !files.first().is_some_and(|file| {
+                    file.e_machine == bald_elf_types::EM_ARM
+                        || file.e_machine == bald_elf_types::EM_PPC64 && file.e_flags & 3 == 2
+                })
             {
                 local.remove(&id);
             }

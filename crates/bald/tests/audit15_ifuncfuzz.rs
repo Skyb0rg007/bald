@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use bald_test_support_base::cross::sysroot_path;
 use bald_test_support_base::elf_tools::available;
 
 fn tools(names: &[&str]) -> bool {
@@ -58,7 +59,7 @@ impl Target {
         }
         match self.qemu {
             Some((qemu, sysroot)) => {
-                if !tools(&[qemu]) || !Path::new(sysroot).join("lib").exists() {
+                if !tools(&[qemu]) || !sysroot_path(sysroot).join("lib").exists() {
                     eprintln!("skipping: no {qemu} sysroot");
                     return false;
                 }
@@ -77,9 +78,16 @@ impl Target {
 
     fn run(&self, dir: &Path, exe: &str) -> String {
         let out = match self.qemu {
-            Some((qemu, sysroot)) => {
-                run_ok(Command::new(qemu).current_dir(dir).args(["-L", sysroot, &format!("./{exe}")]), qemu)
-            }
+            Some((qemu, sysroot)) => run_ok(
+                Command::new(qemu).current_dir(dir).arg("-L").arg(sysroot_path(sysroot)).arg(format!("./{exe}")),
+                qemu,
+            ),
+            None if self.cflags.contains(&"-m32") && std::env::var_os("BALD_TEST_I386_RUNNER").is_some() => run_ok(
+                Command::new(std::env::var_os("BALD_TEST_I386_RUNNER").unwrap())
+                    .arg(format!("./{exe}"))
+                    .current_dir(dir),
+                exe,
+            ),
             None => run_ok(Command::new(format!("./{exe}")).current_dir(dir), exe),
         };
         String::from_utf8_lossy(&out.stdout).into_owned()
@@ -164,7 +172,12 @@ fn bsymbolic_functions_ifunc(target: &Target, call: bool) -> String {
 /// between the table and the program's `&f` change.
 #[test]
 fn i386_gnu_bsymbolic_functions_data_word_naming_ifunc_stays_symbolic() {
-    if !I386.usable() || !Path::new("/usr/lib32/libc.so.6").exists() && !Path::new("/lib32/libc.so.6").exists() {
+    if !I386.usable() {
+        return;
+    }
+    let libc = Command::new("gcc").args(["-m32", "-print-file-name=libc.so.6"]).output().expect("find i386 libc");
+    let libc = String::from_utf8_lossy(&libc.stdout);
+    if !Path::new(libc.trim()).exists() {
         eprintln!("skipping: no i386 multilib");
         return;
     }

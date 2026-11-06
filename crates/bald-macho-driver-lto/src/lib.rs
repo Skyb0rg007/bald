@@ -148,6 +148,7 @@ pub fn run_lto<'link>(
         };
         let mut auto_hidden: FxHashMap<&[u8], bool> = FxHashMap::default();
         let mut strong_imports = FxHashSet::default();
+        let mut references = FxHashMap::default();
         let objects = {
             let mut native = std::collections::BTreeSet::new();
             for object in &state.objects {
@@ -162,12 +163,20 @@ pub fn run_lto<'link>(
                 preserve.iter().map(|name| Ok(std::str::from_utf8(name)?.to_owned())).collect::<Result<Vec<_>>>()?;
             let visible_names: FxHashSet<_> = visible.iter().map(String::as_bytes).collect();
             let mut interposable = Vec::new();
+            let mut provided = FxHashSet::default();
             for module in &state.bitcode {
                 for (name, flags) in &module.metadata(&lto)?.symbols {
                     // libLTO can retain a weak declaration's attribute when
                     // merging it with a strong demand from another module.
                     if flags & 0x700 == 0x400 {
                         strong_imports.insert(name.as_slice());
+                    }
+                    if !state.dylibs.is_empty() && matches!(flags & 0x700, 0x100 | 0x200 | 0x300) {
+                        provided.insert(name.as_slice());
+                    }
+                    if !state.dylibs.is_empty() && matches!(flags & 0x700, 0x400 | 0x500) {
+                        let weak = flags & 0x700 == 0x500;
+                        references.entry(name.to_vec()).and_modify(|old| *old &= weak).or_insert(weak);
                     }
                     if flags & 0x700 == 0x300 {
                         let may_hide = !native_visible.contains(name.as_slice())
@@ -181,6 +190,12 @@ pub fn run_lto<'link>(
                         interposable.push(std::str::from_utf8(name)?.to_owned());
                     }
                 }
+            }
+            // A reference satisfied by an input definition never used a dylib,
+            // even if LTO removes both that definition and its callers.
+            if !references.is_empty() {
+                provided.extend(native.iter().map(String::as_bytes));
+                references.retain(|name, _| !provided.contains(name.as_slice()));
             }
             match &worker {
                 Some(worker) => compilation.compile_adapter(
@@ -211,6 +226,24 @@ pub fn run_lto<'link>(
             state.lto_emitted = Some(input_context.storage().retain(last).as_slice());
             return Ok(());
         }
+        // Apply pre-optimization binding to native declarations too. Keep the
+        // resolution references separately: they affect dylib loading without
+        // making removed code live or diagnosing removed undefined calls.
+        for object in &mut state.objects {
+            for index in 0..object.symbols.len() {
+                let symbol = &object.symbols[index];
+                if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() {
+                    let name = object.sym_name(symbol);
+                    if let Some(weak) = references.get_mut(name) {
+                        *weak &= symbol.n_desc & bald_macho_types::N_WEAK_REF != 0;
+                    }
+                    if strong_imports.contains(name) {
+                        object.symbols[index].n_desc &= !bald_macho_types::N_WEAK_REF;
+                    }
+                }
+            }
+        }
+        state.lto_references = references.into_iter().collect();
         let multiple = objects.len() > 1;
         for (i, object) in objects.into_iter().enumerate() {
             let generated = input_context.storage().retain(object).as_slice();

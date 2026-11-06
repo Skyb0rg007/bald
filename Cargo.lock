@@ -4908,6 +4908,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-address-domains",
+ "bald-arithmetic",
  "bald-bumpalloc",
  "bald-elf-abi",
  "bald-elf-ppc32",

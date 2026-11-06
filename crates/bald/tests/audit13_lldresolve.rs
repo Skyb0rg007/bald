@@ -17,7 +17,13 @@ fn have(tool: &str) -> bool {
 
 /// LLVMgold for the system clang (bald drives it for bitcode inputs).
 fn have_lto() -> bool {
-    have("clang") && have("llvm-ar") && Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
+    have("clang")
+        && have("llvm-ar")
+        && (Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
+            || Command::new("llvm-config").arg("--libdir").output().is_ok_and(|output| {
+                output.status.success()
+                    && Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("LLVMgold.so").exists()
+            }))
 }
 
 struct Case {

@@ -15,6 +15,14 @@ impl Selection {
     pub fn apply(&self, object: &mut CoffObject<'_>) {
         if let Some(losers) = self.losers.get(&(object.data.as_ptr() as usize)) {
             for &index in losers {
+                let section = object.symbols[index].section_number;
+                if section > 0
+                    && object.sections[section as usize - 1].characteristics & bald_coff_types::IMAGE_SCN_LNK_COMDAT
+                        != 0
+                {
+                    object.selected_comdats.resize(object.sections.len(), None);
+                    object.selected_comdats[section as usize - 1] = Some(false);
+                }
                 object.symbols[index].section_number = 0;
                 object.symbols[index].value = 0;
             }

@@ -497,7 +497,8 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
         } else if (layout.arch.is_arm()
             || layout.arch.is_aarch64()
             || layout.arch.is_riscv()
-            || matches!(layout.arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1))
+            || layout.arch.is_ppc64()
+            || matches!(layout.arch, Arch::X86 | Arch::X86_64))
             && let Some(ifunc) = bald_reloc::irelative_site(
                 object,
                 resolution,

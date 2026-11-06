@@ -45,6 +45,7 @@ pub fn plan<'a>(
     script: Option<&'a bald_script_sections::Sections>,
     sections: &mut SectionPlan<'a>,
     one_hop: Option<OneHop<'_>>,
+    imports: &[ShortImport],
     stdcall: bald_pe_write_types::StdcallExports,
     (prefer_nonzero_weak, mingw_driver, leading_underscore, gnu_ld): (bool, bool, bool, bool),
 ) -> Result<SymbolPlan<'a>> {
@@ -86,14 +87,13 @@ pub fn plan<'a>(
     }
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
     let mut choices = bald_pe_weak::Selection::default();
-    let imports = one_hop.map_or(&[][..], |policy| policy.imports);
     let imported = bald_pe_weak::import_precedence(
         imports.iter().filter_map(|i| (i.import_type == 0).then_some((&i.name[..], i.member.0))),
     );
     for (oi, object) in objects.iter().enumerate() {
         for index in 0..object.symbols.len() {
             if let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)?
-                && !imported(alias.name, object.origin.rank())
+                && !imported(alias.name, if gnu_ld { u32::MAX } else { object.origin.rank() })
             {
                 choices.insert::<true>(objects, alias, prefer_nonzero_weak);
             }

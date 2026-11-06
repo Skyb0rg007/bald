@@ -238,6 +238,7 @@ fn missing_raw_metadata_script_types_and_start_stop_keep_their_binding() {
     }
     let mut scripted = resolution(keys.keys(), Definition::LinkerDefined, 3);
     scripted.script_symbols.push(ScriptSymbol {
+        thumb: false,
         global: id,
         sym_type: STT_FUNC,
         section: ScriptSection::Evaluated,

@@ -355,6 +355,7 @@ fn link_inner(
     bald_relink_artifact::forget(input_context);
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let LoadedInputs {
+        lto_references,
         mut paths,
         duplicate_archives,
         hidden_archives,
@@ -494,6 +495,7 @@ fn link_inner(
         flat_namespace: macho_args.flat_namespace,
         implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
         roots: &(undefined.iter().map(String::as_bytes))
+            .chain(lto_references.iter().map(|(name, _)| name.as_slice()))
             .chain((!shared && !macho_args.bundle).then_some(entry.as_bytes()))
             .chain(macho_args.export_patterns().map(|name| name.as_bytes()))
             .chain(macho_args.aliases.iter().map(|(real, _)| real.as_bytes()))
@@ -577,6 +579,7 @@ fn link_inner(
         diagnostics.warn(format_args!("-objc_stubs_small is not supported on x86_64; using fast stubs"));
     }
     let mut options = MachoOpts {
+        lto_references: &lto_references,
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),
         #[cfg(unix)]
         early_output: Some(&output_file),

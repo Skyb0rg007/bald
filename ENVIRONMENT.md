@@ -41,3 +41,9 @@ optional tools. `BALD_REFERENCE_LLD` replaces the pinned toolchain's
 `BALD_REFERENCE_GNU_LD` replaces the host `ld` as the GNU reference in the
 script-layout suites, which follow GNU ld 2.44. `BALD_TEST_CONFIGURED_RUNTIME_CHILD` and
 `BALD_TEST_LARGE_PAGE_BACKOFF_CHILD` mark test subprocesses.
+
+`BALD_TEST_SYSROOT_PREFIX` prepends a directory to cross-test sysroot paths,
+allowing extracted cross toolchains to run without installation into `/usr`.
+
+`BALD_TEST_I386_RUNNER` supplies an emulator for i386 IFUNC audit programs when
+the host kernel cannot execute 32-bit ELF binaries directly.
