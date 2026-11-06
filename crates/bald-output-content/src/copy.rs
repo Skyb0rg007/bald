@@ -34,6 +34,26 @@ impl<'link> JobWriter<'_, 'link> {
     unsafe fn run(&self, job: &Job, gap: Option<(JobGap, Option<Arch>)>, source: Option<&'link [u8]>) {
         let start = job.output.start();
         let end = job.output.end();
+        let object = self.context.files[job.section.file().index()];
+        let section_index = job.section.section().index();
+        // Check the job against its source here, where the copy reads the
+        // section anyway, not in a preflight pass over every cold header.
+        let source = match source.map_or_else(|| object.section_bytes(section_index), Ok).and_then(|source| {
+            let copied = (source.len() as u64).checked_sub(self.context.layout.deletions.total(job.section));
+            if copied != Some(job.output.len() as u64) {
+                return Err(bald_error::internal(format!(
+                    "internal error: copy job size {} does not match input section size {copied:?}",
+                    job.output.len()
+                )));
+            }
+            Ok(source)
+        }) {
+            Ok(source) => source,
+            Err(error) => {
+                *self.error.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+                return;
+            }
+        };
         if let Some((gap, code)) = gap {
             let fill = |range: &mut [u8], at: usize| match code {
                 Some(arch) => bald_elf_code_fill::code_fill_for(arch, self.context.layout.lld, range, at as u64),
@@ -51,22 +71,15 @@ impl<'link> JobWriter<'_, 'link> {
                 }
             }
         }
-        // SAFETY: `validate_jobs` proved the jobs are in bounds and disjoint;
-        // the parallel iterator assigns this job to one worker.
+        // SAFETY: `validate_jobs` proved the jobs are in bounds and disjoint,
+        // the check above that this one matches its source, and the
+        // parallel iterator assigns this job to one worker.
         let destination = unsafe { self.output.range(start..end) };
-        let result = (|| -> Result<()> {
-            let object = self.context.files[job.section.file().index()];
-            let section_index = job.section.section().index();
-            let source = match source {
-                Some(source) => source,
-                None => object.section_bytes(section_index)?,
-            };
-            let relaxed = self.context.layout.deletions.relaxed(job.section, source);
-            self.context.materialize::<true>(job, object, destination, source, &relaxed, |to, from| {
-                // SAFETY: the validated job and immutable deletions prove equal lengths.
-                unsafe { copy_section_bytes(to, from, self.cache) };
-            })
-        })();
+        let relaxed = self.context.layout.deletions.relaxed(job.section, source);
+        let result = self.context.materialize::<true>(job, object, destination, source, &relaxed, |to, from| {
+            // SAFETY: the validated job and immutable deletions prove equal lengths.
+            unsafe { copy_section_bytes(to, from, self.cache) };
+        });
         if let Err(error) = result {
             *self.error.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
         }
@@ -253,7 +266,14 @@ pub(super) fn run<'a>(
 ) -> Result<CopyRun> {
     let output_len = output.len();
     let validated = ValidatedOutput::new(output_len, request.inputs.layout.image.file_data_end)?;
-    validate_jobs(request.plan.jobs, request.inputs.files, request.inputs.layout.relocation.deletions, output_len)?;
+    // A fresh write checks each job against its source as it copies it; the
+    // reused-output comparison reads sources itself, so it is checked first.
+    let check_sources = request.mode.reused || request.mode.compare_reused;
+    validate_jobs(
+        request.plan.jobs,
+        check_sources.then_some((request.inputs.files, request.inputs.layout.relocation.deletions)),
+        output_len,
+    )?;
     validate_spans(request.plan.jobs, request.plan.spans, request.inputs.layout.relocation.outsecs, output_len)?;
     if request.mode.reused {
         validate_reused_gaps(
