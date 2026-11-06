@@ -234,3 +234,21 @@ fn lld_waived_undefined_tls_get_addr_is_settled() {
         assert!(stderr.contains("R_LARCH_B26"), "{flags:?}: {stderr}");
     }
 }
+
+/// ld.lld fetches a lazy member for any reference, including one from a
+/// member later in the same archive. A shared library's selected member that
+/// calls an internal function defined earlier in its archive still links
+/// (PyTorch's libpthreadpool.a: pthreads.c.o uses memory.c.o).
+#[test]
+fn lld_shared_link_extracts_an_earlier_member_for_a_later_ones_reference() {
+    let t = TestDir::new();
+    let definer = x86_64(&t, "b.s", ".globl alloc_it\n.internal alloc_it\nalloc_it: ret\n");
+    let user = x86_64(&t, "a.s", ".globl entry\n.internal alloc_it\nentry: call alloc_it\n ret\n");
+    let main = x86_64(&t, "main.s", ".globl run\nrun: call entry@PLT\n ret\n");
+    let archive = t.path("lib.a");
+    let ar = Command::new("ar").arg("rcs").arg(&archive).arg(&definer).arg(&user).status().unwrap();
+    assert!(ar.success());
+    success(&link(&t, true, &[&main, &archive], &["-shared"]));
+    let symbols = readelf_stdout(&["-sW"], &t.path("image"));
+    assert!(symbols.contains("alloc_it"), "{symbols}");
+}

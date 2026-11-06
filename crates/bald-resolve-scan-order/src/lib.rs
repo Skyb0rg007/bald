@@ -78,7 +78,8 @@ impl ScanOrder {
     }
 
     pub fn blocks(&self, provider: usize, referrer: usize) -> bool {
-        self.skip_backward && self.common_backward(provider, referrer)
+        // LLD fetches a lazy member for any reference, before or after it.
+        self.skip_backward && !self.lld && self.common_backward(provider, referrer)
     }
 
     /// GNU ld leaves a shared library's references that may stay undefined
