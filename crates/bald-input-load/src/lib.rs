@@ -430,6 +430,16 @@ impl<'a> InputContext<'a> {
     pub fn remap_path_at<'p>(&self, path: &'p Path, position: usize) -> Cow<'p, Path> {
         self.remap.as_ref().and_then(|remap| remap(path, position)).map_or(Cow::Borrowed(path), Cow::Owned)
     }
+    /// Record a resolved native input batch before its parallel reads begin.
+    /// Reporting-disabled links do not traverse the iterator or acquire locks.
+    pub fn order_dependency_paths<'p>(&self, paths: impl IntoIterator<Item = &'p Path>) {
+        if self.record_dependencies {
+            let batch = self.dependencies.begin_batch();
+            for (index, path) in paths.into_iter().enumerate() {
+                self.dependencies.note(&self.remap_path(path), (batch, index));
+            }
+        }
+    }
     /// Every opened path once, in input order followed by other discovered paths.
     pub fn dependencies(&self) -> Vec<PathBuf> {
         self.dependencies.snapshot()
