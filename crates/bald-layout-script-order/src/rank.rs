@@ -102,7 +102,7 @@ pub fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
                     // ppc64's `.plt` is its `.got.plt` (SPARC's, code too,
                     // is not).
                     b".got.plt" => 35,
-                    b".plt" if !x => 35,
+                    b".plt" | b".iplt" if !x => 35,
                     b".data" => 36,
                     // Large-model data: after .bss, outside the small-model
                     // window, as lld places it (in a LOAD of its own, since

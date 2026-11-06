@@ -54,6 +54,7 @@ pub struct Selection<'a> {
     anti: FxHashMap<&'a [u8], (Alias<'a>, usize, usize)>,
     nonzero: Option<FxHashSet<&'a [u8]>>,
     last: bool,
+    gnu_ld: bool,
     imports: std::cell::OnceCell<FxHashMap<Vec<u8>, usize>>,
 }
 impl<'a> Selection<'a> {
@@ -61,6 +62,11 @@ impl<'a> Selection<'a> {
     /// even when /FORCE:MULTIPLE turns their duplicate error into a warning.
     pub fn last_wins(mut self, last: bool) -> Self {
         self.last = last;
+        self
+    }
+    /// GNU direct-DLL exports replace optional aliases after the input scan.
+    pub fn gnu_ld(mut self, gnu: bool) -> Self {
+        self.gnu_ld = gnu;
         self
     }
     /// Replay one object's aliases with the same import ownership as GC.
@@ -92,9 +98,9 @@ impl<'a> Selection<'a> {
                 .imports
                 .get_or_init(|| {
                     let mut ranks = FxHashMap::<Vec<u8>, usize>::default();
-                    for import in
-                        imports.iter().filter(|import| import.import_type == bald_coff_archive::IMPORT_TYPE_CODE)
-                    {
+                    for import in imports.iter().filter(|import| {
+                        import.import_type == bald_coff_archive::IMPORT_TYPE_CODE && (!self.gnu_ld || import.direct_dll)
+                    }) {
                         ranks
                             .entry(import.name.to_vec())
                             .and_modify(|rank| *rank = (*rank).min(import.member.0))
@@ -103,7 +109,7 @@ impl<'a> Selection<'a> {
                     ranks
                 })
                 .get(alias.name)
-                .is_some_and(|&rank| rank < objects[alias.object].origin.rank() as usize)
+                .is_some_and(|&rank| self.gnu_ld || rank < objects[alias.object].origin.rank() as usize)
         {
             return;
         }

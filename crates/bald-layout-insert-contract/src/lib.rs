@@ -345,7 +345,9 @@ pub fn default_order(name: &[u8], flags: u64, sh_type: u32) -> u16 {
     if name == b".data" {
         return DATA_ORDER;
     }
-    if matches!(name, b".igot" | b".igot.plt") || name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE {
+    if matches!(name, b".igot" | b".igot.plt")
+        || matches!(name, b".plt" | b".iplt") && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE
+    {
         return statement_order(b".got.plt");
     }
     // GNU repeats these descriptions after DATA_SEGMENT_ALIGN under

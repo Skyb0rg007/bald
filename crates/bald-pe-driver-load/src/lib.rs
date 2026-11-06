@@ -841,7 +841,7 @@ pub fn load<'link>(
             {
                 object.selected_comdats = selected;
             }
-            comdats.strong.apply(&mut object);
+            comdats.strong.apply(&mut object)?;
             comdats.weak.apply(&mut object);
             object
         })

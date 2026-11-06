@@ -149,10 +149,11 @@ impl DsoShadows {
                     .libraries
                     .iter()
                     .find(|&&library| {
-                        (self.is_active(library)
-                            || !self.plugin_inputs.contains(&file)
-                            || !self.plugin_version_aliases.contains(&(key, library))
-                            || self.native_plugin_references.contains(&(file, key)))
+                        (!entry.expression || self.is_active(library))
+                            && (self.is_active(library)
+                                || !self.plugin_inputs.contains(&file)
+                                || !self.plugin_version_aliases.contains(&(key, library))
+                                || self.native_plugin_references.contains(&(file, key)))
                             && ((self.is_active(library) && library < file)
                                 || conditional_first(order, library, entry, file))
                     })
@@ -224,7 +225,8 @@ impl DsoShadows {
     /// would extract: a command-line root for the name then finds it
     /// defined, as the object does.
     pub fn needed_by_object(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {
-        !entry.local
+        !entry.expression
+            && !entry.local
             && !entry.upgrade_common
             && (self.needed.get(&entry.entry.key())).is_some_and(|libraries| {
                 (libraries.libraries.iter().find(|&&library| {

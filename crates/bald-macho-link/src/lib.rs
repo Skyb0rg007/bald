@@ -142,6 +142,7 @@ pub fn link<'link>(
         hidden_weak,
     } = prepare(
         PrepareOptions {
+            lto_strong_references: opts.lto_strong_references,
             sectcreate: opts.sectcreate,
             kind: opts.kind,
             entry: opts.entry,

@@ -5,7 +5,7 @@ use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, MemberUnit, ObjectFile, RawInput};
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF};
-use bald_lto_resolution::ClaimedFile;
+use bald_lto_resolution::{ClaimedFile, NativeSymbols};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::Ordering;
 
@@ -14,6 +14,7 @@ pub fn preserve<'link>(
     raw: &mut [RawInput<'link>],
     positions: &[usize],
     claimed: &[ClaimedFile<'_>],
+    native: &NativeSymbols<'_>,
     keep_commons: bool,
 ) -> Result<()> {
     let mut definitions = FxHashSet::default();
@@ -41,20 +42,27 @@ pub fn preserve<'link>(
             }
         }
     }
+    let defined = |name: &[u8]| definitions.contains(name) || native.archive_definition_is_settled(name, keep_commons);
     for (index, unit) in raw.iter_mut().enumerate() {
         match unit {
             RawInput::Member(member) => {
-                // A name already defined by loaded IR never reopens merely
-                // because its definition was internalized or preempted.
+                // Definitions settled before codegen, whether native or IR,
+                // must not extract another provider during the final replay.
                 if !member.syms.iter().any(|symbol| {
                     matches!(symbol,
-                    LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) if definitions.contains(name))
+                    LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) if defined(name))
                 }) {
                     continue;
                 }
-                let (symbols, metadata): (Vec<_>, Vec<_>) = member.syms.iter().copied().zip(member.meta.iter().copied())
-                    .filter(|(symbol, _)| !matches!(symbol,
-                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) if definitions.contains(name)))
+                let (symbols, metadata): (Vec<_>, Vec<_>) = member
+                    .syms
+                    .iter()
+                    .copied()
+                    .zip(member.meta.iter().copied())
+                    .filter(|(symbol, _)| {
+                        !matches!(symbol,
+                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) if defined(name))
+                    })
                     .unzip();
                 // SAFETY: all symbol-name borrows refer to this link's storage.
                 let symbols = unsafe { storage.retain_borrowed(symbols) }.as_slice();

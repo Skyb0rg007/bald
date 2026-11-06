@@ -330,6 +330,7 @@ pub fn assign_addresses<'link>(
             start_stop_renamed: &resolution.start_stop_renamed,
         },
         &deletions,
+        resolution,
     );
     if !resolution.linker_aliases.is_empty() {
         resolve_context.settle_alias_targets(resolution, bulk_copies.as_deref())?;

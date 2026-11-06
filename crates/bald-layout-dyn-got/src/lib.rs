@@ -75,7 +75,8 @@ pub fn configure_ifunc_sections(
     };
 
     outsecs.secs[iplt_section].set_generated_alignment(16);
-    let igot_section = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    let slots = if arch.is_ppc64() && !lld { b".iplt".as_slice() } else { b".igot".as_slice() };
+    let igot_section = outsecs.get_payload_sec(slots, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
 
     // An ELFv1 slot is a function descriptor, which the loader fills.
     let slot = match arch {

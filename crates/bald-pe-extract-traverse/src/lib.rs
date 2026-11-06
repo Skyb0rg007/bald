@@ -402,11 +402,8 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         live_state.add_definitions(archive_claims.iter().copied())?;
         previous_state = Some(live_state);
     }
-    if exports.gnu && objects.windows(2).any(|pair| pair[0].origin.rank() > pair[1].origin.rank()) {
-        // GNU inserts extracted members at their archive's command-line
-        // position; preserve extraction order between members of that archive.
-        objects.sort_by_key(|object| object.origin.rank());
-    }
+    // Archive rescans append newly extracted members in load order. Their
+    // command-line ranks govern eligibility, not section placement.
     phase("pe-archive-extract");
     Ok((objects, imports))
 }

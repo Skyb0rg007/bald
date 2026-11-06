@@ -56,6 +56,12 @@ pub struct NativeSymbols<'a> {
 }
 
 impl<'a> NativeSymbols<'a> {
+    /// LLD has read these definitions before codegen; their lazy alternatives
+    /// cannot reopen merely because final extraction replays earlier inputs.
+    pub fn archive_definition_is_settled(&self, name: &[u8], keep_commons: bool) -> bool {
+        self.definitions.get(name).is_some_and(|definition| keep_commons || definition.rank != RANK_COMMON)
+    }
+
     /// GNU rescans only names still undefined after its original native inputs.
     /// Limit the barrier to existing IR undefined names, with no input rescan.
     pub fn settled_ir_references(&self, names: &[&[u8]]) -> Option<Box<IrFacts>> {

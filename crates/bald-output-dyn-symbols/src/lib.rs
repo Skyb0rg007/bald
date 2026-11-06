@@ -267,6 +267,7 @@ pub fn write_symbols<'link>(
                                 || (layout.arch.is_aarch64() || layout.arch.is_riscv())
                                     && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
                             && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
+                                || !layout.lld && layout.arch.is_ppc64()
                                 || layout.arch.is_arm()
                                 || layout.arch.is_aarch64()
                                 || layout.arch.is_riscv()));

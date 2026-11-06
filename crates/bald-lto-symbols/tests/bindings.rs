@@ -84,6 +84,53 @@ fn original_strong_ir_binding_strengthens_only_existing_native_weak_uses() {
 }
 
 #[test]
+fn settled_native_definitions_do_not_reopen_lazy_providers_after_codegen() {
+    for binding in [1u8, 2] {
+        for common in [false, true] {
+            for keep_commons in [false, true] {
+                let storage = LinkStorage::new();
+                let mut definition = object_bytes(&[(b"target", false)]);
+                definition[420] = binding << 4;
+                if common {
+                    definition[422..424].copy_from_slice(&0xfff2u16.to_le_bytes());
+                }
+                let object = parse_object(&storage, "first.a(first.o)", &definition).unwrap();
+                let mut native = bald_lto_resolution::NativeSymbols::default();
+                native.lld = true;
+                native
+                    .record_object(object, bald_lto_comdat::Place { index: 2, extracted: 1 }, &mut |_| false)
+                    .unwrap();
+                let payload = object_bytes(&[(b"target", false), (b"other", false)]);
+                let summary = bald_input_scan::scan_member_retained(&storage, "later.a(later.o)", &payload).unwrap();
+                let member = bald_input_types::MemberUnit {
+                    grouped: false.into(),
+                    has_deplibs: false,
+                    name: "later.a(later.o)",
+                    archive_name_len: 7,
+                    rank: 4,
+                    read_until: u32::MAX.into(),
+                    data: &payload,
+                    syms: summary.symbols,
+                    meta: summary.metadata,
+                };
+                let mut raw = [RawInput::Member(&member)];
+                bald_lto_symbols::lld::preserve(&storage, &mut raw, &[3], &[], &native, keep_commons).unwrap();
+                let RawInput::Member(actual) = &raw[0] else { panic!("lazy provider changed kind") };
+                let has = |name: &[u8]| {
+                    actual
+                        .syms
+                        .iter()
+                        .any(|symbol| matches!(symbol, bald_input_types::LazySym::StrongDef(found) if *found == name))
+                };
+                assert_eq!(has(b"target"), common && !keep_commons);
+                assert!(has(b"other"), "a new backend reference must still extract this member");
+                assert_eq!(actual.data.as_ptr(), payload.as_ptr(), "keep real later-definition diagnostics");
+            }
+        }
+    }
+}
+
+#[test]
 fn late_member_definition_strength_and_duplicate_policy_survive_codegen() {
     for ir_kind in [bald_lto_abi::LDPK_DEF, bald_lto_abi::LDPK_WEAKDEF, bald_lto_abi::LDPK_COMMON] {
         for binding in [1u8, 2, 10] {

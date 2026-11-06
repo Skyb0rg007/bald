@@ -140,7 +140,7 @@ fn select_archive_ir<'link>(
         extracted: Vec::with_capacity(raw.len()),
     };
     let mut claimed_members = FxHashMap::default();
-    for (index, ((unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
+    for (index, ((mut unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
         // GNU can rediscover a COMMON IR member in repeated archives; claim its immutable bytes only once.
         if live
             && let RawInput::Lto(member) = &unit
@@ -156,6 +156,29 @@ fn select_archive_ir<'link>(
                 }
                 std::collections::hash_map::Entry::Occupied(_) => {}
             }
+        }
+        if !live
+            && !roots.ld_lld
+            && let RawInput::Lto(member) = &unit
+            && member.lazy
+            && !bald_input_scan::is_bitcode(member.data)
+            && !bald_input_scan::is_slim_lto(input_context.storage(), member.name, member.data)
+        {
+            let scan = bald_input_scan::scan_elf_member(input_context.storage(), member.name, member.data)?;
+            let member = bald_input_types::MemberUnit {
+                grouped: member.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
+                has_deplibs: scan.has_deplibs,
+                name: member.name,
+                archive_name_len: member.archive_name_len,
+                rank: member.rank,
+                read_until: member.rank.into(),
+                data: member.data,
+                syms: scan.symbols,
+                meta: scan.metadata,
+            };
+            // SAFETY: teardown drops metadata without reading its borrowed inputs.
+            unit =
+                RawInput::Member(input_context.storage().with_arena(|arena| unsafe { arena.boxed_borrowed(member) }));
         }
         if live || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
             kept.push(unit);
@@ -453,6 +476,7 @@ impl<'link> RunOutput<'link> {
                     Box::new(GeneratedMetadata {
                         ir: None,
                         library_rescan: None,
+                        rescan_original: false,
                         references: Vec::new(),
                         undefined: Vec::new(),
                         version_definitions,
@@ -695,6 +719,7 @@ pub fn run<'link: 'options, 'options>(
             &mut kept,
             &kept_positions,
             &claimed,
+            &native,
             options.symbols.extraction.keep_commons,
         )?;
     }
@@ -832,6 +857,7 @@ pub fn run<'link: 'options, 'options>(
             metadata: Some(Box::new(GeneratedMetadata {
                 ir,
                 library_rescan: library_rescan.map(|at| at + held),
+                rescan_original: claimed_member && !options.symbols.extraction.ld_lld,
                 references: lto_references.into_iter().map(text).collect(),
                 undefined: lto_undefined.into_iter().map(Into::into).collect(),
                 version_definitions,

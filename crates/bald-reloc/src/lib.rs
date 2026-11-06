@@ -242,6 +242,7 @@ pub fn base_relative_site(
         && (arch.is_arm()
             || arch.is_aarch64()
             || arch.is_riscv()
+            || arch.is_ppc64()
             || matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1));
     let relative = if i >= obj.first_global {
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
@@ -300,15 +301,11 @@ pub fn irelative_site(
         (flags & GF_IFUNC != 0
             && flags & GF_BASE_REL != 0
             && flags & GF_INTERPOSABLE == 0
-            && !iplt.is_some_and(|table| table.canonical.contains(&GotTarget::global(gidx)))
-            && (obj.e_machine != bald_elf_types::EM_ARM
-                || iplt.is_some_and(|table| table.resolver_words.contains(&GotTarget::global(gidx)))))
+            && !iplt.is_some_and(|table| table.canonical.contains(&GotTarget::global(gidx))))
         .then(|| GotTarget::global(gidx))
     } else {
         (sym.sym_type() == STT_GNU_IFUNC
             && !sym.is_undef()
-            && (obj.e_machine != bald_elf_types::EM_ARM
-                || iplt.is_some_and(|table| table.resolver_words.contains(&GotTarget::local(target.file, target.sym))))
             && !iplt.is_some_and(|table| table.canonical.contains(&GotTarget::local(target.file, target.sym))))
         .then(|| GotTarget::local(target.file, target.sym))
     }

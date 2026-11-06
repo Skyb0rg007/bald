@@ -59,7 +59,25 @@ pub fn check(
 ) -> Result<(), String> {
     for (object, &index) in objects.iter().zip(old) {
         let before = if index < state.object_count() { state.object_commons(index) } else { 0 };
-        if retained_shape(state, object) != before {
+        let mut archive = None;
+        let after = shape(object, |name| {
+            let global = std::str::from_utf8(name).ok().and_then(|name| state.global(name));
+            if let Some(global) = global.as_ref()
+                && global.flags & GlobalState::COMMON == 0
+                && let Some(definer) = global.definer
+                && definer.index() < state.object_count()
+            {
+                let provider = state.object_name(definer.index());
+                if provider.ends_with(')') && provider.contains('(') {
+                    archive = Some(global.name);
+                }
+            }
+            global.is_none_or(|global| global.flags & GlobalState::COMMON != 0)
+        });
+        if let Some(name) = archive {
+            return Err(format!("common {name} may change its archive selection"));
+        }
+        if after != before {
             return Err(format!("{} changes common allocation declarations", object.name));
         }
     }

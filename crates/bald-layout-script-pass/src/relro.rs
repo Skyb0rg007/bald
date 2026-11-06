@@ -24,7 +24,7 @@ impl Adjuster {
         let bounds = bounds?;
         // DATA_SEGMENT_ALIGN declines the old override if its incoming dot
         // changed (for example through SIZEOF_HEADERS). Measure that base anew.
-        if self.attempt.as_ref().is_some_and(|attempt| bounds.start != attempt.start) {
+        if self.attempt.as_ref().is_some_and(|attempt| bounds.data_start != attempt.start) {
             self.attempt = None;
         }
         let offset = bounds.content_end.checked_sub(bounds.prefix_end)?;
@@ -67,7 +67,7 @@ impl Adjuster {
         if start < bounds.start {
             return None;
         }
-        self.attempt = Some(Attempt { original: bounds.start, start, end: bounds.region_end, offset });
-        Some(RelroAdjustment::Start(bounds.start, start))
+        self.attempt = Some(Attempt { original: bounds.data_start, start, end: bounds.region_end, offset });
+        Some(RelroAdjustment::Start(bounds.data_start, start))
     }
 }

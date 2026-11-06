@@ -274,7 +274,12 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     };
     let file = image.iter().rfind(initialized);
     let mut file_backed_end = file.map_or(empty_text_cursor.unwrap_or(base), end_of);
-    let bss = by_name.get(b".bss".as_slice()).map(|section| &outsecs[*section]);
+    // A default empty description can survive without being placed (-n).
+    // It must not replace the writable cursor with its unset address zero.
+    let bss = by_name
+        .get(b".bss".as_slice())
+        .map(|section| &outsecs[*section])
+        .filter(|section| section.size != 0 || section.addr != 0 || bss_placed);
     let missing_data_cursor = if !lld
         && script.is_none_or(|s| s.insert().is_some())
         && !image.iter().any(|s| s.flags & bald_elf_types::SHF_WRITE != 0)

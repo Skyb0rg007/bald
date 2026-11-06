@@ -194,17 +194,14 @@ pub fn retain_reachable_reusing<'a>(
         })
         .collect();
     let mut definition_groups = Vec::with_capacity(objects.len());
-    let mut choices = bald_pe_weak::Selection::default().last_wins(!options.gnu_ld && !options.prefer_nonzero_weak);
+    let mut choices = bald_pe_weak::Selection::default()
+        .last_wins(!options.gnu_ld && !options.prefer_nonzero_weak)
+        .gnu_ld(options.gnu_ld);
     for scanned in scanned {
         let (definitions, aliases) = scanned?;
         definition_groups.push(definitions);
         for alias in aliases {
-            choices.insert_imported::<false>(
-                objects,
-                alias,
-                options.prefer_nonzero_weak,
-                (!options.gnu_ld).then_some(options.imports),
-            );
+            choices.insert_imported::<false>(objects, alias, options.prefer_nonzero_weak, Some(options.imports));
         }
     }
     let weak = choices.names;

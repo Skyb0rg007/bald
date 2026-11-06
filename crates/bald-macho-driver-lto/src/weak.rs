@@ -10,10 +10,15 @@ pub fn select(state: &mut LoadedState<'_>, session: &Session) -> Result<(FxHashS
     let order = state.input_order.as_ref();
     let mut strong = FxHashSet::default();
     let mut weak = FxHashMap::default();
+    let record = !state.dylibs.is_empty();
+    let mut defined = FxHashSet::default();
     for input in &state.bitcode {
         let position =
             order.and_then(|order| order.get(&(input.bytes().as_ptr() as usize))).copied().unwrap_or((usize::MAX, 0));
         for (name, flags) in &input.metadata(session)?.symbols {
+            if record && !matches!(flags & 0x700, 0x400 | 0x500) {
+                defined.insert(name.to_vec());
+            }
             if flags & 0x700 == 0x400 {
                 strong.insert(name.to_vec());
             }
@@ -24,12 +29,19 @@ pub fn select(state: &mut LoadedState<'_>, session: &Session) -> Result<(FxHashS
             }
         }
     }
+    if record {
+        state.lto_strong_references.extend(strong.iter().filter(|name| !defined.contains(*name)).cloned());
+        state.lto_strong_references.retain(|name| !defined.contains(name));
+    }
     for object in &mut state.objects {
         let position =
             order.and_then(|order| order.get(&(object.data.as_ptr() as usize))).copied().unwrap_or((usize::MAX, 0));
         let losers: Vec<_> = (0..object.symbols.len())
             .filter_map(|index| {
                 let symbol = object.symbols[index];
+                if record && !symbol.is_stab() && symbol.is_ext() && (!symbol.is_undef() || symbol.is_common()) {
+                    state.lto_strong_references.remove(object.sym_name(&symbol));
+                }
                 if symbol.is_ext()
                     && symbol.is_undef()
                     && !symbol.is_common()

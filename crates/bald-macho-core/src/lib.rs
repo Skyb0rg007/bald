@@ -308,6 +308,8 @@ impl HeaderOptions {
 
 #[derive(Clone)]
 pub struct MachoOpts<'a> {
+    /// Pre-codegen strong imports affect library use, not emitted dead symbols.
+    pub lto_strong_references: &'a [Vec<u8>],
     pub replan: Option<std::sync::Arc<bald_relink_reuse::Session>>,
     pub kind: OutputKind,
     pub warn_unused_dylibs: bool,

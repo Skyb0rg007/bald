@@ -364,6 +364,7 @@ fn link_inner(
         target_subtype,
         explicit_dylibs,
         lto_objects,
+        lto_strong_references,
         lto_emitted,
         missing_autolinks,
         foreign_objects,
@@ -577,6 +578,7 @@ fn link_inner(
         diagnostics.warn(format_args!("-objc_stubs_small is not supported on x86_64; using fast stubs"));
     }
     let mut options = MachoOpts {
+        lto_strong_references: &lto_strong_references,
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),
         #[cfg(unix)]
         early_output: Some(&output_file),

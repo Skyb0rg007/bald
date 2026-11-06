@@ -43,8 +43,7 @@ pub fn merge_with_usage(inputs: Vec<Input>, limits: Limits) -> Result<(Container
     if let Some(shapes) = shapes.as_mut()
         && let Some(candidates) = nominal_forwards(&mut graph, &partition, shapes)?
     {
-        // Linker-made forwards and aliases do not increase input accounting.
-        // The output budget below still charges every emitted record and name.
+        // Synthetic nodes charge only the output budget, not input accounting.
         let mut references = Some(0_usize);
         for ty in &graph.types {
             ty.kind.for_each_ref(|_| references = references.and_then(|count| count.checked_add(1)));
@@ -53,9 +52,7 @@ pub fn merge_with_usage(inputs: Vec<Input>, limits: Limits) -> Result<(Container
         let internal = Limits { max_types: graph.types.len(), max_references: references, ..limits };
         partition = bald_ctf_dedup::partition_from_shapes(&graph, internal, shapes)?;
         private = private_classes(&graph, &units, &partition);
-        // Nominal citation edges can make formerly distinct recursive tags
-        // equivalent. Fold their now-unambiguous forwards before emission.
-        // Layout conflicts skip this extra resolver and refinement entirely.
+        // Re-resolve recursive tags only when nominal citations remove their ambiguity.
         if candidates.iter().any(|&node| !private[partition.class_of[node]]) {
             resolve_forwards(&mut graph, &mut units, internal)?;
             partition = bald_ctf_dedup::partition(&graph, internal)?;
@@ -165,8 +162,7 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
     }
     Ok((graph, units, model))
 }
-/// Redirect forwards and remove their nodes before repartitioning. In particular,
-/// do not copy a large concrete definition once for each matching forward.
+/// Redirect and remove forwards without copying each matched concrete definition.
 fn resolve_forwards(graph: &mut Graph, units: &mut [Unit], limits: Limits) -> Result<()> {
     if !graph.types.iter().any(|ty| matches!(ty.kind, Kind::Forward { .. })) {
         return Ok(());
@@ -479,36 +475,35 @@ fn nominal_forwards(
                 aliases[index] = Some(replacement);
             }
             if replacement != target {
-                match &mut graph.types[node].kind {
+                let id = match &mut graph.types[node].kind {
                     Kind::Pointer(id)
                     | Kind::Typedef(id)
                     | Kind::Const(id)
                     | Kind::Volatile(id)
-                    | Kind::Restrict(id) => *id = replacement,
+                    | Kind::Restrict(id) => id,
                     Kind::Function { returns, args, .. } => {
                         if current_slot == 0 {
-                            *returns = replacement;
+                            returns
                         } else {
-                            args[current_slot - 1] = replacement;
+                            &mut args[current_slot - 1]
                         }
                     }
                     Kind::Array { element, index, .. } => {
                         if current_slot == 0 {
-                            *element = replacement;
+                            element
                         } else {
-                            *index = replacement;
+                            index
                         }
                     }
-                    Kind::Struct { members, .. } | Kind::Union { members, .. } => {
-                        members[current_slot].ty = replacement
-                    }
-                    Kind::Slice { base, .. } => *base = replacement,
+                    Kind::Struct { members, .. } | Kind::Union { members, .. } => &mut members[current_slot].ty,
+                    Kind::Slice { base, .. } => base,
                     Kind::Unknown
                     | Kind::Integer { .. }
                     | Kind::Float { .. }
                     | Kind::Enum { .. }
                     | Kind::Forward { .. } => unreachable!(),
-                }
+                };
+                *id = replacement;
                 changed = true;
             }
         }
@@ -521,8 +516,7 @@ fn nominal_forwards(
             .collect()
     }))
 }
-// CTF puts struct, union, enum tags in three distinct namespaces. Other named
-// types share a fourth namespace. Enumerators share the ordinary namespace.
+// Tag kinds have separate namespaces; enumerators share ordinary type names.
 fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<bool> {
     let count = partition.classes.len();
     let mut private = vec![false; count];
@@ -556,14 +550,20 @@ fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<
             }
         });
     }
-    if !ordinary.is_empty() {
-        // Count original source records, never linker-made nominal aliases.
-        let mut frequency = vec![0usize; count];
-        for unit in units {
-            for &node in &unit.nodes {
-                frequency[partition.class_of[node]] += 1;
-            }
+    let weighted = !ordinary.is_empty() || enums.len() > 1;
+    let mut frequency = vec![0usize; if weighted { count } else { 0 }];
+    if weighted {
+        // Source definitions and citations vote; linker-made aliases never do.
+        for &node in units.iter().flat_map(|unit| &unit.nodes) {
+            frequency[partition.class_of[node]] += 1;
+            graph.types[node].kind.for_each_ref(|id| {
+                if id.0 != 0 {
+                    frequency[partition.class_of[id.0 as usize - 1]] += 1;
+                }
+            });
         }
+    }
+    if !ordinary.is_empty() {
         for (name, classes) in ordinary {
             let mut winner = classes[0];
             for &class in &classes[1..] {
@@ -582,8 +582,10 @@ fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<
         }
     }
     propagate_private(&mut private, &reverse);
-    // Only the later colliding enum moves to a child. A previously private
-    // enum cannot claim an enumerator in the shared dictionary.
+    // The most cited enum claims its names first; source order breaks ties.
+    if enums.len() > 1 {
+        enums.sort_unstable_by_key(|&class| (std::cmp::Reverse(frequency[class]), class));
+    }
     let mut enum_conflict = false;
     for class in enums {
         if private[class] {
@@ -734,8 +736,7 @@ fn emit(
                 }
             }
         }
-        // A source child can reference a private type in its former parent.
-        // Copy the complete reachable private closure into this output child.
+        // Copy the former parent's reachable private closure into this child.
         let mut cursor = 0;
         while cursor < local.len() {
             let class = local[cursor];

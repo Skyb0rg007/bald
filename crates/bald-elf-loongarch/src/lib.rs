@@ -125,6 +125,8 @@ pub const R_LARCH_TLS_LD_PCADD_HI20: u32 = 134;
 pub const R_LARCH_TLS_LD_PCADD_LO12: u32 = 135;
 pub const R_LARCH_TLS_GD_PCADD_HI20: u32 = 136;
 pub const R_LARCH_TLS_GD_PCADD_LO12: u32 = 137;
+pub const R_LARCH_TLS_DESC_PCADD_HI20: u32 = 138;
+pub const R_LARCH_TLS_DESC_PCADD_LO12: u32 = 139;
 
 // The dynamic relocations whose number depends on the ELF class.
 pub const fn r_word(elf32: bool) -> u32 {
@@ -250,6 +252,8 @@ pub fn rtype_name(rtype: u32) -> &'static str {
         R_LARCH_TLS_LD_PCADD_LO12 => "R_LARCH_TLS_LD_PCADD_LO12",
         R_LARCH_TLS_GD_PCADD_HI20 => "R_LARCH_TLS_GD_PCADD_HI20",
         R_LARCH_TLS_GD_PCADD_LO12 => "R_LARCH_TLS_GD_PCADD_LO12",
+        R_LARCH_TLS_DESC_PCADD_HI20 => "R_LARCH_TLS_DESC_PCADD_HI20",
+        R_LARCH_TLS_DESC_PCADD_LO12 => "R_LARCH_TLS_DESC_PCADD_LO12",
         _ => "an unknown LoongArch relocation",
     }
 }

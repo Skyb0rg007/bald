@@ -28,11 +28,22 @@ pub fn local_ifuncs(
     for demand in demands {
         for &(id, kind) in &demand.imports {
             if matches!(kind, ImportKind::PltCall)
-                && !files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_ARM)
+                && !files
+                    .first()
+                    .is_some_and(|file| matches!(file.e_machine, bald_elf_types::EM_ARM | bald_elf_types::EM_PPC64))
             {
                 local.remove(&id);
             }
         }
     }
     local
+}
+/// Preserve GNU PowerPC PLT calls while rescanning local IFUNC addresses.
+pub fn retain_calls(old: &[ScanResult], new: &mut [ScanResult], local: &FxHashSet<GlobalId>) {
+    for (old, new) in old.iter().zip(new) {
+        new.imports.extend(
+            old.imports.iter().copied().filter(|(id, kind)| matches!(kind, ImportKind::PltCall) && local.contains(id)),
+        );
+        new.notoc_plt |= old.notoc_plt;
+    }
 }

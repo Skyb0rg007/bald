@@ -205,6 +205,8 @@ pub struct LoadedInputs<'link> {
     pub target_subtype: Option<i32>,
     pub explicit_dylibs: usize,
     pub lto_objects: Vec<(PathBuf, &'link [u8])>,
+    /// Strong IR imports remain resolution references even when LTO drops their caller.
+    pub lto_strong_references: Vec<Vec<u8>>,
     /// `--lto-emit-llvm`: the optimized bitcode, which is the output.
     pub lto_emitted: Option<&'link [u8]>,
     /// An auto-linked library or framework that was not found, for
@@ -244,6 +246,7 @@ pub struct LoadedState<'link> {
     pub archive_members: Vec<ArchiveMember<'link>>,
     pub bitcode: Vec<bald_llvm_lto::native::NativeInput<'link>>,
     pub lto_objects: Vec<(PathBuf, &'link [u8])>,
+    pub lto_strong_references: rustc_hash::FxHashSet<Vec<u8>>,
     /// `--lto-emit-llvm`: the optimized bitcode, which is the output.
     pub lto_emitted: Option<&'link [u8]>,
     pub bitcode_members: Vec<(String, bald_llvm_lto::native::NativeInput<'link>)>,

@@ -693,7 +693,7 @@ pub fn scan_pre(
         let local = ifunc_binding::local_ifuncs(files, resolution, opts.prepare, &preemptible, &per_file_got);
         if !local.is_empty() {
             let indices = preemptible.iter().filter(|id| !local.contains(id)).collect();
-            for id in local {
+            for &id in &local {
                 gflags[id.index()] = (gflags[id.index()] & !GF_INTERPOSABLE)
                     | if matches!(opts.arch, Arch::X86 | Arch::X86_64) || opts.arch.is_riscv() {
                         GF_INTERPOSABLE
@@ -703,7 +703,7 @@ pub fn scan_pre(
                     | bald_reloc_scan::GF_IFUNC
                     | bald_reloc_scan::GF_RELAXABLE;
             }
-            return scan_pre(
+            let mut rescanned = scan_pre(
                 files,
                 dsos,
                 resolution,
@@ -723,7 +723,11 @@ pub fn scan_pre(
                     has_ifuncs,
                     ifunc_exports,
                 }),
-            );
+            )?;
+            if opts.arch.is_ppc64() {
+                ifunc_binding::retain_calls(&per_file_got, &mut rescanned.per_file_got, &local);
+            }
+            return Ok(rescanned);
         }
     }
     if bald_layout_gnu_got_exports::enabled(

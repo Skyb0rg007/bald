@@ -266,6 +266,7 @@ pub fn prepare_timed<'a>(
         objects,
         opts.script_sections,
         &mut sections,
+        source_imports,
         one_hop,
         opts.exports.stdcall,
         (!opts.gnu_ld && opts.duplicate_weak.is_none(), opts.mingw_driver, opts.exports.filter.i386, opts.gnu_ld),

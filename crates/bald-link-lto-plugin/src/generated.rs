@@ -14,6 +14,7 @@ pub struct Metadata<'link> {
     pub ir: Option<Box<bald_lto_abi::IrFacts>>,
     /// End of the original scan, where compiler-added references are first read.
     pub library_rescan: Option<usize>,
+    pub rescan_original: bool,
     /// Names claimed IR referenced strongly.
     pub references: Vec<String>,
     /// Those names no claimed IR defines.
@@ -28,6 +29,9 @@ impl<'link> Objects<'link> {
     #[inline]
     pub fn library_rescan(&self) -> Option<usize> {
         self.metadata.as_ref().and_then(|m| m.library_rescan)
+    }
+    pub fn rescan_original(&self) -> bool {
+        self.metadata.as_ref().is_some_and(|m| m.rescan_original)
     }
     #[inline]
     pub fn references(&self) -> &[String] {

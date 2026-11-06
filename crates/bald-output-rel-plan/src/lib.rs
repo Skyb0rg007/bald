@@ -322,6 +322,7 @@ pub fn plan<'link>(
         }
     }
     let mut script_locals = false;
+    let mut forced_undefined = FxHashMap::default();
     for (index, g) in resolution.globals.iter().enumerate() {
         if !options.lld
             && g.lost_copy == bald_resolve_types::LostCopy::Strong
@@ -336,6 +337,13 @@ pub fn plan<'link>(
         {
             global_map.push(0);
             continue;
+        }
+        if !options.lld
+            && matches!(g.strong_ref, Some(bald_resolve_types::StrongReference::Forced))
+            && matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef)
+            && g.lost_copy == bald_resolve_types::LostCopy::None
+        {
+            forced_undefined.insert(index, 0u8);
         }
         let (st_info, st_other, shndx, value, size) = match g.def {
             Definition::DiscardedCommon { .. } => {
@@ -482,6 +490,23 @@ pub fn plan<'link>(
             st_value: value,
             st_size: size,
         });
+    }
+    if !forced_undefined.is_empty() {
+        for (file, object) in files.iter().enumerate() {
+            for (symbol, global) in object.symbols[object.first_global..].iter().zip(&resolution.file_globals[file]) {
+                if symbol.is_undef()
+                    && let Some(flags) = forced_undefined.get_mut(&global.index())
+                {
+                    *flags |= if symbol.binding() == STB_WEAK { 1 } else { 2 };
+                }
+            }
+        }
+        for (global, flags) in forced_undefined {
+            if flags == 1 && global_map[global] != 0 {
+                let symbol = &mut syms[global_map[global] as usize];
+                symbol.st_info = (STB_WEAK << 4) | (symbol.st_info & 15);
+            }
+        }
     }
     if script_locals || !resolution.rejected_symbols.is_empty() {
         let start = first_global as usize;

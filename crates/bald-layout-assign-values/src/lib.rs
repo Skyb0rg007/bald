@@ -60,6 +60,7 @@ pub struct GlobalResolveContext<'a, 'link> {
     alias_targets: FxHashMap<&'a [u8], (u64, u8)>,
     headers: bald_elf_reserved_symbols::headers::Policy,
     script_metadata: Option<Box<FxHashMap<GlobalId, (u8, u64)>>>,
+    script_thumb: Option<Box<FxHashSet<GlobalId>>>,
 }
 #[derive(Clone)]
 pub struct GlobalResolvePolicy<'a> {
@@ -84,6 +85,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         prep: &'a GlobalPrep,
         policy: GlobalResolvePolicy<'a>,
         deletions: &'a Deletions,
+        resolution: &Resolution<'link>,
     ) -> Self {
         let mut by_addr: Vec<(u64, u64, u32)> = layout
             .sections
@@ -109,6 +111,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             })
             .unwrap_or_default();
         Self {
+            script_thumb: (!policy.lld && prep.arch.is_arm() && !resolution.script_symbols.is_empty())
+                .then(|| Box::new(thumb_aliases(files, resolution))),
             headers: policy.headers,
             script_metadata: policy.script_metadata,
             rejected: policy.rejected,
@@ -685,6 +689,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let script_hidden =
                     !self.lld && global.visibility() == 2 && self.symbols.script_syms.contains_key(global.name);
                 let value = self.linker_value(global.name)?;
+                let value = value
+                    | u64::from(
+                        self.script_thumb
+                            .as_ref()
+                            .is_some_and(|aliases| aliases.contains(&GlobalId::from_usize_unchecked(global_index))),
+                    );
                 let stub = iplt.slots.get(&GotTarget::global(GlobalId::from_usize_unchecked(global_index)));
                 let value = stub.map_or(value, |&slot| {
                     self.prep.ifunc_address(slot, self.layout.synthetic.iplt_addr, self.layout.synthetic.igot_addr)
@@ -863,6 +873,51 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         self.resolve_general(global_index, global)
             .map(|record| record.map(|record| FastGlobalOut { symbol: record.symbol, name: record.name }))
     }
+}
+// Script expression values remain instruction addresses. Only assignments
+// carrying a function's metadata acquire its interworking bit on publication.
+fn thumb_aliases(files: &[FileRef], resolution: &Resolution<'_>) -> FxHashSet<GlobalId> {
+    let aliases: FxHashMap<_, _> = resolution
+        .script_symbols
+        .iter()
+        .filter(|symbol| symbol.sym_type == STT_FUNC)
+        .filter_map(|symbol| symbol.alias.map(|target| (symbol.global, target)))
+        .collect();
+    let mut state = FxHashMap::default();
+    let mut path = Vec::new();
+    for &start in aliases.keys() {
+        let mut current = start;
+        let thumb = loop {
+            match state.get(&current) {
+                Some(3) => break true,
+                Some(_) => break false,
+                None => {}
+            }
+            if let Some(&target) = aliases.get(&current) {
+                state.insert(current, 1u8);
+                path.push(current);
+                current = target;
+            } else {
+                break match resolution.globals[current.index()].def {
+                    Definition::Section(origin) => {
+                        let symbol = &files[origin.file.index()].symbols[origin.sym.index()];
+                        symbol.sym_type() == STT_FUNC && symbol.st_value & 1 != 0
+                    }
+                    Definition::Absolute { value, sym_type, .. } => sym_type == STT_FUNC && value & 1 != 0,
+                    Definition::LinkerDefined
+                    | Definition::Common { .. }
+                    | Definition::DiscardedCommon { .. }
+                    | Definition::Dynamic { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef => false,
+                };
+            }
+        };
+        for global in path.drain(..) {
+            state.insert(global, if thumb { 3 } else { 2 });
+        }
+    }
+    state.into_iter().filter_map(|(global, state)| (state == 3).then_some(global)).collect()
 }
 fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId> {
     let Definition::Section(origin) = global.def else {

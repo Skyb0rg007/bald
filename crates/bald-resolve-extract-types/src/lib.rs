@@ -286,6 +286,7 @@ pub struct LtoObjects<'a> {
     pub ir: Option<&'a bald_lto_abi::IrFacts>,
     /// End of the original scan, before compiler-generated references are read.
     pub library_rescan: Option<usize>,
+    pub rescan_original: bool,
     pub start: usize,
     pub count: usize,
     pub references: &'a [String],

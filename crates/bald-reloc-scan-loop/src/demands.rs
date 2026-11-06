@@ -121,6 +121,9 @@ impl Demands {
         let bound = site.interposable().filter(|_| {
             site.flags() & (bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_RELAXABLE)
                 != (bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_RELAXABLE)
+                // GNU's protected ARM/s390 IFUNC exports still bind GOT
+                // addresses through GLOB_DAT, even though calls bind locally.
+                || matches!(site.cx.obj.e_machine, bald_elf_types::EM_ARM | bald_elf_types::EM_S390)
         });
         self.slot(GotEntry::Addr(site.got_target()), bound, ImportKind::Got);
     }

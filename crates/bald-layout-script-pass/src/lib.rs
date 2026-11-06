@@ -360,6 +360,7 @@ pub fn assign(
         );
         if sc.default_precedes && relro_phdr && pass.relro.is_none() {
             pass.relro = default_relro.map(|(start, end)| RelroBounds {
+                data_start: start,
                 start,
                 content_end: end,
                 prefix_end: end,

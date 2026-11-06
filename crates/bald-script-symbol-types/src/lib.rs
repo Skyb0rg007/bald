@@ -93,6 +93,7 @@ fn script_symbols_observed(
         script.overrides().segment(name)
     });
     let mut symbols = Vec::new();
+    let alias_values = std::cell::OnceCell::new();
     for (index, &(name, expr)) in assigned.iter().enumerate() {
         let Some(global) = resolution.lookup_idx(name) else {
             continue;
@@ -125,9 +126,23 @@ fn script_symbols_observed(
         {
             // GNU ld copies the rest of a bare symbol's st_other too
             // (ppc64's local entry); ld.lld does not.
-            let alias = match expr {
-                Expr::Sym(target) if !ld_lld && target != name => resolution.lookup_idx(target),
-                _ => None,
+            let mut value = expr;
+            let alias = loop {
+                match value {
+                    Expr::Sym(target) if !ld_lld && target != name => break resolution.lookup_idx(target),
+                    Expr::Cond(c, a, b) if !ld_lld => {
+                        let assignments = alias_values
+                            .get_or_init(|| condition::Assignments::new(&assigned, files, resolution, false));
+                        let defined = |name: &[u8]| assignments.defined(name, index, resolution);
+                        let assigned = |name: &[u8]| assignments.value(name, index);
+                        value = match condition::value(c, files, resolution, &defined, &assigned, false) {
+                            Some(0) => b,
+                            Some(_) => a,
+                            None => break None,
+                        };
+                    }
+                    _ => break None,
+                }
             };
             symbols.push(ScriptSymbol { global, sym_type, section, alias });
         }

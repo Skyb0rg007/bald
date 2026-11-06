@@ -117,6 +117,14 @@ impl RelocScan for S390x {
             R_390_PC64
                 if pic
                     && s.flags() & bald_reloc_scan::GF_RELAXABLE == 0
+                    // LLD's PIE uses a copy or canonical PLT for read-only
+                    // words under -z text; the general PC-relative arm below
+                    // requests that address instead of a loader-written word.
+                    && !(s.cx.common.lld
+                        && !shared
+                        && !s.cx.common.notext_words
+                        && s.flags() & bald_reloc_scan::GF_DYNAMIC != 0
+                        && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_WRITE == 0)
                     && let Some(global) = s.interposable() =>
             {
                 out.loader_word(s, global);

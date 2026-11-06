@@ -75,7 +75,7 @@ fn order_sections(
         if !opts.lld
             && opts.now
             && osec.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC | SHF_WRITE
-            && matches!(osec.name.as_ref(), b".igot" | b".igot.plt")
+            && matches!(osec.name.as_ref(), b".igot" | b".igot.plt" | b".iplt")
         {
             osec.rank = 34;
         }

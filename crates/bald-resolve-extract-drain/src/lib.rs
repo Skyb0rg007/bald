@@ -364,6 +364,7 @@ where
                 && let Some(later) = later_provider(members, order, entry, extracted)
             {
                 entry.member = MemberIndex::new(later);
+                entry.blocked = order.blocks(later, extracted);
                 next_sweep = sweep;
             }
             wait(&mut pending, &mut passed, live, (next, next_sweep), entry.target(), position);

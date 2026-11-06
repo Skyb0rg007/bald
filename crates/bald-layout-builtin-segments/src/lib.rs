@@ -89,7 +89,6 @@ pub fn empty_rodata_start_ignored(
         })
         .is_some_and(|s| s.flags & SHF_WRITE == 0)
 }
-
 pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
     flags & SHF_TLS != 0
         || matches!(
@@ -107,7 +106,9 @@ pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
                 | b".data.rel.ro"
                 | b".bss.rel.ro"
         )
-        || (now && (name == b".got.plt" || (name == b".plt" && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
+        || (now
+            && (name == b".got.plt"
+                || (matches!(name, b".plt" | b".iplt") && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
 }
 pub fn in_relro(section: &OutputSection, now: bool) -> bool {
     in_relro_for(section, now, false)

@@ -181,6 +181,8 @@ pub fn load<'link>(
     }
 
     attach_copy_hashes(input_context, &mut state.objects);
+    let mut lto_strong_references: Vec<_> = state.lto_strong_references.into_iter().collect();
+    lto_strong_references.sort_unstable();
     Ok(LoadedInputs {
         paths: paths.into_iter().map(|(path, _, _, _)| path).collect(),
         duplicate_archives,
@@ -191,6 +193,7 @@ pub fn load<'link>(
         target_subtype: target.1,
         explicit_dylibs,
         lto_objects: state.lto_objects,
+        lto_strong_references,
         lto_emitted: state.lto_emitted,
         missing_autolinks,
         foreign_objects,

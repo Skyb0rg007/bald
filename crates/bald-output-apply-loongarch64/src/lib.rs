@@ -15,14 +15,15 @@ use bald_elf_loongarch::{
     R_LARCH_PCALA_LO12, R_LARCH_PCALA64_HI12, R_LARCH_PCALA64_LO20, R_LARCH_PCREL20_S2, R_LARCH_RELAX,
     R_LARCH_SUB_ULEB128, R_LARCH_SUB6, R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64,
     R_LARCH_TLS_DESC_CALL, R_LARCH_TLS_DESC_LD, R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12,
-    R_LARCH_TLS_DESC_PCREL20_S2, R_LARCH_TLS_DESC64_PC_HI12, R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32,
-    R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20,
-    R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2, R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12,
-    R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12, R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_IE64_HI12,
-    R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12, R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20,
-    R_LARCH_TLS_LD_PC_HI20, R_LARCH_TLS_LD_PCADD_HI20, R_LARCH_TLS_LD_PCREL20_S2, R_LARCH_TLS_LE_ADD_R,
-    R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R, R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12,
-    R_LARCH_TLS_LE64_LO20, d5k16, d10k16, hi20, higher20, highest12, is_jirl, j20, k12, k16, rd, rtype_name, with_rj,
+    R_LARCH_TLS_DESC_PCADD_HI20, R_LARCH_TLS_DESC_PCADD_LO12, R_LARCH_TLS_DESC_PCREL20_S2, R_LARCH_TLS_DESC64_PC_HI12,
+    R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32, R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20,
+    R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_GD_PCREL20_S2, R_LARCH_TLS_IE_HI20,
+    R_LARCH_TLS_IE_LO12, R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12, R_LARCH_TLS_IE_PCADD_HI20,
+    R_LARCH_TLS_IE64_HI12, R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12, R_LARCH_TLS_IE64_PC_LO20,
+    R_LARCH_TLS_LD_HI20, R_LARCH_TLS_LD_PC_HI20, R_LARCH_TLS_LD_PCADD_HI20, R_LARCH_TLS_LD_PCREL20_S2,
+    R_LARCH_TLS_LE_ADD_R, R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R, R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R,
+    R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20, d5k16, d10k16, hi20, higher20, highest12, is_jirl, j20, k12, k16, rd,
+    rtype_name, with_rj,
 };
 use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION, STT_TLS};
 use bald_got_types::{GotEntry, GotTarget};
@@ -153,7 +154,7 @@ fn pcadd_high<'a>(
             .iter()
             .enumerate()
             .filter(|(_, r)| {
-                (R_LARCH_PCADD_HI20..=R_LARCH_TLS_GD_PCADD_HI20).contains(&r.rtype()) && r.rtype() & 1 == 0
+                (R_LARCH_PCADD_HI20..=R_LARCH_TLS_DESC_PCADD_HI20).contains(&r.rtype()) && r.rtype() & 1 == 0
             })
             .map(|(i, r)| (r.r_offset, i))
             .collect()
@@ -244,7 +245,7 @@ pub fn apply_section<'link>(
         i += 1;
         let rtype = site.rtype();
         let high;
-        let rela = if (R_LARCH_PCADD_LO12..=R_LARCH_TLS_GD_PCADD_LO12).contains(&rtype) && rtype & 1 != 0 {
+        let rela = if (R_LARCH_PCADD_LO12..=R_LARCH_TLS_DESC_PCADD_LO12).contains(&rtype) && rtype & 1 != 0 {
             high = pcadd_high(obj, shndx, relas, site, &mut pcadd_pairs)?;
             &high
         } else {
@@ -487,7 +488,10 @@ pub fn apply_section<'link>(
                 write32(dst, off + 4, k12(ADDI_D | (r << 5) | r, sa));
                 i += 3;
             }
-            R_LARCH_PCADD_HI20..=R_LARCH_TLS_GD_PCADD_LO12 => {
+            // A relaxed descriptor is materialized by the load/call slots;
+            // its address-building pair no longer carries a value.
+            R_LARCH_TLS_DESC_PCADD_HI20 | R_LARCH_TLS_DESC_PCADD_LO12 if desc() != TlsDescForm::Descriptor => {}
+            R_LARCH_PCADD_HI20..=R_LARCH_TLS_DESC_PCADD_LO12 => {
                 let target = match rela.rtype() {
                     R_LARCH_GOT_PCADD_HI20 => got_entry(sym)?.wrapping_add_signed(a),
                     R_LARCH_TLS_IE_PCADD_HI20 => {
@@ -500,6 +504,7 @@ pub fn apply_section<'link>(
                         (layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?).wrapping_add_signed(a)
                     }
                     R_LARCH_TLS_GD_PCADD_HI20 => slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a),
+                    R_LARCH_TLS_DESC_PCADD_HI20 => slot(sym, GotEntry::TlsDesc)?.wrapping_add_signed(a),
                     _ => sa,
                 };
                 let high_offset = dels.map_or(rela.r_offset, |d| d.remap(rela.r_offset));

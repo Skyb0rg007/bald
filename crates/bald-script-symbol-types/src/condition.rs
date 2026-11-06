@@ -91,6 +91,16 @@ impl<'a> Assignments<'a> {
     pub(super) fn value(&self, name: &[u8], index: usize) -> Option<Option<u64>> {
         self.target(name, index).map(|target| self.values[target])
     }
+    pub(super) fn defined(&self, name: &[u8], index: usize, resolution: &Resolution<'_>) -> bool {
+        self.history.get(name).map_or_else(
+            || {
+                resolution
+                    .lookup(name)
+                    .is_some_and(|g| !matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef))
+            },
+            |history| history[0] < index,
+        )
+    }
 }
 
 struct Condition<'a, 'link> {

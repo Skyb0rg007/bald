@@ -177,7 +177,7 @@ impl<'a, 'link> Calls<'a, 'link> {
         let notoc = matches!(rela.rtype(), R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC);
         let flags = self.flags(file, obj, sym);
         let symbol = &obj.symbols[sym];
-        let plt = (flags & GF_INTERPOSABLE != 0)
+        let plt = (flags & (GF_INTERPOSABLE | GF_IFUNC) != 0)
             .then(|| {
                 let plt = self.plt?;
                 let slot = plt.map.get(&self.global(file, obj, sym)?)?;

@@ -45,6 +45,7 @@ pub struct Prepared<'link> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub lto_strong_references: &'a [Vec<u8>],
     pub sectcreate: &'a [(String, String, Vec<u8>)],
     pub kind: OutputKind,
     pub entry: &'a str,
@@ -301,6 +302,21 @@ pub fn prepare<'link>(
                 || import_aliases.contains_key(&id)
         }) {
             anyhow::bail!("undefined symbol {name}, referenced from -exported_symbol(s_list)");
+        }
+    }
+    for name in opts.lto_strong_references {
+        if let Some(id) = names.find(name) {
+            let id = import_aliases.get(&id).copied().unwrap_or(id);
+            resolved_imports.push(id);
+            let forced_weak = dylib_plan
+                .import_ordinal
+                .get(&id)
+                .filter(|ordinal| ordinal.raw() > 0)
+                .and_then(|ordinal| dylib_plan.uses.get(ordinal.raw() as usize - 1))
+                .is_some_and(|usage| usage.weak);
+            if !forced_weak {
+                weak_imports.remove(&id);
+            }
         }
     }
     // Aliases have remapped object names, and native definitions/commons

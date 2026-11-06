@@ -44,6 +44,7 @@ pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
     script: Option<&'a bald_script_sections::Sections>,
     sections: &mut SectionPlan<'a>,
+    imports: &[ShortImport],
     one_hop: Option<OneHop<'_>>,
     stdcall: bald_pe_write_types::StdcallExports,
     (prefer_nonzero_weak, mingw_driver, leading_underscore, gnu_ld): (bool, bool, bool, bool),
@@ -85,10 +86,9 @@ pub fn plan<'a>(
         }
     }
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
-    let mut choices = bald_pe_weak::Selection::default().last_wins(!gnu_ld && !prefer_nonzero_weak);
-    let imported = one_hop.filter(|_| !gnu_ld).map(|hop| hop.imports);
+    let mut choices = bald_pe_weak::Selection::default().last_wins(!gnu_ld && !prefer_nonzero_weak).gnu_ld(gnu_ld);
     for (oi, _) in objects.iter().enumerate() {
-        choices.add_object::<true>(objects, oi, prefer_nonzero_weak, imported)?;
+        choices.add_object::<true>(objects, oi, prefer_nonzero_weak, Some(imports))?;
     }
     let weak_aliases = choices.ordered;
     let local_weak = choices.local;

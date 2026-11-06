@@ -525,6 +525,8 @@ pub struct ScriptLayoutInputs<'a> {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RelroBounds {
+    /// DATA_SEGMENT_ALIGN's cursor, before intervening dot assignments.
+    pub data_start: u64,
     pub start: u64,
     pub content_end: u64,
     pub prefix_end: u64,
