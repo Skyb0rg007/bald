@@ -678,6 +678,7 @@ fn non_pie_file_symbolic(
 ) -> Result<Vec<Symbolic>> {
     let mut symbolic = Vec::new();
     let words = (dynamic.preemptible, layout.global_flags);
+    let fixed_ifunc64 = layout.arch == Arch::X86_64 && !layout.iplt.keys.is_empty();
     for &site in &layout.abs64_sites[file_index] {
         let section_index = site.section().index();
         let placement = &layout.placements[file_index][section_index];
@@ -685,17 +686,26 @@ fn non_pie_file_symbolic(
         let relas = object.relas_for(section_index)?;
         let relocation = &relas.at(site.relocation().index());
         let target = InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
-        if layout.arch == Arch::Ppc64V1
+        if (layout.arch == Arch::Ppc64V1 || fixed_ifunc64 && relocation.rtype() == bald_elf_types::R_X86_64_64)
             && relocation.r_addend == 0
             && let Some(ifunc) =
                 bald_reloc::irelative_site(object, resolution, (layout.global_flags, Some(layout.iplt)), target)
         {
-            let slot = layout.iplt.slots.get(&ifunc).internal_context("missing ELFv1 IFUNC word resolver")?;
+            let slot = layout.iplt.slots.get(&ifunc).internal_context("missing IFUNC word resolver")?;
+            let offset = if fixed_ifunc64 {
+                let offset = layout.deletions.remap(
+                    InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
+                    relocation.r_offset,
+                );
+                legacy::offset(object, section_index, &output_section.name, offset)?
+            } else {
+                relocation.r_offset
+            };
             symbolic.push((
-                output_section.addr + placement.offset + relocation.r_offset,
+                output_section.addr + placement.offset + offset,
                 u32::MAX,
-                bald_elf_ppc64::R_PPC64_IRELATIVE,
-                layout.iplt_resolvers[slot.index()] as i64,
+                r_irelative(layout.arch),
+                *layout.iplt_resolvers.get(slot.index()).internal_context("missing IFUNC word resolver")? as i64,
             ));
             continue;
         }

@@ -279,7 +279,7 @@ pub fn got_address_site(arch: Arch, rtype: u32) -> bool {
     (arch == Arch::X86 && rtype == bald_elf_types::R_386_TLS_IE)
         || arch == Arch::S390x && matches!(rtype, bald_elf_s390x::R_390_TLS_IE32 | bald_elf_s390x::R_390_TLS_IE64)
 }
-/// This image's own IFUNC: a PIC x86 address word takes the resolver's
+/// This image's own non-canonical IFUNC: an address word takes the resolver's
 /// answer from an IRELATIVE record, and a GOT reference reuses its `.igot`
 /// slot. This keeps function addresses equal across aliases and modules.
 #[inline]
@@ -297,6 +297,7 @@ pub fn irelative_site(
         (flags & GF_IFUNC != 0
             && flags & GF_BASE_REL != 0
             && flags & GF_INTERPOSABLE == 0
+            && !iplt.is_some_and(|table| table.canonical.contains(&GotTarget::global(gidx)))
             && (obj.e_machine != bald_elf_types::EM_ARM
                 || iplt.is_some_and(|table| table.resolver_words.contains(&GotTarget::global(gidx)))))
         .then(|| GotTarget::global(gidx))

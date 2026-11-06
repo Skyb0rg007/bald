@@ -90,6 +90,8 @@ const I386: Target = Target { gcc: "gcc", cflags: &["-m32"], qemu: None };
 const ARM: Target =
     Target { gcc: "arm-linux-gnueabihf-gcc", cflags: &[], qemu: Some(("qemu-arm-static", "/usr/arm-linux-gnueabihf")) };
 const X86_64: Target = Target { gcc: "gcc", cflags: &[], qemu: None };
+const RISCV64: Target =
+    Target { gcc: "riscv64-linux-gnu-gcc", cflags: &[], qemu: Some(("qemu-riscv64", "/usr/riscv64-linux-gnu")) };
 
 /// A `-Bsymbolic-functions` library defining an exported IFUNC `f`, a data
 /// word naming it, a GOT load of it and (with `call`) a call to it; the PIE
@@ -174,6 +176,15 @@ fn i386_gnu_bsymbolic_functions_data_word_naming_ifunc_stays_symbolic() {
         "GNU ld keeps an i386 data word naming an exported IFUNC symbolic under -Bsymbolic-functions \
          (R_386_32, so the program's f interposes); bald writes R_386_IRELATIVE"
     );
+}
+
+/// GNU keeps the RISC-V data word interposable while its GOT uses the local resolver.
+#[test]
+fn riscv64_gnu_bsymbolic_functions_data_word_and_got_keep_distinct_bindings() {
+    if !RISCV64.usable() {
+        return;
+    }
+    assert_eq!(bsymbolic_functions_ifunc(&RISCV64, false), "call=0 tab=7 code=2\n");
 }
 
 /// Severity: runtime. Input: compiler-generated (gcc `-O2 -fPIC` armhf
