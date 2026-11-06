@@ -175,19 +175,6 @@ pub fn transfer<'a>(
     }
 }
 
-/// Capture real-name binding for LLD duplicate diagnostics.
-pub fn real_bindings(files: &[FileRef], wrap: &[String]) -> rustc_hash::FxHashMap<Vec<u8>, bool> {
-    let mut bindings = rustc_hash::FxHashMap::default();
-    if wrap.is_empty() {
-        return bindings;
-    }
-    let wrapped: rustc_hash::FxHashSet<&[u8]> = wrap.iter().map(|n| n.as_bytes()).collect();
-    for (original, strong) in real_references(files, &wrapped).into_iter().flatten() {
-        *bindings.entry(original.to_vec()).or_insert(false) |= strong;
-    }
-    bindings
-}
-
 /// Each input's undefined `__real_` references to a wrapped name, in symbol
 /// order: (original name, whether the reference is strong). Inputs are
 /// scanned in parallel; matches are rare, so callers merge them serially.

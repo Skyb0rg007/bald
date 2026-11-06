@@ -52,15 +52,12 @@ impl NameSketches {
 /// Occurrences stay in symbol order within a bucket and shards visit files
 /// in command-line order, so the resolution outcome is bit-for-bit
 /// identical to a single-list scan.
-/// Symbols ahead of the --wrap rename scan whose names are fetched.
-const WRAP_NAME_AHEAD: usize = 8;
 pub fn resolve_phase1<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     wrap: &[String],
     lld: bool,
 ) -> Result<Phase1<'link>> {
-    let real_bindings = bald_resolve_wrap_metadata::real_bindings(files, wrap);
     let name_hash_keys = storage.name_hash().keys();
     // --wrap: redirect *undefined references* only. `sym` -> `__wrap_sym`,
     // `__real_sym` -> `sym`. Definitions keep their own names, so the
@@ -68,6 +65,8 @@ pub fn resolve_phase1<'link>(
     // normally. LinkStorage retains the derived names for the symbol-name
     // lifetime.
     let wrap_rename = build_wrap_rename_mode(storage, wrap, lld);
+    // Sampled candidates only: the exact lookup below confirms the name.
+    let renamed = bald_name_routes::Routes::new(wrap_rename.iter().map(|(name, _)| (*name, 0)));
     // Establish representation bounds before the parallel counting/scatter.
     u32::try_from(files.len()).map_err(|e| int_context(e, "regular input-file count exceeds u32"))?;
     let mut occurrences = 0usize;
@@ -123,18 +122,12 @@ pub fn resolve_phase1<'link>(
             let mut counts = [0u32; NSHARDS];
             for (i, m) in metas.iter().enumerate() {
                 let sym_idx = fg + i;
-                // Each undefined name is hashed for the rename lookup;
-                // fetch it a few symbols ahead from the cold strtab.
-                if let Some(ahead) = obj.symbols.get(sym_idx + WRAP_NAME_AHEAD)
-                    && ahead.is_undef()
-                    && let Some(byte) = obj.strtab.get(ahead.st_name as usize)
-                {
-                    prefetch_read(byte);
-                }
-                let sym = &obj.symbols[sym_idx];
                 let mut hash = m.h;
                 let mut confirm = m.c;
-                if sym.is_undef() && m.len != 0 {
+                // The parse-time length and route sample reject nearly every
+                // name before its symbol or strtab line is read.
+                if m.len != 0 && renamed.sampled(m.len, m.h) && obj.symbols[sym_idx].is_undef() {
+                    let sym = &obj.symbols[sym_idx];
                     // SAFETY: a non-zero `m.len` means parse reached the
                     // scanning path in `c_str_hash2`, so `st_name` is inside
                     // `strtab` and the NUL scan bounded the length by the
@@ -187,7 +180,20 @@ pub fn resolve_phase1<'link>(
     } else {
         files.par_iter().map(collect_occurrences).collect()
     };
-    let (per_file, wrapped) = per_file.into_iter().unzip();
+    let (per_file, wrapped): (Vec<_>, Vec<Vec<WrappedOccurrence>>) = per_file.into_iter().unzip();
+    // Every undefined `__real_` spelling of a wrapped name was renamed above.
+    let originals: rustc_hash::FxHashSet<&[u8]> = wrap.iter().map(|name| name.as_bytes()).collect();
+    let mut real_bindings = rustc_hash::FxHashMap::default();
+    for (obj, renamed) in files.iter().zip(&wrapped) {
+        for occurrence in renamed {
+            let symbol = &obj.symbols[occurrence.sym as usize];
+            if let Some(original) = obj.sym_name(symbol).strip_prefix(b"__real_")
+                && originals.contains(original)
+            {
+                *real_bindings.entry(original.to_vec()).or_insert(false) |= symbol.binding() != STB_WEAK;
+            }
+        }
+    }
     let distinct = sketches.map(NameSketches::estimates);
     Ok(Phase1 { per_file, wrapped, distinct, real_bindings })
 }

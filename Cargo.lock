@@ -15201,12 +15201,12 @@ dependencies = [
  "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
+ "bald-name-routes",
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-shard-state",
  "bald-resolve-types",
- "bald-resolve-wrap-metadata",
  "rustc-hash",
  "tempfile",
 ]

@@ -21,6 +21,14 @@ impl Routes {
         Self { rows, lengths, long }
     }
 
+    /// Whether some name has length `len` and route sample `route`: a
+    /// candidate the caller confirms by name.
+    #[inline]
+    pub fn sampled(&self, len: u32, route: u64) -> bool {
+        (self.long || self.lengths & 1u64.checked_shl(len).unwrap_or(0) != 0)
+            && self.rows.iter().any(|&(row_len, row_route, ..)| row_len == len && row_route == route)
+    }
+
     /// The value of the name with length `len` and route sample `route`,
     /// confirmed against `name`, which is read only for a sampled match.
     #[inline]
@@ -49,6 +57,8 @@ mod tests {
         assert_eq!(find(&long), Some(9));
         assert_eq!(find(b"mallod"), None);
         assert_eq!(find(b"free"), None);
+        assert!(routes.sampled(6, bald_input_name::name_bytes_hash(b"malloc")));
+        assert!(!routes.sampled(6, bald_input_name::name_bytes_hash(b"mallod")));
         assert_eq!(routes.find(6, bald_input_name::name_bytes_hash(b"malloc"), || b"mallod"), None);
     }
 }
