@@ -549,6 +549,9 @@ pub struct ObjectFile<'link> {
     /// (`sh_type >= 0x8000_0000`), which LLD rejects even when discarded.
     /// Without one, checks may skip discarded headers unread.
     pub unknown_alloc_type: bool,
+    /// The SHF_LINK_ORDER sections, in index order: link-order passes visit
+    /// only these instead of every (cold) header.
+    pub link_order_sections: &'link [u32],
     /// Per global symbol, a defined one's version-script class code from
     /// the storage's name classifier (0 unknown); empty without one.
     pub version_codes: &'link [u32],
@@ -811,7 +814,7 @@ pub enum LoadedFile<'link> {
 }
 const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<LoadedFile<'static>>()];
 #[cfg(target_pointer_width = "64")]
-const _: [(); 376] = [(); std::mem::size_of::<ObjectFile<'static>>()];
+const _: [(); 392] = [(); std::mem::size_of::<ObjectFile<'static>>()];
 
 /// An input unit produced by path expansion. Expansion is the pass that has
 /// every input's bytes hot in cache (it just read them), so it also does the

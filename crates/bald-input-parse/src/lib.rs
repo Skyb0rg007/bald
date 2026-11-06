@@ -704,6 +704,7 @@ fn object_parse_impl<'link>(
     let gc_names = storage.gc_names_enabled();
     let mut may_have_link_order = false;
     let mut unknown_alloc_type = false;
+    let mut link_order_sections = Vec::new();
     let mut name_flags = bald_section_class::features::NameFlags::new(headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU)
         .with_gnu_warnings(scan.may_have_gnu_warning)
         .with_gcc_ir(scan.has_lto);
@@ -716,7 +717,10 @@ fn object_parse_impl<'link>(
         }
         name_flags.note_ctf(length.get() == Some(4) && name_at(headers.shstrtab, shdr.sh_name).starts_with(b".ctf\0"));
         *class = SectionClass::of(shdr);
-        may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
+        if shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0 {
+            may_have_link_order = true;
+            link_order_sections.push(index as u32);
+        }
         unknown_alloc_type |= shdr.sh_type >= 0x8000_0000 && shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0;
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
@@ -805,6 +809,7 @@ fn object_parse_impl<'link>(
             has_merge_symbol: symbols.has_merge_symbol,
             may_have_link_order,
             unknown_alloc_type,
+            link_order_sections: storage.with_arena(|arena| &*arena.copy_slice(&link_order_sections)),
             version_codes,
             versioned_globals,
             decompressed,

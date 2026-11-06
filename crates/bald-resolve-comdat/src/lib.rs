@@ -151,7 +151,11 @@ fn drop_link_order_dependents(
         let Some(mask) = mask.as_mut().filter(|_| obj.may_have_link_order) else {
             return;
         };
-        for (si, shdr) in obj.sections.iter().enumerate() {
+        // Parse listed the link-order sections; synthetic objects list none.
+        let listed = obj.link_order_sections.iter().map(|&si| si as usize);
+        let all = obj.link_order_sections.is_empty().then_some(0..obj.sections.len()).into_iter().flatten();
+        for si in listed.chain(all) {
+            let shdr = &obj.sections[si];
             if shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
                 && mask.get(shdr.sh_link as usize).is_some_and(|&lost| lost)
             {
