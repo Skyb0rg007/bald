@@ -164,12 +164,15 @@ impl<'view, 'link> SharedPlt<'view, 'link> {
     #[inline]
     pub fn entry(&self, outsecs: &[OutputSection], file: usize, global: usize) -> Option<u64> {
         let global = self.resolution.file_globals[file][global];
+        // Few globals have PLT entries: ask the small map before reading the
+        // (cold, scattered) global for every branch.
+        let entry = self.dynamic.plt_addr(outsecs, global)?;
         if !matches!(self.resolution.globals[global.index()].def, Definition::Dynamic { .. })
             && !(self.shared && self.dynamic.metadata.preemptible.contains(&global))
         {
             return None;
         }
-        self.dynamic.plt_addr(outsecs, global)
+        Some(entry)
     }
 }
 

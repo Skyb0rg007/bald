@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-section-hints = { path = "../bald-section-hints" }
 bald-memory-advice = { path = "../bald-memory-advice" }
 bald-elf-relink = { path = "../bald-elf-relink" }
 bald-relink-artifact = { path = "../bald-relink-artifact" }

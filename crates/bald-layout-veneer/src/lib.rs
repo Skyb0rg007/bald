@@ -313,13 +313,10 @@ fn plan_spaced(
     if u32::try_from(total).is_err() {
         return Err(bald_error::unsupported("more than 4 billion aarch64 branch relocations"));
     }
+    // Calls keep file-relative indices; binning adds each file's base.
     let by_file: Vec<Vec<Call>> = walked
         .into_par_iter()
-        .zip(&bases)
-        .map(|(mut walk, &base)| {
-            for call in &mut walk.far {
-                call.index += base as u32;
-            }
+        .map(|mut walk| {
             if layout.arm.is_some() {
                 walk.far.retain(|call| !call.in_reach(spacing - (spacing >> 3)));
             }
@@ -351,7 +348,7 @@ fn plan_spaced(
     let mut groups = Vec::new();
     let mut unwind = Vec::new();
     let mut sections = Vec::new();
-    let bins = bald_veneer_bins::Bins::new(&by_file, &outputs, layout.outsecs);
+    let bins = bald_veneer_bins::Bins::new(&by_file, &bases, &outputs, layout.outsecs);
     for output in outputs {
         let osec = &layout.outsecs[output];
         let mut section = IslandSection {
@@ -695,7 +692,8 @@ fn far_parts(
                     if call.in_reach(range) {
                         continue;
                     }
-                    let planned = plan.routes[call.index as usize];
+                    // Planned calls keep file-relative indices.
+                    let planned = plan.routes[call.index as usize + plan.bases[file_idx]];
                     if planned == 0 && plan.skipped_near {
                         return Ok(None);
                     }

@@ -20,7 +20,15 @@ pub struct ParsePolicy {
     /// The link's name classifier (its version script's), applied to each
     /// defined global while parse has its name in cache.
     pub name_classes: OnceLock<NameClassifier>,
+    /// The link's section placement classifier, applied to each named
+    /// section while parse has its header and name in cache, with the
+    /// keep-text-prefix setting it was built for.
+    pub section_hints: OnceLock<(bool, SectionHinter)>,
 }
+
+/// A section's placement hint from its header, name, machine and file name
+/// (see `bald_section_hints`); zero asks the full classification.
+pub type SectionHinter = Box<dyn Fn(&bald_elf_abi::Shdr, &[u8], u16, &str) -> u32 + Send + Sync>;
 
 /// A name's version-script class as a nonzero code (see `bald_version_script`).
 pub type NameClassifier = Box<dyn Fn(&[u8]) -> u32 + Send + Sync>;

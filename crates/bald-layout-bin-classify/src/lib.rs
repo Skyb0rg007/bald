@@ -2,8 +2,9 @@
 pub mod gnu_text;
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
-use bald_elf_section_contracts::{ContractOptions, FileContracts, NameKind, contract};
+use bald_elf_section_contracts::{Contract, ContractOptions, FileContracts, NameKind, contract};
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_NOBITS};
+use bald_input_policy::warnings::Sections as WarningSections;
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_chunks::ChunkId;
@@ -11,8 +12,9 @@ use bald_layout_bin_chunks::lookup::ChunkLookup;
 use bald_layout_bin_chunks::names::{NameKey, NameLookup};
 use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 use bald_layout_bin_names::{
-    DebugOutput, OrphanNaming, classified_name, decompressed_debug_suffix, incremental_pad_eligible, incremental_slot,
-    is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section, scripted_orphan_name,
+    DebugOutput, OrphanNaming, SectionDisposition, classified_name, decompressed_debug_suffix,
+    incremental_pad_eligible, incremental_slot, is_eh_frame_section, is_gnu_property_section,
+    is_riscv_attributes_section, scripted_orphan_name, section_disposition_in,
 };
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;
@@ -308,6 +310,16 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         Packed(&'a mut [std::mem::MaybeUninit<u32>]),
         Wide(&'a mut [std::mem::MaybeUninit<u64>]),
     }
+    impl ActiveBuffer<'_> {
+        fn push(&mut self, active_n: &mut usize, shndx: usize, class: PreSec) {
+            let code = class.packed();
+            match self {
+                ActiveBuffer::Packed(buf) => _ = buf[*active_n].write(((shndx as u32) << 8) | code as u32),
+                ActiveBuffer::Wide(buf) => _ = buf[*active_n].write(((shndx as u64) << 8) | code as u64),
+            }
+            *active_n += 1;
+        }
+    }
     let mut active_buf = storage.with_arena(|arena| {
         if obj.sections.len() <= PACKED_SECTION_LIMIT {
             ActiveBuffer::Packed(arena.slice_uninit(obj.sections.len()))
@@ -334,26 +346,47 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         keep_text_prefix: naming.keep_text_prefix,
         merge_sections: naming.merge_sections,
     };
+    // Parse-time hints decide ordinary sections without their headers.
+    let hints = (naming.lld && script.is_none() && !naming.relocatable && obj.place_hints.len() == obj.sections.len())
+        .then_some(obj.place_hints)
+        .filter(|_| storage.section_hinter().is_some_and(|(keep, _)| *keep == naming.keep_text_prefix));
+    let unhinted = |shndx: usize| hints.is_none_or(|hints| hints.get(shndx).is_none_or(|&hint| hint == 0));
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         // The parse touched these headers and names long ago: fetch the
         // header 16 sections ahead and, once it is cached, the name 8 ahead.
-        // COMDAT losers' headers are never read: skip fetching them.
+        // COMDAT losers' and hinted sections' headers are never read.
         if ahead_on
             && let Some(ahead) = obj.sections.get(shndx + 16)
             && !comdat_mask.is_some_and(|m| m[shndx + 16])
+            && unhinted(shndx + 16)
         {
             prefetch_read(ahead);
+        }
+        let discarded = comdat_mask.is_some_and(|m| m[shndx]);
+        if let Some(hinted) =
+            hints.and_then(|hints| bald_section_hints::Hinted::of(hints[shndx])).filter(|_| !discarded)
+        {
+            debug_assert!(hint_agrees(obj, shndx, hinted, (strip_debug, naming), contract_options));
+            if let Some(contracts) = &mut contracts {
+                contracts.add(Contract::Kind(hinted.output, bald_elf_section_contracts::plain_kind(hinted.tls)));
+            }
+            if hinted.placed(strip_debug) {
+                let ni = oname_lookup.intern(&mut onames, hinted.output, ContribRank::ORPHAN);
+                let place = PreSec::Place(if ni >= PLACE_OVERFLOW as usize { PLACE_OVERFLOW } else { ni as u8 });
+                active_buf.push(&mut active_n, shndx, place);
+            }
+            continue;
         }
         if ahead_on
             && let Some(ahead) = obj.sections.get(shndx + 8)
             && obj.sec_class.get(shndx + 8).is_some_and(|class| class.named())
             && !comdat_mask.is_some_and(|m| m[shndx + 8])
+            && unhinted(shndx + 8)
             && let Some(name) = obj.shstrtab.get(ahead.sh_name as usize)
         {
             prefetch_read(name);
         }
         if let Some(contracts) = &mut contracts {
-            let discarded = comdat_mask.is_some_and(|m| m[shndx]);
             contracts.add(contract(obj, shndx, discarded, contract_options));
         }
         // These types are never placed, and their names are deliberately
@@ -441,16 +474,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             let ni = oname_lookup.intern(&mut onames, oname, rank);
             PreSec::Place(if ni >= PLACE_OVERFLOW as usize { PLACE_OVERFLOW } else { ni as u8 })
         };
-        let code = class.packed();
-        match &mut active_buf {
-            ActiveBuffer::Packed(buf) => {
-                buf[active_n].write(((shndx as u32) << 8) | code as u32);
-            }
-            ActiveBuffer::Wide(buf) => {
-                buf[active_n].write(((shndx as u64) << 8) | code as u64);
-            }
-        }
-        active_n += 1;
+        active_buf.push(&mut active_n, shndx, class);
     }
     let contracts = contracts.and_then(FileContracts::finish);
     let (names, link_order_secs, priority_secs, warning_secs, contracts) = storage.with_arena(|arena| {
@@ -467,6 +491,31 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         ActiveBuffer::Wide(buf) => ActiveSet::Wide(unsafe { assume_init_prefix(buf, active_n) }),
     };
     Ok(PreFile { active, stack_exec, names, priority_secs, link_order_secs, warning_secs, naming, contracts })
+}
+
+/// Whether the full classification decides `hinted`'s section as its hint.
+fn hint_agrees(
+    obj: &ObjectFile<'_>,
+    shndx: usize,
+    hinted: bald_section_hints::Hinted,
+    (debug, naming): (DebugOutput, OrphanNaming),
+    options: ContractOptions<'_>,
+) -> bool {
+    let (shdr, name) = (&obj.sections[shndx], obj.section_name(&obj.sections[shndx]));
+    let contract = matches!(contract(obj, shndx, false, options), Contract::Kind(output, kind)
+        if output == hinted.output && kind == bald_elf_section_contracts::plain_kind(hinted.tls));
+    let placed = matches!(
+        section_disposition_in(shdr, name, debug, WarningSections::for_input(true, true)),
+        SectionDisposition::Placed
+    );
+    contract
+        && placed == hinted.placed(debug)
+        && obj.sec_class[shndx].named()
+        && !excluded_final_metadata(obj, shndx, true).unwrap_or(true)
+        && !bald_elf_section_contracts::discard_build_id(obj, shndx, false)
+        && scripted_orphan_name(obj, name, shdr, naming) == hinted.output
+        && shdr.sh_flags & (SHF_MERGE | SHF_LINK_ORDER) == 0
+        && !is_eh_frame_section(name)
 }
 
 /// The cheap half of classify: pack a file's placed sections into chunks
