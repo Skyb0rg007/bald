@@ -100,6 +100,11 @@ where
                 {
                     if !event.reference {
                         raise_definition_state(event.state, event.value);
+                    } else if let Some(binding) = regular_bindings.get_mut(&(std::ptr::from_ref(event.state) as usize))
+                    {
+                        // Shared declarations preserve the first binding;
+                        // only regular strong references may strengthen it.
+                        binding.get_or_insert(event.value != bald_resolve_lazy_table::Definition::Weak);
                     }
                     defined += 1;
                 }

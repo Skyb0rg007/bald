@@ -1,4 +1,5 @@
 //! Preserve parse-time names before extraction and wrapping rewrite file maps.
+use bald_dynamic::DsoRefKind;
 use bald_input_types::{FileRef, GsymMeta, LazySym, RawInput};
 use rustc_hash::{FxHashMap, FxHashSet};
 mod epochs;
@@ -40,7 +41,8 @@ fn kind(undefined: bool, weak: bool) -> Insertion {
 /// a 32-bit position keeps millions of these at 32 bytes.
 pub type Name<'a> = (u32, &'a [u8], Insertion, Option<&'a GsymMeta>);
 /// An inserted name's input position and kind: what the replay reads.
-type Entry = (u32, Insertion);
+// Object names are inserted as a whole before resolving their undefineds.
+type Entry = (u32, Insertion, bool);
 
 /// The names lld inserts, in input order. An input object's names are its
 /// own global symbols, which resolution maps to globals already: those stay
@@ -141,9 +143,9 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
             (RawInput::Member(member), Source::Own) => {
                 Pending::Counted(member.syms.iter().filter(|s| defines(s)).count())
             }
-            (RawInput::Dso(dso), Source::Own) => Pending::Counted(
-                dso.defs.len() + dso.refs.iter().filter(|reference| reference.symbol_index != 0).count(),
-            ),
+            (RawInput::Dso(dso), Source::Own) => {
+                Pending::Counted(dso.defs.len() + dso.refs.iter().filter(|r| r.kind != DsoRefKind::Needed).count())
+            }
         })
         .collect();
     let total: usize = counts.iter().map(Pending::len).sum();
@@ -187,14 +189,20 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
                         }
                     }
                 }
-                (Pending::Counted(count), RawInput::Dso(dso), Source::Own) => {
-                    let mut names = Vec::with_capacity(count);
-                    names.extend(dso.defs.iter().map(|(&name, symbol)| (dso.definition_index(symbol), name)));
-                    // Undefined dynsyms rank names without steering archive
-                    // extraction, in the same order as the definitions.
-                    names.extend(dso.refs.iter().filter(|r| r.symbol_index != 0).map(|r| (r.symbol_index, r.name)));
-                    names.sort_unstable_by_key(|&(index, _)| index);
-                    names.into_iter().for_each(|(_, name)| put((position, name, Insertion::Defined, None)));
+                (Pending::Counted(_), RawInput::Dso(dso), Source::Own) => {
+                    let mut symbols: Vec<_> = dso
+                        .defs
+                        .iter()
+                        .map(|(&name, symbol)| (dso.definition_index(symbol), name, Insertion::Defined))
+                        .chain(
+                            dso.refs
+                                .iter()
+                                .filter(|r| r.kind != DsoRefKind::Needed)
+                                .map(|r| (r.symbol_index, r.name, kind(true, r.kind == DsoRefKind::Weak))),
+                        )
+                        .collect();
+                    symbols.sort_unstable_by_key(|symbol| symbol.0);
+                    symbols.into_iter().for_each(|(_, name, kind)| put((position, name, kind, None)));
                 }
                 (Pending::Object, _, _)
                 | (Pending::Counted(_), RawInput::Object(_) | RawInput::Lto(_), _)
@@ -305,7 +313,7 @@ pub fn plan<'m, 'a>(
                         keys.iter_mut().zip(entries).zip(&names[range.clone()])
                     {
                         key.write(hashed(name, meta));
-                        entry.write((position, kind));
+                        entry.write((position, kind, false));
                     }
                 }
                 Part::Object(position, file) => {
@@ -324,7 +332,7 @@ pub fn plan<'m, 'a>(
                             _ => hashed(file.sym_name(symbol), meta),
                         };
                         key.write(id);
-                        entry.write((*position, kind(symbol.is_undef(), symbol.binding() == 2)));
+                        entry.write((*position, kind(symbol.is_undef(), symbol.binding() == 2), true));
                     }
                 }
             }
@@ -463,15 +471,28 @@ impl RankPlan<'_, '_> {
         let mut replay =
             IdReplay { members, member_keys: &member_keys, emitted: vec![false; members.len()], pending: Vec::new() };
         let mut next_member = 0;
-        for (&(position, kind), &key) in entries.iter().zip(&keys) {
-            let position = position as usize;
+        let mut at = 0;
+        while at < entries.len() {
+            let position = entries[at].0 as usize;
+            let mut end = at + 1;
+            while end < entries.len() && entries[end].0 as usize == position {
+                end += 1;
+            }
             while next_member < members.len() && members[next_member].0 < position {
                 replay.expand(next_member, &mut table);
                 replay.drain(position, &mut table);
                 next_member += 1;
             }
-            replay.pending.push((key, kind));
-            replay.drain(position, &mut table);
+            if entries[at].2 {
+                for &key in &keys[at..end] {
+                    table.rank(key);
+                }
+            }
+            for (entry, &key) in entries[at..end].iter().zip(&keys[at..end]) {
+                replay.pending.push((key, entry.1));
+                replay.drain(position, &mut table);
+            }
+            at = end;
         }
         for index in 0..members.len() {
             replay.expand(index, &mut table);
@@ -563,7 +584,12 @@ impl IdReplay<'_, '_> {
         }
         let file = self.members[index].1;
         let symbols = file.symbols[file.first_global..].iter().zip(&self.member_keys[index]);
-        self.pending.extend(symbols.rev().map(|(s, &key)| (key, kind(s.is_undef(), s.binding() == 2))));
+        self.pending.extend(
+            symbols
+                .rev()
+                .filter(|(s, _)| s.is_undef() && s.binding() != 2)
+                .map(|(s, &key)| (key, kind(s.is_undef(), false))),
+        );
     }
     fn drain(&mut self, position: usize, table: &mut Table) {
         while let Some((key, kind)) = self.pending.pop() {

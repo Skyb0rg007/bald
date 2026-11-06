@@ -82,7 +82,10 @@ impl DsoShadows {
     pub fn selected_conditional_provider(&self, selected: &[bool]) -> bool {
         self.needed.values().any(|provider| match provider.unique_member {
             None => true,
-            Some(member) => selected[member.index()] && provider.libraries.iter().any(|&input| input < member.index()),
+            // A needed library can settle a reference read after it even
+            // when the archive precedes both. Activation must replay that
+            // backward fallback as well as forward archive choices.
+            Some(member) => selected[member.index()],
         })
     }
     /// A later DSO matters only if a selected member and a still-later reference straddle it.

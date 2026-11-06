@@ -300,6 +300,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     anyhow::ensure!(!(lld && state.common.shared && state.elf_layout.pie), "-shared and -pie may not be used together");
     bald_args_script_command::finish_default(&mut state)?;
     pe_lld::finish_xlink(mingw_xlink, &mut state, diagnostics, &mut pe_flags)?;
+    if pe_gnu && lld {
+        state.pe.include_glob.append(&mut state.elf_dynamic.undefined_glob);
+    }
     slash::finish(&mut state, pe_flags)?;
     if state.pe.lld_link && !state.pe.lld_mingw {
         state.pe.export_all_symbols = false;

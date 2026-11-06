@@ -42,7 +42,7 @@ pub fn update<'link, T: ExtractionInput<'link>>(
             !files[input].grouped()
                 || bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(keys, files, input, live, scan)
         },
-        |passes| passes[input] == Some(0),
+        |passes| !files[input].grouped() || passes[input] == Some(0),
     );
     apply_input(files, seeds, input, shadows, at_read);
     active[input] = true;

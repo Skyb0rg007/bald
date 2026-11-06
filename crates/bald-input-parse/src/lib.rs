@@ -141,9 +141,7 @@ fn parse_headers<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u
     let shstrtab = view.section_name_table();
     Ok(Headers { data, ehdr, sections, shstrtab })
 }
-/// One fused walk over the section headers: bounds validation, the symtab
-/// search, the LTO and compressed-name probes, and RELA/GROUP mapping read
-/// each header once and each section name at most once.
+/// Fuse bounds, symtab/LTO/name probes and RELA/GROUP maps into one header/name walk.
 fn scan_sections<'link>(
     storage: &'link LinkStorage,
     name: &str,
@@ -272,10 +270,8 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         if first_global > count {
             return Err(msg(format!("{name}: symbol table first-global index out of range")));
         }
-        // Extended section indices (>64k sections): a u32 per symtab
-        // entry; symbols whose st_shndx is SHN_XINDEX take their real
-        // index from it. Loaded before validation so XINDEX entries can
-        // be bounds-checked here, making sym_shndx() infallible.
+        // Extended indices supply a u32 per symtab entry for SHN_XINDEX.
+        // Load and bounds-check them here so sym_shndx() stays infallible.
         if let Some(xh) = scan.shndx_ext {
             if xh.sh_entsize != 4 || xh.sh_size % 4 != 0 {
                 return Err(msg(format!("{name}: invalid SHT_SYMTAB_SHNDX entry size or length")));
@@ -329,8 +325,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
                     headers.sections.len()
                 )));
             }
-            // Named merge symbols may need live global-reference tracing;
-            // files with none leave the local-root fast path sufficient.
+            // Named merge symbols need global-reference tracing; otherwise local roots suffice.
             if !has_merge_symbol && symbol.sym_type() != bald_elf_types::STT_SECTION {
                 // The walk reads each symbol's scattered section header.
                 if let Some(ahead) = symbols.get(i + 16)
@@ -377,16 +372,14 @@ fn lookup_cache<'link>(
     symbols: SymbolTables<'link>,
     cache_key: Option<Key<'link>>,
 ) -> CacheLookup<'link> {
-    // Validated cached global-name and COMDAT hashes skip c_str_hash2 scans;
-    // both paths record tables for cache refresh by the teardown child.
+    // Validated name/COMDAT hashes skip c_str_hash2; both paths record teardown refresh tables.
     let mut tables = None;
     let mut probe = 0u64;
     if let Some(key) = cache_key
         && symbols.symbols.len() > symbols.first_global
     {
-        // The probe pins the symtab (every st_name offset) AND the
-        // section-name string table, so the cached name-length tables
-        // below are covered by content, not just mtime.
+        // Pin every symtab st_name and the section-name table, covering cached
+        // name lengths by content rather than just mtime.
         probe = probe_hash(bytemuck::cast_slice(symbols.symbols)) ^ probe_hash(headers.shstrtab).rotate_left(1);
         let names = symbols.symbols[symbols.first_global..].iter();
         tables = lookup(
@@ -408,8 +401,7 @@ fn global_symbol_metadata<'link>(
     lookup: CacheLookup<'link>,
     prehashed_globals: Option<&'link [GsymMeta]>,
 ) -> &'link [GsymMeta] {
-    // Compute every global's name length, deterministic route and keyed identity before COMDAT decoding.
-    // Most group signatures name globals, so reuse this metadata to avoid hashing long names twice.
+    // Precompute global lengths/routes/identities; COMDAT globals reuse them instead of hashing names twice.
     if symbols.symbols.len() <= symbols.first_global {
         return &[];
     }
@@ -508,8 +500,7 @@ fn parse_comdat_tables<'link>(
         if st_name >= symbols.strtab.len() {
             return Err(msg(format!("{name}: group signature name offset out of range")));
         }
-        // Row n of the cached table IS the n-th emitted group — the emission
-        // order is a pure function of the file bytes the validators pinned down.
+        // Cached row n is emitted group n: validated input bytes determine that order.
         let known = cached_sigs
             .and_then(|s| s.get(n))
             .copied()
@@ -681,7 +672,10 @@ fn object_parse_impl<'link>(
     };
     let lookup = lookup_cache(options.cache.read(), headers, symbols, options.cache_key);
     let gsym_meta = global_symbol_metadata(storage, name_hash_keys, symbols, lookup, options.prehashed_globals);
-    let version_codes = version_codes(storage, symbols, gsym_meta);
+    let versioned_globals = bald_byte_search::find(b'@', symbols.strtab).is_some();
+    // Records with versioned spellings use full classification at emission;
+    // preparing unused codes here only duplicates that work.
+    let version_codes = if versioned_globals { &[] } else { version_codes(storage, symbols, gsym_meta) };
     let comdats = parse_comdat_tables(
         storage,
         name_hash_keys,
@@ -699,8 +693,10 @@ fn object_parse_impl<'link>(
     let gc_names = storage.gc_names_enabled();
     let mut may_have_link_order = false;
     let mut unknown_alloc_type = false;
+    let mut link_order_sections = Vec::new();
     let mut name_flags = bald_section_class::features::NameFlags::new(headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU)
-        .with_gnu_warnings(scan.may_have_gnu_warning);
+        .with_gnu_warnings(scan.may_have_gnu_warning)
+        .with_gcc_ir(scan.has_lto);
     for (index, ((class, shdr), length)) in sec_class.iter_mut().zip(headers.sections).zip(sec_name_lens).enumerate() {
         if shdr.sh_flags & bald_elf_types::SHF_ALLOC == 0
             && (!relas.get(index).is_empty()
@@ -710,7 +706,10 @@ fn object_parse_impl<'link>(
         }
         name_flags.note_ctf(length.get() == Some(4) && name_at(headers.shstrtab, shdr.sh_name).starts_with(b".ctf\0"));
         *class = SectionClass::of(shdr);
-        may_have_link_order |= shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0;
+        if shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0 {
+            may_have_link_order = true;
+            link_order_sections.push(index as u32);
+        }
         unknown_alloc_type |= shdr.sh_type >= 0x8000_0000 && shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0;
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
@@ -799,8 +798,9 @@ fn object_parse_impl<'link>(
             has_merge_symbol: symbols.has_merge_symbol,
             may_have_link_order,
             unknown_alloc_type,
+            link_order_sections: storage.with_arena(|arena| &*arena.copy_slice(&link_order_sections)),
             version_codes,
-            versioned_globals: bald_byte_search::find(b'@', symbols.strtab).is_some(),
+            versioned_globals,
             decompressed,
         })
     })))

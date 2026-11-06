@@ -81,7 +81,7 @@ fn scan_gcc_lto_symbols<'link>(
             symbol?;
             count += 1;
         }
-        return Some(retain_ir_summary(storage, name_hash_keys, count, decode(data).flatten()));
+        return Some(retain_plugin_summary(storage, name_hash_keys, count, decode(data).flatten()));
     }
     // Several tables: a relocatable link (`ld -r`) of LTO objects keeps each
     // input's. A name one of them defines is no longer undefined.
@@ -99,16 +99,28 @@ fn scan_gcc_lto_symbols<'link>(
             LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_) => true,
         })
         .collect::<Vec<_>>();
-    Some(retain_ir_summary(storage, name_hash_keys, symbols.len(), symbols.into_iter()))
+    Some(retain_plugin_summary(storage, name_hash_keys, symbols.len(), symbols.into_iter()))
 }
 
-pub fn retain_ir_summary<'link>(
+/// Plugin IR definitions can satisfy GNU's archive upgrade of a COMMON,
+/// including weak and common rows whose plugin table has no native ELF type.
+pub fn retain_plugin_summary<'link>(
     storage: &'link LinkStorage,
     keys: &NameHashKeys,
     count: usize,
     symbols: impl Iterator<Item = LazySym<'link>>,
 ) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
     retain_summary_flags(storage, keys, count, symbols, GsymMeta::PLUGIN_IR_DEFINITION)
+}
+
+/// Retain the IR summary API used by callers that do not distinguish plugin kinds.
+pub fn retain_ir_summary<'link>(
+    storage: &'link LinkStorage,
+    keys: &NameHashKeys,
+    count: usize,
+    symbols: impl Iterator<Item = LazySym<'link>>,
+) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
+    retain_plugin_summary(storage, keys, count, symbols)
 }
 
 /// LLVM bitcode's IR symbol table as an archive summary, as lld reads it to
@@ -123,7 +135,7 @@ fn scan_bitcode_symbols<'link>(
     if dependencies {
         storage.note_dependent_libraries();
     }
-    let summary = retain_ir_summary(
+    let summary = retain_plugin_summary(
         storage,
         name_hash_keys,
         symbols.len(),

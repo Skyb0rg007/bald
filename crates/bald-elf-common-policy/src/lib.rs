@@ -67,9 +67,9 @@ pub fn hide_excluded(
             }
             if symbol.st_shndx != SHN_UNDEF {
                 let global = &mut resolution.globals[id.index()];
-                // A wrapped archive definition may map to an imported
-                // __wrap_ identity. Exclusion belongs to the definition.
-                if lld && global.name != file.sym_name(symbol) && matches!(global.def, Definition::Dynamic { .. }) {
+                // Wrapping redirects a definition's file mapping to the
+                // wrapper. Archive exclusion still belongs to its own name.
+                if lld && global.name != file.sym_name(symbol) {
                     continue;
                 }
                 // With --allow-multiple-definition, a rejected strong

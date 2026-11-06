@@ -343,10 +343,9 @@ pub fn combine_orphan_relocations(
     if let Some(dynamic) = dynamic {
         for plan in plans.iter_mut() {
             let position = |id: bald_layout_merge_types::OutputSectionId| {
-                plan.items.iter().position(|item| match item {
-                    ScriptItem::Synthetic { name } => *name == outsecs.secs[id].name.as_ref(),
-                    ScriptItem::DynamicRelocations { section, .. } => *section == id,
-                    _ => false,
+                plan.items.iter().position(|item| {
+                    matches!(item, ScriptItem::Synthetic { name } if *name == outsecs.secs[id].name.as_ref())
+                        || matches!(item, ScriptItem::DynamicRelocations { section, .. } if *section == id)
                 })
             };
             if let (Some(pool), Some(plt_at)) = (position(dynamic), position(plt))

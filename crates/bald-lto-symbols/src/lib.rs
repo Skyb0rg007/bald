@@ -2,6 +2,7 @@
 
 pub mod groups;
 pub mod initial_bindings;
+pub mod lld;
 pub mod order;
 
 use anyhow::Result;

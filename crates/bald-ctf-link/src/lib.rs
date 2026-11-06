@@ -1,18 +1,14 @@
 //! Native graph linker for GNU CTF dictionaries and archives.
 #![forbid(unsafe_code)]
-
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-
 use anyhow::{Context, Result, ensure};
 use bald_ctf_dedup::partition;
 use bald_ctf_types::{Binding, CHILD_BIT, Container, Dictionary, Entry, Graph, Kind, Limits, Partition, Type, TypeId};
 use bald_ctf_validate::{usage_many, validate};
-
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 pub struct Input {
     pub name: Vec<u8>,
     pub container: Container,
 }
-
 struct Unit {
     identity: Vec<u8>,
     dictionary: Dictionary,
@@ -21,13 +17,11 @@ struct Unit {
     parent: Option<usize>,
     retain_identity: bool,
 }
-
 /// Merge independent CTF graphs, retaining conflicting definitions in their
 /// translation units. No reference ever crosses between output children.
 pub fn merge(inputs: Vec<Input>, limits: Limits) -> Result<Container> {
     merge_with_usage(inputs, limits).map(|(output, _)| output)
 }
-
 /// Merge and retain resource totals from the existing input validation pass.
 pub fn merge_with_usage(inputs: Vec<Input>, limits: Limits) -> Result<(Container, bald_ctf_validate::Usage)> {
     let usage = usage_many(inputs.iter().map(|input| &input.container), limits).context("invalid CTF linker inputs")?;
@@ -49,13 +43,13 @@ pub fn merge_with_usage(inputs: Vec<Input>, limits: Limits) -> Result<(Container
     if let Some(shapes) = shapes.as_mut()
         && let Some(candidates) = nominal_forwards(&mut graph, &partition, shapes)?
     {
-        // Linker-made forwards do not increase input accounting.
+        // Linker-made forwards and aliases do not increase input accounting.
         // The output budget below still charges every emitted record and name.
         let mut references = Some(0_usize);
         for ty in &graph.types {
             ty.kind.for_each_ref(|_| references = references.and_then(|count| count.checked_add(1)));
         }
-        let references = references.context("CTF nominal reference count overflow")?;
+        let references = references.context("CTF pointer alias reference count overflow")?;
         let internal = Limits { max_types: graph.types.len(), max_references: references, ..limits };
         partition = bald_ctf_dedup::partition_from_shapes(&graph, internal, shapes)?;
         private = private_classes(&graph, &units, &partition);
@@ -79,7 +73,6 @@ pub fn merge_with_usage(inputs: Vec<Input>, limits: Limits) -> Result<(Container
     validate(&output, limits).context("invalid merged CTF graph")?;
     Ok((output, usage))
 }
-
 fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)> {
     let mut graph = Graph::default();
     let mut units = Vec::new();
@@ -133,21 +126,15 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
             };
             let nodes: Vec<_> = (local..local + dictionary.types.len()).collect();
             let visibility = dictionary.types.iter().map(|ty| ty.root).collect();
-            // Move decoded types into the shared graph. Cloning here retains
-            // a second type buffer in every unit and duplicates all member
-            // names before their originals are released.
+            // Move types without retaining duplicate buffers and member names.
             graph.types.append(&mut dictionary.types);
             dictionary.types = Vec::new();
             for &node in &nodes {
-                // CTF enums have the data model's int size (4 in ILP32/LP64).
-                // GCC can leave -fshort-enums sizes in this wire field; GNU
-                // canonicalizes it too. Narrow enum fields use slices.
+                // GNU canonicalizes enums to int; narrow fields use slices.
                 if let Kind::Enum { size, .. } = &mut graph.types[node].kind {
                     *size = 4;
                 }
                 graph.types[node].kind.map_refs(map);
-                // These constructors are anonymous in CTF. Function symbol
-                // and bitfield names belong to bindings and members instead.
                 if matches!(
                     graph.types[node].kind,
                     Kind::Function { .. }
@@ -178,7 +165,6 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
     }
     Ok((graph, units, model))
 }
-
 /// Redirect forwards and remove their nodes before repartitioning. In particular,
 /// do not copy a large concrete definition once for each matching forward.
 fn resolve_forwards(graph: &mut Graph, units: &mut [Unit], limits: Limits) -> Result<()> {
@@ -224,15 +210,9 @@ fn resolve_forwards(graph: &mut Graph, units: &mut [Unit], limits: Limits) -> Re
     graph.types = types;
     Ok(())
 }
-
-// A forward can become concrete iff *all* concrete candidates for its tag
-// become equivalent. Encode that condition in an ordinary bisimulation graph:
-// each source node is a wrapper pointing to its shape and a marker. A concrete
-// marker lists its first candidate repeatedly; a forward marker lists every
-// candidate. Those markers are equivalent exactly when all candidates are.
-// Sharing a representative shape avoids copying large definitions per forward.
-// Refinement propagates both ambiguity and equivalence through arbitrary cycles
-// in one O((N+E) log N) partition, including long chains of dependent forwards.
+// Encode all concrete candidates in a bisimulation graph; a forward marker
+// matches only when every candidate does. Shared shapes avoid copying large
+// definitions, and one O((N+E) log N) refinement also handles cyclic chains.
 fn forward_aliases(graph: &Graph, limits: Limits) -> Result<Vec<usize>> {
     let mut tags: BTreeMap<(u8, Vec<u8>), Vec<usize>> = BTreeMap::new();
     for (node, ty) in graph.types.iter().enumerate() {
@@ -301,36 +281,72 @@ fn forward_aliases(graph: &Graph, limits: Limits) -> Result<Vec<usize>> {
     }
     Ok(aliases)
 }
-
 fn synthetic(name: Vec<u8>, returns: TypeId, args: Vec<TypeId>) -> Type {
     Type { name, root: false, kind: Kind::Function { returns, args, variadic: false } }
 }
-
-// Every type constructor cites struct/union tags by name. Put ambiguous names
-// in the parent as forwards, while directly bound concrete records stay local.
+fn citation(kind: &Kind, slot: usize) -> Option<TypeId> {
+    match kind {
+        Kind::Pointer(id) | Kind::Typedef(id) | Kind::Const(id) | Kind::Volatile(id) | Kind::Restrict(id) => {
+            (slot == 0).then_some(*id)
+        }
+        Kind::Function { returns, args, .. } => {
+            if slot == 0 {
+                Some(*returns)
+            } else {
+                args.get(slot - 1).copied()
+            }
+        }
+        Kind::Array { element, index, .. } => [*element, *index].get(slot).copied(),
+        Kind::Struct { members, .. } | Kind::Union { members, .. } => members.get(slot).map(|member| member.ty),
+        Kind::Slice { base, .. } => (slot == 0).then_some(*base),
+        Kind::Unknown | Kind::Integer { .. } | Kind::Float { .. } | Kind::Enum { .. } | Kind::Forward { .. } => None,
+    }
+}
 fn nominal_forwards(
     graph: &mut Graph,
     partition: &Partition,
     shapes: &mut bald_ctf_dedup::InitialShapes,
 ) -> Result<Option<Vec<usize>>> {
-    // Only cited tag names need a nominal conflict index. Indexing
-    // every containing type duplicates name hashing for large shared graphs.
+    let mut terminals = vec![None; graph.types.len()];
     let mut needed = BTreeSet::new();
-    for ty in &graph.types {
-        ty.kind.for_each_ref(|target| {
+    let mut citers = vec![false; graph.types.len()];
+    for (node, ty) in graph.types.iter().enumerate() {
+        let mut slot = 0;
+        while let Some(mut target) = citation(&ty.kind, slot) {
+            slot += 1;
+            let mut path = Vec::new();
+            while target.0 != 0 {
+                let index = target.0 as usize - 1;
+                if let Some(terminal) = terminals[index] {
+                    target = terminal;
+                    break;
+                }
+                terminals[index] = Some(TypeId(0));
+                path.push(index);
+                if let Kind::Typedef(id) | Kind::Const(id) | Kind::Volatile(id) | Kind::Restrict(id) =
+                    graph.types[index].kind
+                {
+                    target = id;
+                } else {
+                    break;
+                }
+            }
+            for index in path {
+                terminals[index] = Some(target);
+            }
             if target.0 != 0
                 && let Some(tag) = graph.types[target.0 as usize - 1].tag()
                 && matches!(tag.0, 6 | 7)
             {
                 needed.insert(tag);
+                citers[node] = true;
             }
-        });
+        }
     }
     if needed.is_empty() {
         return Ok(None);
     }
     let mut tags = HashMap::new();
-    // Separate tag namespaces allow borrowed name lookup without a temporary Vec.
     let mut ambiguous = [BTreeSet::new(), BTreeSet::new()];
     let mut forwards = HashMap::new();
     for (node, ty) in graph.types.iter().enumerate() {
@@ -351,49 +367,160 @@ fn nominal_forwards(
     if ambiguous.iter().all(BTreeSet::is_empty) {
         return Ok(None);
     }
-    let mut replacements = vec![TypeId(0); graph.types.len()];
-    for (node, replacement) in replacements.iter_mut().enumerate() {
-        let ty = &graph.types[node];
-        if !matches!(ty.kind, Kind::Forward { .. })
-            && let Some((kind, name)) = ty.tag()
-            && ambiguous.get(usize::from(kind - 6)).is_some_and(|names| names.contains(name))
-        {
-            let key = (kind, name.to_vec());
-            let id = if let Some(&id) = forwards.get(&key) {
-                id
-            } else {
-                ensure!(graph.types.len() + 1 < CHILD_BIT as usize, "too many CTF nominal forwards");
-                let id = TypeId(graph.types.len() as u32 + 1);
-                graph.types.push(Type { name: key.1.clone(), root: true, kind: Kind::Forward { kind } });
-                shapes.append_unique();
-                forwards.insert(key, id);
-                id
+    // Layout-distinct containers still cite nominal tags; protect only typedef ownership.
+    let citer_names: BTreeSet<_> = graph
+        .types
+        .iter()
+        .zip(&citers)
+        .filter_map(|(ty, &citer)| {
+            (citer && !ty.name.is_empty() && matches!(ty.kind, Kind::Typedef(_))).then(|| (0, ty.name.as_slice()))
+        })
+        .collect();
+    let mut names = HashMap::new();
+    let mut protected = BTreeSet::new();
+    for (node, ty) in graph.types.iter().enumerate() {
+        if ty.name.is_empty() || citation(&ty.kind, 0).is_none() {
+            continue;
+        }
+        let key = (ty.tag().map_or(0, |(kind, _)| kind), ty.name.as_slice());
+        if !citer_names.contains(&key) {
+            continue;
+        }
+        if let Some(&previous) = names.get(&key) {
+            let terminal = |node: usize| {
+                citation(&graph.types[node].kind, 0)
+                    .filter(|id| id.0 != 0)
+                    .and_then(|id| terminals[id.0 as usize - 1])
+                    .filter(|id| id.0 != 0)
+                    .and_then(|id| graph.types[id.0 as usize - 1].tag())
             };
-            *replacement = id;
+            if !shapes.same_local_shape(node, previous)
+                || (matches!(ty.kind, Kind::Typedef(_)) && terminal(node) != terminal(previous))
+            {
+                protected.insert(key);
+            }
+        } else {
+            names.insert(key, node);
         }
     }
+    let protected: Vec<_> = graph
+        .types
+        .iter()
+        .map(|ty| protected.contains(&(ty.tag().map_or(0, |(kind, _)| kind), ty.name.as_slice())))
+        .collect();
+    let original_count = graph.types.len();
+    let mut aliases = vec![None; original_count];
     let mut changed = false;
-    for ty in &mut graph.types {
-        ty.kind.map_refs(|id| {
-            let replacement = if id.0 == 0 {
-                id
-            } else {
-                replacements.get(id.0 as usize - 1).copied().filter(|id| id.0 != 0).unwrap_or(id)
+    for node in 0..original_count {
+        if !citers[node] || protected[node] {
+            continue;
+        }
+        let mut slot = 0;
+        while let Some(target) = citation(&graph.types[node].kind, slot) {
+            let current_slot = slot;
+            slot += 1;
+            if target.0 == 0 || terminals.get(target.0 as usize - 1) == Some(&Some(TypeId(0))) {
+                continue;
+            }
+            let mut current = target;
+            let mut path = Vec::new();
+            let mut replacement = loop {
+                let Some(index) = current.0.checked_sub(1).map(|id| id as usize) else { break current };
+                if index >= original_count {
+                    break current;
+                }
+                if let Some(id) = aliases[index] {
+                    break id;
+                }
+                // Pointers and qualifiers must not bypass a protected concrete typedef.
+                if protected[index] {
+                    aliases[index] = Some(current);
+                    break current;
+                }
+                let ty = &graph.types[index];
+                if let Kind::Typedef(id) | Kind::Const(id) | Kind::Volatile(id) | Kind::Restrict(id) = ty.kind {
+                    path.push(index);
+                    current = id;
+                    continue;
+                }
+                let mut id = current;
+                if !matches!(ty.kind, Kind::Forward { .. })
+                    && let Some((kind, name)) = ty.tag()
+                    && ambiguous.get(usize::from(kind - 6)).is_some_and(|names| names.contains(name))
+                {
+                    let key = (kind, name.to_vec());
+                    id = if let Some(&id) = forwards.get(&key) {
+                        id
+                    } else {
+                        ensure!(graph.types.len() + 1 < CHILD_BIT as usize, "too many CTF pointer forwards");
+                        let id = TypeId(graph.types.len() as u32 + 1);
+                        graph.types.push(Type { name: key.1.clone(), root: true, kind: Kind::Forward { kind } });
+                        shapes.append_unique();
+                        forwards.insert(key, id);
+                        id
+                    };
+                }
+                aliases[index] = Some(id);
+                break id;
             };
-            changed |= replacement != id;
-            replacement
-        });
+            for index in path.into_iter().rev() {
+                let mut alias = graph.types[index].clone();
+                let mut old = TypeId(0);
+                alias.kind.for_each_ref(|id| old = id);
+                if replacement == old {
+                    replacement = TypeId(index as u32 + 1);
+                } else {
+                    ensure!(graph.types.len() + 1 < CHILD_BIT as usize, "too many CTF pointer aliases");
+                    alias.kind.map_refs(|_| replacement);
+                    replacement = TypeId(graph.types.len() as u32 + 1);
+                    graph.types.push(alias);
+                    shapes.append_alias(index)?;
+                }
+                aliases[index] = Some(replacement);
+            }
+            if replacement != target {
+                match &mut graph.types[node].kind {
+                    Kind::Pointer(id)
+                    | Kind::Typedef(id)
+                    | Kind::Const(id)
+                    | Kind::Volatile(id)
+                    | Kind::Restrict(id) => *id = replacement,
+                    Kind::Function { returns, args, .. } => {
+                        if current_slot == 0 {
+                            *returns = replacement;
+                        } else {
+                            args[current_slot - 1] = replacement;
+                        }
+                    }
+                    Kind::Array { element, index, .. } => {
+                        if current_slot == 0 {
+                            *element = replacement;
+                        } else {
+                            *index = replacement;
+                        }
+                    }
+                    Kind::Struct { members, .. } | Kind::Union { members, .. } => {
+                        members[current_slot].ty = replacement
+                    }
+                    Kind::Slice { base, .. } => *base = replacement,
+                    Kind::Unknown
+                    | Kind::Integer { .. }
+                    | Kind::Float { .. }
+                    | Kind::Enum { .. }
+                    | Kind::Forward { .. } => unreachable!(),
+                }
+                changed = true;
+            }
+        }
     }
     Ok(changed.then(|| {
-        ambiguous
-            .into_iter()
-            .zip([6, 7])
-            .flat_map(|(names, kind)| names.into_iter().map(move |name| (kind, name)))
-            .map(|tag| tags[&tag].1)
+        forwards
+            .keys()
+            .filter(|(kind, name)| ambiguous.get(usize::from(*kind - 6)).is_some_and(|names| names.contains(name)))
+            .filter_map(|tag| tags.get(tag).map(|&(_, node)| node))
             .collect()
     }))
 }
-
 // CTF puts struct, union, enum tags in three distinct namespaces. Other named
 // types share a fourth namespace. Enumerators share the ordinary namespace.
 fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<bool> {
@@ -430,7 +557,7 @@ fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<
         });
     }
     if !ordinary.is_empty() {
-        // Only original source records contribute to ordinary-name frequency.
+        // Count original source records, never linker-made nominal aliases.
         let mut frequency = vec![0usize; count];
         for unit in units {
             for &node in &unit.nodes {
@@ -445,7 +572,9 @@ fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<
                 }
             }
             for class in classes {
-                if class != winner {
+                if class != winner
+                    && !nominal_typedef_pair(graph, partition.classes[winner][0], partition.classes[class][0])
+                {
                     private[class] = true;
                 }
             }
@@ -476,7 +605,6 @@ fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<
     }
     private
 }
-
 fn propagate_private(private: &mut [bool], reverse: &[Vec<usize>]) {
     let mut queue: VecDeque<_> = (0..private.len()).filter(|&class| private[class]).collect();
     while let Some(class) = queue.pop_front() {
@@ -488,13 +616,34 @@ fn propagate_private(private: &mut [bool], reverse: &[Vec<usize>]) {
         }
     }
 }
-
+fn nominal_typedef_pair(graph: &Graph, a: usize, b: usize) -> bool {
+    if !matches!(graph.types[a].kind, Kind::Typedef(_)) || !matches!(graph.types[b].kind, Kind::Typedef(_)) {
+        return false;
+    }
+    let terminal = |mut index: usize| {
+        let mut remaining = graph.types.len();
+        while let Kind::Typedef(id) | Kind::Const(id) | Kind::Volatile(id) | Kind::Restrict(id) =
+            graph.types[index].kind
+        {
+            if id.0 == 0 || remaining == 0 {
+                return None;
+            }
+            remaining -= 1;
+            index = id.0 as usize - 1;
+        }
+        Some(index)
+    };
+    let (Some(a), Some(b)) = (terminal(a), terminal(b)) else { return false };
+    let a = &graph.types[a];
+    let b = &graph.types[b];
+    (matches!(a.kind, Kind::Forward { .. }) || matches!(b.kind, Kind::Forward { .. }))
+        && a.tag().is_some()
+        && a.tag() == b.tag()
+}
 type BindingShape = (u8, Option<usize>);
-
 fn binding_class(binding: &Binding, partition: &Partition) -> Option<usize> {
     (binding.ty.0 != 0).then(|| partition.class_of[binding.ty.0 as usize - 1])
 }
-
 fn binding_conflicts(units: &[Unit], partition: &Partition) -> BTreeMap<Vec<u8>, BindingShape> {
     let mut seen: HashMap<Vec<u8>, BindingShape> = HashMap::new();
     let mut conflicts = BTreeMap::new();
@@ -504,16 +653,15 @@ fn binding_conflicts(units: &[Unit], partition: &Partition) -> BTreeMap<Vec<u8>,
         {
             for binding in bindings {
                 let shape = (kind, binding_class(binding, partition));
-                let previous = *seen.entry(binding.name.clone()).or_insert(shape);
-                if previous != shape {
-                    conflicts.insert(binding.name.clone(), previous);
+                let first = *seen.entry(binding.name.clone()).or_insert(shape);
+                if first != shape {
+                    conflicts.insert(binding.name.clone(), first);
                 }
             }
         }
     }
     conflicts
 }
-
 #[allow(clippy::too_many_arguments)]
 fn emit(
     graph: &Graph,
@@ -570,8 +718,6 @@ fn emit(
         let mut local = Vec::new();
         let mut local_ids = HashMap::new();
         let labeled = !unit.dictionary.labels.is_empty();
-        // First source occurrence order preserves the prefix represented by
-        // local labels, even when several source IDs become one type.
         for &node in &unit.nodes {
             let class = partition.class_of[node];
             if (private[class] || labeled) && !local_ids.contains_key(&class) {
@@ -607,7 +753,6 @@ fn emit(
                 add_private(class, private, &mut local, &mut local_ids);
             }
         }
-        // Binding-only references can add a new private dependency closure.
         while cursor < local.len() {
             let class = local[cursor];
             graph.types[partition.classes[class][0]].kind.for_each_ref(|id| {
@@ -656,9 +801,8 @@ fn emit(
             for binding in bindings {
                 let class = binding_class(binding, partition);
                 let binding_private = class.is_some_and(|class| private[class]);
-                if binding_private
-                    || conflicts.get(&binding.name).is_some_and(|&first| first != (u8::from(kind == 1), class))
-                {
+                let shape = (u8::from(kind == 1), class);
+                if binding_private || conflicts.get(&binding.name).is_some_and(|first| *first != shape) {
                     target.push(Binding { name: binding.name.clone(), ty: map(binding.ty) });
                 } else {
                     shared_bindings[kind].insert(binding.name.clone(), output_id(binding.ty, partition, &parent_ids));
@@ -688,16 +832,12 @@ fn emit(
     prune_redundant_variables(&mut output);
     Ok(output)
 }
-
-// Cache a former parent's classes once. Empty children of a large shared
-// parent must not repeatedly scan or clone its complete type/visibility table.
 struct UnitClasses {
     visible: BTreeSet<usize>,
     private: Vec<usize>,
     shared_prefix: Vec<u32>,
     private_prefix: Vec<usize>,
 }
-
 fn unit_classes(units: &[Unit], partition: &Partition, private: &[bool], parent_ids: &[TypeId]) -> Vec<UnitClasses> {
     units
         .iter()
@@ -724,10 +864,6 @@ fn unit_classes(units: &[Unit], partition: &Partition, private: &[bool], parent_
         })
         .collect()
 }
-
-// GCC can describe an ELF symbol both in the indexed symbol table and the
-// variable table. Keep variable records that add information, and remove exact
-// duplicates of an object/function binding, as GNU linking does.
 fn prune_redundant_variables(output: &mut Container) {
     let (parent, children) = output.entries.split_at_mut(1);
     let parent = &mut parent[0].dictionary;
@@ -748,18 +884,15 @@ fn prune_redundant_variables(output: &mut Container) {
         });
     }
 }
-
 fn add_private(class: usize, private: &[bool], local: &mut Vec<usize>, ids: &mut HashMap<usize, TypeId>) {
     if private[class] && !ids.contains_key(&class) {
         ids.insert(class, TypeId((local.len() as u32 + 1) | CHILD_BIT));
         local.push(class);
     }
 }
-
 fn output_id(id: TypeId, partition: &Partition, ids: &[TypeId]) -> TypeId {
     if id.0 == 0 { id } else { ids[partition.class_of[id.0 as usize - 1]] }
 }
-
 fn remap_labels(
     unit: &Unit,
     units: &[UnitClasses],
@@ -800,7 +933,6 @@ fn remap_labels(
     }
     Ok(())
 }
-
 fn unique_name(base: &[u8], used: &mut BTreeSet<Vec<u8>>, next: &mut HashMap<Vec<u8>, usize>) -> Vec<u8> {
     if !base.is_empty() && used.insert(base.to_vec()) {
         return base.to_vec();
@@ -816,7 +948,6 @@ fn unique_name(base: &[u8], used: &mut BTreeSet<Vec<u8>>, next: &mut HashMap<Vec
         }
     }
 }
-
 // Bound expanding private closures before cloning their owned records. The final
 // validator charges all exact wire records as well; these are safe lower bounds.
 #[derive(Clone, Copy, Default)]
@@ -826,7 +957,6 @@ struct Cost {
     strings: usize,
     bytes: usize,
 }
-
 impl Cost {
     fn of(ty: &Type) -> Self {
         let mut references = 0;
@@ -854,7 +984,6 @@ impl Cost {
         }
         Self { types: 1, references, strings, bytes: 12 + strings }
     }
-
     fn add(&mut self, cost: Self, limits: Limits) -> Result<()> {
         for (total, amount, limit, name) in [
             (&mut self.types, cost.types, limits.max_types, "types"),

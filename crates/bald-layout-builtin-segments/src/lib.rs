@@ -46,6 +46,12 @@ pub fn empty_starts_with_cursor(
                 && section.flags & bald_elf_types::SHF_ALLOC != 0
                 && default_order(&section.name, section.flags, section.sh_type) >= statement
         }) {
+            let successor = &outsecs[order[position]];
+            if default_order(&successor.name, successor.flags, successor.sh_type) == statement {
+                // Same-class orphans outlive the removed empty statement;
+                // its explicit address does not belong to those inputs.
+                continue;
+            }
             let address = if name == b".rodata" && outsecs[order[position]].flags & SHF_WRITE != 0 {
                 cursor.map_or(address, |cursor| cursor.bounds(address, bald_elf_types::PF_R, 1).0)
             } else {

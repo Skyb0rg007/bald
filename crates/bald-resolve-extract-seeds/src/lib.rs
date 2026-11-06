@@ -69,11 +69,9 @@ pub struct FileSeed<'link, 'table> {
     /// Names this input defines strongly enough to stop COMMON upgrades:
     /// regular definitions and initialized, strong data from a GNU DSO.
     pub strong_shadows: Vec<EntryRef<'table>>,
-    /// The same from an --as-needed shared library: a reference read before
-    /// it binds to it, needing the library, where GNU ld's scan reaches it
-    /// before any provider; otherwise only a reference that LTO code
-    /// generation added does. The flag identifies a plain default-version
-    /// alias without rescanning a DSO after its seed pass.
+    /// Conditional DSO definitions: earlier references retain the library
+    /// before archive providers; later demand must come from code generation.
+    /// The flag marks a plain default-version alias without a second DSO scan.
     pub codegen_shadows: Vec<(EntryRef<'table>, bool)>,
     /// The input is a shared library.
     pub dso: bool,
@@ -169,26 +167,27 @@ where
                     seed.dso = true;
                     seed.as_needed = dso.as_needed;
                     collect_dso_definitions(name_hash_keys, dso, file_index, lazy, lld, commons, &mut seed);
-                    // GNU ld extracts archive members for what a shared
-                    // library needs defined, as for an object's references.
-                    // A versioned need never extracts a plain definition.
-                    // LLD can extract the exact qualified name below.
-                    for &DsoRef { name, symbol_index, kind, versioned, .. } in &dso.refs {
-                        if lld
-                            && kind == DsoRefKind::Weak
-                            && let Some(entry) = lazy.entry_by_name(name_hash_keys, name)
-                        {
-                            shared_weak
-                                .lock()
-                                .unwrap()
-                                .entry(entry.key())
-                                .and_modify(|at: &mut (usize, u32)| *at = (*at).min((file_index, symbol_index)))
-                                .or_insert((file_index, symbol_index));
-                        }
-                        if kind != DsoRefKind::Strong || !lld && versioned {
-                            continue;
-                        }
+                    // GNU extracts for strong unversioned DSO references;
+                    // LLD also records weak and exact qualified references.
+                    let references = dso.refs.iter().filter(|reference| {
+                        (reference.kind == DsoRefKind::Strong || lld && reference.kind == DsoRefKind::Weak)
+                            && (lld || !reference.versioned)
+                    });
+                    for &DsoRef { name, symbol_index, kind, .. } in references {
                         if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
+                            if kind == DsoRefKind::Weak {
+                                shared_weak
+                                    .lock()
+                                    .unwrap()
+                                    .entry(target.key())
+                                    .and_modify(|at: &mut (usize, u32)| *at = (*at).min((file_index, symbol_index)))
+                                    .or_insert((file_index, symbol_index));
+                                seed.ordered_dso.push(
+                                    DefinitionSeed::new(target.as_match(lazy), Definition::Weak)
+                                        .ordered(symbol_index, true),
+                                );
+                                continue;
+                            }
                             if !lld
                                 && dso.extraction_resolved.contains(name)
                                 && lazy.order().backward(target.as_match(lazy).member.index(), file_index)

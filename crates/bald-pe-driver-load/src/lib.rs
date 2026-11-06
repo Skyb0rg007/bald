@@ -806,7 +806,25 @@ pub fn load<'link>(
             .iter()
             .any(|name| extraction_cache.names.lookup(name).is_some());
     drop(extraction_cache);
-    let objects: Vec<_> = objects.into_iter().filter(|object| !lto.is_summary(object.data)).collect();
+    // Keep the selected bitcode inputs' directive-only views: exports remain
+    // effective even when codegen discarded their defining COMDAT copy.
+    let objects: Vec<_> = objects
+        .into_iter()
+        .map(|object| {
+            if !lto.is_summary(object.data) {
+                return Ok(object);
+            }
+            let bytes = lto.directive_view(object.data).unwrap();
+            let mut directives = coff::CoffObject::parse(object.name.clone(), bytes)?;
+            directives.origin = object.origin;
+            if lto.gnu_ld() {
+                directives.retain_gnu_directives();
+            }
+            Ok(Arc::new(directives))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // Preserve extraction chronology: a member loaded on an archive rescan
+    // follows earlier loads, including members from later command-line inputs.
     let lto_emitted = lto.take_emitted();
     let mut comdats = lto.take_comdats();
     if pe_args.force_multiple || request.allow_multiple_definition || request.noinhibit_exec {

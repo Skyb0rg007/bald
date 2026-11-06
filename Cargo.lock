@@ -2436,6 +2436,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-partial-object-only"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-args-elf",
+ "bald-elf-driver-state",
+ "bald-input-cache-state",
+ "bald-input-load",
+ "bald-input-parse",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-options",
+ "bald-output-io",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-elf-partial-policy"
 version = "1.0.0"
 dependencies = [
@@ -4653,6 +4671,7 @@ dependencies = [
  "bald-layout-assign-symbols",
  "bald-layout-assign-values",
  "bald-layout-bin-types",
+ "bald-layout-builtin-segments",
  "bald-layout-control",
  "bald-layout-dyn",
  "bald-layout-placement",
@@ -7469,6 +7488,7 @@ name = "bald-lto-symbols"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-input-parse",
  "bald-input-scan",
  "bald-input-storage",
@@ -14655,6 +14675,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-demand-state"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-resolve-dso-commons"
 version = "1.0.0"
 dependencies = [
@@ -14716,6 +14744,7 @@ dependencies = [
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
+ "bald-resolve-group-growing",
  "bald-resolve-lazy-table",
  "bald-resolve-load-order",
  "bald-resolve-map-walk",
@@ -14756,6 +14785,7 @@ dependencies = [
  "bald-input-types",
  "bald-pool-topology",
  "bald-rayon",
+ "bald-resolve-demand-state",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
@@ -14855,6 +14885,7 @@ dependencies = [
  "bald-input-types",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-resolve-demand-state",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-shadows",
@@ -15968,6 +15999,7 @@ dependencies = [
 name = "bald-symbol-insertion"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic",
  "bald-input-name",
  "bald-input-parse",
  "bald-input-storage",

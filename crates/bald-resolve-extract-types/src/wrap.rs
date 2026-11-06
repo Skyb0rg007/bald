@@ -115,20 +115,18 @@ fn observe<'link, T: ExtractionInput<'link>>(
     slots: &rustc_hash::FxHashMap<&[u8], usize>,
     stats: &mut [BindingStats],
 ) {
+    // A slot names the whole symbol name, or a definition's name before its
+    // default version, so it starts the name. Test the first byte and then
+    // the prefixes before measuring or hashing millions of mangled names.
+    let mut first = [false; 256];
+    for name in slots.keys() {
+        first[usize::from(name.first().copied().unwrap_or(0))] = true;
+    }
+    let candidate = |tail: &[u8]| {
+        first[usize::from(tail.first().copied().unwrap_or(0))] && slots.keys().any(|name| tail.starts_with(name))
+    };
     match file.extraction_view() {
         ExtractionView::Object(object) => {
-            // A slot names the whole symbol name, or a definition's name before
-            // its default version, so it starts the name. Test the first byte
-            // and then the prefixes on the string table before measuring or
-            // hashing millions of long mangled names.
-            let mut first = [false; 256];
-            for name in slots.keys() {
-                first[usize::from(name.first().copied().unwrap_or(0))] = true;
-            }
-            let candidate = |tail: &[u8]| {
-                first[usize::from(tail.first().copied().unwrap_or(0))]
-                    && slots.keys().any(|name| tail.starts_with(name))
-            };
             for symbol in &object.symbols[object.first_global..] {
                 if !object.strtab.get(symbol.st_name as usize..).is_none_or(candidate) {
                     continue;
@@ -146,6 +144,9 @@ fn observe<'link, T: ExtractionInput<'link>>(
                     LazySym::StrongUndef(name) => (*name, false, true),
                     LazySym::WeakUndef(name) => (*name, false, false),
                 };
+                if !candidate(name) {
+                    continue;
+                }
                 if let Some(&slot) = slots.get(symbol_name(name, definition)) {
                     stats[slot].note(definition, strong);
                 }

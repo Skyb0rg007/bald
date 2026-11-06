@@ -35,6 +35,10 @@ pub struct InitialShapes {
 }
 
 impl InitialShapes {
+    pub fn same_local_shape(&self, a: usize, b: usize) -> bool {
+        self.classes[a] == self.classes[b]
+    }
+
     pub fn append_alias(&mut self, source: usize) -> Result<()> {
         let class = *self.classes.get(source).ok_or_else(|| anyhow::anyhow!("CTF shape alias outside graph"))?;
         self.classes.push(class);

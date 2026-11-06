@@ -210,6 +210,23 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
                 .map(move |group| (group.name.to_owned(), rank))
         })
         .collect();
+    // LLVM may retain an earlier extern_weak declaration after merging IR.
+    // Linker binding still includes every strong reference seen before LTO.
+    let mut strong_references: HashSet<_> = lto
+        .input_symbols()
+        .flatten()
+        .filter(|(_, flags)| flags & 0x700 == 0x400)
+        .map(|(name, _)| name.to_vec())
+        .collect();
+    for object in objects.iter().zip(active.iter()).filter_map(|(o, &a)| a.then_some(o)) {
+        strong_references.extend(
+            object
+                .symbols
+                .iter()
+                .filter(|s| s.undefined() && !s.weak() && !s.local())
+                .map(|s| s.name.as_bytes().to_vec()),
+        );
+    }
     let generated = lto.compile(
         opts,
         // Reuse this link's bounded archive-pool policy, including its
@@ -253,7 +270,13 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
     for (index, bytes) in generated.into_iter().enumerate() {
         let bytes = storage.retain(bytes);
         lto.generated.push(objects.len());
-        objects.push(bald_wasm_reports::reports::parse(opts, format!("<LTO object {index}>"), bytes)?);
+        let mut object = bald_wasm_reports::reports::parse(opts, format!("<LTO object {index}>"), bytes)?;
+        for symbol in &mut object.symbols {
+            if symbol.undefined() && symbol.weak() && strong_references.contains(symbol.name.as_bytes()) {
+                symbol.flags &= !1;
+            }
+        }
+        objects.push(object);
         active.push(true);
     }
     for object in stubs::strong_references(lto, objects, active) {

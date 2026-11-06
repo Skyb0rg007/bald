@@ -62,6 +62,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn is_summary(&self, data: &[u8]) -> bool {
         self.summaries.contains_key(&(data.as_ptr() as usize))
     }
+    pub fn directive_view(&self, data: &[u8]) -> Option<&'link [u8]> {
+        self.summaries.get(&(data.as_ptr() as usize)).map(|key| self.inputs[key].empty)
+    }
     #[inline]
     pub fn has_ir(&self) -> bool {
         self.session.is_some()
@@ -601,7 +604,11 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     }
 }
 pub fn summary(machine: u16, metadata: &ModuleMetadata) -> Result<Vec<u8>> {
-    summary_with_options(machine, metadata, &metadata.linker_options, false)
+    summary_for_linker(machine, metadata, false)
+}
+/// Model GNU's optional weak declarations or LLD's archive demand explicitly.
+pub fn summary_for_linker(machine: u16, metadata: &ModuleMetadata, lld: bool) -> Result<Vec<u8>> {
+    summary_with_options(machine, metadata, &metadata.linker_options, lld)
 }
 fn summary_with_options(machine: u16, metadata: &ModuleMetadata, linker_options: &[u8], lld: bool) -> Result<Vec<u8>> {
     let mut symbols = Vec::new();

@@ -197,3 +197,33 @@ fn nonzero_definitions<'a>(objects: &'a [CoffObject<'a>]) -> FxHashSet<&'a [u8]>
     }
     definitions.into_iter().filter_map(|(name, nonzero)| nonzero.then_some(name)).collect()
 }
+
+/// Only links with weak aliases need an import-name rank index.
+pub fn import_precedence<'a>(imports: impl Iterator<Item = (&'a [u8], usize)> + Clone) -> impl Fn(&[u8], u32) -> bool {
+    let ranks = std::cell::OnceCell::new();
+    move |name, rank| {
+        ranks
+            .get_or_init(|| {
+                let mut ranks = FxHashMap::default();
+                for (name, rank) in imports.clone() {
+                    ranks.entry(name).and_modify(|first: &mut usize| *first = (*first).min(rank)).or_insert(rank);
+                }
+                ranks
+            })
+            .get(name)
+            .is_some_and(|&first| first < rank as usize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn repeated_import_names_keep_the_earliest_owner() {
+        for ranks in [[2, 5], [5, 2]] {
+            let imported = super::import_precedence(ranks.into_iter().map(|rank| (b"hook".as_slice(), rank)));
+            assert!(!imported(b"hook", 2));
+            assert!(imported(b"hook", 3));
+            assert!(!imported(b"other", 6));
+        }
+    }
+}

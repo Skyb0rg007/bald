@@ -99,13 +99,15 @@ fn qualifiers_and_typedefs_share_nominal_values_and_keep_concrete_tags_in_childr
             }
         };
         // The input budget includes 15 type references and six bindings.
-        // Nominal values reuse these wrappers instead of cloning aliases.
+        // Internal nominal aliases and the emitted dictionaries each use
+        // their own validated reference budget.
         let limits = Limits { max_references: 21, ..Limits::default() };
         let output = merge(vec![make(b"a", 4), make(b"b", 8), make(b"c", 16)], limits).unwrap();
         let parent = &output.entries[0].dictionary;
         assert!(parent.types.iter().any(|ty| ty.name == b"head"));
         assert_eq!(parent.objects.len(), 6);
         assert_eq!(parent.objects.iter().filter(|binding| binding.name.ends_with(b"_value")).count(), 3);
+        assert!(parent.objects.iter().all(|binding| binding.ty.0 & CHILD_BIT == 0));
         for child in &output.entries[1..] {
             assert!(child.dictionary.objects.is_empty());
             assert_eq!(child.dictionary.types.len(), 1);

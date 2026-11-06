@@ -337,7 +337,7 @@ fn coff_archive_symbols<'a>(o: &coff::CoffObject<'a>, names: &mut ArchiveNames<'
 mod tests {
     use super::*;
     use bald_llvm_lto_types::ModuleMetadata;
-    use bald_pe_driver_lto::lto::summary;
+    use bald_pe_driver_lto::lto::{summary, summary_for_linker};
     #[test]
     fn archive_names_preserve_borrows_and_owned_names_across_growth() {
         let mut names = ArchiveNames::default();
@@ -382,8 +382,15 @@ mod tests {
         for name in [b"undefined".as_slice(), b"root"] {
             assert!(symbols.undefined.contains(&names.lookup(name).unwrap()));
         }
-        assert!(names.lookup(b"weak_undefined").is_none());
+        assert!(names.lookup(b"weak_undefined").is_none(), "GNU weak IR references do not demand archive extraction");
         assert!(names.lookup(b"internal").is_none());
         assert_eq!(object.directive_values(b"defaultlib").next().unwrap(), b"runtime");
+        let bytes = summary_for_linker(0x8664, &metadata, true).unwrap();
+        let object = coff::CoffObject::parse("lld-summary", &bytes).unwrap();
+        let symbols = coff_archive_symbols(&object, &mut names);
+        assert!(
+            symbols.undefined.contains(&names.lookup(b"weak_undefined").unwrap()),
+            "LLD weak IR references pull archives"
+        );
     }
 }

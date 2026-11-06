@@ -438,6 +438,9 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC != 0
             && global.zip(self.dynamic.as_ref()).is_some_and(|(global, dynamic)| {
                 dynamic.preemptible.contains(&global)
+                    || self.global_flags[global.index()]
+                        & (bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_INTERPOSABLE)
+                        == (bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_INTERPOSABLE)
                     || matches!(resolution.globals[global.index()].def, bald_resolve_types::Definition::Dynamic { .. })
                         && (dynamic.shared || symbol == 0)
             })

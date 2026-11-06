@@ -142,6 +142,50 @@ fn selected_member_ranks_its_unindexed_reference_before_the_next_input() {
     }
 }
 
+#[test]
+fn nested_extraction_inserts_every_parent_name_before_the_child() {
+    for workers in [1, 4] {
+        let ranks = ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
+            let storage = LinkStorage::new();
+            let keys = storage.name_hash().keys();
+            let mut resolution = resolution(keys, &storage);
+            let ids: Vec<_> = [b"foo".as_slice(), b"external", b"tail", b"leaf"]
+                .into_iter()
+                .map(|name| intern_extra(&mut resolution.shards, &mut resolution.globals, keys, name))
+                .collect();
+            let mut globals = ids;
+            resolution.file_globals.push(&mut globals);
+            let bytes = member();
+            let parsed = parse_object(&storage, "member.o", &bytes).unwrap();
+            let mut parent_symbols = parsed.symbols.to_vec();
+            let mut tail = parent_symbols[1];
+            tail.st_name = 14;
+            parent_symbols.push(tail);
+            let parent = bald_input_types::ObjectFile {
+                symbols: &parent_symbols,
+                strtab: b"\0foo\0external\0tail\0",
+                gsym_meta: &[],
+                ..parsed.clone()
+            };
+            let mut child_symbols = parsed.symbols.to_vec();
+            child_symbols[2].st_name = 10;
+            let child = bald_input_types::ObjectFile {
+                symbols: &child_symbols,
+                strtab: b"\0external\0leaf\0",
+                gsym_meta: &[],
+                ..parsed.clone()
+            };
+            let names = [
+                (0, b"foo".as_slice(), Insertion::StrongUndef, None),
+                (1, b"external", Insertion::Lazy, None),
+                (1, b"foo", Insertion::Lazy, None),
+            ];
+            insertion_ranks(&resolution, std::iter::empty(), &names, &[(1, &parent), (1, &child)], std::iter::empty())
+        });
+        assert_eq!(ranks, [0, 1, 2, 3], "workers={workers}");
+    }
+}
+
 // Three globals exercise a parent definition after the reference that loads
 // its child; both the serial and epoch replay must insert it before the child.
 fn ranked_object(symbols: &[(&[u8], bool)]) -> Vec<u8> {
@@ -211,10 +255,10 @@ fn nested_member_follows_all_parent_names_with_serial_and_parallel_replay() {
             let parent = parse_object(&storage, "parent.o", &parent_bytes).unwrap();
             let child = parse_object(&storage, "child.o", &child_bytes).unwrap();
             let names = [
-                (0, b"foo".as_slice(), 1, None),
-                (0, b"external", 1, None),
-                (1, b"foo", 2, None),
-                (2, b"next", 0, None),
+                (0, b"foo".as_slice(), Insertion::Lazy, None),
+                (0, b"external", Insertion::Lazy, None),
+                (1, b"foo", Insertion::StrongUndef, None),
+                (2, b"next", Insertion::Defined, None),
             ];
             insertion_ranks(&resolution, std::iter::empty(), &names, &[(0, parent), (0, child)], std::iter::empty())
         });

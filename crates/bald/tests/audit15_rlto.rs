@@ -11,7 +11,11 @@ use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
+fn gnu_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
+}
 
 fn have(tools: &[&str]) -> bool {
     for tool in tools {
@@ -36,9 +40,9 @@ fn have_gcc_lto() -> bool {
 }
 
 fn have_gnu_ld() -> bool {
-    let found = Path::new(GNU_LD).is_file();
+    let found = gnu_ld().is_file();
     if !found {
-        eprintln!("skipping: GNU ld 2.44 missing at {GNU_LD}");
+        eprintln!("skipping: GNU ld 2.44 missing at {}", gnu_ld().display());
     }
     found
 }
@@ -58,8 +62,8 @@ fn scratch(name: &str) -> PathBuf {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
     std::os::unix::fs::symlink(bald_executable(), dir.join("bald/ld")).unwrap();
-    if Path::new(GNU_LD).is_file() {
-        std::os::unix::fs::symlink(GNU_LD, dir.join("ref/ld")).unwrap();
+    if gnu_ld().is_file() {
+        std::os::unix::fs::symlink(gnu_ld(), dir.join("ref/ld")).unwrap();
     }
     dir
 }
@@ -162,7 +166,7 @@ fn lto_link_uses_the_object_only_section_of_a_gnu_partial_link() {
     cc(&dir, "native", &[], "int native_part(void) { return 6; }\n");
     cc(&dir, "slim", &["-flto"], "int lto_part(void) { return 5; }\n");
     cc(&dir, "main", &["-flto"], MIXED_MAIN);
-    ok(Command::new(GNU_LD).args(["-r", "native.o", "slim.o", "-o", "combined.o"]).current_dir(&dir), "GNU ld -r");
+    ok(Command::new(gnu_ld()).args(["-r", "native.o", "slim.o", "-o", "combined.o"]).current_dir(&dir), "GNU ld -r");
     let reference = link_and_run(&dir, "ref", &["main.o", "combined.o"]);
     assert_eq!(reference, "6 5\n", "GNU ld 2.44 links the .gnu_object_only payload");
     let bin = format!("-B{}", dir.join("bald").display());
@@ -181,6 +185,57 @@ fn lto_link_uses_the_object_only_section_of_a_gnu_partial_link() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(link.status.success(), "bald rejects the GNU -r output: {stderr}");
     assert_eq!(stdout, "6 5\n");
+}
+
+/// The native sublink must omit the fat IR object's constructor, preserve
+/// nested payloads, and advertise native-only archive providers before LTO.
+#[test]
+fn mixed_partial_keeps_constructor_ownership_and_native_archive_providers() {
+    if !have(&["gcc", "ar"]) || !have_gcc_lto() || !have_gnu_ld() {
+        return;
+    }
+    let dir = scratch("nested-native-archive");
+    cc(
+        &dir,
+        "native",
+        &[],
+        "int count; __attribute__((constructor)) static void init(void) { count += 100; } int native_part(void) { return 6; }\n",
+    );
+    cc(
+        &dir,
+        "fat",
+        &["-flto", "-ffat-lto-objects"],
+        "extern int count; __attribute__((constructor)) static void init(void) { count += 1; } int lto_part(void) { return 5; }\n",
+    );
+    cc(&dir, "extra", &[], "int extra(void) { return 7; }\n");
+    cc(
+        &dir,
+        "main",
+        &["-flto"],
+        "#include <stdio.h>\nextern int count, native_part(void), lto_part(void); int main(void) { printf(\"%d %d %d\\n\", native_part(), lto_part(), count); }\n",
+    );
+    ok(
+        Command::new(bald_executable()).args(["-r", "native.o", "fat.o", "-o", "combined.o"]).current_dir(&dir),
+        "mixed partial",
+    );
+    ok(
+        Command::new(bald_executable()).args(["-r", "combined.o", "extra.o", "-o", "nested.o"]).current_dir(&dir),
+        "nested partial",
+    );
+    for linker in ["ref", "bald"] {
+        assert_eq!(link_and_run(&dir, linker, &["main.o", "nested.o"]), "6 5 101\n");
+    }
+    ok(Command::new("ar").args(["rcs", "combined.a", "combined.o"]).current_dir(&dir), "native archive");
+    cc(
+        &dir,
+        "native_main",
+        &["-flto"],
+        "#include <stdio.h>\nextern int native_part(void); int main(void) { printf(\"%d\\n\", native_part()); }\n",
+    );
+    for linker in ["ref", "bald"] {
+        assert_eq!(link_and_run(&dir, linker, &["native_main.o", "combined.a"]), "6\n");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Severity: wrong-output. Input: compiler-generated (an optional entry

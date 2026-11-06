@@ -121,6 +121,8 @@ pub struct GcPre<'link> {
     /// Pinned root sections (name-matched; start/stop roots need
     /// resolution and are handled at gc time — they are rare).
     pub pinned: Vec<InputSectionId>,
+    /// Direct CIE personality references, resolved after symbol selection.
+    pub personalities: Vec<(FileId, SymbolId)>,
     /// Per file, a compact bitmap of sections the sweep is allowed to drop.
     /// Built while precompute already has section flags/names hot.
     pub collectable: Vec<&'link [u64]>,
@@ -464,6 +466,7 @@ pub fn precompute<'link>(
         rank: &'link [u32],
         /// Flat FDE stream: `[func_sym, n_deps, dependency_sym * n]*`.
         fdes: &'link [u32],
+        personalities: &'link [u32],
         /// Pinned root SECTION indices (owning file implied).
         pinned: &'link [u32],
         /// Bitmap of sections eligible for the final dead-section sweep.
@@ -475,7 +478,12 @@ pub fn precompute<'link>(
         let p = GcPreParts::decode(blob, obj.sections.len(), obj.symbols.len().div_ceil(64))?;
         // The cache file is input, not a soundness boundary. Validate the
         // indices later consumed through GC's invariant-backed hot paths.
-        if p.pinned.iter().any(|&s| s as usize >= obj.sections.len()) {
+        if p.pinned.iter().any(|&s| s as usize >= obj.sections.len())
+            || p.personalities.iter().any(|&s| {
+                let i = s as usize;
+                i < obj.first_global || i >= obj.symbols.len() || p.referenced[i / 64] & (1 << (i % 64)) == 0
+            })
+        {
             return None;
         }
         let edges = GcFileEdges::validated(gc_edges(p.edges), p.offsets, obj.sections.len())?;
@@ -485,6 +493,7 @@ pub fn precompute<'link>(
             referenced: p.referenced,
             rank: p.rank,
             fdes: p.fdes,
+            personalities: p.personalities,
             pinned: p.pinned,
             collectable: collectable_sections(arena, obj),
             merge_refs,
@@ -501,6 +510,7 @@ pub fn precompute<'link>(
                 rank: fp.rank,
                 pinned: fp.pinned,
                 fdes: fp.fdes,
+                personalities: fp.personalities,
             },
             hit,
         );
@@ -523,6 +533,7 @@ pub fn precompute<'link>(
             let edges = unsafe { arena.slice_zeroed_trusted_len::<GcEdge>(total) };
             let mut merge_refs: Vec<MergeRef> = Vec::new();
             let mut fdes: Vec<u32> = Vec::new();
+            let mut personalities: Vec<u32> = Vec::new();
             let mut pinned: Vec<u32> = Vec::new();
             // SAFETY: one u64 covers 64 entries of the section slice above.
             let collectable = unsafe { arena.slice_zeroed_trusted_len::<u64>(nsec.div_ceil(64)) };
@@ -611,7 +622,7 @@ pub fn precompute<'link>(
                             Relocations::Full(&reordered)
                         };
                         let mut cursor = 0usize;
-                        let mut personalities: std::collections::BTreeMap<usize, Vec<u32>> = Default::default();
+                        let mut cie_personalities: std::collections::BTreeMap<usize, Vec<u32>> = Default::default();
                         for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
                             let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
                                 break;
@@ -628,7 +639,7 @@ pub fn precompute<'link>(
                             let (lo, hi) = (below(&mut cursor, record.offset()), below(&mut cursor, record.end()));
                             if record.is_cie() {
                                 // Local personality pointers retain their existing roots.
-                                // Direct external personalities instead follow each live FDE.
+                                // GNU follows live FDEs; LLD additionally roots direct CIE references.
                                 for r in &relas.slice(lo..hi) {
                                     let sym = r.sym() as usize;
                                     if sym >= obj.symbols.len() {
@@ -636,8 +647,9 @@ pub fn precompute<'link>(
                                     }
                                     if sym >= obj.first_global {
                                         referenced_bits.mark(sym);
-                                        if obj.symbols[sym].is_undef() {
-                                            personalities.entry(record.offset()).or_default().push(r.sym());
+                                        if obj.sym_real_section(sym).is_none() {
+                                            cie_personalities.entry(record.offset()).or_default().push(r.sym());
+                                            personalities.push(r.sym());
                                         }
                                     }
                                     if let Some(target) = obj.sym_real_section(sym) {
@@ -648,13 +660,13 @@ pub fn precompute<'link>(
                             if record.is_fde() {
                                 let frelas = &relas.slice(lo..hi);
                                 if let Some(first) = frelas.first() {
-                                    let personality = if personalities.is_empty() {
+                                    let personality = if cie_personalities.is_empty() {
                                         &[][..]
                                     } else {
                                         record
                                             .id_offset()
                                             .checked_sub(record.id() as usize)
-                                            .and_then(|cie| personalities.get(&cie))
+                                            .and_then(|cie| cie_personalities.get(&cie))
                                             .map_or(&[][..], Vec::as_slice)
                                     };
                                     fdes.push(first.sym());
@@ -759,6 +771,7 @@ pub fn precompute<'link>(
                 referenced: &*referenced,
                 rank: &*rank,
                 fdes: fdes_flat,
+                personalities: arena_copy(arena, &personalities),
                 pinned: pinned_flat,
                 collectable,
                 merge_refs,
@@ -774,6 +787,7 @@ pub fn precompute<'link>(
         fdes: Vec::with_capacity(files.len()),
         fde_groups: Vec::new(),
         pinned: Vec::new(),
+        personalities: Vec::new(),
         collectable: Vec::with_capacity(files.len()),
         merge_refs: Vec::with_capacity(files.len()),
     };
@@ -803,6 +817,8 @@ pub fn precompute<'link>(
         pre.pinned.extend(
             fp.pinned.iter().map(|&si| InputSectionId::new(FileId::from_usize_unchecked(fi), SectionId::from_u32(si))),
         );
+        pre.personalities
+            .extend(fp.personalities.iter().map(|&sym| (FileId::from_usize_unchecked(fi), SymbolId::from_u32(sym))));
         pre.collectable.push(fp.collectable);
         pre.merge_refs.push(fp.merge_refs);
     }
@@ -860,6 +876,7 @@ pub fn precompute_pipelined<'link>(
         fdes: Vec::with_capacity(files.len()),
         fde_groups: Vec::with_capacity(fde_group_count),
         pinned: Vec::with_capacity(pinned_count),
+        personalities: Vec::new(),
         collectable: Vec::with_capacity(files.len()),
         merge_refs: Vec::with_capacity(files.len()),
     };
@@ -868,6 +885,10 @@ pub fn precompute_pipelined<'link>(
         out.per_file.extend(pre.per_file);
         out.referenced.extend(pre.referenced);
         out.rank.extend(pre.rank);
+        for (file, _) in &mut pre.personalities {
+            *file = FileId::from_usize_unchecked(fi);
+        }
+        out.personalities.append(&mut pre.personalities);
         out.fdes.append(&mut pre.fdes);
         for group in &mut pre.fde_groups {
             group.set_file(FileId::from_usize_unchecked(fi));

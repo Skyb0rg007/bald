@@ -57,11 +57,8 @@ pub fn configure_ifunc_sections(
     // GNU PowerPC64 scripts place `.iplt` with loader-filled data, even inside
     // RELRO. Its executable IFUNC stubs belong with `.text.*`, separately
     // from the regular PLT's `.glink` payload and its independent sizing.
-    let iplt_section = if arch.is_ppc64() && !lld {
-        outsecs.get_payload_sec(b".text.iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS)
-    } else {
-        outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS)
-    };
+    let name = if arch.is_ppc64() && !lld { b".text.iplt".as_slice() } else { b".iplt".as_slice() };
+    let iplt_section = outsecs.get_payload_sec(name, SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
     outsecs.secs[iplt_section].flags |= SHF_ALLOC | SHF_EXECINSTR;
 
     // ppc64 has an address stub and two call stubs per IFUNC.

@@ -344,7 +344,7 @@ where
         if let Some(visits) = chosen.visits_mut() {
             visits[extracted] = visit;
         }
-        if visit.group_pass().1 != 0 {
+        if visit > order.read(extracted) {
             let at = (0..order.inputs())
                 .rev()
                 .find(|&input| order.read(input).group_pass().0 == visit.group_pass().0)

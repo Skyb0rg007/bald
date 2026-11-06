@@ -12,7 +12,7 @@ use bald_resolve_extract_members::metadata::{self, collect_lazy_metadata};
 use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
 use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_seeds::shadows::dso_shadows;
-use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
+use bald_resolve_extract_seeds::{FileSeed, activation, collect_eager_seeds};
 use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer, eager_inputs};
 use bald_resolve_extract_worklist::{
@@ -184,7 +184,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         let hits = file_seeds.iter_mut().map(|seed| std::mem::take(&mut seed.demand_hits));
         scan.absorb(hits, &live, !group_libraries.passes.is_empty());
     }
-    let active = bald_resolve_extract_seeds::activation::initial(&file_seeds);
+    let active = activation::initial(&file_seeds);
     DemandScan::force_archive_roots(&mut scan, files, undefined, forced, (name_hash_keys, &lazy));
     let mut shadows = dso_shadows(
         name_hash_keys,
@@ -218,20 +218,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     let mut codegen = CodegenSeeds::default();
     if !ld_lld && lto.count != 0 {
-        let ir: std::collections::HashSet<usize> = lto
-            .references
-            .iter()
-            .filter_map(|name| {
-                let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
-                lazy.entry_by_name(name_hash_keys, name).map(|entry| entry.key())
-            })
-            .collect();
         for (offset, seed) in file_seeds[lto.start..lto.start + lto.count].iter_mut().enumerate() {
             let index = lto.start + offset;
             let names = std::mem::take(&mut seed.names);
             let entries = std::mem::take(&mut seed.queue);
             for (slot, mut entry) in entries.into_iter().enumerate() {
-                if entry.upgrade_common || ir.contains(&entry.entry.key()) {
+                if entry.upgrade_common {
                     seed.queue.push(entry);
                     if why.is_some() {
                         seed.names.push(names[slot]);
@@ -365,7 +357,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         chosen = ordered_gnu(&group_libraries);
         selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
-    let pending_activation = !ld_lld && bald_resolve_extract_seeds::activation::pending(&file_seeds, &active);
+    let pending_activation = !ld_lld && activation::pending(&file_seeds, &active);
     let conditional = pending_activation && metadata::conditional_definitions(&selected.live, &shadows);
     let later_reference = pending_activation
         && metadata::later_conditional_reference(
@@ -379,38 +371,23 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         let mut active = active;
         let mut activated = shadows.clone();
         let mut activation_scan = scan.clone();
-        let mut first_read = false;
-        if later_reference {
-            if !chosen.in_order() {
-                forget_attempt(&lazy, why.as_deref_mut(), recorded);
-                chosen = ordered_gnu(&group_libraries);
-                selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
-            }
-            let mut at_read_scan = scan.as_ref().map(DemandScan::restarted);
-            for (input, seed) in file_seeds
-                .iter()
-                .enumerate()
-                .filter(|(input, seed)| seed.as_needed && !seed.codegen_shadows.is_empty() && !files[*input].grouped())
-            {
-                let before = metadata::live_before_library(files, &selected.live, &chosen, &lazy, input);
-                if as_needed_libraries_demanded(name_hash_keys, files, &[input], &before, &mut at_read_scan)[0] {
-                    active[input] = true;
-                    activated.record_active(input);
-                    activated.activate(input, seed.codegen_shadows.iter().map(|(entry, _)| entry.key()));
-                    first_read = true;
-                }
-            }
+        if later_reference && !chosen.in_order() {
+            forget_attempt(&lazy, why.as_deref_mut(), recorded);
+            chosen = ordered_gnu(&group_libraries);
+            selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
         }
-        while std::mem::take(&mut first_read)
-            || bald_resolve_extract_seeds::activation::update(
-                name_hash_keys,
-                files,
-                &file_seeds,
-                &selected.live,
-                (&mut active, &mut activated, &mut activation_scan),
-                (!group_libraries.passes.is_empty()).then_some(group_libraries.passes.as_slice()),
-            )
-        {
+        if !selected.load_at.is_empty() {
+            activation::eager(name_hash_keys, files, &file_seeds, &selected.live, &mut activation_scan);
+            activation_scan = activation_scan.as_ref().map(|scan| scan.after_loads(&selected.load_at));
+        }
+        while activation::update(
+            name_hash_keys,
+            files,
+            &file_seeds,
+            &selected.live,
+            (&mut active, &mut activated, &mut activation_scan),
+            (!group_libraries.passes.is_empty()).then_some(group_libraries.passes.as_slice()),
+        ) {
             if !metadata::shadowed_definitions(files, &selected.order, &resolved, &activated) {
                 continue;
             }
@@ -440,7 +417,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             chosen = ordered_gnu(&group_libraries);
             selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
             // The next question starts over: the replay may drop members.
-            activation_scan = activation_scan.as_ref().map(DemandScan::restarted);
+            activation_scan = activation_scan.as_ref().map(|scan| scan.after_loads(&selected.load_at));
         }
     }
     if !expression_names.is_empty()
@@ -598,8 +575,17 @@ where
         } else {
             worklist.queue.clear();
             worklist.causes.clear();
-            let needed =
-                release_needed_libraries(name_hash_keys, files, shadows, want_why, &mut held, &mut scan, &mut worklist);
+            let needed = release_needed_libraries(
+                name_hash_keys,
+                files,
+                shadows,
+                want_why,
+                &mut held,
+                &mut scan,
+                &mut worklist,
+                chosen,
+                rename,
+            );
             conditional
                 .as_mut()
                 .is_some_and(|references| references.release(name_hash_keys, files, want_why, &mut worklist))
@@ -656,7 +642,7 @@ where
         }
     }
 }
-fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
+fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
     shadows: &DsoShadows,
@@ -664,6 +650,8 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     held: &mut Vec<HeldReferences<'_, 'link, 'table>>,
     scan: &mut Option<DemandScan>,
     worklist: &mut Worklist<'link, 'table>,
+    chosen: &mut Chosen<'link>,
+    rename: &R,
 ) -> bool {
     let lazy = worklist.lazy;
     let order = lazy.order();
@@ -686,6 +674,15 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     held.retain(|library| {
         if demanded.next() != Some(true) {
             return true;
+        }
+        if chosen.group_passes.active()
+            && let ExtractionView::Dso(dso) = files[library.library].extraction_view()
+        {
+            let symbols = bald_resolve_group_growing::eager::dso_symbols(dso);
+            let entries = vec![None; symbols.len()];
+            let visit = order.read(library.library);
+            chosen.group_passes.allows(visit);
+            chosen.group_passes.extracted(lazy, (usize::MAX, visit), &symbols, &[], &entries, rename);
         }
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
         for (index, entry) in library.seed.queue.iter().enumerate() {

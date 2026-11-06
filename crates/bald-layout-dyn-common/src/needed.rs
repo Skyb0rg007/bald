@@ -113,6 +113,11 @@ pub fn closure<'a>(
             By::Line(index) => (&dsos[index], (needed.line.get(&dsos[index].name)).and_then(|found| found.get(entry))),
             By::Loaded(index) => (&needed.libraries[index], needed.loaded[index].get(entry)),
         };
+        // An absent search record means GNU skipped this DT_NEEDED walk
+        // (--allow-shlib-undefined without --copy-dt-needed-entries).
+        if found.is_none() {
+            continue;
+        }
         let name = library.needed[entry];
         if !seen.insert(name) {
             continue;

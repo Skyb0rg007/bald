@@ -40,7 +40,10 @@ pub fn finish_xlink(
     state.pe.debug_dwarf = !state.common.strip_all && !state.common.strip_debug;
     state.pe.debug_symtab = !state.common.strip_all && (state.pe.pdb.is_none() || state.common.strip_debug);
     for option in options {
-        let debug = option.split(':').next().is_some_and(|key| key.eq_ignore_ascii_case("/debug"));
+        let debug = option
+            .split(':')
+            .next()
+            .is_some_and(|key| key.trim_start_matches(['/', '-']).eq_ignore_ascii_case("debug"));
         forward_options(vec![option], state, diagnostics, flags)?;
         if debug {
             state.common.strip_all = !state.pe.debug_dwarf && !state.pe.debug_symtab;

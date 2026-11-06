@@ -261,12 +261,13 @@ pub fn collect(
             if let bald_got_types::GotEntry::Addr(target) = key
                 && (has_ifuncs || matches!(target, bald_got_types::GotTarget::Global(_)))
                 && bald_layout_ifunc_aliases::is_ifunc(files, &global_flags, &iplt, target)
-                && !matches!(target, bald_got_types::GotTarget::Global(id) if import_flags.contains_key(&id))
+                && !matches!(target, bald_got_types::GotTarget::Global(id) if import_flags.contains_key(&id) && import_flags[&id].got())
                 && bald_layout_ifunc_aliases::resolver_got(
                     scan_options.arch,
                     scan_options.prepare.lld_exports,
                     pic,
-                    (gnu_canonical || separate_direct) && iplt.canonical.contains(&target),
+                    (gnu_canonical || separate_direct || scan_options.prepare.lld_exports)
+                        && iplt.canonical.contains(&target),
                 )
             {
                 continue;

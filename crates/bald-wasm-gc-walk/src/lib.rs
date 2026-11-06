@@ -420,6 +420,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     || symbol.flags & 4 != 0
                     || object.discarded(symbol)
                     || resolve(r) != r
+                    || (symbol.kind == 0 && object.exports.iter().any(|&(_, index)| index == symbol.index))
                 {
                     continue;
                 }

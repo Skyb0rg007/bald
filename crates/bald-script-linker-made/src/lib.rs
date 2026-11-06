@@ -45,6 +45,7 @@ linker_made! {
     (b".plt", SHF_ALLOC | SHF_EXECINSTR),
     (b".plt.sec", SHF_ALLOC | SHF_EXECINSTR),
     (b".iplt", SHF_ALLOC | SHF_EXECINSTR),
+    (b".text.iplt", SHF_ALLOC | SHF_EXECINSTR),
     // ppc64's PLT code; its `.plt` is the slot table.
     (b".glink", SHF_ALLOC | SHF_EXECINSTR),
     // Its IFUNC code is distinct from the writable `.iplt` ABI table.

@@ -607,14 +607,8 @@ pub fn check_import_duplicates(
     }
     Ok(())
 }
-
 pub fn export_roots<'a>(exports: &'a [bald_pe_export_request::ExportRequest], entry: &'a str) -> Vec<&'a [u8]> {
-    exports
-        .iter()
-        .filter(|request| !request.forwarder)
-        .map(|request| request.target.as_slice())
-        .chain([entry.as_bytes()])
-        .collect()
+    exports.iter().filter_map(|r| (!r.forwarder).then_some(r.target.as_slice())).chain([entry.as_bytes()]).collect()
 }
 pub fn check_duplicate_weak(objects: &[CoffObject<'_>], symbols: &SymbolPlan<'_>, warn: bool) -> Result<Vec<String>> {
     let duplicates = duplicate_weak_definitions(objects, &symbols.defined, &symbols.absolute_names);

@@ -86,18 +86,3 @@ mod tests {
         }
     }
 }
-
-/// Compiler-only references first appear after the initial input scan;
-/// archive shadowing separately follows the generated objects' insertion point.
-#[derive(Clone)]
-pub(super) struct PluginRescan {
-    pub inputs: std::ops::Range<usize>,
-    pub boundary: usize,
-    pub names: Vec<(u64, usize)>,
-    pub original: rustc_hash::FxHashSet<usize>,
-}
-impl PluginRescan {
-    pub fn bind(&mut self, slots: &rustc_hash::FxHashMap<(u64, usize), usize>) {
-        self.original = self.names.iter().filter_map(|name| slots.get(name).copied()).collect();
-    }
-}

@@ -448,12 +448,15 @@ fn classify_shared(name: &[u8], symbol_type: u8, is_import: bool, flags: RefFlag
 
 fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>) -> Result<Slot> {
     let arch = policy.arch;
-    if candidate.is_import && candidate.symbol_type == STT_TLS && candidate.flags.direct() {
+    if candidate.is_import
+        && candidate.symbol_type == STT_TLS
+        && (candidate.flags.direct() || candidate.flags.abs_ref() || candidate.flags.plt_call())
+    {
         return recover_direct(
             policy,
             candidate.flags,
             format!(
-                "cannot refer directly to thread-local symbol `{}` from non-TLS code (recompile with -fPIC)",
+                "cannot refer directly to shared thread-local symbol `{}' from an executable (recompile with -fPIC)",
                 String::from_utf8_lossy(candidate.name)
             ),
         );

@@ -141,17 +141,12 @@ fn select_archive_ir<'link>(
     };
     let mut claimed_members = FxHashMap::default();
     for (index, ((unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
-        // GNU's archive scan can rediscover a COMMON-bearing IR member at a
-        // repeated archive listing, but hands its immutable bytes to the
-        // plugin only once. Keep positions aligned before batching claims.
+        // GNU can rediscover a COMMON IR member in repeated archives; claim its immutable bytes only once.
         if live
             && let RawInput::Lto(member) = &unit
             && member.archive_name_len != 0
         {
-            // Small inputs can be copied into separate arena allocations on
-            // each read. The archive spelling and header offset identify a
-            // repeated member; compare bytes only on that collision so a
-            // positional remap to different contents remains distinct.
+            // Match spelling/header offset, comparing bytes only on collisions to distinguish positional remaps.
             match claimed_members.entry((member.name, member.archive_offset)) {
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     entry.insert(member.data);
@@ -694,16 +689,22 @@ pub fn run<'link: 'options, 'options>(
     if options.symbols.extraction.ld_lld && options.symbols.version_script.is_some() {
         version_definitions.extend(version_definitions_of_claims(storage, &claimed, &resolutions));
     }
+    if options.symbols.extraction.ld_lld {
+        bald_lto_symbols::lld::preserve(
+            storage,
+            &mut kept,
+            &kept_positions,
+            &claimed,
+            options.symbols.extraction.keep_commons,
+        )?;
+    }
     let prevailing =
         options.symbols.extraction.ld_lld.then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
     let generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
-        bald_input_rank::plugin_insertion(
-            &kept,
-            kept_positions.partition_point(|&position| position < claimed[0].position.index),
-            claimed_member,
-        )
+        let at = kept_positions.partition_point(|&position| position < claimed[0].position.index);
+        bald_input_rank::plugin_insertion(&kept, at, claimed_member)
     };
     let mut generated = GeneratedInputs { objects: Vec::new(), libraries: Vec::new(), library_paths: Vec::new() };
     let has_regular = kept.iter().zip(&kept_positions).any(|(unit, &position)| {
@@ -781,7 +782,7 @@ pub fn run<'link: 'options, 'options>(
         ),
     )?;
     let plugin_count = plugins.len();
-    let held = bald_lto_symbols::groups::preserve(
+    let mut held = bald_lto_symbols::groups::preserve(
         storage,
         &mut out,
         generated_at..generated_at + generated_count,
@@ -789,6 +790,19 @@ pub fn run<'link: 'options, 'options>(
         &claimed,
         |file| plugins[file.plugin].plugin.comdat_keys(file.handle / plugin_count),
     )?;
+    if options.symbols.extraction.ld_lld && !resolutions.visibility.is_empty() {
+        let names: Vec<_> = resolutions
+            .visibility
+            .iter()
+            .filter(|(name, _)| native.redefined.contains(name.as_slice()))
+            .map(|(name, &visibility)| (name.as_slice(), visibility))
+            .collect();
+        if !names.is_empty() {
+            let holder = bald_lto_comdat::object::visibility_holder(storage, &names)?;
+            out.insert(generated_at, RawInput::Object(holder));
+            held += 1;
+        }
+    }
     if let Some(prevailing) = prevailing {
         bald_lto_symbols::order::suppress_native(
             storage,

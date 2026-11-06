@@ -118,7 +118,11 @@ impl Demands {
     /// the symbol is interposable.
     #[inline(always)]
     pub fn got_address(&mut self, site: &Site<'_>) {
-        self.slot(GotEntry::Addr(site.got_target()), site.interposable(), ImportKind::Got);
+        let bound = site.interposable().filter(|_| {
+            site.flags() & (bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_RELAXABLE)
+                != (bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_RELAXABLE)
+        });
+        self.slot(GotEntry::Addr(site.got_target()), bound, ImportKind::Got);
     }
     /// A tls_index pair, for a general-dynamic access kept as compiled.
     #[inline(always)]

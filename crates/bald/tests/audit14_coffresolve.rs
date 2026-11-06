@@ -484,6 +484,10 @@ fn bitcode_comdat_definition_prevails_over_a_later_bitcode_weak_one() {
 /// GNU ld 2.44 for x86_64 MinGW, the GNU personality's reference.
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
 
+fn gnu_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_LD").map(PathBuf::from).unwrap_or_else(|| GNU_LD.into())
+}
+
 /// The GNU-personality tools, or `None` (with a skip message).
 fn mingw(extra: &[&str]) -> bool {
     for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "llvm-readobj"].iter().chain(extra) {
@@ -492,8 +496,8 @@ fn mingw(extra: &[&str]) -> bool {
             return false;
         }
     }
-    if !Path::new(GNU_LD).exists() {
-        eprintln!("skipping: {GNU_LD} missing");
+    if !gnu_ld().exists() {
+        eprintln!("skipping: {} missing", gnu_ld().display());
         return false;
     }
     true
@@ -515,7 +519,7 @@ fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
     if !link.exists() {
         std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).unwrap();
     }
-    [(Command::new(GNU_LD), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
+    [(Command::new(gnu_ld()), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
         let output =
             command.env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).arg("-o").arg(&out).output().unwrap();

@@ -129,7 +129,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     }
     u32::try_from(imports.copies.len()).map_err(|error| integer_context(error, "COPY relocation count exceeds u32"))?;
     let mut dynstr = vec![0];
-    let definitions = versions::build_definitions(
+    let mut definitions = versions::build_definitions(
         &mut dynstr,
         options.version_script,
         options.soname.unwrap_or(options.output_basename),
@@ -137,6 +137,22 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         &explicit_ver,
         !options.lld && !options.shared,
     )?;
+    if let Some(script) = options.version_script {
+        versions::mark_empty_definitions(
+            &mut definitions,
+            script,
+            resolution.globals.iter().filter_map(|global| {
+                matches!(
+                    global.def,
+                    bald_resolve_types::Definition::Section(_)
+                        | bald_resolve_types::Definition::Common { .. }
+                        | bald_resolve_types::Definition::Absolute { .. }
+                        | bald_resolve_types::Definition::LinkerDefined
+                )
+                .then_some(global.name)
+            }),
+        );
+    }
     let mut symbols = dynsym::build(
         dynstr,
         resolution,

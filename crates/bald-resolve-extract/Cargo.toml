@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-group-growing = { path = "../bald-resolve-group-growing" }
 bald-resolve-script-opening = { path = "../bald-resolve-script-opening" }
 bald-error = { path = "../bald-error" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }

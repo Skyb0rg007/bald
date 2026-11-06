@@ -718,6 +718,8 @@ pub fn plan<'link>(
                             // sections are the opposite: their reference is
                             // still in the output and still needs a target.
                             let holder_alloc = input_section.sh_flags & SHF_ALLOC != 0;
+                            // Only elected COMDAT/linkonce copies have a survivor;
+                            // ordinary discarded sections cannot borrow a same-name target.
                             let twin = obj.sections[teff.index()].sh_flags & SHF_GROUP != 0
                                 || obj.section_name(&obj.sections[teff.index()]).starts_with(b".gnu.linkonce.");
                             match (!holder_alloc && !options.lld && twin)

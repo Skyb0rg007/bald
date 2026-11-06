@@ -72,8 +72,9 @@ pub fn undefined(
     objects: &[&CoffObject<'_>],
     summaries: &FxHashSet<usize>,
     imports: &[bald_coff_archive::ShortImport],
+    weak_undefined: &FxHashSet<&[u8]>,
 ) -> Result<()> {
-    undefined_with_weak(objects, summaries, imports, &FxHashSet::default())
+    undefined_with_weak(objects, summaries, imports, weak_undefined)
 }
 /// Weak IR declarations remain optional even when another IR module has a
 /// plain undefined declaration, as in lld-link's merged symbol table.

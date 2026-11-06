@@ -290,6 +290,7 @@ impl State {
             }
             let position = provider.scan_position.min(lazy.order().inputs().saturating_sub(1));
             let mut queued = QueueEntry::reference_from(lazy, entry, position);
+            queued.expression = provider.expression;
             queued.after_provider = provider.position > queued.target();
             queued.in_group = queued.after_provider
                 && provider.group

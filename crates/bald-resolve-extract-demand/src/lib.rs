@@ -8,24 +8,15 @@ use bald_dynamic::{DsoRef, DsoRefKind, DsoSym, SharedObject};
 use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
-use bald_resolve_extract_types::demand::{FirstSeen, Kind as DemandKind, plugin_references};
+use bald_resolve_extract_types::demand::{Kind as DemandKind, plugin_references};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::name_confirm;
 
 mod preparation;
+use bald_resolve_demand_state::{FirstSeen, PluginRescan};
 
 const NOWHERE: usize = usize::MAX;
-
-fn first_seen(slots: usize) -> FirstSeen {
-    FirstSeen {
-        reference: vec![NOWHERE; slots],
-        plugin_reference: Vec::new(),
-        definition: vec![NOWHERE; slots],
-        common: vec![NOWHERE; slots],
-        strong_definition: vec![NOWHERE; slots],
-    }
-}
 
 /// Whether ascending `libraries` are needed given the inputs `live` now.
 pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
@@ -130,8 +121,10 @@ pub struct DemandScan {
     slots: Vec<Vec<usize>>,
     seen: FirstSeen,
     scanned: Vec<bool>,
+    arrivals: Vec<(usize, usize)>,
+    /// The --as-needed libraries found needed so far.
     kept: Vec<usize>,
-    plugin_rescan: Option<Arc<preparation::PluginRescan>>,
+    plugin_rescan: Option<Arc<PluginRescan>>,
 }
 
 impl DemandScan {
@@ -169,7 +162,7 @@ impl DemandScan {
             .collect();
         debug_assert!(old.next().is_none());
         let count = scan.interest.slots.len();
-        scan.seen = first_seen(count);
+        scan.seen = FirstSeen::new(count);
         scan.scanned.resize(group_limit(files, *scan.libraries.last().unwrap_or(&0)), false);
         let mut group = scan.restarted();
         group.asked.clone_from(&group.libraries);
@@ -190,6 +183,15 @@ impl DemandScan {
         self.seen.plugin_reference.clear();
         self.scanned.fill(false);
     }
+    /// Replay demand at actual backward-load positions, rather than the
+    /// earlier archive positions those members were originally listed at.
+    pub fn after_loads(&self, loads: &[(usize, usize)]) -> Self {
+        let mut scan = self.restarted();
+        scan.interest.renames = self.interest.renames.clone();
+        scan.arrivals = loads.to_vec();
+        scan.arrivals.sort_unstable_by_key(|load| load.0);
+        scan
+    }
     /// Keep original IR positions; generated calls first appear at the compiler rescan.
     pub fn plugin_rescan(
         &mut self,
@@ -205,7 +207,7 @@ impl DemandScan {
                 self.interest.renames.get(&raw).copied().unwrap_or(raw)
             })
             .collect();
-        let mut policy = preparation::PluginRescan { inputs, boundary, names, original: FxHashSet::default() };
+        let mut policy = PluginRescan { inputs, boundary, names, original: FxHashSet::default() };
         policy.bind(&self.interest.slots);
         self.plugin_rescan = Some(Arc::new(policy));
     }
@@ -261,7 +263,7 @@ impl DemandScan {
         libraries: Vec<usize>,
         dsos: &[&SharedObject<'link>],
         renames: FxHashMap<(u64, usize), (u64, usize)>,
-        plugin_rescan: Option<Arc<preparation::PluginRescan>>,
+        plugin_rescan: Option<Arc<PluginRescan>>,
     ) -> Self {
         let (mut interest, slots) = Interest::new(demand.name_hash_keys, dsos);
         interest.renames = renames;
@@ -278,10 +280,11 @@ impl DemandScan {
         Self {
             asked: libraries.clone(),
             libraries,
-            seen: first_seen(interest.slots.len()),
+            seen: FirstSeen::new(interest.slots.len()),
             interest,
             slots,
             scanned: vec![false; limit],
+            arrivals: Vec::new(),
             kept: Vec::new(),
             plugin_rescan: None,
         }
@@ -301,6 +304,7 @@ impl DemandScan {
         let mut scan = Self::empty(interest, self.slots.clone(), self.libraries.clone(), self.scanned.len());
         scan.asked.clone_from(&self.asked);
         scan.plugin_rescan = self.plugin_rescan.clone();
+        scan.arrivals.clone_from(&self.arrivals);
         scan
     }
 
@@ -375,7 +379,7 @@ impl DemandScan {
         }
     }
     fn merge(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
-        if self.plugin_rescan.is_some() {
+        if self.plugin_rescan.is_some() || !self.arrivals.is_empty() {
             self.merge_impl::<true>(hits);
         } else {
             self.merge_impl::<false>(hits);
@@ -384,18 +388,24 @@ impl DemandScan {
     fn merge_impl<const LATE: bool>(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
         for (file, hits) in hits.enumerate().filter(|(_, hits)| !hits.is_empty()) {
             let policy = self.plugin_rescan.as_ref().filter(|policy| LATE && policy.inputs.contains(&file));
+            let arrival = if LATE {
+                self.arrivals.binary_search_by_key(&file, |load| load.0).map_or(file, |index| self.arrivals[index].1)
+            } else {
+                file
+            };
             for (slot, kind) in hits {
                 let (first, at) = match kind {
-                    DemandKind::Reference => (&mut self.seen.reference[slot], file),
+                    DemandKind::Reference => (&mut self.seen.reference[slot], arrival),
                     DemandKind::PluginReference => {
                         if self.seen.plugin_reference.is_empty() {
                             self.seen.plugin_reference.resize(self.seen.reference.len(), NOWHERE);
                         }
-                        let at = policy.filter(|policy| !policy.original.contains(&slot)).map_or(file, |p| p.boundary);
+                        let at =
+                            policy.filter(|policy| !policy.original.contains(&slot)).map_or(arrival, |p| p.boundary);
                         (&mut self.seen.plugin_reference[slot], at)
                     }
                     DemandKind::WeakDefinition | DemandKind::StrongDefinition | DemandKind::Common => {
-                        (&mut self.seen.definition[slot], file)
+                        (&mut self.seen.definition[slot], arrival)
                     }
                 };
                 *first = (*first).min(at);
@@ -404,7 +414,7 @@ impl DemandScan {
                     DemandKind::StrongDefinition => &mut self.seen.strong_definition[slot],
                     DemandKind::Reference | DemandKind::PluginReference | DemandKind::WeakDefinition => continue,
                 };
-                *first = (*first).min(file);
+                *first = (*first).min(at);
             }
         }
     }
@@ -416,7 +426,7 @@ struct Demand<'a, T> {
     name_hash_keys: &'a NameHashKeys,
     files: &'a [T],
     live: &'a [bool],
-    plugin_rescan: Option<Arc<preparation::PluginRescan>>,
+    plugin_rescan: Option<Arc<PluginRescan>>,
     known: FxHashMap<usize, bool>,
     shared: Vec<usize>,
     group_definitions: FxHashMap<usize, FxHashSet<&'a [u8]>>,

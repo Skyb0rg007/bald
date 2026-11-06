@@ -33,7 +33,7 @@ fn table(groups: &[(&str, bool)]) -> String {
             if matches!(kind, 2 | 3) && (!name.ends_with(['=', ':']) || name.ends_with(separator)) {
                 trie[index].joined |= bit;
             }
-            if !coff && matches!(kind, 1 | 3) {
+            if (!coff || name.starts_with("--")) && matches!(kind, 1 | 3) {
                 trie[index].separate |= bit;
             }
         }

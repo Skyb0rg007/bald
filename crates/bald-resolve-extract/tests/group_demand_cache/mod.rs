@@ -147,6 +147,10 @@ fn appended_group_catalog_preserves_seed_slots_and_compiler_reference_positions(
     main.as_mut().unwrap().absorb([original, Vec::new(), Vec::new()].into_iter(), &live, true);
     assert!(!as_needed_libraries_demanded_at_read(keys, &inputs, 1, &live, &mut main));
     assert!(as_needed_libraries_demanded_at_read(keys, &inputs, 2, &live, &mut main));
+    // A backward-loaded original reference also arrives after the library;
+    // compiler policy must preserve that arrival rather than restore file order.
+    let mut arrived = Some(main.as_ref().unwrap().after_loads(&[(0, 2)]));
+    assert!(!as_needed_libraries_demanded_at_read(keys, &inputs, 2, &live, &mut arrived));
     for index in [1, 2] {
         assert_eq!(
             as_needed_libraries_demanded_at_read(keys, &inputs, index, &live, &mut group),

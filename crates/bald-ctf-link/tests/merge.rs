@@ -68,9 +68,11 @@ fn conflicting_layouts_stay_private_but_named_pointer_targets_are_shared() {
     let output = run(vec![first, second]);
     assert_eq!(output.entries.len(), 3);
     assert_eq!(output.entries[0].dictionary.types[0], int(4));
-    assert_eq!(output.entries[0].dictionary.types[1].kind, Kind::Pointer(TypeId(4)));
-    assert_eq!(output.entries[0].dictionary.types[2], ty(b"N", Kind::Typedef(TypeId(4))));
-    assert_eq!(output.entries[0].dictionary.types[3], ty(b"node", Kind::Forward { kind: 6 }));
+    let parent = &output.entries[0].dictionary;
+    let forward = TypeId(parent.types.iter().position(|ty| ty.name == b"node").unwrap() as u32 + 1);
+    assert_eq!(parent.types[(forward.0 - 1) as usize].kind, Kind::Forward { kind: 6 });
+    assert!(parent.types.iter().any(|ty| ty.kind == Kind::Pointer(forward)));
+    assert!(parent.types.iter().any(|ty| ty.name == b"N" && ty.kind == Kind::Typedef(forward)));
     assert_eq!(output.entries[1].name, b"same.c");
     assert_eq!(output.entries[2].name, b"same.c#2");
     for entry in &output.entries[1..] {
@@ -160,6 +162,7 @@ fn bindings_with_conflicting_names_are_preserved_by_translation_unit() {
     assert_eq!(output.entries[0].dictionary.functions.len(), 1);
     assert_eq!(output.entries[0].dictionary.variables.len(), 1);
     assert_eq!(output.entries[0].dictionary.objects[0].name, b"conflict");
+    assert_eq!(output.entries[1].name, b"b");
     assert_eq!(output.entries[1].dictionary.functions[0].name, b"conflict");
     assert!(output.entries[1].dictionary.types.is_empty());
 }

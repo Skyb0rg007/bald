@@ -78,7 +78,8 @@ impl ScanOrder {
     }
 
     pub fn blocks(&self, provider: usize, referrer: usize) -> bool {
-        self.skip_backward && self.common_backward(provider, referrer)
+        // LLD fetches a lazy member for any reference, before or after it.
+        self.skip_backward && !self.lld && self.common_backward(provider, referrer)
     }
 
     /// GNU ld leaves a shared library's references that may stay undefined
@@ -132,6 +133,18 @@ impl ScanOrder {
             self.backward(provider, referrer)
                 && self.read_until.as_ref().is_none_or(|until| until[provider] <= self.rank[referrer])
         }
+    }
+
+    /// Expression reads at the input boundary may revisit archives only
+    /// when a plugin scheduled them for its final rescan.
+    pub fn expression_backward(&self, provider: usize, boundary: usize) -> bool {
+        if self.lld {
+            return false;
+        }
+        if boundary < self.rank.len() {
+            return self.common_backward(provider, boundary);
+        }
+        self.read_until.as_ref().is_none_or(|until| until[provider] != u32::MAX)
     }
 
     pub fn backward(&self, provider: usize, referrer: usize) -> bool {

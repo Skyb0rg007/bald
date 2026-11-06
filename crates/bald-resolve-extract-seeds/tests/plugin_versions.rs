@@ -162,7 +162,7 @@ fn version_alias_only_defers_unneeded_plugin_archive_shadows() {
 
 #[test]
 fn default_alias_policy_preserves_every_native_plugin_position_order() {
-    use bald_resolve_extract_types::demand::FirstSeen;
+    use bald_resolve_demand_state::FirstSeen;
     let storage = LinkStorage::new();
     let image = library_image(None);
     let library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
