@@ -125,6 +125,7 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
             absolutes: &absolutes,
             unresolved: &rustc_hash::FxHashSet::default(),
             import_slots: &slots,
+            range_thunks: &rustc_hash::FxHashMap::default(),
             import_thunks: &thunks,
             symbols: flags & 1 != 0,
             alias_publics: &[],

@@ -40,6 +40,8 @@ pub struct Inputs<'a> {
     /// Import address slots (`__imp_NAME`) and jump thunks (`NAME`) by name.
     pub import_slots: &'a FxHashMap<BString, u64>,
     pub import_thunks: &'a FxHashMap<BString, u64>,
+    /// ARM64 branch islands; each shared slot has exactly one writer.
+    pub range_thunks: &'a FxHashMap<bald_pe_write_types::RelocationSite, bald_pe_write_types::RangeThunk>,
     /// Whether to list symbols, or only hold long section names.
     pub symbols: bool,
     /// lld-link's table: the linker's own symbols only where an input
@@ -250,6 +252,16 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             }
             let class = if class == IMAGE_SYM_CLASS_LABEL { IMAGE_SYM_CLASS_STATIC } else { class };
             table.push(name, rva - out.rva, number as i16, symbol.sym_type, class);
+        }
+    }
+    // Range-extension thunks share one spelling, but retain every address.
+    // Sort only their designated writers, independent of hash iteration order.
+    let mut thunks: Vec<_> = inputs.range_thunks.values().filter(|thunk| thunk.writes()).collect();
+    thunks.sort_unstable_by_key(|thunk| (thunk.out.index(), thunk.off));
+    for thunk in thunks {
+        let section = inputs.section_numbers[thunk.out.index()];
+        if section != 0 {
+            table.push(b"range_extension_thunk", thunk.off, section as i16, FUNCTION, IMAGE_SYM_CLASS_EXTERNAL);
         }
     }
     // The rest in name order, for a reproducible table: (name, value,
@@ -672,6 +684,7 @@ mod tests {
                 absolutes: &absolutes,
                 unresolved: &FxHashSet::default(),
                 import_slots: &slots,
+                range_thunks: &FxHashMap::default(),
                 import_thunks: &thunks,
                 symbols: true,
                 alias_publics: &[],
@@ -770,6 +783,7 @@ mod tests {
             absolutes: &FxHashMap::default(),
             unresolved: &rustc_hash::FxHashSet::default(),
             import_slots: &FxHashMap::default(),
+            range_thunks: &FxHashMap::default(),
             import_thunks: &FxHashMap::default(),
             symbols: true,
             alias_publics: &[],

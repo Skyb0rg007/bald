@@ -95,6 +95,7 @@ fn main() {
         absolutes: &absolutes,
         unresolved: &rustc_hash::FxHashSet::default(),
         import_slots: &slots,
+        range_thunks: &rustc_hash::FxHashMap::default(),
         import_thunks: &thunks,
         symbols: shape != "disabled",
         alias_publics: &[],

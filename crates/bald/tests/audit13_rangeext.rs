@@ -120,10 +120,12 @@ int mainCRTStartup(void) { return paged(1); }
     let link = dir.path().join("lld-link");
     std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
     let image = dir.path().join("bald.exe");
+    let map = dir.path().join("bald.map");
     let output = Command::new(&link)
         .env("BALD_CACHE", "0")
         .args(flags)
         .arg(format!("/out:{}", image.display()))
+        .arg(format!("/map:{}", map.display()))
         .arg(&object)
         .output()
         .unwrap();
@@ -147,6 +149,10 @@ int mainCRTStartup(void) { return paged(1); }
          as lld-link's does:\n--- lld-link ---\n{}--- bald ---\n{listing}",
         nm(&reference)
     );
+    let map = std::fs::read_to_string(map).unwrap();
+    let mapped: Vec<_> = map.lines().filter(|line| line.contains("range_extension_thunk")).collect();
+    assert_eq!(mapped.len(), thunks.len(), "each thunk must also appear in the map: {map}");
+    assert!(mapped.iter().all(|line| line.contains("<linker-defined>")), "{map}");
     for target in far_call {
         assert!(thunks.contains(&target), "paged's far call lands at {target:#x}, which has no thunk symbol");
     }

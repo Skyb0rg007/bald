@@ -137,6 +137,17 @@ pub fn write(
             publics.push(Entry { va: image_base.wrapping_add(rva), section, offset, name, file: import_file(import) });
         }
     }
+    for thunk in prepared.arm64_range_thunks.values().filter(|thunk| thunk.writes()) {
+        let rva = prepared.outsecs[thunk.out.index()].rva + thunk.off;
+        let (section, offset) = section_of(thunk.out.index(), rva);
+        publics.push(Entry {
+            va: image_base.wrapping_add(rva),
+            section,
+            offset,
+            name: b"range_extension_thunk".as_slice().into(),
+            file: "<linker-defined>".into(),
+        });
+    }
     // By address, then in the order met.
     publics.sort_by_key(|entry| entry.va);
     statics.sort_by_key(|entry| entry.va);

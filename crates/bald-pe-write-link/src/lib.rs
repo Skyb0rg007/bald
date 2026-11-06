@@ -430,6 +430,7 @@ fn link_output<'a>(
             unresolved: &symbols.unresolved,
             import_slots: &import_addresses.slots,
             import_thunks: &import_addresses.thunks,
+            range_thunks: &prepared.arm64_range_thunks,
             symbols: opts.coff_symbols,
             alias_publics: &symbols.alias_publics,
             referenced_only: !opts.gnu_symbols,
