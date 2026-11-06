@@ -58,6 +58,7 @@ impl DynShape {
                 base: self.eh.base,
                 unsorted: self.eh.unsorted.clone(),
                 wide_hdr: self.eh.wide_hdr,
+                count_estimated: self.eh.count_estimated,
                 table: self.eh.table,
                 header_proof: self.eh.header_proof.clone(),
                 generated: self.eh.generated.clone(),
