@@ -120,6 +120,17 @@ pub fn choose_weak<'state>(
     outside: &dyn Fn(NameId) -> Outside,
 ) -> Result<WeakChoice, String> {
     let mut choice = WeakChoice::default();
+    // Most patches never need this membership proof. When they do, index
+    // each replaced object's unsorted weak-copy rows once, rather than
+    // scanning all its copies again for each weak name.
+    let mut previous: FxHashMap<usize, FxHashSet<&str>> = FxHashMap::default();
+    let mut had_copy = |object: usize, name: &str| {
+        object < state.object_count()
+            && previous
+                .entry(object)
+                .or_insert_with(|| state.weak_copies(object).map(|(index, _)| state.global_at(index).name).collect())
+                .contains(name)
+    };
     for (name, mut copies) in copies {
         copies.sort_by_key(|&(object, symbol)| (old[object], symbol));
         let atom = |(object, symbol): (usize, usize)| (object, objects[object].sym_sect[symbol].index());
@@ -138,6 +149,18 @@ pub fn choose_weak<'state>(
                     let Some(definer) = global.definer else {
                         return Err(format!("{} is weak and linker-made", global.name));
                     };
+                    // A new loose weak definition can satisfy the name before
+                    // archive extraction, leaving this strong member unloaded.
+                    // Existing losing copies do not change that selection.
+                    if global.flags & GlobalState::WEAK == 0
+                        && {
+                            let provider = state.object_name(definer.index());
+                            provider.ends_with(')') && provider.contains('(')
+                        }
+                        && copies.iter().any(|&(object, _)| !had_copy(old[object], global.name))
+                    {
+                        return Err(format!("a new weak {} may stop selecting its archive member", global.name));
+                    }
                     // A new earlier weak copy can replace this winner. Added
                     // objects have appended state indices, not link-order ranks.
                     // A previously added archive member can acquire a copy later.
@@ -145,10 +168,7 @@ pub fn choose_weak<'state>(
                         && copies.iter().any(|&(object, _)| {
                             old[object] < definer.index()
                                 || old[object] >= state.object_count()
-                                || (state.object_name(old[object]).contains('(')
-                                    && !state
-                                        .weak_copies(old[object])
-                                        .any(|(index, _)| state.global_at(index).name == global.name))
+                                || (state.object_name(old[object]).contains('(') && !had_copy(old[object], global.name))
                         })
                     {
                         return Err(format!("another copy of weak {} may win", global.name));

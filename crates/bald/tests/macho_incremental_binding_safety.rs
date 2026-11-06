@@ -153,6 +153,37 @@ fn making_a_section_definition_absolute_updates_unchanged_consumers() {
 }
 
 #[test]
+fn existing_losing_weak_copies_keep_archive_body_edits_patchable() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        for chained in [false, true] {
+            let p = Project::new(arch, chained);
+            p.object("entry", &(p.function("entry", 0, false, false) + ".data\n.quad _keep\n"));
+            p.object("a", &(p.function("foo", 99, true, false) + &p.function("bar", 199, true, false)));
+            p.object(
+                "b",
+                &(p.function("foo", 41, false, false)
+                    + &p.function("bar", 42, false, false)
+                    + &p.function("keep", 43, false, false)),
+            );
+            p.t.archive("libb.a", &[&p.t.path("b.o")]);
+            let inputs = ["entry.o", "a.o", "libb.a"];
+            p.link(&inputs, false);
+            p.object("a", &(p.function("foo", 100, true, false) + &p.function("bar", 200, true, false)));
+            let (cached, log) = p.link(&inputs, false);
+            let (fresh, _) = p.link(&inputs, true);
+            assert_eq!(p.function_value(&cached, "_foo"), 41, "{log}");
+            assert_eq!(p.function_value(&fresh, "_foo"), 41);
+            assert_eq!(p.function_value(&cached, "_bar"), 42, "{log}");
+            assert_eq!(p.function_value(&fresh, "_bar"), 42);
+            patched(&log);
+        }
+    }
+}
+
+#[test]
 fn absolute_definitions_becoming_sections_record_future_rebases() {
     if !have_tools() {
         return;
