@@ -312,8 +312,16 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     let mut xlink_debug = false;
     for option in xlink_options.into_iter().map(|o| &*Box::leak(o.into_boxed_str())) {
         xlink_debug |= option.get(1..).is_some_and(|name| name.to_ascii_lowercase().starts_with("debug:"));
+        if bald_args_lto::handle(option, &mut std::iter::empty(), &mut state, pe_gnu)? {
+            continue;
+        }
         if !slash::handle(option, &mut state, diagnostics, &mut pe_flags)? {
-            bail!("unknown --Xlink argument: {option}");
+            if option.starts_with('-') && bald_driver_options::validate(Driver::Coff, option).is_none() {
+                diagnostics.warn(format_args!("ignoring unknown argument '{option}'"));
+            } else {
+                slash::check_input(option)?;
+                state.input.push_file(option);
+            }
         }
     }
     if pe_gnu && lld {
