@@ -154,3 +154,32 @@ fn renamed_native_metadata_is_not_a_second_plugin_input() {
     let loaded = object_only::load(&storage, "combined.o", &combined, (0, 0)).unwrap();
     assert_eq!(loaded.len(), 1);
 }
+
+#[test]
+fn native_subset_owns_weak_selection_without_outer_archive_arrival_ranks() {
+    let storage = LinkStorage::new();
+    let mut native_bytes = object("choice", false, None);
+    let symbol_header = 64 + 3 * 64;
+    let symbols = u64::from_le_bytes(native_bytes[symbol_header + 24..symbol_header + 32].try_into().unwrap()) as usize;
+    native_bytes[symbols + 28] = 0x22; // STB_WEAK, STT_FUNC.
+    let ir_bytes = object("fat", true, None);
+    let archived = parse_object(&storage, "lib.a(member.o)", &native_bytes).unwrap();
+    archived.origin = archived.origin.with_archive_name_len(5).with_rank(1).with_load_order(1, true);
+    let ir = parse_object(&storage, "fat.o", &ir_bytes).unwrap();
+    let plain = parse_object(&storage, "plain.o", &native_bytes).unwrap();
+    plain.origin = plain.origin.with_rank(3).with_load_order(3, false);
+    assert!(archived.origin.loaded_before(plain.origin));
+    let subset = object_only::native_inputs(&storage, &[&*archived, &*ir, &*plain], &[0, 1, 2], &[1]).unwrap().unwrap();
+    assert_eq!(subset.iter().map(|file| file.name).collect::<Vec<_>>(), ["plain.o", "lib.a(member.o)"]);
+    assert!(!subset[1].origin.loaded_before(subset[0].origin), "inner order must select the plain weak definition");
+    assert_eq!(subset[0].origin.load_order(), 0);
+    assert_eq!(subset[1].origin.extraction_order(), 0);
+    assert_eq!(subset[1].origin.archive_name_len(), 5);
+    assert_eq!(subset[1].origin.rank(), 1);
+    assert_eq!(subset[0].origin.rank(), 3);
+    assert_eq!(archived.origin.load_order(), 1, "the outer link keeps its original archive ownership");
+    assert_eq!(archived.origin.extraction_order(), 1);
+    assert_eq!(plain.origin.load_order(), 3);
+    assert!(!std::ptr::eq(subset[0], &*plain));
+    assert!(!std::ptr::eq(subset[1], &*archived));
+}

@@ -47,10 +47,26 @@ pub fn native_inputs<'link>(
                 file.data,
                 (file.origin.archive_name_len(), file.origin.rank()),
             )?);
-        } else if file.origin.archive_name_len() == 0 {
-            standalone.push(file);
         } else {
-            archived.push(file);
+            // This separate native pass uses the subset's order. Outer archive
+            // arrival ranks must not override its weak/COMDAT ownership.
+            let file = if file.origin.load_order() == 0 {
+                file
+            } else {
+                // SAFETY: the descriptor borrows retained input and teardown
+                // never reads it. Only this pass's shallow copy changes order.
+                unsafe {
+                    storage.retain_borrowed(bald_input_types::ObjectFile {
+                        origin: file.origin.with_load_order(0, false),
+                        ..(*file).clone()
+                    })
+                }
+            };
+            if file.origin.archive_name_len() == 0 {
+                standalone.push(file);
+            } else {
+                archived.push(file);
+            }
         }
     }
     standalone.extend(archived);
