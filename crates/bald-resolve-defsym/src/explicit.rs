@@ -4,8 +4,7 @@ use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_resolve_types::{
-    Definition, Global, ProvideActivation, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx,
-    start_stop_target, tls_mismatch,
+    Definition, Global, ProvideActivation, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx, tls_mismatch,
 };
 use bald_script_gc_roots::ScriptReads;
 use bald_script_sections::{Command, SecCommand, Sections};
@@ -116,7 +115,6 @@ pub struct Inputs<'a, 'link> {
     pub script_reads: &'a ScriptReads<'a>,
     pub undefined: &'a [bald_script_name::Name],
     pub version_nodes: &'a [bald_version_script::VersionNode],
-    pub marker_visibility: Option<u8>,
     pub lld: bool,
 }
 /// Install definitions supplied outside object symbol tables before ordinary
@@ -229,12 +227,6 @@ pub fn inject<'link>(
                 if global.rank == RANK_UNDEF {
                     global.def = Definition::LinkerDefined;
                     global.rank = RANK_STRONG;
-                    if start_stop_target(name).is_some()
-                        && let Some(visibility) = inputs.marker_visibility
-                        && global.visibility == 0
-                    {
-                        global.visibility = visibility;
-                    }
                     taken.insert(name);
                 }
             } else {

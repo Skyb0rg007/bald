@@ -340,6 +340,25 @@ pub fn combine_orphan_relocations(
         return;
     };
     let dynamic = info.layout.rela_dyn_sec;
+    if let Some(dynamic) = dynamic {
+        for plan in plans.iter_mut() {
+            let position = |id: bald_layout_merge_types::OutputSectionId| {
+                plan.items.iter().position(|item| match item {
+                    ScriptItem::Synthetic { name } => *name == outsecs.secs[id].name.as_ref(),
+                    ScriptItem::DynamicRelocations { section, .. } => *section == id,
+                    _ => false,
+                })
+            };
+            if let (Some(pool), Some(plt_at)) = (position(dynamic), position(plt))
+                && pool > plt_at
+            {
+                // Unmatched non-PLT records still belong to DT_RELA's
+                // contiguous prefix when a script folds in the PLT table.
+                let pool = plan.items.remove(pool);
+                plan.items.insert(plt_at, pool);
+            }
+        }
+    }
     // A script host can own the payload while retaining the default name.
     // Such a payload is not an orphan, even if the name-based claim lookup
     // intentionally leaves the default description available as an anchor.
