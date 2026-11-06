@@ -22,9 +22,9 @@ fn reference(rows: &[(&str, u8)], arg: &str, coff: bool) -> Option<Matched> {
     if exact(arg).is_some() {
         return Some(Matched { short_joined: false });
     }
-    if let Some(at) = arg.find(if coff { ':' } else { '=' })
+    if let Some(at) = arg.find(if coff && !arg.starts_with("--") { ':' } else { '=' })
         && (exact(&arg[..=at]).is_some_and(|kind| matches!(kind, 2 | 3))
-            || !coff && arg.starts_with("--") && exact(&arg[..at]).is_some_and(|kind| matches!(kind, 1 | 3)))
+            || arg.starts_with("--") && exact(&arg[..at]).is_some_and(|kind| matches!(kind, 1 | 3)))
     {
         return Some(Matched { short_joined: false });
     }

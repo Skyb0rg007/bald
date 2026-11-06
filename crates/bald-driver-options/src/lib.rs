@@ -59,7 +59,7 @@ pub struct Matched {
 fn lookup(nodes: &[Node], arg: &str, coff: bool) -> (u8, u8) {
     let (mut index, mut node) = (0, nodes[0]);
     let (mut matched, mut short) = (0, 0);
-    let long_equals = !coff && arg.starts_with("--");
+    let long_equals = arg.starts_with("--");
     for (depth, mut byte) in arg.bytes().enumerate() {
         if node.3 != 0 {
             matched |= node.3;

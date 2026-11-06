@@ -36,6 +36,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     let mut empty_input = false;
     let mut mingw_build_id = pe_lld::BuildId::default();
     let mut short_options = Vec::new();
+    let mut xlink_options = Vec::new();
     while let Some(arg) = short_options.pop().or_else(|| argv.next()) {
         if state.input.native_argv.active() && bald_args_native::handle(&mut state, arg)? {
             continue;
@@ -159,6 +160,10 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         }
         if let Some(options) = bald_args_pe_compat::mingw_option(arg, pe_gnu, || argv.next(), &mut state.pe)? {
             pe_flags.gnu_option(arg);
+            if pe_gnu && lld && arg.split('=').next() == Some("--Xlink") {
+                xlink_options.extend(options);
+                continue;
+            }
             for option in options.into_iter().map(|o| &*Box::leak(o.into_boxed_str())) {
                 if !slash::handle(option, &mut state, diagnostics, &mut pe_flags)? {
                     if bald_driver_options::validate(Driver::Coff, option).is_none() {
@@ -303,12 +308,27 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     }
     anyhow::ensure!(!(lld && state.common.shared && state.elf_layout.pie), "-shared and -pie may not be used together");
     bald_args_script_command::finish_default(&mut state)?;
+    // ld.lld appends --Xlink values after all translated MinGW options.
+    let mut xlink_debug = false;
+    for option in xlink_options.into_iter().map(|o| &*Box::leak(o.into_boxed_str())) {
+        xlink_debug |= option.get(1..).is_some_and(|name| name.to_ascii_lowercase().starts_with("debug:"));
+        if !slash::handle(option, &mut state, diagnostics, &mut pe_flags)? {
+            bail!("unknown --Xlink argument: {option}");
+        }
+    }
+    if pe_gnu && lld {
+        state.pe.include_glob.append(&mut state.elf_dynamic.undefined_glob);
+    }
     slash::finish(&mut state, pe_flags)?;
     if state.pe.lld_link && !state.pe.lld_mingw {
         state.pe.export_all_symbols = false;
     }
     if pe_gnu {
         bald_args_pe_defaults::gnu::finish(&mut state);
+    }
+    if xlink_debug {
+        state.common.strip_debug = !state.pe.debug_dwarf;
+        state.common.strip_all = !state.pe.debug_symtab;
     }
     if pe_gnu && lld {
         // The MinGW driver adds -build-id by default, including with a
