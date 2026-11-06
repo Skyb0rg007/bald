@@ -1,6 +1,6 @@
 //! The binding LLD transfers from an eager original to its wrapper.
-use crate::{ExtractionInput, ExtractionView};
-use bald_input_types::LazySym;
+use bald_input_types::{GsymMeta, LazySym, ObjectFile};
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 
 /// Option roots are literal except real aliases; wrapper binding is captured
 /// from the original before forcing the real-name alias itself.
@@ -125,29 +125,41 @@ fn observe<'link, T: ExtractionInput<'link>>(
     let candidate = |tail: &[u8]| {
         first[usize::from(tail.first().copied().unwrap_or(0))] && slots.keys().any(|name| tail.starts_with(name))
     };
+    let routes = || bald_name_routes::Routes::new(slots.iter().map(|(&name, &slot)| (name, slot)));
     match file.extraction_view() {
         ExtractionView::Object(object) => {
-            for symbol in &object.symbols[object.first_global..] {
-                if !object.strtab.get(symbol.st_name as usize..).is_none_or(candidate) {
-                    continue;
-                }
-                if let Some(&slot) = slots.get(symbol_name(object.sym_name(symbol), !symbol.is_undef())) {
-                    stats[slot].note(!symbol.is_undef(), symbol.binding() != 2);
+            // Without versions a slot names the whole symbol name.
+            let routes = (!object.versioned_globals && complete(object)).then(routes);
+            for (index, symbol) in object.symbols[object.first_global..].iter().enumerate() {
+                let definition = !symbol.is_undef();
+                let slot = match (&routes, object.gsym_meta.get(index)) {
+                    (Some(routes), Some(meta)) => routes.find(meta.len, meta.h, || object.sym_name(symbol)),
+                    _ if !object.strtab.get(symbol.st_name as usize..).is_none_or(candidate) => None,
+                    _ => slots.get(symbol_name(object.sym_name(symbol), definition)).copied(),
+                };
+                if let Some(slot) = slot {
+                    stats[slot].note(definition, symbol.binding() != 2);
                 }
             }
         }
-        ExtractionView::Summary { syms, lazy: false, .. } => {
-            for symbol in syms {
+        ExtractionView::Summary { syms, meta, lazy: false, .. } => {
+            let routes = (meta.len() == syms.len()).then(routes);
+            for (index, symbol) in syms.iter().enumerate() {
                 let (name, definition, strong) = match symbol {
                     LazySym::Def(name) => (*name, true, false),
                     LazySym::StrongDef(name) | LazySym::Common(name) => (*name, true, true),
                     LazySym::StrongUndef(name) => (*name, false, true),
                     LazySym::WeakUndef(name) => (*name, false, false),
                 };
-                if !candidate(name) {
-                    continue;
-                }
-                if let Some(&slot) = slots.get(symbol_name(name, definition)) {
+                // Only a default-version definition answers for a shorter name.
+                let slot = match (&routes, meta.get(index)) {
+                    (Some(routes), Some(meta)) if meta.flags & GsymMeta::DEFAULT_VERSION == 0 => {
+                        routes.find(meta.len, meta.h, || name)
+                    }
+                    _ if !candidate(name) => None,
+                    _ => slots.get(symbol_name(name, definition)).copied(),
+                };
+                if let Some(slot) = slot {
                     stats[slot].note(definition, strong);
                 }
             }
@@ -337,6 +349,45 @@ fn real_facts<'link, T: ExtractionInput<'link>>(
     originals: &rustc_hash::FxHashMap<&[u8], usize>,
 ) -> RealFacts {
     let mut facts = RealFacts { reads: Vec::new(), defines: Vec::new() };
+    // Both facts match whole names, versioned or not.
+    let routes = || {
+        let reals: Vec<Vec<u8>> = originals.keys().map(|name| [b"__real_".as_slice(), name].concat()).collect();
+        let reads = (reals.iter().zip(originals.values())).map(|(real, &index)| (real.as_slice(), index));
+        let defines = originals.iter().map(|(&name, &index)| (name, index));
+        (bald_name_routes::Routes::new(reads), bald_name_routes::Routes::new(defines))
+    };
+    let mut note = |(reads, defines): &(bald_name_routes::Routes, bald_name_routes::Routes),
+                    meta: &GsymMeta,
+                    undefined: bool,
+                    name: &dyn Fn() -> &'link [u8]| {
+        if undefined && let Some(index) = reads.find(meta.len, meta.h, name) {
+            facts.reads.push(index);
+        } else if !undefined && let Some(index) = defines.find(meta.len, meta.h, name) {
+            facts.defines.push(index);
+        }
+    };
+    match file.extraction_view() {
+        ExtractionView::Object(object) if complete(object) => {
+            let routes = routes();
+            for (symbol, meta) in object.symbols[object.first_global..].iter().zip(object.gsym_meta) {
+                note(&routes, meta, symbol.is_undef(), &|| object.sym_name(symbol));
+            }
+            return facts;
+        }
+        ExtractionView::Summary { syms, meta, .. } if meta.len() == syms.len() => {
+            let routes = routes();
+            for (symbol, meta) in syms.iter().zip(meta) {
+                let (LazySym::StrongUndef(name)
+                | LazySym::WeakUndef(name)
+                | LazySym::Def(name)
+                | LazySym::StrongDef(name)
+                | LazySym::Common(name)) = *symbol;
+                note(&routes, meta, matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_)), &|| name);
+            }
+            return facts;
+        }
+        ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => {}
+    }
     let mut read = |name: &[u8]| {
         if let Some(name) = name.strip_prefix(b"__real_")
             && let Some(&index) = originals.get(name)
@@ -534,4 +585,9 @@ fn default_version_at(name: &[u8]) -> Option<usize> {
         from = at + 1;
     }
     None
+}
+
+/// Whether every global of `object` has its parse-time name metadata.
+fn complete(object: &ObjectFile) -> bool {
+    object.gsym_meta.len() == object.symbols.len() - object.first_global
 }

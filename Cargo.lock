@@ -9361,6 +9361,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-name-routes"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+]
+
+[[package]]
 name = "bald-name-table"
 version = "1.0.0"
 dependencies = [
@@ -14729,6 +14736,7 @@ dependencies = [
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
+ "bald-resolve-extract-wrap",
  "bald-resolve-group-growing",
  "bald-resolve-lazy-table",
  "bald-resolve-load-order",
@@ -14903,12 +14911,10 @@ dependencies = [
 name = "bald-resolve-extract-types"
 version = "1.0.0"
 dependencies = [
- "bald-byte-search",
  "bald-dynamic",
  "bald-input-script",
  "bald-input-types",
  "bald-parallel-write",
- "bald-rayon",
  "bald-script-name",
  "rustc-hash",
 ]
@@ -14942,6 +14948,20 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
+ "bald-script-name",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract-wrap"
+version = "1.0.0"
+dependencies = [
+ "bald-byte-search",
+ "bald-dynamic",
+ "bald-input-types",
+ "bald-name-routes",
+ "bald-rayon",
+ "bald-resolve-extract-types",
  "bald-script-name",
  "rustc-hash",
 ]
@@ -15239,6 +15259,7 @@ dependencies = [
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
+ "bald-name-routes",
  "bald-rayon",
  "bald-resolve-types",
  "rustc-hash",
@@ -15986,6 +16007,7 @@ dependencies = [
  "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
+ "bald-name-routes",
  "bald-rayon",
  "bald-resolve-types",
  "rustc-hash",

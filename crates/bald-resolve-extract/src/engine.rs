@@ -107,7 +107,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         ld_lld,
     );
     let wrapped_roots = if ld_lld && !wrap.is_empty() {
-        bald_resolve_extract_types::wrap::option_roots(files, undefined, wrap)
+        bald_resolve_extract_wrap::option_roots(files, undefined, wrap)
     } else {
         Vec::new()
     };
@@ -525,7 +525,7 @@ where
     }
     let mut codegen_pending = !codegen.queue.is_empty();
     let mut late_reads = Some(late_reads);
-    let mut real_roots = bald_resolve_extract_types::wrap::RealRoots::default();
+    let mut real_roots = bald_resolve_extract_wrap::RealRoots::default();
     loop {
         drain_with_pipeline(
             storage,
@@ -579,7 +579,7 @@ where
             });
             roots.extend(real_roots.demand(files, &worklist.live, wrap));
             if let Some(late_reads) = late_reads.take() {
-                roots.extend(bald_resolve_extract_types::wrap::unresolved_roots(files, &worklist.live, late_reads));
+                roots.extend(bald_resolve_extract_wrap::unresolved_roots(files, &worklist.live, late_reads));
             }
             seed_command_line(storage, name_hash_keys, (&roots, &[]), want_why, &mut worklist);
             if !worklist.queue.is_empty() {
