@@ -183,64 +183,45 @@ pub fn real_root<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8]) -> 
     definition.is_some() || strong || !weak
 }
 fn binding<'link, T: ExtractionInput<'link>>(files: &[T], name: &[u8]) -> (Option<bool>, bool, bool) {
-    let (mut definition, mut strong_reference, mut weak_reference, mut dso) = (None, false, false, None);
-    let (mut dso_strong, mut dso_weak) = (false, false);
+    let mut stats = BindingStats::default();
     for file in files {
         match file.extraction_view() {
             ExtractionView::Object(object) => {
                 for symbol in &object.symbols[object.first_global..] {
-                    if symbol_name(object.sym_name(symbol), !symbol.is_undef()) != name {
-                        continue;
-                    }
-                    let strong = symbol.binding() != 2;
-                    if symbol.is_undef() {
-                        strong_reference |= strong;
-                        weak_reference |= !strong;
-                    } else {
-                        definition = Some(definition.unwrap_or(false) || strong);
+                    if symbol_name(object.sym_name(symbol), !symbol.is_undef()) == name {
+                        stats.note(!symbol.is_undef(), symbol.binding() != 2);
                     }
                 }
             }
             ExtractionView::Summary { syms, lazy: false, .. } => {
                 for symbol in syms {
-                    match symbol {
-                        LazySym::Def(original) if symbol_name(original, true) == name => {
-                            definition.get_or_insert(false);
-                        }
-                        LazySym::StrongDef(original) | LazySym::Common(original)
-                            if symbol_name(original, true) == name =>
-                        {
-                            definition = Some(true)
-                        }
-                        LazySym::StrongUndef(original) if *original == name => strong_reference = true,
-                        LazySym::WeakUndef(original) if *original == name => weak_reference = true,
-                        LazySym::Def(_)
-                        | LazySym::StrongDef(_)
-                        | LazySym::Common(_)
-                        | LazySym::StrongUndef(_)
-                        | LazySym::WeakUndef(_) => {}
+                    let (original, definition, strong) = match symbol {
+                        LazySym::Def(original) => (*original, true, false),
+                        LazySym::StrongDef(original) | LazySym::Common(original) => (*original, true, true),
+                        LazySym::StrongUndef(original) => (*original, false, true),
+                        LazySym::WeakUndef(original) => (*original, false, false),
+                    };
+                    if symbol_name(original, definition) == name {
+                        stats.note(definition, strong);
                     }
                 }
             }
             ExtractionView::Dso(library) => {
                 if let Some(symbol) = library.definition(name) {
-                    dso.get_or_insert(!symbol.weak);
+                    stats.dso.get_or_insert(!symbol.weak);
                 }
                 if let Some(reference) = library.refs.iter().find(|r| r.name == name) {
-                    dso.get_or_insert(reference.kind == bald_dynamic::DsoRefKind::Strong);
+                    stats.dso.get_or_insert(reference.kind == bald_dynamic::DsoRefKind::Strong);
                 }
-                dso_weak |= library.refs.iter().any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Weak);
-                dso_strong |= library.refs.iter().any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Strong);
+                stats.dso_weak |=
+                    library.refs.iter().any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Weak);
+                stats.dso_strong |=
+                    library.refs.iter().any(|r| r.name == name && r.kind == bald_dynamic::DsoRefKind::Strong);
             }
             ExtractionView::Summary { lazy: true, .. } => {}
         }
     }
-    let regular = strong_reference || weak_reference;
-    (
-        definition.or_else(|| (!regular).then_some(dso).flatten()),
-        if regular { strong_reference } else { dso_strong },
-        if regular { weak_reference } else { dso_weak },
-    )
+    stats.binding()
 }
 
 /// Each deferred name is demanded once, even when an input's versioned
