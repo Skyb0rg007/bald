@@ -109,6 +109,21 @@ fn i386_gnu_shared_go_tls_gotie_with_stacked_gotpc_links() {
     }
     let dir = tempfile::tempdir().expect("temp dir");
     let dir = dir.path();
+    // -print-file-name can succeed even without the 32-bit development
+    // headers. Compile the real driver before testing the linker.
+    let main = dir.join("main.c");
+    std::fs::write(&main, GO_386_TLS_MAIN).unwrap();
+    if !Command::new("gcc")
+        .args(["-m32", "-pthread", "-c"])
+        .arg(&main)
+        .arg("-o")
+        .arg(dir.join("main.o"))
+        .output()
+        .is_ok_and(|out| out.status.success())
+    {
+        eprintln!("skipping: gcc -m32 cannot compile the libc/pthread headers");
+        return;
+    }
     let asm = dir.join("tls.s");
     std::fs::write(&asm, GO_386_TLS).unwrap();
     let obj = dir.join("tls.o");
@@ -131,8 +146,6 @@ fn i386_gnu_shared_go_tls_gotie_with_stacked_gotpc_links() {
         "bald -m elf_i386 -shared refuses Go's GOTPC+TLS_GOTIE field (GNU ld 2.44 links it): {}",
         String::from_utf8_lossy(&link.stderr)
     );
-    let main = dir.join("main.c");
-    std::fs::write(&main, GO_386_TLS_MAIN).unwrap();
     let exe = dir.join("prog");
     let bin = bald_dir(dir);
     run_ok(
