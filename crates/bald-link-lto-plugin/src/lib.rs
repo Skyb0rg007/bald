@@ -88,9 +88,15 @@ pub fn load_plugin<'link>(
     session: std::rc::Rc<std::sync::MutexGuard<'static, ()>>,
 ) -> Result<Option<PluginSetup<'link>>> {
     let storage = input_context.storage();
-    // Without -plugin, only slim IR requires a plugin; fat objects retain native code.
+    // GNU -r without an explicit plugin preserves GCC IR, including slim
+    // objects. Final links and LLVM bitcode still need their default plugin.
+    let preserve_gcc = !config.lld && config.kind.is_relocatable() && config.previous.is_empty();
     if config.path.is_none()
-        && !raw.iter().any(|unit| matches!(unit, RawInput::Lto(unit) if is_slim_lto(storage, unit.name, unit.data)))
+        && !raw.iter().any(|unit| {
+            matches!(unit, RawInput::Lto(unit)
+                if (!preserve_gcc || bald_input_scan::is_bitcode(unit.data))
+                    && is_slim_lto(storage, unit.name, unit.data))
+        })
     {
         return Ok(None);
     }

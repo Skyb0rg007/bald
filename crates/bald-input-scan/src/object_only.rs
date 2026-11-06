@@ -11,7 +11,11 @@ pub fn payloads<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8
     let data = if elf32::needs_transcoding(data) { elf32::transcode(storage, name, data)? } else { data };
     let view = checked_elf64_view(name, data)?;
     let mut payloads = Vec::new();
-    for section in view.sections().filter(|section| section.section_type() == SHT_GNU_OBJECT_ONLY) {
+    // A linker script can rename an older metadata section while retaining
+    // its GNU type. GNU consumes only the canonical native container.
+    for section in view.sections().filter(|section| {
+        section.section_type() == SHT_GNU_OBJECT_ONLY && view.section_name_eq(*section, b".gnu_object_only")
+    }) {
         let range =
             section.file_range(data.len()).with_context(|| format!("{name}: native partial payload exceeds file"))?;
         let payload = &data[range];

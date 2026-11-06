@@ -135,3 +135,22 @@ fn repeated_archive_member_names_do_not_hide_distinct_native_inputs() {
     assert_eq!(subset.len(), 1);
     assert!(std::ptr::eq(subset[0], &*native));
 }
+
+#[test]
+fn renamed_native_metadata_is_not_a_second_plugin_input() {
+    let storage = LinkStorage::new();
+    let native = object("native_part", false, None);
+    let mut renamed = object("fat_fallback", true, Some(&native));
+    let old_name = b".gnu_object_only\0";
+    let offset = renamed.windows(old_name.len()).position(|row| row == old_name).unwrap();
+    renamed[offset..offset + old_name.len()].copy_from_slice(b".renamed_payload\0");
+    let summary = scan_member_retained(&storage, "renamed.o", &renamed).unwrap();
+    assert!(summary.is_lto && !summary.has_object_only);
+    assert_eq!(summary.symbols.len(), 1);
+    assert!(matches!(summary.symbols[0], LazySym::StrongDef(b"ir_part")));
+    assert!(object_only::load(&storage, "renamed.o", &renamed, (0, 0)).unwrap().is_empty());
+    // The original canonical name still selects the native container.
+    let combined = object("fat_fallback", true, Some(&native));
+    let loaded = object_only::load(&storage, "combined.o", &combined, (0, 0)).unwrap();
+    assert_eq!(loaded.len(), 1);
+}

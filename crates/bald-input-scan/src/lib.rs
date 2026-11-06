@@ -340,7 +340,6 @@ fn scan_member_impl<'link>(
     let mut plain = native && view.object_type() == bald_elf_types::ET_REL;
     for (i, sh) in view.sections().enumerate() {
         has_deplibs |= sh.section_type() == bald_elf_types::SHT_LLVM_DEPENDENT_LIBRARIES;
-        has_object_only |= sh.section_type() == bald_elf_types::SHT_GNU_OBJECT_ONLY;
         // Names sit scattered through a cold section-name table; fetch the
         // name a few headers ahead.
         if prefetch_names
@@ -354,6 +353,8 @@ fn scan_member_impl<'link>(
             bail!("{name}: section {i} name offset {name_off} is outside the section-name string table");
         }
         let rest = &shstr[name_off..];
+        has_object_only |=
+            sh.section_type() == bald_elf_types::SHT_GNU_OBJECT_ONLY && rest.starts_with(b".gnu_object_only\0");
         plain &= sh.section_type() != bald_elf_types::SHT_GROUP && sh.flags() & SHF_GROUP == 0;
         // Most section names cannot name either special container. Share their
         // discriminator with the preexisting GNU LTO check.

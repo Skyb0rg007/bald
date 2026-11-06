@@ -80,11 +80,11 @@ pub fn append<'link>(
         Some(section) => section,
         None => bin.outsecs.get_default_sec(b".gnu_object_only", SHF_EXCLUDE, SHT_GNU_OBJECT_ONLY),
     };
-    // A nested partial link already carries metadata. Replace its contributors
-    // instead of concatenating two ELF images in the enclosing section.
+    // Replace contributions to the canonical container. A script-renamed
+    // copy is ordinary output data and keeps its bytes and explicit writes.
     for (file, placements) in files.iter().zip(&mut bin.placements) {
         for (header, placement) in file.sections.iter().zip(placements.iter_mut()) {
-            if header.sh_type == SHT_GNU_OBJECT_ONLY {
+            if header.sh_type == SHT_GNU_OBJECT_ONLY && placement.out_sec.output_section() == Some(section) {
                 placement.out_sec = bald_layout_placement::DROPPED;
             }
         }
