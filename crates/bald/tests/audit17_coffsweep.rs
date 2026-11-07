@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn gnu_ld() -> PathBuf {
-    PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld")
+    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(
+        || PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"),
+        PathBuf::from,
+    )
 }
 
 /// The lld-link tools (clang, llvm-readobj, llvm-dlltool), or a skip message.

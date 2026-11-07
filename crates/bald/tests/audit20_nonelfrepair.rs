@@ -184,7 +184,10 @@ fn explicit_export_of_prevailing_alias_uses_the_bodys_export_name() {
 }
 
 fn gnu_pe_ld() -> PathBuf {
-    PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld")
+    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(
+        || PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"),
+        PathBuf::from,
+    )
 }
 
 /// Compiles MinGW C `source` into `dir/name.o`.
