@@ -92,6 +92,8 @@ pub struct ArchiveSymbols {
     pub weak_ids: std::sync::OnceLock<Vec<usize>>,
     /// Whether the object has `/ALTERNATENAME` directives.
     pub alternate_names: bool,
+    /// Deferred LLD export directives, separate from ordinary references.
+    pub exports: bool,
 }
 
 impl archive_extract::SymbolIds for ArchiveSymbols {
@@ -280,6 +282,7 @@ struct SymbolPlan<'a> {
     defined: Vec<bool>,
     weak_indices: Vec<usize>,
     alternate_names: bool,
+    exports: bool,
 }
 
 impl<'a> SymbolPlan<'a> {
@@ -294,6 +297,7 @@ impl<'a> SymbolPlan<'a> {
             defined: Vec::new(),
             weak_indices: Vec::new(),
             alternate_names: o.directive_values(b"alternatename").next().is_some(),
+            exports: !gnu && o.export_directives(false).next().is_some(),
         };
         let mut push = |name: Cow<'a, [u8]>, defined: bool| {
             plan.names.push(name);
@@ -338,8 +342,10 @@ impl<'a> SymbolPlan<'a> {
         // references it. Forwarded exports deliberately do not create a local
         // undefined reference.
         // GNU processes .drectve exports after archive extraction.
-        for name in o.export_directives(gnu).filter_map(coff_local_export_target) {
-            push(Cow::Owned(name.to_vec()), false);
+        if gnu {
+            for name in o.export_directives(true).filter_map(coff_local_export_target) {
+                push(Cow::Owned(name.to_vec()), false);
+            }
         }
         plan
     }
@@ -348,6 +354,7 @@ impl<'a> SymbolPlan<'a> {
         let mut symbols = ArchiveSymbols {
             weak_indices: self.weak_indices,
             alternate_names: self.alternate_names,
+            exports: self.exports,
             ..Default::default()
         };
         for (id, defined) in ids.into_iter().zip(self.defined) {
@@ -424,5 +431,22 @@ mod tests {
             symbols.undefined.contains(&names.lookup(b"weak_undefined").unwrap()),
             "LLD weak IR references pull archives"
         );
+    }
+
+    #[test]
+    fn directive_exports_wait_while_include_remains_ordinary_demand() {
+        let metadata = ModuleMetadata {
+            adapter_symbols_ordered: false,
+            triple: b"x86_64-pc-windows-msvc".to_vec(),
+            linker_options: b" /EXPORT:visible=late /INCLUDE:root".to_vec(),
+            symbols: Vec::new(),
+        };
+        let bytes = summary(0x8664, &metadata).unwrap();
+        let object = coff::CoffObject::parse("directives.obj", &bytes).unwrap();
+        let mut names = ArchiveNames::default();
+        let symbols = coff_archive_symbols(&object, &mut names);
+        assert!(symbols.exports);
+        assert_eq!(symbols.undefined, [names.lookup(b"root").unwrap()]);
+        assert!(names.lookup(b"late").is_none(), "an export is not ordinary archive demand");
     }
 }

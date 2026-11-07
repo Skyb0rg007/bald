@@ -49,7 +49,8 @@ fn link_both(t: &P, stem: &str, args: &[&Path]) -> [(PathBuf, Output); 2] {
     bald.env("BALD_CACHE", "0");
     [(reference_lld(Flavor::LldLink), "ref"), (bald, "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
-        let output = command.current_dir(t.dir.path()).arg(format!("/out:{}", out.display())).args(args).output();
+        let output =
+            command.current_dir(t.dir.path()).arg("/map").arg(format!("/out:{}", out.display())).args(args).output();
         (out, output.unwrap())
     })
 }
@@ -278,12 +279,12 @@ fn alternate_name_targets_load_archive_members_in_source_name_order() {
     let [(reference, ref_out), (bald, bald_out)] = link_both(&t, "alternate", &args);
     assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
     assert!(bald_out.status.success(), "bald: {}", stderr(&bald_out));
-    let (Some(expected), Some(actual)) = (execute(&reference), execute(&bald)) else {
-        eprintln!("skipping run comparison: no PE runner");
-        return;
-    };
-    assert_eq!(expected, (6, "ctor a\nctor b\nctor c\nctor d\nctor e\nctor f\nmain\n".to_owned()));
-    assert_eq!(actual, expected, "constructor order of the alternate targets' members");
+    assert_eq!(constructor_order(&reference), "abcdef", "reference constructor pointers");
+    assert_eq!(constructor_order(&bald), "abcdef", "bald constructor pointers");
+    if let (Some(expected), Some(actual)) = (execute(&reference), execute(&bald)) {
+        assert_eq!(expected, (6, "ctor a\nctor b\nctor c\nctor d\nctor e\nctor f\nmain\n".to_owned()));
+        assert_eq!(actual, expected, "constructor order of the alternate targets' members");
+    }
 }
 
 /// Severity: runtime. Input: compiler-generated (clang C: an object whose
@@ -330,16 +331,18 @@ fn directive_exports_load_archive_members_in_directive_order() {
     let [(reference, ref_out), (bald, bald_out)] = link_both(&t, "directive", &args);
     assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
     assert!(bald_out.status.success(), "bald: {}", stderr(&bald_out));
-    let (Some(expected), Some(actual)) = (execute(&reference), execute(&bald)) else {
-        eprintln!("skipping run comparison: no PE runner");
-        return;
-    };
-    assert_eq!(expected, (0, "ctor c\nctor a\nctor f\nctor b\nctor e\nctor d\nmain\n".to_owned()));
-    assert_eq!(actual, expected, "constructor order of the exported members");
+    assert_eq!(constructor_order(&reference), "cafbed", "reference constructor pointers");
+    assert_eq!(constructor_order(&bald), "cafbed", "bald constructor pointers");
+    if let (Some(expected), Some(actual)) = (execute(&reference), execute(&bald)) {
+        assert_eq!(expected, (0, "ctor c\nctor a\nctor f\nctor b\nctor e\nctor d\nmain\n".to_owned()));
+        assert_eq!(actual, expected, "constructor order of the exported members");
+    }
 }
 
 fn gnu_ld() -> PathBuf {
-    PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld")
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"))
 }
 
 /// Compile MinGW C `source` as `name` into `name.o`.
@@ -434,4 +437,54 @@ fn gnu_auto_import_of_dll_data_loads_the_import_library_member() {
         assert_eq!(expected.0, 42);
         assert_eq!(actual.0, expected.0, "the auto-imported value");
     }
+}
+
+/// Read the actual `.CRT$XCU` pointer words; the map identifies their
+/// functions and archive members without requiring a Windows runner.
+fn constructor_order(image: &Path) -> String {
+    let bytes = std::fs::read(image).unwrap();
+    let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    let u32_at = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let u64_at = |at| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let coff = u32_at(0x3c) as usize + 4;
+    let optional = coff + 20;
+    assert_eq!(u16_at(optional), 0x20b, "the fixture is PE32+");
+    let image_base = u64_at(optional + 24);
+    let sections = optional + u16_at(coff + 16) as usize;
+    let file_offset = |address: u64| {
+        let rva = address.checked_sub(image_base).unwrap();
+        for index in 0..u16_at(coff + 2) as usize {
+            let section = sections + index * 40;
+            let base = u32_at(section + 12) as u64;
+            let length = u32_at(section + 16) as u64;
+            if rva >= base && rva - base < length {
+                return (u32_at(section + 20) as u64 + rva - base) as usize;
+            }
+        }
+        panic!("constructor pointer address outside initialized PE sections");
+    };
+    let map = std::fs::read_to_string(image.with_extension("map")).unwrap();
+    let rows: Vec<_> = map
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let symbol = *fields.get(1)?;
+            if symbol != "ctor" && symbol != "ctor_ptr" {
+                return None;
+            }
+            let address = u64::from_str_radix(fields.get(2)?, 16).ok()?;
+            let member = fields.get(3)?.rsplit([':', '/', '\\']).next()?;
+            Some((symbol, address, member.chars().next()?))
+        })
+        .collect();
+    let mut slots: Vec<_> = rows.iter().filter(|row| row.0 == "ctor_ptr").map(|row| row.1).collect();
+    slots.sort_unstable();
+    assert_eq!(slots.len(), 6, "six actual constructor pointer slots");
+    slots
+        .into_iter()
+        .map(|slot| {
+            let target = u64_at(file_offset(slot));
+            rows.iter().find(|row| row.0 == "ctor" && row.1 == target).expect("pointer names a constructor").2
+        })
+        .collect()
 }

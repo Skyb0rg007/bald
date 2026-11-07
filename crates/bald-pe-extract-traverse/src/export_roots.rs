@@ -10,6 +10,16 @@ pub(super) struct Ordered {
     seen: FxHashSet<usize>,
 }
 
+impl Ordered {
+    pub(super) fn insert(&mut self, id: usize) -> bool {
+        if !self.seen.insert(id) {
+            return false;
+        }
+        self.ordered.push(id);
+        true
+    }
+}
+
 pub(super) struct Candidates<'a, 'data> {
     pub names: &'a mut ArchiveNames<'data>,
     pub index: &'a [Option<(usize, u64)>],
@@ -20,7 +30,7 @@ pub(super) struct Candidates<'a, 'data> {
 }
 
 pub(super) fn activate(
-    roots: &[(usize, &[u8])],
+    roots: &[(usize, std::borrow::Cow<'_, [u8]>)],
     options: ExportRoots<'_>,
     candidates: Candidates<'_, '_>,
     missing: &mut FxHashSet<usize>,
@@ -39,7 +49,9 @@ pub(super) fn activate(
     *pending = false;
     let mut added = false;
     let mut symbol = Vec::new();
-    for &(root, target) in roots {
+    for (root, target) in roots {
+        let root = *root;
+        let target = target.as_ref();
         if !state.referenced_undefined(root) || known(root) {
             continue;
         }
@@ -86,9 +98,8 @@ pub(super) fn activate(
             && !state.is_defined(id)
             && !claims.contains(&id)
             && !weak.contains(&id)
-            && decorated.seen.insert(id)
+            && decorated.insert(id)
         {
-            decorated.ordered.push(id);
             added = true;
         }
     }
