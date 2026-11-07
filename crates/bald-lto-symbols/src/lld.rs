@@ -44,7 +44,8 @@ pub fn preserve<'link>(
     }
     // Selected native members are eager now. Consult the existing resolution
     // table only for lazy names, avoiding a second scan of native symbols.
-    let settled = |name: &[u8]| definitions.contains(name) || native.defines(name, keep_commons);
+    let settled =
+        |name: &[u8]| definitions.contains(name) || native.defines(name, keep_commons) || native.dynamic.contains(name);
     for (index, unit) in raw.iter_mut().enumerate() {
         match unit {
             RawInput::Member(member) => {

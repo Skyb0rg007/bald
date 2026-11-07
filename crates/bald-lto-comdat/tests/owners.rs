@@ -88,3 +88,27 @@ fn ir_signature_length_filter_preserves_word_boundaries_and_long_names() {
         assert!(!selected.ir_signature(storage.name_hash().keys(), &vec![b'x'; length]));
     }
 }
+
+#[test]
+fn gnu_group_load_order_is_independent_of_symbol_positions_and_mask_identity() {
+    use bald_lto_abi::{LDPK_WEAKDEF, PluginSym};
+    use bald_lto_comdat::{IrInput, NativeInput, Place, Selection};
+    let storage = LinkStorage::new();
+    let object = holder(&storage, &[b"group"]).unwrap();
+    let symbols = [PluginSym { name: b"foo".to_vec(), kind: LDPK_WEAKDEF, visibility: 0, size: 4, has_comdat: true }];
+    let keys = [(0, b"group".to_vec())];
+    let native = [NativeInput { position: Place::at(2), object }];
+    let ir = [IrInput { position: Place { index: 0, extracted: 2 }, symbols: &symbols, keys: &keys }];
+    // An earlier archive's member arrives only on the group rescan, after
+    // the eager native input at physical position 2.
+    let selected = Selection::new_ordered(storage.name_hash().keys(), &native, &ir, false, Some(&[2, 0, 1])).unwrap();
+    assert!(selected.ir_lost(0, 0));
+    assert!(!selected.native_lost(&native[0]));
+    assert!(selected.native_mask(NativeInput { position: Place::at(2), object }).unwrap().is_none());
+    // If the same member arrives before the eager input, it owns the group;
+    // native masks must still use its physical identity rather than rank.
+    let selected = Selection::new_ordered(storage.name_hash().keys(), &native, &ir, false, Some(&[0, 1, 2])).unwrap();
+    assert!(!selected.ir_lost(0, 0));
+    assert!(selected.native_lost(&native[0]));
+    assert!(selected.native_mask(NativeInput { position: Place::at(2), object }).unwrap().is_some());
+}

@@ -90,6 +90,7 @@ pub fn select<'link: 'names, 'names, 'keys>(
     storage: &'link LinkStorage,
     raw: &[RawInput<'link>],
     order: Order<'_>,
+    group_ranks: Option<&[usize]>,
     claimed: &[ClaimedFile<'_>],
     keys: impl Fn(&ClaimedFile<'_>) -> &'keys [(usize, Vec<u8>)],
     native: &mut NativeSymbols<'names>,
@@ -147,7 +148,7 @@ pub fn select<'link: 'names, 'names, 'keys>(
             .iter()
             .map(|file| IrInput { position: file.position, symbols: &file.symbols, keys: keys(file) })
             .collect();
-        Some(Selection::new(storage.name_hash().keys(), &objects, &ir, native.lld)?)
+        Some(Selection::new_ordered(storage.name_hash().keys(), &objects, &ir, native.lld, group_ranks)?)
     };
     for candidate in candidates {
         candidate.record(native, selected.as_ref(), &mut preserve)?;

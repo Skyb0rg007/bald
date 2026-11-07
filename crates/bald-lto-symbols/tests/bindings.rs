@@ -177,3 +177,43 @@ fn late_member_definition_strength_and_duplicate_policy_survive_codegen() {
         }
     }
 }
+
+#[test]
+fn settled_shared_definitions_do_not_reopen_lazy_providers_after_codegen() {
+    for dynamic in [false, true] {
+        let storage = LinkStorage::new();
+        let mut native = bald_lto_resolution::NativeSymbols::default();
+        native.lld = true;
+        if dynamic {
+            native.dynamic.insert(b"api");
+        }
+        let payload = object_bytes(&[(b"api", false), (b"new_backend_call", false)]);
+        let summary = bald_input_scan::scan_member_retained(&storage, "fallback.a(member.o)", &payload).unwrap();
+        let member = bald_input_types::MemberUnit {
+            grouped: false.into(),
+            has_deplibs: false,
+            name: "fallback.a(member.o)",
+            archive_name_len: 10,
+            rank: 4,
+            read_until: u32::MAX.into(),
+            data: &payload,
+            syms: summary.symbols,
+            meta: summary.metadata,
+        };
+        let mut raw = [RawInput::Member(&member)];
+        bald_lto_symbols::lld::preserve(&storage, &mut raw, &[3], None, &[], (false, &native)).unwrap();
+        let RawInput::Member(actual) = &raw[0] else { panic!("lazy provider changed kind") };
+        let definitions: Vec<_> = actual
+            .syms
+            .iter()
+            .filter_map(|symbol| match symbol {
+                bald_input_types::LazySym::StrongDef(name) => Some(*name),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(definitions.contains(&b"api".as_slice()), !dynamic);
+        assert!(definitions.contains(&b"new_backend_call".as_slice()));
+        assert_eq!(actual.syms.len(), actual.meta.len());
+        assert_eq!(actual.data.as_ptr(), payload.as_ptr(), "loading for another name still exposes real definitions");
+    }
+}

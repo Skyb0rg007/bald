@@ -423,6 +423,7 @@ fn claim_inputs<'link: 'names, 'names>(
             selection.map(|s| s.extracted.as_slice()),
             index_order.filter(|_| symbol_options.extraction.ld_lld),
         ),
+        index_order.filter(|_| !symbol_options.extraction.ld_lld),
         &claimed,
         |file| plugins[file.plugin].plugin.comdat_keys(file.handle / plugin_count),
         &mut native,

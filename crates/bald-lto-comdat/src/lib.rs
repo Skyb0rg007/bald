@@ -71,6 +71,19 @@ pub struct Selection {
 }
 impl Selection {
     pub fn new(keys: &NameHashKeys, native: &[NativeInput<'_>], ir: &[IrInput<'_>], lld: bool) -> Result<Self> {
+        Self::new_ordered(keys, native, ir, lld, None)
+    }
+    /// Group ownership follows exact input loading even where ordinary GNU
+    /// symbol resolution still uses physical input positions. Keep identities
+    /// unchanged so later native masks name the same original input.
+    pub fn new_ordered(
+        keys: &NameHashKeys,
+        native: &[NativeInput<'_>],
+        ir: &[IrInput<'_>],
+        lld: bool,
+        ranks: Option<&[usize]>,
+    ) -> Result<Self> {
+        let position = |place: Place| ranks.map_or(place, |ranks| Place::at(ranks[place.index]));
         let mut owners: FxHashMap<(u64, u32), Owner> = FxHashMap::default();
         let mut add = |key, candidate: Owner| {
             let owner = owners.entry(key).or_insert(candidate);
@@ -85,7 +98,7 @@ impl Selection {
                 add(
                     (record.confirm, record.sig_len),
                     Owner {
-                        position: file.position,
+                        position: position(file.position),
                         native: true,
                         origin: Origin::Native { input: file.position.index, group },
                     },
@@ -102,7 +115,7 @@ impl Selection {
                 }
                 add(
                     (name_confirm(keys, name), length),
-                    Owner { position: file.position, native: false, origin: Origin::Ir { input, symbol } },
+                    Owner { position: position(file.position), native: false, origin: Origin::Ir { input, symbol } },
                 );
             }
         }
