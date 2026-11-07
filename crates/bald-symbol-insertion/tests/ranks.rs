@@ -3,7 +3,8 @@ use bald_input_parse::parse_object;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_input_types::GlobalId;
 use bald_resolve_types::{NSHARDS, Resolution, Shard, intern_alias, intern_extra};
-use bald_symbol_insertion::{Insertion, insertion_ranks};
+use bald_symbol_insertion::insertion_ranks;
+use bald_symbol_insertion_names::Insertion;
 use rayon::ThreadPoolBuilder;
 
 fn resolution<'a>(keys: &'a NameHashKeys, storage: &'a LinkStorage) -> Resolution<'a> {
@@ -280,7 +281,7 @@ fn resolved_reference_uses_its_default_version_global() {
     let file = parse_object(&storage, "reference.o", &bytes).unwrap();
     let mut globals = vec![versioned, external];
     resolution.file_globals.push(&mut globals);
-    let insertions = bald_symbol_insertion::names(&storage, &[bald_input_types::RawInput::Object(file)]);
+    let insertions = bald_symbol_insertion_names::names(&storage, &[bald_input_types::RawInput::Object(file)]);
     let ranks = bald_symbol_insertion::plan(
         &resolution,
         (Some(&[file]), &[]),
@@ -320,7 +321,7 @@ fn small_and_bulk_plans_snapshot_keys_but_finish_after_post_resolution() {
                         (2, b"absent", Insertion::Lazy, None),
                     ];
                     names.resize(size, (3, b"absent", Insertion::StrongUndef, None));
-                    bald_symbol_insertion::Insertions::from_names(names)
+                    bald_symbol_insertion_names::Insertions::from_names(names)
                 })
                 .collect();
             let roots_read = std::cell::Cell::new(0);
@@ -396,7 +397,7 @@ fn direct_object_keys_match_bulk_with_wrapping_versions_and_partial_metadata() {
                 // retained general source builder and bulk key fill/replay.
                 for copies in [1, 8193] {
                     let raw = vec![bald_input_types::RawInput::Object(file); copies];
-                    let insertions = bald_symbol_insertion::names(&storage, &raw);
+                    let insertions = bald_symbol_insertion_names::names(&storage, &raw);
                     let ranks = bald_symbol_insertion::plan(
                         &resolution,
                         (Some(&[file]), &wrap),
@@ -448,7 +449,7 @@ fn a_late_member_and_empty_objects_keep_the_original_insertion_order() {
         ],
     ] {
         let mixed = raw.len() == 3;
-        let insertions = bald_symbol_insertion::names(&storage, &raw);
+        let insertions = bald_symbol_insertion_names::names(&storage, &raw);
         let ranks = bald_symbol_insertion::plan(
             &resolution,
             (Some(&[file]), &[]),

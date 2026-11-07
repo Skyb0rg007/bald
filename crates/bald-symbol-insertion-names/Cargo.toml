@@ -1,0 +1,16 @@
+[package]
+name = "bald-symbol-insertion-names"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+[dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
+rustc-hash.workspace = true
+rayon.workspace = true
+bald-input-types = { path = "../bald-input-types" }
+bald-input-storage = { path = "../bald-input-storage" }
+[lints]
+workspace = true

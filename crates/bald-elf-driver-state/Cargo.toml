@@ -20,7 +20,7 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-link-lto = { path = "../bald-link-lto" }
 bald-pool-policy = { path = "../bald-pool-policy" }
-bald-symbol-insertion = { path = "../bald-symbol-insertion" }
+bald-symbol-insertion-names = { path = "../bald-symbol-insertion-names" }
 
 [lints]
 workspace = true

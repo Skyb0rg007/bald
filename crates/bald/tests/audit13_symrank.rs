@@ -130,7 +130,7 @@ fn lld_member_extracted_by_undefined_ranks_after_the_whole_parent_file() {
 /// in `.dynsym` order when the library is read, its *undefined* ones too
 /// (`addSymbol(Undefined{...})`), so a name the library references gets its
 /// insertion rank at the library's command-line position. bald's
-/// `bald_symbol_insertion::names` gives a DSO only its definitions
+/// `bald_symbol_insertion_names::names` gives a DSO only its definitions
 /// (`dso.defs`), so the library's undefined `g` is ranked only where a
 /// later object first mentions it. With `main.o -lplug a.o c.o b.o`, where
 /// `libplug.so` calls `g`, `a.o` defines ifunc `h` whose resolver calls
