@@ -40,13 +40,13 @@ impl Libraries {
             scan: Some(DemandScan::for_group_libraries(keys, files, live, scan)),
         };
         let mut kept = Vec::new();
+        let mut views = result.inputs(files);
         for (input, _) in seeds.iter().enumerate().filter(|(_, seed)| seed.as_needed) {
-            let mut views = result.inputs(files);
             views[input].visible = true;
-            if at_read_with_kept(keys, &views, input, live, result.scan.as_deref_mut().unwrap(), &kept) {
-                result.passes[input] = Some(0);
-                kept.extend((!common).then_some(input));
-            }
+            let needed = at_read_with_kept(keys, &views, input, live, result.scan.as_deref_mut().unwrap(), &kept);
+            result.passes[input] = needed.then_some(0);
+            kept.extend((needed && !common).then_some(input));
+            views[input].visible = needed;
         }
         result
     }
