@@ -269,10 +269,18 @@ pub fn retain_shared(
     raw: &mut [RawInput<'_>],
     mut selection: Option<&mut ArchiveSelection>,
 ) {
+    let mut unconditional = 0;
     let libraries: Vec<_> = raw
         .iter()
         .enumerate()
-        .filter_map(|(index, unit)| matches!(unit, RawInput::Dso(dso) if dso.as_needed).then_some(index))
+        .filter_map(|(index, unit)| match unit {
+            RawInput::Dso(dso) if dso.as_needed => Some(index),
+            RawInput::Dso(_) => {
+                unconditional += 1;
+                None
+            }
+            _ => None,
+        })
         .collect();
     if libraries.is_empty() {
         return;
@@ -289,13 +297,42 @@ pub fn retain_shared(
         )
     };
     let mut demanded = query(&mut scan);
+    // A listing kept on the initial scan owns this library's arrival. A
+    // post-plugin rescan cannot reopen another listing of the same DSO and
+    // move its DT_NEEDED entry ahead of that first successful listing.
+    let duplicate: Option<Vec<bool>> = if libraries.len() + unconditional > 1 && demanded.contains(&false) {
+        let identity = |index: usize| match &raw[index] {
+            RawInput::Dso(dso) => {
+                if dso.soname.is_empty() {
+                    dso.name.as_bytes()
+                } else {
+                    dso.soname.as_slice()
+                }
+            }
+            _ => unreachable!(),
+        };
+        let mut kept: FxHashSet<_> =
+            libraries.iter().zip(&demanded).filter_map(|(&index, &keep)| keep.then(|| identity(index))).collect();
+        if unconditional != 0 {
+            kept.extend(raw.iter().enumerate().filter_map(|(index, unit)| {
+                matches!(unit, RawInput::Dso(dso) if !dso.as_needed).then(|| identity(index))
+            }));
+        }
+        Some(libraries.iter().zip(&demanded).map(|(&index, &keep)| !keep && kept.contains(identity(index))).collect())
+    } else {
+        None
+    };
     if demanded.contains(&false) {
         scan.as_mut().unwrap().plugin_rescan(storage.name_hash().keys(), 0..0, &[], raw.len());
         demanded = query(&mut scan);
     }
-    for (index, keep) in libraries.into_iter().zip(demanded) {
-        if keep && let RawInput::Dso(dso) = &mut raw[index] {
-            dso.as_needed = false;
+    for (slot, (index, keep)) in libraries.into_iter().zip(demanded).enumerate() {
+        if let RawInput::Dso(dso) = &mut raw[index] {
+            if duplicate.as_ref().is_some_and(|rows| rows[slot]) {
+                dso.defs.clear();
+            } else if keep {
+                dso.as_needed = false;
+            }
         }
     }
 }
