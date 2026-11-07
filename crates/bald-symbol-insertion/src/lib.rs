@@ -109,7 +109,7 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
             let member = match unit {
                 RawInput::Object(_) => return Source::Own,
                 RawInput::Member(member) => member,
-                _ => {
+                RawInput::Lto(_) | RawInput::Dso(_) => {
                     direct_objects = false;
                     return Source::Own;
                 }
@@ -140,7 +140,7 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
                 RawInput::Object(file) if file.symbols.len() > file.first_global => {
                     Some(Part::Object(u32::try_from(position).expect("fewer than 2^32 inputs"), file))
                 }
-                _ => None,
+                RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
             })
             .collect();
         return Insertions { names: Vec::new(), parts };
