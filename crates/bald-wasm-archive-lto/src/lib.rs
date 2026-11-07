@@ -75,7 +75,13 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
     } = round;
     runtime.needed.clear();
     if runtime.libcalls.is_none() {
-        runtime.libcalls = Some(lto.runtime_libcalls(None)?.into_iter());
+        // Native providers follow ordinary archive extraction after codegen.
+        // Without lazy IR, no speculative runtime query can select a member.
+        let pending = lazy
+            .iter()
+            .enumerate()
+            .any(|(i, member)| !extraction.is_selected(i) && bald_llvm_lto::is_bitcode(member.bytes));
+        runtime.libcalls = Some(if pending { lto.runtime_libcalls(None)? } else { Vec::new() }.into_iter());
     }
     // Visit runtime names in LLVM order, resolving each extracted member
     // before considering the next name: it can define several libcalls.

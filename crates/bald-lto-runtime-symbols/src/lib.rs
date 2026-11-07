@@ -78,9 +78,43 @@ pub fn runtime_names(triple: &[u8], compiler_names: Option<Vec<Vec<u8>>>) -> FxH
     }
     symbols
 }
+/// Correct runtime membership while retaining LLVM's observable extraction order.
+/// Borrow the compiler's names during correction instead of copying them.
+pub fn runtime_names_ordered(triple: &[u8], compiler_names: Vec<String>) -> Vec<String> {
+    let index = profile(triple);
+    let mut symbols: FxHashSet<&str> = compiler_names.iter().map(String::as_str).collect();
+    let no_api = symbols.is_empty();
+    for line in include_str!("../runtime-data/membership.txt").lines() {
+        let (name, bits) = line.split_once(' ').unwrap();
+        if let Some(index) = index {
+            let available = bits
+                .as_bytes()
+                .iter()
+                .rev()
+                .nth(index / 4)
+                .and_then(|byte| (*byte as char).to_digit(16))
+                .is_some_and(|bits| bits & (1 << (index % 4)) != 0);
+            if available {
+                symbols.insert(name);
+            } else {
+                symbols.remove(name);
+            }
+        } else if no_api && matches!(name, "memcpy" | "memmove" | "memset" | "memcmp") {
+            symbols.insert(name);
+        }
+    }
+    let retained: Vec<_> = compiler_names.iter().map(|name| symbols.remove(name.as_str())).collect();
+    let mut added: Vec<_> = symbols.into_iter().map(str::to_owned).collect();
+    added.sort_unstable();
+    let mut ordered: Vec<_> =
+        compiler_names.into_iter().zip(retained).filter_map(|(name, keep)| keep.then_some(name)).collect();
+    ordered.extend(added);
+    ordered
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{profile, runtime_names};
+    use super::{profile, runtime_names, runtime_names_ordered};
     fn contains(triple: &[u8], name: &str) -> bool {
         let index = profile(triple).unwrap();
         let bits = include_str!("../runtime-data/membership.txt")
@@ -96,6 +130,25 @@ mod tests {
             .nth(index / 4)
             .and_then(|byte| (*byte as char).to_digit(16))
             .is_some_and(|bits| bits & (1 << (index % 4)) != 0)
+    }
+    #[test]
+    fn ordered_names_keep_membership_and_first_compiler_occurrence() {
+        for triple in [
+            b"wasm32-unknown-unknown".as_slice(),
+            b"wasm64-unknown-wasi",
+            b"x86_64-unknown-linux-gnu",
+            b"future-target",
+        ] {
+            let compiler: Vec<_> = ["memcpy", "__future_runtime", "memset", "memcpy", "__gnu_f2h_ieee"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            let expected = runtime_names(triple, Some(compiler.iter().map(|name| name.as_bytes().to_vec()).collect()));
+            let ordered = runtime_names_ordered(triple, compiler);
+            assert_eq!(ordered.len(), expected.len());
+            assert!(ordered.iter().all(|name| expected.contains(name.as_bytes())));
+            assert_eq!(&ordered[..3], ["memcpy", "__future_runtime", "memset"]);
+        }
     }
     #[test]
     fn compiler_names_are_corrected_without_discarding_new_runtime_entries() {
