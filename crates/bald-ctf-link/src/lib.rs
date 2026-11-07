@@ -1,6 +1,7 @@
 //! Native graph linker for GNU CTF dictionaries and archives.
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, ensure};
+use bald_ctf_dedup::bindings::{BindingShape, binding_class, binding_conflicts};
 use bald_ctf_dedup::partition;
 use bald_ctf_types::{Binding, CHILD_BIT, Container, Dictionary, Entry, Graph, Kind, Limits, Partition, Type, TypeId};
 use bald_ctf_validate::{usage_many, validate};
@@ -14,6 +15,7 @@ struct Unit {
     dictionary: Dictionary,
     nodes: Vec<usize>,
     visibility: Vec<bool>,
+    function_names: Vec<(usize, Vec<u8>)>,
     parent: Option<usize>,
     retain_identity: bool,
 }
@@ -64,7 +66,8 @@ pub fn merge_with_usage(inputs: Vec<Input>, limits: Limits) -> Result<(Container
     for (node, ty) in graph.types.iter().enumerate() {
         roots[partition.class_of[node]] |= ty.root;
     }
-    let conflicts = binding_conflicts(&units, &partition);
+    let conflicts =
+        binding_conflicts(units.iter().map(|u| (u.function_names.as_slice(), &u.dictionary)), &partition, &private);
     let output = emit(&graph, &units, &partition, &roots, &private, &conflicts, model, limits)?;
     validate(&output, limits).context("invalid merged CTF graph")?;
     Ok((output, usage))
@@ -122,6 +125,13 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
             };
             let nodes: Vec<_> = (local..local + dictionary.types.len()).collect();
             let visibility = dictionary.types.iter().map(|ty| ty.root).collect();
+            let function_names = dictionary
+                .types
+                .iter()
+                .enumerate()
+                .filter(|(_, ty)| matches!(ty.kind, Kind::Function { .. }) && !ty.name.is_empty())
+                .map(|(index, ty)| (local + index, ty.name.clone()))
+                .collect();
             graph.types.append(&mut dictionary.types);
             dictionary.types = Vec::new();
             for &node in &nodes {
@@ -153,6 +163,7 @@ fn flatten(inputs: Vec<Input>, limits: Limits) -> Result<(Graph, Vec<Unit>, u64)
                 dictionary,
                 nodes,
                 visibility,
+                function_names,
                 parent: parent.map(|p| start + p),
                 retain_identity,
             });
@@ -187,6 +198,9 @@ fn resolve_forwards(graph: &mut Graph, units: &mut [Unit], limits: Limits) -> Re
         ty.kind.map_refs(map);
     }
     for unit in units {
+        for (node, _) in &mut unit.function_names {
+            *node = new_nodes[*node];
+        }
         for node in &mut unit.nodes {
             *node = new_nodes[*node];
         }
@@ -358,13 +372,13 @@ fn nominal_forwards(
     if ambiguous.iter().all(BTreeSet::is_empty) {
         return Ok(None);
     }
-    // Layout-distinct containers still cite nominal tags; protect only typedef ownership.
+    // Layout-distinct named citers must retain their own concrete definitions.
     let citer_names: BTreeSet<_> = graph
         .types
         .iter()
         .zip(&citers)
-        .filter(|&(ty, &citer)| citer && !ty.name.is_empty() && matches!(ty.kind, Kind::Typedef(_)))
-        .map(|(ty, _)| (0, ty.name.as_slice()))
+        .filter(|&(ty, &citer)| citer && !ty.name.is_empty())
+        .map(|(ty, _)| (ty.tag().map_or(0, |(kind, _)| kind), ty.name.as_slice()))
         .collect();
     let mut names = HashMap::new();
     let mut protected = BTreeSet::new();
@@ -555,15 +569,6 @@ fn private_classes(graph: &Graph, units: &[Unit], partition: &Partition) -> Vec<
                 }
             });
         }
-        for unit in units {
-            for binding in
-                unit.dictionary.objects.iter().chain(&unit.dictionary.functions).chain(&unit.dictionary.variables)
-            {
-                if binding.ty.0 != 0 {
-                    frequency[partition.class_of[binding.ty.0 as usize - 1]] += 1;
-                }
-            }
-        }
     }
     if !ordinary.is_empty() {
         for (name, classes) in ordinary {
@@ -642,28 +647,6 @@ fn nominal_typedef_pair(graph: &Graph, a: usize, b: usize) -> bool {
     (matches!(a.kind, Kind::Forward { .. }) || matches!(b.kind, Kind::Forward { .. }))
         && a.tag().is_some()
         && a.tag() == b.tag()
-}
-type BindingShape = (u8, Option<usize>);
-fn binding_class(binding: &Binding, partition: &Partition) -> Option<usize> {
-    (binding.ty.0 != 0).then(|| partition.class_of[binding.ty.0 as usize - 1])
-}
-fn binding_conflicts(units: &[Unit], partition: &Partition) -> BTreeMap<Vec<u8>, BindingShape> {
-    let mut seen: HashMap<Vec<u8>, BindingShape> = HashMap::new();
-    let mut conflicts = BTreeMap::new();
-    for unit in units {
-        for (kind, bindings) in
-            [(0, &unit.dictionary.objects), (1, &unit.dictionary.functions), (0, &unit.dictionary.variables)]
-        {
-            for binding in bindings {
-                let shape = (kind, binding_class(binding, partition));
-                let first = *seen.entry(binding.name.clone()).or_insert(shape);
-                if first != shape {
-                    conflicts.insert(binding.name.clone(), first);
-                }
-            }
-        }
-    }
-    conflicts
 }
 #[allow(clippy::too_many_arguments)]
 fn emit(

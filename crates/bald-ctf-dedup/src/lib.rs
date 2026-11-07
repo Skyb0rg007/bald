@@ -9,6 +9,7 @@
 
 mod dag;
 
+pub mod bindings;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 
