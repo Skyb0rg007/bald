@@ -141,9 +141,10 @@ impl DemandScan {
             demand.shared.iter().filter_map(|&i| demand.dso(i).filter(|d| d.as_needed).map(|dso| (i, dso))).collect();
         let scan = cache.get_or_insert_with(|| Self::new(&demand, Vec::new(), &[], FxHashMap::default(), None));
         let total = libraries.iter().map(|(_, dso)| dso.defs.len()).sum::<usize>();
+        let largest = libraries.iter().map(|(_, dso)| dso.defs.len()).max().unwrap_or(0);
         let bits = (total * 16).next_power_of_two().max(64);
         let names = Arc::make_mut(&mut scan.interest.names);
-        names.slots.reserve(total.saturating_sub(names.slots.len()));
+        names.slots.reserve(largest.saturating_sub(names.slots.len()));
         names.bloom = vec![0; bits / 64];
         names.mask = bits as u64 - 1;
         for &(confirm, _) in names.slots.keys() {
