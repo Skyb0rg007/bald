@@ -65,6 +65,50 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn directive_view(&self, data: &[u8]) -> Option<&'link [u8]> {
         self.summaries.get(&(data.as_ptr() as usize)).map(|key| self.inputs[key].empty)
     }
+    /// NOREF retains original undefineds that resolved to selected imports,
+    /// even when codegen eliminated their last caller.
+    pub fn directive_view_with_imports(
+        &self,
+        data: &[u8],
+        imports: &rustc_hash::FxHashSet<&[u8]>,
+        aliases: &FxHashMap<Vec<u8>, Vec<u8>>,
+    ) -> Result<Option<&'link [u8]>> {
+        let Some(key) = self.summaries.get(&(data.as_ptr() as usize)) else { return Ok(None) };
+        let input = &self.inputs[key];
+        if imports.is_empty() {
+            return Ok(Some(input.empty));
+        }
+        let object =
+            coff::CoffObject::parse(input.name.clone(), input.summary).map_err(bald_error::Error::into_anyhow)?;
+        let symbols: Vec<_> = object
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.section_number == 0 && symbol.value == 0)
+            .map(|symbol| object.symbol_name(symbol))
+            .filter(|&name| {
+                let mut current = name;
+                for _ in 0..=aliases.len() {
+                    if imports.contains(current)
+                        || current.strip_prefix(b"__imp_").is_some_and(|base| imports.contains(base))
+                    {
+                        return true;
+                    }
+                    let Some(next) = aliases.get(current) else { return false };
+                    current = next;
+                }
+                false
+            })
+            .map(|name| (name, 0, 0))
+            .collect();
+        if symbols.is_empty() {
+            return Ok(Some(input.empty));
+        }
+        let directives = object.sections.iter().enumerate().find_map(|(index, section)| {
+            (object.section_name_at(index) == b".drectve").then(|| object.section_data(section))
+        });
+        let bytes = summary_object(input.machine, directives.unwrap_or_default(), &symbols)?;
+        Ok(Some(self.context.storage().retain(bytes).as_slice()))
+    }
     #[inline]
     pub fn has_ir(&self) -> bool {
         self.session.is_some()
