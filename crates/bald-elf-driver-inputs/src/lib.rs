@@ -274,13 +274,13 @@ fn report_shlib_undefined(
 }
 
 /// Pattern roots shared with reconstructed IR selection.
-pub fn expand_undefined_globs<'link>(
+pub fn expand_undefined_globs<'link, T: bald_resolve_extract_types::ExtractionInput<'link>>(
     lld: bool,
     undefined: &[bald_script_name::Name],
     undefined_globs: &[String],
-    lazy_symbols: impl Iterator<Item = &'link [bald_input_types::LazySym<'link>]>,
+    inputs: &[T],
 ) -> Vec<bald_script_name::Name> {
-    bald_resolve_extract_globs::expand(lld, undefined, undefined_globs, lazy_symbols)
+    bald_resolve_extract_globs::expand_inputs(lld, undefined, undefined_globs, inputs)
 }
 
 /// `.deplibs`: the libraries an object asks the link to include.
@@ -433,11 +433,7 @@ impl DependentLibraries {
             args.elf.linking.ld_lld,
             &args.elf.dynamic.undefined,
             &args.elf.dynamic.undefined_glob,
-            raw.iter().filter_map(|unit| match unit {
-                RawInput::Member(member) => Some(member.syms),
-                RawInput::Lto(unit) => unit.syms,
-                RawInput::Object(_) | RawInput::Dso(_) => None,
-            }),
+            raw,
         );
         undefined.extend_from_slice(roots.undefined);
         let roots = bald_resolve_extract_types::Roots { undefined: &undefined, ..roots };

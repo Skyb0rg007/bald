@@ -269,7 +269,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.ld_lld,
         options.roots.undefined,
         options.roots.undefined_glob,
-        population.units().iter().filter_map(P::lazy_symbols),
+        population.units(),
     );
     let roots: Vec<_> = (undefined.iter()).chain(options.roots.extract_only).cloned().collect();
     // `take` makes the selector closure own a mutable slot rather than the
@@ -480,6 +480,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         lld_symbol_names: Default::default(),
         lto_undefined: Vec::new(),
         lto_ir: None,
+        lto_definitions: Vec::new(),
         lazy_definitions: Vec::new(),
         lazy_default_versions: Vec::new(),
         early_defined: None,

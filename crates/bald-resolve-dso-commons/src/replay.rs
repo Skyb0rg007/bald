@@ -155,7 +155,7 @@ pub fn bind(
         let mut state = Binding::Empty;
         let mut first_provider = None;
         let mut bound_common = false;
-        let mut local = false;
+        let mut local = resolution.globals[candidate.global.index()].visibility() != 0;
         let mut regular_common = None;
         let mut initialized_provider = None;
         let mut common_size = 0;

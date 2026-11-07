@@ -20,6 +20,7 @@ pub struct PreparedLink<'link> {
     pub lld_member_names: Vec<(usize, input::FileRef<'link>)>,
     pub lto_undefined: Vec<bald_script_name::Name>,
     pub lto_ir: Option<Box<bald_lto_abi::IrFacts>>,
+    pub lto_definitions: Vec<&'link [u8]>,
     pub lazy_definitions: Vec<&'link [u8]>,
     /// The lazy definitions that may spell `name@@V`.
     pub lazy_default_versions: Vec<&'link [u8]>,
@@ -64,6 +65,7 @@ impl<'link> PreparedLink<'link> {
             lld_member_names: Vec::new(),
             lto_undefined: Vec::new(),
             lto_ir: None,
+            lto_definitions: Vec::new(),
             lazy_definitions: Vec::new(),
             lazy_default_versions: Vec::new(),
             early_defined: None,

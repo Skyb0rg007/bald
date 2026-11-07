@@ -66,6 +66,7 @@ pub fn apply_bindings<'link>(
             }
             RawInput::Member(original) => {
                 let summary = scan_member_retained(storage, name, data)?;
+                let (symbols, metadata) = retained_catalog(storage, original, summary.symbols, summary.metadata);
                 storage.with_arena(|arena| {
                     // SAFETY: member bytes and summary belong to link storage.
                     RawInput::Member(unsafe {
@@ -74,8 +75,8 @@ pub fn apply_bindings<'link>(
                             has_deplibs: summary.has_deplibs,
                             name,
                             data,
-                            syms: summary.symbols,
-                            meta: summary.metadata,
+                            syms: symbols,
+                            meta: metadata,
                             archive_name_len: original.archive_name_len,
                             rank: original.rank,
                             read_until: original.read_until.load(Ordering::Relaxed).into(),
@@ -87,4 +88,37 @@ pub fn apply_bindings<'link>(
         };
     }
     Ok(())
+}
+
+/// Byte rewrites must retain the pre-codegen lazy catalog's settled-name
+/// exclusions. Re-scanning the full symbol table would reopen those names.
+fn retained_catalog<'link>(
+    storage: &'link LinkStorage,
+    original: &MemberUnit<'link>,
+    symbols: &'link [bald_input_types::LazySym<'link>],
+    metadata: &'link [bald_input_types::GsymMeta],
+) -> (&'link [bald_input_types::LazySym<'link>], &'link [bald_input_types::GsymMeta]) {
+    use bald_input_types::LazySym;
+    if original.syms.len() == symbols.len() {
+        return (symbols, metadata);
+    }
+    let definitions: rustc_hash::FxHashSet<_> = original
+        .syms
+        .iter()
+        .filter_map(|symbol| match symbol {
+            LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => Some(*name),
+            LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
+        })
+        .collect();
+    let retained = |symbol: &LazySym<'_>| match symbol {
+        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => definitions.contains(name),
+        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => true,
+    };
+    if symbols.iter().all(retained) {
+        return (symbols, metadata);
+    }
+    let (symbols, metadata): (Vec<_>, Vec<_>) =
+        symbols.iter().copied().zip(metadata.iter().copied()).filter(|(symbol, _)| retained(symbol)).unzip();
+    // SAFETY: every symbol name refers to this link's retained input bytes.
+    (unsafe { storage.retain_borrowed(symbols) }.as_slice(), storage.retain(metadata).as_slice())
 }

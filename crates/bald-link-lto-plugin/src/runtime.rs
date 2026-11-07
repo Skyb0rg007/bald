@@ -261,3 +261,41 @@ pub struct ArchiveSelection {
     /// When each member is extracted (from 1), as `Place::extracted`.
     pub extracted: Vec<u32>,
 }
+
+/// Preserve first-read GNU DSO demand, then reconsider dropped libraries for
+/// strong references of kept libraries at the post-plugin rescan boundary.
+pub fn retain_shared(
+    storage: &bald_input_storage::LinkStorage,
+    raw: &mut [RawInput<'_>],
+    mut selection: Option<&mut ArchiveSelection>,
+) {
+    let libraries: Vec<_> = raw
+        .iter()
+        .enumerate()
+        .filter_map(|(index, unit)| matches!(unit, RawInput::Dso(dso) if dso.as_needed).then_some(index))
+        .collect();
+    if libraries.is_empty() {
+        return;
+    }
+    let live = selection.as_ref().map(|s| s.live.clone()).unwrap_or_else(|| vec![true; raw.len()]);
+    let mut scan = selection.as_mut().and_then(|s| s.catalog.take()).and_then(|c| c.fresh_scan(raw));
+    let query = |scan: &mut Option<bald_resolve_extract_demand::DemandScan>| {
+        bald_resolve_extract_demand::as_needed_libraries_demanded(
+            storage.name_hash().keys(),
+            raw,
+            &libraries,
+            &live,
+            scan,
+        )
+    };
+    let mut demanded = query(&mut scan);
+    if demanded.contains(&false) {
+        scan.as_mut().unwrap().plugin_rescan(storage.name_hash().keys(), 0..0, &[], raw.len());
+        demanded = query(&mut scan);
+    }
+    for (index, keep) in libraries.into_iter().zip(demanded) {
+        if keep && let RawInput::Dso(dso) = &mut raw[index] {
+            dso.as_needed = false;
+        }
+    }
+}

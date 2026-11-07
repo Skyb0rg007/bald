@@ -134,6 +134,7 @@ pub fn suppress_native_groups<'link>(
             }
             RawInput::Member(original) => {
                 let summary = scan_member_retained(storage, name, bytes)?;
+                let (symbols, metadata) = crate::retained_catalog(storage, original, summary.symbols, summary.metadata);
                 storage.with_arena(|arena| {
                     // SAFETY: bytes and symbol metadata belong to link storage.
                     RawInput::Member(unsafe {
@@ -141,8 +142,8 @@ pub fn suppress_native_groups<'link>(
                             grouped: original.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
                             name,
                             data: bytes,
-                            syms: summary.symbols,
-                            meta: summary.metadata,
+                            syms: symbols,
+                            meta: metadata,
                             has_deplibs: summary.has_deplibs,
                             archive_name_len: original.archive_name_len,
                             rank: original.rank,

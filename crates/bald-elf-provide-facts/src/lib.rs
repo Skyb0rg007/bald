@@ -194,6 +194,7 @@ pub fn adjusted(
     files: &[bald_input_types::FileRef],
     dsos: &[bald_dynamic::SharedObject],
     early_defined: Option<&Vec<Defined>>,
+    lto_definitions: &[&[u8]],
 ) -> Option<bald_args_elf::ElfArgs> {
     let mut wrap_args = None;
     if args.elf.linking.ld_lld && !args.elf.dynamic.wrap.is_empty() {
@@ -240,6 +241,30 @@ pub fn adjusted(
                         && bald_script_early::input_provided(early_defined, a.id)
                     {
                         a.provide = false;
+                    }
+                }
+            });
+        }
+    }
+    if args.elf.linking.ld_lld
+        && !lto_definitions.is_empty()
+        && let Some(script) = &args.elf.script.script_sections
+    {
+        let definitions: FxHashSet<_> = lto_definitions.iter().copied().collect();
+        if script.effective_assignments().any(|a| a.provide && definitions.contains(a.name.as_bytes())) {
+            let elf = wrap_args.get_or_insert_with(|| args.elf.clone());
+            let script = std::sync::Arc::make_mut(elf.script.script_sections.as_mut().unwrap());
+            script.edit_commands(|commands| {
+                commands.retain(|command| {
+                    !matches!(command, bald_script_sections::Command::Assign(a)
+                    if a.provide && definitions.contains(a.name.as_bytes()))
+                });
+                for command in commands {
+                    if let bald_script_sections::Command::Output(output) = command {
+                        output.body.retain(|command| {
+                            !matches!(command, bald_script_sections::SecCommand::Assign(a)
+                            if a.provide && definitions.contains(a.name.as_bytes()))
+                        });
                     }
                 }
             });

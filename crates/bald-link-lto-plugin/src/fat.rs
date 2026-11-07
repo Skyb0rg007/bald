@@ -81,3 +81,22 @@ pub fn native_member<'link>(storage: &'link LinkStorage, unit: &LtoUnit<'link>) 
     // SAFETY: the arena owns all input bytes and the retained symbol tables.
     Ok(Some(RawInput::Member(storage.with_arena(|arena| unsafe { arena.boxed_borrowed(member) }))))
 }
+
+/// A selected member whose IR was declined has already been loaded. Keep its
+/// native fallback eager, so replay barriers cannot strand it as a lazy name.
+pub fn selected_native<'link>(
+    storage: &'link LinkStorage,
+    unit: &'link LtoUnit<'link>,
+    extracted: u32,
+) -> Result<RawInput<'link>> {
+    if native_member(storage, unit)?.is_none() {
+        return Ok(RawInput::Lto(unit));
+    }
+    let object = bald_input_parse::parse_object(storage, unit.name, unit.data)?;
+    object.origin = object
+        .origin
+        .with_archive_name_len(unit.archive_name_len)
+        .with_rank(unit.rank)
+        .with_extraction_order(extracted);
+    Ok(RawInput::Object(object))
+}

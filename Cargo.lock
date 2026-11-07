@@ -14875,6 +14875,7 @@ name = "bald-resolve-extract-globs"
 version = "1.0.0"
 dependencies = [
  "bald-input-types",
+ "bald-resolve-extract-types",
  "bald-script-name",
  "bald-symbol-pattern",
  "rustc-hash",

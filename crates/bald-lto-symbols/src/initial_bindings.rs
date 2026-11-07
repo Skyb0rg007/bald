@@ -7,6 +7,24 @@ pub fn preserve(inputs: &mut [RawInput<'_>], references: &[&[u8]]) {
     if references.is_empty() {
         return;
     }
+    // A still-unneeded DSO was passed before any original strong IR demand
+    // for its names. Codegen combines IR modules at an earlier insertion
+    // point; those surviving references must not retroactively retain it.
+    // Backend-added calls are absent from `references` and keep their rescan.
+    let original: FxHashSet<_> = references.iter().copied().collect();
+    for input in inputs.iter_mut() {
+        if let RawInput::Dso(dso) = input
+            && dso.as_needed
+        {
+            if original.len() < dso.defs.len() {
+                for &name in &original {
+                    dso.defs.remove(name);
+                }
+            } else {
+                dso.defs.retain(|name, _| !original.contains(name));
+            }
+        }
+    }
     let providers: Vec<_> = inputs
         .iter()
         .filter_map(|input| match input {

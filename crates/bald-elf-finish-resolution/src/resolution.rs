@@ -225,6 +225,16 @@ pub fn run<'link>(
             }
         }
         default_bounds(resolve.script, &mut result, resolve.relocatable);
+        if let Some(policy) = resolve.archive_visibility.filter(|_| !resolve.symbols.ld_lld || !resolve.relocatable) {
+            bald_elf_common_policy::hide_excluded(
+                files,
+                &mut result,
+                policy.libraries,
+                &discarded,
+                policy.lto_symbols,
+                resolve.symbols.ld_lld,
+            );
+        }
         if !dsos.is_empty() && !resolve.relocatable {
             bald_resolve_dso_types::finish(
                 &mut result,
@@ -243,16 +253,6 @@ pub fn run<'link>(
             bald_script_rejected::install_potential(rejected, &mut result);
         } else {
             bald_script_rejected::install(rejected, &mut result);
-        }
-        if let Some(policy) = resolve.archive_visibility.filter(|_| !resolve.symbols.ld_lld || !resolve.relocatable) {
-            bald_elf_common_policy::hide_excluded(
-                files,
-                &mut result,
-                policy.libraries,
-                &discarded,
-                policy.lto_symbols,
-                resolve.symbols.ld_lld,
-            );
         }
         Ok(result)
     };

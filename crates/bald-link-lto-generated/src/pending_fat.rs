@@ -138,7 +138,8 @@ pub fn restore<'link>(
         let precedes_codegen = slot < start || slot == start && !claimed_member && pending.position <= first_claim;
         if precedes_codegen {
             before += 1;
-        } else if rescan && let RawInput::Member(member) = &native {
+        }
+        if rescan && let RawInput::Member(member) = &native {
             member.read_until.store(u32::MAX, Ordering::Relaxed);
         }
         restored.push((slot + if precedes_codegen { 0 } else { count }, native));

@@ -29,6 +29,7 @@ pub fn finish_link_expanded<'link>(
         lld_member_names,
         lto_undefined,
         lto_ir,
+        lto_definitions,
         lazy_definitions,
         lazy_default_versions,
         early_defined,
@@ -56,7 +57,7 @@ pub fn finish_link_expanded<'link>(
         }
         None => None,
     };
-    let wrap_args = bald_elf_provide_facts::adjusted(args, &files, &dsos, early_defined.as_deref());
+    let wrap_args = bald_elf_provide_facts::adjusted(args, &files, &dsos, early_defined.as_deref(), &lto_definitions);
     let args = &LinkArgs { common: args.common, elf: wrap_args.as_ref().unwrap_or(args.elf) };
     if !args.elf.linking.ld_lld {
         bald_elf_section_edits::ctf::merge(input_context, &mut files)?;
@@ -130,7 +131,6 @@ pub fn finish_link_expanded<'link>(
         },
     );
     let bald_resolve_comdat::Discards { masks: mut discarded, dropped_bytes } = discarded?;
-    // `--discard-section` masks more sections than COMDAT dedup summed.
     let dropped_bytes = args.elf.layout.content.discard_sections.is_empty().then_some(dropped_bytes);
     if !args.elf.layout.content.discard_sections.is_empty() {
         bald_elf_section_edits::discard_sections(
@@ -158,10 +158,6 @@ pub fn finish_link_expanded<'link>(
         && !(args.common.strip_debug || args.common.strip_all)
         && !args.elf.diagnostics.debug_names
         && args.elf.diagnostics.separate_debug_file.is_none();
-    // Without gc-sections COMDAT selection settles every input section: the
-    // unmerged bytes then plus a third of the input string tables (a full
-    // symbol table keeps 0.39-0.66 of them across the README debug links)
-    // bound the image, and later growth adds only the merged bytes.
     let full_symtab = !args.common.discard_locals && args.elf.linking.retain_symbols.is_none();
     let early_bound =
         (layout_prepopulate.is_some() && image_lower_bound).then_some(early_live_file_bytes).flatten().map(|live| {
@@ -171,8 +167,6 @@ pub fn finish_link_expanded<'link>(
             usize::try_from(unmerged - unmerged / 16).unwrap_or(0).saturating_add(names / 3)
         });
     if let (Some(prepared), Some(live)) = (&layout_prepopulate, early_live_file_bytes) {
-        // Grow a growable reservation now rather than after resolution, so
-        // preparation has the whole front end to fault.
         if let Some(bound) = early_bound {
             prepared.grow_to(|| bound);
         }
@@ -330,8 +324,6 @@ pub fn finish_link_expanded<'link>(
     bald_elf_partial_policy::validate(args, &resolution, &undefined, arch)?;
     resolution.lazy_definitions = lazy_definitions;
     resolution.lazy_default_versions = lazy_default_versions;
-    // The LLD rank replay reads no resolution state, and the passes below
-    // keep the global identities and file maps it finishes from: overlap it.
     let rank_plan = args.elf.linking.ld_lld.then(|| {
         bald_symbol_insertion::plan(
             &resolution,
@@ -395,7 +387,6 @@ pub fn finish_link_expanded<'link>(
             },
         )
     };
-    // Beside ICF one thread replays out of the way; otherwise there is
     // little to overlap, so the replay ranks with parallel passes.
     let parallel_replay = args.common.icf == bald_args_common::IcfArg::None;
     let icf_folds = if serial {

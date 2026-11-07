@@ -49,3 +49,82 @@ pub fn expand<'link>(
     }
     out
 }
+
+/// LLD walks matching symbols in global symbol-table insertion order. An
+/// earlier undefined (including weak) reference inserts the lazy name too.
+pub fn expand_inputs<'link, T: bald_resolve_extract_types::ExtractionInput<'link>>(
+    lld: bool,
+    undefined: &[bald_script_name::Name],
+    patterns: &[String],
+    inputs: &[T],
+) -> Vec<bald_script_name::Name> {
+    use bald_input_types::LazySym;
+    use bald_resolve_extract_types::ExtractionView;
+    let mut out = expand(
+        lld,
+        undefined,
+        patterns,
+        inputs.iter().filter_map(|input| match input.extraction_view() {
+            ExtractionView::Summary { syms, lazy: true, .. } => Some(syms),
+            ExtractionView::Summary { .. } | ExtractionView::Object(_) | ExtractionView::Dso(_) => None,
+        }),
+    );
+    if !lld || patterns.is_empty() || out.len() - undefined.len() < 2 {
+        return out;
+    }
+    let mut ranks: rustc_hash::FxHashMap<&[u8], usize> =
+        out[undefined.len()..].iter().map(|name| (name.as_bytes(), usize::MAX)).collect();
+    let mut next = 0;
+    let mut visit = |name: &[u8]| {
+        if let Some(rank) = ranks.get_mut(name)
+            && *rank == usize::MAX
+        {
+            *rank = next;
+            next += 1;
+        }
+    };
+    for input in inputs {
+        match input.extraction_view() {
+            ExtractionView::Object(object) => {
+                for symbol in &object.symbols[object.first_global..] {
+                    visit(object.sym_name(symbol));
+                }
+            }
+            ExtractionView::Summary { syms, .. } => {
+                for symbol in syms {
+                    let (LazySym::Def(name)
+                    | LazySym::StrongDef(name)
+                    | LazySym::Common(name)
+                    | LazySym::StrongUndef(name)
+                    | LazySym::WeakUndef(name)) = symbol;
+                    visit(name);
+                }
+            }
+            ExtractionView::Dso(dso) => {
+                let mut names: Vec<_> = dso
+                    .defs
+                    .iter()
+                    .map(|(&name, sym)| (dso.definition_index(sym), name))
+                    .chain(dso.refs.iter().map(|reference| (reference.symbol_index, reference.name)))
+                    .collect();
+                names.sort_unstable_by_key(|&(index, _)| index);
+                for (_, name) in names {
+                    visit(name);
+                }
+            }
+        }
+    }
+    let patterns: Vec<_> = patterns.iter().map(|pattern| bald_symbol_pattern::Pattern::parse(pattern)).collect();
+    let ordered: Vec<_> = out[undefined.len()..]
+        .iter()
+        .map(|name| {
+            (patterns.iter().position(|pattern| pattern.matches(name.as_bytes())).unwrap(), ranks[name.as_bytes()])
+        })
+        .collect();
+    // Own the keys before mutating `out`, whose names back the rank map.
+    drop(ranks);
+    let mut tail: Vec<_> = out.drain(undefined.len()..).zip(ordered).collect();
+    tail.sort_by_key(|(_, key)| *key);
+    out.extend(tail.into_iter().map(|(name, _)| name));
+    out
+}

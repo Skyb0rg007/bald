@@ -392,7 +392,11 @@ fn claim_inputs<'link: 'names, 'names>(
                     });
                 } else {
                     kept_positions.push(index);
-                    kept.push(RawInput::Lto(unit));
+                    kept.push(bald_link_lto_plugin::fat::selected_native(
+                        storage,
+                        unit,
+                        selection.map_or(0, |s| s.extracted[index]),
+                    )?);
                 }
             }
             unit @ (RawInput::Member(_) | RawInput::Object(_)) => {
@@ -400,7 +404,9 @@ fn claim_inputs<'link: 'names, 'names>(
                 kept.push(unit);
             }
             RawInput::Dso(dso) => {
-                native.dynamic.extend(dso.defs.keys().copied());
+                if symbol_options.extraction.ld_lld || !dso.as_needed {
+                    native.dynamic.extend(dso.defs.keys().copied());
+                }
                 native.references.extend(dso_references(&dso));
                 kept_positions.push(index);
                 kept.push(RawInput::Dso(dso));
@@ -530,15 +536,11 @@ pub fn run<'link: 'options, 'options>(
         None
     };
     let expanded = (opaque && !options.symbols.undefined_globs.is_empty()).then(|| {
-        bald_resolve_extract_globs::expand(
+        bald_resolve_extract_globs::expand_inputs(
             options.symbols.extraction.ld_lld,
             options.symbols.undefined,
             options.symbols.undefined_globs,
-            raw.iter().filter_map(|unit| match unit {
-                RawInput::Lto(unit) => unit.syms,
-                RawInput::Member(unit) => Some(unit.syms),
-                RawInput::Object(_) | RawInput::Dso(_) => None,
-            }),
+            &raw,
         )
     });
     let undefined = expanded.as_deref().unwrap_or(options.symbols.undefined);
@@ -601,27 +603,7 @@ pub fn run<'link: 'options, 'options>(
         return Ok(RunOutput::unchanged(raw, trace, history, version_definitions));
     }
     if !options.symbols.extraction.ld_lld {
-        let libraries: Vec<usize> = raw
-            .iter()
-            .enumerate()
-            .filter_map(|(index, unit)| matches!(unit, RawInput::Dso(dso) if dso.as_needed).then_some(index))
-            .collect();
-        if !libraries.is_empty() {
-            let live = selection.as_ref().map(|s| s.live.clone()).unwrap_or_else(|| vec![true; raw.len()]);
-            let mut scan = selection.as_mut().and_then(|s| s.catalog.take()).and_then(|c| c.fresh_scan(&raw));
-            let demanded = bald_resolve_extract_demand::as_needed_libraries_demanded(
-                storage.name_hash().keys(),
-                &raw,
-                &libraries,
-                &live,
-                &mut scan,
-            );
-            for (index, keep) in libraries.into_iter().zip(demanded) {
-                if keep && let RawInput::Dso(dso) = &mut raw[index] {
-                    dso.as_needed = false;
-                }
-            }
-        }
+        bald_link_lto_plugin::runtime::retain_shared(storage, &mut raw, selection.as_mut());
     }
     if let Some(selection) = &selection {
         bald_lto_symbols::order::retain_members(storage, &mut raw, &selection.live, &selection.extracted)?;
@@ -681,7 +663,7 @@ pub fn run<'link: 'options, 'options>(
     let (lto_references, mut lto_undefined, mut ir) = strong_references(&claimed, options.symbols.extraction.ld_lld);
     if !options.symbols.extraction.ld_lld {
         bald_lto_symbols::initial_bindings::preserve(&mut kept, &lto_references);
-        ir = native.settled_ir_references(&lto_undefined);
+        ir = native.settled_ir_references(claimed.iter().flat_map(|file| &file.symbols).map(|s| s.name.as_slice()));
     }
     if options.symbols.extraction.ld_lld {
         for name in options.symbols.wrap {
@@ -714,9 +696,22 @@ pub fn run<'link: 'options, 'options>(
         });
     }
     if (options.symbols.extraction.ld_lld || options.symbols.no_undefined_version)
-        && options.symbols.version_script.is_some()
+        && (options.symbols.version_script.is_some()
+            || options.symbols.script.is_some_and(|script| script.effective_assignments().any(|a| a.provide)))
     {
-        version_definitions.extend(version_definitions_of_claims(storage, &claimed, &resolutions));
+        version_definitions.extend(version_definitions_of_claims(
+            storage,
+            &claimed,
+            &resolutions,
+            options.symbols.version_script.is_some(),
+            options
+                .symbols
+                .script
+                .into_iter()
+                .flat_map(|script| script.effective_assignments())
+                .filter(|a| a.provide)
+                .map(|a| a.name.as_bytes()),
+        ));
     }
     if options.symbols.extraction.ld_lld {
         bald_lto_symbols::lld::preserve(
@@ -801,15 +796,7 @@ pub fn run<'link: 'options, 'options>(
         generated,
         (options.plugin.kind, report_names.as_ref().map(|names| (options.plugin.output, names))),
         options.libraries,
-        (
-            options.symbols.wrap,
-            &if options.symbols.extraction.ld_lld {
-                lto_undefined.iter().copied().collect()
-            } else {
-                FxHashSet::default()
-            },
-            &gcc_objects,
-        ),
+        (options.symbols.wrap, &lto_undefined.iter().copied().collect(), &gcc_objects),
     )?;
     let (start, restored) = bald_link_lto_generated::pending_fat::restore(
         storage,

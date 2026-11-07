@@ -173,11 +173,7 @@ pub fn prepare_link_expanded<'link>(
                 args.elf.linking.ld_lld,
                 &args.elf.dynamic.undefined,
                 &args.elf.dynamic.undefined_glob,
-                raw.iter().filter_map(|unit| match unit {
-                    input_types::RawInput::Member(member) => Some(member.syms),
-                    input_types::RawInput::Lto(unit) => unit.syms,
-                    input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) => None,
-                }),
+                &raw,
             );
             lto_roots.extend(extract_only.iter().cloned());
             let has_dsos = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Dso(_)));
@@ -315,6 +311,11 @@ pub fn prepare_link_expanded<'link>(
         }
     };
     trace.emit();
+    let lto_definitions = if provide_names.is_empty() {
+        Vec::new()
+    } else {
+        lto_objects.version_definitions().iter().copied().filter(|name| provide_names.contains(name)).collect()
+    };
     if let Some(original) = original_positions {
         positions::remap(
             &original,
@@ -494,7 +495,14 @@ pub fn prepare_link_expanded<'link>(
         return secure_gateway_veneers(
             input_context,
             args,
-            PreparedLink { needed, lazy_definitions, lazy_default_versions, lld_symbol_names, ..prepared },
+            PreparedLink {
+                needed,
+                lto_definitions,
+                lazy_definitions,
+                lazy_default_versions,
+                lld_symbol_names,
+                ..prepared
+            },
         )
         .and_then(|prepared| resume_output_preparation(prepared, args));
     }
@@ -528,7 +536,7 @@ pub fn prepare_link_expanded<'link>(
     secure_gateway_veneers(
         input_context,
         args,
-        PreparedLink { needed, lazy_definitions, lazy_default_versions, lld_symbol_names, ..prepared },
+        PreparedLink { needed, lto_definitions, lazy_definitions, lazy_default_versions, lld_symbol_names, ..prepared },
     )
     .and_then(|prepared| resume_output_preparation(prepared, args))
 }
