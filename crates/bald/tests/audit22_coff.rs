@@ -10,9 +10,11 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// GNU ld 2.44 for MinGW x86-64 (`BALD_REFERENCE_GNU_LD` names the ELF ld).
+/// GNU ld 2.44 for MinGW x86-64; its PE-specific override stays separate from the ELF reference.
 fn gnu_ld() -> PathBuf {
-    PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld")
+    std::env::var_os("BALD_REFERENCE_GNU_PE_LD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"))
 }
 
 fn have_mingw() -> bool {
@@ -219,16 +221,17 @@ fn constructor_inputs(t: &P) -> Vec<PathBuf> {
     vec![runtime, kernel32, t.llvm_lib("impl.lib", &members)]
 }
 
-/// Link with LLD 23 and bald's lld-link personality and run both images;
+/// Link with LLD 23 and bald, and verify the actual constructor pointers.
+/// Also run both images when a PE runner is available;
 /// returns `None` when there is no PE runner.
-fn lld_link_run(t: &P, stem: &str, args: &[&OsStr]) -> Option<[(i32, String); 2]> {
+fn lld_link_run(t: &P, stem: &str, args: &[&OsStr], order: &str) -> Option<[(i32, String); 2]> {
     let mut bald = bald_as_lld_link(t.dir.path());
     bald.env("BALD_CACHE", "0");
     let images = [(reference_lld(Flavor::LldLink), "ref"), (bald, "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
         let output = command
             .current_dir(t.dir.path())
-            .args(["/entry:mainCRTStartup", "/subsystem:console"])
+            .args(["/entry:mainCRTStartup", "/subsystem:console", "/map"])
             .arg(format!("/out:{}", out.display()))
             .args(args)
             .output()
@@ -236,6 +239,9 @@ fn lld_link_run(t: &P, stem: &str, args: &[&OsStr]) -> Option<[(i32, String); 2]
         assert!(output.status.success(), "{who}: {}", stderr(&output));
         out
     });
+    for image in &images {
+        assert_eq!(constructor_order(image), order, "constructor pointers");
+    }
     let run_image = |image: &Path| {
         pe_command(image).map(|mut command| {
             let output = command.env("WINEDEBUG", "-all").output().unwrap();
@@ -275,8 +281,7 @@ fn directive_exports_load_before_command_line_exports() {
     ));
     let mut args: Vec<&OsStr> = inputs.iter().map(|path| path.as_os_str()).collect();
     args.push("/export:impl_d".as_ref());
-    let Some([expected, actual]) = lld_link_run(&t, "order", &args) else {
-        eprintln!("skipping run comparison: no PE runner");
+    let Some([expected, actual]) = lld_link_run(&t, "order", &args, "cad") else {
         return;
     };
     assert_eq!(expected, (0, "ctor c\nctor a\nctor d\n".to_owned()), "reference");
@@ -312,8 +317,7 @@ fn exports_load_before_alternate_name_targets() {
          #pragma comment(linker, \"/export:impl_c\")\nint pmain(void) { return impl_x(); }\n",
     ));
     let args: Vec<&OsStr> = inputs.iter().map(|path| path.as_os_str()).collect();
-    let Some([expected, actual]) = lld_link_run(&t, "alternate", &args) else {
-        eprintln!("skipping run comparison: no PE runner");
+    let Some([expected, actual]) = lld_link_run(&t, "alternate", &args, "cf") else {
         return;
     };
     assert_eq!(expected, (1, "ctor c\nctor f\n".to_owned()), "reference");
@@ -369,4 +373,53 @@ fn gnu_def_file_exports_reference_from_the_def_file_position() {
     let [(_, ref_out), (_, bald_out)] = gnu_link_both(&t, "def", &args);
     assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
     assert!(bald_out.status.success(), "bald rejects what GNU ld links: {}", stderr(&bald_out));
+}
+
+/// Read the actual `.CRT$XCU` pointer words; the map identifies their
+/// functions and archive members without requiring a Windows runner.
+fn constructor_order(image: &Path) -> String {
+    let bytes = std::fs::read(image).unwrap();
+    let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    let u32_at = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let u64_at = |at| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let coff = u32_at(0x3c) as usize + 4;
+    let optional = coff + 20;
+    assert_eq!(u16_at(optional), 0x20b, "the fixture is PE32+");
+    let image_base = u64_at(optional + 24);
+    let sections = optional + u16_at(coff + 16) as usize;
+    let file_offset = |address: u64| {
+        let rva = address.checked_sub(image_base).unwrap();
+        for index in 0..u16_at(coff + 2) as usize {
+            let section = sections + index * 40;
+            let base = u32_at(section + 12) as u64;
+            let length = u32_at(section + 16) as u64;
+            if rva >= base && rva - base < length {
+                return (u32_at(section + 20) as u64 + rva - base) as usize;
+            }
+        }
+        panic!("constructor pointer address outside initialized PE sections");
+    };
+    let map = std::fs::read_to_string(image.with_extension("map")).unwrap();
+    let rows: Vec<_> = map
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let symbol = *fields.get(1)?;
+            if symbol != "ctor" && symbol != "ctor_ptr" {
+                return None;
+            }
+            let address = u64::from_str_radix(fields.get(2)?, 16).ok()?;
+            let member = fields.get(3)?.rsplit([':', '/', '\\']).next()?;
+            Some((symbol, address, member.chars().next()?))
+        })
+        .collect();
+    let mut slots: Vec<_> = rows.iter().filter(|row| row.0 == "ctor_ptr").map(|row| row.1).collect();
+    slots.sort_unstable();
+    slots
+        .into_iter()
+        .map(|slot| {
+            let target = u64_at(file_offset(slot));
+            rows.iter().find(|row| row.0 == "ctor" && row.1 == target).expect("pointer names a constructor").2
+        })
+        .collect()
 }

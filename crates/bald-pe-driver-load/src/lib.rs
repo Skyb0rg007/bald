@@ -118,6 +118,7 @@ pub fn load<'link>(
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     let mut modes = Vec::new();
     let mut module_definition: Option<ModuleDefinition> = None;
+    let mut definition_inputs: rustc_hash::FxHashMap<std::path::PathBuf, Vec<Vec<u8>>> = Default::default();
     for input in inputs {
         match &input.kind {
             kind @ (InputKind::File(_) | InputKind::ScriptFile(_) | InputKind::NativeFile(_)) => {
@@ -164,6 +165,18 @@ pub fn load<'link>(
                     })?;
                     let gnu = !pe_args.lld_link && !request.ld_lld;
                     let next = parse_module_definition(&path.display().to_string(), data, gnu)?;
+                    if gnu {
+                        definition_inputs.insert(
+                            path.clone(),
+                            next.exports
+                                .iter()
+                                .filter_map(bald_pe_extract_types::explicit_local_export_target)
+                                .map(<[u8]>::to_vec)
+                                .collect(),
+                        );
+                        paths.push(path);
+                        modes.push(inputs::mode(input, pe_args.whole_archive_all));
+                    }
                     if gnu && let Some(old) = module_definition.as_mut() {
                         old.merge(next);
                     } else {
@@ -257,6 +270,13 @@ pub fn load<'link>(
     input_context.note_dependency_inputs(paths.iter().map(|path| path.as_path()));
     let staged = load_unique_inputs(&paths, |path| mmap_input(input_context, path))?;
     let mut datas = staged.data;
+    for (path, data) in paths.iter().zip(&mut datas) {
+        if definition_inputs.contains_key(path) {
+            // An empty archive keeps the DEF input's event, without giving
+            // its marker an object machine or any lazy providers.
+            *data = b"!<arch>\n";
+        }
+    }
     let same_bytes = if pe_args.lld_link || request.ld_lld {
         inputs::deduplicate_objects(&mut paths, &mut datas, &mut modes, &staged.duplicates)
     } else {
@@ -356,13 +376,19 @@ pub fn load<'link>(
     if i386 && !pe_args.no_entry {
         entry = i386_entry(&entry, defaulted_entry, dll, msvc_entries, pe_args.lld_link, request.ld_lld);
     }
-    let scan_groups = paths.iter().cloned().zip(object_modes.iter().map(|m| m.group)).collect();
+    let mut scan_groups = paths.iter().cloned().zip(object_modes.iter().map(|m| m.group)).collect();
     let mut archive_origins = Default::default();
-    let (mut lazy, mut whole_imports) =
-        inputs::expand_whole_archives(&mut paths, &mut datas, object_modes, &mut archive_origins, |path| {
+    let (mut lazy, mut whole_imports) = inputs::expand_whole_archives(
+        &mut paths,
+        &mut datas,
+        object_modes,
+        &mut archive_origins,
+        &mut scan_groups,
+        |path| {
             mmap_input(input_context, path)
                 .map_err(|e| ctx(e, format!("cannot read thin archive member {}", path.display())))
-        })?;
+        },
+    )?;
     let eager_exports = bald_pe_auto_export::filter::eager_members(&paths, pe_args.lld_link || request.ld_lld);
     let wrapping: Option<&'link MemberRewrite<'link>> = (!wrap.is_empty()).then(|| {
         let renames = bald_pe_command_symbols::import_wrap::renames(wrap, i386, pe_args.lld_link || request.ld_lld);
@@ -524,8 +550,21 @@ pub fn load<'link>(
         .iter()
         .map(|value| bald_pe_export_request::parse_export(value.as_bytes(), "command line"))
         .collect::<Result<Vec<_>>>()?;
+    let command_export_count = explicit_exports.len();
     if let Some(definition) = &mut module_definition {
         explicit_exports.append(&mut definition.exports);
+    }
+    let mut gnu_export_slots: rustc_hash::FxHashMap<Vec<u8>, usize> = Default::default();
+    for (path, targets) in &definition_inputs {
+        let slot = paths.iter().position(|input| input == path).context("DEF input event disappeared")?;
+        for target in targets {
+            gnu_export_slots.entry(target.clone()).and_modify(|old| *old = (*old).min(slot)).or_insert(slot);
+        }
+    }
+    for target in
+        explicit_exports[..command_export_count].iter().filter_map(bald_pe_extract_types::explicit_local_export_target)
+    {
+        gnu_export_slots.insert(target.to_vec(), 0);
     }
     for import in &mut whole_imports {
         import.member.0 = paths
@@ -535,6 +574,7 @@ pub fn load<'link>(
     }
     let mut extraction_cache = ExtractionCache {
         scan_groups,
+        gnu_export_slots,
         archive_origins,
         same_bytes: same_bytes.clone(),
         rewrite_member,
@@ -808,13 +848,28 @@ pub fn load<'link>(
     drop(extraction_cache);
     // Keep the selected bitcode inputs' directive-only views: exports remain
     // effective even when codegen discarded their defining COMDAT copy.
+    let retained_imports = if !request.gc_sections && lto.has_ir() && !imports.is_empty() {
+        let selected: rustc_hash::FxHashSet<_> = imports.iter().map(|i| i.name.as_slice()).collect();
+        let aliases = coff::alternate_names(objects.iter().map(Arc::as_ref))?
+            .into_iter()
+            .map(|(from, to)| (from.to_vec(), to.to_vec()))
+            .collect();
+        Some((selected, aliases))
+    } else {
+        None
+    };
     let objects: Vec<_> = objects
         .into_iter()
         .map(|object| {
             if !lto.is_summary(object.data) {
                 return Ok(object);
             }
-            let bytes = lto.directive_view(object.data).unwrap();
+            let bytes = if let Some((selected, aliases)) = &retained_imports {
+                lto.directive_view_with_imports(object.data, selected, aliases)?
+            } else {
+                lto.directive_view(object.data)
+            }
+            .unwrap();
             let mut directives = coff::CoffObject::parse(object.name.clone(), bytes)?;
             directives.origin = object.origin;
             if lto.gnu_ld() {
@@ -823,6 +878,7 @@ pub fn load<'link>(
             Ok(Arc::new(directives))
         })
         .collect::<Result<Vec<_>>>()?;
+    drop(retained_imports);
     // Preserve extraction chronology: a member loaded on an archive rescan
     // follows earlier loads, including members from later command-line inputs.
     let lto_emitted = lto.take_emitted();

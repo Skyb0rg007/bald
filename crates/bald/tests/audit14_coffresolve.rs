@@ -485,7 +485,7 @@ fn bitcode_comdat_definition_prevails_over_a_later_bitcode_weak_one() {
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
 
 fn gnu_ld() -> PathBuf {
-    PathBuf::from(GNU_LD)
+    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map(PathBuf::from).unwrap_or_else(|| GNU_LD.into())
 }
 
 /// The GNU-personality tools, or `None` (with a skip message).

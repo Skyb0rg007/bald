@@ -15,6 +15,7 @@ impl Reads {
         (slots, objects, definition_slots, eager_count): (&[usize], &[ParsedCoff<'_>], &[usize], usize),
         eager: &Symbols<usize>,
         command_line: &[(usize, bool)],
+        timed: &[(u64, usize, bool)],
     ) -> Self {
         let mut definitions = Vec::new();
         for (index, symbols) in initial.iter().enumerate() {
@@ -26,8 +27,11 @@ impl Reads {
             definitions.extend(symbols.defined.iter().map(|&id| (event, id)));
         }
         definitions.extend(eager.defined.iter().map(|&id| (0, id)));
-        let mut references: Vec<_> =
-            command_line.iter().map(|&(id, force)| (providers.reference(id), id, force)).collect();
+        let mut references: Vec<_> = command_line
+            .iter()
+            .map(|&(id, force)| (providers.reference(id), id, force))
+            .chain(timed.iter().copied())
+            .collect();
         for symbols in initial.iter().skip(eager_count) {
             references.extend(symbols.undefined.iter().map(|&id| (providers.reference(id), id, false)));
         }

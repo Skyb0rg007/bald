@@ -80,6 +80,13 @@ impl Providers {
             references[id] = references[id].min(arrival);
         }
     }
+    pub fn reference_at(&self, id: usize, event: u64) {
+        let mut references = self.references.borrow_mut();
+        if references.len() <= id {
+            references.resize(id + 1, u64::MAX);
+        }
+        references[id] = references[id].min(event);
+    }
     pub fn event(&self, slot: usize) -> u64 {
         ((self.ranks[slot] as u64) << 32) | (slot - self.ranks[slot]) as u64
     }

@@ -31,6 +31,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         names,
         scan_groups,
         gnu_member_events,
+        gnu_export_slots,
         eager_imports,
         retained_native_members,
         object_slots,
@@ -96,20 +97,21 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     // `.drectve` export. Forwarders name another DLL and therefore pull no
     // local member.
     *pending_export_mangles = false;
-    let mut export_roots: Vec<(usize, Cow<'_, [u8]>)> = exports
-        .requests
-        .iter()
-        .filter_map(bald_pe_extract_types::explicit_local_export_target)
-        .map(|name| (names.intern(name), Cow::Borrowed(name)))
-        .collect();
+    let mut command_exports: Option<Vec<(usize, Cow<'_, [u8]>)>> = Some(
+        exports
+            .requests
+            .iter()
+            .filter_map(bald_pe_extract_types::explicit_local_export_target)
+            .map(|name| (names.intern(name), Cow::Borrowed(name)))
+            .collect(),
+    );
+    let mut export_roots = if exports.gnu { command_exports.take().unwrap() } else { Vec::new() };
     // `/ALTERNATENAME:from=to` is a weak fallback, not an eager reference to
     // `to`: first give `from` every chance to resolve normally. Only after the
     // ordinary archive fixpoint stalls do unresolved roots activate their
     // alternate targets. A pulled target can bring in more directives, and
     // aliases can chain, so alternate roots themselves form an outer fixpoint.
     let mut alternate_roots = export_roots::Ordered::default();
-    let mut active_exports = export_roots::Ordered::default();
-    let mut export_cursor = 0;
     let mut export_scanned = 0;
     let mut decorated_roots = export_roots::Ordered::default();
     // The archive index is untrusted metadata: a corrupt index can claim that
@@ -143,6 +145,29 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             gnu.references_at(&summaries[eager_count + index], loc.0, arrival);
         }
     }
+    let gnu_exports = if let Some(g) = &gnu {
+        let ids = export_roots::gnu(
+            &export_roots,
+            exports,
+            names,
+            ar_index,
+            &objects,
+            &summaries,
+            (missing_definers, pending_export_mangles),
+        );
+        let entry = names.intern(entry.as_bytes());
+        g.reference_at(entry, 0);
+        ids.into_iter()
+            .zip(&export_roots)
+            .map(|(id, (_, target))| {
+                let event = g.event(gnu_export_slots.get(target.as_ref()).copied().unwrap_or(0));
+                g.reference_at(id, event);
+                (event, id, false)
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let initial_definers = gnu.as_ref().map(|g| g.initial(ar_index));
     let command_line_roots = command_line::roots(
         command_line::Inputs {
@@ -181,13 +206,10 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         // routinely ship main in a static library).
         eager.undefined.push(names.intern(entry.as_bytes()));
         eager.undefined.push(names.intern(if exports.i386 { b"__load_config_used" } else { b"_load_config_used" }));
-        if exports.gnu {
-            eager.undefined.extend(export_roots.iter().map(|&(id, _)| id));
-        } else {
-            eager.undefined.extend(active_exports.ordered.iter().copied());
-        }
         eager.undefined.extend(decorated_roots.ordered.iter().copied());
-        eager.undefined.extend(alternate_roots.ordered.iter().copied());
+        if !exports.gnu {
+            eager.undefined.extend(alternate_roots.ordered.iter().copied());
+        }
         eager.undefined.extend(runtime_roots.iter().copied());
 
         // Snapshot shared summaries so the loader can append newly selected
@@ -224,12 +246,18 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             None => archive_extract::IdState::new(names.symbol_count())?,
         };
         let gnu_reads = gnu.as_ref().map(|g| {
+            let timed: Vec<_> = gnu_exports
+                .iter()
+                .copied()
+                .chain(alternate_roots.ordered.iter().map(|&id| (g.reference(id), id, false)))
+                .collect();
             bald_pe_extract_scan::events::Reads::new(
                 g,
                 &initial,
                 (&slots, &objects, &definition_slots, eager_count),
                 &eager,
                 command_line,
+                &timed,
             )
         });
         let definer = |id| {
@@ -410,6 +438,13 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             }
         }
         export_scanned = objects.len();
+        if let Some(command) = command_exports.take() {
+            if export_roots.is_empty() {
+                export_roots = command;
+            } else {
+                export_roots.extend(command);
+            }
+        }
         let mut alternate_names = coff::alternate_names(
             objects
                 .iter()
@@ -420,11 +455,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         if !exports.gnu {
             alternate_names.sort_unstable_by(|a, b| a.0.cmp(b.0));
         }
-        let pending_requests = !exports.gnu && export_cursor < export_roots.len();
-        let pending_exports = (exports.i386 || exports.msvc)
-            && export_roots.iter().any(|&(id, _)| live_state.referenced_undefined(id) && !archive_claims.contains(&id));
-        if alternate_names.is_empty() && !pending_exports && !pending_requests {
-            // Ordinary references and COFF weak fallbacks are complete.
+        if alternate_names.is_empty() && (exports.gnu || export_roots.is_empty()) {
             break;
         }
 
@@ -440,7 +471,27 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                     .collect()
             }));
         }
-        let mut added = false;
+        // LLD queues all native export roots before applying alternates,
+        // in the same task-queue round (including decorated exports).
+        let mut added = if !exports.gnu {
+            export_roots::activate(
+                &export_roots,
+                exports,
+                export_roots::Candidates {
+                    names,
+                    index: ar_index,
+                    state: &mut live_state,
+                    claims: &archive_claims,
+                    weak: &coff_weak,
+                    aliases: &alternate_names,
+                },
+                missing_definers,
+                &mut decorated_roots,
+                pending_export_mangles,
+            )?
+        } else {
+            false
+        };
         for &(from, to) in &alternate_names {
             let from = names.intern(from);
             let to = names.intern(to);
@@ -451,35 +502,11 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                 && !archive_claims.contains(&to)
                 && alternate_roots.insert(to)
             {
+                if let Some(g) = &gnu {
+                    g.reference_at(to, g.reference(from));
+                }
                 added = true;
             }
-        }
-        if !added {
-            if !exports.gnu {
-                for &(root, _) in &export_roots[export_cursor..] {
-                    added |= active_exports.insert(root);
-                }
-                export_cursor = export_roots.len();
-            }
-            added |= if pending_exports {
-                export_roots::activate(
-                    &export_roots,
-                    exports,
-                    export_roots::Candidates {
-                        names,
-                        index: ar_index,
-                        state: &live_state,
-                        claims: &archive_claims,
-                        weak: &coff_weak,
-                        aliases: &alternate_names,
-                    },
-                    missing_definers,
-                    &mut decorated_roots,
-                    pending_export_mangles,
-                )
-            } else {
-                false
-            };
         }
         if !added {
             break;
