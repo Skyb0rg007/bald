@@ -1,11 +1,11 @@
 //! Conditional DSO events are published only at the group pass that keeps them.
 use bald_input_name::NameHashKeys;
+use bald_input_types::LazySym;
 use bald_resolve_extract_chosen::Chosen;
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded, at_read_with_kept};
 use bald_resolve_extract_seeds::FileSeed;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
-
 #[derive(Default)]
 pub(super) struct Libraries {
     pub passes: Vec<Option<u32>>,
@@ -28,6 +28,13 @@ impl Libraries {
         {
             return Self::default();
         }
+        let common = files.iter().zip(live).any(|(file, &live)| {
+            live && match file.extraction_view() {
+                ExtractionView::Object(obj) => obj.symbols.iter().skip(obj.first_global).any(|s| s.is_common()),
+                ExtractionView::Summary { syms, .. } => syms.iter().any(|s| matches!(s, LazySym::Common(_))),
+                ExtractionView::Dso(_) => false,
+            }
+        });
         let mut result = Self {
             passes: seeds.iter().map(|seed| (!seed.as_needed).then_some(0)).collect(),
             scan: Some(DemandScan::for_group_libraries(keys, files, live, scan)),
@@ -38,7 +45,7 @@ impl Libraries {
             views[input].visible = true;
             if at_read_with_kept(keys, &views, input, live, result.scan.as_deref_mut().unwrap(), &kept) {
                 result.passes[input] = Some(0);
-                kept.push(input);
+                kept.extend((!common).then_some(input));
             }
         }
         result

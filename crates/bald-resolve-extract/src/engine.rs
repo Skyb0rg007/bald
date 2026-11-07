@@ -405,9 +405,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                     shadows: &activated,
                 },
             );
-            // Activating definitions must retain the first-read decisions that
-            // exposed them: an already-needed DSO's references precede later
-            // regular inputs, even when its archive provider overrides it.
+            // Keep first-read decisions: already-needed DSO references precede later regular
+            // inputs even when their archive provider overrides the DSO.
             let live = selected.live.clone();
             let replay = Link {
                 demand_live: Some(&live),
@@ -425,8 +424,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if !expression_names.is_empty()
         && let Some(records) = why
     {
-        // Referrers still carry their scan positions while the queue drains;
-        // only the reporting records turn expression roots into <internal>.
+        // Referrers keep scan positions; only reports render expression roots as <internal>.
         for record in &mut records[recorded..] {
             if expression_names.binary_search(&(record.symbol.as_ptr() as usize)).is_ok() {
                 record.referrer = WhyReferrer::CommandLine;
@@ -457,15 +455,13 @@ struct Link<'a, 'link, 'table, T, R> {
     archive_bytes: usize,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
 }
-/// Undo an extraction attempt before the next one: every lazy member reads
-/// as unextracted again, and the attempt's explanation records are dropped.
+/// Reset lazy members and discard this attempt's explanation records before retrying extraction.
 fn forget_attempt(lazy: &LazyTable, why: Option<&mut Vec<WhyExtract<'_>>>, recorded: usize) {
     lazy.reset_states();
     if let Some(records) = why {
         records.truncate(recorded);
     }
 }
-
 fn extract<'link, 'table, T, R>(
     link: &Link<'_, 'link, 'table, T, R>,
     lazy: &'table LazyTable,

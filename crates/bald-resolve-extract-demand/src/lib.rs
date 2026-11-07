@@ -41,8 +41,8 @@ pub fn as_needed_libraries_demanded_at_read<'link, T: ExtractionInput<'link>>(
 ) -> bool {
     at_read_with_kept(keys, files, library, live, cache, &[])
 }
-/// Initial reads may reuse conditional predecessors already proved kept.
-/// `kept` must contain only such proofs; hidden, current and future inputs are ignored.
+/// Reuse prior first-read proofs in a live input set without COMMON symbols.
+/// Publish them only on explicit queries; hidden, current and future inputs are ignored.
 pub fn at_read_with_kept<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,
     files: &[T],
@@ -52,14 +52,7 @@ pub fn at_read_with_kept<'link, T: ExtractionInput<'link>>(
     kept: &[usize],
 ) -> bool {
     let mut demand = Demand::new(keys, files, live, cache, false);
-    demand.known.extend(
-        kept.iter()
-            .copied()
-            .filter(|&index| {
-                index < library && matches!(files[index].extraction_view(), ExtractionView::Dso(dso) if dso.as_needed)
-            })
-            .map(|index| (index, true)),
-    );
+    demand.prior_kept = (!kept.is_empty()).then_some((library, kept));
     demand.evaluate(&[library], Some(cache));
     demand.known.get(&library).copied().unwrap_or(false)
 }
@@ -364,7 +357,6 @@ impl DemandScan {
     ) {
         scan_object(name_hash_keys, object, &self.interest, hits);
     }
-
     pub fn note_summary<const PLUGIN: bool>(
         &self,
         syms: &[LazySym<'_>],
@@ -433,6 +425,7 @@ struct Demand<'a, T> {
     live: &'a [bool],
     plugin_rescan: Option<Arc<PluginRescan>>,
     known: FxHashMap<usize, bool>,
+    prior_kept: Option<(usize, &'a [usize])>,
     shared: Vec<usize>,
     group_definitions: FxHashMap<usize, FxHashSet<&'a [u8]>>,
     rescan_groups: bool,
@@ -452,6 +445,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             } else {
                 FxHashMap::default()
             },
+            prior_kept: None,
             shared: (0..files.len())
                 .filter(|&i| matches!(files[i].extraction_view(), ExtractionView::Dso(_)))
                 .collect(),
@@ -549,6 +543,12 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         let mut dsos = Vec::new();
         for &library in libraries {
             if self.known.contains_key(&library) {
+                continue;
+            }
+            if self.prior_kept.is_some_and(|(boundary, kept)| library < boundary && kept.contains(&library))
+                && self.dso(library).is_some_and(|dso| dso.as_needed)
+            {
+                self.known.insert(library, true);
                 continue;
             }
             match self.dso(library) {

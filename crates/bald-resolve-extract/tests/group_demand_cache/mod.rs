@@ -1,11 +1,12 @@
 use bald_dynamic::SharedObject;
 use bald_input_name::name_bytes_hash;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{GsymMeta, LazySym};
+use bald_input_types::{GsymMeta, LazySym, LtoUnit, RawInput};
+use bald_resolve_extract::select_raw_recorded;
 use bald_resolve_extract_demand::{
     DemandScan, as_needed_libraries_demanded, as_needed_libraries_demanded_at_read, at_read_with_kept,
 };
-use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView, Roots};
 use bald_resolve_types::name_confirm;
 
 struct Input<'a, 'link> {
@@ -53,13 +54,13 @@ fn first_read_retention_proofs_match_fresh_reference_common_and_weak_queries() {
     let strong = SharedObject::parse(&storage, "strong.so".into(), "strong.so", &strong_image, true).unwrap();
     let weak = SharedObject::parse(&storage, "weak.so".into(), "weak.so", &weak_image, true).unwrap();
     let metadata = [GsymMeta { h: name_bytes_hash(b"value"), c: name_confirm(keys, b"value"), len: 5, flags: 0 }];
-    for (symbol, first, expected) in [
-        (LazySym::StrongUndef(b"value"), &strong, (true, false)),
-        (LazySym::StrongUndef(b"value"), &weak, (true, false)),
-        (LazySym::Common(b"value"), &strong, (true, false)),
-        (LazySym::Common(b"value"), &weak, (false, true)),
-        (LazySym::WeakUndef(b"value"), &strong, (false, false)),
-        (LazySym::Def(b"value"), &strong, (false, false)),
+    for (case, symbol, first, expected) in [
+        ("strong reference / strong provider", LazySym::StrongUndef(b"value"), &strong, (true, false)),
+        ("strong reference / weak provider", LazySym::StrongUndef(b"value"), &weak, (true, false)),
+        ("COMMON / strong provider", LazySym::Common(b"value"), &strong, (true, true)),
+        ("COMMON / weak provider", LazySym::Common(b"value"), &weak, (false, true)),
+        ("weak reference", LazySym::WeakUndef(b"value"), &strong, (false, false)),
+        ("weak definition", LazySym::Def(b"value"), &strong, (false, false)),
     ] {
         let symbols = [symbol];
         let provider = |library| Input {
@@ -78,11 +79,166 @@ fn first_read_retention_proofs_match_fresh_reference_common_and_weak_queries() {
         let live = [true; 3];
         let mut prepared = DemandScan::for_group_libraries(keys, &inputs, &live, &mut None);
         let retained = as_needed_libraries_demanded_at_read(keys, &inputs, 1, &live, &mut prepared);
-        assert_eq!(retained, expected.0);
-        let proofs = if retained { &[1][..] } else { &[] };
+        assert_eq!(retained, expected.0, "{case}: prior first-read decision");
+        let proofs = if retained && !matches!(symbol, LazySym::Common(_)) { &[1][..] } else { &[] };
         let fresh = as_needed_libraries_demanded_at_read(keys, &inputs, 2, &live, &mut None);
-        assert_eq!(fresh, expected.1);
-        assert_eq!(at_read_with_kept(keys, &inputs, 2, &live, &mut prepared, proofs), fresh);
+        assert_eq!(fresh, expected.1, "{case}: original fresh decision");
+        assert_eq!(
+            at_read_with_kept(keys, &inputs, 2, &live, &mut prepared, proofs),
+            fresh,
+            "{case}: memoized decision"
+        );
+    }
+}
+
+#[test]
+fn first_read_proofs_preserve_common_and_reference_query_order() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    for (common, reference) in [
+        (b"common".as_slice(), b"reference".as_slice()),
+        (b"a_common".as_slice(), b"z_reference".as_slice()),
+        (b"z_common".as_slice(), b"a_reference".as_slice()),
+    ] {
+        let image = dso_image(&[LazySym::StrongDef(common), LazySym::StrongDef(reference)]);
+        let first = SharedObject::parse(&storage, "first.so".into(), "first.so", &image, true).unwrap();
+        let later = SharedObject::parse(&storage, "later.so".into(), "later.so", &image, true).unwrap();
+        for reverse in [false, true] {
+            let mut symbols = [LazySym::Common(common), LazySym::StrongUndef(reference)];
+            let mut names = [common, reference];
+            if reverse {
+                symbols.reverse();
+                names.reverse();
+            }
+            let metadata: Vec<_> = names
+                .iter()
+                .map(|name| GsymMeta {
+                    h: name_bytes_hash(name),
+                    c: name_confirm(keys, name),
+                    len: name.len() as u32,
+                    flags: 0,
+                })
+                .collect();
+            let provider = |library| Input {
+                library: Some(library),
+                symbols: &[],
+                metadata: &[],
+                visible: true,
+                grouped: false,
+                rank: 0,
+            };
+            let inputs = [
+                Input { library: None, symbols: &symbols, metadata: &metadata, visible: true, grouped: false, rank: 0 },
+                provider(&first),
+                provider(&later),
+            ];
+            let live = [true; 3];
+            let mut prepared = DemandScan::for_group_libraries(keys, &inputs, &live, &mut None);
+            assert!(as_needed_libraries_demanded_at_read(keys, &inputs, 1, &live, &mut prepared));
+            let fresh = as_needed_libraries_demanded_at_read(keys, &inputs, 2, &live, &mut None);
+            assert_eq!(
+                at_read_with_kept(keys, &inputs, 2, &live, &mut prepared, &[]),
+                fresh,
+                "COMMON {common:?}, reference {reference:?}, reverse={reverse}: preserve materialization order"
+            );
+        }
+    }
+}
+
+#[test]
+fn common_first_reads_match_the_original_scan_with_a_singleton_dso_group() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let images = [
+        dso_image(&[LazySym::StrongDef(b"x")]),
+        dso_image(&[LazySym::StrongDef(b"value"), LazySym::StrongDef(b"group_event"), LazySym::StrongUndef(b"x")]),
+        dso_image(&[LazySym::StrongDef(b"value"), LazySym::StrongUndef(b"y")]),
+        dso_image(&[LazySym::StrongDef(b"x"), LazySym::StrongDef(b"y"), LazySym::StrongUndef(b"d_observer")]),
+    ];
+    let libraries: Vec<_> = images
+        .iter()
+        .enumerate()
+        .map(|(index, image)| {
+            let name = format!("library-{index}.so");
+            let mut library = SharedObject::parse(&storage, name.clone(), &name, image, index != 0).unwrap();
+            library.rank = index as u32 + 2;
+            library
+        })
+        .collect();
+    for native_reference in [false, true] {
+        let mut regular = vec![LazySym::Common(b"value")];
+        if native_reference {
+            regular.push(LazySym::StrongUndef(b"x"));
+        }
+        let archive = [LazySym::StrongDef(b"group_event"), LazySym::StrongDef(b"d_observer")];
+        let metadata = |symbols: &[LazySym<'_>]| {
+            symbols
+                .iter()
+                .map(|symbol| {
+                    let name = match symbol {
+                        LazySym::StrongUndef(name) | LazySym::StrongDef(name) | LazySym::Common(name) => *name,
+                        LazySym::WeakUndef(_) | LazySym::Def(_) => unreachable!(),
+                    };
+                    GsymMeta { h: name_bytes_hash(name), c: name_confirm(keys, name), len: name.len() as u32, flags: 0 }
+                })
+                .collect::<Vec<_>>()
+        };
+        let regular_meta = metadata(&regular);
+        let archive_meta = metadata(&archive);
+        let mut first_reads = vec![Input {
+            library: None,
+            symbols: &regular,
+            metadata: &regular_meta,
+            visible: true,
+            grouped: false,
+            rank: 1,
+        }];
+        first_reads.extend(libraries.iter().map(|library| Input {
+            library: Some(library),
+            symbols: &[],
+            metadata: &[],
+            visible: true,
+            grouped: false,
+            rank: library.rank,
+        }));
+        for (input, expected) in [(2, true), (3, true), (4, false)] {
+            assert_eq!(
+                as_needed_libraries_demanded_at_read(keys, &first_reads, input, &[true; 5], &mut None),
+                expected,
+                "original DSO first read {input}, native reference={native_reference}"
+            );
+        }
+        let unit = |name, symbols, meta, lazy| LtoUnit {
+            has_object_only: false,
+            grouped: false.into(),
+            archive_offset: None,
+            name,
+            archive_name_len: if lazy { 8 } else { 0 },
+            rank: if lazy { 6 } else { 1 },
+            data: &[],
+            syms: Some(symbols),
+            meta,
+            lazy,
+        };
+        let regular = unit("common.o", &regular, &regular_meta, false);
+        let archive = unit("unused.a(member.o)", &archive, &archive_meta, true);
+        let select = |grouped| {
+            let mut files = vec![RawInput::Lto(&regular)];
+            for (index, library) in libraries.iter().enumerate() {
+                let mut library = library.clone();
+                library.grouped = grouped && index == 1;
+                files.push(RawInput::Dso(Box::new(library)));
+            }
+            files.push(RawInput::Lto(&archive));
+            select_raw_recorded(&storage, &files, Roots::default(), None).unwrap().unwrap()
+        };
+        // A singleton group cannot add a later regular input to the group's
+        // first-read scope. The control bypasses the grouped-query memo entirely.
+        let original = select(false);
+        let grouped = select(true);
+        assert!(!original.live[5], "the original scan drops D and never reads d_observer");
+        assert!(!grouped.live[5], "COMMON fallback must not publish D's d_observer reference");
+        assert_eq!(grouped.live, original.live, "COMMON batch with native reference={native_reference}");
     }
 }
 
