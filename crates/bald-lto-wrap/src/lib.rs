@@ -139,12 +139,24 @@ pub fn strengthen_references(data: &[u8], strong: impl Fn(&[u8]) -> bool) -> Opt
 /// A prevailing IR definition has already beaten these native copies at the
 /// original inputs' resolution positions. Generated sections can stay last.
 pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8], u8) -> bool) -> Option<Vec<u8>> {
-    let Table { layout, sections, .. } = read_sections(data)?;
+    suppress_definitions_and_groups(data, losing, None::<fn(&[u8]) -> bool>)
+}
+
+/// Reuse the definition scan's section table for late COMDAT ownership.
+pub fn suppress_definitions_and_groups(
+    data: &[u8],
+    losing: impl Fn(&[u8], u8) -> bool,
+    losing_group: Option<impl Fn(&[u8]) -> bool>,
+) -> Option<Vec<u8>> {
+    let table = read_sections(data)?;
+    let Table { layout, ref sections, .. } = table;
     let symtab = sections.iter().find(|s| s.kind == SHT_SYMTAB)?;
     let strtab = sections.get(symtab.link)?;
     let strings = data.get(strtab.offset..strtab.offset.checked_add(strtab.size)?)?;
     let (size, info_at, shndx_at, value_at) = if layout.wide { (24, 4, 6, 8) } else { (16, 12, 14, 4) };
-    let mut out: Option<Vec<u8>> = None;
+    let mut out = losing_group
+        .and_then(|losing| signature_mask(data, &table, losing))
+        .and_then(|mask| discard_groups(data, &mask));
     for index in symtab.info..symtab.size / size {
         let symbol = symtab.offset.checked_add(index * size)?;
         // Keep COMMON declarations so generated COMMON merges size and alignment.
@@ -166,8 +178,8 @@ pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8], u8) -> bool) -> 
 
 /// Remove late native groups whose signatures already belong to prevailing IR.
 /// Inspect group signatures before reparsing any object or allocating a mask.
-pub fn discard_group_signatures(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
-    let Table { layout, sections, .. } = read_sections(data)?;
+fn signature_mask(data: &[u8], table: &Table, losing: impl Fn(&[u8]) -> bool) -> Option<Vec<bool>> {
+    let Table { layout, sections, .. } = table;
     let mut discarded = None;
     for group in sections.iter().filter(|section| section.kind == 17 && section.size >= 4) {
         if layout.get(data, group.offset, 4)? & 1 == 0 {
@@ -190,7 +202,7 @@ pub fn discard_group_signatures(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> 
             *mask.get_mut(layout.get(member, 0, 4)? as usize)? = true;
         }
     }
-    discard_groups(data, discarded.as_deref()?)
+    discarded
 }
 
 /// Preserve pre-LTO COMDAT losses when generated objects follow native ones.

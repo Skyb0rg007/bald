@@ -79,6 +79,17 @@ pub fn suppress_native<'link>(
     prevailing: &FxHashMap<Vec<u8>, u8>,
     allow_multiple: bool,
 ) -> Result<()> {
+    suppress_native_groups(storage, raw, generated, prevailing, allow_multiple, None)
+}
+
+pub fn suppress_native_groups<'link>(
+    storage: &'link LinkStorage,
+    raw: &mut [RawInput<'link>],
+    generated: std::ops::Range<usize>,
+    prevailing: &FxHashMap<Vec<u8>, u8>,
+    allow_multiple: bool,
+    groups: Option<&bald_lto_comdat::Selection>,
+) -> Result<()> {
     if prevailing.is_empty() {
         return Ok(());
     }
@@ -95,14 +106,18 @@ pub fn suppress_native<'link>(
         // strong definitions still override weak IR or diagnose duplicates;
         // weak ties and UNIQUE versus weak IR retain the earlier position.
         let late = matches!(unit, RawInput::Member(_));
-        let Some(bytes) = bald_lto_wrap::suppress_definitions(bytes, |name, binding| {
-            prevailing.get(name).is_some_and(|&kind| {
-                !late
-                    || binding == 2
-                    || binding == 10 && kind == bald_lto_abi::LDPK_WEAKDEF
-                    || allow_multiple && kind == bald_lto_abi::LDPK_DEF
-            })
-        }) else {
+        let Some(bytes) = bald_lto_wrap::suppress_definitions_and_groups(
+            bytes,
+            |name, binding| {
+                prevailing.get(name).is_some_and(|&kind| {
+                    !late
+                        || binding == 2
+                        || binding == 10 && kind == bald_lto_abi::LDPK_WEAKDEF
+                        || allow_multiple && kind == bald_lto_abi::LDPK_DEF
+                })
+            },
+            groups.filter(|_| late).map(|groups| |name: &[u8]| groups.ir_signature(storage.name_hash().keys(), name)),
+        ) else {
             continue;
         };
         let bytes = storage.retain(bytes).as_slice();

@@ -845,12 +845,13 @@ pub fn run<'link: 'options, 'options>(
         }
     }
     if let Some(prevailing) = prevailing {
-        bald_lto_symbols::order::suppress_native(
+        bald_lto_symbols::order::suppress_native_groups(
             storage,
             &mut out,
             generated_at..generated_at + generated_count + held,
             &prevailing,
             options.symbols.allow_multiple_definitions,
+            comdats.as_ref(),
         )?;
     }
     bald_lto_symbols::apply_bindings(

@@ -1,9 +1,9 @@
 //! Reconcile group ownership once all plugin claims are available.
 use anyhow::Result;
 use bald_input_parse::parse_object;
-use bald_input_scan::{scan_lazy_symbols, scan_member_retained};
+use bald_input_scan::scan_lazy_symbols;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, LazySym, MemberUnit, RawInput};
+use bald_input_types::{FileRef, LazySym, RawInput};
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
 use bald_lto_comdat::{IrInput, NativeInput, Place, Selection};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols};
@@ -167,30 +167,6 @@ pub fn preserve<'link, 'keys>(
     };
     for (index, unit) in raw.iter_mut().enumerate() {
         if generated.contains(&index) {
-            continue;
-        }
-        if let RawInput::Member(member) = unit {
-            let Some(bytes) = bald_lto_wrap::discard_group_signatures(member.data, |name| {
-                selection.ir_signature(storage.name_hash().keys(), name)
-            }) else {
-                continue;
-            };
-            let bytes = storage.retain(bytes).as_slice();
-            let summary = scan_member_retained(storage, member.name, bytes)?;
-            let (syms, meta) = super::retained_catalog(storage, member, summary.symbols, summary.metadata);
-            *unit = storage.with_arena(|arena| {
-                // SAFETY: the rewritten bytes and catalog belong to this link.
-                RawInput::Member(unsafe {
-                    arena.boxed_borrowed(MemberUnit {
-                        data: bytes,
-                        syms,
-                        meta,
-                        grouped: member.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
-                        read_until: member.read_until.load(std::sync::atomic::Ordering::Relaxed).into(),
-                        ..**member
-                    })
-                })
-            });
             continue;
         }
         let RawInput::Object(object) = unit else {
