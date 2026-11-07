@@ -12,8 +12,8 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
     files: &'a [T],
     live: Option<&[bool]>,
     wanted: &FxHashSet<&[u8]>,
-) -> (FxHashMap<Vec<u8>, usize>, FxHashSet<Vec<u8>>) {
-    let (mut refs, mut defs) = (FxHashMap::default(), FxHashSet::default());
+) -> (FxHashMap<Vec<u8>, usize>, FxHashMap<Vec<u8>, usize>) {
+    let (mut refs, mut defs) = (FxHashMap::default(), FxHashMap::default());
     for (index, file) in files.iter().enumerate() {
         if live.is_some_and(|live| !live[index]) {
             continue;
@@ -26,7 +26,7 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
                         if symbol.is_undef() {
                             refs.entry(name.to_vec()).or_insert(index + 1);
                         } else {
-                            defs.insert(name.to_vec());
+                            defs.entry(name.to_vec()).or_insert(index + 1);
                         }
                     }
                 }
@@ -41,14 +41,14 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
                         if reference {
                             refs.entry(name.to_vec()).or_insert(index + 1);
                         } else {
-                            defs.insert(name.to_vec());
+                            defs.entry(name.to_vec()).or_insert(index + 1);
                         }
                     }
                 }
             }
             ExtractionView::Dso(dso) => {
                 for name in dso.defs.keys().filter(|name| wanted.contains(**name)) {
-                    defs.insert(name.to_vec());
+                    defs.entry(name.to_vec()).or_insert(index + 1);
                 }
                 for (name, _) in dso.strong_undefs.iter().filter(|(name, _)| wanted.contains(*name)) {
                     refs.entry(name.to_vec()).or_insert(index + 1);
@@ -64,7 +64,7 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
 /// Most links, including scripts with unreferenced defaults, stay one pass.
 pub fn needs_expansion<'link, T: ExtractionInput<'link>>(files: &[T], undefined: &[Name], plan: &Plan) -> bool {
     let wanted: FxHashSet<_> =
-        plan.provides.iter().filter(|p| !p.reads.is_empty()).map(|p| p.name.as_bytes()).collect();
+        plan.provides.iter().filter(|p| !p.unconditional && !p.reads.is_empty()).map(|p| p.name.as_bytes()).collect();
     if wanted.is_empty() {
         return false;
     }
@@ -96,10 +96,13 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
         provides: Vec::new(),
     };
     let mut active = vec![false; plan.provides.len()];
-    let wanted: FxHashSet<_> = plan.provides.iter().map(|p| p.name.as_bytes()).collect();
+    let mut wanted: FxHashSet<_> = plan.provides.iter().map(|p| p.name.as_bytes()).collect();
+    if !plan.lld {
+        wanted.extend(plan.provides.iter().flat_map(|p| p.reads.iter().map(|r| r.name.as_bytes())));
+    }
     loop {
         let live = select(&current)?;
-        let (mut refs, defs) = observations(files, Some(&live), &wanted);
+        let (mut refs, mut defs) = observations(files, Some(&live), &wanted);
         for name in undefined {
             refs.insert(name.as_bytes().to_vec(), 0);
         }
@@ -110,9 +113,11 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
         }
         let mut changed = false;
         for (index, provide) in plan.provides.iter().enumerate() {
-            if !active[index]
+            if provide.unconditional {
+                active[index] = true;
+            } else if !active[index]
                 && refs.get(provide.name.as_bytes()).is_some_and(|&position| plan.lld || position <= provide.position)
-                && !defs.contains(provide.name.as_bytes())
+                && !defs.contains_key(provide.name.as_bytes())
             {
                 active[index] = true;
                 for read in &provide.reads {
@@ -121,6 +126,17 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
                         changed = true;
                     }
                 }
+            }
+            // Once GNU can define a demanded provider, later fallbacks create
+            // no demand. Unresolved operands still allow the later RHS reads.
+            if active[index]
+                && !plan.lld
+                && provide
+                    .reads
+                    .iter()
+                    .all(|read| defs.get(read.name.as_bytes()).is_some_and(|&position| position <= provide.position))
+            {
+                defs.entry(provide.name.as_bytes().to_vec()).or_insert(provide.position);
             }
         }
         if !changed {

@@ -15,6 +15,8 @@ pub struct Provide {
     pub position: usize,
     pub name: Name,
     pub reads: Vec<Read>,
+    /// Ordinary GNU assignments also establish values used by later defaults.
+    pub unconditional: bool,
 }
 #[derive(Clone, Default, Hash)]
 pub struct Plan {

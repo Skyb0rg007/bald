@@ -61,6 +61,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         }
     }
     let mut cursors = FxHashMap::<&[u8], usize>::default();
+    let has_provides = !lld && script.is_some_and(|s| s.symbol_assignments().any(|a| a.provide));
     let assigned: FxHashSet<&[u8]> =
         script.map(|s| s.symbols().into_iter().map(|(name, ..)| name).collect()).unwrap_or_default();
     let read_expr = |expr: &Expr, position: usize, scan_position: usize| {
@@ -83,8 +84,16 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         };
         let reads = read_expr(&a.expr, position, scan_position);
         if a.provide {
-            plan.provides.push(Provide { position, name: a.name.clone(), reads });
+            plan.provides.push(Provide { position, name: a.name.clone(), reads, unconditional: false });
         } else {
+            if has_provides {
+                plan.provides.push(Provide {
+                    position,
+                    name: a.name.clone(),
+                    reads: reads.clone(),
+                    unconditional: true,
+                });
+            }
             plan.reads.extend(reads);
         }
     };
@@ -138,7 +147,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         plan.late_names.push(name.clone());
         let read = Read { name: name.clone(), position: end, scan_position: end };
         if let Some(condition) = condition {
-            if let Some(provide) = plan.provides.iter_mut().find(|p| &p.name == condition) {
+            if let Some(provide) = plan.provides.iter_mut().find(|p| !p.unconditional && &p.name == condition) {
                 provide.reads.push(read);
             }
         } else {
@@ -147,7 +156,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
     }
     // A script definition satisfies a read without extracting its archive
     // namesake. PROVIDE dependencies still activate through these names.
-    let provided: FxHashSet<_> = plan.provides.iter().map(|p| p.name.clone()).collect();
+    let provided: FxHashSet<_> = plan.provides.iter().filter(|p| !p.unconditional).map(|p| p.name.clone()).collect();
     plan.reads.retain(|read| !assigned.contains(read.name.as_bytes()) || provided.contains(&read.name));
     plan
 }

@@ -1,5 +1,6 @@
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_expressions::{definitions, prefix};
+use bald_resolve_extract_types::expressions::{Plan, Provide, Read};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 
 struct Member {
@@ -98,5 +99,53 @@ fn unknown_ranks_different_archives_and_revisits_keep_exact_replay() {
             _ => unreachable!(),
         }
         assert!(prefix::observations(&[&first, &second], &roots, &[], b"provided").is_none());
+    }
+}
+
+#[test]
+fn gnu_fallback_reads_stop_only_after_the_prior_assignment_can_define_the_name() {
+    for lld in [false, true] {
+        for unconditional in [false, true] {
+            for target_position in [None, Some(0), Some(1)] {
+                let members = [
+                    Member::new(vec![LazySym::StrongDef(if target_position == Some(0) {
+                        b"target"
+                    } else {
+                        b"other"
+                    })]),
+                    Member::new(vec![LazySym::StrongDef(if target_position == Some(1) {
+                        b"target"
+                    } else {
+                        b"later"
+                    })]),
+                ];
+                let inputs: Vec<_> = members.iter().collect();
+                let read = |name: &str| Read { name: name.into(), position: 1, scan_position: 1 };
+                let first_reads: Vec<_> = target_position.map(|_| read("target")).into_iter().collect();
+                let plan = Plan {
+                    lld,
+                    reads: if unconditional { first_reads.clone() } else { Vec::new() },
+                    provides: vec![
+                        Provide { position: 1, name: "hook".into(), reads: first_reads, unconditional },
+                        Provide {
+                            position: 1,
+                            name: "hook".into(),
+                            reads: vec![read("fallback")],
+                            unconditional: false,
+                        },
+                    ],
+                    ..Default::default()
+                };
+                let expanded = bald_resolve_extract_expressions::expand(&inputs, &["hook".into()], &plan, |_| {
+                    Ok(vec![true; inputs.len()])
+                })
+                .unwrap();
+                assert_eq!(
+                    expanded.reads.iter().any(|r| r.name.as_bytes() == b"fallback"),
+                    lld || target_position == Some(1),
+                    "lld={lld}, unconditional={unconditional}, target_position={target_position:?}",
+                );
+            }
+        }
     }
 }
