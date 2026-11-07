@@ -9,11 +9,12 @@ use bald_resolve_lazy_table::LazyTable;
 use rustc_hash::FxHashMap;
 
 pub fn keeps(lazy: &LazyTable, entry: &QueueEntry<'_>, commons: &FxHashMap<usize, usize>) -> bool {
-    keeps_seed(lazy, entry)
-        || !entry.after_provider
-            && !entry.blocked
-            && entry.entry.definition_state(lazy) == Definition::Common
-            && commons.get(&entry.entry.key()).is_some_and(|&input| input > entry.target())
+    !entry.expression
+        && (keeps_seed(lazy, entry)
+            || !entry.after_provider
+                && !entry.blocked
+                && entry.entry.definition_state(lazy) == Definition::Common
+                && commons.get(&entry.entry.key()).is_some_and(|&input| input > entry.target()))
 }
 
 pub fn commons<'link, T: ExtractionInput<'link>>(
@@ -72,7 +73,10 @@ pub fn requires_replay<'link, T: ExtractionInput<'link>>(
 ) -> bool {
     seeds.iter().enumerate().any(|(index, seed)| {
         seed.as_needed
-            && seed.queue.iter().any(|entry| !entry.after_provider && !entry.blocked && !live[entry.target()])
+            && seed
+                .queue
+                .iter()
+                .any(|entry| !entry.expression && !entry.after_provider && !entry.blocked && !live[entry.target()])
             && bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(keys, files, index, live, scan)
     })
 }

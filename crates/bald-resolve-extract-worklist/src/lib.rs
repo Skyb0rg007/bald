@@ -135,7 +135,10 @@ pub fn hold_as_needed_libraries<'a, 'link, 'table>(
         .enumerate()
         .filter(|(library, seed)| {
             seed.as_needed
-                && seed.queue.iter().any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, *library, order))
+                && seed
+                    .queue
+                    .iter()
+                    .any(|entry| !entry.expression && keeps_seed(lazy, entry) && !shadows.hides(entry, *library, order))
         })
         .map(|(library, seed)| HeldReferences { library, seed })
         .collect()
@@ -254,16 +257,19 @@ pub fn queue_file_seeds<'link, 'table>(
     // Queue seeds remain in file/symbol order: each file filters its own
     // after every definition.
     let filter = |file_index: usize, file: &FileSeed<'link, 'table>| {
-        if held.binary_search_by_key(&file_index, |library| library.library).is_ok() {
-            return (Vec::new(), Vec::new());
-        }
+        let held_library = held.binary_search_by_key(&file_index, |library| library.library).is_ok();
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
         let mut entries = Vec::new();
         let mut file_causes = Vec::new();
         for (symbol_index, entry) in file.queue.iter().enumerate() {
-            let keep = keeps_seed(lazy, entry)
+            // Script reads attached to this input boundary outlive a dropped DSO.
+            let keep = (!held_library || entry.expression)
+                && keeps_seed(lazy, entry)
                 && !shadows.hides(entry, file_index, order)
-                && !(file.dso && !order.is_lld() && !shadows.conditional_for(entry, file_index, order).is_empty());
+                && !(file.dso
+                    && !entry.expression
+                    && !order.is_lld()
+                    && !shadows.conditional_for(entry, file_index, order).is_empty());
             if keep {
                 entries.push(*entry);
                 if want_why {

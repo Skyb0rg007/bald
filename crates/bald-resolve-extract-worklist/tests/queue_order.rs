@@ -63,3 +63,42 @@ fn serial_and_parallel_merges_preserve_order_causes_and_held_libraries() {
         }
     }
 }
+
+#[test]
+fn expression_at_a_dso_boundary_is_queued_independently_of_its_held_references() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let metadata = [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
+    let symbols = [LazySym::StrongDef(b"hook")];
+    let member = MemberUnit {
+        grouped: false.into(),
+        has_deplibs: false,
+        name: "a.a(member)",
+        archive_name_len: 0,
+        rank: 0,
+        read_until: Default::default(),
+        data: &[],
+        syms: &symbols,
+        meta: &metadata,
+    };
+    let lazy = build_lazy_table(keys, &[LoadedFile::Lazy(&member)], &[(&metadata, 1)]);
+    let entry = lazy.entry_by_name(keys, b"hook").unwrap();
+    let ordinary = QueueEntry::new(&lazy, entry, false);
+    let expression = QueueEntry { expression: true, ..ordinary };
+    let shadows = DsoShadows::default();
+    for keep_library in [false, true] {
+        let seeds = [FileSeed {
+            queue: if keep_library { vec![ordinary, expression] } else { vec![expression] },
+            dso: true,
+            as_needed: true,
+            ..FileSeed::default()
+        }];
+        let held = bald_resolve_extract_worklist::hold_as_needed_libraries((&shadows, &lazy), &seeds);
+        assert_eq!(held.len(), usize::from(keep_library));
+        let mut queue = Vec::new();
+        queue_file_seeds(&seeds, &shadows, &lazy, false, &held, &mut queue, &mut Vec::new());
+        assert_eq!(queue.len(), 1);
+        assert!(queue[0].expression);
+        assert!(!bald_resolve_extract_worklist::held::keeps(&lazy, &expression, &Default::default()));
+    }
+}

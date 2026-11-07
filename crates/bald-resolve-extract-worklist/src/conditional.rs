@@ -41,6 +41,9 @@ impl<'link, 'table> References<'link, 'table> {
                 continue;
             };
             for (index, &entry) in seed.queue.iter().enumerate() {
+                if entry.expression {
+                    continue;
+                }
                 let providers = shadows.conditional_for(&entry, source, lazy.order());
                 if providers.is_empty() {
                     continue;
