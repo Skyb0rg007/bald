@@ -7533,6 +7533,9 @@ dependencies = [
 [[package]]
 name = "bald-lto-wrap"
 version = "1.0.0"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "bald-macho"

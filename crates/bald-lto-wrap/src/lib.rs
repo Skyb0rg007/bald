@@ -129,7 +129,7 @@ pub fn strengthen_references(data: &[u8], strong: impl Fn(&[u8]) -> bool) -> Opt
             continue;
         }
         let name = strings.get(layout.get(data, symbol, 4)? as usize..)?;
-        if strong(&name[..name.iter().position(|&byte| byte == 0)?]) {
+        if strong(&name[..memchr::memchr(0, name)?]) {
             out.get_or_insert_with(|| data.to_vec())[symbol + info_at] = 0x10 | (info & 15);
         }
     }
@@ -165,7 +165,7 @@ pub fn suppress_definitions_and_groups(
             continue;
         }
         let name = strings.get(layout.get(data, symbol, 4)? as usize..)?;
-        let name = &name[..name.iter().position(|&byte| byte == 0)?];
+        let name = &name[..memchr::memchr(0, name)?];
         if losing(name, *data.get(symbol + info_at)? >> 4) {
             let bytes = out.get_or_insert_with(|| data.to_vec());
             layout.put(bytes, symbol + shndx_at, 2, 0);
@@ -192,7 +192,7 @@ fn signature_mask(data: &[u8], table: &Table, losing: impl Fn(&[u8]) -> bool) ->
         let name_offset = layout.get(data, symbol, 4)? as usize;
         let names = data.get(strings.offset..strings.offset.checked_add(strings.size)?)?;
         let name = names.get(name_offset..)?;
-        let name = &name[..name.iter().position(|&byte| byte == 0)?];
+        let name = &name[..memchr::memchr(0, name)?];
         if !losing(name) {
             continue;
         }
@@ -297,7 +297,7 @@ pub fn constrain_visibility(data: &[u8], visibility: impl Fn(&[u8], u8) -> u8) -
         let symbol = symtab.offset.checked_add(index * symbol_size)?;
         let other = *data.get(symbol + other_at)?;
         let name = strings.get(layout.get(data, symbol, 4)? as usize..)?;
-        let name = &name[..name.iter().position(|&byte| byte == 0)?];
+        let name = &name[..memchr::memchr(0, name)?];
         let merged = (other & !3) | visibility(name, other & 3);
         if merged != other {
             out.get_or_insert_with(|| data.to_vec())[symbol + other_at] = merged;
@@ -336,7 +336,7 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
         }
         let name_offset = layout.get(data, symbol, 4)? as usize;
         let name = strings.get(name_offset..)?;
-        let name = &name[..name.iter().position(|&byte| byte == 0)?];
+        let name = &name[..memchr::memchr(0, name)?];
         if wrap.iter().any(|wrapped| wrapped.as_bytes() == name) {
             redirect.insert(index as u64, (symbol_count + names.len()) as u64);
             names.push([b"__wrap_".as_slice(), name].concat());
