@@ -15,6 +15,7 @@ enum ExportSymbol {
     Empty,
     First(usize),
     RetainedAlias(usize),
+    Nominated(usize),
 }
 const _: () = assert!(std::mem::size_of::<ExportSymbol>() == std::mem::size_of::<Option<usize>>());
 
@@ -122,6 +123,28 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     let mut live_tags = BTreeSet::new();
     let mut pending = Vec::new();
     for (i, o) in selection.objects.iter().enumerate().filter(|(i, _)| selection.active[*i]) {
+        // Explicit export indices include imported functions. Preserve the
+        // first matching alias, including symbols skipped by the root scan.
+        let mut export_symbols = Vec::new();
+        if !o.exports.is_empty() {
+            export_symbols.resize(o.imports.len() + o.functions.len(), ExportSymbol::Empty);
+            for (si, symbol) in o.symbols.iter().enumerate().filter(|(_, s)| s.kind == 0) {
+                if let Some(slot) = export_symbols.get_mut(symbol.index as usize) {
+                    match slot {
+                        ExportSymbol::Empty => *slot = ExportSymbol::First(si),
+                        ExportSymbol::First(first)
+                            if o.symbols[*first].flags & 0x20 == 0
+                                && !symbol.undefined()
+                                && !o.discarded(symbol)
+                                && (original_export((i, si)).is_some() || resolve((i, si)) == (i, si)) =>
+                        {
+                            *slot = ExportSymbol::RetainedAlias(*first);
+                        }
+                        ExportSymbol::First(_) | ExportSymbol::RetainedAlias(_) | ExportSymbol::Nominated(_) => {}
+                    }
+                }
+            }
+        }
         for (si, s) in o.symbols.iter().enumerate() {
             if s.kind == 3 || o.discarded(s) {
                 continue;
@@ -170,7 +193,18 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             let renamed =
                 (winner.kind == 0).then(|| owner.exports.iter().find(|&&(_, index)| index == winner.index)).flatten();
             if export && let Some((body_name, _)) = renamed {
-                add_function_export(&mut selection.exports, &selection.objects, body_name.to_string(), r)?;
+                if r.0 == i
+                    && let Some(slot) = export_symbols.get_mut(winner.index as usize)
+                {
+                    // Coalesce all nominations of this body before touching
+                    // the output map. Large --export-all links often name
+                    // several aliases of each explicitly named function.
+                    if !matches!(slot, ExportSymbol::Nominated(_)) {
+                        *slot = ExportSymbol::Nominated(r.1);
+                    }
+                } else {
+                    add_function_export(&mut selection.exports, &selection.objects, body_name.to_string(), r)?;
+                }
             } else if export {
                 add_export(
                     &mut selection.exports,
@@ -181,32 +215,10 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             }
             queue.push(r);
         }
-        // Explicit export indices include imported functions. Preserve the
-        // first matching alias, including symbols skipped by the root scan.
-        let mut export_symbols = Vec::new();
-        if !o.exports.is_empty() {
-            export_symbols.resize(o.imports.len() + o.functions.len(), ExportSymbol::Empty);
-            for (si, symbol) in o.symbols.iter().enumerate().filter(|(_, s)| s.kind == 0) {
-                if let Some(slot) = export_symbols.get_mut(symbol.index as usize) {
-                    match slot {
-                        ExportSymbol::Empty => *slot = ExportSymbol::First(si),
-                        ExportSymbol::First(first)
-                            if o.symbols[*first].flags & 0x20 == 0
-                                && !symbol.undefined()
-                                && !o.discarded(symbol)
-                                && (original_export((i, si)).is_some() || resolve((i, si)) == (i, si)) =>
-                        {
-                            *slot = ExportSymbol::RetainedAlias(*first);
-                        }
-                        ExportSymbol::First(_) | ExportSymbol::RetainedAlias(_) => {}
-                    }
-                }
-            }
-        }
         for (name, index) in &o.exports {
             let (si, retained_alias) = match export_symbols.get(*index as usize) {
                 Some(ExportSymbol::First(si)) => (*si, false),
-                Some(ExportSymbol::RetainedAlias(si)) => (*si, true),
+                Some(ExportSymbol::RetainedAlias(si) | ExportSymbol::Nominated(si)) => (*si, true),
                 // Signature recovery may remove this body and its old index.
                 _ => continue,
             };
