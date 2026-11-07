@@ -42,10 +42,8 @@ pub fn prepare_link_expanded<'link>(
         || (args.elf.output_kind.is_shared()
             && !linking.no_undefined
             && linking.unresolved == bald_args_elf::Unresolved::Default);
-    // An executable's shared libraries may keep their references undefined.
-    let skip_backward_from_dsos = !args.elf.output_kind.is_shared()
-        && !args.elf.output_kind.is_relocatable()
-        && !args.elf.checks_shlib_undefined();
+    // Output --no-undefined does not require definitions of a linked DSO's own references.
+    let skip_backward_from_dsos = !args.elf.output_kind.is_relocatable() && !args.elf.checks_shlib_undefined();
     let keep_commons = !linking.fortran_common.unwrap_or(!linking.ld_lld);
     let lto_output_kind = match args.elf.output_kind {
         ElfOutputKind::Executable => bald_link_lto_plugin::OutputKind::Executable,

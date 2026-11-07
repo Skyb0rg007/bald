@@ -27,6 +27,8 @@ pub struct DsoShadows {
     native_plugin_references: FxHashSet<(usize, usize)>,
     /// Conditional default-version aliases do not inherit GNU's IR reference flag.
     pub plugin_version_aliases: FxHashSet<(usize, usize)>,
+    /// Group libraries already retained on their initial read still defer callback decisions.
+    pub first_read_libraries: FxHashSet<usize>,
     pub first: FxHashMap<usize, usize>,
     after_group: FxHashMap<usize, usize>,
     active_inputs: Vec<usize>,
@@ -202,7 +204,14 @@ impl DsoShadows {
             .into_iter()
             .flat_map(|provider| &provider.libraries)
             .copied()
-            .filter(|&definer| read_first(order, definer, entry, file))
+            .filter(|&definer| {
+                (!order.grouped(definer)
+                    || order.backward(definer, file)
+                    || self.is_active(definer)
+                    || self.first_read_libraries.contains(&definer)
+                    || conditional_first(order, definer, entry, file))
+                    && read_first(order, definer, entry, file)
+            })
             .collect()
     }
 

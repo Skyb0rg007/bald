@@ -197,6 +197,13 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         (lto.start..lto.start + lto.count, lto.references),
         &rename,
     );
+    shadows.first_read_libraries.extend(
+        group_libraries
+            .passes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| (*p == Some(0) && file_seeds[i].as_needed).then_some(i)),
+    );
     let mut conditional_providers = false;
     if !ld_lld {
         for (name, position, provide) in definitions {
@@ -559,6 +566,9 @@ where
             common.apply();
         }
     }
+    if let Some(references) = conditional.as_mut().filter(|_| demand_live.is_some()) {
+        references.release(name_hash_keys, files, want_why, &mut worklist, demand_live);
+    }
     let mut codegen_pending = !codegen.queue.is_empty();
     let mut late_reads = Some(late_reads);
     let mut real_roots = bald_resolve_extract_wrap::RealRoots::default();
@@ -586,10 +596,9 @@ where
                 chosen,
                 rename,
             );
-            conditional
-                .as_mut()
-                .is_some_and(|references| references.release(name_hash_keys, files, want_why, &mut worklist))
-                || needed
+            conditional.as_mut().is_some_and(|references| {
+                references.release(name_hash_keys, files, want_why, &mut worklist, demand_live)
+            }) || needed
         };
         if !chosen.needs_restart() && !released && codegen_pending {
             codegen_pending = false;
