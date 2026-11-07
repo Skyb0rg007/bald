@@ -1,3 +1,4 @@
+mod static_ifunc;
 use anyhow::Result;
 use bald_elf_types::Arch;
 use bald_got_types::GotTable;
@@ -55,6 +56,7 @@ pub fn write_dynamic<'link>(
 ) -> Result<bald_output_plt::RelAddends> {
     let addends = bald_output_plt::RelAddends::default();
     let Some(dynamic) = layout.dynamic else {
+        static_ifunc::write(out, files, resolution, layout)?;
         if let Some(section) =
             layout.interp_sec.map(|id| &layout.outsecs[id]).filter(|section| section.backend_metadata.produced())
         {

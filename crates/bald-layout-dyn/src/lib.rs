@@ -475,6 +475,18 @@ pub fn build_dynamic_shape(
         opts.output.pac_plt,
         opts.script.is_some_and(|script| !script.default_precedes && script.insert().is_none()),
     );
+    if opts.output.arch == bald_elf_types::Arch::X86_64
+        && let Some(section) = ifunc_sections.and_then(|sections| sections.rela_iplt)
+    {
+        let words = bald_layout_dyn_got::static_ifunc::static_ifunc_words(
+            files,
+            access.get(),
+            &global_flags,
+            &iplt,
+            &abs64_sites,
+        )?;
+        outsecs.secs[section].size += words * opts.output.arch.reloc_entry_size();
+    }
     // GNU augmenting scripts use writable GOT orphans too.
     let writable = dyn_info.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64

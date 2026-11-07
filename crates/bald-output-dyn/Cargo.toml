@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-reloc = { path = "../bald-reloc" }
 bald-layout-dyn-claims = { path = "../bald-layout-dyn-claims" }
 bald-output-dyn-records = { path = "../bald-output-dyn-records" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }

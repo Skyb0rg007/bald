@@ -5665,14 +5665,17 @@ dependencies = [
 name = "bald-layout-dyn-got"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
  "bald-elf-sparc64",
  "bald-elf-types",
  "bald-got-types",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-reloc",
  "bald-resolve-types",
  "bald-x86-retpoline",
 ]
@@ -10307,6 +10310,7 @@ dependencies = [
  "bald-output-plt",
  "bald-output-reloc-order",
  "bald-relink-reuse",
+ "bald-reloc",
  "bald-resolve-types",
 ]
 

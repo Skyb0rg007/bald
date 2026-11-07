@@ -5,6 +5,7 @@
 //! symbols, and requests IFUNC stubs, GOT/PLT slots and dynamic symbols.
 //! [`RelocScan`] hooks specialize [`scan_file`]'s shared loop by target;
 //! its small inline hooks use no dynamic dispatch.
+const R_PPC64_GOT_PCREL34: u32 = 133;
 //!
 //! The order of the loop's steps is part of the contract: demands are pushed
 //! in relocation order (first occurrences decide the link-wide slot order),
@@ -591,6 +592,15 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                         out.ifunc_targets.push(t);
                         if alloc
                             && (bald_reloc_scan::canonical_ifunc_address(cx.obj.e_machine, rela.rtype())
+                                // LLD's ELFv2 PC-relative GOT loads publish
+                                // the stub, including the matching data word.
+                                || cx.common.lld && cx.obj.e_machine == bald_elf_types::EM_PPC64
+                                    && cx.obj.e_flags & 3 == 2 && rela.rtype() == R_PPC64_GOT_PCREL34
+                                // ARM's fixed image gives address words a
+                                // canonical stub; PIC words use IRELATIVE.
+                                || cx.common.lld && !cx.common.pic
+                                    && cx.obj.e_machine == bald_elf_types::EM_ARM
+                                    && rela.rtype() == bald_elf_types::R_ARM_ABS32
                                 // GNU's fixed x86-64 executable publishes an
                                 // actually called IFUNC at its canonical PLT.
                                 || !cx.common.lld
