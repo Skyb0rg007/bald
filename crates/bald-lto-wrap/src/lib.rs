@@ -179,9 +179,38 @@ pub fn suppress_definitions_and_groups(
 /// Remove late native groups whose signatures already belong to prevailing IR.
 /// Inspect group signatures before reparsing any object or allocating a mask.
 pub fn suppress_groups(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+    if !has_groups(data)? {
+        return None;
+    }
     let table = read_sections(data)?;
     let mask = signature_mask(data, &table, losing)?;
     discard_groups(data, &mask)
+}
+
+// Most unselected members have no groups. Read only section kinds before
+// allocating/decoding the full table needed to inspect actual signatures.
+fn has_groups(data: &[u8]) -> Option<bool> {
+    if data.get(..4)? != b"\x7fELF" {
+        return None;
+    }
+    let layout = Layout { wide: *data.get(4)? == 2, big: *data.get(5)? == 2 };
+    let (offset_at, size_at) = if layout.wide { (0x28, 0x3a) } else { (0x20, 0x2e) };
+    let offset = usize::try_from(layout.get(data, offset_at, layout.word())?).ok()?;
+    let size = layout.get(data, size_at, 2)? as usize;
+    let mut count = layout.get(data, size_at + 2, 2)? as usize;
+    if count == 0 {
+        count =
+            usize::try_from(layout.get(data, offset.checked_add(header_fields(layout)[1])?, layout.word())?).ok()?;
+    }
+    for index in 0..count {
+        let kind_at = offset.checked_add(index.checked_mul(size)?)?.checked_add(4)?;
+        let bytes = data.get(kind_at..kind_at.checked_add(4)?)?.try_into().ok()?;
+        let kind = if layout.big { u32::from_be_bytes(bytes) } else { u32::from_le_bytes(bytes) };
+        if kind == 17 {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 fn signature_mask(data: &[u8], table: &Table, losing: impl Fn(&[u8]) -> bool) -> Option<Vec<bool>> {
@@ -419,9 +448,40 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
 
 #[cfg(test)]
 mod tests {
-    use super::{Layout, constrain_visibility, redirect_wrapped_references, strengthen_references};
+    use super::{Layout, constrain_visibility, has_groups, redirect_wrapped_references, strengthen_references};
 
     const LE64: Layout = Layout { big: false, wide: true };
+
+    #[test]
+    fn group_probe_handles_both_classes_byte_orders_and_extended_counts() {
+        for wide in [false, true] {
+            for big in [false, true] {
+                for extended in [false, true] {
+                    let layout = Layout { big, wide };
+                    let size = if wide { 64 } else { 40 };
+                    let (offset_at, size_at, count_at) = if wide { (0x28, 0x3a, 0x3c) } else { (0x20, 0x2e, 0x30) };
+                    let mut bytes = vec![0; 64 + 2 * size];
+                    bytes[..4].copy_from_slice(b"\x7fELF");
+                    bytes[4] = if wide { 2 } else { 1 };
+                    bytes[5] = if big { 2 } else { 1 };
+                    layout.put(&mut bytes, offset_at, layout.word(), 64);
+                    layout.put(&mut bytes, size_at, 2, size as u64);
+                    if extended {
+                        let count_field = if wide { 32 } else { 20 };
+                        layout.put(&mut bytes, 64 + count_field, layout.word(), 2);
+                    } else {
+                        layout.put(&mut bytes, count_at, 2, 2);
+                    }
+                    assert_eq!(has_groups(&bytes), Some(false));
+                    layout.put(&mut bytes, 64 + size + 4, 4, 17);
+                    assert_eq!(has_groups(&bytes), Some(true));
+                    bytes.truncate(64 + size + 6);
+                    assert_eq!(has_groups(&bytes), None);
+                }
+            }
+        }
+        assert_eq!(has_groups(b"not ELF"), None);
+    }
 
     /// An ELF64 object whose one relocation targets the global `f` it defines.
     fn object() -> Vec<u8> {
