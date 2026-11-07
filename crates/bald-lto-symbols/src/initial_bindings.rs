@@ -1,7 +1,7 @@
 //! Keep GNU's initial IR provider when replaying generated native references.
 use bald_input_types::RawInput;
-use bald_lto_abi::LDPK_UNDEF;
-use bald_lto_resolution::ClaimedFile;
+use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF};
+use bald_lto_resolution::{ClaimedFile, NativeSymbols};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[cold]
@@ -78,15 +78,9 @@ pub fn preserve_at<'link>(
     let mut bound = FxHashSet::default();
     for dso in providers {
         if references.len() < dso.defs.len() {
-            bound.extend(
-                references.iter().copied().filter(|name| dso.defs.get(*name).is_some_and(|s| s.version.is_none())),
-            );
+            bound.extend(references.iter().copied().filter(|name| dso.defs.contains_key(*name)));
         } else {
-            bound.extend(
-                dso.defs
-                    .iter()
-                    .filter_map(|(&name, s)| (s.version.is_none() && references.contains(name)).then_some(name)),
-            );
+            bound.extend(dso.defs.iter().filter_map(|(&name, _)| references.contains(name).then_some(name)));
         }
     }
     if bound.is_empty() {
@@ -113,6 +107,48 @@ pub fn preserve_at<'link>(
                     .retain(|name, symbol| symbol.version.is_none() || name.contains(&b'@') || !bound.contains(name));
             }
         }
+    }
+}
+
+/// A deferred DSO may call an interposing IR definition after code generation. Keep
+/// matching IR definitions in the native output without exporting them until
+/// the ordinary retained-library scan proves that export is required.
+#[cold]
+pub fn preserve_definitions<'link: 'names, 'names>(
+    inputs: &[RawInput<'link>],
+    claimed: &[ClaimedFile<'_>],
+    native: &mut NativeSymbols<'names>,
+) {
+    let libraries: Vec<_> = inputs
+        .iter()
+        .filter_map(|input| match input {
+            RawInput::Dso(dso) if dso.as_needed && !dso.defs.is_empty() => Some(&dso.defs),
+            _ => None,
+        })
+        .collect();
+    if libraries.is_empty() {
+        return;
+    }
+    let mut retained = FxHashSet::default();
+    for symbol in claimed.iter().flat_map(|file| &file.symbols).filter(|symbol| {
+        matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) && !matches!(symbol.visibility, 1 | 2)
+    }) {
+        if native.references.contains(symbol.name.as_slice()) {
+            continue;
+        }
+        for definitions in &libraries {
+            if let Some((&name, _)) = definitions.get_key_value(symbol.name.as_slice()) {
+                retained.insert(name);
+                break;
+            }
+        }
+    }
+    if !retained.is_empty() {
+        for symbol in claimed.iter().flat_map(|file| &file.symbols).filter(|symbol| matches!(symbol.visibility, 1 | 2))
+        {
+            retained.remove(symbol.name.as_slice());
+        }
+        native.references.extend(retained);
     }
 }
 
