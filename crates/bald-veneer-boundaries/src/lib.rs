@@ -180,6 +180,7 @@ mod tests {
             weak_plt: None,
             bti: false,
             lld: false,
+            lazy_locals: None,
         }
     }
 
@@ -341,6 +342,7 @@ mod gap_tests {
             weak_plt: None,
             bti: false,
             lld: true,
+            lazy_locals: None,
         };
         // The addressed layout anchors beyond an ALIGN gap to the second
         // input, even when a fresh provisional bin places it elsewhere.
