@@ -4,6 +4,8 @@
 pub enum Kind {
     Reference,
     PluginReference,
+    WeakReference,
+    PluginWeakReference,
     WeakDefinition,
     StrongDefinition,
     Common,
@@ -12,8 +14,10 @@ const _: [(); 16] = [(); std::mem::size_of::<(usize, Kind)>()];
 
 pub fn plugin_references(hits: &mut [(usize, Kind)]) {
     for (_, kind) in hits {
-        if matches!(kind, Kind::Reference) {
-            *kind = Kind::PluginReference;
+        match kind {
+            Kind::Reference => *kind = Kind::PluginReference,
+            Kind::WeakReference => *kind = Kind::PluginWeakReference,
+            _ => {}
         }
     }
 }
@@ -106,4 +110,23 @@ pub fn regular_definitions<'link, T: crate::ExtractionInput<'link>>(
         }
     }
     definitions
+}
+
+/// Index each strong shared referrer once in its original input order.
+#[inline(always)]
+pub fn strong_referrers<'a, 'link: 'a, T: crate::ExtractionInput<'link>>(
+    files: &'a [T],
+    shared: &[usize],
+) -> rustc_hash::FxHashMap<&'a [u8], Vec<usize>> {
+    let mut index: rustc_hash::FxHashMap<&'a [u8], Vec<usize>> = rustc_hash::FxHashMap::default();
+    for &file in shared {
+        let crate::ExtractionView::Dso(dso) = files[file].extraction_view() else { continue };
+        for reference in dso.refs.iter().filter(|reference| reference.kind == bald_dynamic::DsoRefKind::Strong) {
+            let libraries = index.entry(reference.name).or_default();
+            if libraries.last() != Some(&file) {
+                libraries.push(file);
+            }
+        }
+    }
+    index
 }

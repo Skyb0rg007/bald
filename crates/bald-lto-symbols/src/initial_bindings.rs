@@ -20,9 +20,8 @@ pub fn preserve_at<'link>(
     if references.is_empty() {
         return;
     }
-    // A still-unneeded DSO was passed before any original strong IR demand
-    // for its names. Codegen combines IR modules at an earlier insertion
-    // point; those surviving references must not retroactively retain it.
+    // Combining IR moves surviving references to an earlier insertion point.
+    // Do not let them retroactively retain a DSO passed before their demand.
     // Backend-added calls are absent from `references` and keep their rescan.
     let mut original = None;
     let mut providers = Vec::new();
@@ -31,14 +30,11 @@ pub fn preserve_at<'link>(
         match input {
             RawInput::Dso(dso) if dso.as_needed => {
                 let original = original.get_or_insert_with(|| references.iter().copied().collect::<FxHashSet<_>>());
-                let mut remove = |name: &[u8], symbol: &bald_dynamic::DsoSym<'_>| {
+                let mut remove = |name: &[u8], _symbol: &bald_dynamic::DsoSym<'_>| {
                     if !original.contains(name) {
                         return false;
                     }
-                    if symbol.version.is_some()
-                        && !name.contains(&b'@')
-                        && let Some((positions, ranks, claimed)) = order
-                    {
+                    if let Some((positions, ranks, claimed)) = order {
                         let rank = |position: usize| ranks.map_or(position, |ranks| ranks[position]);
                         let first = first_ir.get_or_insert_with(|| {
                             let mut first = FxHashMap::default();
@@ -52,9 +48,9 @@ pub fn preserve_at<'link>(
                             }
                             first
                         });
-                        // Default aliases do not keep a library for IR alone.
-                        // Actual generated references may still retain a later
-                        // library, and optimized-away references retain none.
+                        // A default alias or a replaced IR referrer may leave
+                        // this library unneeded initially. Surviving generated
+                        // references can still retain a later library.
                         if first.get(name).is_some_and(|&at| at < rank(positions[index])) {
                             return false;
                         }

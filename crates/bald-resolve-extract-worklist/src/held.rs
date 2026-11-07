@@ -11,7 +11,62 @@ use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::LazyTable;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// An original IR name whose referrer became native weak cannot guarantee
+/// that a conditional DSO settles the archive lookup before code generation.
+pub fn defer_replaced_ir<'link, T: ExtractionInput<'link>>(
+    (keys, files, seeds, live): (&NameHashKeys, &[T], &[bald_resolve_extract_seeds::FileSeed<'link, '_>], &[bool]),
+    (shadows, lazy, scan): (&mut DsoShadows, &LazyTable, &mut Option<DemandScan>),
+) {
+    if !shadows.plugin_inputs.iter().any(|&input| files[input].is_plugin_input())
+        || !seeds.iter().any(|seed| !seed.weak_undefined.is_empty())
+    {
+        return;
+    }
+    let weak: FxHashSet<_> =
+        seeds.iter().flat_map(|seed| seed.weak_undefined.iter().map(|entry| entry.key())).collect();
+    let mut ir = FxHashSet::default();
+    for &input in &shadows.plugin_inputs {
+        if files[input].is_plugin_input() {
+            for entry in &seeds[input].queue {
+                if !entry.expression && !entry.local && weak.contains(&entry.entry.key()) {
+                    ir.insert(entry.entry.key());
+                }
+            }
+        }
+    }
+    if ir.is_empty() {
+        return;
+    }
+    let libraries: Vec<_> = seeds
+        .iter()
+        .enumerate()
+        .filter_map(|(index, seed)| {
+            (seed.as_needed && seed.codegen_shadows.iter().any(|(entry, _)| ir.contains(&entry.key()))).then_some(index)
+        })
+        .collect();
+    if libraries.is_empty() {
+        return;
+    }
+    let kept = bald_resolve_extract_demand::first_read_libraries(keys, files, &libraries, live, scan);
+    let Some(scan) = scan else { return };
+    for (library, kept) in libraries.into_iter().zip(kept) {
+        if kept {
+            continue;
+        }
+        let ExtractionView::Dso(dso) = files[library].extraction_view() else { continue };
+        let end = bald_resolve_extract_types::demand::group_limit(files, library);
+        for &name in dso.defs.keys() {
+            if let Some(entry) = lazy.entry_by_name(keys, name)
+                && ir.contains(&entry.key())
+                && scan.replaced_ir(keys, (name, library, end))
+            {
+                shadows.plugin_version_aliases.insert((entry.key(), library));
+            }
+        }
+    }
+}
 
 pub fn at_read<'a, 'link, T: ExtractionInput<'link>>(
     keys: &'a NameHashKeys,

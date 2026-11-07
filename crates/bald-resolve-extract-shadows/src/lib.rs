@@ -27,7 +27,7 @@ pub struct DsoShadows {
     pub plugin_inputs: FxHashSet<usize>,
     /// Native references embedded beside IR still carry ordinary reference flags.
     native_plugin_references: FxHashSet<(usize, usize)>,
-    /// Conditional default-version aliases do not inherit GNU's IR reference flag.
+    /// Default aliases and native-weak replacements do not inherit GNU's IR reference flag.
     pub plugin_version_aliases: FxHashSet<(usize, usize)>,
     /// Group libraries already retained on their initial read still defer callback decisions.
     pub first_read_libraries: FxHashSet<usize>,

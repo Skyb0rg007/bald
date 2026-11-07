@@ -229,6 +229,137 @@ fn demand_boundary_distinguishes_native_plugin_and_explicit_aliases() {
 }
 
 #[test]
+fn dependency_history_respects_each_library_first_read_and_default_alias_flags() {
+    use bald_resolve_demand_state::FirstSeen;
+    let storage = LinkStorage::new();
+    let image = library_image(None);
+    let library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+    let mut symbol = *library.defs[b"hook".as_slice()];
+    let original = FirstSeen {
+        reference: vec![usize::MAX],
+        plugin_reference: vec![3],
+        weak_reference: vec![(0, 4)],
+        ..FirstSeen::default()
+    };
+    let mut dependencies = original.clone();
+    dependencies.retain_ir_dependencies = true;
+    assert_eq!(original.reference_at(0, b"hook", &symbol, 2, 5), usize::MAX);
+    assert_eq!(original.reference_at(0, b"hook", &symbol, 5, 5), usize::MAX);
+    assert_eq!(dependencies.reference_at(0, b"hook", &symbol, 2, 5), usize::MAX);
+    assert_eq!(dependencies.reference_at(0, b"hook", &symbol, 5, 5), 3);
+    assert!(!original.retain_ir_dependencies);
+    symbol.version = Some(b"V");
+    assert_eq!(dependencies.reference_at(0, b"hook", &symbol, 5, 5), usize::MAX);
+    assert_eq!(dependencies.reference_at(0, b"hook@V", &symbol, 5, 5), 3);
+}
+
+#[test]
+fn weak_arrival_ordering_deduplicates_and_preserves_a_library_already_kept() {
+    use bald_resolve_demand_state::FirstSeen;
+    let storage = LinkStorage::new();
+    let image = library_image(None);
+    let library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+    let symbol = library.defs[b"hook".as_slice()];
+    let mut seen = FirstSeen {
+        reference: vec![usize::MAX],
+        plugin_reference: vec![1],
+        weak_reference: vec![(0, 4), (0, 2), (0, 2)],
+        ..FirstSeen::default()
+    };
+    seen.order_weak_references();
+    assert_eq!(seen.weak_reference, [(0, 2), (0, 4)]);
+    assert_eq!(seen.reference_at(0, b"hook", symbol, 2, 5), 1);
+    assert_eq!(seen.reference_at(0, b"hook", symbol, 3, 5), usize::MAX);
+    seen.plugin_reference[0] = 4;
+    seen.weak_reference.push((0, 5));
+    seen.order_weak_references();
+    assert_eq!(seen.reference_at(0, b"hook", symbol, 3, 5), 4);
+    assert_eq!(seen.reference_at(0, b"hook", symbol, 3, 6), usize::MAX);
+    seen.reference[0] = 0;
+    assert_eq!(seen.reference_at(0, b"hook", symbol, 3, 6), 0);
+}
+
+#[test]
+fn native_weak_referrers_replace_only_prior_ir_demand_before_the_library_read() {
+    use bald_resolve_extract_demand::as_needed_libraries_demanded_at_read;
+    for grouped in [false, true] {
+        for weak_at in [0, 2, 4] {
+            for strong_at in [None, Some(0), Some(2), Some(4)] {
+                if strong_at == Some(weak_at) {
+                    continue;
+                }
+                for weak_is_ir in [false, true] {
+                    let storage = LinkStorage::new();
+                    let keys = storage.name_hash().keys();
+                    let image = library_image(None);
+                    let mut library =
+                        SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+                    library.grouped = grouped;
+                    let strong = [LazySym::StrongUndef(b"hook")];
+                    let weak = [LazySym::WeakUndef(b"hook")];
+                    let metadata =
+                        [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
+                    let files: Vec<_> = (0..5)
+                        .map(|index| {
+                            let symbols = if index == weak_at {
+                                &weak[..]
+                            } else if index == 1 || strong_at == Some(index) {
+                                &strong[..]
+                            } else {
+                                &[]
+                            };
+                            Input {
+                                library: (index == 3).then_some(&library),
+                                symbols,
+                                metadata: if symbols.is_empty() { &[] } else { &metadata },
+                                plugin: index == 1 || weak_is_ir && index == weak_at,
+                                lazy: false,
+                            }
+                        })
+                        .collect();
+                    let mut cache = None;
+                    let expected = weak_at != 2 || weak_is_ir || strong_at.is_some_and(|at| at < 3);
+                    assert_eq!(
+                        as_needed_libraries_demanded_at_read(keys, &files, 3, &[true; 5], &mut cache),
+                        expected,
+                        "{weak_at}/{strong_at:?}/{weak_is_ir}"
+                    );
+                    assert_eq!(
+                        as_needed_libraries_demanded(keys, &files, &[3], &[true; 5], &mut None),
+                        [expected || grouped && strong_at == Some(4)],
+                        "group rescan {grouped}/{weak_at}/{strong_at:?}/{weak_is_ir}"
+                    );
+                    let mut dependencies = cache.clone();
+                    dependencies.as_mut().unwrap().retain_ir_dependencies();
+                    assert!(as_needed_libraries_demanded_at_read(keys, &files, 3, &[true; 5], &mut dependencies));
+                    assert_eq!(
+                        as_needed_libraries_demanded_at_read(keys, &files, 3, &[true; 5], &mut cache),
+                        expected,
+                        "dependency retention must not change archive binding facts"
+                    );
+                    cache.as_mut().unwrap().plugin_rescan(keys, 0..0, &[], 5);
+                    assert_eq!(as_needed_libraries_demanded_at_read(keys, &files, 3, &[true; 5], &mut cache), expected);
+                    let scan = cache.as_mut().unwrap();
+                    scan.plugin_rescan(keys, 1..2, &["hook".into()], 5);
+                    let mut generated = Vec::new();
+                    scan.note_summary::<true>(&strong, &metadata, &mut generated);
+                    scan.absorb(
+                        [Vec::new(), generated, Vec::new(), Vec::new(), Vec::new()].into_iter(),
+                        &[true; 5],
+                        true,
+                    );
+                    assert!(as_needed_libraries_demanded_at_read(keys, &files, 3, &[true; 5], &mut cache));
+                    let mut live = [true; 5];
+                    live[weak_at] = false;
+                    cache.as_mut().unwrap().prepare_group_query(&live);
+                    assert!(as_needed_libraries_demanded_at_read(keys, &files, 3, &live, &mut cache));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn rescan_displaces_only_compiler_added_references_inside_generated_inputs() {
     for original in [false, true] {
         for plugin in [false, true] {

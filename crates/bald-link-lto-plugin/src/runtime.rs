@@ -321,6 +321,11 @@ pub fn retain_shared(
     } else {
         None
     };
+    if demanded.contains(&false)
+        && scan.as_mut().is_some_and(bald_resolve_extract_demand::DemandScan::retain_ir_dependencies)
+    {
+        demanded = query(&mut scan);
+    }
     if demanded.contains(&false) {
         scan.as_mut().unwrap().plugin_rescan(storage.name_hash().keys(), 0..0, &[], raw.len());
         demanded = query(&mut scan);

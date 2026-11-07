@@ -33,13 +33,11 @@ impl<'link> Candidates<'link> {
     ) -> Self {
         let guarded = (dso.defs.iter().zip(slots))
             .filter(|&((&name, symbol), &slot)| {
-                (seen.reference[slot] < boundary
-                    || PLUGIN
-                        && seen
-                            .plugin_reference
-                            .get(slot)
-                            .is_some_and(|&at| at < boundary && (symbol.version.is_none() || name.contains(&b'@'))))
-                    && seen.definition[slot] >= library
+                (if PLUGIN {
+                    seen.reference_at(slot, name, symbol, library, boundary) < boundary
+                } else {
+                    seen.reference[slot] < boundary
+                }) && seen.definition[slot] >= library
                     || seen.common[slot] < boundary
                         && dso.displaces_common(symbol)
                         && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { boundary }

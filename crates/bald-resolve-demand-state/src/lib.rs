@@ -8,6 +8,10 @@ pub struct FirstSeen {
     pub reference: Vec<usize>,
     /// Allocated only when a plugin input actually contributes a reference.
     pub plugin_reference: Vec<usize>,
+    /// Sorted (slot, arrival) pairs of native weak referrers.
+    pub weak_reference: Vec<(usize, usize)>,
+    /// Dependency queries preserve flags from IR read before this library.
+    pub retain_ir_dependencies: bool,
     pub definition: Vec<usize>,
     pub common: Vec<usize>,
     pub strong_definition: Vec<usize>,
@@ -24,6 +28,17 @@ impl FirstSeen {
     }
     #[inline]
     pub fn reference(&self, slot: usize, name: &[u8], symbol: &DsoSym<'_>) -> usize {
+        self.reference_at(slot, name, symbol, usize::MAX, usize::MAX)
+    }
+    #[inline]
+    pub fn reference_at(
+        &self,
+        slot: usize,
+        name: &[u8],
+        symbol: &DsoSym<'_>,
+        library: usize,
+        boundary: usize,
+    ) -> usize {
         let native = self.reference[slot];
         if self.plugin_reference.is_empty() {
             return native;
@@ -34,7 +49,51 @@ impl FirstSeen {
         }
         // GNU's default-version indirect alias copies native reference
         // flags, but not ref_ir_nonweak. Explicit version names are direct.
-        if symbol.version.is_some() && !name.contains(&b'@') { native } else { plugin }
+        if symbol.version.is_some() && !name.contains(&b'@') {
+            return native;
+        }
+        if self.retain_ir_dependencies && plugin < library {
+            return plugin;
+        }
+        if self.weak_reference.is_empty() {
+            return plugin;
+        }
+        let boundary = if plugin < library { library } else { boundary };
+        let weak = self.weak_reference.partition_point(|&(other, at)| (other, at) <= (slot, plugin));
+        if self.weak_reference.get(weak).is_some_and(|&(other, at)| other == slot && at < boundary) {
+            native
+        } else {
+            plugin
+        }
+    }
+    /// A later native weak reference replaced the original nonweak IR flag
+    /// before this library's relevant input/group boundary.
+    pub fn replaced_ir(&self, slot: usize, library: usize, boundary: usize) -> bool {
+        let plugin = self.plugin_reference.get(slot).copied().unwrap_or(usize::MAX);
+        if plugin >= self.reference[slot] {
+            return false;
+        }
+        let boundary = if plugin < library { library } else { boundary };
+        let weak = self.weak_reference.partition_point(|&(other, at)| (other, at) <= (slot, plugin));
+        self.weak_reference.get(weak).is_some_and(|&(other, at)| other == slot && at < boundary)
+    }
+    pub fn order_weak_references(&mut self) {
+        self.weak_reference.sort_unstable();
+        self.weak_reference.dedup();
+    }
+    pub fn weak_replaced_ir(&self) -> bool {
+        self.weak_reference.iter().any(|&(slot, weak)| {
+            self.plugin_reference.get(slot).is_some_and(|&ir| ir < weak && ir < self.reference[slot])
+        })
+    }
+    pub fn plugin_reference_slot(&mut self, slot: usize, generated: bool) -> &mut usize {
+        if generated {
+            return &mut self.reference[slot];
+        }
+        if self.plugin_reference.is_empty() {
+            self.plugin_reference.resize(self.reference.len(), usize::MAX);
+        }
+        &mut self.plugin_reference[slot]
     }
 }
 

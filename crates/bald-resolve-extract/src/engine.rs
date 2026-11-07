@@ -209,8 +209,13 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         (lto.start..lto.start + lto.count, lto.references),
         &rename,
     );
+    if !shadows.plugin_inputs.is_empty() {
+        held::defer_replaced_ir((name_hash_keys, files, &file_seeds, &live), (&mut shadows, &lazy, &mut scan));
+    }
     if !undefined.is_empty() {
         shadows.original_ir = original_ir;
+    } else {
+        drop(original_ir);
     }
     shadows.first_read_libraries.extend(
         group_libraries

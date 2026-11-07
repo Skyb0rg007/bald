@@ -40,6 +40,18 @@ pub fn as_needed_libraries_demanded_at_read<'link, T: ExtractionInput<'link>>(
 ) -> bool {
     at_read_with_kept(keys, files, library, live, cache, &[])
 }
+/// Query a batch at its original first read, expanding missing catalog names once.
+pub fn first_read_libraries<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    files: &[T],
+    libraries: &[usize],
+    live: &[bool],
+    cache: &mut Option<DemandScan>,
+) -> Vec<bool> {
+    let mut demand = Demand::new(keys, files, live, cache, false);
+    demand.evaluate(libraries, Some(cache));
+    libraries.iter().map(|library| demand.known.get(library).copied().unwrap_or(false)).collect()
+}
 /// Reuse prior first-read proofs in a live input set without COMMON symbols.
 /// Publish them only on explicit queries; hidden, current and future inputs are ignored.
 pub fn at_read_with_kept<'link, T: ExtractionInput<'link>>(
@@ -101,18 +113,6 @@ impl Interest {
         };
         (Self { names: Arc::new(names), renames: FxHashMap::default() }, by_library)
     }
-    #[inline(always)]
-    fn may_contain(&self, confirm: u64) -> bool {
-        let bit = confirm & self.names.mask;
-        self.names.bloom.get((bit / 64) as usize).is_some_and(|word| word & (1 << (bit % 64)) != 0)
-    }
-    #[inline]
-    fn find(&self, confirm: u64, len: usize) -> Option<usize> {
-        if !self.may_contain(confirm) {
-            return None;
-        }
-        self.names.slots.get(&(confirm, len)).copied()
-    }
 }
 /// Cached --as-needed names and facts; later queries scan only new live inputs.
 #[derive(Clone)]
@@ -164,6 +164,21 @@ impl DemandCatalog {
     }
 }
 impl DemandScan {
+    /// Dependency retention preserves original IR flags after archive binding settled.
+    pub fn retain_ir_dependencies(&mut self) -> bool {
+        if self.seen.retain_ir_dependencies || !self.seen.weak_replaced_ir() {
+            return false;
+        }
+        Arc::make_mut(&mut self.seen).retain_ir_dependencies = true;
+        true
+    }
+    /// Available after this library has participated in a demand query.
+    pub fn replaced_ir(&self, keys: &NameHashKeys, (name, library, end): (&[u8], usize, usize)) -> bool {
+        self.interest
+            .names
+            .find(name_confirm(keys, name), name.len())
+            .is_some_and(|slot| self.seen.replaced_ir(slot, library, end))
+    }
     pub fn catalog(&self) -> DemandCatalog {
         DemandCatalog {
             names: self.interest.names.clone(),
@@ -188,12 +203,7 @@ impl DemandScan {
         let bits = (total * 16).next_power_of_two().max(64);
         let names = Arc::make_mut(&mut scan.interest.names);
         names.slots.reserve(largest.saturating_sub(names.slots.len()));
-        names.bloom = vec![0; bits / 64];
-        names.mask = bits as u64 - 1;
-        for &(confirm, _) in names.slots.keys() {
-            let bit = confirm & names.mask;
-            names.bloom[(bit / 64) as usize] |= 1 << (bit % 64);
-        }
+        names.resize_bloom(bits);
         let mut old = Arc::unwrap_or_clone(std::mem::take(&mut scan.libraries)).into_iter().peekable();
         let mut old_slots = Arc::unwrap_or_clone(std::mem::take(&mut scan.slots)).into_iter();
         scan.libraries = Arc::new(libraries.iter().map(|&(library, _)| library).collect());
@@ -230,6 +240,7 @@ impl DemandScan {
         seen.common.fill(NOWHERE);
         seen.strong_definition.fill(NOWHERE);
         seen.plugin_reference.clear();
+        seen.weak_reference.clear();
         self.scanned.fill(false);
     }
     /// Replay demand at actual backward-load positions rather than original archive positions.
@@ -450,6 +461,7 @@ impl DemandScan {
         }
     }
     fn merge_impl<const LATE: bool>(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
+        let mut weak = false;
         for (file, hits) in hits.enumerate().filter(|(_, hits)| !hits.is_empty()) {
             let seen = Arc::make_mut(&mut self.seen);
             let policy = self.plugin_rescan.as_ref().filter(|policy| LATE && policy.inputs.contains(&file));
@@ -460,14 +472,17 @@ impl DemandScan {
             };
             for (slot, kind) in hits {
                 let (first, at) = match kind {
+                    DemandKind::WeakReference => {
+                        seen.weak_reference.push((slot, arrival));
+                        weak = true;
+                        continue;
+                    }
+                    DemandKind::PluginWeakReference => continue,
                     DemandKind::Reference => (&mut seen.reference[slot], arrival),
                     DemandKind::PluginReference => {
-                        if seen.plugin_reference.is_empty() {
-                            seen.plugin_reference.resize(seen.reference.len(), NOWHERE);
-                        }
                         let at =
                             policy.filter(|policy| !policy.original.contains(&slot)).map_or(arrival, |p| p.boundary);
-                        (&mut seen.plugin_reference[slot], at)
+                        (seen.plugin_reference_slot(slot, policy.is_some()), at)
                     }
                     DemandKind::WeakDefinition | DemandKind::StrongDefinition | DemandKind::Common => {
                         (&mut seen.definition[slot], arrival)
@@ -477,10 +492,17 @@ impl DemandScan {
                 let first = match kind {
                     DemandKind::Common => &mut seen.common[slot],
                     DemandKind::StrongDefinition => &mut seen.strong_definition[slot],
-                    DemandKind::Reference | DemandKind::PluginReference | DemandKind::WeakDefinition => continue,
+                    DemandKind::Reference
+                    | DemandKind::PluginReference
+                    | DemandKind::WeakReference
+                    | DemandKind::PluginWeakReference
+                    | DemandKind::WeakDefinition => continue,
                 };
                 *first = (*first).min(at);
             }
+        }
+        if weak {
+            Arc::make_mut(&mut self.seen).order_weak_references();
         }
     }
     fn position(&self, library: usize) -> Option<usize> {
@@ -609,7 +631,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                     Some(Candidates::of(
                         &scan.seen,
                         referrers,
-                        |name| scan.interest.find(name_confirm(keys, name), name.len()),
+                        |name| scan.interest.names.find(name_confirm(keys, name), name.len()),
                         (library, boundary, plugin_boundary.unwrap_or(boundary)),
                         dso,
                         slots,
@@ -700,22 +722,8 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         unasked.into_iter().any(|index| self.known.get(&index) == Some(&true))
     }
     fn strong_referrers(&mut self) -> &FxHashMap<&'a [u8], Vec<usize>> {
-        if self.strong_referrers.is_none() {
-            let mut index: FxHashMap<&'a [u8], Vec<usize>> = FxHashMap::default();
-            for &shared in &self.shared {
-                let Some(other) = self.dso(shared) else {
-                    continue;
-                };
-                for reference in other.refs.iter().filter(|reference| reference.kind == DsoRefKind::Strong) {
-                    let libraries = index.entry(reference.name).or_default();
-                    if libraries.last() != Some(&shared) {
-                        libraries.push(shared);
-                    }
-                }
-            }
-            self.strong_referrers = Some(index);
-        }
-        self.strong_referrers.as_ref().unwrap_or_else(|| unreachable!())
+        self.strong_referrers
+            .get_or_insert_with(|| bald_resolve_extract_types::demand::strong_referrers(self.files, &self.shared))
     }
     fn demanded(
         &mut self,
@@ -727,7 +735,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         let seen = &scan.seen;
         let boundary = self.boundary(library);
         let regular = candidates.guarded.iter().any(|&(name, symbol, slot)| {
-            let first_reference = seen.reference(slot, name, symbol);
+            let first_reference = seen.reference_at(slot, name, symbol, library, boundary);
             let reference = first_reference < boundary
                 && seen.definition[slot] >= library
                 && (first_reference < library
@@ -803,6 +811,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         reference.kind == DsoRefKind::Strong
             && dso.defs.contains_key(reference.name)
             && interest
+                .names
                 .find(name_confirm(self.name_hash_keys, reference.name), reference.name.len())
                 .is_none_or(|slot| seen.definition[slot] >= library)
     }
@@ -819,10 +828,7 @@ fn scan_object(
     let mut note = |index: usize, slot: usize| {
         let symbol = &object.symbols[index];
         let kind = if symbol.is_undef() {
-            if symbol.binding() == STB_WEAK {
-                return;
-            }
-            DemandKind::Reference
+            if symbol.binding() == STB_WEAK { DemandKind::WeakReference } else { DemandKind::Reference }
         } else if symbol.is_common() {
             if symbol.st_other & 3 != 0 { DemandKind::StrongDefinition } else { DemandKind::Common }
         } else if symbol.binding() == STB_WEAK {
@@ -841,8 +847,8 @@ fn scan_object(
             } else {
                 raw
             };
-            if interest.may_contain(confirm)
-                && let Some(slot) = interest.find(confirm, len)
+            if interest.names.may_contain(confirm)
+                && let Some(slot) = interest.names.find(confirm, len)
             {
                 note(first_global + offset, slot);
             }
@@ -856,7 +862,7 @@ fn scan_object(
         } else {
             (confirm, name.len())
         };
-        if let Some(slot) = interest.find(confirm, len) {
+        if let Some(slot) = interest.names.find(confirm, len) {
             note(index, slot);
         }
     }
@@ -875,7 +881,7 @@ fn scan_summary<const PLUGIN: bool>(
             } else {
                 (meta.c, meta.len as usize)
             };
-        if !interest.may_contain(confirm) {
+        if !interest.names.may_contain(confirm) {
             continue;
         }
         let kind = match symbol {
@@ -883,13 +889,16 @@ fn scan_summary<const PLUGIN: bool>(
                 DemandKind::PluginReference
             }
             LazySym::StrongUndef(_) => DemandKind::Reference,
+            LazySym::WeakUndef(_) if !PLUGIN || mixed && meta.flags & GsymMeta::PLUGIN_IR_SOURCE == 0 => {
+                DemandKind::WeakReference
+            }
             LazySym::WeakUndef(_) => continue,
             LazySym::Common(_) if meta.flags & GsymMeta::LOCAL_REFERENCE != 0 => DemandKind::StrongDefinition,
             LazySym::Common(_) => DemandKind::Common,
             LazySym::Def(_) => DemandKind::WeakDefinition,
             LazySym::StrongDef(_) => DemandKind::StrongDefinition,
         };
-        if let Some(slot) = interest.find(confirm, len) {
+        if let Some(slot) = interest.names.find(confirm, len) {
             hits.push((slot, kind));
         }
     }
