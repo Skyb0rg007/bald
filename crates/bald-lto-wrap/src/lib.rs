@@ -164,6 +164,35 @@ pub fn suppress_definitions(data: &[u8], losing: impl Fn(&[u8], u8) -> bool) -> 
     out
 }
 
+/// Remove late native groups whose signatures already belong to prevailing IR.
+/// Inspect group signatures before reparsing any object or allocating a mask.
+pub fn discard_group_signatures(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+    let Table { layout, sections, .. } = read_sections(data)?;
+    let mut discarded = None;
+    for group in sections.iter().filter(|section| section.kind == 17 && section.size >= 4) {
+        if layout.get(data, group.offset, 4)? & 1 == 0 {
+            continue;
+        }
+        let symbols = sections.get(group.link)?;
+        let strings = sections.get(symbols.link)?;
+        let size = if layout.wide { 24 } else { 16 };
+        let symbol = symbols.offset.checked_add(group.info.checked_mul(size)?)?;
+        let name_offset = layout.get(data, symbol, 4)? as usize;
+        let names = data.get(strings.offset..strings.offset.checked_add(strings.size)?)?;
+        let name = names.get(name_offset..)?;
+        let name = &name[..name.iter().position(|&byte| byte == 0)?];
+        if !losing(name) {
+            continue;
+        }
+        let mask = discarded.get_or_insert_with(|| vec![false; sections.len()]);
+        let members = data.get(group.offset + 4..group.offset.checked_add(group.size)?)?;
+        for member in members.as_chunks::<4>().0 {
+            *mask.get_mut(layout.get(member, 0, 4)? as usize)? = true;
+        }
+    }
+    discard_groups(data, discarded.as_deref()?)
+}
+
 /// Preserve pre-LTO COMDAT losses when generated objects follow native ones.
 /// Excluded members retain their relocation/symbol provenance but cannot claim
 /// the signature ahead of the winning generated group.

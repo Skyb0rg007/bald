@@ -139,6 +139,11 @@ impl Selection {
             .collect();
         Ok(Self { owners, lost_ir })
     }
+    pub fn ir_signature(&self, keys: &NameHashKeys, name: &[u8]) -> bool {
+        self.owners
+            .get(&(name_confirm(keys, name), name.len() as u32))
+            .is_some_and(|owner| matches!(owner.origin, Origin::Ir { .. }))
+    }
     pub fn ir_lost(&self, input: usize, symbol: usize) -> bool {
         self.lost_ir[input][symbol]
     }
