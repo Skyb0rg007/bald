@@ -333,7 +333,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             Ok(selected)
         };
         let (_, mut live_state) = if let Some(gnu) = &gnu {
-            archive_extract::member_order::extend(state, defined, roots, definer, load, |loc, id| {
+            archive_extract::member_order::scheduled(state, defined, roots, definer, load, |loc, id| {
                 gnu.arrival(id, loc.0)
             })
         } else {

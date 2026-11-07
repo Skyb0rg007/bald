@@ -7,12 +7,29 @@ use std::collections::BinaryHeap;
 type Member = (usize, u64);
 type Key = (u64, usize, usize, u64, usize);
 
+/// Walk ordinary archives in command-line order.
+pub fn extend<D, I, F, S>(
+    previous: IdState,
+    defined: D,
+    roots: I,
+    definer: impl FnMut(usize) -> Option<Member>,
+    load: F,
+) -> Result<(FxHashSet<Member>, IdState)>
+where
+    D: IntoIterator<Item = usize>,
+    I: IntoIterator<Item = (usize, bool)>,
+    F: FnMut(Member, &usize, &Frontier<'_>) -> Result<S>,
+    S: SymbolIds,
+{
+    scheduled(previous, defined, roots, definer, load, |member, _| member.0 as u64)
+}
+
 /// Continue extraction in archive/map order. A newly referenced member before
 /// the current cursor waits for the next pass over that archive; a later one
 /// joins this pass. Sorted initial roots merge with a heap of new references,
 /// without rescanning every archive symbol for each extracted member. The
 /// scheduler places group rescans and repeated archive occurrences in input order.
-pub fn extend<D, I, F, S>(
+pub fn scheduled<D, I, F, S>(
     previous: IdState,
     defined: D,
     roots: I,

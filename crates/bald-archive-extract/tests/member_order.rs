@@ -19,7 +19,6 @@ fn forward_references_join_the_walk_and_backward_references_wait() {
                 },
             })
         },
-        |member, _| member.0 as u64,
     )
     .unwrap();
     assert_eq!(order, [1, 3, 4, 2]);
@@ -36,7 +35,6 @@ fn a_definition_from_an_earlier_member_cancels_a_pending_map_claim() {
             order.push(offset);
             Ok(Symbols { defined: vec![1, 2], undefined: vec![] })
         },
-        |member, _| member.0 as u64,
     )
     .unwrap();
     assert_eq!(order, [1]);
