@@ -868,6 +868,7 @@ fn prepare_shape<'d, 'link>(
         )
     };
     let mut shape = shape?;
+    shape.settle_provides(resolution);
     if dynamic_options.output.arm_thumb
         && bin.metadata.arm_attributes.is_some_and(|a| !bald_elf_arm::branch::has_thumb2(a.cpu_arch))
         && (!shape.iplt.keys.is_empty()

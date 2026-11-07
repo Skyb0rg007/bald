@@ -26,6 +26,7 @@ rayon.workspace = true
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-dyn-inputs = { path = "../bald-layout-dyn-inputs" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-resolve-defsym = { path = "../bald-resolve-defsym" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-hash = { path = "../bald-elf-hash" }

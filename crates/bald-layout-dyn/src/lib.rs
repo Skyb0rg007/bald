@@ -19,6 +19,7 @@ use relocations::{count_abs64_dynamic_relocations, count_got_relative_relocation
 use sections::{DynamicSectionPlan, configure_dynamic_sections, configure_static_interpreter, has_inputs};
 #[derive(Clone)]
 pub struct DynShape {
+    provide_overrides: Vec<bald_resolve_defsym::provides::Decision>,
     pub got: GotTable,
     pub iplt: IpltTable,
     pub abs64_sites: std::sync::Arc<Vec<Vec<SectionRelocationId>>>,
@@ -32,6 +33,29 @@ pub struct DynShape {
     pub got_sec: Option<OutputSectionId>,
 }
 impl DynShape {
+    /// Apply cold DSO demand corrections after parallel resolution readers finish.
+    pub fn settle_provides(&self, resolution: &mut bald_resolve_types::Resolution<'_>) {
+        if self.provide_overrides.is_empty() {
+            return;
+        }
+        if let bald_resolve_types::ProvideActivation::Overrides(names) = &mut resolution.active_script_provides {
+            for decision in &self.provide_overrides {
+                let global = &mut resolution.globals[decision.global.index()];
+                names.insert(global.name, decision.active);
+                if decision.conditional {
+                    use bald_resolve_types::{Definition, RANK_STRONG, RANK_UNDEF};
+                    if decision.active && matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef) {
+                        global.def = Definition::LinkerDefined;
+                        global.rank = RANK_STRONG;
+                    } else if !decision.active && matches!(global.def, Definition::LinkerDefined) {
+                        global.def = Definition::WeakUndef;
+                        global.rank = RANK_UNDEF;
+                        global.value = bald_input_types::SymbolValue::ZERO;
+                    }
+                }
+            }
+        }
+    }
     pub fn can_rebin(&self, files: &[FileRef], deletions: &Deletions, word: u64) -> Result<bool> {
         if self.dyn_info.as_ref().is_none_or(|info| info.layout.relr_dyn_sec.is_none()) {
             return Ok(true);
@@ -43,6 +67,7 @@ impl DynShape {
         // the shape is built.
         let (abs64_sites, frags) = (self.abs64_sites.clone(), self.eh.frags.clone());
         Self {
+            provide_overrides: self.provide_overrides.clone(),
             got: self.got.clone(),
             iplt: self.iplt.clone(),
             abs64_sites,
@@ -176,6 +201,7 @@ pub fn build_dynamic_shape(
         false
     };
     let auth_got_records = bald_aarch64_pauth_got::requires_dynamic(&got, access.get(), files, &global_flags);
+    let mut provide_overrides = Vec::new();
     let dynamic = if !auth_records
         && !auth_got_records
         && !opts.output.pie_loader
@@ -195,6 +221,16 @@ pub fn build_dynamic_shape(
             &import_order,
             &naked_dynamic_imports,
         )?;
+        if !opts.output.lld {
+            provide_overrides = bald_resolve_defsym::provides::retained(
+                access.get(),
+                opts.script,
+                dsos,
+                &selection.retained_dsos,
+                &opts.scan.prepare.needed.libraries,
+                opts.selection.script_facts,
+            );
+        }
         bald_layout_dyn_inputs::sizes::settle(
             opts.output.arch,
             files,
@@ -564,6 +600,7 @@ pub fn build_dynamic_shape(
         bald_layout_dyn_claims::combine_orphan_relocations(script, outsecs, info, script_plans);
     }
     Ok(DynShape {
+        provide_overrides,
         got,
         iplt,
         abs64_sites: std::sync::Arc::new(abs64_sites),

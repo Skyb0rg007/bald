@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-script-sections = { path = "../bald-script-sections" }
+bald-script-early = { path = "../bald-script-early" }
 bald-error = { path = "../bald-error" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 anyhow.workspace = true

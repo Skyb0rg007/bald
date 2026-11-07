@@ -5569,6 +5569,7 @@ dependencies = [
  "bald-rayon",
  "bald-reloc",
  "bald-reloc-scan",
+ "bald-resolve-defsym",
  "bald-resolve-types",
  "bald-script-sections",
 ]
@@ -14720,6 +14721,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-resolve-types",
+ "bald-script-early",
  "bald-script-gc-roots",
  "bald-script-name",
  "bald-script-sections",

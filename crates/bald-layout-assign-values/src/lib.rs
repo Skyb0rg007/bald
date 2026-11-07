@@ -61,6 +61,7 @@ pub struct GlobalResolveContext<'a, 'link> {
     headers: bald_elf_reserved_symbols::headers::Policy,
     script_metadata: Option<Box<FxHashMap<GlobalId, (u8, u64)>>>,
     script_thumb: Option<Box<FxHashSet<GlobalId>>>,
+    inactive_provides: Option<Box<FxHashSet<GlobalId>>>,
 }
 #[derive(Clone)]
 pub struct GlobalResolvePolicy<'a> {
@@ -111,6 +112,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             })
             .unwrap_or_default();
         Self {
+            inactive_provides: (!policy.lld).then(|| bald_resolve_defsym::provides::inactive(resolution)).flatten(),
             script_thumb: (!policy.lld && prep.arch.is_arm() && !resolution.script_symbols.is_empty())
                 .then(|| Box::new(thumb_aliases(files, resolution))),
             headers: policy.headers,
@@ -568,6 +570,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 None
             }
             Definition::WeakUndef => {
+                if self
+                    .inactive_provides
+                    .as_ref()
+                    .is_some_and(|names| names.contains(&GlobalId::from_usize_unchecked(global_index)))
+                {
+                    global.value = SymbolValue::ZERO;
+                    return Ok(None);
+                }
                 if self.headers.missing(global, false, false)? {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);

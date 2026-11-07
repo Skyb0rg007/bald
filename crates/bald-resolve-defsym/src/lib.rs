@@ -1,6 +1,7 @@
 //! `--defsym alias=target`: binding an alias to what its target resolved to.
 
 pub mod explicit;
+pub mod provides;
 
 use rustc_hash::FxHashMap;
 
