@@ -203,10 +203,10 @@ fn add_gdb_index_in_place(
     );
     // The prepared pages stay in the page cache; the index is written to
     // them through the tail mapping below.
-    if let Some((control, _, _, _, preparing)) = prepared {
+    let prepared = prepared.and_then(|(control, _, start, _, preparing)| {
         control.stop();
-        let _ = preparing.join();
-    }
+        preparing.join().ok().map(|(_, map)| (start, map))
+    });
     let Some(index) = built? else {
         // The writer may have kept a longer reused file for this step.
         let end = elf_end(&image)?;
@@ -229,19 +229,36 @@ fn add_gdb_index_in_place(
     // separate buffer cost Chrome debug 415 MB of zeroed pages and a 68 ms
     // copy.
     let page = 4096u64;
-    let map_start = tail.at / page * page;
+    // The prepared mapping already holds the index's pages; a fresh one
+    // would fault each of them again.
+    let (map_start, mut map) = match prepared {
+        Some((start, map))
+            if start <= tail.at
+                && usize::try_from(tail.at - start).is_ok_and(|skip| skip.saturating_add(tail_len) <= map.len()) =>
+        {
+            (start, map)
+        }
+        _ => {
+            let map_start = tail.at / page * page;
+            let len = usize::try_from(tail.at - map_start).context("ELF tail offset exceeds usize")? + tail_len;
+            // SAFETY: the linker owns the output and the range lies within the file
+            // just resized. The read-only image overlaps it only in the old ELF
+            // metadata the index does not reference.
+            let map = unsafe { memmap2::MmapOptions::new().offset(map_start).len(len).map_mut(&file) }
+                .map_err(|error| io_msg(error, format!("cannot map {} to write .gdb_index", output.display())))?;
+            (map_start, map)
+        }
+    };
     let skip = usize::try_from(tail.at - map_start).context("ELF tail offset exceeds usize")?;
-    // SAFETY: the linker owns the output and the range lies within the file
-    // just resized. The read-only image overlaps it only in the old ELF
-    // metadata the index does not reference.
-    let mut map = unsafe { memmap2::MmapOptions::new().offset(map_start).len(skip + tail_len).map_mut(&file) }
-        .map_err(|error| io_msg(error, format!("cannot map {} to write .gdb_index", output.display())))?;
-    let (head, rest) = map[skip..].split_at_mut(tail.head.len());
+    let (head, rest) = map[skip..skip + tail_len].split_at_mut(tail.head.len());
     head.copy_from_slice(&tail.head);
     let (body, trailer) = rest.split_at_mut(tail.body_len);
     trailer.copy_from_slice(&tail.rest);
     index.write(body);
-    drop(map);
+    // Unmapping re-marks every written page dirty under the file's lock:
+    // let it run beside the header updates and rehash, then wait for it
+    // (a writable mapping keeps the output from executing).
+    let unmapping = bald_output_unmap::discard_in_background(map);
     drop(image);
     for (offset, bytes) in format.header_updates(tail.section_headers, tail.section_count, tail.section_names)? {
         file.seek(SeekFrom::Start(offset)).map_err(|error| io_lit(error, "cannot seek to an ELF header field"))?;
@@ -260,6 +277,7 @@ fn add_gdb_index_in_place(
         file.write_all(&digest)
             .map_err(|error| io_msg(error, format!("cannot update the build ID in {}", output.display())))?;
     }
+    unmapping.join();
     Ok(())
 }
 
@@ -286,7 +304,9 @@ fn prepare_index_pages(
     }
     // With an empty body this only locates the tail: the index starts there.
     let at = debug_split::add_section_tail(image, GDB_INDEX_REPLACES, b".gdb_index", 0)?.at;
-    let start = at.div_ceil(PAGE) * PAGE;
+    // From the tail's own page: MADV_POPULATE_WRITE keeps the bytes before
+    // it, and the index is then written through this mapping.
+    let start = at / PAGE * PAGE;
     let end = at.saturating_add(estimate);
     if end <= start {
         return Ok(None);
