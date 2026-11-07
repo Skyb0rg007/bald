@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bald_wasm_binary::Ref;
 use bald_wasm_gc_types::{LiveInputs, Prepared, SelectionState};
 use bald_wasm_resolution::link::resolve;
-use bald_wasm_select::select::{add_export, function_signature_is, recover_signature_mismatches};
+use bald_wasm_select::select::{add_export, add_function_export, function_signature_is, recover_signature_mismatches};
 use bald_wasm_types::table_type::INDIRECT;
 
 pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, 'a>> {
@@ -264,12 +264,14 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             false
         }
     };
-    // wasm-ld exports a function with an explicit export name only under
-    // that name, which the walk's export-section scan adds, even when it is
-    // also named by --export or --export-if-defined.
+    // Export naming belongs to the resolved body, even when its original
+    // symbol lost and an explicitly requested alias still defines that body.
     let renamed = |(object, symbol): Ref| {
         let s = &objects[object].symbols[symbol];
-        s.kind == 0 && (objects[object].exports.iter()).any(|&(_, index)| index == s.index)
+        (s.kind == 0)
+            .then(|| objects[object].exports.iter().find(|&&(_, index)| index == s.index))
+            .flatten()
+            .map(|(name, _)| name.as_str())
     };
     // The entry's definition before any --wrap.
     let entry_name = |name: &str| {
@@ -365,7 +367,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             }
             continue;
         };
-        if !renamed(r) {
+        if let Some(body_name) = renamed(r) {
+            add_function_export(&mut exports, &objects, body_name.to_owned(), r)?;
+        } else {
             exports.insert(bald_wasm_wrap::wrap::export_name(opts, &name), r);
         }
     }
@@ -375,9 +379,12 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         }
         if let Some(&r) = defs.get(name.as_str())
             && defined(r)
-            && !renamed(r)
         {
-            add_export(&mut exports, bald_wasm_wrap::wrap::export_name(opts, name), r)?;
+            if let Some(body_name) = renamed(r) {
+                add_function_export(&mut exports, &objects, body_name.to_owned(), r)?;
+            } else {
+                add_export(&mut exports, bald_wasm_wrap::wrap::export_name(opts, name), r)?;
+            }
         }
     }
     if opts.multithreaded() && opts.export_all {

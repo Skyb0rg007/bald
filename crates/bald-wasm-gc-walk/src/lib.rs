@@ -8,7 +8,7 @@ use bald_wasm_gc_types::{Live, Prepared, SelectionState};
 use bald_wasm_object::object::{Chunk, Object, Symbol};
 use bald_wasm_reachability::reachability;
 use bald_wasm_resolution::link::function_type_index;
-use bald_wasm_select::select::add_export;
+use bald_wasm_select::select::{add_export, add_function_export};
 
 #[derive(Clone, Copy)]
 enum ExportSymbol {
@@ -163,12 +163,15 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             if !export && !keep {
                 continue;
             }
-            // wasm-ld exports a function with an explicit export name only
-            // under that name, which the export-section scan below adds.
+            // A nominated alias exports its own resolved body under that
+            // body's explicit name, even if the original named symbol lost.
             let owner = &selection.objects[r.0];
             let winner = &owner.symbols[r.1];
-            let renamed = winner.kind == 0 && owner.exports.iter().any(|&(_, index)| index == winner.index);
-            if export && !renamed {
+            let renamed =
+                (winner.kind == 0).then(|| owner.exports.iter().find(|&&(_, index)| index == winner.index)).flatten();
+            if export && let Some((body_name, _)) = renamed {
+                add_function_export(&mut selection.exports, &selection.objects, body_name.to_string(), r)?;
+            } else if export {
                 add_export(
                     &mut selection.exports,
                     bald_wasm_wrap::wrap::output_name(opts, if original.is_some() { winner.name } else { s.name })
@@ -216,7 +219,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             if !retained_alias && original.is_none() && !o.symbols[si].undefined() && r != (i, si) {
                 continue;
             }
-            add_export(&mut selection.exports, (*name).to_owned(), r)?;
+            add_function_export(&mut selection.exports, &selection.objects, (*name).to_owned(), r)?;
             queue.push(r);
         }
         for (_, element) in o.runtime_elements() {

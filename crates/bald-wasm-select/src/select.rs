@@ -366,6 +366,30 @@ pub fn add_export(exports: &mut BTreeMap<String, Ref>, name: String, target: Ref
     Ok(())
 }
 
+/// Export a resolved function body. Aliases of the same input function may
+/// independently nominate its explicit name, but unrelated bodies conflict.
+pub fn add_function_export(
+    exports: &mut BTreeMap<String, Ref>,
+    objects: &[Object<'_>],
+    name: String,
+    target: Ref,
+) -> Result<()> {
+    match exports.entry(name) {
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert(target);
+        }
+        std::collections::btree_map::Entry::Occupied(entry) => {
+            let previous = *entry.get();
+            let same_body = previous.0 == target.0
+                && objects[previous.0].symbols[previous.1].kind == 0
+                && objects[target.0].symbols[target.1].kind == 0
+                && objects[previous.0].symbols[previous.1].index == objects[target.0].symbols[target.1].index;
+            ensure!(previous == target || same_body, "conflicting export name: {}", entry.key());
+        }
+    }
+    Ok(())
+}
+
 pub fn function_signature_is(objects: &[Object<'_>], r: Ref, params: &[u32]) -> Result<bool> {
     let ty = objects[r.0].type_info.function(function_type_index(objects, r)?)?;
     Ok(ty.params() == params && ty.results().is_empty())
