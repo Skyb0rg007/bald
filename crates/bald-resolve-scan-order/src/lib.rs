@@ -90,7 +90,9 @@ impl ScanOrder {
 
     /// [`Self::blocks`] for a reference from the shared library `referrer`.
     pub fn blocks_from_dso(&self, provider: usize, referrer: usize) -> bool {
-        (self.skip_backward || self.skip_backward_from_dsos) && self.backward(provider, referrer)
+        (self.skip_backward || self.skip_backward_from_dsos)
+            && self.backward(provider, referrer)
+            && !self.rescanned_at_end(provider)
     }
 
     pub fn keep_commons(&mut self) {
@@ -321,7 +323,7 @@ mod tests {
 
     #[test]
     fn plugin_archive_frontier_allows_regular_rescan_without_opening_other_archives() {
-        let order = ScanOrder {
+        let mut order = ScanOrder {
             rank: vec![2, 4, 6],
             read_until: Some(vec![2, u32::MAX, 6]),
             explicit_groups: Vec::new(),
@@ -336,6 +338,12 @@ mod tests {
         assert!(order.blocks(0, 2), "an earlier unrescanned archive stays closed");
         assert!(order.rescanned_at_end(1));
         assert!(!order.rescanned_at_end(0));
+        assert!(!order.blocks_from_dso(1, 2), "the plugin also revisits shared-library references");
+        assert!(order.blocks_from_dso(0, 2));
+        order.skip_backward = false;
+        order.skip_backward_from_dsos = true;
+        assert!(!order.blocks_from_dso(1, 2), "shared-output undefined policy must not close the plugin frontier");
+        assert!(order.blocks_from_dso(0, 2), "ordinary shared-output backward references stay blocked");
     }
 
     #[test]
