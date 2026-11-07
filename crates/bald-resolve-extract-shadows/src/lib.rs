@@ -22,6 +22,8 @@ use std::ops::Range;
 /// does bald. Keyed by table entry, valued by the first such input's index.
 #[derive(Clone, Default)]
 pub struct DsoShadows {
+    /// Replayed original IR facts: bit 1 marks a settled definition, bit 2 a weak reference.
+    pub original_ir: FxHashMap<usize, u8>,
     pub plugin_inputs: FxHashSet<usize>,
     /// Native references embedded beside IR still carry ordinary reference flags.
     native_plugin_references: FxHashSet<(usize, usize)>,
@@ -225,7 +227,8 @@ impl DsoShadows {
     /// A command-line root cannot activate a conditional shared definition.
     /// Active shared providers and regular definitions retain ordinary order.
     pub fn hides_root(&self, entry: &QueueEntry<'_>, order: &ScanOrder) -> bool {
-        self.first.get(&entry.entry.key()).is_some_and(|&input| read_first(order, input, entry, 0))
+        self.original_ir.get(&entry.entry.key()).is_some_and(|bits| bits & 1 != 0)
+            || self.first.get(&entry.entry.key()).is_some_and(|&input| read_first(order, input, entry, 0))
             || self.after_group.get(&entry.entry.key()).is_some_and(|&boundary| entry.target() > boundary)
     }
 

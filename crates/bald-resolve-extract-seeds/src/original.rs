@@ -1,4 +1,4 @@
-//! LLD keeps initial IR binding history after replacing the IR with native code.
+//! Keep settled IR binding history after replacing the IR with native code.
 use crate::FileSeed;
 use bald_input_name::NameHashKeys;
 use bald_resolve_lazy_table::LazyTable;
@@ -12,7 +12,7 @@ pub fn preserve(
     seeds: &mut [FileSeed<'_, '_>],
     definitions: &[(Vec<u8>, u8)],
     weak: &[Vec<u8>],
-) {
+) -> FxHashMap<usize, u8> {
     let mut matched: FxHashMap<usize, u8> = FxHashMap::default();
     for (name, _) in definitions {
         if let Some(entry) = lazy.entry_by_name(keys, name) {
@@ -25,7 +25,7 @@ pub fn preserve(
         }
     }
     if matched.is_empty() {
-        return;
+        return matched;
     }
     for seed in seeds {
         let (mut index, mut kept) = (0, 0);
@@ -44,4 +44,5 @@ pub fn preserve(
             seed.names.truncate(kept);
         }
     }
+    matched
 }

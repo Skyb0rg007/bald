@@ -197,7 +197,18 @@ fn original_ir_history_blocks_only_named_lazy_demands_and_shared_strength() {
     ] {
         let mut seeds = collect_eager_seeds(keys, &files, &table, &|_| None, false, true, (None, &Names::default()));
         assert!(seeds[0].names.contains(&b"target".as_slice()));
-        bald_resolve_extract_seeds::original::preserve(keys, &table, &mut seeds, &definitions, &weak);
+        let history = bald_resolve_extract_seeds::original::preserve(keys, &table, &mut seeds, &definitions, &weak);
+        let mut shadows = bald_resolve_extract_shadows::DsoShadows::default();
+        shadows.original_ir = history;
+        for name in names {
+            let target = table.entry_by_name(keys, name).unwrap();
+            let root = bald_resolve_extract_queue::QueueEntry::new(&table, target, false);
+            assert_eq!(
+                shadows.hides_root(&root, table.order()),
+                definitions.iter().any(|(defined, _)| defined.as_slice() == name),
+                "only a settled definition suppresses the command-line root {name:?}"
+            );
+        }
         let blocks = definitions.iter().any(|(name, _)| name == b"target") || !weak.is_empty() && weak[0] == b"target";
         assert_eq!(seeds[0].names.contains(&b"target".as_slice()), !blocks);
         assert_eq!(

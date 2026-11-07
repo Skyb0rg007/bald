@@ -176,15 +176,17 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
         }
     }
-    if let Some(ir) = lto.ir {
+    let original_ir = if let Some(ir) = lto.ir {
         bald_resolve_extract_seeds::original::preserve(
             name_hash_keys,
             &lazy,
             &mut file_seeds,
             &ir.definitions,
             &ir.weak_undefined,
-        );
-    }
+        )
+    } else {
+        Default::default()
+    };
     let mut group_libraries =
         crate::group_libraries::Libraries::new(name_hash_keys, files, &file_seeds, &lazy, &live, &mut scan);
     if let Some(scan) = &mut scan {
@@ -204,6 +206,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         (lto.start..lto.start + lto.count, lto.references),
         &rename,
     );
+    if !undefined.is_empty() {
+        shadows.original_ir = original_ir;
+    }
     shadows.first_read_libraries.extend(
         group_libraries
             .passes
