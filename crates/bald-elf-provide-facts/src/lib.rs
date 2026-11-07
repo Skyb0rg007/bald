@@ -26,10 +26,26 @@ pub fn record(
     else {
         return;
     };
-    let effective: FxHashSet<_> =
-        script.effective_assignments().filter(|a| a.provide && bound(&a.name)).map(|a| a.id).collect();
-    let explicit: FxHashSet<_> =
-        script.effective_assignments().filter(|a| !a.provide && bound(&a.name)).map(|a| a.name.as_bytes()).collect();
+    // These sets only distinguish reserved default-script names at positional
+    // providers. Ordinary user defaults cannot observe either classification.
+    let mut bound_before = false;
+    let mut bound_after = false;
+    for provider in positions.iter().filter(|provider| bound(&provider.name)) {
+        match provider.phase {
+            ProvidePhase::BeforeDefault => bound_before = true,
+            ProvidePhase::AfterDefault => bound_after = true,
+        }
+    }
+    let (mut effective, mut explicit) = (FxHashSet::default(), FxHashSet::default());
+    if bound_before || bound_after {
+        for assignment in script.effective_assignments().filter(|assignment| bound(&assignment.name)) {
+            if assignment.provide && bound_after {
+                effective.insert(assignment.id);
+            } else if !assignment.provide && bound_before {
+                explicit.insert(assignment.name.as_bytes());
+            }
+        }
+    }
     let grouped = args
         .elf
         .script
@@ -106,10 +122,17 @@ pub fn record(
         sort(prepared);
         return;
     }
-    let mut operands: FxHashMap<_, _> = candidates().map(|provider| (provider.assignment, None)).collect();
-    for assignment in script.effective_assignments().filter(|assignment| assignment.provide) {
-        if let Some(operands) = operands.get_mut(&assignment.id) {
-            *operands = positional::arithmetic_reads(&assignment.expr);
+    // Readiness adds only dynamic-retention events. Without a shared LHS
+    // definition, the existing activation/reference facts are sufficient.
+    let mut operands: FxHashMap<_, _> = candidates()
+        .filter(|provider| prepared.dsos.iter().any(|dso| dso.definition(&provider.name).is_some()))
+        .map(|provider| (provider.assignment, None))
+        .collect();
+    if !operands.is_empty() {
+        for assignment in script.effective_assignments().filter(|assignment| assignment.provide) {
+            if let Some(operands) = operands.get_mut(&assignment.id) {
+                *operands = positional::arithmetic_reads(&assignment.expr);
+            }
         }
     }
     let queries: FxHashSet<&[u8]> = candidates()

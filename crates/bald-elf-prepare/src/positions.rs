@@ -1,10 +1,10 @@
 //! Keep positional assignments attached to the inputs an LTO pass retains.
 use bald_input_types::RawInput;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 type Identity = (u8, usize, u32, usize);
 fn identities<'a>(inputs: &'a [RawInput<'_>]) -> impl Iterator<Item = Identity> + 'a {
-    let mut occurrences = HashMap::new();
+    let mut occurrences = FxHashMap::default();
     inputs.iter().map(move |input| {
         // Binding rewrites retain source names and ranks while replacing parse records.
         let key = match input {
@@ -30,7 +30,7 @@ pub(super) fn remap<'a>(
     positions: impl IntoIterator<Item = &'a mut usize>,
     generated: (usize, usize),
 ) {
-    let indices: HashMap<_, _> = identities(inputs).enumerate().map(|(i, identity)| (identity, i)).collect();
+    let indices: FxHashMap<_, _> = identities(inputs).enumerate().map(|(i, identity)| (identity, i)).collect();
     let mut boundaries = vec![inputs.len(); original.len() + 1];
     for (index, key) in original.iter().enumerate().rev() {
         boundaries[index] = indices

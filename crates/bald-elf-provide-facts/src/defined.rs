@@ -68,9 +68,12 @@ pub fn record(
         let mut first = rustc_hash::FxHashMap::<Vec<u8>, usize>::default();
         for (file, &at) in prepared.files.iter().zip(&prepared.file_indices).filter(|_| !queried.is_empty()) {
             for (i, sym) in file.symbols.iter().enumerate().skip(file.first_global) {
+                if file.sym_shndx(i) != 0 {
+                    continue;
+                }
                 let raw = file.sym_name(sym);
                 let name = renames.get(raw).map_or(raw, Vec::as_slice);
-                if file.sym_shndx(i) == 0 && queried.contains(name) {
+                if queried.contains(name) {
                     first.entry(name.to_vec()).and_modify(|p| *p = (*p).min(at)).or_insert(at);
                 }
             }
