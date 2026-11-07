@@ -2,7 +2,6 @@ use bald_dynamic::SharedObject;
 use bald_input_name::NameHashKeys;
 use bald_resolve_types::name_confirm;
 use rayon::prelude::*;
-
 pub(super) fn selected(total: usize, largest: usize) -> bool {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
@@ -31,7 +30,6 @@ pub(super) fn selected(total: usize, largest: usize) -> bool {
         false
     }
 }
-
 #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
 fn class(
     total: usize,
@@ -48,7 +46,6 @@ fn class(
         && inherited == Some(8)
         && cache.is_some_and(|bytes| (16 << 20..=32 << 20).contains(&bytes))
 }
-
 // Keep parallel machinery off the ordinary small-library path. Both collects
 // are indexed: serial insertion sees precisely the original library/key order.
 #[inline(never)]
@@ -61,7 +58,6 @@ pub(super) fn hashes(keys: &NameHashKeys, libraries: &[&SharedObject<'_>]) -> Ve
         })
         .collect()
 }
-
 #[cfg(test)]
 mod tests {
     #[test]

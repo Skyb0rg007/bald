@@ -5,6 +5,7 @@ use bald_args_elf::{UndefAction, Unresolved};
 use bald_resolve_types::{Definition, DynamicSource, Resolution};
 
 pub struct Policy<'a> {
+    pub lld: bool,
     pub unresolved: Unresolved,
     pub action: UndefAction,
     pub shared: bool,
@@ -44,7 +45,11 @@ pub fn check(
                     .iter()
                     .any(|symbol| symbol.is_undef() && file.sym_name(symbol) == name.as_bytes())
             })
-            .map_or("claimed IR", |file| file.name);
+            .map(|file| file.name);
+        if !policy.lld && source.is_none() {
+            continue;
+        }
+        let source = source.unwrap_or("claimed IR");
         let message = format!(
             "undefined symbol: {} (strong reference from claimed IR)\n>>> referenced by {source}",
             diagnostics.symbol(name.as_bytes())

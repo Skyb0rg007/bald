@@ -68,6 +68,107 @@ pub fn defer_replaced_ir<'link, T: ExtractionInput<'link>>(
     }
 }
 
+/// A command root beside IR demand does not bind to a DSO retained only by IR.
+/// Native first-read keepers still make that DSO an ordinary binding provider.
+pub fn command_ir_roots<'link, T: ExtractionInput<'link>>(
+    (keys, files, seeds, live): (&NameHashKeys, &[T], &[bald_resolve_extract_seeds::FileSeed<'link, '_>], &[bool]),
+    (shadows, scan): (&DsoShadows, &Option<DemandScan>),
+    (lazy, queue): (&LazyTable, &mut [QueueEntry<'_>]),
+) {
+    if lazy.order().is_lld() || !queue.iter().any(|entry| entry.early) {
+        return;
+    }
+    let ir: FxHashSet<_> = shadows
+        .plugin_inputs
+        .iter()
+        .filter(|&&input| files[input].is_plugin_input())
+        .flat_map(|&input| &seeds[input].queue)
+        .filter(|entry| !entry.local && !entry.expression)
+        .map(|entry| entry.entry.key())
+        .collect();
+    if ir.is_empty() {
+        return;
+    }
+    let roots: FxHashSet<_> = queue
+        .iter()
+        .filter(|entry| entry.early && ir.contains(&entry.entry.key()))
+        .map(|entry| entry.entry.key())
+        .collect();
+    if roots.is_empty() {
+        return;
+    }
+    if !seeds
+        .iter()
+        .any(|seed| seed.as_needed && seed.codegen_shadows.iter().any(|(entry, _)| roots.contains(&entry.key())))
+    {
+        return;
+    }
+    let providers: Vec<_> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(input, file)| {
+            let ExtractionView::Dso(dso) = file.extraction_view() else { return None };
+            let names: FxHashSet<_> = dso
+                .defs
+                .keys()
+                .filter_map(|name| lazy.entry_by_name(keys, name))
+                .map(|entry| entry.key())
+                .filter(|key| roots.contains(key))
+                .collect();
+            (!names.is_empty()).then_some((input, dso.as_needed, names))
+        })
+        .collect();
+    let libraries: Vec<_> = providers.iter().filter(|(_, needed, _)| *needed).map(|(input, _, _)| *input).collect();
+    if libraries.is_empty() {
+        return;
+    }
+    let mut native_scan = scan.clone();
+    bald_resolve_extract_demand::first_read_libraries(keys, files, &libraries, live, &mut native_scan);
+    if let Some(scan) = &mut native_scan {
+        scan.omit_ir_references();
+    }
+    let kept = bald_resolve_extract_demand::first_read_libraries(keys, files, &libraries, live, &mut native_scan);
+    for root in queue {
+        let key = root.entry.key();
+        if !root.early || !roots.contains(&key) {
+            continue;
+        }
+        let before: Vec<_> =
+            providers.iter().filter(|(input, _, names)| *input < root.target() && names.contains(&key)).collect();
+        root.local = !before.is_empty()
+            && before.iter().all(|(input, conditional, _)| {
+                *conditional && libraries.iter().position(|library| library == input).is_some_and(|i| !kept[i])
+            });
+    }
+}
+
+/// EXTERN replay observes only settled history and definitions from actual codegen inputs.
+/// Cache provenance only inside this extraction attempt, after the first applicable root.
+pub fn settled_script_roots<'a, 'link: 'a, 'table: 'a>(
+    seeds: &'a [bald_resolve_extract_seeds::FileSeed<'link, 'table>],
+    shadows: &'a DsoShadows,
+    lazy: &'table LazyTable,
+) -> impl FnMut(&QueueEntry<'table>) -> bool + 'a {
+    let mut generated = None;
+    move |entry| {
+        shadows.original_ir.get(&entry.entry.key()).is_some_and(|bits| bits & 1 != 0)
+            || entry.entry.regular_state(lazy).is_defined() && !shadows.lto_objects.is_empty() && {
+                let generated = generated.get_or_insert_with(|| {
+                    shadows
+                        .lto_objects
+                        .clone()
+                        .flat_map(|input| {
+                            seeds[input].definitions.iter().map(move |definition| definition.read_at(input))
+                        })
+                        .filter(|definition| definition.value.is_defined())
+                        .map(|definition| std::ptr::from_ref(definition.state) as usize)
+                        .collect::<FxHashSet<_>>()
+                });
+                generated.contains(&(std::ptr::from_ref(entry.entry.state(lazy)) as usize))
+            }
+    }
+}
+
 pub fn at_read<'a, 'link, T: ExtractionInput<'link>>(
     keys: &'a NameHashKeys,
     files: &'a [T],

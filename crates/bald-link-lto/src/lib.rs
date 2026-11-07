@@ -272,6 +272,9 @@ fn claim_inputs<'link: 'names, 'names>(
     for name in (symbol_options.script.iter()).flat_map(|script| script.symbol_refs()) {
         native.references.insert(name);
     }
+    for read in symbol_options.extraction.expressions.into_iter().flat_map(|plan| &plan.externs) {
+        native.references.insert(read.name.as_bytes());
+    }
     {
         native.redefined.extend(symbol_options.defsyms.iter().map(|(name, _)| name.as_bytes()));
         let aliases = symbol_options.defsym_aliases.iter();

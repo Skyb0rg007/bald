@@ -543,3 +543,59 @@ fn transferred_catalog_remaps_regular_holes_and_discards_query_state() {
     let empty: [Input<'_, '_>; 0] = [];
     assert!(snapshot.catalog().remapped(&[Some(0), None, Some(1), Some(2)]).unwrap().fresh_scan(&empty).is_none());
 }
+
+#[test]
+fn native_binding_query_keeps_ir_definitions_without_ir_reference_flags() {
+    enum QueryInput<'a> {
+        Ir(&'a [LazySym<'a>], &'a [GsymMeta]),
+        Native(&'a [LazySym<'a>], &'a [GsymMeta]),
+        Dso(&'a SharedObject<'a>),
+    }
+    impl<'a> ExtractionInput<'a> for QueryInput<'a> {
+        fn is_plugin_input(&self) -> bool {
+            matches!(self, Self::Ir(..))
+        }
+        fn extraction_view(&self) -> ExtractionView<'_, 'a> {
+            match self {
+                Self::Ir(syms, meta) | Self::Native(syms, meta) => {
+                    ExtractionView::Summary { name: "query", data: &[], syms, meta, lazy: false }
+                }
+                Self::Dso(dso) => ExtractionView::Dso(dso),
+            }
+        }
+    }
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let image = dso_image(&[LazySym::StrongDef(b"f"), LazySym::StrongDef(b"g")]);
+    let dso = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+    let ir = [LazySym::StrongUndef(b"f"), LazySym::StrongDef(b"g")];
+    let native = [LazySym::StrongUndef(b"g")];
+    let metadata: Vec<_> = [b"f".as_slice(), b"g"]
+        .into_iter()
+        .map(|name| GsymMeta {
+            h: name_bytes_hash(name),
+            c: name_confirm(keys, name),
+            len: name.len() as u32,
+            flags: 0,
+        })
+        .collect();
+    let files = [QueryInput::Ir(&ir, &metadata), QueryInput::Native(&native, &metadata[1..]), QueryInput::Dso(&dso)];
+    let mut scan = None;
+    assert_eq!(
+        bald_resolve_extract_demand::first_read_libraries(keys, &files, &[2], &[true; 3], &mut scan),
+        [true],
+        "original IR f retains the library independently of native archive binding"
+    );
+    let mut native_scan = scan.clone();
+    native_scan.as_mut().unwrap().omit_ir_references();
+    assert_eq!(
+        bald_resolve_extract_demand::first_read_libraries(keys, &files, &[2], &[true; 3], &mut native_scan),
+        [false],
+        "native g is already satisfied by the original IR definition"
+    );
+    assert_eq!(
+        bald_resolve_extract_demand::first_read_libraries(keys, &files, &[2], &[true; 3], &mut scan),
+        [true],
+        "the independent binding query must not mutate dependency retention"
+    );
+}

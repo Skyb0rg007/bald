@@ -212,7 +212,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if !shadows.plugin_inputs.is_empty() {
         held::defer_replaced_ir((name_hash_keys, files, &file_seeds, &live), (&mut shadows, &lazy, &mut scan));
     }
-    if !undefined.is_empty() {
+    if !undefined.is_empty() || expressions.is_some_and(|plan| !plan.externs.is_empty()) {
         shadows.original_ir = original_ir;
     } else {
         drop(original_ir);
@@ -502,7 +502,6 @@ struct Link<'a, 'link, 'table, T, R> {
     archive_bytes: usize,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
 }
-/// Reset lazy members and discard this attempt's explanation records before retrying extraction.
 fn forget_attempt(lazy: &LazyTable, why: Option<&mut Vec<WhyExtract<'_>>>, recorded: usize) {
     lazy.reset_states();
     if let Some(records) = why {
@@ -553,6 +552,7 @@ where
     chosen.map_walk.strong_roots(name_hash_keys, lazy, &worklist.queue);
     let mut scan = (*scan).clone();
     let source = demand_live.unwrap_or(&worklist.live);
+    held::command_ir_roots((name_hash_keys, files, file_seeds, source), (shadows, &scan), (lazy, &mut worklist.queue));
     let keep = held::at_read(name_hash_keys, files, source, &mut scan);
     chosen.map_walk.script_providers(name_hash_keys, files, lazy, rename, script, undefined.iter().chain(forced), keep);
     bald_resolve_extract_worklist::seed_definitions(chosen, file_seeds, shadows);
@@ -587,7 +587,11 @@ where
     if !chosen.lld_order() {
         drop_defined_command_line_seeds((file_seeds, shadows), &mut worklist, command_line_seeds, want_why);
     }
+    let mut settled_script = held::settled_script_roots(file_seeds, shadows, lazy);
     for seed in chosen.map_walk.script_seeds(name_hash_keys, lazy) {
+        if seed.external && settled_script(&seed.entry) {
+            continue;
+        }
         worklist.queue.push(seed.entry);
         if want_why {
             let name = storage.retain(seed.name.into_bytes());

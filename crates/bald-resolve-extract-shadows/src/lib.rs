@@ -227,6 +227,10 @@ impl DsoShadows {
     /// A command-line root cannot activate a conditional shared definition.
     /// Active shared providers and regular definitions retain ordinary order.
     pub fn hides_root(&self, entry: &QueueEntry<'_>, order: &ScanOrder) -> bool {
+        if entry.local {
+            return self.original_ir.get(&entry.entry.key()).is_some_and(|bits| bits & 1 != 0)
+                || self.regular.get(&entry.entry.key()).is_some_and(|&input| read_first(order, input, entry, 0));
+        }
         self.original_ir.get(&entry.entry.key()).is_some_and(|bits| bits & 1 != 0)
             || self.first.get(&entry.entry.key()).is_some_and(|&input| read_first(order, input, entry, 0))
             || self.after_group.get(&entry.entry.key()).is_some_and(|&boundary| entry.target() > boundary)

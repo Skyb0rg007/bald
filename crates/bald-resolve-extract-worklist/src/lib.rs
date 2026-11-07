@@ -200,8 +200,8 @@ pub fn drop_defined_command_line_seeds(
     let keep: Vec<bool> = roots
         .iter()
         .map(|entry| {
-            entry.entry.definition_state(lazy) == Definition::None
-                && !needed.contains(&entry.entry.key())
+            keeps_seed(lazy, entry)
+                && (entry.local || !needed.contains(&entry.entry.key()))
                 && !shadows.hides_root(entry, lazy.order())
         })
         .collect();

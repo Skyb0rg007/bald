@@ -6,7 +6,6 @@ use bald_input_materialize::PreParsed;
 use bald_input_types::{LoadedFile, ObjectFile, RawInput};
 use bald_resolve_extract_demand::DemandCatalog;
 use bald_resolve_extract_types::{LtoObjects, Roots, Selection, WhyExtract};
-/// Select before loading the plugin; absent IR summaries use the conservative fallback.
 pub fn select_live_raw<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[RawInput<'link>],
@@ -14,7 +13,6 @@ pub fn select_live_raw<'link>(
 ) -> Result<Option<Vec<bool>>> {
     Ok(select_raw(storage, files, roots)?.map(|selection| selection.live))
 }
-/// [`select_live_raw`], with the order the members are extracted in.
 pub fn select_raw<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[RawInput<'link>],

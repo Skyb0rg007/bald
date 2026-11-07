@@ -159,6 +159,10 @@ impl DemandCatalog {
     }
 }
 impl DemandScan {
+    /// Query native binding guarantees without discarding original IR definitions.
+    pub fn omit_ir_references(&mut self) {
+        Arc::make_mut(&mut self.seen).plugin_reference.clear();
+    }
     /// Dependency retention preserves original IR flags after archive binding settled.
     pub fn retain_ir_dependencies(&mut self) -> bool {
         if self.seen.retain_ir_dependencies || !self.seen.weak_replaced_ir() {

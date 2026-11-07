@@ -540,6 +540,7 @@ pub fn run<'link>(
         bald_gc_start_stop::unbind_unprovided_markers(&mut resolution, dsos);
     }
     let policy = bald_elf_lto_diagnostics::Policy {
+        lld: resolve.symbols.ld_lld,
         unresolved: resolve.unresolved,
         action: resolve.undef_action,
         shared: resolve.shared,

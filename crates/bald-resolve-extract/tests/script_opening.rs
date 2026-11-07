@@ -402,3 +402,73 @@ fn completed_original_ir_demand_seeds_the_gnu_rescan_after_codegen_removes_its_r
     let selected = select_live_pipelined(&storage, &native, roots, None, None, None).unwrap();
     assert_eq!(selected.live, [true, true], "verified original GNU demand survives backend elimination");
 }
+
+#[test]
+fn extern_replay_keeps_an_original_ir_definition_settled_after_codegen() {
+    use bald_resolve_extract_types::LtoObjects;
+    for retained_body in [false, true] {
+        for settled in [false, true] {
+            for codegen_span in [false, true] {
+                let storage = LinkStorage::new();
+                let definition = [LazySym::StrongDef(b"registration"), LazySym::StrongDef(b"secondary")];
+                let generated = if retained_body { &definition[..] } else { &[][..] };
+                let images = [
+                    script_opening_fixture::image(generated),
+                    script_opening_fixture::image(&definition),
+                    script_opening_fixture::image(&[]),
+                ];
+                let units: Vec<_> = images
+                    .iter()
+                    .enumerate()
+                    .map(|(index, data)| LtoUnit {
+                        has_object_only: false,
+                        name: if index == 1 { "libfallback.a(member)" } else { "generated.o" },
+                        data,
+                        syms: Some(if index == 0 {
+                            generated
+                        } else if index == 1 {
+                            &definition
+                        } else {
+                            &[]
+                        }),
+                        meta: &[],
+                        lazy: index == 1,
+                        archive_name_len: if index == 1 { 13 } else { 0 },
+                        archive_offset: None,
+                        rank: 0,
+                        grouped: false.into(),
+                    })
+                    .collect();
+                let native = materialize_raw(&storage, units.iter().map(RawInput::Lto).collect(), false).unwrap();
+                let mut completed = Default::default();
+                let _ = LtoObjects { ir: Some(&completed), ..Default::default() };
+                if settled {
+                    completed.definitions.extend([(b"registration".to_vec(), 0), (b"secondary".to_vec(), 0)]);
+                }
+                let plan = Plan {
+                    externs: ["registration", "secondary"]
+                        .into_iter()
+                        .map(|name| Read { name: name.into(), position: 0, scan_position: 0 })
+                        .collect(),
+                    ..Default::default()
+                };
+                let roots = Roots {
+                    expressions: Some(&plan),
+                    lto: LtoObjects {
+                        ir: Some(&completed),
+                        start: if codegen_span { 0 } else { 2 },
+                        count: 1,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let selected = select_live_pipelined(&storage, &native, roots, None, None, None).unwrap();
+                assert_eq!(
+                    selected.live,
+                    [true, !settled && !(retained_body && codegen_span), true],
+                    "retained body={retained_body}, settled={settled}"
+                );
+            }
+        }
+    }
+}

@@ -66,10 +66,10 @@ where
                 .extend(seed.codegen_shadows.iter().filter(|(_, alias)| *alias).map(|(entry, _)| (entry.key(), index)));
         }
     }
-    if (shadows.first.is_empty() && shadows.needed.is_empty()) || lto_objects.is_empty() {
+    shadows.lto_objects = lto_objects;
+    if (shadows.first.is_empty() && shadows.needed.is_empty()) || shadows.lto_objects.is_empty() {
         return shadows;
     }
-    shadows.lto_objects = lto_objects;
     for name in lto_references {
         let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
         if let Some(entry) = lazy.entry_by_name(name_hash_keys, name) {
