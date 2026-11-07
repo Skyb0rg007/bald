@@ -398,7 +398,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
                 outsecs,
                 order,
                 arch,
-                (base, empty_data_alignment, empty_data_skew),
+                (base, empty_data_alignment, empty_data_skew, bss.map_or(1, |section| section.align)),
             )
         })
         .flatten();

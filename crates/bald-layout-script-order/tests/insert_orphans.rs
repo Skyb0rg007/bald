@@ -43,7 +43,8 @@ fn gnu_after_data_keeps_orphans_before_insert_and_default_bounds() {
             outputs.secs[id].addr = 0x1000 + index as u64 * 8;
             outputs.secs[id].size = 8;
         }
-        let bounds = bounds::evaluate(Some(&script), &outputs.secs, &order, Arch::X86_64, (0x1000, 1, false)).unwrap();
+        let bounds =
+            bounds::evaluate(Some(&script), &outputs.secs, &order, Arch::X86_64, (0x1000, 1, false, 1)).unwrap();
         let expected_start = 0x1000 + (count + 2) * 8;
         assert_eq!(bounds.file, expected_start);
         assert_eq!(bounds.bss, expected_start);

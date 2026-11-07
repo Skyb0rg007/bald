@@ -36,7 +36,7 @@ fn main() {
             black_box(&outputs.secs),
             black_box(&order),
             Arch::X86_64,
-            (0x400000, 4096, true),
+            (0x400000, 4096, true, 1),
         ));
     }
     println!("{count},{iterations},{}", start.elapsed().as_nanos());

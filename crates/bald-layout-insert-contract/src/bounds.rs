@@ -38,7 +38,7 @@ pub fn evaluate(
     outputs: &[OutputSection],
     order: &[OutputSectionId],
     arch: Arch,
-    (base, alignment, skew): (u64, u64, bool),
+    (base, alignment, skew, bss_alignment): (u64, u64, bool, u64),
 ) -> Option<Box<Bounds>> {
     let script = script.filter(|script| {
         !script.lld && !script.owns_addresses() && script.inserts.iter().any(|insert| !insert.section.is_empty())
@@ -56,6 +56,9 @@ pub fn evaluate(
     let mut previous: [Option<(u32, OutputSectionId)>; 5] = [None; 5];
     let mut values = [base; 5];
     let mut next_bss: Option<(u32, u64)> = None;
+    // The final order omits dropped .bss, but its input alignment remains
+    // visible to s390x's ALIGNOF(NEXT_SECTION) before __bss_start.
+    let bss_alignment = if arch == Arch::S390x { bss_alignment.max(2) } else { 1 };
     // Compute every statement cursor together. Each output's INSERT ancestry
     // is resolved once, with no temporary event allocation or repeated scans.
     for &id in order {
@@ -94,7 +97,7 @@ pub fn evaluate(
             values[i] = value.next_multiple_of(alignment.max(1)) + if skew { value % alignment.max(1) } else { 0 };
         }
     }
-    values[1] = values[1].next_multiple_of(next_bss.map_or(1, |(_, align)| align));
+    values[1] = values[1].next_multiple_of(next_bss.map_or(bss_alignment, |(_, align)| align.max(bss_alignment)));
     if arch == Arch::S390x {
         // s390x aligns dot before assigning _edata, after trailing INSERTs.
         values[0] = values[0].next_multiple_of(2);
@@ -141,15 +144,19 @@ pub fn replay_assignments(
     let bss = r(if arch.is_riscv() { b".sbss".as_slice() } else { b".bss".as_slice() }) + 1;
     let queries = [
         (&[b"_edata".as_slice(), b"edata"][..], file, if arch == Arch::S390x { 2 } else { 1 }),
-        (&[b"__bss_start".as_slice(), b"__bss_start__"][..], bss, 1),
+        (&[b"__bss_start".as_slice(), b"__bss_start__"][..], bss, if arch == Arch::S390x { 2 } else { 1 }),
         (&[b"__SDATA_BEGIN__".as_slice()][..], r(b".sdata") + 1, 1),
         (&[b"__bss_end__".as_slice(), b"_bss_end__"][..], r(b".bss") + 3, arch.word_size()),
         (&[b"_end".as_slice(), b"end", b"__end__", b"__BSS_END__"][..], r(b".ldata") + 4, arch.word_size()),
     ];
     let mut cursors = [(start, dot); 5];
     let mut next_bss: Option<(u32, u64)> = None;
+    let mut bss_alignment = if arch == Arch::S390x { 2 } else { 1 };
     for &id in order {
         let output = &outputs[id];
+        if arch == Arch::S390x && output.name.as_ref() == b".bss" {
+            bss_alignment = bss_alignment.max(output.align);
+        }
         if output.flags & SHF_ALLOC == 0 || output.size == 0 || output.is_nobits() && output.flags & SHF_TLS != 0 {
             continue;
         }
@@ -173,7 +180,8 @@ pub fn replay_assignments(
         if key < u32::from(DATA_START_ORDER) * 4 && cutoff >= r(b".data") {
             value = value.next_multiple_of(page.max(1)) + if skew { value % page.max(1) } else { 0 };
         }
-        let align = if index == 1 { next_bss.map_or(1, |(_, align)| align) } else { align };
+        let align =
+            if index == 1 { next_bss.map_or(bss_alignment, |(_, next)| next.max(bss_alignment)) } else { align };
         let value = value.next_multiple_of(align);
         for &name in names {
             if name[0] == b'_' || !script.effective_assignments().any(|a| a.name.as_bytes() == name) {

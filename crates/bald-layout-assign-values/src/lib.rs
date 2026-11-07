@@ -232,8 +232,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .get(b".bss".as_slice())
                         .map(|id| &self.layout.sections.outsecs[*id])
                         .filter(|section| section.size != 0)
-                        .map_or(self.prep.bss_start, |section| section.addr + section.size);
-                    return Ok(stop.next_multiple_of(self.prep.arch.word_size()));
+                        // The alignment command lives inside .bss. A dropped
+                        // empty description leaves the outer cursor unchanged.
+                        .map_or(self.prep.bss_start, |section| {
+                            (section.addr + section.size).next_multiple_of(self.prep.arch.word_size())
+                        });
+                    return Ok(stop);
                 }
                 _ => {}
             }
