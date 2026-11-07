@@ -913,6 +913,10 @@ pub struct SymbolLayout<'link> {
     /// Per-symbol merge/discard facts from `bald_input_types::symbol_flags`.
     /// One byte per symbol, computed during value assignment.
     pub symbol_flags: Vec<&'link [u8]>,
+    /// A thunk-planning layout left the locals of inputs that
+    /// `bald_layout_local_value::eligible` admits unvalued (and their flags
+    /// zero): ask `bald_layout_local_value::value` for them.
+    pub lazy_locals: bool,
 }
 
 /// A synthetic metadata section and the payload reserved for it. Keeping the two in one value makes

@@ -24,6 +24,7 @@ bald-ppc64-calls = { path = "../bald-ppc64-calls" }
 bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-veneer-bins = { path = "../bald-veneer-bins" }
+bald-layout-local-value = { path = "../bald-layout-local-value" }
 rayon.workspace = true
 
 [lints]

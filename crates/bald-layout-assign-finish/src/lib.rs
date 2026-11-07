@@ -407,7 +407,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             filler,
             incremental,
         },
-        symbols: SymbolLayout { values, symtab, symbol_flags },
+        symbols: SymbolLayout { values, symtab, symbol_flags, lazy_locals: false },
         metadata,
     })
 }

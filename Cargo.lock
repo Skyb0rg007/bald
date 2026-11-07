@@ -4796,6 +4796,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-assign-symbols",
+ "bald-layout-local-value",
  "bald-layout-placement",
  "bald-parallel-write",
  "bald-rayon",
@@ -6091,6 +6092,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-local-value"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-assign-symbols",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+]
+
+[[package]]
 name = "bald-layout-mbind"
 version = "1.0.0"
 dependencies = [
@@ -6947,6 +6960,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-ppc64",
  "bald-elf-types",
+ "bald-layout-local-value",
  "bald-layout-types",
  "bald-ppc64-calls",
  "bald-reloc-scan-ppc32",
@@ -16314,6 +16328,7 @@ dependencies = [
  "bald-got-types",
  "bald-id",
  "bald-input-types",
+ "bald-layout-local-value",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",

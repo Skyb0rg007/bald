@@ -562,6 +562,8 @@ fn island_build<'link>(
 /// A layout only planned from needs no symbol tables.
 fn assign_options<'a>(plan: &LayoutPlan<'a, '_>, strip: bool) -> bald_layout_assign::AssignOptions<'a> {
     bald_layout_assign::AssignOptions {
+        // AArch64 thunk planning asks only branch targets' local values.
+        lazy_local_values: strip && plan.retry.arch.is_aarch64(),
         strip_all: plan.build_options.assign.strip_all || strip,
         ..plan.build_options.assign
     }
@@ -974,6 +976,8 @@ fn finish<'link>(
         }
     }
     bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);
+    let lazy_locals = assign.lazy_local_values && deletions.is_empty();
+    let assign = bald_layout_assign::AssignOptions { lazy_local_values: lazy_locals, ..assign };
     let mut layout = assign_addresses(
         bald_layout_assign::AssignInputs {
             cache: cache.read(),
@@ -990,5 +994,6 @@ fn finish<'link>(
         shape,
     )?;
     layout.relocations.jump_sites = jump_sites;
+    layout.symbols.lazy_locals = lazy_locals;
     Ok(layout)
 }

@@ -26,7 +26,6 @@ use bald_layout_dyn::DynShape;
 use bald_layout_placement::Deletions;
 use bald_layout_types::{CopyRelocation, Layout, SymChunk};
 use bald_resolve_types::{Definition, Resolution};
-use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 #[derive(Clone, Copy)]
 pub struct AssignOptions<'a> {
@@ -43,6 +42,8 @@ pub struct AssignOptions<'a> {
     pub unique_locals: bool,
     pub retain_symbols: Option<&'a [Vec<u8>]>,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    /// A thunk-planning layout: value eligible locals on demand.
+    pub lazy_local_values: bool,
 }
 pub struct AssignInputs<'a, 'link> {
     pub cache: bald_input_cache_state::CacheRead<'link>,
@@ -426,18 +427,14 @@ pub fn assign_addresses<'link>(
             )?)
         }
     } else {
-        // The only failure is malformed input. Keep Result off Rayon's
-        // per-item plumbing and publish the rare error through one slot.
-        let val_err = std::sync::Mutex::new(None);
-        resolution.globals.par_iter_mut().with_min_len(symbols_per_task).enumerate().for_each(|(index, global)| {
-            if let Err(error) = resolve_context.resolve_general(index, global) {
-                *val_err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
-            }
-        });
-        let validation_error = val_err.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(error) = validation_error {
-            return Err(error);
-        }
+        // No records, but the same staged prefetches: each global's defining
+        // symbol and its placement are scattered, cold reads.
+        collect_global_records(
+            &mut resolution.globals,
+            symbols_per_task,
+            |index, global| resolve_context.resolve_general(index, global).map(|_| None::<()>),
+            |global, stage| resolve_context.prefetch(global, stage),
+        )?;
         GlobalRecords::General(Vec::new())
     };
     bald_layout_assign_records::finish_records(&mut global_records, resolution, &resolve_context);
@@ -611,6 +608,7 @@ pub fn assign_addresses<'link>(
         deletions: &deletions,
         retain: retain_set.as_ref(),
         folded,
+        lazy_locals: options.lazy_local_values,
     };
     let ((global_syms, mut global_origins, local_globals), per_file) = rayon::join(
         || {

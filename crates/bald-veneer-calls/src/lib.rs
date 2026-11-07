@@ -40,6 +40,9 @@ pub struct VeneerLayout<'view, 'link> {
     /// target (see `bald-veneer-pads`).
     pub bti: bool,
     pub lld: bool,
+    /// A planning layout that left eligible locals unvalued (see
+    /// `bald_layout_types::SymbolLayout::lazy_locals`).
+    pub lazy_locals: Option<bald_layout_local_value::LocalLayout<'view, 'link>>,
 }
 
 impl VeneerLayout<'_, '_> {
@@ -435,6 +438,35 @@ pub fn file_calls(
     Ok(())
 }
 
+/// Symbol `sym` of file `file_idx`'s value, as assigned, or `None` while
+/// deferred. A planning layout that left an eligible input unvalued
+/// (`lazy_locals`) answers from its tables: a local is never deferred, and a
+/// global's value is its resolved one, deferred only as a zero-valued
+/// deferred undefined.
+#[inline]
+fn symbol_value(layout: VeneerLayout<'_, '_>, obj: &FileRef, file_idx: usize, sym: usize) -> Option<u64> {
+    let lazy = match (layout.lazy_locals, layout.resolution) {
+        (Some(locals), Some(resolution)) if bald_layout_local_value::eligible(obj) && sym < obj.symbols.len() => {
+            Some(if sym < obj.first_global {
+                Some(bald_layout_local_value::value(locals, file_idx, obj, sym))
+            } else {
+                let global = &resolution.globals[resolution.file_globals[file_idx][sym - obj.first_global].index()];
+                let deferred = global.value.resolved_value() == 0 && matches!(global.def, Definition::DeferredUndef);
+                (!deferred).then(|| global.value.resolved_value())
+            })
+        }
+        _ => None,
+    };
+    let stored = || layout.values[file_idx].get(sym)?.get(layout.symbol_flags[file_idx][sym]);
+    match lazy {
+        Some(value) => {
+            debug_assert!(!cfg!(debug_assertions) || value == stored());
+            value
+        }
+        None => stored(),
+    }
+}
+
 /// Where an aarch64 branch of file `file_idx` to its symbol `sym` lands,
 /// including the addend when routed through a PLT entry. Low bits are reserved
 /// for veneer tags, so normalize the instruction address before tagging it.
@@ -449,12 +481,12 @@ pub fn aarch64_target(
 ) -> Option<u64> {
     if let Some(shared_plt) = layout.shared_plt
         && sym >= obj.first_global
-        && layout.values[file_idx].get(sym)?.get(layout.symbol_flags[file_idx][sym]).is_some()
+        && symbol_value(layout, obj, file_idx, sym).is_some()
         && let Some(entry) = shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
     {
         return Some(entry.wrapping_add_signed(addend) & !3);
     }
-    let value = layout.values[file_idx].get(sym)?.get(layout.symbol_flags[file_idx][sym])?;
+    let value = symbol_value(layout, obj, file_idx, sym)?;
     if value == 0
         && sym >= obj.first_global
         && obj.sections.get(section)?.sh_flags & SHF_EXECINSTR != 0
