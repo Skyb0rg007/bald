@@ -163,8 +163,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                 bald_resolve_extract_types::demand::plugin_references(&mut seed.demand_hits);
             }
         }
+        // Original IR demand still drives GNU archive rescans after codegen.
+        // Keep it separate from generated ELF bindings; settled providers are pruned below.
         let seed = &mut file_seeds[lto.start];
-        for name in if ld_lld || lto.rescan_original { lto.undefined } else { &[] } {
+        for name in lto.undefined {
             let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
             if let Some(target) = lazy.entry_by_name(name_hash_keys, name)
                 && (ld_lld || files[lazy.pick(target, lto.start).index()].read_until() == u32::MAX)

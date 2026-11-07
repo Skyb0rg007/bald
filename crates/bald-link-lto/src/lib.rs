@@ -800,6 +800,7 @@ pub fn run<'link: 'options, 'options>(
         setup.gcc_wrapper = None;
         setup.resolution_file = None;
     }
+    let strong = options.symbols.extraction.ld_lld.then(|| lto_undefined.iter().copied().collect()).unwrap_or_default();
     let mut out = integrate_generated(
         input_context,
         kept,
@@ -807,7 +808,7 @@ pub fn run<'link: 'options, 'options>(
         generated,
         (options.plugin.kind, report_names.as_ref().map(|names| (options.plugin.output, names))),
         options.libraries,
-        (options.symbols.wrap, &lto_undefined.iter().copied().collect(), &gcc_objects),
+        (options.symbols.wrap, &strong, &gcc_objects),
     )?;
     let (start, restored) = bald_link_lto_generated::pending_fat::restore(
         storage,
