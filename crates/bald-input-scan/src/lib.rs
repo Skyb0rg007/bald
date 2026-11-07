@@ -15,7 +15,7 @@ use bald_llvm_irsymtab::SymbolKind;
 use bald_parallel_write::{assume_init_prefix, prefetch_read};
 
 /// Section headers ahead of the member scan whose names are fetched.
-const SECTION_NAME_AHEAD: usize = 4;
+const SECTION_NAME_AHEAD: usize = 16;
 
 pub fn is_bitcode(data: &[u8]) -> bool {
     data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
