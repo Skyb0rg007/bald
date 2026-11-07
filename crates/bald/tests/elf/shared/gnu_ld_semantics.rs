@@ -15,6 +15,78 @@ fn run_here(t: &TestDir, program: &str) -> String {
 }
 
 #[test]
+fn gnu_export_nominations_match_across_worker_counts() {
+    if !elf_x86_64_host() || !glibc_static_available() {
+        return;
+    }
+    let t = TestDir::new();
+    for name in ["one", "two"] {
+        write(
+            &t,
+            &format!("{name}.c"),
+            &format!(
+                "extern int keep, duplicate; extern int absent(void) __attribute__((weak));\n\
+                 int live_{name}(void) {{ return keep + duplicate + (absent ? absent() : 0); }}\n"
+            ),
+        );
+        output_ok(
+            Command::new("gcc").current_dir(t.dir.path()).args([
+                "-shared",
+                "-fPIC",
+                &format!("{name}.c"),
+                "-o",
+                &format!("lib{name}.so"),
+            ]),
+            "build duplicate DSO nominations",
+        );
+    }
+    write(&t, "drop.c", "extern int discard; int unused(void) { return discard; }\n");
+    output_ok(
+        Command::new("gcc").current_dir(t.dir.path()).args(["-shared", "-fPIC", "drop.c", "-o", "libdrop.so"]),
+        "build dropped DSO nomination",
+    );
+    write(
+        &t,
+        "main.c",
+        "int keep_impl = 19; __asm__(\".symver keep_impl,keep@@V1\");\n\
+         int duplicate = 23, discard = 99; int live_one(void); int live_two(void);\n\
+         int main(void) { return live_one() != 42 || live_two() != 42; }\n",
+    );
+    write(&t, "versions.map", "V1 { };\n");
+    output_ok(Command::new("gcc").current_dir(t.dir.path()).args(["-c", "main.c", "-o", "main.o"]), "main object");
+    let mut expected = None;
+    for threads in ["--threads=1", "--threads=2"] {
+        output_ok(
+            personality_driver(&t, "gcc", false).env("BALD_CACHE", "0").current_dir(t.dir.path()).args([
+                "main.o",
+                "-Wl,--as-needed",
+                "./libone.so",
+                "./libtwo.so",
+                "./libdrop.so",
+                "-Wl,--version-script=versions.map",
+                &format!("-Wl,--no-fork,{threads}"),
+                "-o",
+                "nominations",
+            ]),
+            "GNU nominations across worker counts",
+        );
+        let image = t.path("nominations");
+        let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
+        assert!(dynsym_defines(&symbols, "keep@@V1"), "{symbols}");
+        assert!(dynsym_defines(&symbols, "duplicate"), "{symbols}");
+        assert!(!dynsym_defines(&symbols, "discard"), "{symbols}");
+        assert!(!readelf_stdout(&["-d"], &image).contains("libdrop.so"));
+        assert_eq!(run_here(&t, "nominations"), "");
+        let bytes = std::fs::read(image).unwrap();
+        if let Some(expected) = &expected {
+            assert_eq!(expected, &bytes);
+        } else {
+            expected = Some(bytes);
+        }
+    }
+}
+
+#[test]
 fn preinit_arrays_run_in_executables_and_are_refused_in_libraries() {
     if !elf_x86_64_host() {
         return;
