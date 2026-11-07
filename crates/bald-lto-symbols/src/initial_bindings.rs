@@ -1,9 +1,22 @@
 //! Keep GNU's initial IR provider when replaying generated native references.
 use bald_input_types::RawInput;
-use rustc_hash::FxHashSet;
+use bald_lto_abi::LDPK_UNDEF;
+use bald_lto_resolution::ClaimedFile;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[cold]
 pub fn preserve(inputs: &mut [RawInput<'_>], references: &[&[u8]]) {
+    preserve_at(inputs, references, None);
+}
+
+/// Input positions distinguish a pending default alias read after IR from
+/// an earlier DSO that codegen must not reopen retroactively.
+#[cold]
+pub fn preserve_at<'link>(
+    inputs: &mut [RawInput<'link>],
+    references: &[&[u8]],
+    order: Option<(&[usize], Option<&[usize]>, &[ClaimedFile<'link>])>,
+) {
     if references.is_empty() {
         return;
     }
@@ -13,16 +26,49 @@ pub fn preserve(inputs: &mut [RawInput<'_>], references: &[&[u8]]) {
     // Backend-added calls are absent from `references` and keep their rescan.
     let mut original = None;
     let mut providers = Vec::new();
-    for input in inputs.iter_mut() {
+    let mut first_ir: Option<FxHashMap<&[u8], usize>> = None;
+    for (index, input) in inputs.iter_mut().enumerate() {
         match input {
             RawInput::Dso(dso) if dso.as_needed => {
                 let original = original.get_or_insert_with(|| references.iter().copied().collect::<FxHashSet<_>>());
+                let mut remove = |name: &[u8], symbol: &bald_dynamic::DsoSym<'_>| {
+                    if !original.contains(name) {
+                        return false;
+                    }
+                    if symbol.version.is_some()
+                        && !name.contains(&b'@')
+                        && let Some((positions, ranks, claimed)) = order
+                    {
+                        let rank = |position: usize| ranks.map_or(position, |ranks| ranks[position]);
+                        let first = first_ir.get_or_insert_with(|| {
+                            let mut first = FxHashMap::default();
+                            for file in claimed {
+                                for symbol in file.symbols.iter().filter(|s| s.kind == LDPK_UNDEF) {
+                                    first
+                                        .entry(symbol.name.as_slice())
+                                        .and_modify(|at: &mut usize| *at = (*at).min(rank(file.position.index)))
+                                        .or_insert(rank(file.position.index));
+                                }
+                            }
+                            first
+                        });
+                        // Default aliases do not keep a library for IR alone.
+                        // Actual generated references may still retain a later
+                        // library, and optimized-away references retain none.
+                        if first.get(name).is_some_and(|&at| at < rank(positions[index])) {
+                            return false;
+                        }
+                    }
+                    true
+                };
                 if original.len() < dso.defs.len() {
                     for &name in original.iter() {
-                        dso.defs.remove(name);
+                        if dso.defs.get(name).is_some_and(|symbol| remove(name, symbol)) {
+                            dso.defs.remove(name);
+                        }
                     }
                 } else {
-                    dso.defs.retain(|name, _| !original.contains(name));
+                    dso.defs.retain(|name, symbol| !remove(name, symbol));
                 }
             }
             RawInput::Dso(dso) => providers.push(&**dso),

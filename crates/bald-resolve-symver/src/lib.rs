@@ -2,6 +2,8 @@
 //! `foo@@V` satisfies references to `foo` and `foo@V`, and the `foo` that
 //! `.symver foo,foo@V` leaves beside `foo@V` is the same symbol.
 
+pub mod dynamic_defaults;
+
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -47,7 +49,8 @@ pub fn fold_versions<'link>(
     file_globals: &mut [&'link mut [GlobalId]],
     inputs: SymverInputs<'_, 'link>,
     errors: &mut Vec<String>,
-) {
+) -> dynamic_defaults::Pending {
+    let mut dynamic_defaults = dynamic_defaults::Pending::default();
     let SymverInputs {
         files,
         dsos,
@@ -465,6 +468,11 @@ pub fn fold_versions<'link>(
                     Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
                 )
             {
+                if !lld_duplicates {
+                    // Keep the spellings independent until their actual DSO
+                    // providers have been selected by undefined classification.
+                    dynamic_defaults.0.push((GlobalId::from_usize_unchecked(source), target));
+                }
                 continue;
             }
             if !assigned && (lld_duplicates || matches!(globals[target.index()].visibility, 1 | 2)) {
@@ -503,6 +511,7 @@ pub fn fold_versions<'link>(
         }
     }
     aliases.apply(globals, file_globals, tls_candidates, files);
+    dynamic_defaults
 }
 
 /// Capture constraints before overwriting a losing definition or hiding its

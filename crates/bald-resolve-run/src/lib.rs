@@ -460,7 +460,7 @@ pub fn resolve_finish<'link>(
 
     undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
     // `-r` preserves spellings for the final link, as GNU ld does.
-    if may_version && !relocatable {
+    let dynamic_defaults = if may_version && !relocatable {
         bald_resolve_symver::fold_versions(
             &mut globals,
             &mut file_globals,
@@ -480,8 +480,10 @@ pub fn resolve_finish<'link>(
                 positional_history: &mut positional_history,
             },
             &mut errors,
-        );
-    }
+        )
+    } else {
+        bald_resolve_symver::dynamic_defaults::Pending::default()
+    };
     // Elect definitions and diagnose versioned duplicates with their input
     // binding before transferring __real_ reference binding to the result.
     if symbols.ld_lld && !wrap.is_empty() {
@@ -504,7 +506,7 @@ pub fn resolve_finish<'link>(
     .map(|index| (index, globals[index.index()].visibility));
     let UndefinedClassification {
         mut start_stop_defined,
-        strong_dynamic_references,
+        mut strong_dynamic_references,
         start_stop_renamed,
         tls_candidates: dynamic_tls_candidates,
     } = bald_resolve_bind_undefined::classify::<true>(
@@ -549,6 +551,16 @@ pub fn resolve_finish<'link>(
         bounds.restore(&mut globals, &mut linker_aliases);
     }
     tls_candidates.extend(dynamic_tls_candidates);
+    dynamic_defaults.apply(bald_resolve_symver::dynamic_defaults::BoundInputs {
+        globals: &mut globals,
+        file_globals: &mut file_globals,
+        files,
+        dsos,
+        shards: &mut shards,
+        name_hash_keys,
+        tls_candidates: &mut tls_candidates,
+        dynamic_references: &mut strong_dynamic_references,
+    });
     if !tls_candidates.is_empty() {
         bald_resolve_tls::diagnose_tls_mismatches(
             (files, dsos),

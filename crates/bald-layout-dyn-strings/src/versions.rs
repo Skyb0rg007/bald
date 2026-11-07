@@ -216,16 +216,20 @@ pub fn build_requirements<'link>(
     let alias_versions: Vec<_> = inputs
         .alias_versions
         .into_iter()
-        .map(|version| version.filter(|(dso, _)| inputs.lld || !dsos[dso.index()].indirect))
+        .map(|version| {
+            version
+                .filter(|(dso, _)| inputs.lld || !(dsos[dso.index()].indirect || dsos[dso.index()].copied_dependency))
+        })
         .collect();
     // The version a dynamic symbol's providing DSO defines it under.
     let provider_version = |global_index: GlobalId, metadata: Option<EffectiveDynamic>| {
         let metadata = metadata?;
         let dso = metadata.source.dso()?;
-        if !inputs.lld && dsos[dso.index()].indirect {
+        let provider = &dsos[dso.index()];
+        if !inputs.lld && (provider.indirect || provider.copied_dependency) {
             return None;
         }
-        dsos[dso.index()]
+        provider
             .definition(resolution.globals[global_index.index()].name)
             .and_then(|symbol| symbol.version)
             .map(|version| (dso, version))

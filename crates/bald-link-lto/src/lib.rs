@@ -669,7 +669,11 @@ pub fn run<'link: 'options, 'options>(
     }
     let (lto_references, mut lto_undefined, mut ir) = strong_references(&claimed, options.symbols.extraction.ld_lld);
     if !options.symbols.extraction.ld_lld {
-        bald_lto_symbols::initial_bindings::preserve(&mut kept, &lto_references);
+        bald_lto_symbols::initial_bindings::preserve_at(
+            &mut kept,
+            &lto_references,
+            Some((&kept_positions, selection.as_ref().and_then(|s| s.index_order.as_deref()), &claimed)),
+        );
         ir = native.settled_ir_references(claimed.iter().flat_map(|file| &file.symbols).map(|s| s.name.as_slice()));
     }
     if options.symbols.extraction.ld_lld {

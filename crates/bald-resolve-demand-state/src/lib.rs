@@ -23,7 +23,7 @@ impl FirstSeen {
         }
     }
     #[inline]
-    pub fn reference(&self, slot: usize, _name: &[u8], _symbol: &DsoSym<'_>) -> usize {
+    pub fn reference(&self, slot: usize, name: &[u8], symbol: &DsoSym<'_>) -> usize {
         let native = self.reference[slot];
         if self.plugin_reference.is_empty() {
             return native;
@@ -32,7 +32,9 @@ impl FirstSeen {
         if plugin >= native {
             return native;
         }
-        plugin
+        // GNU's default-version indirect alias copies native reference
+        // flags, but not ref_ir_nonweak. Explicit version names are direct.
+        if symbol.version.is_some() && !name.contains(&b'@') { native } else { plugin }
     }
 }
 
