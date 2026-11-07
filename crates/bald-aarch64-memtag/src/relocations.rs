@@ -89,6 +89,12 @@ impl Tags {
     pub fn is_empty(&self) -> bool {
         self.symbols.is_empty()
     }
+    /// Whether a winning tagged definition belongs to this input file.
+    /// The membership bitmap is allocated only after recording a resolved member.
+    #[inline]
+    pub fn has_file(&self, file: usize) -> bool {
+        self.bits.get(file).is_some_and(|bits| !bits.is_empty())
+    }
     #[inline(always)]
     pub fn size(&self, files: &[FileRef<'_>], resolution: &Resolution<'_>, target: InputSymbolId) -> Option<u64> {
         if self.is_empty() {

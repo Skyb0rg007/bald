@@ -141,21 +141,40 @@ fn lld_aarch64_memtag_globals_get_dynamic_descriptors() {
         eprintln!("skipping: clang cannot build memtag-globals objects");
         return;
     }
-    let args = ["-shared", "-z", "memtag-mode=sync", "-z", "memtag-heap", "g.o"];
-    lld_ok(dir, &[&args[..], &["-o", "ref.so"]].concat());
-    bald_ok(dir, "ld.lld", &[&args[..], &["-o", "bald.so"]].concat());
-
-    let globals = "0x000000007000000d";
-    let reference = dir.join("ref.so");
-    assert!(dynamic_tag(&reference, globals).is_some(), "LLD writes DT_AARCH64_MEMTAG_GLOBALS");
-    let descriptors = memtag_globals(&reference);
-    assert!(descriptors.len() >= 4, "LLD describes every tagged global: {descriptors:?}");
-
-    let bald = dir.join("bald.so");
-    assert!(
-        dynamic_tag(&bald, globals).is_some(),
-        "bald writes no DT_AARCH64_MEMTAG_GLOBALS:\n{}",
-        readelf(&["-dW"], &bald)
+    // An untagged NOBITS input crosses the genuine 64 MiB planning threshold
+    // without a large object or output payload. The planning layout must still
+    // value the tagged symbols whose dynamic descriptors finalization reads.
+    let padding = write(dir, "padding.s", ".section .bss.lazy_planning,\"aw\",@nobits\n.space 67108864\n");
+    run_ok(
+        Command::new("clang")
+            .args(["--target=aarch64-linux-android34", "-c"])
+            .arg(&padding)
+            .arg("-o")
+            .arg(dir.join("padding.o")),
+        "assemble untagged NOBITS padding",
     );
-    assert_eq!(memtag_globals(&bald), descriptors, "the descriptors must describe the same tagged globals");
+    for (case, padding) in [("small", &[][..]), ("long-planning", &["padding.o"][..])] {
+        let args: Vec<&str> = ["-shared", "-z", "memtag-mode=sync", "-z", "memtag-heap", "g.o"]
+            .into_iter()
+            .chain(padding.iter().copied())
+            .collect();
+        let reference_name = format!("ref-{case}.so");
+        lld_ok(dir, &[&args[..], &["-o", reference_name.as_str()]].concat());
+
+        let globals = "0x000000007000000d";
+        let reference = dir.join(&reference_name);
+        assert!(dynamic_tag(&reference, globals).is_some(), "{case}: LLD writes DT_AARCH64_MEMTAG_GLOBALS");
+        let descriptors = memtag_globals(&reference);
+        assert!(descriptors.len() >= 4, "{case}: LLD describes every tagged global: {descriptors:?}");
+
+        let bald_name = format!("bald-{case}.so");
+        bald_ok(dir, "ld.lld", &[&args[..], &["-o", bald_name.as_str()]].concat());
+        let bald = dir.join(bald_name);
+        assert!(
+            dynamic_tag(&bald, globals).is_some(),
+            "{case}: bald writes no DT_AARCH64_MEMTAG_GLOBALS:\n{}",
+            readelf(&["-dW"], &bald)
+        );
+        assert_eq!(memtag_globals(&bald), descriptors, "{case}: the descriptors must describe the same tagged globals");
+    }
 }

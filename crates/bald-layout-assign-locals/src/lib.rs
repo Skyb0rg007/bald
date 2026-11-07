@@ -528,7 +528,16 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool,
         && !IFUNCS
         && !cfg!(debug_assertions)
         && context.deletions.is_empty()
-        && bald_layout_local_value::eligible(object);
+        && bald_layout_local_value::eligible(object)
+        // MTE descriptor finalization reads winning tagged definitions' values
+        // even in the otherwise disposable thunk-planning layout.
+        && context
+            .layout
+            .synthetic
+            .dyn_info
+            .as_ref()
+            .and_then(|dynamic| dynamic.layout.memtag_globals.as_ref())
+            .is_none_or(|state| !state.tags.has_file(file_index));
     if lazy {
         // Planning values these locals on demand: no record, no value.
         for flag in &mut symbol_flags[..local_capacity] {
