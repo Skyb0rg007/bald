@@ -2517,6 +2517,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-patch",
  "bald-output-populate",
+ "bald-output-unmap",
  "bald-relink-reuse",
  "bald-resolve-types",
  "bald-symbol-pattern",
