@@ -5,7 +5,6 @@
 //! symbols, and requests IFUNC stubs, GOT/PLT slots and dynamic symbols.
 //! [`RelocScan`] hooks specialize [`scan_file`]'s shared loop by target;
 //! its small inline hooks use no dynamic dispatch.
-const R_PPC64_GOT_PCREL34: u32 = 133;
 //!
 //! The order of the loop's steps is part of the contract: demands are pushed
 //! in relocation order (first occurrences decide the link-wide slot order),
@@ -26,6 +25,7 @@ use bald_reloc_scan::{
 };
 use demands::Demands;
 use std::ops::Range;
+const R_PPC64_GOT_PCREL34: u32 = 133;
 /// What a target does with a reference to an STT_GNU_IFUNC symbol.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ifunc {
