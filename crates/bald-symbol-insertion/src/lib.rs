@@ -283,7 +283,9 @@ pub fn plan<'m, 'a>(
         let first: Vec<AtomicU32> = (0..table.slots.len()).into_par_iter().map(|_| AtomicU32::new(NONE)).collect();
         (members.par_iter().zip(&member_keys).enumerate()).for_each(|(index, ((_, file), keys))| {
             for (symbol, &key) in file.symbols[file.first_global..].iter().zip(keys) {
-                if key != NONE && !symbol.is_undef() {
+                // Most keys are defined by an earlier member already: write
+                // only a smaller index.
+                if key != NONE && !symbol.is_undef() && (index as u32) < first[key as usize].load(Ordering::Relaxed) {
                     first[key as usize].fetch_min(index as u32, Ordering::Relaxed);
                 }
             }
@@ -356,8 +358,34 @@ impl Replayed {
         use rayon::prelude::*;
         let mut table = self.table;
         let files: Vec<&[bald_input_types::GlobalId]> = resolution.file_globals.iter().map(|ids| &**ids).collect();
-        if rayon::current_num_threads() > 1
-            && files.iter().map(|ids| ids.len()).sum::<usize>() < (u32::MAX - 1) as usize - table.next as usize
+        let parallel = rayon::current_num_threads() > 1;
+        // The replay usually ranks nearly every global: then collect just
+        // the rest, in file order, instead of a first-occurrence pass over all.
+        let unranked = if parallel {
+            table.slots[..table.globals].par_iter().filter(|slot| slot.rank == NONE).count()
+        } else {
+            usize::MAX
+        };
+        if unranked <= table.globals / 64 {
+            let rest: Vec<Vec<u32>> = files
+                .par_iter()
+                .map(|ids| {
+                    if unranked == 0 {
+                        return Vec::new();
+                    }
+                    let unranked = ids.iter().map(|id| id.index() as u32);
+                    unranked.filter(|&id| table.slots[id as usize].rank == NONE).collect()
+                })
+                .collect();
+            for id in rest.into_iter().flatten() {
+                table.rank(id);
+            }
+            return table.slots[..table.globals]
+                .par_iter()
+                .map(|slot| if slot.rank == NONE { usize::MAX } else { slot.rank as usize })
+                .collect();
+        }
+        if parallel && files.iter().map(|ids| ids.len()).sum::<usize>() < (u32::MAX - 1) as usize - table.next as usize
         {
             // Every remaining global in file order: a first-occurrence rank.
             epochs::rank(&mut table, &files, |id| id.index() as u32);

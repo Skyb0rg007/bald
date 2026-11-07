@@ -14,7 +14,7 @@ use super::{DEMANDED, Entry, Insertion, LOADS, NONE, Table, kind};
 use bald_input_types::FileRef;
 use rayon::prelude::*;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 /// One name position, and the members loaded after the previous one up to
 /// and including it; a final epoch at `usize::MAX` takes any later members.
@@ -281,27 +281,30 @@ pub(super) fn rank<T: Sync>(table: &mut Table, runs: &[&[T]], key: impl Fn(&T) -
             }
         }
     });
-    let fresh: Vec<Vec<u32>> = (pieces.par_iter())
-        .map(|piece| {
-            (piece.2..)
-                .zip(piece_keys(piece).iter().map(&key))
-                .filter(|&(index, key)| (key as usize) < globals && first[key as usize].load(Relaxed) == index)
-                .map(|(_, key)| key)
-                .collect()
-        })
-        .collect();
-    let mut starts = Vec::with_capacity(fresh.len());
-    let mut next = table.next;
-    for keys in &fresh {
-        starts.push(next);
-        next += keys.len() as u32;
-    }
-    let ranks: Vec<AtomicU32> = table.slots[..globals].par_iter().map(|slot| AtomicU32::new(slot.rank)).collect();
-    (fresh.par_iter().zip(starts)).for_each(|(keys, start)| {
-        for (rank, &key) in (start..).zip(keys) {
-            ranks[key as usize].store(rank, Relaxed);
+    // Ranks follow first occurrences in index order: mark each global's
+    // first index in a bitmap, then a global's rank counts the marks before
+    // its own, read from per-word prefix counts.
+    let words: Vec<AtomicU64> =
+        (0..(offset as usize).div_ceil(64)).into_par_iter().map(|_| AtomicU64::new(0)).collect();
+    first.par_iter().for_each(|first| {
+        let index = first.load(Relaxed);
+        if index != NONE && index != 0 {
+            words[index as usize / 64].fetch_or(1 << (index % 64), Relaxed);
         }
     });
-    (table.slots[..globals].par_iter_mut().zip(ranks)).for_each(|(slot, rank)| slot.rank = rank.into_inner());
+    let words: Vec<u64> = words.into_iter().map(AtomicU64::into_inner).collect();
+    let mut before = Vec::with_capacity(words.len());
+    let mut next = table.next;
+    for word in &words {
+        before.push(next);
+        next += word.count_ones();
+    }
+    (table.slots[..globals].par_iter_mut().zip(first)).for_each(|(slot, first)| {
+        let index = first.into_inner();
+        if index != NONE && index != 0 {
+            let (word, bit) = (index as usize / 64, index % 64);
+            slot.rank = before[word] + (words[word] & ((1u64 << bit) - 1)).count_ones();
+        }
+    });
     table.next = next;
 }
