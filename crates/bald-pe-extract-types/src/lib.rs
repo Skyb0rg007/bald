@@ -95,6 +95,9 @@ pub struct ArchiveSymbols {
 }
 
 impl archive_extract::SymbolIds for ArchiveSymbols {
+    fn additional_defined(&self) -> &[usize] {
+        self.weak_ids.get().map_or(&[], Vec::as_slice)
+    }
     fn defined(&self) -> &[usize] {
         &self.defined
     }

@@ -70,6 +70,10 @@ where
 /// Borrow symbol IDs from either an owned summary or a cached shared summary.
 /// Extraction consumes the slices before asking the loader for another member.
 pub trait SymbolIds {
+    /// Aliases published when the reference-order walk loads this member.
+    fn additional_defined(&self) -> &[usize] {
+        &[]
+    }
     fn defined(&self) -> &[usize];
     fn undefined(&self) -> &[usize];
 }
@@ -82,6 +86,9 @@ impl SymbolIds for Symbols<usize> {
     }
 }
 impl<T: SymbolIds> SymbolIds for std::sync::Arc<T> {
+    fn additional_defined(&self) -> &[usize] {
+        (**self).additional_defined()
+    }
     fn defined(&self) -> &[usize] {
         (**self).defined()
     }
@@ -323,6 +330,9 @@ where
         let frontier = Frontier { queue: &queue[head..], state: &state, event: 0 };
         let symbols = load(member, &name, &frontier)?;
         for &id in symbols.defined() {
+            mark(&mut state, id, DEFINED)?;
+        }
+        for &id in symbols.additional_defined() {
             mark(&mut state, id, DEFINED)?;
         }
         if state[name] & DEFINED == 0 {

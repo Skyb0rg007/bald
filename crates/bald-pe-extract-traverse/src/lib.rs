@@ -182,6 +182,14 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         // full restart and claim handling for that case.
         let previous = previous_state.take().filter(|state| state.can_extend());
         let initial = if previous.is_some() { Vec::new() } else { summaries.clone() };
+        if !exports.gnu {
+            eager.defined.extend(
+                initial
+                    .iter()
+                    .skip(eager_count)
+                    .flat_map(|symbols| symbols.weak_ids.get().into_iter().flatten().copied()),
+            );
+        }
         let defined = initial.iter().flat_map(|symbols| symbols.defined.iter().copied()).chain(eager.defined);
         // A restart replays the command line's queue, then the members
         // selected so far; continuation has nothing new to replay.
@@ -323,21 +331,13 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                 cached_objects.insert(loc, object.clone());
                 object
             };
-            let mut symbols = cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
+            let symbols = cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
             if !exports.gnu && !symbols.weak_indices.is_empty() {
                 // A newly loaded weak alias replaces a lazy name, preventing
                 // later references from queuing its earlier archive provider.
-                let weak = symbols
-                    .weak_ids
-                    .get_or_init(|| {
-                        symbols
-                            .weak_indices
-                            .iter()
-                            .map(|&i| names.intern(object.symbol_name(&object.symbols[i])))
-                            .collect()
-                    })
-                    .clone();
-                Arc::make_mut(&mut symbols).defined.extend(weak);
+                symbols.weak_ids.get_or_init(|| {
+                    symbols.weak_indices.iter().map(|&i| names.intern(object.symbol_name(&object.symbols[i]))).collect()
+                });
             }
             let selected = symbols.clone();
             if let Some(gnu) = &gnu {
