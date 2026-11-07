@@ -75,10 +75,44 @@ pub fn hint(shdr: &Shdr, name: &[u8], machine: u16, object_name: &str, keep_text
     if !alloc && output != name {
         return 0;
     }
-    let Some(index) = NAMES.iter().position(|candidate| *candidate == output) else {
-        return 0;
+    // These codes index NAMES: dispatch by bytes without scanning its 33 names.
+    let index = match output {
+        b".text" => 0,
+        b".rodata" => 1,
+        b".data" => 2,
+        b".bss" => 3,
+        b".data.rel.ro" => 4,
+        b".tdata" => 5,
+        b".tbss" => 6,
+        b".gcc_except_table" => 7,
+        b".ltext" => 8,
+        b".lrodata" => 9,
+        b".ldata" => 10,
+        b".lbss" => 11,
+        b".bss.rel.ro" => 12,
+        b".debug_info" => 13,
+        b".debug_abbrev" => 14,
+        b".debug_line" => 15,
+        b".debug_ranges" => 16,
+        b".debug_aranges" => 17,
+        b".debug_addr" => 18,
+        b".debug_rnglists" => 19,
+        b".debug_loclists" => 20,
+        b".debug_loc" => 21,
+        b".debug_frame" => 22,
+        b".debug_str_offsets" => 23,
+        b".debug_types" => 24,
+        b".debug_macro" => 25,
+        b".debug_names" => 26,
+        b".debug_gnu_pubnames" => 27,
+        b".debug_gnu_pubtypes" => 28,
+        b".debug_pubnames" => 29,
+        b".debug_pubtypes" => 30,
+        b".debug_cu_index" => 31,
+        b".debug_tu_index" => 32,
+        _ => return 0,
     };
-    (1 + index as u32) | if alloc { ALLOC } else { 0 } | if shdr.sh_flags & SHF_TLS != 0 { TLS } else { 0 }
+    (1 + index) | if alloc { ALLOC } else { 0 } | if shdr.sh_flags & SHF_TLS != 0 { TLS } else { 0 }
 }
 
 /// What a nonzero hint decided.
