@@ -7,10 +7,11 @@ fn profile(triple: &[u8]) -> Option<usize> {
     let arch = match arch {
         "amd64" => "x86_64",
         "i486" | "i586" | "i686" => "i386",
-        "aarch64_be" => "aarch64",
+        "aarch64_be" | "arm64" => "aarch64",
         "ppc" => "powerpc",
         "ppc64" => "powerpc64",
         "ppc64le" => "powerpc64le",
+        "sparc64" => "sparcv9",
         arch if arch.starts_with("arm") || arch.starts_with("thumb") => "armv7",
         arch => arch,
     };
@@ -32,14 +33,21 @@ fn profile(triple: &[u8]) -> Option<usize> {
     }
     let os = ["linux", "freebsd", "openbsd", "netbsd", "solaris", "fuchsia"]
         .into_iter()
-        .find(|os| triple.split('-').any(|part| part == *os))
+        .find(|os| triple.split('-').any(|part| part.starts_with(os)))
         .unwrap_or("none");
     let env = if arch == "armv7" && (os == "linux" || os == "none") {
         ["gnueabihf", "gnueabi", "eabihf", "eabi"].into_iter().find(|env| triple.ends_with(env))
     } else {
         None
     };
+    let android = os == "linux"
+        && triple
+            .split('-')
+            .skip_while(|part| !part.starts_with("linux"))
+            .skip(1)
+            .any(|part| part.starts_with("android"));
     let suffix = match (os, env) {
+        ("linux", _) if android => "linux-android".into(),
         ("linux", Some(env)) | ("none", Some(env)) => format!("{os}-{env}"),
         ("linux", _) if triple.contains("musl") => "linux-musl".into(),
         ("linux" | "solaris", _) => format!("{os}-gnu"),
@@ -130,6 +138,38 @@ mod tests {
             .nth(index / 4)
             .and_then(|byte| (*byte as char).to_digit(16))
             .is_some_and(|bits| bits & (1 << (index % 4)) != 0)
+    }
+    #[test]
+    fn compiler_triple_spellings_select_the_same_abi_membership() {
+        for (alias, canonical) in [
+            ("amd64-unknown-openbsd7.5", "x86_64-unknown-openbsd"),
+            ("i686-unknown-freebsd14.1", "i386-unknown-freebsd"),
+            ("aarch64-unknown-netbsd10.0", "aarch64-unknown-netbsd"),
+            ("sparc64-unknown-linux-gnu", "sparcv9-unknown-linux-gnu"),
+            ("arm64-pc-windows-msvc19.33.0", "aarch64-unknown-windows-msvc"),
+            ("arm64-w64-windows-gnu", "aarch64-unknown-windows-gnu"),
+            ("arm64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"),
+            ("armv7-unknown-linux-android21", "armv7-unknown-linux-android"),
+            ("aarch64-unknown-linux-android34", "aarch64-unknown-linux-android"),
+            ("x86_64-unknown-linux-android35", "x86_64-unknown-linux-android"),
+        ] {
+            assert_eq!(profile(alias.as_bytes()), profile(canonical.as_bytes()), "{alias}");
+            let expected = runtime_names(canonical.as_bytes(), None);
+            assert_eq!(runtime_names(alias.as_bytes(), None), expected, "{alias}");
+            let compiler = ["memcpy", "__divsi3", "__future_runtime"].map(str::to_owned).to_vec();
+            assert_eq!(
+                runtime_names_ordered(alias.as_bytes(), compiler.clone()),
+                runtime_names_ordered(canonical.as_bytes(), compiler),
+                "{alias}"
+            );
+        }
+        assert!(contains(b"amd64-unknown-openbsd7.5", "__guard_local"));
+        assert!(!contains(b"amd64-unknown-openbsd7.5", "__stack_chk_guard"));
+        assert!(contains(b"armv7-unknown-linux-android21", "__aeabi_idiv"));
+        assert!(!contains(b"armv7-unknown-linux-android21", "__divsi3"));
+        assert!(contains(b"arm64-unknown-linux-android34", "__safestack_pointer_address"));
+        assert_eq!(profile(b"armv7-android-linux-gnueabi"), profile(b"armv7-unknown-linux-gnueabi"));
+        assert_ne!(profile(b"x86_64-unknown-notopenbsd7.5"), profile(b"x86_64-unknown-openbsd"));
     }
     #[test]
     fn ordered_names_keep_membership_and_first_compiler_occurrence() {

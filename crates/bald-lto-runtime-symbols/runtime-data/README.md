@@ -9,7 +9,7 @@ and RuntimeLibcallsImpl.td. Five additions from pinned LLVM 23's
 [RuntimeLibcalls.td](https://github.com/llvm/llvm-project/blob/1b9c0d5ff9bbe7634aead059efe6b11a7eeba145/llvm/include/llvm/IR/RuntimeLibcalls.td)
 are also included: `__safestack_unsafe_stack_ptr` and the four ARM unaligned
 `__aeabi_uread4`/`__aeabi_uread8`/`__aeabi_uwrite4`/`__aeabi_uwrite8` helpers.
-Their membership was re-probed across all 156 profiles, including COFF and
+Their membership was re-probed across all 156 original profiles, including COFF and
 Wasm, with `memcpy` and an unknown name as positive/negative controls.
 The names are LLVM ABI identifiers; LLVM source is
 under Apache-2.0 WITH LLVM-exception. Actual membership was measured with the
@@ -24,6 +24,14 @@ with `@@` are excluded from these profiles: ELF version parsing aliases their
 empty base names and cannot measure them with the ELF probe.
 LLVM <=21's two ARM half-conversion ABI names are added only to ARM profiles.
 32-bit RISC-V/Fuchsia is omitted because the reference rejects that combination.
+
+Seventeen Android profiles are appended after the original 156 profiles, one
+for each existing ELF architecture. Every candidate's Android membership was
+measured with the same pinned LLD 23; all original 156 low-order bits remain
+unchanged. Android ARM uses AEABI names, and Android profiles retain their
+own SafeStack and libc ABI rather than the generic GNU/Linux profile.
+Compiler architecture aliases and OS/API version suffixes select these
+canonical profiles without adding per-symbol pointers or dynamic relocations.
 
 Regenerate, with an LLVM C library installed for this development step:
 
