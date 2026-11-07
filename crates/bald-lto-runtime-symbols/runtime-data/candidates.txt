@@ -1254,6 +1254,10 @@ __aeabi_uidivmod
 __aeabi_ul2d
 __aeabi_ul2f
 __aeabi_uldivmod
+__aeabi_uread4
+__aeabi_uread8
+__aeabi_uwrite4
+__aeabi_uwrite8
 __arm_get_current_vg
 __arm_sc_memchr
 __arm_sc_memcpy
@@ -1746,6 +1750,7 @@ __rt_sdiv64
 __rt_udiv
 __rt_udiv64
 __safestack_pointer_address
+__safestack_unsafe_stack_ptr
 __security_check_cookie
 __security_cookie
 __sincos_stret

@@ -185,6 +185,34 @@ mod tests {
         }
     }
     #[test]
+    fn llvm23_additions_follow_pinned_target_membership_with_old_or_absent_compiler_lists() {
+        let extra =
+            ["__safestack_unsafe_stack_ptr", "__aeabi_uread4", "__aeabi_uread8", "__aeabi_uwrite4", "__aeabi_uwrite8"];
+        for (triple, safestack, unaligned) in [
+            ("x86_64-unknown-linux-gnu", true, false),
+            ("aarch64-unknown-linux-gnu", true, false),
+            ("armv7-unknown-linux-gnueabihf", true, true),
+            ("armv7-unknown-linux-gnu", true, false),
+            ("riscv64-unknown-linux-gnu", true, false),
+            ("s390x-unknown-linux-gnu", true, false),
+            ("x86_64-unknown-windows-msvc", true, false),
+            ("aarch64-unknown-windows-msvc", true, false),
+            ("armv7-unknown-windows-msvc", true, false),
+            ("wasm32-unknown-unknown", false, false),
+            ("wasm64-unknown-wasi", false, false),
+        ] {
+            let fallback = runtime_names(triple.as_bytes(), None);
+            let legacy = runtime_names(triple.as_bytes(), Some(vec![b"memcpy".to_vec()]));
+            let ordered = runtime_names_ordered(triple.as_bytes(), vec!["memcpy".into()]);
+            for (index, name) in extra.iter().enumerate() {
+                let expected = if index == 0 { safestack } else { unaligned };
+                assert_eq!(fallback.contains(name.as_bytes()), expected, "{triple}: {name}");
+                assert_eq!(legacy.contains(name.as_bytes()), expected, "{triple}: {name}");
+                assert_eq!(ordered.iter().any(|candidate| candidate == name), expected, "{triple}: {name}");
+            }
+        }
+    }
+    #[test]
     fn target_membership_keeps_abi_overrides_out_of_other_targets() {
         assert!(contains(b"x86_64-pc-linux-gnu", "memset"));
         assert!(contains(b"i686-pc-windows-msvc", "memset"));

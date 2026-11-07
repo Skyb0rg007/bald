@@ -5,7 +5,13 @@ No per-symbol pointers or dynamic relocations are required by this data.
 
 The candidate names were expanded with llvm-tblgen from LLVM 22's
 [RuntimeLibcalls.td](https://github.com/llvm/llvm-project/blob/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/IR/RuntimeLibcalls.td)
-and RuntimeLibcallsImpl.td. The names are LLVM ABI identifiers; LLVM source is
+and RuntimeLibcallsImpl.td. Five additions from pinned LLVM 23's
+[RuntimeLibcalls.td](https://github.com/llvm/llvm-project/blob/1b9c0d5ff9bbe7634aead059efe6b11a7eeba145/llvm/include/llvm/IR/RuntimeLibcalls.td)
+are also included: `__safestack_unsafe_stack_ptr` and the four ARM unaligned
+`__aeabi_uread4`/`__aeabi_uread8`/`__aeabi_uwrite4`/`__aeabi_uwrite8` helpers.
+Their membership was re-probed across all 156 profiles, including COFF and
+Wasm, with `memcpy` and an unknown name as positive/negative controls.
+The names are LLVM ABI identifiers; LLVM source is
 under Apache-2.0 WITH LLVM-exception. Actual membership was measured with the
 repository's pinned LLD 23.1.1: one lazy bitcode input per candidate, no references,
 then `--trace --lto-emit-llvm --lto-O0 -r`. Only selected lazy inputs enter the set. COFF profiles use real target data
