@@ -117,7 +117,6 @@ impl Interest {
 /// Cached --as-needed names and facts; later queries scan only new live inputs.
 #[derive(Clone)]
 pub struct DemandScan {
-    /// Current query scope; initially the extraction candidates.
     asked: Vec<usize>,
     /// Complete catalog; its subsets share independent first-read facts.
     libraries: Vec<usize>,
@@ -126,7 +125,6 @@ pub struct DemandScan {
     seen: FirstSeen,
     scanned: Vec<bool>,
     arrivals: Vec<(usize, usize)>,
-    /// The --as-needed libraries found needed so far.
     kept: Vec<usize>,
     plugin_rescan: Option<Arc<PluginRescan>>,
 }
@@ -185,8 +183,7 @@ impl DemandScan {
         self.seen.plugin_reference.clear();
         self.scanned.fill(false);
     }
-    /// Replay demand at actual backward-load positions, rather than the
-    /// earlier archive positions those members were originally listed at.
+    /// Replay demand at actual backward-load positions rather than original archive positions.
     pub fn after_loads(&self, loads: &[(usize, usize)]) -> Self {
         let mut scan = self.restarted();
         scan.interest.renames = self.interest.renames.clone();
@@ -293,6 +290,10 @@ impl DemandScan {
     }
     fn update<'a, 'link: 'a, T: ExtractionInput<'link>>(&mut self, demand: &Demand<'a, T>) {
         let limit = self.scanned.len();
+        // Identical liveness masks produce no hits and leave every cached fact unchanged.
+        if limit <= demand.files.len() && self.scanned == demand.live[..limit] {
+            return;
+        }
         let hits = demand.hits(&self.interest, limit, &self.scanned);
         self.merge(hits.into_iter());
         self.scanned.copy_from_slice(&demand.live[..limit]);
@@ -599,7 +600,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         for &library in &asked {
             self.known.insert(library, false);
         }
-        // Filter scan-only candidates in parallel; rounds visit only the survivors.
         let boundaries: Vec<usize> = asked.iter().map(|&library| self.boundary(library)).collect();
         let keys = self.name_hash_keys;
         let referrers = self.strong_referrers();

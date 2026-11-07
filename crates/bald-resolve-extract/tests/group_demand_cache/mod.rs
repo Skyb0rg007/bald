@@ -319,8 +319,12 @@ fn prepared_group_demand_matches_fresh_queries_after_visibility_and_liveness_cha
     // The earlier kept provider suppresses the later one, even when its
     // definitions came from the same complete prehashed name table.
     for (index, expected) in [(1, true), (3, false)] {
-        assert_eq!(as_needed_libraries_demanded_at_read(keys, &inputs, index, &live, &mut prepared), expected);
-        assert_eq!(as_needed_libraries_demanded_at_read(keys, &inputs, index, &live, &mut None), expected);
+        for round in 0..3 {
+            let reused = as_needed_libraries_demanded_at_read(keys, &inputs, index, &live, &mut prepared);
+            let fresh = as_needed_libraries_demanded_at_read(keys, &inputs, index, &live, &mut None);
+            assert_eq!(reused, fresh, "unchanged-live query {index}, round {round}");
+            assert_eq!(reused, expected, "unchanged-live query {index}, round {round}");
+        }
     }
     // Initial group setup can hide a discarded DSO without invalidating any
     // regular-input facts or losing that DSO's prehashed identity.
@@ -336,6 +340,9 @@ fn prepared_group_demand_matches_fresh_queries_after_visibility_and_liveness_cha
         let fresh = as_needed_libraries_demanded(keys, &inputs, &[3], &effective, &mut None);
         assert_eq!(reused, fresh);
         assert_eq!(reused, [visible && live[0]]);
+        let repeated = as_needed_libraries_demanded_at_read(keys, &inputs, 3, &effective, &mut prepared);
+        let fresh = as_needed_libraries_demanded_at_read(keys, &inputs, 3, &effective, &mut None);
+        assert_eq!(repeated, fresh, "repeated first read after visibility={visible}, live={live:?}");
     }
     // A later reference in one group may activate a DSO on its rescan but
     // must never be mistaken for demand present at the first read.
