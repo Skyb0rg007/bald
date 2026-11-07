@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static HEAP: AtomicUsize = AtomicUsize::new(usize::MAX);
 static ARENA: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// Large one-off heap buffers: bounded by all observed free huge memory.
+static LARGE: AtomicUsize = AtomicUsize::new(usize::MAX);
 static SMALL_METADATA_BUDGET: AtomicUsize = AtomicUsize::new(0);
 #[cfg(any(target_os = "linux", test))]
 const HUGE: usize = 2 << 20;
@@ -74,6 +76,12 @@ pub fn configure(input_bytes: u64) {
             } else {
                 bytes / 2
             };
+            // Large buffers outside the magazine take huge pages from free
+            // blocks but not past them: on fragmented memory, unbounded
+            // advice made their faults compact synchronously (Chrome debug
+            // 3.8 s -> 4.1-4.5 s), while a share of half of free huge memory
+            // left too many of them on small pages (+3.5%).
+            LARGE.store(bytes / HUGE * HUGE, Ordering::Relaxed);
             HEAP.store(total / 3 / HUGE * HUGE, Ordering::Relaxed);
             ARENA.store(total * 2 / 3 / HUGE * HUGE, Ordering::Relaxed);
         }
@@ -152,6 +160,14 @@ fn claim(budget: &AtomicUsize, bytes: usize) -> usize {
 pub unsafe fn heap(address: *mut libc::c_void, bytes: usize) {
     unsafe {
         advise(address, bytes, &HEAP);
+    }
+}
+
+/// # Safety
+/// The range must be a page-aligned part of a live heap allocation.
+pub unsafe fn large_heap(address: *mut libc::c_void, bytes: usize) {
+    unsafe {
+        advise(address, bytes, &LARGE);
     }
 }
 

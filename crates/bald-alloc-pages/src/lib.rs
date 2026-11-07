@@ -182,10 +182,12 @@ fn advise_heap_pages(ptr: *mut u8, size: usize) {
     let start = (address + PAGE - 1) & !(PAGE - 1);
     let end = end & !(PAGE - 1);
     if end > start {
+        // Bounded by free huge memory: with free memory fragmented,
+        // unbudgeted advice turned these faults into synchronous compaction.
         // SAFETY: only complete pages inside this live allocation are advised.
         // System retains ownership; the advice never discards or writes data.
         unsafe {
-            libc::madvise(start as *mut libc::c_void, end - start, libc::MADV_HUGEPAGE);
+            bald_memory_advice::large_heap(start as *mut libc::c_void, end - start);
         }
     }
 }
