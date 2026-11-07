@@ -166,7 +166,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         // Original IR demand still drives GNU archive rescans after codegen.
         // Keep it separate from generated ELF bindings; settled providers are pruned below.
         let seed = &mut file_seeds[lto.start];
-        for name in lto.undefined {
+        let original_names = if ld_lld || lto.ir.is_some() { lto.undefined } else { &[] };
+        for name in original_names {
             let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
             if let Some(target) = lazy.entry_by_name(name_hash_keys, name)
                 && (ld_lld || files[lazy.pick(target, lto.start).index()].read_until() == u32::MAX)

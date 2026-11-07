@@ -24,7 +24,10 @@ pub struct Metadata<'link> {
 }
 impl<'link> Objects<'link> {
     pub fn ir(&self) -> Option<&bald_lto_abi::IrFacts> {
-        self.metadata.as_ref().and_then(|m| m.ir.as_deref())
+        // Completed metadata verifies original IR names even without settled bindings.
+        static EMPTY: bald_lto_abi::IrFacts =
+            bald_lto_abi::IrFacts { definitions: Vec::new(), weak_undefined: Vec::new() };
+        self.metadata.as_ref().map(|m| m.ir.as_deref().unwrap_or(&EMPTY))
     }
     #[inline]
     pub fn library_rescan(&self) -> Option<usize> {

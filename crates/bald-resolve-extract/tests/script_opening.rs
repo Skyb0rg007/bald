@@ -360,3 +360,45 @@ fn generated_native_demands_and_explicit_roots_are_distinct_from_original_ir_hin
         }
     }
 }
+
+#[test]
+fn completed_original_ir_demand_seeds_the_gnu_rescan_after_codegen_removes_its_reference() {
+    use bald_resolve_extract_types::LtoObjects;
+    let storage = LinkStorage::new();
+    let definition = [LazySym::StrongDef(b"called")];
+    let images = [script_opening_fixture::image(&definition), script_opening_fixture::image(&[])];
+    let units: Vec<_> = images
+        .iter()
+        .enumerate()
+        .map(|(index, data)| LtoUnit {
+            has_object_only: false,
+            name: if index == 0 { "lib.a(member)" } else { "generated.o" },
+            data,
+            syms: Some(if index == 0 { &definition[..] } else { &[] }),
+            meta: &[],
+            lazy: index == 0,
+            archive_name_len: if index == 0 { 5 } else { 0 },
+            archive_offset: None,
+            rank: 0,
+            grouped: false.into(),
+        })
+        .collect();
+    let native = materialize_raw(&storage, units.iter().map(RawInput::Lto).collect(), false).unwrap();
+    let bald_input_types::LoadedFile::Lazy(member) = &native[0] else { panic!("archive member expected") };
+    member.read_until.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
+    let hints = ["called".into()];
+    let completed = Default::default();
+    let roots = Roots {
+        lto: LtoObjects {
+            ir: Some(&completed),
+            start: 1,
+            count: 1,
+            undefined: &hints,
+            library_rescan: Some(2),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let selected = select_live_pipelined(&storage, &native, roots, None, None, None).unwrap();
+    assert_eq!(selected.live, [true, true], "verified original GNU demand survives backend elimination");
+}
