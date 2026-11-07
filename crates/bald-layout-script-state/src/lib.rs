@@ -315,6 +315,7 @@ impl BaseEnv for LayoutEnv<'_> {
             SymbolSection::Input(name) => (Some(name.clone()), SymbolOrigin::Input),
             SymbolSection::BodyDot(name) => (Some(name.clone()), SymbolOrigin::Dot),
             SymbolSection::DotIn(name) if self.relocatable && self.sc.lld => (Some(name.clone()), SymbolOrigin::Offset),
+            SymbolSection::DotIn(name) if !self.sc.lld => (Some(name.clone()), SymbolOrigin::Ordinary),
             _ => (None, SymbolOrigin::Ordinary),
         };
         if let Some((_, section)) = self.body.get(name) {

@@ -71,6 +71,36 @@ fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
             );
         }
     }
+    for address in [0, 0x30000000] {
+        section.addr = address;
+        let region = bald_script_symbol_types::snapshots::Region {
+            name: "FLASH".into(),
+            origin: 0x8000000,
+            length: 0x10000,
+            cursor: 0x8000033,
+        };
+        let overlay = Overlay { group: Some(7), interrupted: true, ..Default::default() };
+        for align_with_input in [false, true] {
+            let description = bald_script_sections::OutputSection {
+                overlay: Some(7),
+                lma_region: Some("FLASH".into()),
+                align_with_input,
+                ..Default::default()
+            };
+            assert_eq!(
+                load_address(
+                    (&section, Some(&description)),
+                    &overlay,
+                    std::slice::from_ref(&region),
+                    (None, Some(0), true),
+                    (None, None, None),
+                    (false, false),
+                    (3, 8),
+                ),
+                if align_with_input { 0x8000036 } else { 0x8000038 },
+            );
+        }
+    }
 }
 
 #[test]

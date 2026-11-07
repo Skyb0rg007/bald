@@ -775,7 +775,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let last = bald_layout_script_regions::load_history(
             &self.loads,
             &self.overlay,
-            (vma_region, lma_region),
+            (vma_region, lma_region, declared),
             (inputs.lld, in_overlay),
             self.outsecs[section].perm(),
         );

@@ -11,9 +11,12 @@ use std::cell::Cell;
 fn combined_and_legacy_queries_preserve_body_current_previous_and_self_assignment_order() {
     let dot = |id| SymbolSection::BodyDot(SectionRef::Output(id));
     let relative = |id| SymbolSection::Section(SectionRef::Output(id));
-    let values = FxHashMap::from_iter([(b"current".to_vec(), 7), (b"absolute".to_vec(), 8)]);
-    let sections =
-        FxHashMap::from_iter([(b"current".to_vec(), dot(2)), (b"absolute".to_vec(), SymbolSection::Absolute)]);
+    let values = FxHashMap::from_iter([(b"current".to_vec(), 7), (b"absolute".to_vec(), 8), (b"bound".to_vec(), 9)]);
+    let sections = FxHashMap::from_iter([
+        (b"current".to_vec(), dot(2)),
+        (b"absolute".to_vec(), SymbolSection::Absolute),
+        (b"bound".to_vec(), SymbolSection::DotIn(SectionRef::Output(6))),
+    ]);
     let body = FxHashMap::from_iter([(b"current".to_vec(), (9, relative(1)))]);
     let previous = FxHashMap::from_iter([(b"forward".to_vec(), dot(3)), (b"priority".to_vec(), dot(4))]);
     let objects = FxHashMap::from_iter([(b"priority".to_vec(), ObjSym::Output(OutputSectionId::from_u32(5), 0))]);
@@ -45,6 +48,7 @@ fn combined_and_legacy_queries_preserve_body_current_previous_and_self_assignmen
     for (name, expected) in [
         (b"current".as_slice(), (Some(SectionRef::Output(1)), SymbolOrigin::Ordinary)),
         (b"absolute".as_slice(), (None, SymbolOrigin::Ordinary)),
+        (b"bound".as_slice(), (Some(SectionRef::Output(6)), SymbolOrigin::Ordinary)),
         (b"forward".as_slice(), (Some(SectionRef::Output(3)), SymbolOrigin::Dot)),
         (b"priority".as_slice(), (Some(SectionRef::Output(4)), SymbolOrigin::Dot)),
         (b"absent".as_slice(), (None, SymbolOrigin::Ordinary)),

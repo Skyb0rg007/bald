@@ -534,16 +534,22 @@ pub fn contains_address(region: &Region, address: u64) -> bool {
     (region.origin..region.origin.saturating_add(region.length)).contains(&address)
 }
 
-/// Select LLD's explicit overlay delta across a change of MEMORY region.
+/// An explicit MEMORY membership resets an overlay delta on a region change;
+/// unqualified descriptions keep the preceding overlay's load offset.
 pub fn load_history(
     loads: &bald_script_symbol_types::snapshots::LoadTracking,
     overlay: &bald_script_symbol_types::snapshots::Overlay,
-    (vma, lma): (Option<usize>, Option<usize>),
+    (vma, lma, declared): (Option<usize>, Option<usize>, Option<usize>),
     (lld, in_overlay): (bool, bool),
     permissions: u32,
 ) -> Option<(u64, u64)> {
-    let delta =
-        lld && overlay.group.is_some() && !overlay.interrupted && overlay.explicit_lma && !in_overlay && lma.is_none();
+    let delta = lld
+        && overlay.group.is_some()
+        && !overlay.interrupted
+        && overlay.explicit_lma
+        && !in_overlay
+        && lma.is_none()
+        && loads.previous.is_some_and(|(region, _)| region == declared);
     let region = if delta { loads.previous.and_then(|(vma, _)| vma) } else { vma };
     loads.last[bald_layout_script_types::region_slot(region)].filter(|_| {
         delta

@@ -148,6 +148,20 @@ pub fn load_address(
     let named_address = output.is_some_and(|output| output.addr.is_some());
     let (padding, align) =
         if named_address { (0, if lld { 1 } else { declared_align }) } else { (padding, section.align.max(1)) };
+    if in_overlay
+        && !lld
+        && overlay.interrupted
+        && let Some(index) = lma_region
+    {
+        // An intervening orphan has spent AT>'s cursor independently of the
+        // overlay members. Resume there, rather than at the overlay's VMA.
+        let cursor = regions[index].cursor;
+        return if output.is_some_and(|output| output.align_with_input) || Some(index) == vma_region && !named_address {
+            cursor + padding
+        } else {
+            align_up(cursor, declared_align)
+        };
+    }
     if partial && (lld || at.is_none() && lma_region.is_none())
         || in_overlay
             && !lld
