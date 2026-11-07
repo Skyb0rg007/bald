@@ -168,12 +168,15 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
         let at = layout.outsecs[section].offset.get() as usize;
         veneer_spans.push((at + start as usize, at + end as usize));
     }
-    // `BYTE(1) . = ALIGN(8);` in code: ld pads after the byte, so the no-ops
-    // restart there rather than running under it.
-    for write in layout.script_writes {
-        if exec.get(write.out_sec.index()).is_some_and(|&e| e) && !write.pattern.is_empty() {
-            let at = (layout.outsecs[write.out_sec].offset + write.offset).get() as usize;
-            veneer_spans.push((at, at + write.len as usize));
+    // GNU restarts no-ops after script data. LLD fills the original input
+    // gap first, then script data overwrites its bytes without resetting the
+    // pattern's phase. The auxiliary script writer runs after content joins.
+    if !layout.lld {
+        for write in layout.script_writes {
+            if exec.get(write.out_sec.index()).is_some_and(|&e| e) && !write.pattern.is_empty() {
+                let at = (layout.outsecs[write.out_sec].offset + write.offset).get() as usize;
+                veneer_spans.push((at, at + write.len as usize));
+            }
         }
     }
     for map in layout.merge {

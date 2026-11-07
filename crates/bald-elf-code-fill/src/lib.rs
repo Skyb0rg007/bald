@@ -1,4 +1,4 @@
-//! Executable padding by target, with GNU defaults and LLD's x86 traps.
+//! Executable padding by target, with GNU defaults and LLD's target patterns.
 
 use bald_elf_loongarch as la;
 use bald_elf_types::Arch;
@@ -17,7 +17,7 @@ pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
     code_fill_for(arch, false, dst, at);
 }
 
-/// LLD uses trap bytes for x86 padding; GNU uses multi-byte no-ops.
+/// Select LLD's target padding or GNU's default instruction fill.
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn code_fill_for(arch: Arch, lld: bool, dst: &mut [u8], at: u64) {
     if lld && matches!(arch, Arch::X86_64 | Arch::X86) {
@@ -53,13 +53,24 @@ pub fn code_fill_for(arch: Arch, lld: bool, dst: &mut [u8], at: u64) {
         // 32-bit ARM code is padded with zeros, as GNU ld pads it: an ARM
         // no-op would sit after Thumb code too, and in a relocatable armeb
         // (BE32) object its bytes would also be in the wrong order.
-        Arch::Arm | Arch::ArmBe | Arch::Aarch64 | Arch::Aarch64Be => dst.fill(0),
+        Arch::Arm | Arch::ArmBe => dst.fill(if lld { 0xd4 } else { 0 }),
+        Arch::Aarch64 | Arch::Aarch64Be => dst.fill(0),
         // RISC-V padding is zeros too: GNU ld's default and its scripts give
         // no fill pattern, and BFD's RISC-V fill is zeros, as is ld.lld's.
         Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => dst.fill(0),
         // Fixed-width instructions: a whole number of no-ops, and anything
         // left over is zeroed: the output may be an old image's mapping.
         Arch::LoongArch64 | Arch::LoongArch32 | Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 | Arch::Ppc32 => {
+            if lld {
+                let trap = match arch {
+                    Arch::LoongArch64 | Arch::LoongArch32 => la::BREAK.to_le_bytes(),
+                    Arch::Ppc64 => 0x7fe0_0008u32.to_le_bytes(),
+                    Arch::Ppc64V1 | Arch::Ppc64Be | Arch::Ppc32 => 0x7fe0_0008u32.to_be_bytes(),
+                    _ => unreachable!(),
+                };
+                fill_pattern(dst, trap);
+                return;
+            }
             let nop: [u8; 4] = match arch {
                 Arch::LoongArch64 | Arch::LoongArch32 => la::NOP.to_le_bytes(),
                 Arch::Ppc64 => bald_elf_ppc64::NOP.to_le_bytes(),
@@ -74,6 +85,9 @@ pub fn code_fill_for(arch: Arch, lld: bool, dst: &mut [u8], at: u64) {
             }
             tail.fill(0);
         }
+        // LLD deliberately uses 0707, a no-op on s390x: glibc joins
+        // executable .init/.fini fragments by falling through their padding.
+        Arch::S390x if lld => dst.fill(0x07),
         // Fixed halfword no-ops: SH, s390x `nopr`, and m68k.
         Arch::Sh4 | Arch::Sh4Be | Arch::S390x | Arch::M68k => {
             let nop = match arch {
@@ -85,8 +99,17 @@ pub fn code_fill_for(arch: Arch, lld: bool, dst: &mut [u8], at: u64) {
             };
             fill_instructions(dst, at, nop);
         }
+        Arch::Sparc64 if lld => dst.fill(0),
         Arch::Sparc64 => fill_instructions(dst, at, bald_elf_sparc64::NOP.to_be_bytes()),
     }
+}
+
+/// LLD restarts the target pattern at each gap, even an unaligned or partial
+/// instruction. Unlike GNU instruction padding, no edge bytes are zeroed.
+fn fill_pattern<const N: usize>(dst: &mut [u8], pattern: [u8; N]) {
+    let (chunks, tail) = dst.as_chunks_mut::<N>();
+    chunks.fill(pattern);
+    tail.copy_from_slice(&pattern[..tail.len()]);
 }
 
 /// Zero partial instructions and repeat whole fixed-width no-ops.
@@ -121,6 +144,9 @@ pub fn fill_gaps_for(
     mut contents: Vec<(usize, u64, u64)>,
     offsets: &[u64],
 ) -> Option<()> {
+    // LLD uses LoongArch NOPs in -r output so later relaxation can consume
+    // the padding, while a final image uses BREAK. Keep its per-gap phase.
+    let loongarch_nop = lld && matches!(arch, Arch::LoongArch64 | Arch::LoongArch32);
     contents.sort_unstable();
     let mut reached = (usize::MAX, 0);
     for (section, start, end) in contents {
@@ -128,7 +154,12 @@ pub fn fill_gaps_for(
         if start > at {
             let from = usize::try_from(offsets.get(section)?.checked_add(at)?).ok()?;
             let to = from.checked_add(usize::try_from(start - at).ok()?)?;
-            code_fill_for(arch, lld, out.get_mut(from..to)?, at);
+            let gap = out.get_mut(from..to)?;
+            if loongarch_nop {
+                fill_pattern(gap, la::NOP.to_le_bytes());
+            } else {
+                code_fill_for(arch, lld, gap, at);
+            }
         }
         reached = (section, at.max(end));
     }
@@ -137,7 +168,7 @@ pub fn fill_gaps_for(
 
 #[cfg(test)]
 mod tests {
-    use super::{code_fill, fill_gaps};
+    use super::{code_fill, code_fill_for, fill_gaps, fill_gaps_for};
     use bald_elf_types::Arch;
 
     #[test]
@@ -165,6 +196,41 @@ mod tests {
         let mut gap = [0xff; 3];
         code_fill(Arch::X86_64, &mut gap, 3);
         assert_eq!(gap, [0x0f, 0x1f, 0x00]);
+    }
+
+    #[test]
+    fn lld_patterns_restart_at_each_gap_and_keep_partial_instructions() {
+        for (arch, pattern) in [
+            (Arch::Arm, [0xd4; 4]),
+            (Arch::ArmBe, [0xd4; 4]),
+            (Arch::Ppc64, [0x08, 0x00, 0xe0, 0x7f]),
+            (Arch::Ppc64Be, [0x7f, 0xe0, 0x00, 0x08]),
+            (Arch::Ppc64V1, [0x7f, 0xe0, 0x00, 0x08]),
+            (Arch::Ppc32, [0x7f, 0xe0, 0x00, 0x08]),
+            (Arch::LoongArch64, [0x00, 0x00, 0x2a, 0x00]),
+            (Arch::LoongArch32, [0x00, 0x00, 0x2a, 0x00]),
+            (Arch::S390x, [0x07; 4]),
+            (Arch::Sparc64, [0x00; 4]),
+        ] {
+            for at in 0..4 {
+                for len in 0..12 {
+                    let mut bytes = vec![0xa5; len];
+                    code_fill_for(arch, true, &mut bytes, at);
+                    assert_eq!(bytes, pattern.into_iter().cycle().take(len).collect::<Vec<_>>(), "{arch:?} {at} {len}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lld_relocatable_loongarch_uses_nops_without_zeroing_partial_edges() {
+        for arch in [Arch::LoongArch64, Arch::LoongArch32] {
+            let mut out = [0xaa; 12];
+            assert_eq!(fill_gaps_for(arch, true, &mut out, vec![(0, 8, 12), (0, 0, 3)], &[0]), Some(()));
+            assert_eq!(&out[3..8], &[0x00, 0x00, 0x40, 0x03, 0x00]);
+            assert_eq!(&out[..3], &[0xaa; 3]);
+            assert_eq!(&out[8..], &[0xaa; 4]);
+        }
     }
 
     #[test]

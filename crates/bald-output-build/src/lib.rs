@@ -294,8 +294,8 @@ pub struct JobLayout<'a, 'link> {
     /// `SectionLayout::linker_contents`: bytes the linker's own writers
     /// fill in sections that hold inputs too.
     pub linker_contents: &'a [(OutputSectionId, u64, u64)],
-    /// A script's data commands and fills, which a reused output's code
-    /// fill leaves alone as it does the linker's contents.
+    /// Script data that restarts GNU padding. LLD fills whole input gaps
+    /// before the late auxiliary writer overlays script bytes.
     pub script_writes: &'a [bald_layout_script_types::ScriptWrite],
 }
 impl<'a, 'link> JobLayout<'a, 'link> {
@@ -307,7 +307,7 @@ impl<'a, 'link> JobLayout<'a, 'link> {
             icf_folded: &layout.sections.icf_folded,
             deletions: &layout.relocations.deletions,
             linker_contents: &layout.sections.linker_contents,
-            script_writes: &layout.script.script_writes,
+            script_writes: if layout.target.lld { &[] } else { &layout.script.script_writes },
         }
     }
 }

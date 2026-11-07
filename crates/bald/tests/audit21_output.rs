@@ -117,3 +117,81 @@ fn lld_non_x86_code_padding_is_the_target_trap() {
     }
     assert!(failures.is_empty(), "LLD pads code with the target trap instruction: {failures:?}");
 }
+
+/// LLD fills an input gap before script data overwrites part of it. The
+/// surviving trap bytes retain the original gap's phase on reused outputs too.
+#[test]
+fn lld_code_padding_keeps_phase_under_script_data_and_output_reuse() {
+    if !have("clang") || !have("llvm-objcopy") || !have("llvm-nm") {
+        eprintln!("skipping: clang, llvm-objcopy or llvm-nm is missing");
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::write(t.path("phase.s"), ".section .text.a,\"ax\"\n.globl first\nfirst:\n.byte 0xa1,0xa1,0xa1,0xa1,0xa1\n.section .text.b,\"ax\"\n.p2align 5\n.globl second\nsecond:\n.byte 0xb1\n").unwrap();
+    run_ok(
+        Command::new("clang")
+            .args(["--target=powerpc-linux-gnu", "-c"])
+            .arg(t.path("phase.s"))
+            .arg("-o")
+            .arg(t.path("phase.o")),
+        "compile real PPC32 gap fixture",
+    );
+    for (script, overlay) in [
+        ("SECTIONS { .text : { *(.text.a) marker = .; BYTE(0x77); . = ALIGN(32); *(.text.b) } }", &[0x77][..]),
+        (
+            "SECTIONS { .text : { *(.text.a) marker = .; BYTE(0x77); SHORT(0x6655); . = ALIGN(32); *(.text.b) } }",
+            &[0x77, 0x66, 0x55][..],
+        ),
+    ] {
+        std::fs::write(t.path("phase.ld"), script).unwrap();
+        for incremental in [false, true] {
+            for threads in ["--threads=1", "--threads=4"] {
+                let mut args = vec![
+                    "--no-fork",
+                    threads,
+                    "-static",
+                    "-e",
+                    "first",
+                    "-T",
+                    "phase.ld",
+                    "phase.o",
+                    "-o",
+                    "phase.elf",
+                ];
+                if incremental {
+                    args.push("--incremental");
+                }
+                for _ in 0..3 {
+                    let text = text_of(&t, "ld.lld", &args);
+                    let table =
+                        Command::new("llvm-nm").arg("--numeric-sort").arg(t.path("phase.elf")).output().unwrap();
+                    assert!(table.status.success(), "{}", String::from_utf8_lossy(&table.stderr));
+                    let table = String::from_utf8(table.stdout).unwrap();
+                    let symbol = |name: &str| {
+                        let row = table.lines().find(|row| row.split_whitespace().last() == Some(name)).unwrap();
+                        usize::from_str_radix(row.split_whitespace().next().unwrap(), 16).unwrap()
+                    };
+                    let first = symbol("first");
+                    let marker = symbol("marker") - first;
+                    let second = symbol("second") - first;
+                    // --incremental reserves a 64-byte first input slot.
+                    // LLD has no equivalent mode; qualify its geometry and
+                    // fresh/reused consistency separately from LLD parity.
+                    assert_eq!((marker, second), if incremental { (64, 96) } else { (5, 32) });
+                    assert_eq!(&text[..5], &[0xa1; 5]);
+                    assert_eq!(&text[marker..marker + overlay.len()], overlay);
+                    assert_eq!(text[second], 0xb1);
+                    let mut expected = vec![0xa1u8; 5];
+                    expected.extend([0x7f, 0xe0, 0x00, 0x08].into_iter().cycle().take(second - 5));
+                    expected[marker..marker + overlay.len()].copy_from_slice(overlay);
+                    expected.push(0xb1);
+                    assert_eq!(
+                        &text[..expected.len()],
+                        expected,
+                        "script={script} incremental={incremental} {threads}"
+                    );
+                }
+            }
+        }
+    }
+}
