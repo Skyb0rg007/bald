@@ -170,3 +170,19 @@ pub fn shared_inputs<'link, T: crate::ExtractionInput<'link>>(files: &[T], mut i
     }
     (shared, ir)
 }
+
+/// A provider retained before the plugin rescan already settled this DSO reference.
+/// Dropped providers must not answer: querying them would move the first binding.
+pub fn settled_shared<'link, T: crate::ExtractionInput<'link>>(
+    files: &[T],
+    shared: &[usize],
+    kept: &[usize],
+    name: &[u8],
+) -> bool {
+    kept.iter().any(|&index| {
+        matches!(files[index].extraction_view(), crate::ExtractionView::Dso(dso) if dso.definition(name).is_some())
+    }) || shared.iter().any(|&index| {
+        matches!(files[index].extraction_view(), crate::ExtractionView::Dso(dso)
+            if !dso.as_needed && dso.definition(name).is_some())
+    })
+}

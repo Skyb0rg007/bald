@@ -3,7 +3,7 @@ use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
 use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
-use bald_resolve_extract_types::demand::{Kind as DemandKind, group_limit, plugin_references};
+use bald_resolve_extract_types::demand::{Kind as DemandKind, group_limit, plugin_references, settled_shared};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::name_confirm;
@@ -768,7 +768,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             .or_insert_with(|| bald_resolve_extract_types::demand::regular_definitions(files, live, boundary));
         definitions.contains(name) || dso.definition(name).is_none_or(|symbol| !dso.displaces_common(symbol))
     }
-    /// Query earlier kept DSOs' unresolved strong references, including as-needed predecessors.
+    /// Backward plugin demand must remain unsettled by kept DSOs at the original scan's end.
     fn demanded_by_shared(
         &mut self,
         scan: &DemandScan,
@@ -789,9 +789,11 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             .collect();
         self.evaluate_cached(&unasked, scan);
         referrers.into_iter().any(|(index, other)| {
+            let backward_plugin = self.plugin_rescan.is_some() && index > library;
             self.kept(index, other)
                 && other.refs.iter().any(|reference| {
                     self.leaves(&scan.interest, &scan.seen, library, dso, reference)
+                        && (!backward_plugin || !settled_shared(self.files, &self.shared, &scan.kept, reference.name))
                         && !self.shared_definition_before(scan, library, reference.name)
                 })
         })
