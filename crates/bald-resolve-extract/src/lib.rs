@@ -32,7 +32,8 @@ pub fn select_raw_recorded<'link>(
     if files.iter().any(|file| matches!(file, RawInput::Lto(unit) if unit.syms.is_none())) {
         return Ok(None);
     }
-    let roots = Roots { lto: LtoObjects::default(), ..roots };
+    let lto = LtoObjects { libcalls: roots.lto.libcalls, ..Default::default() };
+    let roots = Roots { lto, ..roots };
     Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, None, None)?))
 }
 /// Return immutable DSO tables for a later fresh query over unchanged libraries.
@@ -47,7 +48,8 @@ pub fn select_raw_recorded_with_catalog<'link>(
     if files.iter().any(|file| matches!(file, RawInput::Lto(unit) if unit.syms.is_none())) {
         return Ok(None);
     }
-    let roots = Roots { lto: LtoObjects::default(), ..roots };
+    let lto = LtoObjects { libcalls: roots.lto.libcalls, ..Default::default() };
+    let roots = Roots { lto, ..roots };
     Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, Some(catalog), None)?))
 }
 /// Select ordinary archive members directly from the expansion table while pipelining parses into the materializer's indexed slots.

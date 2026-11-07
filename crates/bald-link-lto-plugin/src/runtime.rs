@@ -209,7 +209,7 @@ pub fn select<'link>(
             RawInput::Lto(_) | RawInput::Member(_) => {}
         }
     }
-    let mut forced = roots.forced.to_vec();
+    let mut libcalls = Vec::new();
     for unit in raw {
         let (symbols, ir) = match unit {
             RawInput::Lto(input) if input.lazy => (input.syms.unwrap_or_default(), true),
@@ -218,18 +218,17 @@ pub fn select<'link>(
         };
         for name in symbols.iter().filter_map(defined).filter(|name| calls.contains(*name)) {
             if defined_names.insert(name) && ir {
-                forced.push(Name::from(name));
+                libcalls.push(Name::from(name));
             }
         }
     }
-    if forced.len() != roots.forced.len() {
-        let mut undefined = roots.undefined.to_vec();
-        undefined.extend_from_slice(&forced[roots.forced.len()..]);
+    libcalls.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    if !libcalls.is_empty() {
         why.clear();
         selection = select_raw_recorded_with_catalog(
             context.storage(),
             raw,
-            Roots { forced: &forced, undefined: &undefined, ..roots },
+            Roots { lto: bald_resolve_extract_types::LtoObjects { libcalls: &libcalls, ..roots.lto }, ..roots },
             record.then_some(&mut why),
             &mut catalog,
         )?

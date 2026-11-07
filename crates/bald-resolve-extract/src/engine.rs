@@ -294,6 +294,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             positions: expressions.map_or(&[], |p| p.openings.as_slice()),
         },
         codegen: &codegen,
+        libcalls: lto.libcalls,
         shadows: &shadows,
         resolved: &resolved,
         scan: &scan,
@@ -455,6 +456,7 @@ struct Link<'a, 'link, 'table, T, R> {
     file_seeds: &'a [FileSeed<'link, 'table>],
     script: bald_resolve_script_opening::Commands<'a>,
     codegen: &'a CodegenSeeds<'link, 'table>,
+    libcalls: &'a [bald_script_name::Name],
     shadows: &'a DsoShadows,
     resolved: &'a ResolvedMembers<'a, 'link, 'table>,
     scan: &'a Option<DemandScan>,
@@ -495,6 +497,7 @@ where
         file_seeds,
         script,
         codegen,
+        libcalls,
         shadows,
         resolved,
         scan,
@@ -567,6 +570,7 @@ where
         references.release(name_hash_keys, files, want_why, &mut worklist, demand_live);
     }
     let mut codegen_pending = !codegen.queue.is_empty();
+    let mut libcalls = libcalls.iter();
     let mut late_reads = Some(late_reads);
     let mut real_roots = bald_resolve_extract_wrap::RealRoots::default();
     loop {
@@ -611,6 +615,18 @@ where
                     }
                 }
             }
+            continue;
+        }
+        if !chosen.needs_restart()
+            && !released
+            && bald_resolve_extract_worklist::libcalls::seed_next(
+                storage,
+                name_hash_keys,
+                &mut libcalls,
+                want_why,
+                &mut worklist,
+            )
+        {
             continue;
         }
         if !chosen.needs_restart() && !released && !wrap.is_empty() {

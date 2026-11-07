@@ -373,6 +373,7 @@ pub fn prepare_link_expanded<'link>(
             skip_backward,
             skip_backward_from_dsos,
             lto: bald_resolve_extract_types::LtoObjects {
+                libcalls: &[],
                 ir: lto_objects.ir(),
                 library_rescan: lto_objects.library_rescan(),
                 rescan_original: lto_objects.rescan_original(),
