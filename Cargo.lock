@@ -1910,7 +1910,7 @@ dependencies = [
  "bald-pool-policy",
  "bald-script-early",
  "bald-script-name",
- "bald-symbol-insertion",
+ "bald-symbol-insertion-names",
 ]
 
 [[package]]
@@ -2587,7 +2587,7 @@ dependencies = [
  "bald-script-name",
  "bald-script-parse",
  "bald-script-sections",
- "bald-symbol-insertion",
+ "bald-symbol-insertion-names",
  "bald-timing",
  "rustc-hash",
 ]
@@ -16074,6 +16074,18 @@ dependencies = [
  "bald-name-routes",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-symbol-insertion-names",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-symbol-insertion-names"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 

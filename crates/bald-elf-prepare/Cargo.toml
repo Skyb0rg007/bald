@@ -10,7 +10,7 @@ edition.workspace = true
 [dependencies]
 rayon.workspace = true
 bald-elf-extraction-dependencies = { path = "../bald-elf-extraction-dependencies" }
-bald-symbol-insertion = { path = "../bald-symbol-insertion" }
+bald-symbol-insertion-names = { path = "../bald-symbol-insertion-names" }
 bald-elf-common-policy = { path = "../bald-elf-common-policy" }
 bald-link-lto-generated = { path = "../bald-link-lto-generated" }
 bald-lto-extraction-history = { path = "../bald-lto-extraction-history" }
