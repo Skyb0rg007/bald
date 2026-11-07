@@ -2,7 +2,9 @@ use bald_dynamic::SharedObject;
 use bald_input_name::name_bytes_hash;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym};
-use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded, as_needed_libraries_demanded_at_read};
+use bald_resolve_extract_demand::{
+    DemandScan, as_needed_libraries_demanded, as_needed_libraries_demanded_at_read, at_read_with_kept,
+};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_types::name_confirm;
 
@@ -32,6 +34,111 @@ impl<'link> ExtractionInput<'link> for Input<'_, 'link> {
     }
     fn rank(&self) -> u32 {
         self.rank
+    }
+}
+
+fn dso_image(symbols: &[LazySym<'_>]) -> Vec<u8> {
+    let mut image = super::script_opening_fixture::image(symbols);
+    image[16..18].copy_from_slice(&3u16.to_le_bytes());
+    image[64 + 3 * 64 + 4..64 + 3 * 64 + 8].copy_from_slice(&11u32.to_le_bytes());
+    image
+}
+
+#[test]
+fn first_read_retention_proofs_match_fresh_reference_common_and_weak_queries() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let strong_image = dso_image(&[LazySym::StrongDef(b"value")]);
+    let weak_image = dso_image(&[LazySym::Def(b"value")]);
+    let strong = SharedObject::parse(&storage, "strong.so".into(), "strong.so", &strong_image, true).unwrap();
+    let weak = SharedObject::parse(&storage, "weak.so".into(), "weak.so", &weak_image, true).unwrap();
+    let metadata = [GsymMeta { h: name_bytes_hash(b"value"), c: name_confirm(keys, b"value"), len: 5, flags: 0 }];
+    for (symbol, first, expected) in [
+        (LazySym::StrongUndef(b"value"), &strong, (true, false)),
+        (LazySym::StrongUndef(b"value"), &weak, (true, false)),
+        (LazySym::Common(b"value"), &strong, (true, false)),
+        (LazySym::Common(b"value"), &weak, (false, true)),
+        (LazySym::WeakUndef(b"value"), &strong, (false, false)),
+        (LazySym::Def(b"value"), &strong, (false, false)),
+    ] {
+        let symbols = [symbol];
+        let provider = |library| Input {
+            library: Some(library),
+            symbols: &[],
+            metadata: &[],
+            visible: true,
+            grouped: false,
+            rank: 0,
+        };
+        let inputs = [
+            Input { library: None, symbols: &symbols, metadata: &metadata, visible: true, grouped: false, rank: 0 },
+            provider(first),
+            provider(&strong),
+        ];
+        let live = [true; 3];
+        let mut prepared = DemandScan::for_group_libraries(keys, &inputs, &live, &mut None);
+        let retained = as_needed_libraries_demanded_at_read(keys, &inputs, 1, &live, &mut prepared);
+        assert_eq!(retained, expected.0);
+        let proofs = if retained { &[1][..] } else { &[] };
+        let fresh = as_needed_libraries_demanded_at_read(keys, &inputs, 2, &live, &mut None);
+        assert_eq!(fresh, expected.1);
+        assert_eq!(at_read_with_kept(keys, &inputs, 2, &live, &mut prepared, proofs), fresh);
+    }
+}
+
+#[test]
+fn first_read_proofs_cannot_seed_hidden_current_or_future_libraries() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let image = dso_image(&[LazySym::StrongDef(b"value")]);
+    let library = SharedObject::parse(&storage, "value.so".into(), "value.so", &image, true).unwrap();
+    let provider =
+        |visible| Input { library: Some(&library), symbols: &[], metadata: &[], visible, grouped: false, rank: 0 };
+    let empty = [provider(true), provider(true)];
+    assert!(!as_needed_libraries_demanded_at_read(keys, &empty, 0, &[true; 2], &mut None));
+    assert!(!at_read_with_kept(keys, &empty, 0, &[true; 2], &mut None, &[0, 1]));
+    let symbols = [LazySym::StrongUndef(b"value")];
+    let metadata = [GsymMeta { h: name_bytes_hash(b"value"), c: name_confirm(keys, b"value"), len: 5, flags: 0 }];
+    let inputs = [
+        provider(false),
+        Input { library: None, symbols: &symbols, metadata: &metadata, visible: true, grouped: false, rank: 0 },
+        provider(true),
+    ];
+    let fresh = as_needed_libraries_demanded_at_read(keys, &inputs, 2, &[true; 3], &mut None);
+    assert!(fresh, "the discarded predecessor must not suppress the later provider");
+    assert_eq!(at_read_with_kept(keys, &inputs, 2, &[true; 3], &mut None, &[0, 1]), fresh);
+}
+
+#[test]
+fn first_read_proofs_preserve_dt_needed_referrer_exclusions() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let first_image = dso_image(&[LazySym::StrongDef(b"value"), LazySym::StrongUndef(b"later")]);
+    let later_image = dso_image(&[LazySym::StrongDef(b"later")]);
+    let mut first = SharedObject::parse(&storage, "first.so".into(), "first.so", &first_image, true).unwrap();
+    let mut later = SharedObject::parse(&storage, "later.so".into(), "later.so", &later_image, true).unwrap();
+    later.soname = b"later.so".to_vec();
+    let symbols = [LazySym::StrongUndef(b"value")];
+    let metadata = [GsymMeta { h: name_bytes_hash(b"value"), c: name_confirm(keys, b"value"), len: 5, flags: 0 }];
+    for needed in [false, true] {
+        first.needed = if needed { vec![b"later.so"] } else { Vec::new() };
+        let provider = |library| Input {
+            library: Some(library),
+            symbols: &[],
+            metadata: &[],
+            visible: true,
+            grouped: false,
+            rank: 0,
+        };
+        let inputs = [
+            Input { library: None, symbols: &symbols, metadata: &metadata, visible: true, grouped: false, rank: 0 },
+            provider(&first),
+            provider(&later),
+        ];
+        assert!(as_needed_libraries_demanded_at_read(keys, &inputs, 1, &[true; 3], &mut None));
+        let fresh = as_needed_libraries_demanded_at_read(keys, &inputs, 2, &[true; 3], &mut None);
+        assert_eq!(fresh, !needed);
+        assert_eq!(at_read_with_kept(keys, &inputs, 2, &[true; 3], &mut None, &[1]), fresh);
     }
 }
 

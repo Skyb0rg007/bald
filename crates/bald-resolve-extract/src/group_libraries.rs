@@ -1,7 +1,7 @@
 //! Conditional DSO events are published only at the group pass that keeps them.
 use bald_input_name::NameHashKeys;
 use bald_resolve_extract_chosen::Chosen;
-use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded, as_needed_libraries_demanded_at_read};
+use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded, at_read_with_kept};
 use bald_resolve_extract_seeds::FileSeed;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
@@ -32,11 +32,13 @@ impl Libraries {
             passes: seeds.iter().map(|seed| (!seed.as_needed).then_some(0)).collect(),
             scan: Some(DemandScan::for_group_libraries(keys, files, live, scan)),
         };
+        let mut kept = Vec::new();
         for (input, _) in seeds.iter().enumerate().filter(|(_, seed)| seed.as_needed) {
             let mut views = result.inputs(files);
             views[input].visible = true;
-            if as_needed_libraries_demanded_at_read(keys, &views, input, live, result.scan.as_deref_mut().unwrap()) {
+            if at_read_with_kept(keys, &views, input, live, result.scan.as_deref_mut().unwrap(), &kept) {
                 result.passes[input] = Some(0);
+                kept.push(input);
             }
         }
         result

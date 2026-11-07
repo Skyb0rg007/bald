@@ -15,9 +15,7 @@ use bald_resolve_types::name_confirm;
 
 mod preparation;
 use bald_resolve_demand_state::{FirstSeen, PluginRescan};
-
 const NOWHERE: usize = usize::MAX;
-
 /// Whether ascending `libraries` are needed given the inputs `live` now.
 pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
@@ -34,7 +32,6 @@ pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
     }
     libraries.iter().map(|library| demand.known.get(library).copied().unwrap_or(true)).collect()
 }
-
 pub fn as_needed_libraries_demanded_at_read<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,
     files: &[T],
@@ -42,11 +39,30 @@ pub fn as_needed_libraries_demanded_at_read<'link, T: ExtractionInput<'link>>(
     live: &[bool],
     cache: &mut Option<DemandScan>,
 ) -> bool {
+    at_read_with_kept(keys, files, library, live, cache, &[])
+}
+/// Initial reads may reuse conditional predecessors already proved kept.
+/// `kept` must contain only such proofs; hidden, current and future inputs are ignored.
+pub fn at_read_with_kept<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    files: &[T],
+    library: usize,
+    live: &[bool],
+    cache: &mut Option<DemandScan>,
+    kept: &[usize],
+) -> bool {
     let mut demand = Demand::new(keys, files, live, cache, false);
+    demand.known.extend(
+        kept.iter()
+            .copied()
+            .filter(|&index| {
+                index < library && matches!(files[index].extraction_view(), ExtractionView::Dso(dso) if dso.as_needed)
+            })
+            .map(|index| (index, true)),
+    );
     demand.evaluate(&[library], Some(cache));
     demand.known.get(&library).copied().unwrap_or(false)
 }
-
 /// Library names indexed by keyed hash/length, behind a symbol-filtering Bloom table.
 #[derive(Clone)]
 struct Interest {
@@ -55,7 +71,6 @@ struct Interest {
     mask: u64,
     renames: FxHashMap<(u64, usize), (u64, usize)>,
 }
-
 impl Interest {
     fn new<'link>(name_hash_keys: &NameHashKeys, libraries: &[&SharedObject<'link>]) -> (Self, Vec<Vec<usize>>) {
         let total: usize = libraries.iter().map(|dso| dso.defs.len()).sum();
@@ -87,20 +102,17 @@ impl Interest {
         };
         (interest, by_library)
     }
-
     fn insert(&mut self, confirm: u64, len: usize) -> usize {
         let bit = confirm & self.mask;
         self.bloom[(bit / 64) as usize] |= 1 << (bit % 64);
         let next = self.slots.len();
         *self.slots.entry((confirm, len)).or_insert(next)
     }
-
     #[inline(always)]
     fn may_contain(&self, confirm: u64) -> bool {
         let bit = confirm & self.mask;
         self.bloom.get((bit / 64) as usize).is_some_and(|word| word & (1 << (bit % 64)) != 0)
     }
-
     #[inline]
     fn find(&self, confirm: u64, len: usize) -> Option<usize> {
         if !self.may_contain(confirm) {
@@ -109,7 +121,6 @@ impl Interest {
         self.slots.get(&(confirm, len)).copied()
     }
 }
-
 /// Cached --as-needed names and facts; later queries scan only new live inputs.
 #[derive(Clone)]
 pub struct DemandScan {
@@ -126,7 +137,6 @@ pub struct DemandScan {
     kept: Vec<usize>,
     plugin_rescan: Option<Arc<PluginRescan>>,
 }
-
 impl DemandScan {
     /// Extend the pre-seed catalog without changing old slot IDs or query scope.
     #[cold]
@@ -169,7 +179,6 @@ impl DemandScan {
         group.plugin_rescan = None;
         Box::new(Some(group))
     }
-
     /// Start an independent query; only removals invalidate regular-input facts.
     pub fn prepare_group_query(&mut self, live: &[bool]) {
         self.kept.clear();
@@ -289,14 +298,12 @@ impl DemandScan {
             plugin_rescan: None,
         }
     }
-
     fn update<'a, 'link: 'a, T: ExtractionInput<'link>>(&mut self, demand: &Demand<'a, T>) {
         let limit = self.scanned.len();
         let hits = demand.hits(&self.interest, limit, &self.scanned);
         self.merge(hits.into_iter());
         self.scanned.copy_from_slice(&demand.live[..limit]);
     }
-
     /// Restart liveness and rename facts while retaining library-only name tables.
     pub fn restarted(&self) -> Self {
         let mut interest = self.interest.clone();
@@ -307,7 +314,6 @@ impl DemandScan {
         scan.arrivals.clone_from(&self.arrivals);
         scan
     }
-
     /// Seed catalog for conditional DSOs that reference archive providers.
     pub fn for_candidates<'link, T: ExtractionInput<'link>>(
         name_hash_keys: &NameHashKeys,
@@ -350,7 +356,6 @@ impl DemandScan {
             .collect();
         Some(Self::empty(interest, slots, libraries, limit))
     }
-
     pub fn note_object(
         &self,
         name_hash_keys: &NameHashKeys,
