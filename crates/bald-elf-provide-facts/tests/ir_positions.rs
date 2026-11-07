@@ -43,3 +43,25 @@ fn only_layout_independent_arithmetic_can_prove_rhs_available_at_opening() {
         assert_eq!(arithmetic_reads(&expression), None);
     }
 }
+
+#[test]
+fn readiness_boundaries_follow_eager_arrivals_without_late_archive_prefixes() {
+    use bald_elf_provide_facts::positional::remap_readiness;
+    use bald_script_early::{Defined, FactKind};
+    let fact = |boundary, kind, assignment| Defined { boundary, kind, assignment, name: b"p".to_vec(), value: true };
+    let id = Some(AssignId::from_u32(0));
+    let mut facts =
+        vec![fact(1, FactKind::Assignment, id), fact(2, FactKind::Assignment, id), fact(3, FactKind::Assignment, id)];
+    remap_readiness(&mut facts, &[1, 2, 3], [0, 1, 2].into_iter());
+    assert_eq!(facts.iter().map(|f| f.boundary).collect::<Vec<_>>(), [2, 3, 4]);
+    let mut facts = vec![
+        fact(1, FactKind::Assignment, id),
+        fact(3, FactKind::Assignment, id),
+        fact(6, FactKind::Assignment, id),
+        fact(1, FactKind::Reference, id),
+        fact(1, FactKind::Assignment, None),
+    ];
+    // Slot1's archive member arrives at5, after the next eager input at2.
+    remap_readiness(&mut facts, &[1, 5, 2, 0, 3, 4], [0, 2, 4, 5].into_iter());
+    assert_eq!(facts.iter().map(|f| f.boundary).collect::<Vec<_>>(), [2, 3, 6, 1, 1]);
+}

@@ -408,3 +408,21 @@ fn restore_simple_command_definitions(elf: &mut bald_args_elf::ElfArgs) {
     elf.script.script_sections = None;
     elf.script.defsyms_only = false;
 }
+
+/// Translate between-input readiness events and native positions together.
+pub fn positions(
+    ranks: Option<Vec<u32>>,
+    (files, file_indices, dso_indices): (&[bald_input_types::FileRef<'_>], &mut [usize], &mut [usize]),
+    facts: &mut Option<Box<Vec<Defined>>>,
+) {
+    if let (Some(ranks), Some(facts)) = (ranks.as_deref(), facts.as_deref_mut()) {
+        let eager = files
+            .iter()
+            .zip(&*file_indices)
+            .filter(|(file, _)| file.origin.extraction_order() == 0)
+            .map(|(_, &input)| input)
+            .chain(dso_indices.iter().copied());
+        positional::remap_readiness(facts, ranks, eager);
+    }
+    bald_resolve_load_order::positions(ranks, file_indices, dso_indices);
+}

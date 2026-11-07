@@ -240,6 +240,7 @@ pub fn seed<'link, 'table>(
         let mut queued = bald_resolve_extract_queue::QueueEntry::reference_from(lazy, target, index);
         queued.blocked |= lazy.order().expression_backward(queued.target(), read.scan_position);
         queued.expression = !lazy.order().is_lld();
+        queued.late_expression = lazy.order().is_lld();
         seed.queue.push(queued);
         if want_why {
             let name = storage.retain(read.name.clone().into_bytes());

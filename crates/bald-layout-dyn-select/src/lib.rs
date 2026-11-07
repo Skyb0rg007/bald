@@ -135,6 +135,15 @@ pub fn select_dynamic_inputs<'link>(
         &used_dsos,
         &dso_identities,
     );
+    if !options.lld && options.unresolved.shared {
+        bald_layout_dyn_loader::retain_referenced_roots(
+            dsos,
+            resolution,
+            &dso_identities,
+            &loader_scope.retained_dsos,
+            &mut loader_scope.participating_naked,
+        );
+    }
     if let Some(order) = &archive_order {
         let mut ranks = vec![usize::MAX; dsos.len()];
         for (rank, id) in order.iter().enumerate() {

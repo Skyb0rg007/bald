@@ -40,7 +40,11 @@ where
     // there are many), and deferred references in stable per-input queues.
     let mut read: Vec<(usize, usize)> = (queue.iter().enumerate().skip(*head))
         .map(|(position, entry)| {
-            let referrer = if entry.early {
+            // Option/glob roots were queued first, so the stable queue rank
+            // puts script reads after them at the same end-of-input frontier.
+            let referrer = if entry.late_expression {
+                end
+            } else if entry.early {
                 0
             } else {
                 match causes.get(position) {

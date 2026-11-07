@@ -32,7 +32,7 @@ pub fn finish_link_expanded<'link>(
         lto_definitions,
         lazy_definitions,
         lazy_default_versions,
-        early_defined,
+        mut early_defined,
         undefined,
         archive_counts,
         archive_members,
@@ -143,7 +143,7 @@ pub fn finish_link_expanded<'link>(
     let comdat_discarded = args.elf.diagnostics.print_dependencies.then(|| discarded.clone());
     let (phase1, gc_work) = (phase1?, gc_work?);
     let merge_indices = (merge_pipeline.is_some() && load_order.is_some()).then(|| file_indices.clone());
-    bald_resolve_load_order::positions(load_order, &mut file_indices, &mut dso_indices);
+    bald_elf_provide_facts::positions(load_order, (&files, &mut file_indices, &mut dso_indices), &mut early_defined);
     let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
         && !args.elf.linking.incremental
@@ -751,7 +751,7 @@ pub fn finish_link_expanded<'link>(
                     error: args.elf.diagnostics.error_rwx_segments,
                     output: &args.common.output_name,
                 },
-                shared_objects: SharedObjectOptions::from_args(args.elf, opts.dynamic.interp, weak_ir),
+                shared_objects: SharedObjectOptions::from_args(args.elf, opts.dynamic.interp, weak_ir, lto.is_some()),
                 no_cross_refs: &args.elf.linking.no_cross_refs,
                 map: bald_elf_diagnostics::MapOptions {
                     lld: args.elf.linking.ld_lld,

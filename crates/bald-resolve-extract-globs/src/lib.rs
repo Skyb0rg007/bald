@@ -51,7 +51,8 @@ pub fn expand<'link>(
 }
 
 /// LLD walks matching symbols in global symbol-table insertion order. An
-/// earlier undefined (including weak) reference inserts the lazy name too.
+/// earlier eager undefined reference inserts the lazy name too. Unextracted
+/// members publish definitions, not their private undefined declarations.
 pub fn expand_inputs<'link, T: bald_resolve_extract_types::ExtractionInput<'link>>(
     lld: bool,
     undefined: &[bald_script_name::Name],
@@ -90,13 +91,13 @@ pub fn expand_inputs<'link, T: bald_resolve_extract_types::ExtractionInput<'link
                     visit(object.sym_name(symbol));
                 }
             }
-            ExtractionView::Summary { syms, .. } => {
+            ExtractionView::Summary { syms, lazy, .. } => {
                 for symbol in syms {
-                    let (LazySym::Def(name)
-                    | LazySym::StrongDef(name)
-                    | LazySym::Common(name)
-                    | LazySym::StrongUndef(name)
-                    | LazySym::WeakUndef(name)) = symbol;
+                    let name = match symbol {
+                        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => *name,
+                        LazySym::StrongUndef(name) | LazySym::WeakUndef(name) if !lazy => *name,
+                        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
+                    };
                     visit(name);
                 }
             }

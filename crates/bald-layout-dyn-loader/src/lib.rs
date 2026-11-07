@@ -147,3 +147,39 @@ fn soname_index<'a>(dsos: &'a [SharedObject<'_>]) -> FxHashMap<&'a [u8], usize> 
 
 #[cfg(test)]
 mod tests;
+
+/// A GNU shared-output -u root is not an import without a retained referrer.
+/// Defer this existing regular-input proof until the DSO rollback is known.
+pub fn retain_referenced_roots(
+    dsos: &[SharedObject],
+    resolution: &Resolution,
+    identities: &[DsoId],
+    retained: &[DsoId],
+    imports: &mut Vec<GlobalId>,
+) {
+    let forced: FxHashSet<_> = imports.iter().copied().filter(|id| {
+        let global = &resolution.globals[id.index()];
+        global.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
+            && !matches!(global.def, bald_resolve_types::Definition::Dynamic { source, .. } if source.dso().is_some())
+    }).collect();
+    if forced.is_empty() {
+        return;
+    }
+    let regular: FxHashSet<_> = resolution
+        .file_globals
+        .iter()
+        .flat_map(|globals| globals.iter())
+        .copied()
+        .filter(|id| forced.contains(id))
+        .collect();
+    let loaded = loaded_closure(dsos, retained, identities);
+    let references: FxHashSet<_> = loaded
+        .iter()
+        .flat_map(|id| &dsos[id.index()].refs)
+        .filter(|reference| reference.kind != DsoRefKind::Needed)
+        .map(|reference| reference.name)
+        .collect();
+    imports.retain(|id| {
+        !forced.contains(id) || regular.contains(id) || references.contains(resolution.globals[id.index()].name)
+    });
+}

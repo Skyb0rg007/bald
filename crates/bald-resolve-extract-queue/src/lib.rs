@@ -50,6 +50,8 @@ pub struct QueueEntry<'table> {
     pub blocked: bool,
     /// An expression read needs no archive upgrade once any definition exists.
     pub expression: bool,
+    /// LLD script value reads run after undefined-glob extraction.
+    pub late_expression: bool,
 }
 
 impl<'table> QueueEntry<'table> {
@@ -66,6 +68,7 @@ impl<'table> QueueEntry<'table> {
             early: false,
             blocked: false,
             expression: false,
+            late_expression: false,
         }
     }
 
@@ -83,6 +86,7 @@ impl<'table> QueueEntry<'table> {
             early: false,
             blocked: false,
             expression: false,
+            late_expression: false,
         }
     }
 

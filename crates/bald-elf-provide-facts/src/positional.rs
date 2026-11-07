@@ -86,3 +86,30 @@ pub fn arithmetic_reads(expression: &bald_script_expr::Expr) -> Option<Vec<&[u8]
     expression.value_refs(&mut names);
     Some(names)
 }
+
+/// Dynamic selection uses arrival ranks; readiness facts name between-input
+/// boundaries. Next eager input, not late members at earlier physical slots,
+/// supplies the same frontier without inspecting any input symbols.
+pub fn remap_readiness(facts: &mut [bald_script_early::Defined], ranks: &[u32], eager: impl Iterator<Item = usize>) {
+    use bald_script_early::FactKind;
+    if !facts.iter().any(|fact| fact.kind == FactKind::Assignment && fact.assignment.is_some()) {
+        return;
+    }
+    let end = ranks.iter().copied().max().unwrap_or(0) as usize + 1;
+    let mut boundaries = vec![0; ranks.len() + 1];
+    for input in eager {
+        if let Some(&rank) = ranks.get(input) {
+            boundaries[input] = rank as usize;
+        }
+    }
+    let mut next = end;
+    for boundary in boundaries.iter_mut().rev() {
+        if *boundary != 0 {
+            next = *boundary;
+        }
+        *boundary = next;
+    }
+    for fact in facts.iter_mut().filter(|fact| fact.kind == FactKind::Assignment && fact.assignment.is_some()) {
+        fact.boundary = boundaries.get(fact.boundary).copied().unwrap_or(end);
+    }
+}

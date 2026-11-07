@@ -348,31 +348,6 @@ pub fn collect(
                 && seen.insert(*id)
         }));
     }
-    if !scan_options.prepare.lld_exports && scan_options.prepare.shared {
-        let forced: rustc_hash::FxHashSet<_> = naked_dynamic_imports
-            .iter()
-            .copied()
-            .filter(|id| {
-                resolution.globals[id.index()].strong_ref
-                    == Some(bald_resolve_types::StrongReference::Forced)
-                    && !matches!(resolution.globals[id.index()].def, Definition::Dynamic { source, .. } if source.dso().is_some())
-            })
-            .collect();
-        if !forced.is_empty() {
-            let regular: rustc_hash::FxHashSet<_> = resolution
-                .file_globals
-                .iter()
-                .flat_map(|globals| globals.iter())
-                .copied()
-                .filter(|id| forced.contains(id))
-                .collect();
-            let dso_refs: rustc_hash::FxHashSet<_> =
-                dsos.iter().flat_map(|dso| &dso.refs).map(|reference| reference.name).collect();
-            naked_dynamic_imports.retain(|id| {
-                !forced.contains(id) || regular.contains(id) || dso_refs.contains(resolution.globals[id.index()].name)
-            });
-        }
-    }
     // A --defsym reference that became regular is no longer a naked import.
     if !resolution.defsym_aliases.is_empty() {
         naked_dynamic_imports.retain(|id| matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. }));
