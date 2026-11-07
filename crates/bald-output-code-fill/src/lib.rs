@@ -15,6 +15,8 @@ pub struct CodeFillLayout<'view, 'link> {
     pub lld: bool,
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
+    /// See `bald_layout_types::SectionLayout::placement_candidates`.
+    pub placement_candidates: &'view [Option<&'link [u32]>],
     /// The fragment maps: a script's merged block in code is no gap.
     pub merge: &'view [bald_layout_merge_types::FragMap<'link>],
     pub deletions: &'view Deletions,
@@ -59,8 +61,12 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
         .map(|(fi, file)| {
             // At most one contribution per section; sizing up front avoids
             // the growth copies.
-            let mut fill = FileFill { found: Vec::with_capacity(file.len()), ..FileFill::default() };
-            for (shndx, p) in file.iter().enumerate() {
+            let listed = layout.placement_candidates.get(fi).copied().flatten();
+            debug_assert!(bald_layout_placement::candidates_cover(file, listed));
+            let mut fill =
+                FileFill { found: Vec::with_capacity(listed.map_or(file.len(), <[u32]>::len)), ..FileFill::default() };
+            for shndx in bald_layout_placement::Candidates::new(listed, file.len()) {
+                let p = &file[shndx];
                 let Some(section) = p.out_sec.output_section() else {
                     continue;
                 };

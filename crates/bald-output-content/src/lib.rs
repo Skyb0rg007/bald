@@ -45,6 +45,7 @@ pub struct ContentLayout<'a, 'link> {
     sframe: Option<&'a MetadataSection<bald_sframe::Plan>>,
     script_writes: &'a [bald_layout_script_types::ScriptWrite],
     linker_contents: &'a [(OutputSectionId, u64, u64)],
+    placement_candidates: &'a [Option<&'link [u32]>],
 }
 
 impl<'a, 'link> ContentLayout<'a, 'link> {
@@ -73,6 +74,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             merge_writes: &layout.sections.merge_writes,
             image: &layout.image,
             linker_contents: &layout.sections.linker_contents,
+            placement_candidates: &layout.sections.placement_candidates,
             stubs: VeneerLayout::of(layout),
             got_sec: layout.synthetic.got_sec,
             iplt: layout.synthetic.ifunc_sections.map(|sections| IpltLayout {
@@ -132,6 +134,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             lld: self.relocation.lld,
             outsecs: self.relocation.outsecs,
             placements: self.relocation.placements,
+            placement_candidates: self.placement_candidates,
             merge: self.relocation.merge,
             deletions: self.relocation.deletions,
             stubs: self.stubs,
