@@ -74,8 +74,11 @@ pub fn prepare_link_expanded<'link>(
         args.elf.script.cli_script_order.as_ref().map(|order| order.gnu_provides.clone()).unwrap_or_default();
     let mut expression_plan = bald_elf_expression_demand::plan(args, input_positions, raw.len());
     let (extract_only, entry_root) = extraction_roots(args);
-    let lld_symbol_names =
-        if linking.ld_lld { bald_symbol_insertion_names::names(input_context.storage(), &raw) } else { Default::default() };
+    let lld_symbol_names = if linking.ld_lld {
+        bald_symbol_insertion_names::names(input_context.storage(), &raw)
+    } else {
+        Default::default()
+    };
     let mut raw = raw;
     let mut dependent_libraries = bald_elf_driver_inputs::DependentLibraries::default();
     dependent_libraries.append(
