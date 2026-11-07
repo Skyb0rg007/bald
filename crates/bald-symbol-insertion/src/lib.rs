@@ -1,6 +1,6 @@
 //! Preserve parse-time names before extraction and wrapping rewrite file maps.
 use bald_dynamic::DsoRefKind;
-use bald_input_types::{FileRef, GsymMeta, LazySym, RawInput};
+use bald_input_types::{FileRef, GlobalId, GsymMeta, LazySym, RawInput};
 use rustc_hash::{FxHashMap, FxHashSet};
 mod epochs;
 /// How an input inserts a name into lld's symbol table.
@@ -103,11 +103,18 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
         Own,
     }
     let mut archives = FxHashSet::default();
+    let mut direct_objects = raw.len() <= NAMES_PER_PART;
     let sources: Vec<Source<'a>> = (raw.iter())
         .map(|unit| {
-            let RawInput::Member(member) = unit else {
-                return Source::Own;
+            let member = match unit {
+                RawInput::Object(_) => return Source::Own,
+                RawInput::Member(member) => member,
+                _ => {
+                    direct_objects = false;
+                    return Source::Own;
+                }
             };
+            direct_objects = false;
             let archive = &member.name[..member.archive_name_len as usize];
             if archive.is_empty() {
                 return Source::Own;
@@ -123,6 +130,21 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
             }
         })
         .collect();
+    // Direct objects already carry their lazy name view; small homogeneous
+    // input sets need no archive counting or name-materialization passes.
+    if direct_objects {
+        let parts = raw
+            .iter()
+            .enumerate()
+            .filter_map(|(position, unit)| match unit {
+                RawInput::Object(file) if file.symbols.len() > file.first_global => {
+                    Some(Part::Object(u32::try_from(position).expect("fewer than 2^32 inputs"), file))
+                }
+                _ => None,
+            })
+            .collect();
+        return Insertions { names: Vec::new(), parts };
+    }
     // Count each other input's names first, then write them straight into
     // its own slice of the result, in parallel. Indexed archives, few and
     // costly to split, are materialized while counting.
@@ -306,7 +328,42 @@ pub fn plan<'m, 'a>(
         .flat_map(|name| ["", "__real_", "__wrap_"].map(|prefix| format!("{prefix}{name}").into_bytes()))
         .collect();
     let renamed = bald_name_routes::Routes::new(spellings.iter().map(|name| (name.as_slice(), 0)));
+    let object_key = |file: FileRef<'_>, symbol, at: usize, meta: Option<&GsymMeta>, ids: Option<&[GlobalId]>| {
+        match (ids, meta) {
+            (Some(ids), Some(meta))
+                if meta.len != 0
+                    && (wrap.is_empty() || renamed.find(meta.len, meta.h, || file.sym_name(symbol)).is_none()) =>
+            {
+                // Default-version aliases use resolution's stored identity.
+                ids[at].index() as u32
+            }
+            _ => hashed(file.sym_name(symbol), meta),
+        }
+    };
     let total: usize = parts.iter().map(Part::len).sum();
+    // With no loaded member, replay only ranks keys. Do that directly for
+    // one small part's worth, avoiding unused entry and partition buffers.
+    // Only the private table changes; public ranks are still installed after finish.
+    if members.is_empty() && total <= NAMES_PER_PART {
+        for part in parts {
+            match part {
+                Part::Names(range) => {
+                    for &(_, name, _, meta) in &names[range.clone()] {
+                        table.rank(hashed(name, meta));
+                    }
+                }
+                Part::Object(_, file) => {
+                    let symbols = &file.symbols[file.first_global..];
+                    let meta = (file.gsym_meta.len() == symbols.len()).then_some(file.gsym_meta);
+                    let ids = direct.get(&(file.gsym_meta.as_ptr() as usize)).map(|&fi| &*resolution.file_globals[fi]);
+                    for (at, symbol) in symbols.iter().enumerate() {
+                        table.rank(object_key(file, symbol, at, meta.map(|rows| &rows[at]), ids));
+                    }
+                }
+            }
+        }
+        return RankPlan { table, keys: Vec::new(), entries: Vec::new(), members, member_keys: None };
+    }
     let mut keys: Vec<u32> = Vec::with_capacity(total);
     let mut entries: Vec<Entry> = Vec::with_capacity(total);
     {
@@ -340,19 +397,7 @@ pub fn plan<'m, 'a>(
                     for (at, ((key, entry), symbol)) in keys.iter_mut().zip(entries).zip(symbols).enumerate() {
                         let meta = meta.map(|meta| &meta[at]);
                         // A measured length is the name's: parse found its end.
-                        let id = match (ids, meta) {
-                            (Some(ids), Some(meta))
-                                if meta.len != 0
-                                    && (wrap.is_empty()
-                                        || renamed.find(meta.len, meta.h, || file.sym_name(symbol)).is_none()) =>
-                            {
-                                // A later default-version definition can alias an
-                                // earlier unversioned reference to a different
-                                // spelling. The resolved map remains authoritative.
-                                ids[at].index() as u32
-                            }
-                            _ => hashed(file.sym_name(symbol), meta),
-                        };
+                        let id = object_key(file, symbol, at, meta, ids);
                         key.write(id);
                         entry.write((*position, kind(symbol.is_undef(), symbol.binding() == 2), true));
                     }
