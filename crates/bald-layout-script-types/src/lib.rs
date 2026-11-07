@@ -842,7 +842,8 @@ pub fn lld_empty_header(
     order: &[OutputSectionId],
 ) {
     let output = &outsecs[plan.out_sec];
-    if output.backend_metadata.produced()
+    if output.inputs.any()
+        || output.backend_metadata.produced()
         || plan
             .items
             .iter()

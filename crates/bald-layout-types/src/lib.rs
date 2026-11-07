@@ -703,6 +703,7 @@ pub struct TargetLayout {
 }
 
 pub struct ScriptLayout {
+    pub arm_exidx_spans: Vec<(OutputSectionId, u64, u64)>,
     /// Bytes a linker script contributes directly: its data commands and the
     /// padding its fill pattern covers. Empty for every ordinary link.
     pub script_writes: Vec<ScriptWrite>,

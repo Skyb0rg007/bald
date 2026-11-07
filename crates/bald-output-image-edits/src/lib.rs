@@ -114,6 +114,7 @@ impl ImageEdits {
                 (files, &sections.icf_folded),
                 placements,
                 outsecs,
+                &layout.script.arm_exidx_spans,
                 &thunks,
                 (big, merge, layout.target.lld),
                 track,

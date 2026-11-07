@@ -46,8 +46,13 @@ pub fn evaluate(
     let rank = |name: &[u8]| u32::from(default_order(name, 0, 0));
     let file_rank = rank(if arch.is_riscv() { b".sdata" } else { b".data1" });
     let bss_rank = rank(if arch.is_riscv() { b".sbss" } else { b".bss" });
-    let cutoffs =
-        [file_rank * 4 + 3, bss_rank * 4 + 1, rank(b".ldata") * 4 + 4, rank(b".sdata") * 4 + 1, rank(b".bss") * 4 + 3];
+    let cutoffs = [
+        if arch == Arch::S390x { bss_rank * 4 + 1 } else { file_rank * 4 + 3 },
+        bss_rank * 4 + 1,
+        rank(b".ldata") * 4 + 4,
+        rank(b".sdata") * 4 + 1,
+        rank(b".bss") * 4 + 3,
+    ];
     let mut previous: [Option<(u32, OutputSectionId)>; 5] = [None; 5];
     let mut values = [base; 5];
     let mut next_bss: Option<(u32, u64)> = None;
@@ -90,6 +95,10 @@ pub fn evaluate(
         }
     }
     values[1] = values[1].next_multiple_of(next_bss.map_or(1, |(_, align)| align));
+    if arch == Arch::S390x {
+        // s390x aligns dot before assigning _edata, after trailing INSERTs.
+        values[0] = values[0].next_multiple_of(2);
+    }
     values[2] = values[2].next_multiple_of(arch.word_size());
     Some(Box::new(Bounds {
         file: values[0],
@@ -127,10 +136,11 @@ pub fn replay_assignments(
     // surviving output resets the cursor to its end, including its alignment.
     let start = u32::from(rank) * 4 + if after { 3 } else { 0 };
     let r = |name: &[u8]| u32::from(default_order(name, 0, 0)) * 4;
-    let file = r(if arch.is_riscv() { b".sdata" } else { b".data1" }) + 3;
+    let file =
+        if arch == Arch::S390x { r(b".bss") + 1 } else { r(if arch.is_riscv() { b".sdata" } else { b".data1" }) + 3 };
     let bss = r(if arch.is_riscv() { b".sbss".as_slice() } else { b".bss".as_slice() }) + 1;
     let queries = [
-        (&[b"_edata".as_slice(), b"edata"][..], file, 1),
+        (&[b"_edata".as_slice(), b"edata"][..], file, if arch == Arch::S390x { 2 } else { 1 }),
         (&[b"__bss_start".as_slice(), b"__bss_start__"][..], bss, 1),
         (&[b"__SDATA_BEGIN__".as_slice()][..], r(b".sdata") + 1, 1),
         (&[b"__bss_end__".as_slice(), b"_bss_end__"][..], r(b".bss") + 3, arch.word_size()),

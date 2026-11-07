@@ -2,6 +2,31 @@ use super::{Description, table_references, unwind_kind};
 use bald_elf_arm::EXIDX_CANTUNWIND;
 
 #[test]
+fn rewriting_unwind_inputs_preserves_adjacent_output_contents() {
+    use bald_layout_script_types::OutSecs;
+    let mut outputs = OutSecs::default();
+    let id = outputs.get_script_sec(b".ARM.exidx", 2, 0x7000_0001, 0);
+    let section = &mut outputs.secs[id];
+    section.addr = 0x2000;
+    section.size = 40;
+    let mut image = vec![0xa5; 40];
+    super::write_table(
+        &mut image,
+        section,
+        &[(8, 16)],
+        vec![(0x1000, 0x80b0_b0b0, None, true), (0x1020, EXIDX_CANTUNWIND, None, false)],
+        false,
+        true,
+        None,
+    )
+    .unwrap();
+    assert_eq!(&image[..8], &[0xa5; 8]);
+    assert_eq!(&image[24..], &[0xa5; 16]);
+    let first = u32::from_le_bytes(image[8..12].try_into().unwrap());
+    assert_eq!(super::prel31(first, 0x2008), 0x1000);
+}
+
+#[test]
 fn unwind_references_preserve_membership_for_arbitrary_offsets() {
     for count in [0, 1, 2, 7, 257, 1024] {
         let mut offsets: Vec<_> = (0..count as u64 * 8 + 16).filter(|at| (at * 73 + at / 11) % 13 < 3).collect();

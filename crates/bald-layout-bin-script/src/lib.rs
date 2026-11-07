@@ -391,6 +391,8 @@ pub fn apply_script_order(
         fed[input.out_sec.index()] = true;
     }
     let empty_sets = bald_layout_script_flags::empty_sets(sc, files, lld);
+    // LLD's empty copy-relocation BSS is an input even in static links.
+    let lld_bss = (lld && !relocatable).then(|| sc.place(sc.linker_file(), b".bss", SHF_ALLOC | SHF_WRITE)).flatten();
     let mut inherited_flags = bald_layout_script_flags::insert_flags(sc, &outsecs.secs);
     for (ci, cmd) in sc.commands().iter().enumerate() {
         let Command::Output(os) = cmd else {
@@ -422,6 +424,7 @@ pub fn apply_script_order(
             script_only_flags(os, name_flags(os.name.as_bytes(), lld, x86_64))
         };
         let claims = os.body.iter().filter_map(|c| Some(c.input()?.rank));
+        let synthetic_bss = matches!(lld_bss, Some(bald_script_sections::Place::Into { rank, .. }) if os.body.iter().any(|c| c.input().is_some_and(|s| s.rank == rank)));
         let claimed: Vec<&(&[u8], u64)> = claims
             .flat_map(|rank| linker_made.iter().filter(move |(_, r)| *r == rank))
             .filter_map(|(name, _)| LINKER_MADE.iter().find(|(n, _)| n == name))
@@ -435,6 +438,7 @@ pub fn apply_script_order(
                     && (!relocatable || lld || outsecs.secs[*index].flags & bald_elf_types::SHF_GROUP == 0))
         }) {
             Some(i) => i,
+            None if synthetic_bss => outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC | SHF_WRITE, SHT_NOBITS, ci),
             None if empty_sets.contains(os.name.as_bytes()) => outsecs.get_script_sec(os.name.as_bytes(), SHF_ALLOC, bald_elf_types::SHT_PROGBITS, ci),
             // Data commands create output even without inputs.
             None if lld && (os.overlay_lead || class_header.is_some()) => outsecs.get_script_sec(
@@ -502,9 +506,13 @@ pub fn apply_script_order(
             outsecs.secs[idx].backend_metadata =
                 bald_output_section_bits::BackendMetadata::metadata(header.align, false);
         }
-        outsecs.secs[idx]
-            .inputs
-            .set_boundary(empty_sets.contains(os.name.as_bytes()) || retained || class_header.is_some());
+        outsecs.secs[idx].inputs.set_boundary(
+            empty_sets.contains(os.name.as_bytes()) || retained || class_header.is_some() || synthetic_bss,
+        );
+        if synthetic_bss {
+            outsecs.secs[idx].inputs.add_ordinary();
+            outsecs.secs[idx].flags |= SHF_ALLOC | SHF_WRITE;
+        }
         outsecs.secs[idx].script_command = NonZeroU32::new(ci as u32 + 1);
         outsecs.by_command.insert(ci, idx);
         let memory_eligible = outsecs.secs[idx].flags & SHF_ALLOC != 0;
@@ -516,6 +524,7 @@ pub fn apply_script_order(
             || output.inputs.merged()
             || !claimed.is_empty()
             || own_orphan.is_some()
+            || synthetic_bss
         {
             inherited_flags = output.flags & (SHF_ALLOC | SHF_WRITE);
         }

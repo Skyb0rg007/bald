@@ -830,9 +830,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         let tracked = allocated
-            && (!inputs.lld || size != 0 || overlay_group.is_some())
+            && (!inputs.lld || size != 0 || output.is_some())
             && (inputs.lld || !is_tbss(outsec))
             && (size != 0
+                || inputs.lld && output.is_some()
                 || last.map_or(address != lma, |(last_vma, _)| address >= last_vma)
                 || (overlay_group.is_some() && !in_overlay));
         if tracked && (inputs.lld || lma_region.is_none()) {

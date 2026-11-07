@@ -164,16 +164,20 @@ impl Walk {
 
 /// Grow `table` by `bytes` of entries the link adds. A script body lays the
 /// table out afresh at its final address, so the room goes there too,
-/// after its last input: what the body assigns after the inputs,
+/// after its last unwind input: what the body assigns after those inputs,
 /// `__exidx_end = .` included, then covers the added entries, as in GNU ld
 /// and ld.lld.
 #[expect(clippy::wildcard_enum_match_arm)]
-fn grow(plans: &mut [ScriptSecPlan], outsecs: &mut [OutputSection], table: usize, bytes: u64) {
+fn grow(files: &[FileRef], plans: &mut [ScriptSecPlan], outsecs: &mut [OutputSection], table: usize, bytes: u64) {
     outsecs[table].size += bytes;
     let plan = plans.iter_mut().find(|plan| plan.out_sec.index() == table);
     let last = (plan.into_iter().flat_map(|plan| plan.items.iter_mut()))
         .filter_map(|item| match item {
-            ScriptItem::Input { advance, .. } => Some(advance),
+            ScriptItem::Input { section, advance, .. }
+                if files[section.file().index()].sections[section.section().index()].sh_type == SHT_ARM_EXIDX =>
+            {
+                Some(advance)
+            }
             _ => None,
         })
         .last();
@@ -297,7 +301,7 @@ pub fn reserve(
             continue;
         }
         let bytes = (room(&mut entries, copied, table == exidx, merge) - copied) * 8;
-        grow(plans, outsecs, table, bytes);
+        grow(files, plans, outsecs, table, bytes);
     }
 }
 
@@ -327,7 +331,7 @@ pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: &[(OutputSec
         .max()
         .unwrap_or(0)
         * 8;
-    grow(&mut bin.script_plans, &mut bin.outsecs.secs, exidx, bytes);
+    grow(files, &mut bin.script_plans, &mut bin.outsecs.secs, exidx, bytes);
 }
 
 /// ARM's PREL31 field is a signed 31-bit displacement in the 32-bit address space.
@@ -388,7 +392,11 @@ pub fn refine(
     outsecs[exidx].size -= bytes;
     if let Some(advance) = plans.iter_mut().find(|p| p.out_sec.index() == exidx).and_then(|plan| {
         plan.items.iter_mut().rev().find_map(|item| match item {
-            ScriptItem::Input { advance, .. } => Some(advance),
+            ScriptItem::Input { section, advance, .. }
+                if files[section.file().index()].sections[section.section().index()].sh_type == SHT_ARM_EXIDX =>
+            {
+                Some(advance)
+            }
             _ => None,
         })
     }) {
@@ -411,6 +419,7 @@ pub fn finish(
     (files, folded): (&[FileRef], &FoldedSections),
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
+    spans: &[(OutputSectionId, u64, u64)],
     thunks: &[u64],
     (big, merge, lld): (bool, bool, bool),
     track: bool,
@@ -481,7 +490,9 @@ pub fn finish(
             entries[start..end].fill(winner);
             start = end;
         }
-        write_table(out, &outsecs[table], entries, big, merge, track.then_some(&mut written))?;
+        let mut ranges: Vec<_> = spans.iter().filter(|s| s.0.index() == table).map(|s| (s.1, s.2)).collect();
+        ranges.sort_unstable_by_key(|r| r.0);
+        write_table(out, &outsecs[table], &ranges, entries, big, merge, track.then_some(&mut written))?;
     }
     written.sort_by_key(|e: &(u64, u64, u32, Option<u64>)| e.0);
     let mut offsets = Vec::with_capacity(originals.len() * 2);
@@ -495,11 +506,12 @@ pub fn finish(
     Ok(offsets)
 }
 
-/// Write one table's sorted `entries`, merged by ld's walk, over the whole
-/// of `section`.
+/// Write sorted entries only over the unwind inputs and their reservation;
+/// other inputs and script data sharing the output retain their contents.
 fn write_table(
     out: &mut [u8],
     section: &OutputSection,
+    ranges: &[(u64, u64)],
     mut entries: Vec<(u64, u32, Option<u64>, bool)>,
     big: bool,
     merge: bool,
@@ -521,7 +533,8 @@ fn write_table(
         entry.3 = described && unique && walk.keeps(unwind_kind(entry.1, entry.2.is_some()));
         kept += usize::from(entry.3);
     }
-    let slots = table.len() / 8;
+    let slots =
+        if ranges.is_empty() { table.len() / 8 } else { ranges.iter().map(|&(_, size)| size as usize / 8).sum() };
     if kept > slots {
         return Err(bald_error::internal(".ARM.exidx outgrew its reservation"));
     }
@@ -530,6 +543,8 @@ fn write_table(
     }
     let mut spare = slots - kept;
     let mut i = 0;
+    let mut range = 0;
+    let mut within = 0;
     for (function, unwind, extab, required) in entries {
         if !required {
             if spare == 0 {
@@ -537,7 +552,16 @@ fn write_table(
             }
             spare -= 1;
         }
-        let at = section.addr + i as u64 * 8;
+        let offset = if ranges.is_empty() {
+            i * 8
+        } else {
+            while within >= ranges[range].1 as usize {
+                within -= ranges[range].1 as usize;
+                range += 1;
+            }
+            ranges[range].0 as usize + within
+        };
+        let at = section.addr + offset as u64;
         if !in_prel31(function, at) || extab.is_some_and(|address| !in_prel31(address, at + 4)) {
             anyhow::bail!(".ARM.exidx PREL31 entry at {at:#x} is out of range");
         }
@@ -552,11 +576,33 @@ fn write_table(
         let put = |v: u32| {
             if big { v.to_be_bytes() } else { v.to_le_bytes() }
         };
-        table[i * 8..i * 8 + 4].copy_from_slice(&put(word0));
-        table[i * 8 + 4..i * 8 + 8].copy_from_slice(&put(word1));
+        table[offset..offset + 4].copy_from_slice(&put(word0));
+        table[offset + 4..offset + 8].copy_from_slice(&put(word1));
         i += 1;
+        within += 8;
     }
     Ok(())
+}
+
+/// Preserve exactly the unwind inputs' storage, including their added entries.
+pub fn spans(
+    files: &[FileRef],
+    placements: &[&mut [Placement]],
+    plans: &[ScriptSecPlan],
+) -> Vec<(OutputSectionId, u64, u64)> {
+    plans
+        .iter()
+        .flat_map(|plan| {
+            plan.items.iter().filter_map(|item| {
+                let ScriptItem::Input { section, advance, .. } = item else {
+                    return None;
+                };
+                (files[section.file().index()].sections[section.section().index()].sh_type == SHT_ARM_EXIDX).then(
+                    || (plan.out_sec, placements[section.file().index()][section.section().index()].offset, *advance),
+                )
+            })
+        })
+        .collect()
 }
 
 /// The address range the loader's PT_ARM_EXIDX names.

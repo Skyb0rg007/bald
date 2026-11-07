@@ -95,8 +95,8 @@ pub fn header_loads_prepared(
             | bald_script_sections::Command::Assert(..) => None,
         });
         let regions = description.map(|o| (o.region.as_deref(), o.lma_region.as_deref())).unwrap_or_default();
-        let changed =
-            previous.is_some_and(|p| p != regions) || previous.is_some() && description.is_some_and(|o| o.at.is_some());
+        let changed = previous.is_some_and(|p| p != regions)
+            || previous.is_some() && description.is_some_and(|o| o.at.is_some() || o.overlay.is_some());
         let relro_end = lld.relro.is_some_and(|now| {
             relro.step(
                 sec,

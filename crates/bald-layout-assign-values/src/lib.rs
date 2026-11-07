@@ -222,6 +222,22 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         if let Some(value) = self.prep.insert_bounds.as_ref().and_then(|bounds| bounds.value(name)) {
             return Ok(value);
         }
+        if self.prep.gnu_end {
+            match name {
+                b"__bss_start__" => return Ok(self.prep.bss_start),
+                b"__bss_end__" | b"_bss_end__" => {
+                    let stop = self
+                        .symbols
+                        .by_name
+                        .get(b".bss".as_slice())
+                        .map(|id| &self.layout.sections.outsecs[*id])
+                        .filter(|section| section.size != 0)
+                        .map_or(self.prep.bss_start, |section| section.addr + section.size);
+                    return Ok(stop.next_multiple_of(self.prep.arch.word_size()));
+                }
+                _ => {}
+            }
+        }
         if matches!(name, b"__end__" | b"__BSS_END__") {
             return Ok(bald_layout_symbol_range::end_value(
                 self.prep.image_end,

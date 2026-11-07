@@ -5,7 +5,7 @@ use bald_script_env::{BaseEnv, SectionRef, SymbolOrigin};
 use bald_script_expr::{Expr, eval::SymbolSection};
 use bald_script_name::Name;
 use bald_script_sections::{Command, SecCommand, Sections};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 
 /// LLD roots values of active script definitions, while GNU follows actual
@@ -214,8 +214,18 @@ pub struct ScriptReads<'a> {
 /// The names a script's expressions read, apart by whether a `PROVIDE`'s
 /// expression reads them. `DEFINED()` is not a read.
 pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
-    fn assignment<'a>(lld: bool, a: &'a bald_script_expr::Assign, reads: &mut ScriptReads<'a>) {
+    fn assignment<'a>(
+        lld: bool,
+        a: &'a bald_script_expr::Assign,
+        reads: &mut ScriptReads<'a>,
+        provided: &mut FxHashSet<&'a [u8]>,
+    ) {
         if a.provide && !a.is_dot() {
+            // GNU takes the first PROVIDE of a demanded name. Later
+            // alternatives never evaluate their operands or create demand.
+            if !lld && !provided.insert(a.name.as_bytes()) {
+                return;
+            }
             let mut read = Vec::new();
             a.expr.extraction_refs(&mut read, lld);
             reads.provides.push((a.name.as_bytes(), read));
@@ -224,6 +234,7 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
         }
     }
     let mut reads = ScriptReads::default();
+    let mut provided = FxHashSet::default();
     // LLD evaluates PHDR AT after script symbols exist; FLAGS is an earlier
     // parser-time expression and must not activate otherwise-unused PROVIDEs.
     for declaration in sections.phdrs() {
@@ -233,7 +244,7 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
     }
     for command in sections.commands().iter() {
         match command {
-            Command::Assign(a) => assignment(sections.lld, a, &mut reads),
+            Command::Assign(a) => assignment(sections.lld, a, &mut reads, &mut provided),
             Command::Assert(e, _) => e.extraction_refs(&mut reads.always, sections.lld),
             Command::Output(os) => {
                 let exprs = [&os.addr, &os.align, &os.subalign, &os.at];
@@ -242,7 +253,7 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
                 }
                 for c in &os.body {
                     match c {
-                        SecCommand::Assign(a) => assignment(sections.lld, a, &mut reads),
+                        SecCommand::Assign(a) => assignment(sections.lld, a, &mut reads, &mut provided),
                         SecCommand::Data(d) => d.expr.extraction_refs(&mut reads.always, sections.lld),
                         SecCommand::Input(_) | SecCommand::Fill(_) => {}
                     }

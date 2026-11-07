@@ -817,6 +817,9 @@ pub fn prepare<'link>(
         },
     );
     let position = |id| order.iter().position(|&o| o == id);
+    if arch.is_arm() {
+        script.arm_exidx_spans = bald_arm_exidx::spans(files, &placements, &script_plans);
+    }
     let note_groups: Vec<_> = (note_runs.into_iter())
         .filter_map(|(first, last, align)| Some((position(first)?, position(last)?, align)))
         .collect();

@@ -152,7 +152,14 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 incremental,
             },
         script:
-            PreparedScript { type_choices: _, mut script_writes, mut script_phdrs, script_regions, assertion_failure },
+            PreparedScript {
+                type_choices: _,
+                arm_exidx_spans,
+                mut script_writes,
+                mut script_phdrs,
+                script_regions,
+                assertion_failure,
+            },
     } = prepared;
     let FinishOptions { arch, entry, entry_warning, thumb_entry, pie, shared, .. } = opts;
     let pic = pie || shared;
@@ -323,7 +330,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             arm_v7a: metadata.arm_attributes.is_some_and(|a| a.v7a),
             arm_m_profile: metadata.arm_attributes.is_some_and(|a| a.m_profile),
         },
-        script: ScriptLayout { script_writes, script_regions, script_phdrs, assertion_failure },
+        script: ScriptLayout { arm_exidx_spans, script_writes, script_regions, script_phdrs, assertion_failure },
         sections: SectionLayout {
             common_sec,
             outsecs,

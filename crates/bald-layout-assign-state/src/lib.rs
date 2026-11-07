@@ -94,6 +94,7 @@ pub struct PreparedImage {
 
 #[derive(Default)]
 pub struct PreparedScript {
+    pub arm_exidx_spans: Vec<(OutputSectionId, u64, u64)>,
     pub type_choices: Option<Box<bald_script_type_choices::Choices>>,
     pub script_writes: Vec<ScriptWrite>,
     pub script_phdrs: Option<Vec<Phdr>>,
