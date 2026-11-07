@@ -165,7 +165,12 @@ pub fn scan_prepare(
         let nonexported_versions = std::sync::Mutex::new(Vec::new());
         // Some(None) means classification already proved the name unversioned.
         let remember_nonexported = |index: usize, global: &Global, parsed: Option<Option<(&[u8], bool)>>| {
+            // Parse noted the inputs with `@` in a name: a definition from
+            // any other spells no version, and its (cold) name stays unread.
+            let unversioned_input =
+                matches!(global.def, Definition::Section(origin) if !files[origin.file.index()].versioned_globals);
             if !global.version_alias
+                && !unversioned_input
                 && !matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
                 && let Some((version, default)) = parsed.unwrap_or_else(|| split_symver(global.name).1)
             {
