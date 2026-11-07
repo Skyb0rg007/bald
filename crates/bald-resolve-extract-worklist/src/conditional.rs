@@ -79,8 +79,9 @@ impl<'link, 'table> References<'link, 'table> {
         if self.pending.is_empty() {
             return false;
         }
-        // Drain ordinary references first: newly extracted regular members may
-        // keep a provider. The existing scan accounts for DT_NEEDED exclusions.
+        // Ordinary links first drain newly selected members; a replay already has
+        // that proof and releases referrers before later weak archive definitions.
+        // The existing scan accounts for DT_NEEDED exclusions.
         let kept = as_needed_libraries_demanded(
             keys,
             files,
