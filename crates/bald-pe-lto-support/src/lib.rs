@@ -1,5 +1,6 @@
 //! PE LTO option projection and non-image outputs.
 pub mod emit;
+pub mod symbols;
 use bald_llvm_lto_adapter::adapter::Options;
 use bald_llvm_lto_types::Tuning;
 

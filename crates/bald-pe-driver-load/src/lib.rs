@@ -373,7 +373,7 @@ pub fn load<'link>(
     if i386 && !pe_args.no_entry {
         entry = i386_entry(&entry, defaulted_entry, dll, msvc_entries, pe_args.lld_link, request.ld_lld);
     }
-    let mut scan_groups = paths.iter().cloned().zip(object_modes.iter().map(|m| m.group)).collect();
+    let mut scan_groups = Default::default();
     let mut archive_origins = Default::default();
     let (mut lazy, mut whole_imports) = inputs::expand_whole_archives(
         &mut paths,
@@ -597,7 +597,7 @@ pub fn load<'link>(
     }
     let mut import_wrap = bald_pe_driver_extract::import_wrap::Roots::default();
     let mut eager_entry_definitions = None;
-    let (objects, imports) = loop {
+    let (mut objects, imports) = loop {
         let (mut objects, mut imports) = extract_coff_inputs(
             &paths,
             &datas,
@@ -847,6 +847,19 @@ pub fn load<'link>(
     drop(extraction_cache);
     // Keep the selected bitcode inputs' directive-only views: exports remain
     // effective even when codegen discarded their defining COMDAT copy.
+    if lto.has_ir() && !lto.gnu_ld() {
+        // LLD appends generated code after every native member selected during resolution.
+        let mut generated = Vec::new();
+        objects.retain(|object| {
+            if lto.is_generated(object.data) {
+                generated.push(object.clone());
+                false
+            } else {
+                true
+            }
+        });
+        objects.extend(generated);
+    }
     let retained_imports = if !request.gc_sections && lto.has_ir() && !imports.is_empty() {
         let selected: rustc_hash::FxHashSet<_> = imports.iter().map(|i| i.name.as_slice()).collect();
         let aliases = coff::alternate_names(objects.iter().map(Arc::as_ref))?

@@ -63,7 +63,7 @@ pub fn expand_whole_archives<'a>(
     datas: &mut Vec<&'a [u8]>,
     modes: Vec<InputMode>,
     origins: &mut rustc_hash::FxHashMap<PathBuf, u32>,
-    groups: &mut rustc_hash::FxHashMap<PathBuf, u32>,
+    groups: &mut rustc_hash::FxHashMap<usize, u32>,
     mut load_thin: impl FnMut(&std::path::Path) -> Result<&'a [u8]>,
 ) -> Result<(Vec<bool>, Vec<coff_archive::ShortImport>)> {
     let mut out_paths = Vec::with_capacity(paths.len());
@@ -100,12 +100,17 @@ pub fn expand_whole_archives<'a>(
                 member_path.push(bald_input_file_name::path(name).as_os_str());
                 member_path.push(")");
                 let member_path = PathBuf::from(member_path);
-                groups.insert(member_path.clone(), mode.group);
+                if mode.group != 0 {
+                    groups.insert(out_paths.len(), mode.group);
+                }
                 origins.insert(member_path.clone(), u32::try_from(bald_input_file_name::of_path(&path).len())?);
                 out_paths.push(member_path);
                 out_datas.push(bytes);
                 lazy.push(mode.lazy);
             }
+        }
+        if mode.group != 0 {
+            groups.insert(out_paths.len(), mode.group);
         }
         out_paths.push(path);
         out_datas.push(data);

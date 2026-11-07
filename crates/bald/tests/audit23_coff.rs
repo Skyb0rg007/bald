@@ -93,6 +93,7 @@ fn lto_output_follows_native_archive_members() {
             .current_dir(t.dir.path())
             .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
             .arg(format!("/out:{}", out.display()))
+            .arg(format!("/map:{}", out.with_extension("map").display()))
             .arg(&runtime)
             .arg(&main)
             .arg(&library)
@@ -102,8 +103,10 @@ fn lto_output_follows_native_archive_members() {
         assert!(output.status.success(), "{who}: {}", String::from_utf8_lossy(&output.stderr));
         out
     });
+    for image in &images {
+        assert_eq!(constructor_order(image, Some('e')), "de", "native before generated constructor pointers");
+    }
     let Some(mut reference) = pe_command(&images[0]) else {
-        eprintln!("skipping run comparison: no PE runner");
         return;
     };
     let mut actual = pe_command(&images[1]).unwrap();
@@ -236,6 +239,7 @@ fn bitcode_references_load_lazy_members_in_symbol_table_order() {
             .current_dir(t.dir.path())
             .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
             .arg(format!("/out:{}", out.display()))
+            .arg(format!("/map:{}", out.with_extension("map").display()))
             .arg(&runtime)
             .arg(&library)
             .arg(&main)
@@ -245,8 +249,10 @@ fn bitcode_references_load_lazy_members_in_symbol_table_order() {
         assert!(output.status.success(), "{who}: {}", String::from_utf8_lossy(&output.stderr));
         out
     });
+    for image in &images {
+        assert_eq!(constructor_order(image, None), "gcba", "bitcode reference order in actual constructor pointers");
+    }
     let Some(mut reference) = pe_command(&images[0]) else {
-        eprintln!("skipping run comparison: no PE runner");
         return;
     };
     let mut actual = pe_command(&images[1]).unwrap();
@@ -256,4 +262,60 @@ fn bitcode_references_load_lazy_members_in_symbol_table_order() {
     });
     assert_eq!(expected, (4, "ctor g\nctor c\nctor b\nctor a\n".to_owned()), "reference");
     assert_eq!(actual, expected, "constructor order of the members the bitcode loads");
+}
+
+fn constructor_order(image: &Path, generated: Option<char>) -> String {
+    let bytes = std::fs::read(image).unwrap();
+    let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    let u32_at = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let u64_at = |at| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let coff = u32_at(0x3c) as usize + 4;
+    let optional = coff + 20;
+    assert_eq!(u16_at(optional), 0x20b, "the fixture is PE32+");
+    let image_base = u64_at(optional + 24);
+    let sections = optional + u16_at(coff + 16) as usize;
+    let file_offset = |address: u64| {
+        let rva = address.checked_sub(image_base).unwrap();
+        for index in 0..u16_at(coff + 2) as usize {
+            let section = sections + index * 40;
+            let base = u32_at(section + 12) as u64;
+            let length = u32_at(section + 16) as u64;
+            if rva >= base && rva - base < length {
+                return (u32_at(section + 20) as u64 + rva - base) as usize;
+            }
+        }
+        panic!("constructor pointer address outside initialized PE sections");
+    };
+    let map = std::fs::read_to_string(image.with_extension("map")).unwrap();
+    let rows: Vec<_> = map
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let symbol = *fields.get(1)?;
+            let symbol = if symbol.starts_with("ctor_ptr") {
+                "ctor_ptr"
+            } else if symbol == "ctor" || symbol.starts_with("ctor.") {
+                "ctor"
+            } else {
+                return None;
+            };
+            if symbol != "ctor" && symbol != "ctor_ptr" {
+                return None;
+            }
+            let address = u64::from_str_radix(fields.get(2)?, 16).ok()?;
+            let member = fields.get(3)?.rsplit([':', '/', '\\']).next()?;
+            let label =
+                if member.contains("lto") || member.contains("LTO") { generated? } else { member.chars().next()? };
+            Some((symbol, address, label))
+        })
+        .collect();
+    let mut slots: Vec<_> = rows.iter().filter(|row| row.0 == "ctor_ptr").map(|row| row.1).collect();
+    slots.sort_unstable();
+    slots
+        .into_iter()
+        .map(|slot| {
+            let target = u64_at(file_offset(slot));
+            rows.iter().find(|row| row.0 == "ctor" && row.1 == target).expect("pointer names a constructor").2
+        })
+        .collect()
 }

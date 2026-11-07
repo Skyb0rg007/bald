@@ -16,7 +16,7 @@ pub struct Providers {
 impl Providers {
     pub fn new(
         paths: &[PathBuf],
-        groups: &FxHashMap<PathBuf, u32>,
+        groups: &FxHashMap<usize, u32>,
         archives: &FxHashMap<usize, CachedArchive<'_>>,
         names: &ArchiveNames<'_>,
         summaries: &[Arc<ArchiveSymbols>],
@@ -28,7 +28,7 @@ impl Providers {
         let ranks: Vec<_> = paths
             .iter()
             .enumerate()
-            .map(|(slot, path)| match groups.get(path).copied().unwrap_or(0) {
+            .map(|(slot, _)| match groups.get(&slot).copied().unwrap_or(0) {
                 0 => slot,
                 group => *first.entry(group).or_insert(slot),
             })
@@ -170,7 +170,7 @@ mod tests {
         let forward =
             Providers::new(&paths, &FxHashMap::default(), &archives, &names, &summaries, &[1], &fallback).unwrap();
         assert_eq!(forward.resolve(id, &fallback), Some((2, 42)));
-        let groups = [(paths[0].clone(), 1), (paths[1].clone(), 1)].into_iter().collect();
+        let groups = [(0, 1), (1, 1)].into_iter().collect();
         let grouped = Providers::new(&paths, &groups, &archives, &names, &summaries, &[1], &fallback).unwrap();
         assert_eq!(grouped.resolve(id, &fallback), Some((0, 42)));
         assert_eq!(grouped.arrival(id, 0), 2, "a backward group member follows its referencing input");
@@ -184,7 +184,7 @@ mod tests {
         let initial = names.intern(b"initial");
         let backward = names.intern(b"backward");
         let paths: Vec<PathBuf> = ["main.o", "a.a", "b.a", "inside.o", "c.a"].into_iter().map(Into::into).collect();
-        let groups = paths[1..].iter().cloned().map(|path| (path, 1)).collect();
+        let groups = (1..paths.len()).map(|slot| (slot, 1)).collect();
         let summaries = [Arc::new(ArchiveSymbols { undefined: vec![initial], ..Default::default() })];
         let providers = Providers::new(&paths, &groups, &FxHashMap::default(), &names, &summaries, &[0], &[]).unwrap();
         assert_eq!(providers.arrival(initial, 1), 1 << 32, "initial archive load precedes later direct inputs");
@@ -192,5 +192,26 @@ mod tests {
         providers.references_at(&ArchiveSymbols { undefined: vec![backward], ..Default::default() }, 2, b);
         assert_eq!(providers.arrival(backward, 1), (1 << 32) + 4, "a rescan follows every first-scan group input");
         assert!(providers.arrival(initial, 4) < providers.arrival(backward, 1));
+    }
+    #[test]
+    fn a_repeated_archive_joins_only_its_later_group_occurrence() {
+        let paths: Vec<PathBuf> = ["p.a", "user.o", "p.a"].into_iter().map(Into::into).collect();
+        let groups = [(2, 1)].into_iter().collect();
+        let mut names = ArchiveNames::default();
+        let id = names.intern(b"f");
+        let archive = || CachedArchive {
+            members: vec![],
+            names: vec![],
+            lazy_object: false,
+            index: vec![(b"f".as_slice(), 42)],
+            sorted_index: false,
+        };
+        let archives = [(0, archive()), (2, archive())].into_iter().collect();
+        let summaries = [Arc::new(ArchiveSymbols { undefined: vec![id], ..Default::default() })];
+        let fallback = [Some((0, 42))];
+        let providers = Providers::new(&paths, &groups, &archives, &names, &summaries, &[1], &fallback).unwrap();
+        assert_eq!(providers.event(0), 0);
+        assert_eq!(providers.event(2), 2 << 32);
+        assert_eq!(providers.resolve(id, &fallback), Some((2, 42)));
     }
 }

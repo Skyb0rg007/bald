@@ -59,6 +59,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn gnu_ld(&self) -> bool {
         self.comdats.gnu_ld
     }
+    pub fn is_generated(&self, data: &[u8]) -> bool {
+        self.generated_data.contains(&(data.as_ptr() as usize))
+    }
     pub fn is_summary(&self, data: &[u8]) -> bool {
         self.summaries.contains_key(&(data.as_ptr() as usize))
     }
@@ -357,12 +360,19 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             );
             let machine = match triple.split('-').next() {
                 Some("x86_64") => bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
-                Some("aarch64") => bald_coff_types::IMAGE_FILE_MACHINE_ARM64,
+                Some("aarch64" | "arm64") => bald_coff_types::IMAGE_FILE_MACHINE_ARM64,
                 Some("i386" | "i486" | "i586" | "i686") => bald_coff_types::IMAGE_FILE_MACHINE_I386,
                 _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
             };
             let linker_options = bitcode.linker_options(session)?;
-            let mut summary = summary_with_options(machine, metadata, linker_options, !self.comdats.gnu_ld)?;
+            let mut summary = if !self.comdats.gnu_ld {
+                match bald_pe_lto_support::symbols::ordered(bytes) {
+                    Some(symbols) => summary_object(machine, linker_options, &symbols)?,
+                    None => summary_with_options(machine, metadata, linker_options, true)?,
+                }
+            } else {
+                summary_with_options(machine, metadata, linker_options, false)?
+            };
             if let Some(renamed) = bald_pe_command_symbols::rewrite(&summary, &self.wrap.renames) {
                 summary = renamed;
             }

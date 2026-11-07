@@ -114,7 +114,7 @@ impl archive_extract::SymbolIds for ArchiveSymbols {
 #[derive(Default)]
 pub struct ExtractionCache<'a> {
     pub archive_origins: rustc_hash::FxHashMap<std::path::PathBuf, u32>,
-    pub scan_groups: rustc_hash::FxHashMap<std::path::PathBuf, u32>,
+    pub scan_groups: rustc_hash::FxHashMap<usize, u32>,
     /// Parallel to GNU explicit exports: each DEF request's input slot.
     pub gnu_export_slots: Vec<usize>,
     /// GNU scan events indexed by object load order, retained across LTO.
