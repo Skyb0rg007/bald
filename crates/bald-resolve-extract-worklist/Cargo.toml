@@ -22,6 +22,7 @@ bald-resolve-extract-drain = { path = "../bald-resolve-extract-drain" }
 bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-resolve-group-growing = { path = "../bald-resolve-group-growing" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }

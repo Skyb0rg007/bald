@@ -1,12 +1,102 @@
 //! A later archive COMMON cannot settle a DSO reference read before its provider.
 use crate::{HeldReferences, Worklist, keeps_seed};
 use bald_input_name::NameHashKeys;
+use bald_input_types::FileId;
 use bald_input_types::LazySym;
+use bald_resolve_extract_chosen::Chosen;
+use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_queue::QueueEntry;
+use bald_resolve_extract_shadows::DsoShadows;
+use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::Definition;
 use bald_resolve_lazy_table::LazyTable;
 use rustc_hash::FxHashMap;
+
+pub fn at_read<'a, 'link, T: ExtractionInput<'link>>(
+    keys: &'a NameHashKeys,
+    files: &'a [T],
+    live: &'a [bool],
+    scan: &'a mut Option<DemandScan>,
+) -> impl FnMut(usize) -> Option<usize> + 'a {
+    move |library| visible_at(keys, files, library, live, scan)
+}
+
+fn visible_at<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    files: &[T],
+    library: usize,
+    live: &[bool],
+    scan: &mut Option<DemandScan>,
+) -> Option<usize> {
+    if bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(keys, files, library, live, scan) {
+        return Some(library);
+    }
+    let end = bald_resolve_extract_types::demand::group_limit(files, library);
+    (end > library && as_needed_libraries_demanded(keys, files, &[library], live, scan).first() == Some(&true))
+        .then(|| end - 1)
+}
+
+/// Provisional expression expansion must not observe references of dropped libraries.
+pub fn retain_libraries<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    files: &[T],
+    values: &[bald_resolve_extract_types::expressions::Provide],
+    live: &mut [bool],
+    scan: &mut Option<DemandScan>,
+) {
+    let names = bald_resolve_extract_types::demand::script_names(values);
+    if names.is_empty() {
+        return;
+    }
+    let mut retained = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        let ExtractionView::Dso(dso) = file.extraction_view() else {
+            continue;
+        };
+        if dso.as_needed
+            && names.iter().any(|name| {
+                dso.definition(name).is_some()
+                    || dso.refs.iter().any(|reference| !reference.versioned && reference.name == *name)
+            })
+        {
+            retained.push((index, visible_at(keys, files, index, live, scan).is_some()));
+        }
+    }
+    for (library, retained) in retained {
+        live[library] = retained;
+    }
+}
+
+/// Reuse fused first-read facts while forward input arrivals preserve them.
+/// Backward archive loads need their actual chronological positions instead.
+pub fn script_scan(scan: &Option<DemandScan>, live: &[bool], loads: &[(usize, usize)]) -> Option<DemandScan> {
+    scan.as_ref().map(|scan| {
+        if loads.is_empty() {
+            let mut actual = scan.clone();
+            actual.prepare_group_query(live);
+            actual
+        } else {
+            scan.after_loads(loads)
+        }
+    })
+}
+
+/// A member loaded before the script can retain a definition-only DSO too.
+pub fn script_replay<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    files: &[T],
+    proofs: &[(usize, Option<usize>)],
+    live: &[bool],
+    scan: &Option<DemandScan>,
+    loads: &[(usize, usize)],
+) -> Option<Option<DemandScan>> {
+    if proofs.is_empty() {
+        return None;
+    }
+    let mut actual = script_scan(scan, live, loads);
+    proofs.iter().any(|&(library, kept)| visible_at(keys, files, library, live, &mut actual) != kept).then_some(actual)
+}
 
 pub fn keeps(lazy: &LazyTable, entry: &QueueEntry<'_>, commons: &FxHashMap<usize, usize>) -> bool {
     !entry.expression
@@ -90,4 +180,61 @@ pub fn defer_unneeded<'link, T: ExtractionInput<'link>>(
     held.retain(|library| {
         !bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(keys, files, library.library, live, scan)
     });
+}
+
+pub fn release<'link, 'table, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
+    (name_hash_keys, files, shadows): (&NameHashKeys, &[T], &DsoShadows),
+    want_why: bool,
+    held: &mut Vec<HeldReferences<'_, 'link, 'table>>,
+    scan: &mut Option<DemandScan>,
+    worklist: &mut Worklist<'link, 'table>,
+    chosen: &mut Chosen<'link>,
+    rename: &R,
+) -> bool {
+    let lazy = worklist.lazy;
+    let order = lazy.order();
+    let commons = commons(name_hash_keys, files, held, worklist);
+    held.retain(|library| {
+        library
+            .seed
+            .queue
+            .iter()
+            .any(|entry| keeps(lazy, entry, &commons) && !shadows.hides(entry, library.library, order))
+    });
+    if held.is_empty() {
+        return false;
+    }
+    let libraries: Vec<usize> = held.iter().map(|library| library.library).collect();
+    let demanded = as_needed_libraries_demanded(name_hash_keys, files, &libraries, &worklist.live, scan);
+    let mut demanded = demanded.into_iter();
+    worklist.queue.clear();
+    worklist.causes.clear();
+    held.retain(|library| {
+        if demanded.next() != Some(true) {
+            return true;
+        }
+        if chosen.group_passes.active()
+            && let ExtractionView::Dso(dso) = files[library.library].extraction_view()
+        {
+            let symbols = bald_resolve_group_growing::eager::dso_symbols(dso);
+            let entries = vec![None; symbols.len()];
+            let visit = order.read(library.library);
+            chosen.group_passes.allows(visit);
+            chosen.group_passes.extracted(lazy, (usize::MAX, visit), &symbols, &[], &entries, rename);
+        }
+        let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
+        for (index, entry) in library.seed.queue.iter().enumerate() {
+            if keeps(lazy, entry, &commons)
+                && !shadows.hides(entry, library.library, worklist.lazy.order())
+                && shadows.conditional_for(entry, library.library, order).is_empty()
+            {
+                worklist.queue.push(*entry);
+                if want_why {
+                    worklist.causes.push((library.seed.names.get(index).copied().unwrap_or_default(), referrer));
+                }
+            }
+        }
+        false
+    });
+    !worklist.queue.is_empty()
 }

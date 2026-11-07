@@ -42,6 +42,20 @@ impl FactTable {
             Self::Many(facts) => facts.get_mut(key),
         }
     }
+    pub(super) fn retain(&mut self, keep: impl Fn(Key) -> bool) {
+        match self {
+            Self::Empty => {}
+            Self::One(key, _) if !keep(*key) => *self = Self::Empty,
+            Self::One(_, _) => {}
+            Self::Many(facts) => facts.retain(|key, _| keep(*key)),
+        }
+        if matches!(self, Self::Many(facts) if facts.len() <= 1) {
+            let Self::Many(facts) = std::mem::take(self) else { unreachable!() };
+            if let Some((key, fact)) = facts.into_iter().next() {
+                *self = Self::One(key, fact);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -66,5 +80,8 @@ mod tests {
         facts.get_mut(&Key::Table(7)).unwrap().reference = Some(1);
         assert_eq!(facts.ensure(Key::Table(7)).reference, Some(1));
         assert!(facts.get_mut(&Key::Missing(11)).is_none());
+        facts.retain(|key| key == Key::Table(7));
+        assert!(matches!(facts, FactTable::One(Key::Table(7), _)));
+        assert_eq!(facts.get(&Key::Table(7)).unwrap().reference, Some(1));
     }
 }

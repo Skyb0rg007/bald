@@ -3,7 +3,7 @@ use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
 use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
-use bald_resolve_extract_types::demand::{Kind as DemandKind, plugin_references};
+use bald_resolve_extract_types::demand::{Kind as DemandKind, group_limit, plugin_references};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::name_confirm;
@@ -370,26 +370,38 @@ impl DemandScan {
         lazy: &LazyTable,
         renames: &bald_resolve_types::WrapRenames<'_>,
         plugin_libraries: bool,
+        values: &[bald_resolve_extract_types::expressions::Provide],
     ) -> Option<Self> {
         if lazy.order().is_lld() {
             return None;
         }
+        let names = bald_resolve_extract_types::demand::script_names(values);
         let mut libraries = Vec::new();
         let mut dsos = Vec::new();
+        let mut candidates = Vec::new();
         for (index, file) in files.iter().enumerate() {
             let ExtractionView::Dso(dso) = file.extraction_view() else {
                 continue;
             };
             let candidate = dso.as_needed
-                && dso.refs.iter().any(|reference| {
-                    reference.kind == DsoRefKind::Strong
-                        && !reference.versioned
-                        && lazy.entry_by_name(name_hash_keys, reference.name).is_some()
-                });
-            if candidate {
-                libraries.push(index);
-                dsos.push(dso);
+                && (names.iter().any(|name| dso.definition(name).is_some())
+                    || dso.refs.iter().any(|reference| {
+                        !reference.versioned
+                            && (reference.kind == DsoRefKind::Strong
+                                && lazy.entry_by_name(name_hash_keys, reference.name).is_some()
+                                || names.contains(reference.name))
+                    }));
+            if names.is_empty() {
+                if candidate {
+                    libraries.push(index);
+                    dsos.push(dso);
+                }
+            } else if dso.as_needed {
+                candidates.push((index, dso, candidate));
             }
+        }
+        if !names.is_empty() {
+            (libraries, dsos) = bald_resolve_extract_types::demand::script_predecessors(candidates);
         }
         let limit = match libraries.last() {
             Some(&last) => group_limit(files, last),
@@ -614,7 +626,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 let Some(candidates) = candidates else {
                     continue;
                 };
-                let demanded = self.demanded(&scan.interest, &scan.seen, library, dso, candidates);
+                let demanded = self.demanded(scan, library, dso, candidates);
                 if demanded {
                     self.known.insert(library, true);
                     changed = true;
@@ -672,7 +684,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
             })
     }
-    fn shared_definition_before(&mut self, library: usize, name: &[u8]) -> bool {
+    fn shared_definition_before(&mut self, scan: &DemandScan, library: usize, name: &[u8]) -> bool {
         // Resolve this name's preceding providers even if extraction never queried them.
         let mut unasked = Vec::new();
         for (index, dso) in self.shared_before(library) {
@@ -684,7 +696,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             }
             unasked.push(index);
         }
-        self.evaluate(&unasked, None);
+        self.evaluate_cached(&unasked, scan);
         unasked.into_iter().any(|index| self.known.get(&index) == Some(&true))
     }
     fn strong_referrers(&mut self) -> &FxHashMap<&'a [u8], Vec<usize>> {
@@ -707,12 +719,12 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     }
     fn demanded(
         &mut self,
-        interest: &Interest,
-        seen: &FirstSeen,
+        scan: &DemandScan,
         library: usize,
         dso: &SharedObject<'link>,
         candidates: &Candidates<'link>,
     ) -> bool {
+        let seen = &scan.seen;
         let boundary = self.boundary(library);
         let regular = candidates.guarded.iter().any(|&(name, symbol, slot)| {
             let first_reference = seen.reference(slot, name, symbol);
@@ -721,7 +733,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 && (first_reference < library
                     || seen.definition[slot] >= boundary
                     || !self.settled_at_group_end(boundary, name, dso))
-                && !self.shared_definition_before(library, name);
+                && !self.shared_definition_before(scan, library, name);
             // Only initialized nonweak/non-TLS providers displace visible COMMONs.
             let common = seen.common[slot] < boundary
                 && dso.displaces_common(symbol)
@@ -732,45 +744,22 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 });
             reference || common
         });
-        regular || self.demanded_by_shared(interest, seen, library, dso, &candidates.referrers)
+        regular || self.demanded_by_shared(scan, library, dso, &candidates.referrers)
     }
     #[cold]
     fn settled_at_group_end(&mut self, boundary: usize, name: &[u8], dso: &SharedObject<'_>) -> bool {
         let files = self.files;
         let live = self.live;
-        let definitions = self.group_definitions.entry(boundary).or_insert_with(|| {
-            let mut definitions = FxHashSet::default();
-            for (file, &live) in files[..boundary].iter().zip(live) {
-                if !live {
-                    continue;
-                }
-                match file.extraction_view() {
-                    ExtractionView::Object(object) => {
-                        for symbol in &object.symbols[object.first_global..] {
-                            if !symbol.is_undef() && !symbol.is_common() {
-                                definitions.insert(object.sym_name(symbol));
-                            }
-                        }
-                    }
-                    ExtractionView::Summary { syms, .. } => {
-                        for symbol in syms {
-                            if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol {
-                                definitions.insert(*name);
-                            }
-                        }
-                    }
-                    ExtractionView::Dso(_) => {}
-                }
-            }
-            definitions
-        });
+        let definitions = self
+            .group_definitions
+            .entry(boundary)
+            .or_insert_with(|| bald_resolve_extract_types::demand::regular_definitions(files, live, boundary));
         definitions.contains(name) || dso.definition(name).is_none_or(|symbol| !dso.displaces_common(symbol))
     }
     /// Query earlier kept DSOs' unresolved strong references, including as-needed predecessors.
     fn demanded_by_shared(
         &mut self,
-        interest: &Interest,
-        seen: &FirstSeen,
+        scan: &DemandScan,
         library: usize,
         dso: &SharedObject<'link>,
         candidates: &[usize],
@@ -786,14 +775,21 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             .filter(|(index, other)| other.as_needed && !self.known.contains_key(index))
             .map(|&(index, _)| index)
             .collect();
-        self.evaluate(&unasked, None);
+        self.evaluate_cached(&unasked, scan);
         referrers.into_iter().any(|(index, other)| {
             self.kept(index, other)
                 && other.refs.iter().any(|reference| {
-                    self.leaves(interest, seen, library, dso, reference)
-                        && !self.shared_definition_before(library, reference.name)
+                    self.leaves(&scan.interest, &scan.seen, library, dso, reference)
+                        && !self.shared_definition_before(scan, library, reference.name)
                 })
         })
+    }
+    /// Nested DSO questions share the fused native facts, not the answers.
+    fn evaluate_cached(&mut self, libraries: &[usize], scan: &DemandScan) {
+        if !libraries.is_empty() {
+            let mut cache = Some(scan.clone());
+            self.evaluate(libraries, Some(&mut cache));
+        }
     }
     /// A strong reference supplied here but not by an earlier regular input.
     fn leaves(
@@ -897,16 +893,4 @@ fn scan_summary<const PLUGIN: bool>(
             hits.push((slot, kind));
         }
     }
-}
-/// A grouped DSO is reconsidered after every input sharing its scan rank.
-fn group_limit<'link, T: ExtractionInput<'link>>(files: &[T], library: usize) -> usize {
-    if !matches!(files[library].extraction_view(), ExtractionView::Dso(dso) if dso.grouped) {
-        return library;
-    }
-    let rank = files[library].rank();
-    let mut end = library + 1;
-    while end < files.len() && files[end].rank() == rank {
-        end += 1;
-    }
-    end
 }

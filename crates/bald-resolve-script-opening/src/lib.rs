@@ -64,6 +64,7 @@ struct Provider {
     expression: bool,
     provide: bool,
     group: bool,
+    group_end: usize,
     order: u64,
     // A retained cause allocation survives queue compaction without growing QueueEntry.
     cause: Option<usize>,
@@ -84,6 +85,8 @@ pub struct Commands<'a> {
     pub positions: &'a [bald_input_script::opening::Position],
 }
 pub struct State {
+    libraries: Vec<(usize, Option<usize>)>,
+    pending: FxHashSet<usize>,
     providers: Vec<Provider>,
     facts: FactTable,
     active: FxHashMap<Key, usize>,
@@ -102,6 +105,7 @@ impl State {
         rename: &R,
         Commands { definitions, values, externs, reads, positions }: Commands<'_>,
         roots: impl Iterator<Item = &'roots Name>,
+        mut keep: impl FnMut(usize) -> Option<usize>,
     ) -> Option<Box<Self>> {
         if lazy.order().is_lld()
             || (!definitions.iter().any(|definition| definition.2 || definition.1 != 0)
@@ -111,6 +115,8 @@ impl State {
             return None;
         }
         let mut state = Self {
+            libraries: Vec::new(),
+            pending: FxHashSet::default(),
             providers: Vec::new(),
             facts: FactTable::default(),
             active: FxHashMap::default(),
@@ -120,6 +126,15 @@ impl State {
             sources: FxHashMap::default(),
             undefined: Vec::new(),
             next: 0,
+        };
+        let mut ends = FxHashMap::default();
+        let mut group_end = |position: usize, start: usize, group: bool| {
+            if !group || start >= files.len() {
+                return position;
+            }
+            *ends
+                .entry(files[start].rank())
+                .or_insert_with(|| start + files[start..].partition_point(|file| file.rank() == files[start].rank()))
         };
         let mut operands: FxHashMap<_, Vec<_>> = FxHashMap::default();
         for value in values.iter().rev().filter(|value| !value.unconditional) {
@@ -161,6 +176,11 @@ impl State {
                     expression: false,
                     provide: *provide,
                     group: descriptor.is_some_and(|p| p.group),
+                    group_end: group_end(
+                        *position,
+                        descriptor.map_or(*position, |p| p.start),
+                        descriptor.is_some_and(|p| p.group),
+                    ),
                     order: descriptor.map_or((*position as u64).saturating_mul(2), |p| p.order),
                     cause: None,
                 });
@@ -193,6 +213,11 @@ impl State {
                 expression,
                 provide: false,
                 group: descriptor.map_or(read.scan_position != read.position, |p| p.group),
+                group_end: group_end(
+                    read.position,
+                    descriptor.map_or(read.scan_position, |p| p.start),
+                    descriptor.map_or(read.scan_position != read.position, |p| p.group),
+                ),
                 order: descriptor.map_or((read.position as u64).saturating_mul(2), |p| p.order),
                 cause: None,
             });
@@ -225,6 +250,20 @@ impl State {
             }
         }
         for (index, file) in files.iter().enumerate() {
+            let index = if let ExtractionView::Dso(dso) = file.extraction_view()
+                && dso.as_needed
+                && state.names.keys().any(|name| {
+                    dso.definition(name).is_some() || dso.refs.iter().any(|reference| reference.name == name.as_slice())
+                }) {
+                let retained = keep(index);
+                state.libraries.push((index, retained));
+                let Some(visible) = retained else {
+                    continue;
+                };
+                visible
+            } else {
+                index
+            };
             let mut note = |name: &[u8], reference, weak| {
                 let name = rename(name).unwrap_or(name);
                 if let Some(key) = lazy
@@ -281,6 +320,28 @@ impl State {
                 }
                 ExtractionView::Summary { lazy: true, .. } => {}
             }
+        }
+        // Earlier eager definitions cannot become unavailable. Stop tracking
+        // their operand names before the archive walk, preserving singleton facts.
+        let mut settled = false;
+        for provider in &mut state.providers {
+            provider.operands.retain(|key| {
+                let known = state
+                    .facts
+                    .get(key)
+                    .is_some_and(|fact| fact.definition.is_some_and(|position| position < provider.position));
+                settled |= known;
+                !known
+            });
+        }
+        if settled {
+            let wanted: FxHashSet<_> = state
+                .providers
+                .iter()
+                .flat_map(|provider| std::iter::once(provider.key).chain(provider.operands.iter().copied()))
+                .collect();
+            state.facts.retain(|key| wanted.contains(&key));
+            state.names.retain(|_, key| wanted.contains(key));
         }
         Some(Box::new(state))
     }
@@ -374,18 +435,47 @@ impl State {
                     })
             {
                 self.active.entry(provider.key).or_insert(provider.position);
+            } else if provider.provide && provider.group && (strong || weak) && !defined {
+                self.pending.insert(self.next);
             }
             self.next += 1;
+        }
+        self.settle_pending();
+    }
+    fn settle_pending(&mut self) {
+        let ready: Vec<_> = self
+            .pending
+            .iter()
+            .copied()
+            .filter(|&index| {
+                let provider = &self.providers[index];
+                provider.operands.iter().all(|key| {
+                    let fact = self.facts.get(key).unwrap();
+                    fact.definition.is_some_and(|position| position < provider.group_end)
+                        || fact.member_definition.is_some_and(|read| read.group_pass().0 <= provider.at.group_pass().0)
+                        || self.active.get(key).is_some_and(|&position| position <= provider.group_end)
+                })
+            })
+            .collect();
+        for index in ready {
+            let provider = &self.providers[index];
+            self.active.entry(provider.key).or_insert(provider.group_end);
+            self.pending.remove(&index);
         }
     }
     pub fn group_allows(&self, visit: Visit) -> bool {
         let (rank, pass) = visit.group_pass();
         pass != 0 && self.changed.contains(&(rank, pass - 1))
     }
+    pub fn libraries(&self) -> &[(usize, Option<usize>)] {
+        &self.libraries
+    }
     #[inline]
     pub fn advance(&mut self, order: &ScanOrder, visit: Visit) {
         if self.providers.get(self.next).is_some_and(|provider| provider.at <= visit) {
             self.process(order, false, visit);
+        } else if !self.pending.is_empty() {
+            self.settle_pending();
         }
     }
     pub fn note_cause(&mut self, command: usize, cause: usize) {

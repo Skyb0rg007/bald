@@ -10,7 +10,7 @@ pub(super) fn record(
     input_positions: &[u32],
 ) {
     bald_elf_provide_facts::defined::record(args, prepared, definitions, input_positions);
-    bald_elf_provide_facts::record(storage, args, prepared, provides);
+    bald_elf_provide_facts::record(storage, args, prepared, provides, definitions);
     if !args.elf.linking.ld_lld && definitions.iter().any(|d| !d.2) {
         let facts = prepared.early_defined.get_or_insert_with(|| Box::new(Vec::new()));
         facts.extend(definitions.iter().filter(|d| !d.2).map(|(name, boundary, _)| bald_script_early::Defined {

@@ -7,6 +7,8 @@ fn tracker(key: Key, at: Visit, external: bool) -> State {
     let mut facts = FactTable::default();
     facts.ensure(key);
     State {
+        libraries: Vec::new(),
+        pending: FxHashSet::default(),
         providers: vec![Provider {
             key,
             operands: Vec::new(),
@@ -17,6 +19,7 @@ fn tracker(key: Key, at: Visit, external: bool) -> State {
             expression: false,
             provide: !external,
             group: false,
+            group_end: 1,
             order: 0,
             cause: None,
         }],
@@ -166,4 +169,20 @@ fn unresolved_or_later_operands_do_not_settle_a_positional_provide() {
         state.advance(&order, at);
         assert_eq!(state.active.contains_key(&key), definition == Some(0));
     }
+}
+
+#[test]
+fn grouped_default_becomes_visible_after_its_first_pass_members() {
+    let order = ScanOrder::new::<LoadedFile<'_>>(&[]);
+    let at = order.boundary(0, None);
+    let key = Key::Missing(0);
+    let operand = Key::Missing(1);
+    let mut state = tracker(key, at, false);
+    state.providers[0].group = true;
+    state.providers[0].group_end = 3;
+    state.providers[0].operands.push(operand);
+    state.facts.ensure(key).reference = Some(0);
+    state.facts.ensure(operand).definition = Some(2);
+    state.advance(&order, at);
+    assert_eq!(state.active.get(&key), Some(&3), "a rescan default must not retroactively close first-pass archives");
 }

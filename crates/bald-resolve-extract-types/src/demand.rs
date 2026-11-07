@@ -17,3 +17,93 @@ pub fn plugin_references(hits: &mut [(usize, Kind)]) {
         }
     }
 }
+
+/// A grouped DSO is reconsidered after every input sharing its scan rank.
+pub fn group_limit<'link, T: crate::ExtractionInput<'link>>(files: &[T], library: usize) -> usize {
+    if !matches!(files[library].extraction_view(), crate::ExtractionView::Dso(dso) if dso.grouped) {
+        return library;
+    }
+    let rank = files[library].rank();
+    let mut end = library + 1;
+    while end < files.len() && files[end].rank() == rank {
+        end += 1;
+    }
+    end
+}
+
+/// Include earlier conditional referrers of script-relevant libraries in the
+/// fused name catalog. Only DSO metadata is inspected; native input facts are
+/// still collected by the existing seed walk.
+pub fn script_predecessors<'a, 'link>(
+    mut candidates: Vec<(usize, &'a bald_dynamic::SharedObject<'link>, bool)>,
+) -> (Vec<usize>, Vec<&'a bald_dynamic::SharedObject<'link>>) {
+    if candidates.iter().any(|candidate| !candidate.2) {
+        let mut definitions = rustc_hash::FxHashSet::default();
+        for (_, dso, selected) in candidates.iter_mut().rev() {
+            if !*selected {
+                *selected = dso.refs.iter().any(|reference| {
+                    reference.kind == bald_dynamic::DsoRefKind::Strong && definitions.contains(reference.name)
+                }) || dso.defs.keys().any(|name| definitions.contains(name));
+            }
+            if *selected {
+                definitions.extend(dso.defs.keys().copied());
+            }
+        }
+    }
+    let mut libraries = Vec::new();
+    let mut dsos = Vec::new();
+    for (library, dso, selected) in candidates {
+        if selected {
+            libraries.push(library);
+            dsos.push(dso);
+        }
+    }
+    (libraries, dsos)
+}
+
+/// Symbol names whose conditional script defaults can query a shared library.
+pub fn script_names(values: &[crate::expressions::Provide]) -> rustc_hash::FxHashSet<&[u8]> {
+    let mut names = rustc_hash::FxHashSet::default();
+    for value in values {
+        if value.unconditional {
+            continue;
+        }
+        names.insert(value.name.as_bytes());
+        for read in &value.reads {
+            names.insert(read.name.as_bytes());
+        }
+    }
+    names
+}
+
+/// Existing regular definitions visible at a GNU group boundary.
+pub fn regular_definitions<'link, T: crate::ExtractionInput<'link>>(
+    files: &[T],
+    live: &[bool],
+    boundary: usize,
+) -> rustc_hash::FxHashSet<&'link [u8]> {
+    let mut definitions = rustc_hash::FxHashSet::default();
+    for (file, &live) in files[..boundary].iter().zip(live) {
+        if !live {
+            continue;
+        }
+        match file.extraction_view() {
+            crate::ExtractionView::Object(object) => {
+                for symbol in &object.symbols[object.first_global..] {
+                    if !symbol.is_undef() && !symbol.is_common() {
+                        definitions.insert(object.sym_name(symbol));
+                    }
+                }
+            }
+            crate::ExtractionView::Summary { syms, .. } => {
+                for symbol in syms {
+                    if let bald_input_types::LazySym::Def(name) | bald_input_types::LazySym::StrongDef(name) = symbol {
+                        definitions.insert(*name);
+                    }
+                }
+            }
+            crate::ExtractionView::Dso(_) => {}
+        }
+    }
+    definitions
+}

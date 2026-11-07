@@ -12,6 +12,7 @@ pub fn record(
     args: &LinkArgs<'_, '_>,
     prepared: &mut PreparedLink<'_>,
     positions: &[PositionalProvide],
+    extraction: &[(Vec<u8>, usize, bool)],
 ) {
     if positions.is_empty()
         && args.elf.script.cli_script_order.as_ref().is_none_or(|order| order.gnu_defaults.is_empty())
@@ -27,6 +28,32 @@ pub fn record(
         script.effective_assignments().filter(|a| a.provide && bound(&a.name)).map(|a| a.id).collect();
     let explicit: FxHashSet<_> =
         script.effective_assignments().filter(|a| !a.provide && bound(&a.name)).map(|a| a.name.as_bytes()).collect();
+    let grouped = args
+        .elf
+        .script
+        .cli_script_order
+        .as_ref()
+        .and_then(|order| order.opening.as_ref())
+        .is_some_and(|opening| opening.positions.iter().any(|position| position.group));
+    let read_positions: FxHashMap<_, _> = if grouped {
+        let mut boundaries: FxHashMap<&[u8], Vec<usize>> = FxHashMap::default();
+        for (name, position, _) in extraction.iter().rev() {
+            boundaries.entry(name).or_default().push(*position);
+        }
+        script
+            .symbol_assignments()
+            .filter_map(|assignment| {
+                boundaries
+                    .get_mut(assignment.name.as_bytes())
+                    .and_then(Vec::pop)
+                    .map(|position| (assignment.id, position))
+            })
+            .collect()
+    } else {
+        FxHashMap::default()
+    };
+    let read_at =
+        |provider: &PositionalProvide| read_positions.get(&provider.assignment).copied().unwrap_or(provider.position);
     let mut opened = Vec::new();
     if let Some(order) = &args.elf.script.cli_script_order {
         let mut openings: Vec<_> = order.gnu_defaults.iter().filter(|opening| bound(&opening.name)).collect();
@@ -72,7 +99,7 @@ pub fn record(
             position.phase == ProvidePhase::BeforeDefault && !explicit.contains(position.name.as_slice())
         })
     };
-    let boundary = candidates().map(|position| position.position).max().unwrap_or(0);
+    let boundary = candidates().map(read_at).max().unwrap_or(0);
     if boundary == 0 {
         sort(prepared);
         return;
@@ -99,13 +126,14 @@ pub fn record(
     }
     let mut activated = FxHashSet::default();
     for position in candidates() {
-        if first.get(&position.name).is_some_and(|&at| at < position.position)
-            && definitions.get(&position.name).is_none_or(|&at| at >= position.position)
+        let boundary = read_at(position);
+        if first.get(&position.name).is_some_and(|&at| at < boundary)
+            && definitions.get(&position.name).is_none_or(|&at| at >= boundary)
             && activated.insert(position.name.as_slice())
         {
             prepared.early_defined.get_or_insert_with(|| Box::new(Vec::new())).push(Defined {
                 kind: FactKind::Provide,
-                boundary: position.position,
+                boundary,
                 assignment: Some(position.assignment),
                 name: position.name.clone(),
                 value: true,

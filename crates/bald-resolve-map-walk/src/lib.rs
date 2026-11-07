@@ -39,8 +39,12 @@ impl MapWalk {
         rename: &R,
         commands: bald_resolve_script_opening::Commands<'_>,
         roots: impl Iterator<Item = &'roots bald_script_name::Name>,
+        keep: impl FnMut(usize) -> Option<usize>,
     ) {
-        self.script = bald_resolve_script_opening::State::new(keys, files, lazy, rename, commands, roots);
+        self.script = bald_resolve_script_opening::State::new(keys, files, lazy, rename, commands, roots, keep);
+    }
+    pub fn script_libraries(&self) -> &[(usize, Option<usize>)] {
+        self.script.as_ref().map_or(&[], |script| script.libraries())
     }
     #[inline]
     pub fn script_visit(&mut self, lazy: &LazyTable, visit: Visit) -> bool {

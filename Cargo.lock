@@ -15013,6 +15013,7 @@ dependencies = [
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
+ "bald-resolve-group-growing",
  "bald-resolve-lazy-table",
  "bald-resolve-types",
  "bald-script-name",
