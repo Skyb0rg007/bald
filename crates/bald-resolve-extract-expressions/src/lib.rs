@@ -63,6 +63,8 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
                     }
                 }
                 if lld {
+                    // LLD observes the requested identity: hook@V must not
+                    // activate an unrelated unversioned PROVIDE(hook=...).
                     for reference in &dso.refs {
                         if reference.kind != DsoRefKind::Needed && wanted.contains(reference.name) {
                             refs.entry(reference.name.to_vec()).or_insert(index + 1);
@@ -186,7 +188,7 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
                 active[index] = true;
             } else if !active[index]
                 && refs.get(provide.name.as_bytes()).is_some_and(|&position| plan.lld || position <= provide.position)
-                && !defs.contains_key(provide.name.as_bytes())
+                && defs.get(provide.name.as_bytes()).is_none_or(|&position| !plan.lld && position > provide.position)
             {
                 active[index] = true;
                 for read in &provide.reads {
