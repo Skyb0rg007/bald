@@ -58,3 +58,22 @@ fn later_input_root_batches_merge_with_earlier_pending_members() {
     .unwrap();
     assert_eq!(selected, [20, 30]);
 }
+
+#[test]
+fn all_current_definitions_precede_references_without_reading_a_future_definition() {
+    let mut selected = Vec::new();
+    walk::extend(
+        IdState::new(4).unwrap(),
+        Reads { definitions: vec![(5, 3), (1, 2), (1, 1)], references: vec![(1, 3, false)] },
+        |_| Some((2, 10)),
+        |member, _, frontier| {
+            assert!(frontier.is_defined(1) && frontier.is_defined(2));
+            assert!(!frontier.is_defined(3));
+            selected.push(member);
+            Ok(Symbols { defined: vec![3], undefined: vec![] })
+        },
+        |member, _| member.0 as u64,
+    )
+    .unwrap();
+    assert_eq!(selected, [(2, 10)]);
+}

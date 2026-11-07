@@ -40,9 +40,8 @@ where
             // A root batch is sorted once. If another input arrives before it
             // drains, transfer its remainder to the dynamic heap once only.
             queue.extend(initial.drain(..).map(Reverse));
-            while reads.definitions.last().is_some_and(|r| r.0 == event) {
-                state.add_definitions([reads.definitions.pop().unwrap().1])?;
-            }
+            let first = reads.definitions.partition_point(|read| read.0 > event);
+            state.add_definitions(reads.definitions.drain(first..).map(|(_, id)| id))?;
             while reads.references.last().is_some_and(|r| r.0 == event) {
                 let (_, id, force) = reads.references.pop().unwrap();
                 if state.reference(id)?
