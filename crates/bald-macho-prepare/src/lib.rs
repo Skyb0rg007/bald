@@ -290,10 +290,16 @@ pub fn prepare<'link>(
         }
     }
     // Initial undefined names follow the same policy as object references.
-    for name in opts.undefined {
-        let id = names.find(name.as_bytes()).unwrap();
+    for (name, source) in opts.undefined.iter().map(|name| (name.as_bytes(), "-u")).chain(
+        opts.exported
+            .into_iter()
+            .flatten()
+            .filter(|name| !name.bytes().any(|b| b"*?[".contains(&b)))
+            .map(|name| (name.as_bytes(), "-exported_symbol(s_list)")),
+    ) {
+        let Some(id) = names.find(name) else { continue };
         let target = import_aliases.get(&id).copied().unwrap_or(id);
-        // -u contributes a strong reference even if every object references
+        // Explicit literal roots are strong even if every object references
         // the name weakly. An explicitly weak-loaded library still wins.
         let forced_weak = dylib_plan
             .import_ordinal
@@ -309,7 +315,7 @@ pub fn prepare<'link>(
         }
         if let std::collections::hash_map::Entry::Vacant(slot) = dylib_plan.import_ordinal.entry(id) {
             if !opts.undefined_dynamic {
-                anyhow::bail!("undefined symbol {name}, referenced from -u");
+                anyhow::bail!("undefined symbol {}, referenced from {source}", String::from_utf8_lossy(name));
             }
             slot.insert(DylibOrdinal::from_raw(i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)));
         }
