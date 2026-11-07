@@ -4,6 +4,12 @@ use bald_pe_extract_types::{ExportRoots, names::ArchiveNames};
 use bald_pe_write_types::{find_mangle_bytes as find_mangle, lld_decorated};
 use rustc_hash::FxHashSet;
 
+#[derive(Default)]
+pub(super) struct Ordered {
+    pub ordered: Vec<usize>,
+    seen: FxHashSet<usize>,
+}
+
 pub(super) struct Candidates<'a, 'data> {
     pub names: &'a mut ArchiveNames<'data>,
     pub index: &'a [Option<(usize, u64)>],
@@ -18,7 +24,7 @@ pub(super) fn activate(
     options: ExportRoots<'_>,
     candidates: Candidates<'_, '_>,
     missing: &mut FxHashSet<usize>,
-    decorated: &mut FxHashSet<usize>,
+    decorated: &mut Ordered,
     pending: &mut bool,
 ) -> bool {
     let Candidates { names, index, state, claims, weak, aliases } = candidates;
@@ -80,8 +86,9 @@ pub(super) fn activate(
             && !state.is_defined(id)
             && !claims.contains(&id)
             && !weak.contains(&id)
-            && decorated.insert(id)
+            && decorated.seen.insert(id)
         {
+            decorated.ordered.push(id);
             added = true;
         }
     }

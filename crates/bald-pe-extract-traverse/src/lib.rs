@@ -97,7 +97,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     // alternate targets. A pulled target can bring in more directives, and
     // aliases can chain, so alternate roots themselves form an outer fixpoint.
     let mut alternate_roots: rustc_hash::FxHashSet<usize> = Default::default();
-    let mut decorated_roots: rustc_hash::FxHashSet<usize> = Default::default();
+    let mut decorated_roots = export_roots::Ordered::default();
     // The archive index is untrusted metadata: a corrupt index can claim that
     // a member defines a name its payload does not. Remember both the selected
     // location and the triggering claim across outer fixpoint rounds, or the
@@ -168,7 +168,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         eager.undefined.push(names.intern(entry.as_bytes()));
         eager.undefined.push(names.intern(if exports.i386 { b"__load_config_used" } else { b"_load_config_used" }));
         eager.undefined.extend(export_roots.iter().map(|&(id, _)| id));
-        eager.undefined.extend(decorated_roots.iter().copied());
+        eager.undefined.extend(decorated_roots.ordered.iter().copied());
         eager.undefined.extend(alternate_roots.iter().cloned());
         eager.undefined.extend(runtime_roots.iter().copied());
 
@@ -323,7 +323,22 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                 cached_objects.insert(loc, object.clone());
                 object
             };
-            let symbols = cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
+            let mut symbols = cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
+            if !exports.gnu && !symbols.weak_indices.is_empty() {
+                // A newly loaded weak alias replaces a lazy name, preventing
+                // later references from queuing its earlier archive provider.
+                let weak = symbols
+                    .weak_ids
+                    .get_or_init(|| {
+                        symbols
+                            .weak_indices
+                            .iter()
+                            .map(|&i| names.intern(object.symbol_name(&object.symbols[i])))
+                            .collect()
+                    })
+                    .clone();
+                Arc::make_mut(&mut symbols).defined.extend(weak);
+            }
             let selected = symbols.clone();
             if let Some(gnu) = &gnu {
                 gnu.references_at(&symbols, loc.0, frontier.event());
