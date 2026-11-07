@@ -68,6 +68,10 @@ pub(super) fn roots(inputs: Inputs<'_, '_>, keep_out: impl Fn(usize) -> bool) ->
                 rest.push((id, false));
                 continue;
             };
+            if !by_name && archive < slot {
+                rest.push((id, false));
+                continue;
+            }
             let (time, key) = if archive > slot {
                 let rank = ranks.get(id).copied().unwrap_or(u32::MAX);
                 let name = archives

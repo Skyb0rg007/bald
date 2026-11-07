@@ -306,8 +306,8 @@ pub fn load<'link>(
                 dlls.push((imports.name, path, archive));
             }
         } else {
-            // Deduplicate archives, retaining ordinary objects for duplicate diagnostics.
-            if coff_archive::is_archive(data) {
+            // GNU archive occurrences are distinct scan events.
+            if (pe_args.lld_link || request.ld_lld) && coff_archive::is_archive(data) {
                 let key = (data.as_ptr() as usize, data.len());
                 if let Some(&first) = seen_archives.get(&key) {
                     // `x.lib /WHOLEARCHIVE:x.lib` links x.lib whole.

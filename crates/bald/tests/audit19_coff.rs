@@ -252,3 +252,23 @@ fn gnu_backward_reference_does_not_load_a_member_a_later_object_defines() {
     assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
     assert!(bald_out.status.success(), "bald rejects what GNU ld links: {}", stderr(&bald_out));
 }
+
+/// Keep the loading-reference rule independent of the compiler's placement of
+/// COMDAT `pick` in the archive map: no other eager reference loads this member.
+#[test]
+fn gnu_member_arrival_is_not_dated_by_another_export() {
+    if !have_mingw() {
+        return;
+    }
+    let t = P::new();
+    mingw_cc(&t, "m.c", "int lib_main(void); void start(void) { lib_main(); }\n");
+    mingw_cc(&t, "l.c", "int data_l = 1; int lib_helper(void) { return 1; } int lib_main(void) { return 0; }\n");
+    mingw_cc(&t, "o.c", "int data_o = 2; int lib_helper(void); int use(void) { return lib_helper(); }\n");
+    ar(&t, "libl.a", &["l.o"]);
+    let [(reference_output, reference), (output, image)] =
+        gnu_link_both(&t, "arrival_exports", &["-e", "start", "-L.", "m.o", "-ll", "o.o"]);
+    assert!(reference_output.status.success(), "reference: {}", stderr(&reference_output));
+    assert!(output.status.success(), "bald: {}", stderr(&output));
+    assert_eq!(data_order(&reference), ["data_l", "data_o"]);
+    assert_eq!(data_order(&image), data_order(&reference));
+}

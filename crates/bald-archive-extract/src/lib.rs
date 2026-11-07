@@ -219,10 +219,14 @@ enum Order {
 /// defines the name, so a loader can prepare those members ahead of the
 /// serial selection order.
 pub struct Frontier<'s> {
+    event: u64,
     queue: &'s [usize],
     state: &'s [u8],
 }
 impl Frontier<'_> {
+    pub fn event(&self) -> u64 {
+        self.event
+    }
     pub fn pending(&self) -> impl Iterator<Item = usize> + '_ {
         self.queue.iter().copied().filter(|&name| !self.is_defined(name))
     }
@@ -316,7 +320,7 @@ where
             }
             continue;
         }
-        let frontier = Frontier { queue: &queue[head..], state: &state };
+        let frontier = Frontier { queue: &queue[head..], state: &state, event: 0 };
         let symbols = load(member, &name, &frontier)?;
         for &id in symbols.defined() {
             mark(&mut state, id, DEFINED)?;

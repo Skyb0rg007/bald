@@ -30,6 +30,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     let ExtractionCache {
         names,
         scan_groups,
+        gnu_member_events,
         eager_imports,
         retained_native_members,
         object_slots,
@@ -122,8 +123,9 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         })
         .transpose()?;
     if let Some(gnu) = &gnu {
+        gnu.restore_events(gnu_member_events);
         for (index, (loc, object)) in retained_native_members.iter().enumerate() {
-            let arrival = object.origin.load_order().checked_sub(1).unwrap_or(2 * loc.0 as u32);
+            let arrival = gnu.key(loc.0, object.origin.load_order()).0;
             gnu.references_at(&summaries[eager_count + index], loc.0, arrival);
         }
     }
@@ -194,154 +196,149 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             Some(state) => state,
             None => archive_extract::IdState::new(names.symbol_count())?,
         };
-        let extract =
-            if exports.gnu { archive_extract::member_order::extend } else { archive_extract::extend_ids_with_state };
-        let (_, mut live_state) = extract(
-            state,
-            defined,
-            roots,
-            |id| {
-                let member =
-                    gnu.as_ref().map_or_else(|| ar_index.get(id).copied().flatten(), |g| g.resolve(id, ar_index));
-                if member.is_none() {
-                    missing_definers.insert(id);
-                }
-                member
-            },
-            |loc: (usize, u64), reason: &usize, frontier: &archive_extract::Frontier<'_>| {
-                archive_claims.insert(*reason);
-                if !loaded_archive_members.insert(loc) {
-                    return Ok(Arc::new(ArchiveSymbols { defined: vec![*reason], ..Default::default() }));
-                }
-                if rayon::current_num_threads() > 1
-                    && !cached_objects.contains_key(&loc)
-                    && coff_member(archives, loc).is_some()
-                    && speculated.insert(loc)
-                {
-                    let seeds = std::iter::once(loc)
-                        .chain(frontier.pending().filter_map(|id| ar_index.get(id).copied().flatten()));
-                    let mut level: Vec<_> = seeds.filter(|&key| key == loc || speculated.insert(key)).collect();
-                    // Parse, level by level and in parallel, what selection
-                    // can reach from here: members the pending names pull,
-                    // then members their references pull, skipping names
-                    // already defined. Selection, symbol interning and
-                    // directive order remain serial. Errors in speculative
-                    // members are ignored here; a selected malformed member
-                    // is parsed normally below and reports the diagnostic.
-                    let known = &*names;
-                    let loaded = &loaded_archive_members;
-                    while !level.is_empty() {
-                        let parsed: Vec<_> = level
-                            .par_iter()
-                            .filter(|&&key| !cached_objects.contains_key(&key))
-                            .filter_map(|&key| {
-                                let mut object = coff::CoffObject::parse(
-                                    archives.get(&key.0)?.object_name(&paths[key.0], key.1),
-                                    coff_member(archives, key)?,
-                                )
-                                .ok()?;
-                                if exports.gnu {
-                                    object.retain_gnu_directives();
-                                }
-                                let planned = PlannedSymbols::new(&object, known, exports.gnu);
-                                let mut next: Vec<_> = planned
-                                    .known_references()
-                                    .filter(|&id| !frontier.is_defined(id))
-                                    .filter_map(|id| ar_index.get(id).copied().flatten())
-                                    .filter(|member| !loaded.contains(member))
-                                    .collect();
-                                next.sort_unstable();
-                                next.dedup();
-                                Some((key, Arc::new(object), planned, next))
-                            })
-                            .collect();
-                        level.clear();
-                        for (key, object, planned, next) in parsed {
-                            cached_objects.insert(key, object);
-                            symbol_cache.planned.insert(key, planned);
-                            level.extend(next.into_iter().filter(|&key| speculated.insert(key)));
-                        }
-                    }
-                }
-                let members = &archives[&loc.0].members;
-                let member =
-                    members.binary_search_by_key(&loc.1, |(offset, _)| *offset).ok().map(|index| &members[index].1);
-                let (bytes, thin_path) = match member {
-                    Some(coff_archive::Member::Coff(bytes)) => (*bytes, None),
-                    Some(coff_archive::Member::Import(bytes)) => {
-                        // Import libraries take part in the same lazy, ordered
-                        // archive resolution as object members, so the first
-                        // archive's index picks the DLL when two import
-                        // libraries export the same name.
-                        let mut import = coff_archive::parse_short_import(bytes)?;
-                        import.library = bald_input_file_name::of_path(&paths[loc.0]).into_owned();
-                        import.member = (loc.0, loc.1);
-                        let public = names.intern(import.name.as_slice());
-                        let indirect = names.intern_owned([b"__imp_".as_slice(), import.name.as_slice()].concat());
-                        imports.push(import);
-                        import_ids.push((public, indirect));
-                        return Ok(Arc::new(ArchiveSymbols {
-                            defined: vec![*reason, public, indirect],
-                            ..Default::default()
-                        }));
-                    }
-                    Some(coff_archive::Member::Thin(name)) => {
-                        let path = paths[loc.0].parent().unwrap_or_else(|| std::path::Path::new(".")).join(name);
-                        let bytes = lto.load_thin(&path).with_context(|| {
-                            format!(
-                                "cannot read thin archive member {} from {}",
-                                path.display(),
-                                paths[loc.0].display()
+        let definer = |id| {
+            let member = gnu.as_ref().map_or_else(|| ar_index.get(id).copied().flatten(), |g| g.resolve(id, ar_index));
+            if member.is_none() {
+                missing_definers.insert(id);
+            }
+            member
+        };
+        let load = |loc: (usize, u64), reason: &usize, frontier: &archive_extract::Frontier<'_>| {
+            archive_claims.insert(*reason);
+            if !loaded_archive_members.insert(loc) {
+                return Ok(Arc::new(ArchiveSymbols { defined: vec![*reason], ..Default::default() }));
+            }
+            if rayon::current_num_threads() > 1
+                && !cached_objects.contains_key(&loc)
+                && coff_member(archives, loc).is_some()
+                && speculated.insert(loc)
+            {
+                let seeds =
+                    std::iter::once(loc).chain(frontier.pending().filter_map(|id| ar_index.get(id).copied().flatten()));
+                let mut level: Vec<_> = seeds.filter(|&key| key == loc || speculated.insert(key)).collect();
+                // Parse, level by level and in parallel, what selection
+                // can reach from here: members the pending names pull,
+                // then members their references pull, skipping names
+                // already defined. Selection, symbol interning and
+                // directive order remain serial. Errors in speculative
+                // members are ignored here; a selected malformed member
+                // is parsed normally below and reports the diagnostic.
+                let known = &*names;
+                let loaded = &loaded_archive_members;
+                while !level.is_empty() {
+                    let parsed: Vec<_> = level
+                        .par_iter()
+                        .filter(|&&key| !cached_objects.contains_key(&key))
+                        .filter_map(|&key| {
+                            let mut object = coff::CoffObject::parse(
+                                archives.get(&key.0)?.object_name(&paths[key.0], key.1),
+                                coff_member(archives, key)?,
                             )
-                        })?;
-                        let bytes = rewrite_member.and_then(|rewrite| rewrite(bytes)).unwrap_or(bytes);
-                        (bytes, Some(path))
+                            .ok()?;
+                            if exports.gnu {
+                                object.retain_gnu_directives();
+                            }
+                            let planned = PlannedSymbols::new(&object, known, exports.gnu);
+                            let mut next: Vec<_> = planned
+                                .known_references()
+                                .filter(|&id| !frontier.is_defined(id))
+                                .filter_map(|id| ar_index.get(id).copied().flatten())
+                                .filter(|member| !loaded.contains(member))
+                                .collect();
+                            next.sort_unstable();
+                            next.dedup();
+                            Some((key, Arc::new(object), planned, next))
+                        })
+                        .collect();
+                    level.clear();
+                    for (key, object, planned, next) in parsed {
+                        cached_objects.insert(key, object);
+                        symbol_cache.planned.insert(key, planned);
+                        level.extend(next.into_iter().filter(|&key| speculated.insert(key)));
                     }
-                    Some(coff_archive::Member::Meta) | None => anyhow::bail!(
-                        "{}: archive index names missing member at {:#x}",
-                        bald_input_file_name::of_path(&paths[loc.0]),
-                        loc.1
-                    ),
-                };
-                let length = if archives[&loc.0].lazy_object {
-                    0
-                } else {
-                    u32::try_from(bald_input_file_name::of_path(&paths[loc.0]).len())?
-                };
-                let rank = u32::try_from(loc.0)?;
-                let arrival = gnu.as_ref().map_or(0, |gnu| gnu.arrival(*reason, loc.0) + 1);
-                let object = if let Some(object) = cached_objects.get_mut(&loc) {
-                    set_origin(object, length, rank, arrival);
-                    object.clone()
-                } else {
-                    let name = match &thin_path {
-                        Some(path) => format!(
-                            "{}({})",
-                            bald_input_file_name::of_path(&paths[loc.0]),
-                            bald_coff_archive::path_identity(path)
-                        ),
-                        None => archives[&loc.0].object_name(&paths[loc.0], loc.1),
-                    };
-                    let archive = &archives[&loc.0];
-                    let mut object = if archive.lazy_object {
-                        lto.parse(name, bytes)?
-                    } else {
-                        lto.parse_archive(name, bytes, &paths[loc.0], datas[loc.0], loc.1)?
-                    };
-                    set_origin(&mut object, length, rank, arrival);
-                    cached_objects.insert(loc, object.clone());
-                    object
-                };
-                let symbols = cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
-                let selected = symbols.clone();
-                if let Some(gnu) = &gnu {
-                    gnu.references_at(&symbols, loc.0, arrival - 1);
                 }
-                summaries.push(symbols);
-                objects.push(object);
-                Ok(selected)
-            },
-        )?;
+            }
+            let members = &archives[&loc.0].members;
+            let member =
+                members.binary_search_by_key(&loc.1, |(offset, _)| *offset).ok().map(|index| &members[index].1);
+            let (bytes, thin_path) = match member {
+                Some(coff_archive::Member::Coff(bytes)) => (*bytes, None),
+                Some(coff_archive::Member::Import(bytes)) => {
+                    // Import libraries take part in the same lazy, ordered
+                    // archive resolution as object members, so the first
+                    // archive's index picks the DLL when two import
+                    // libraries export the same name.
+                    let mut import = coff_archive::parse_short_import(bytes)?;
+                    import.library = bald_input_file_name::of_path(&paths[loc.0]).into_owned();
+                    import.member = (loc.0, loc.1);
+                    let public = names.intern(import.name.as_slice());
+                    let indirect = names.intern_owned([b"__imp_".as_slice(), import.name.as_slice()].concat());
+                    imports.push(import);
+                    import_ids.push((public, indirect));
+                    return Ok(Arc::new(ArchiveSymbols {
+                        defined: vec![*reason, public, indirect],
+                        ..Default::default()
+                    }));
+                }
+                Some(coff_archive::Member::Thin(name)) => {
+                    let path = paths[loc.0].parent().unwrap_or_else(|| std::path::Path::new(".")).join(name);
+                    let bytes = lto.load_thin(&path).with_context(|| {
+                        format!("cannot read thin archive member {} from {}", path.display(), paths[loc.0].display())
+                    })?;
+                    let bytes = rewrite_member.and_then(|rewrite| rewrite(bytes)).unwrap_or(bytes);
+                    (bytes, Some(path))
+                }
+                Some(coff_archive::Member::Meta) | None => anyhow::bail!(
+                    "{}: archive index names missing member at {:#x}",
+                    bald_input_file_name::of_path(&paths[loc.0]),
+                    loc.1
+                ),
+            };
+            let length = if archives[&loc.0].lazy_object {
+                0
+            } else {
+                u32::try_from(bald_input_file_name::of_path(&paths[loc.0]).len())?
+            };
+            let rank = u32::try_from(loc.0)?;
+            let arrival = gnu.as_ref().map_or(0, |gnu| gnu.loaded(frontier.event()));
+            let object = if let Some(object) = cached_objects.get_mut(&loc) {
+                set_origin(object, length, rank, arrival);
+                object.clone()
+            } else {
+                let name = match &thin_path {
+                    Some(path) => format!(
+                        "{}({})",
+                        bald_input_file_name::of_path(&paths[loc.0]),
+                        bald_coff_archive::path_identity(path)
+                    ),
+                    None => archives[&loc.0].object_name(&paths[loc.0], loc.1),
+                };
+                let archive = &archives[&loc.0];
+                let mut object = if archive.lazy_object {
+                    lto.parse(name, bytes)?
+                } else {
+                    lto.parse_archive(name, bytes, &paths[loc.0], datas[loc.0], loc.1)?
+                };
+                set_origin(&mut object, length, rank, arrival);
+                cached_objects.insert(loc, object.clone());
+                object
+            };
+            let symbols = cached_archive_symbols(&object, loc, names, symbol_cache, exports.gnu);
+            let selected = symbols.clone();
+            if let Some(gnu) = &gnu {
+                gnu.references_at(&symbols, loc.0, frontier.event());
+            }
+            summaries.push(symbols);
+            objects.push(object);
+            Ok(selected)
+        };
+        let (_, mut live_state) = if let Some(gnu) = &gnu {
+            archive_extract::member_order::extend(state, defined, roots, definer, load, |loc, id| {
+                gnu.arrival(id, loc.0)
+            })
+        } else {
+            archive_extract::extend_ids_with_state(state, defined, roots, definer, load)
+        }?;
         // Both public and IAT spellings of a selected short import enter the
         // queue's definition set immediately, just like ordinary COFF symbols.
         // Decorated exports and directive aliases can require another pass.
@@ -426,14 +423,12 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         live_state.add_definitions(archive_claims.iter().copied())?;
         previous_state = Some(live_state);
     }
-    if exports.gnu {
-        let arrival = |object: &ParsedCoff<'_>| {
-            let order = object.origin.load_order();
-            if order == 0 { 2 * object.origin.rank() + 1 } else { order }
-        };
+    if let Some(gnu) = &gnu {
+        let arrival = |object: &ParsedCoff<'_>| gnu.key(object.origin.rank() as usize, object.origin.load_order());
         if objects.windows(2).any(|pair| arrival(&pair[0]) > arrival(&pair[1])) {
             objects.sort_by_key(arrival);
         }
+        gnu.restore_events(gnu_member_events);
     }
     phase("pe-archive-extract");
     Ok((objects, imports))

@@ -110,6 +110,8 @@ impl archive_extract::SymbolIds for ArchiveSymbols {
 pub struct ExtractionCache<'a> {
     pub archive_origins: rustc_hash::FxHashMap<std::path::PathBuf, u32>,
     pub scan_groups: rustc_hash::FxHashMap<std::path::PathBuf, u32>,
+    /// GNU scan events indexed by object load order, retained across LTO.
+    pub gnu_member_events: Vec<u64>,
     /// Validated identical native COFF bytes; distinct files retain their identities.
     pub same_bytes: rustc_hash::FxHashMap<usize, usize>,
     pub eager_imports: Vec<coff_archive::ShortImport>,
@@ -141,6 +143,7 @@ impl<'a> ExtractionCache<'a> {
         *self = Self {
             archive_origins: self.archive_origins.clone(),
             scan_groups: self.scan_groups.clone(),
+            gnu_member_events: std::mem::take(&mut self.gnu_member_events),
             same_bytes: self.same_bytes.clone(),
             eager_imports: self.eager_imports.clone(),
             retained_native_members: std::mem::take(&mut self.retained_native_members),
