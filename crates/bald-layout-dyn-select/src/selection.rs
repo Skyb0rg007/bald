@@ -69,7 +69,20 @@ pub fn select_needed<'link>(
             .events
             .extend(bald_dso_selection_policy::forced::script_events(resolution, options.order.file_positions));
     }
-    schedule.events.sort_unstable_by_key(|event| event.0);
+    if !options.lld {
+        schedule.events.extend(
+            options
+                .script_facts
+                .into_iter()
+                .flatten()
+                .filter(|fact| fact.kind == bald_script_early::FactKind::Assignment)
+                .filter_map(|fact| {
+                    let global = resolution.lookup(&fact.name)?;
+                    Some((fact.boundary, RegularEvent::ScriptDefinition(global.name)))
+                }),
+        );
+    }
+    schedule.events.sort_unstable_by_key(|&(at, event)| (at, !matches!(event, RegularEvent::ScriptDefinition(_))));
     walk_occurrences((files, dsos), resolution, (options.order, options.lld), &identities, &mut state, &mut schedule);
     finish_regular_events(dsos, resolution, &mut state, &mut schedule);
     state.forgive_dso_demands(naked_dynamic_imports.iter().map(|id| resolution.globals[id.index()].name));
@@ -430,7 +443,11 @@ fn apply_regular_before<'link>(
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
-    while schedule.next < schedule.events.len() && InputBoundary::At(schedule.events[schedule.next].0) < before {
+    while schedule.next < schedule.events.len()
+        && (InputBoundary::At(schedule.events[schedule.next].0) < before
+            || InputBoundary::At(schedule.events[schedule.next].0) == before
+                && matches!(schedule.events[schedule.next].1, RegularEvent::ScriptDefinition(_)))
+    {
         apply_regular_event(schedule.events[schedule.next].1, dsos, state);
         schedule.next += 1;
     }
@@ -444,8 +461,8 @@ fn apply_regular_event<'link>(event: RegularEvent<'link>, dsos: &[SharedObject],
                 demand.regular_diagnostic |= diagnostic;
             }
         }
-        RegularEvent::Definition(name) | RegularEvent::WeakDefinition(name) => {
-            state.define_regular(name, matches!(event, RegularEvent::Definition(_)));
+        RegularEvent::Definition(name) | RegularEvent::WeakDefinition(name) | RegularEvent::ScriptDefinition(name) => {
+            state.define_regular(name, !matches!(event, RegularEvent::WeakDefinition(_)));
         }
         RegularEvent::CommonDefinition(name) => {
             if state.strong_regular_defs.as_ref().is_some_and(|definitions| definitions.contains(name)) {

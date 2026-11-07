@@ -268,7 +268,12 @@ pub enum FactKind {
     Defined,
     Reference,
     Provide,
-    Default { command: usize, phase: DefaultPhase },
+    /// An unconditional assignment becomes a definition at this input boundary.
+    Assignment,
+    Default {
+        command: usize,
+        phase: DefaultPhase,
+    },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DefaultPhase {

@@ -200,6 +200,7 @@ where
     bald_layout_dyn_options::DynamicOptions {
         scan,
         selection: bald_layout_dyn_select::SelectionOptions {
+            script_facts: opts.script.early_defined.map(Vec::as_slice),
             undefined_glob: opts.dynamic.undefined_glob,
             require_defined: opts.dynamic.require_defined,
             gc_sections: opts.sections.gc_sections,

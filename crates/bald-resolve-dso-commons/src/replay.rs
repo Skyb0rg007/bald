@@ -113,6 +113,7 @@ pub fn bind(
             dsos,
             resolution,
             SelectionOptions {
+                script_facts: None,
                 undefined_glob: &[],
                 require_defined: &[],
                 gc_sections: false,

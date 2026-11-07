@@ -108,6 +108,7 @@ pub struct UnresolvedPolicy {
 }
 #[derive(Clone, Copy)]
 pub struct SelectionOptions<'a> {
+    pub script_facts: Option<&'a [bald_script_early::Defined]>,
     pub undefined_glob: &'a [String],
     pub require_defined: &'a [String],
     pub gc_sections: bool,

@@ -110,7 +110,8 @@ fn script_override_preserves_positional_as_needed_demand() {
         assert!(tags.contains("libA.so"), "{tags}");
     }
     let out = link(&t, "out", &[&main, &lib], &["--as-needed", "--defsym=foo=2"]);
-    assert!(readelf_stdout(&["-dW"], &out).contains("libA.so"));
+    // link puts options before input files: this assignment settles foo before libA.so is read.
+    assert!(!readelf_stdout(&["-dW"], &out).contains("libA.so"));
 }
 
 #[test]

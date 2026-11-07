@@ -5904,6 +5904,7 @@ dependencies = [
  "bald-layout-dyn-loader",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-early",
  "rustc-hash",
 ]
 

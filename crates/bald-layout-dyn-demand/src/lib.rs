@@ -17,6 +17,7 @@ pub struct Demand {
 pub enum RegularEvent<'link> {
     Demand(&'link [u8], bool),
     Definition(&'link [u8]),
+    ScriptDefinition(&'link [u8]),
     WeakDefinition(&'link [u8]),
     CommonDefinition(&'link [u8]),
 }
