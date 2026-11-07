@@ -11,27 +11,24 @@ pub fn preserve(inputs: &mut [RawInput<'_>], references: &[&[u8]]) {
     // for its names. Codegen combines IR modules at an earlier insertion
     // point; those surviving references must not retroactively retain it.
     // Backend-added calls are absent from `references` and keep their rescan.
-    let original: FxHashSet<_> = references.iter().copied().collect();
+    let mut original = None;
+    let mut providers = Vec::new();
     for input in inputs.iter_mut() {
-        if let RawInput::Dso(dso) = input
-            && dso.as_needed
-        {
-            if original.len() < dso.defs.len() {
-                for &name in &original {
-                    dso.defs.remove(name);
+        match input {
+            RawInput::Dso(dso) if dso.as_needed => {
+                let original = original.get_or_insert_with(|| references.iter().copied().collect::<FxHashSet<_>>());
+                if original.len() < dso.defs.len() {
+                    for &name in original.iter() {
+                        dso.defs.remove(name);
+                    }
+                } else {
+                    dso.defs.retain(|name, _| !original.contains(name));
                 }
-            } else {
-                dso.defs.retain(|name, _| !original.contains(name));
             }
+            RawInput::Dso(dso) => providers.push(&**dso),
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) => {}
         }
     }
-    let providers: Vec<_> = inputs
-        .iter()
-        .filter_map(|input| match input {
-            RawInput::Dso(dso) if !dso.as_needed => Some(dso),
-            RawInput::Dso(_) | RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) => None,
-        })
-        .collect();
     if providers.is_empty() {
         return;
     }
