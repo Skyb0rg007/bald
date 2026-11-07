@@ -158,20 +158,23 @@ pub fn finish_link_expanded<'link>(
         && !(args.common.strip_debug || args.common.strip_all)
         && !args.elf.diagnostics.debug_names
         && args.elf.diagnostics.separate_debug_file.is_none();
+    // Without gc-sections COMDAT selection settles every input section: the
+    // unmerged bytes then plus a third of the input string tables (a full
+    // symbol table keeps 0.39-0.66 of them across the README debug links)
+    // bound the image, and later growth adds only the merged bytes.
+    let full_symtab = !args.common.discard_locals && args.elf.linking.retain_symbols.is_none();
+    let early_bound =
+        (layout_prepopulate.is_some() && image_lower_bound).then_some(early_live_file_bytes).flatten().map(|live| {
+            let merge: u64 = files.iter().map(|file| file.merge_bytes).sum();
+            let unmerged = live.saturating_sub(merge);
+            let names: usize = if full_symtab { files.iter().map(|file| file.strtab.len()).sum() } else { 0 };
+            usize::try_from(unmerged - unmerged / 16).unwrap_or(0).saturating_add(names / 3)
+        });
     if let (Some(prepared), Some(live)) = (&layout_prepopulate, early_live_file_bytes) {
-        // COMDAT selection settles most of a giant image: grow a growable
-        // reservation now, to a bound merging cannot undercut, rather than
-        // after resolution, so preparation has the whole front end to fault.
-        // A full symbol table keeps well over a third of the input string
-        // tables (0.39-0.66 across the README debug links).
-        if image_lower_bound {
-            let full_symtab = !args.common.discard_locals && args.elf.linking.retain_symbols.is_none();
-            prepared.grow_to(|| {
-                let merge: u64 = files.iter().map(|file| file.merge_bytes).sum();
-                let unmerged = live.saturating_sub(merge);
-                let names: usize = if full_symtab { files.iter().map(|file| file.strtab.len()).sum() } else { 0 };
-                usize::try_from(unmerged - unmerged / 16).unwrap_or(0).saturating_add(names / 3)
-            });
+        // Grow a growable reservation now rather than after resolution, so
+        // preparation has the whole front end to fault.
+        if let Some(bound) = early_bound {
+            prepared.grow_to(|| bound);
         }
         prepared.settle_at(PRODUCTION.prepopulate_after_gc(live));
     }
@@ -648,7 +651,10 @@ pub fn finish_link_expanded<'link>(
         return Ok(());
     }
     if let Some(prepared) = &layout_prepopulate {
-        if image_lower_bound {
+        if let Some(bound) = early_bound {
+            let merged = pre_core.as_ref().map_or(0, |pre| pre.merged_bytes());
+            prepared.grow_to(|| bound.saturating_add(usize::try_from(merged).unwrap_or(0)));
+        } else if image_lower_bound {
             prepared.grow_to(|| {
                 let bytes = memory::live_unmerged_section_bytes(&files, &discarded);
                 // An in-place --gdb-index leaves the input pubnames out and
