@@ -463,3 +463,46 @@ fn a_late_member_and_empty_objects_keep_the_original_insertion_order() {
         assert_eq!(ranks, if mixed { vec![0, 1] } else { vec![0, usize::MAX] });
     }
 }
+
+#[test]
+fn wide_repeated_names_preserve_first_occurrence_and_sparse_finish_order() {
+    for count in [63, 64, 65, 127, 128, 129, 16_385] {
+        for workers in [1, 4] {
+            ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
+                let storage = LinkStorage::new();
+                let keys = storage.name_hash().keys();
+                let mut resolution = resolution(keys, &storage);
+                let names: Vec<_> = (0..count + 2).map(|index| format!("wide_{index}")).collect();
+                let ids: Vec<_> = names
+                    .iter()
+                    .map(|name| intern_extra(&mut resolution.shards, &mut resolution.globals, keys, name.as_bytes()))
+                    .collect();
+                let mut globals: Vec<_> = ids.iter().rev().copied().collect();
+                resolution.file_globals.push(&mut globals);
+                let mut insertions = Vec::new();
+                let mut expected = vec![usize::MAX; count + 2];
+                expected[0] = 0;
+                let mut next = 1;
+                for position in 0..count {
+                    let index = (count + count / 2 - position) % count;
+                    insertions.push((position as u32, names[0].as_bytes(), Insertion::StrongUndef, None));
+                    insertions.push((position as u32, names[index].as_bytes(), Insertion::Defined, None));
+                    if index != 0 {
+                        expected[index] = next;
+                        next += 1;
+                    }
+                }
+                expected[count + 1] = count;
+                expected[count] = count + 1;
+                let actual = insertion_ranks(
+                    &resolution,
+                    std::iter::once(names[0].as_bytes()),
+                    &insertions,
+                    &[],
+                    std::iter::empty(),
+                );
+                assert_eq!(actual, expected, "count={count}, workers={workers}");
+            });
+        }
+    }
+}
