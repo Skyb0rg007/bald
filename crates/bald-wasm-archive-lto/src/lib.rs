@@ -227,17 +227,6 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
                 .map(|s| s.name.as_bytes().to_vec()),
         );
     }
-    // Native weak declarations share the binding established by all IR inputs,
-    // even when optimization removes every strong reference from generated code.
-    for (object, active) in objects.iter_mut().zip(active.iter()) {
-        if *active {
-            for symbol in &mut object.symbols {
-                if symbol.undefined() && symbol.weak() && strong_references.contains(symbol.name.as_bytes()) {
-                    symbol.flags &= !1;
-                }
-            }
-        }
-    }
     let generated = lto.compile(
         opts,
         // Reuse this link's bounded archive-pool policy, including its
