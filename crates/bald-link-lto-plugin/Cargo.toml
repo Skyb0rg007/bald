@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 bald-lto-assembly = { path = "../bald-lto-assembly" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 bald-input-rank = { path = "../bald-input-rank" }

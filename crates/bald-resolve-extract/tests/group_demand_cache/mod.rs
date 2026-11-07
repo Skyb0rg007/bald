@@ -2,7 +2,7 @@ use bald_dynamic::SharedObject;
 use bald_input_name::name_bytes_hash;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym, LtoUnit, RawInput};
-use bald_resolve_extract::select_raw_recorded;
+use bald_resolve_extract::{select_raw_recorded, select_raw_recorded_with_catalog};
 use bald_resolve_extract_demand::{
     DemandScan, as_needed_libraries_demanded, as_needed_libraries_demanded_at_read, at_read_with_kept,
 };
@@ -230,7 +230,25 @@ fn common_first_reads_match_the_original_scan_with_a_singleton_dso_group() {
                 files.push(RawInput::Dso(Box::new(library)));
             }
             files.push(RawInput::Lto(&archive));
-            select_raw_recorded(&storage, &files, Roots::default(), None).unwrap().unwrap()
+            let original = select_raw_recorded(&storage, &files, Roots::default(), None).unwrap().unwrap();
+            let mut catalog = None;
+            let selected = select_raw_recorded_with_catalog(&storage, &files, Roots::default(), None, &mut catalog)
+                .unwrap()
+                .unwrap();
+            assert_eq!(selected.live, original.live);
+            assert_eq!(selected.order, original.order);
+            assert_eq!(selected.load_at, original.load_at);
+            if grouped {
+                let mut transferred = catalog.expect("the grouped scan exports its library catalog").fresh_scan(&files);
+                assert!(transferred.is_some(), "the actual extraction catalog must be imported");
+                let libraries = [2, 3, 4];
+                assert_eq!(
+                    as_needed_libraries_demanded(keys, &files, &libraries, &selected.live, &mut transferred),
+                    as_needed_libraries_demanded(keys, &files, &libraries, &selected.live, &mut None),
+                    "the real extraction output supports a fresh COMMON query"
+                );
+            }
+            selected
         };
         // A singleton group cannot add a later regular input to the group's
         // first-read scope. The control bypasses the grouped-query memo entirely.
@@ -466,4 +484,62 @@ fn appended_group_catalog_preserves_seed_slots_and_compiler_reference_positions(
             as_needed_libraries_demanded_at_read(keys, &inputs, index, &live, &mut None)
         );
     }
+}
+
+#[test]
+fn transferred_catalog_remaps_regular_holes_and_discards_query_state() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let image = dso_image(&[LazySym::StrongDef(b"value")]);
+    let first = SharedObject::parse(&storage, "first.so".into(), "first.so", &image, true).unwrap();
+    let second = SharedObject::parse(&storage, "second.so".into(), "second.so", &image, true).unwrap();
+    let reference = [LazySym::StrongUndef(b"value")];
+    let common = [LazySym::Common(b"value")];
+    let weak = [LazySym::WeakUndef(b"value")];
+    let metadata = [GsymMeta { h: name_bytes_hash(b"value"), c: name_confirm(keys, b"value"), len: 5, flags: 0 }];
+    let regular =
+        |symbols| Input { library: None, symbols, metadata: &metadata, visible: true, grouped: false, rank: 0 };
+    let provider =
+        |library| Input { library: Some(library), symbols: &[], metadata: &[], visible: true, grouped: false, rank: 0 };
+    let original = [regular(&reference), regular(&[]), provider(&first), provider(&second)];
+    let original_live = [true, false, true, true];
+    let mut scan = DemandScan::for_group_libraries(keys, &original, &original_live, &mut None);
+    assert_eq!(as_needed_libraries_demanded(keys, &original, &[2, 3], &original_live, &mut scan), [true, false]);
+    let mut snapshot = scan.as_ref().as_ref().unwrap().clone();
+    snapshot = snapshot.after_loads(&[(0, 3)]);
+    snapshot.plugin_rescan(keys, 0..1, &["value".into()], 3);
+    let mut original_hits = Vec::new();
+    snapshot.note_summary::<false>(&reference, &metadata, &mut original_hits);
+    for (case, symbols, present) in [
+        ("strong", &reference[..], true),
+        ("absent", &reference[..], false),
+        ("COMMON", &common[..], true),
+        ("weak", &weak[..], true),
+    ] {
+        let inputs = [regular(symbols), provider(&first), provider(&second)];
+        let live = [present, true, true];
+        let mut transferred =
+            snapshot.catalog().remapped(&[Some(0), None, Some(1), Some(2)]).unwrap().fresh_scan(&inputs);
+        assert!(transferred.is_some(), "{case}: the remapped catalog must be imported");
+        let fresh = as_needed_libraries_demanded(keys, &inputs, &[1, 2], &live, &mut None);
+        assert_eq!(as_needed_libraries_demanded(keys, &inputs, &[1, 2], &live, &mut transferred), fresh, "{case}");
+        assert_eq!(fresh[0], present && case != "weak", "{case}: reference oracle");
+        let mut hits = Vec::new();
+        transferred.as_ref().unwrap().note_summary::<false>(&reference, &metadata, &mut hits);
+        assert_eq!(
+            hits.iter().map(|hit| hit.0).collect::<Vec<_>>(),
+            original_hits.iter().map(|hit| hit.0).collect::<Vec<_>>(),
+            "{case}: slot IDs survive remapping"
+        );
+    }
+    assert_eq!(
+        as_needed_libraries_demanded(keys, &original, &[2, 3], &original_live, &mut scan),
+        [true, false],
+        "queries on transferred catalogs leave the original snapshot intact"
+    );
+    assert!(snapshot.catalog().remapped(&[Some(0), None, None, Some(1)]).is_none(), "DSO removal falls back");
+    assert!(snapshot.catalog().remapped(&[Some(0), None, Some(2), Some(1)]).is_none(), "DSO reordering falls back");
+    assert!(snapshot.catalog().remapped(&[Some(0), None, Some(1), Some(1)]).is_none(), "DSO aliasing falls back");
+    let empty: [Input<'_, '_>; 0] = [];
+    assert!(snapshot.catalog().remapped(&[Some(0), None, Some(1), Some(2)]).unwrap().fresh_scan(&empty).is_none());
 }

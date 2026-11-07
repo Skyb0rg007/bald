@@ -136,11 +136,12 @@ fn select_archive_ir<'link>(
     let mut kept_selection = ArchiveSelection {
         index_order: index_order.as_ref().map(|_| Vec::new()),
         runtime: selected.runtime,
+        catalog: None,
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
     let mut pending_fat = Vec::new();
-    let mut claimed_members = FxHashMap::default();
+    let (mut claimed_members, mut positions) = (FxHashMap::default(), vec![None; raw.len()]);
     for (index, ((unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
         // GNU can rediscover a COMMON IR member in repeated archives; claim its immutable bytes only once.
         if live
@@ -159,6 +160,7 @@ fn select_archive_ir<'link>(
             }
         }
         if live || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
+            positions[index] = Some(kept.len());
             kept.push(unit);
             kept_selection.live.push(live);
             kept_selection.extracted.push(extracted);
@@ -180,6 +182,7 @@ fn select_archive_ir<'link>(
             )?;
         }
     }
+    kept_selection.catalog = selected.catalog.and_then(|catalog| catalog.remapped(&positions));
     Ok((kept, Some(kept_selection), pending_fat))
 }
 struct ClaimedInputs<'link, 'names> {
@@ -475,9 +478,6 @@ impl<'link> RunOutput<'link> {
         }
     }
 }
-fn text(name: &[u8]) -> String {
-    String::from_utf8_lossy(name).into_owned()
-}
 pub fn run<'link: 'options, 'options>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
@@ -557,9 +557,8 @@ pub fn run<'link: 'options, 'options>(
         &raw,
         options.symbols.extraction.ld_lld && options.symbols.version_script.is_some(),
     );
-    let mut trace = bald_elf_reports::symbol_trace::Deferred::default();
-    let mut history = None;
-    let (mut raw, selection, pending_fat) = select_archive_ir(
+    let (mut trace, mut history) = (bald_elf_reports::symbol_trace::Deferred::default(), None);
+    let (mut raw, mut selection, pending_fat) = select_archive_ir(
         input_context,
         raw,
         options.symbols.extraction,
@@ -609,12 +608,13 @@ pub fn run<'link: 'options, 'options>(
             .collect();
         if !libraries.is_empty() {
             let live = selection.as_ref().map(|s| s.live.clone()).unwrap_or_else(|| vec![true; raw.len()]);
+            let mut scan = selection.as_mut().and_then(|s| s.catalog.take()).and_then(|c| c.fresh_scan(&raw));
             let demanded = bald_resolve_extract_demand::as_needed_libraries_demanded(
                 storage.name_hash().keys(),
                 &raw,
                 &libraries,
                 &live,
-                &mut None,
+                &mut scan,
             );
             for (index, keep) in libraries.into_iter().zip(demanded) {
                 if keep && let RawInput::Dso(dso) = &mut raw[index] {
@@ -874,7 +874,7 @@ pub fn run<'link: 'options, 'options>(
                 ir,
                 library_rescan: library_rescan.map(|at| at + held),
                 rescan_original: claimed_member && !options.symbols.extraction.ld_lld,
-                references: lto_references.into_iter().map(text).collect(),
+                references: lto_references.into_iter().map(|name| String::from_utf8_lossy(name).into_owned()).collect(),
                 undefined: lto_undefined.into_iter().map(Into::into).collect(),
                 version_definitions,
             })),

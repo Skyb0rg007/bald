@@ -4,6 +4,7 @@ mod group_libraries;
 use anyhow::Result;
 use bald_input_materialize::PreParsed;
 use bald_input_types::{LoadedFile, ObjectFile, RawInput};
+use bald_resolve_extract_demand::DemandCatalog;
 use bald_resolve_extract_types::{LtoObjects, Roots, Selection, WhyExtract};
 /// Select before loading the plugin; absent IR summaries use the conservative fallback.
 pub fn select_live_raw<'link>(
@@ -32,7 +33,22 @@ pub fn select_raw_recorded<'link>(
         return Ok(None);
     }
     let roots = Roots { lto: LtoObjects::default(), ..roots };
-    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why)?))
+    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, None)?))
+}
+/// Return immutable DSO tables for a later fresh query over unchanged libraries.
+pub fn select_raw_recorded_with_catalog<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    files: &[RawInput<'link>],
+    roots: Roots<'_>,
+    why: Option<&mut Vec<WhyExtract<'link>>>,
+    catalog: &mut Option<DemandCatalog>,
+) -> Result<Option<Selection>> {
+    *catalog = None;
+    if files.iter().any(|file| matches!(file, RawInput::Lto(unit) if unit.syms.is_none())) {
+        return Ok(None);
+    }
+    let roots = Roots { lto: LtoObjects::default(), ..roots };
+    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, Some(catalog))?))
 }
 /// Select ordinary archive members directly from the expansion table while pipelining parses into the materializer's indexed slots.
 pub fn select_live_raw_pipelined<'link>(
@@ -44,7 +60,7 @@ pub fn select_live_raw_pipelined<'link>(
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Selection> {
     debug_assert!(!files.iter().any(|file| matches!(file, RawInput::Lto(_))));
-    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why)
+    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None)
 }
 /// Select materialized members while optionally pipelining their full parses.
 pub fn select_live_pipelined<'link>(
@@ -55,5 +71,5 @@ pub fn select_live_pipelined<'link>(
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Selection> {
-    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why)
+    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None)
 }

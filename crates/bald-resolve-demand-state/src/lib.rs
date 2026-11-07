@@ -1,4 +1,5 @@
 pub mod candidates;
+pub mod catalog;
 
 use bald_dynamic::DsoSym;
 

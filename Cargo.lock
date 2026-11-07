@@ -7123,6 +7123,7 @@ dependencies = [
  "bald-lto-resolution",
  "bald-lto-runtime-symbols",
  "bald-resolve-extract",
+ "bald-resolve-extract-demand",
  "bald-resolve-extract-types",
  "bald-script-name",
  "rustc-hash",

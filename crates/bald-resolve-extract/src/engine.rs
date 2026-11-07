@@ -38,11 +38,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     pre: Option<&PreParsed<'link>>,
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
+    catalog: Option<&mut Option<bald_resolve_extract_demand::DemandCatalog>>,
 ) -> Result<Selection> {
     let expanded = bald_resolve_extract_expressions::prepare(files, roots.undefined, roots.expressions, |plan| {
         let mut reading = roots;
         reading.expressions = Some(plan);
-        select_live_inputs(storage, files, reading, pre, None, None).map(|selection| selection.live)
+        select_live_inputs(storage, files, reading, pre, None, None, None).map(|selection| selection.live)
     })?;
     let roots = Roots { expressions: expanded.as_ref().or(roots.expressions), ..roots };
     u32::try_from(files.len()).map_err(|e| int_context(e, "linker input count exceeds u32"))?;
@@ -430,6 +431,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                 record.referrer = WhyReferrer::CommandLine;
             }
         }
+    }
+    if let Some(catalog) = catalog {
+        *catalog = scan.as_ref().map(DemandScan::catalog);
     }
     Ok(selected)
 }

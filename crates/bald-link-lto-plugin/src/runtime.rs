@@ -3,7 +3,8 @@ use anyhow::Result;
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_types::{LazySym, RawInput};
-use bald_resolve_extract::select_raw_recorded;
+use bald_resolve_extract::select_raw_recorded_with_catalog;
+use bald_resolve_extract_demand::DemandCatalog;
 use bald_resolve_extract_types::Roots;
 use bald_resolve_extract_types::Selection;
 use bald_script_name::Name;
@@ -70,6 +71,7 @@ pub struct Runtime {
 pub struct Selected<'link> {
     pub why: Vec<bald_resolve_extract_types::WhyExtract<'link>>,
     pub selection: Selection,
+    pub catalog: Option<DemandCatalog>,
     pub runtime: Runtime,
 }
 pub fn select<'link>(
@@ -83,7 +85,10 @@ pub fn select<'link>(
     // unused IR reference may disappear before it needs any native member.
     let roots = Roots { skip_backward: roots.skip_backward || !roots.ld_lld, ..roots };
     let mut why = Vec::new();
-    let Some(mut selection) = select_raw_recorded(context.storage(), raw, roots, record.then_some(&mut why))? else {
+    let mut catalog = None;
+    let Some(mut selection) =
+        select_raw_recorded_with_catalog(context.storage(), raw, roots, record.then_some(&mut why), &mut catalog)?
+    else {
         return Ok(None);
     };
     if !roots.ld_lld
@@ -149,7 +154,14 @@ pub fn select<'link>(
                 })
                 .collect();
             let mut previous_why = std::mem::take(&mut why);
-            let mut next = select_raw_recorded(context.storage(), &inputs, roots, record.then_some(&mut why))?.unwrap();
+            let mut next = select_raw_recorded_with_catalog(
+                context.storage(),
+                &inputs,
+                roots,
+                record.then_some(&mut why),
+                &mut catalog,
+            )?
+            .unwrap();
             let mut order = selection.order.clone();
             order.extend(next.order.iter().copied().filter(|member| !selection.live[*member]));
             next.order = order;
@@ -172,7 +184,7 @@ pub fn select<'link>(
         }
     }
     if !roots.ld_lld || !raw.iter().zip(&selection.live).any(|(unit, live)| *live && matches!(unit, RawInput::Lto(_))) {
-        return Ok(Some(Selected { why, selection, runtime: Runtime::default() }));
+        return Ok(Some(Selected { why, selection, catalog, runtime: Runtime::default() }));
     }
     let (calls, library) = membership(context, raw, &selection.live, plugin);
     let mut defined_names = FxHashSet::default();
@@ -214,11 +226,12 @@ pub fn select<'link>(
         let mut undefined = roots.undefined.to_vec();
         undefined.extend_from_slice(&forced[roots.forced.len()..]);
         why.clear();
-        selection = select_raw_recorded(
+        selection = select_raw_recorded_with_catalog(
             context.storage(),
             raw,
             Roots { forced: &forced, undefined: &undefined, ..roots },
             record.then_some(&mut why),
+            &mut catalog,
         )?
         .unwrap();
     }
@@ -235,7 +248,7 @@ pub fn select<'link>(
         .filter(|name| calls.contains(*name) && retained.insert(*name))
         .map(Name::from)
         .collect();
-    Ok(Some(Selected { why, selection, runtime: Runtime { names: runtime, _library: library } }))
+    Ok(Some(Selected { why, selection, catalog, runtime: Runtime { names: runtime, _library: library } }))
 }
 
 /// The archive members selected before the plugin runs, by retained input.
@@ -243,6 +256,7 @@ pub struct ArchiveSelection {
     /// Optional public-index ordering; ordinary code generation retains physical positions.
     pub index_order: Option<Vec<usize>>,
     pub runtime: Runtime,
+    pub catalog: Option<DemandCatalog>,
     pub live: Vec<bool>,
     /// When each member is extracted (from 1), as `Place::extracted`.
     pub extracted: Vec<u32>,

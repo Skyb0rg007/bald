@@ -15,6 +15,7 @@ use bald_resolve_types::name_confirm;
 
 mod preparation;
 use bald_resolve_demand_state::candidates::Candidates;
+use bald_resolve_demand_state::catalog::Names;
 use bald_resolve_demand_state::{FirstSeen, PluginRescan};
 const NOWHERE: usize = usize::MAX;
 /// Whether ascending `libraries` are needed given the inputs `live` now.
@@ -62,20 +63,6 @@ pub fn at_read_with_kept<'link, T: ExtractionInput<'link>>(
 struct Interest {
     names: Arc<Names>,
     renames: FxHashMap<(u64, usize), (u64, usize)>,
-}
-#[derive(Clone)]
-struct Names {
-    slots: FxHashMap<(u64, usize), usize>,
-    bloom: Vec<u64>,
-    mask: u64,
-}
-impl Names {
-    fn insert(&mut self, confirm: u64, len: usize) -> usize {
-        let bit = confirm & self.mask;
-        self.bloom[(bit / 64) as usize] |= 1 << (bit % 64);
-        let next = self.slots.len();
-        *self.slots.entry((confirm, len)).or_insert(next)
-    }
 }
 impl Interest {
     fn new<'link>(name_hash_keys: &NameHashKeys, libraries: &[&SharedObject<'link>]) -> (Self, Vec<Vec<usize>>) {
@@ -127,7 +114,49 @@ pub struct DemandScan {
     kept: Vec<usize>,
     plugin_rescan: Option<Arc<PluginRescan>>,
 }
+/// Immutable name/slot tables from the same link, without any query facts.
+pub struct DemandCatalog {
+    names: Arc<Names>,
+    libraries: Arc<Vec<usize>>,
+    slots: Arc<Vec<Vec<usize>>>,
+}
+impl DemandCatalog {
+    /// Reindex unchanged DSOs after removing regular inputs; reject removals or reordered libraries.
+    pub fn remapped(mut self, positions: &[Option<usize>]) -> Option<Self> {
+        let libraries: Option<Vec<_>> = self.libraries.iter().map(|&i| positions.get(i).copied().flatten()).collect();
+        let libraries = libraries?;
+        if libraries.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return None;
+        }
+        self.libraries = Arc::new(libraries);
+        Some(self)
+    }
+    /// Begin a fresh query using the same link keys and unchanged DSO definition order.
+    pub fn fresh_scan<'link, T: ExtractionInput<'link>>(self, files: &[T]) -> Option<DemandScan> {
+        for (&library, slots) in self.libraries.iter().zip(self.slots.iter()) {
+            if !matches!(files.get(library).map(ExtractionInput::extraction_view),
+                Some(ExtractionView::Dso(dso)) if dso.defs.len() == slots.len())
+            {
+                return None;
+            }
+        }
+        let limit = group_limit(files, *self.libraries.last()?);
+        Some(DemandScan::empty(
+            Interest { names: self.names, renames: FxHashMap::default() },
+            self.slots,
+            self.libraries,
+            limit,
+        ))
+    }
+}
 impl DemandScan {
+    pub fn catalog(&self) -> DemandCatalog {
+        DemandCatalog {
+            names: self.interest.names.clone(),
+            libraries: self.libraries.clone(),
+            slots: self.slots.clone(),
+        }
+    }
     /// Extend the pre-seed catalog without changing old slot IDs or query scope.
     #[cold]
     pub fn for_group_libraries<'link, T: ExtractionInput<'link>>(

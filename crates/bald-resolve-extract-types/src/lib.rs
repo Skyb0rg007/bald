@@ -1,5 +1,6 @@
 pub mod demand;
 pub mod expressions;
+pub mod group_input;
 pub mod lookahead;
 
 use bald_input_types::{FileId, GsymMeta, LazySym, LoadedFile, ObjectFile, RawInput};
