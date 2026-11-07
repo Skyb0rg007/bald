@@ -153,7 +153,26 @@ pub fn finish_link_expanded<'link>(
     let omit_pubnames = bald_elf_link_options::omit_gnu_pubnames(args, target.unwrap_or(bald_elf_types::Arch::X86_64));
     let early_live_file_bytes = exact_early_liveness
         .then(|| memory::live_output_bytes(&files, &discarded, omit_pubnames, dropped_bytes.as_deref()));
+    let image_lower_bound = args.common.icf == bald_args_common::IcfArg::None
+        && args.elf.layout.compress_debug == Default::default()
+        && !(args.common.strip_debug || args.common.strip_all)
+        && !args.elf.diagnostics.debug_names
+        && args.elf.diagnostics.separate_debug_file.is_none();
     if let (Some(prepared), Some(live)) = (&layout_prepopulate, early_live_file_bytes) {
+        // COMDAT selection settles most of a giant image: grow a growable
+        // reservation now, to a bound merging cannot undercut, rather than
+        // after resolution, so preparation has the whole front end to fault.
+        // A full symbol table keeps well over a third of the input string
+        // tables (0.39-0.66 across the README debug links).
+        if image_lower_bound {
+            let full_symtab = !args.common.discard_locals && args.elf.linking.retain_symbols.is_none();
+            prepared.grow_to(|| {
+                let merge: u64 = files.iter().map(|file| file.merge_bytes).sum();
+                let unmerged = live.saturating_sub(merge);
+                let names: usize = if full_symtab { files.iter().map(|file| file.strtab.len()).sum() } else { 0 };
+                usize::try_from(unmerged - unmerged / 16).unwrap_or(0).saturating_add(names / 3)
+            });
+        }
         prepared.settle_at(PRODUCTION.prepopulate_after_gc(live));
     }
     let early_sparse_mib = early_live_file_bytes.and_then(|live| {
@@ -629,17 +648,18 @@ pub fn finish_link_expanded<'link>(
         return Ok(());
     }
     if let Some(prepared) = &layout_prepopulate {
-        if args.common.icf == bald_args_common::IcfArg::None
-            && args.elf.layout.compress_debug == Default::default()
-            && !(args.common.strip_debug || args.common.strip_all)
-            && !args.elf.diagnostics.gdb_index
-            && !args.elf.diagnostics.debug_names
-            && args.elf.diagnostics.separate_debug_file.is_none()
-        {
+        if image_lower_bound {
             prepared.grow_to(|| {
                 let bytes = memory::live_unmerged_section_bytes(&files, &discarded);
+                // An in-place --gdb-index leaves the input pubnames out and
+                // only adds its own index: the rest still bounds the image.
+                let pubnames = if args.elf.diagnostics.gdb_index && omit_pubnames {
+                    memory::live_gnu_pubnames_bytes(&files, &discarded)
+                } else {
+                    0
+                };
                 let merged = pre_core.as_ref().map_or(0, |pre| pre.merged_bytes());
-                usize::try_from(bytes - bytes / 16 + merged).unwrap_or(0)
+                usize::try_from(bytes - bytes / 16 - pubnames.min(bytes - bytes / 16) + merged).unwrap_or(0)
             });
         }
         let live =
