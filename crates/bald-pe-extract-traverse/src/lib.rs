@@ -13,7 +13,7 @@ use bald_pe_extract_types::{
 };
 mod command_line;
 mod export_roots;
-mod gnu;
+use bald_pe_extract_scan::providers as gnu;
 mod runtime;
 pub struct Input<'ctx, 'lto, 'a> {
     pub paths: &'ctx [std::path::PathBuf],
@@ -190,7 +190,8 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                     .flat_map(|symbols| symbols.weak_ids.get().into_iter().flatten().copied()),
             );
         }
-        let defined = initial.iter().flat_map(|symbols| symbols.defined.iter().copied()).chain(eager.defined);
+        let defined =
+            initial.iter().flat_map(|symbols| symbols.defined.iter().copied()).chain(eager.defined.iter().copied());
         // A restart replays the command line's queue, then the members
         // selected so far; continuation has nothing new to replay.
         let (command_line, selected) = match initial.get(eager_count..) {
@@ -199,11 +200,20 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         };
         let roots = (command_line.iter().copied())
             .chain((selected.iter()).flat_map(|symbols| symbols.undefined.iter().map(|&id| (id, false))))
-            .chain(eager.undefined.into_iter().map(|id| (id, false)));
+            .chain(eager.undefined.iter().copied().map(|id| (id, false)));
         let state = match previous {
             Some(state) => state,
             None => archive_extract::IdState::new(names.symbol_count())?,
         };
+        let gnu_reads = gnu.as_ref().map(|g| {
+            bald_pe_extract_scan::events::Reads::new(
+                g,
+                &initial,
+                (&slots, &objects, &definition_slots, eager_count),
+                &eager,
+                command_line,
+            )
+        });
         let definer = |id| {
             let member = gnu.as_ref().map_or_else(|| ar_index.get(id).copied().flatten(), |g| g.resolve(id, ar_index));
             if member.is_none() {
@@ -348,7 +358,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             Ok(selected)
         };
         let (_, mut live_state) = if let Some(gnu) = &gnu {
-            archive_extract::member_order::scheduled(state, defined, roots, definer, load, |loc, id| {
+            bald_pe_extract_scan::walk::extend(state, gnu_reads.unwrap(), definer, load, |loc, id| {
                 gnu.arrival(id, loc.0)
             })
         } else {

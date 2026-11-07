@@ -11951,6 +11951,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-extract-scan"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-archive-extract",
+ "bald-archive-providers",
+ "bald-pe-extract-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-extract-traverse"
 version = "1.0.0"
 dependencies = [
@@ -11962,6 +11973,7 @@ dependencies = [
  "bald-input-file-name",
  "bald-llvm-lto",
  "bald-pe-driver-lto",
+ "bald-pe-extract-scan",
  "bald-pe-extract-types",
  "bald-pe-write-types",
  "bald-rayon",

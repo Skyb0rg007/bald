@@ -1,9 +1,5 @@
 //! Format-neutral lazy archive reachability.
 //!
-//! Object formats disagree about how symbols and archive members are encoded,
-//! but the extraction rule is the same: start from unresolved roots, pull the
-//! first member that defines one, add all of that member's definitions and
-//! unresolved references, and continue to a fixpoint.
 
 pub mod member_order;
 
@@ -170,8 +166,15 @@ impl IdState {
         self.unresolved_claims.clear();
     }
 
-    /// Whether every visited archive claim is now satisfied. Unhandled claims
-    /// require the caller's full restart so their original order is preserved.
+    /// Remember an archive claim not satisfied by its selected payload.
+    pub fn claim(&mut self, id: usize) {
+        self.unresolved_claims.push(id);
+    }
+    /// Borrow the current definitions and pending reference frontier.
+    pub fn frontier<'a>(&'a self, queue: &'a [usize], event: u64) -> Frontier<'a> {
+        Frontier { queue, state: &self.bits, event }
+    }
+    /// Whether every visited claim is satisfied; otherwise replay the scan.
     pub fn can_extend(&self) -> bool {
         self.unresolved_claims.iter().all(|&id| self.is_defined(id))
     }

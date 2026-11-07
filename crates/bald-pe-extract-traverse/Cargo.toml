@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-extract-scan = { path = "../bald-pe-extract-scan" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-archive-extract = { path = "../bald-archive-extract" }

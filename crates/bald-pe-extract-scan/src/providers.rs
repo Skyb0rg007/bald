@@ -83,6 +83,9 @@ impl Providers {
     pub fn event(&self, slot: usize) -> u64 {
         ((self.ranks[slot] as u64) << 32) | (slot - self.ranks[slot]) as u64
     }
+    pub fn reference(&self, id: usize) -> u64 {
+        self.references.borrow().get(id).copied().filter(|&event| event != u64::MAX).unwrap_or(0)
+    }
     pub fn arrival(&self, id: usize, slot: usize) -> u64 {
         let reference = self.references.borrow().get(id).copied().unwrap_or(u64::MAX);
         let natural = self.event(slot);
