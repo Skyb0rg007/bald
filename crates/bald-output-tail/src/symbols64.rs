@@ -1,12 +1,20 @@
 // Native ELF64 symbol units without an extended-section-index table.
 use bald_elf_abi::Sym;
 
+/// Entries ahead of the copy whose names are fetched.
+const NAME_AHEAD: usize = 16;
+
 pub(super) fn write(entries: &[(Sym, &[u8])], symbols: &mut [u8], mut strings: &mut [u8], mut offset: usize) {
     // The caller checked 24 bytes per entry and the maximum absolute name
     // offset, and selected this path only without a SHN_XINDEX side table.
     let symbols: &mut [Sym] = bytemuck::cast_slice_mut(symbols);
     debug_assert_eq!(symbols.len(), entries.len());
-    for (&(mut symbol, name), destination) in entries.iter().zip(symbols) {
+    for (at, (&(mut symbol, name), destination)) in entries.iter().zip(symbols).enumerate() {
+        // Names lie scattered through cold input string tables in output
+        // order; request a later entry's name while this one copies.
+        if let Some((_, ahead)) = entries.get(at + NAME_AHEAD) {
+            bald_parallel_write::prefetch_read(*ahead);
+        }
         let (output, rest) = strings.split_at_mut(name.len() + 1);
         strings = rest;
         symbol.st_name = offset as u32;
