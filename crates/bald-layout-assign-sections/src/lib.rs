@@ -263,6 +263,7 @@ pub fn prepare<'link>(
     let Bin {
         mut outsecs,
         mut placements,
+        placement_candidates,
         merge,
         merge_inputs,
         merge_writes,
@@ -825,6 +826,7 @@ pub fn prepare<'link>(
                 common_sec,
                 outsecs,
                 placements,
+                placement_candidates,
                 merge,
                 merge_inputs,
                 merge_writes,

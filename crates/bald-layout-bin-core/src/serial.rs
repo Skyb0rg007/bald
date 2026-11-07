@@ -314,6 +314,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
     };
     Ok(BinCore {
         outsecs,
+        placement_candidates: vec![None; placements.len()],
         placements,
         script_plans,
         merge_inputs,

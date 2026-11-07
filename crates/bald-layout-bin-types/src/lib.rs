@@ -46,6 +46,10 @@ pub struct Bin<'link> {
     pub outsecs: OutSecs,
     /// placements[file][shndx]
     pub placements: Vec<&'link mut [Placement]>,
+    /// Per file, the only sections a placement can give an output section
+    /// (classification's active words, `shndx << 8 | class`), or `None` when
+    /// any can: later passes visit these instead of every section.
+    pub placement_candidates: Vec<Option<&'link [u32]>>,
     /// Fragment maps for SHF_MERGE inputs, in `merge_inputs` order. Each
     /// input's otherwise-unused MERGE_SEC placement offset stores its index.
     pub merge: Vec<FragMap<'link>>,
@@ -124,6 +128,7 @@ impl<'link> Bin<'link> {
         Self {
             outsecs: self.outsecs.clone(),
             placements,
+            placement_candidates: self.placement_candidates.clone(),
             merge,
             merge_inputs: self.merge_inputs.clone(),
             merge_writes: MergeWritePlan::default(),
@@ -310,6 +315,10 @@ const _: () = assert!(std::mem::size_of::<PreLayout<'static>>() <= 16);
 pub struct BinCore<'link> {
     pub outsecs: OutSecs,
     pub placements: Vec<&'link mut [Placement]>,
+    /// Per file, the only sections a placement can give an output section
+    /// (classification's active words, `shndx << 8 | class`), or `None` when
+    /// any can: later passes visit these instead of every section.
+    pub placement_candidates: Vec<Option<&'link [u32]>>,
     /// The body of each script output section, ready to replay against the
     /// address layout gives it. Empty without a script.
     pub script_plans: Vec<ScriptSecPlan>,

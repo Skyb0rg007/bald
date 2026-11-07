@@ -669,3 +669,46 @@ mod deletion_length_tests {
         }
     }
 }
+
+/// The sections of one input that may hold an output placement, in index
+/// order: its placement candidates, or every section when it has none.
+#[derive(Clone)]
+pub enum Candidates<'a> {
+    All(std::ops::Range<usize>),
+    Listed(std::slice::Iter<'a, u32>),
+}
+
+impl<'a> Candidates<'a> {
+    /// `listed` holds `shndx << 8 | class` words (see
+    /// `bald_layout_bin_types::Bin::placement_candidates`).
+    pub fn new(listed: Option<&'a [u32]>, sections: usize) -> Self {
+        listed.map_or(Self::All(0..sections), |words| Self::Listed(words.iter()))
+    }
+}
+
+impl Iterator for Candidates<'_> {
+    type Item = usize;
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        match self {
+            Self::All(range) => range.next(),
+            Self::Listed(words) => words.next().map(|&word| (word >> 8) as usize),
+        }
+    }
+}
+
+/// Whether every placement outside `candidates` stays without an output
+/// section, as the candidate lists promise (checked in debug builds).
+pub fn candidates_cover(placements: &[Placement], candidates: Option<&[u32]>) -> bool {
+    let Some(words) = candidates else {
+        return true;
+    };
+    let mut listed = words.iter().map(|&word| (word >> 8) as usize).peekable();
+    placements.iter().enumerate().all(|(index, placement)| {
+        if listed.peek() == Some(&index) {
+            listed.next();
+            return true;
+        }
+        placement.out_sec.output_section().is_none()
+    })
+}

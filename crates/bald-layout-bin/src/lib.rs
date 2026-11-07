@@ -103,6 +103,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let BinCore {
         mut outsecs,
         mut placements,
+        placement_candidates,
         mut script_plans,
         merge_inputs,
         property_inputs,
@@ -704,6 +705,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let mut bin = Bin {
         outsecs,
         placements,
+        placement_candidates,
         script_plans,
         merge,
         merge_inputs,

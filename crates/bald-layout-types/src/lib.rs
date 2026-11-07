@@ -731,6 +731,8 @@ pub struct SectionLayout<'link> {
     pub order: Vec<OutputSectionId>,
     /// placements[file][shndx]
     pub placements: Vec<&'link mut [Placement]>,
+    /// See `bald_layout_bin_types::Bin::placement_candidates`.
+    pub placement_candidates: Vec<Option<&'link [u32]>>,
     /// Discarded COMDAT members of debug sections -> the kept copy's
     /// member, which debug references into them resolve against.
     /// Computed on first use: only links that tombstone a debug reference

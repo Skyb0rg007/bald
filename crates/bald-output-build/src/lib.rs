@@ -287,6 +287,8 @@ pub fn apply_compressed_sections(
 pub struct JobLayout<'a, 'link> {
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
+    /// See `bald_layout_types::SectionLayout::placement_candidates`.
+    pub candidates: &'a [Option<&'link [u32]>],
     pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub deletions: &'a Deletions,
     /// `SectionLayout::linker_contents`: bytes the linker's own writers
@@ -301,6 +303,7 @@ impl<'a, 'link> JobLayout<'a, 'link> {
         Self {
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
+            candidates: &layout.sections.placement_candidates,
             icf_folded: &layout.sections.icf_folded,
             deletions: &layout.relocations.deletions,
             linker_contents: &layout.sections.linker_contents,
@@ -375,7 +378,12 @@ pub fn build_jobs<'link>(
         let mut n = 0usize;
         let mut file_jobs = Vec::new();
         let mut file_dels = Vec::new();
-        for (shndx, shdr) in obj.sections.iter().enumerate() {
+        // Recording notes every empty section; otherwise only placement
+        // candidates can be jobs, and their headers are all this reads.
+        let listed = layout.candidates.get(file_idx).copied().flatten().filter(|_| !record);
+        debug_assert!(bald_layout_placement::candidates_cover(layout.placements[file_idx], listed));
+        for shndx in bald_layout_placement::Candidates::new(listed, obj.sections.len()) {
+            let shdr = &obj.sections[shndx];
             let p = &layout.placements[file_idx][shndx];
             let Some(output_section) = p.out_sec.output_section() else {
                 continue;

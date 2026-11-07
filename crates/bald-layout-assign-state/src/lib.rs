@@ -39,6 +39,8 @@ pub struct PreparedSections<'link> {
     pub common_sec: Option<OutputSectionId>,
     pub outsecs: Vec<OutputSection>,
     pub placements: Vec<&'link mut [Placement]>,
+    /// See `bald_layout_bin_types::Bin::placement_candidates`.
+    pub placement_candidates: Vec<Option<&'link [u32]>>,
     pub merge: Vec<FragMap<'link>>,
     pub merge_inputs: Vec<InputSectionId>,
     pub merge_writes: MergeWritePlan<'link>,

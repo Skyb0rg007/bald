@@ -317,9 +317,16 @@ pub(super) fn bin<'link>(
             )?
         }
     };
+    let placement_candidates = (file_bins.iter())
+        .map(|fb| match fb.active_secs {
+            Some(bald_layout_bin_classify::ActiveSet::Packed(words)) => Some(words),
+            Some(bald_layout_bin_classify::ActiveSet::Wide(_)) | None => None,
+        })
+        .collect();
     Ok(BinCore {
         outsecs,
         placements,
+        placement_candidates,
         script_plans,
         merge_inputs,
         property_inputs,
