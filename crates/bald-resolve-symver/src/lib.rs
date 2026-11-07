@@ -267,13 +267,15 @@ pub fn fold_versions<'link>(
                     }
             })
         } else {
-            // Explicit and default spellings of the same version share one
-            // definition. Strength chooses its body; the default spelling
-            // remains the canonical dynamic name.
+            // LLD redirects defined spellings through a declared version
+            // node. Undeclared executable-only @V/@@V names stay distinct.
             explicit.filter(|&index| {
                 globals[index.index()].rank != RANK_UNDEF
                     && matches!(globals[index.index()].def, Definition::Section(_))
                     && matches!(def, Definition::Section(_))
+                    && version_script.is_some_and(|script| {
+                        script.nodes.iter().any(|node| node.name().is_some_and(|version| version == &name[at + 2..]))
+                    })
             })
         };
         if let Some(index) = merged_explicit {
