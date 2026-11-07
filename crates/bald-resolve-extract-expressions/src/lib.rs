@@ -12,10 +12,12 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
     files: &'a [T],
     live: Option<&[bool]>,
     wanted: &FxHashSet<&[u8]>,
+    lld: bool,
 ) -> (FxHashMap<Vec<u8>, usize>, FxHashMap<Vec<u8>, usize>) {
     let (mut refs, mut defs) = (FxHashMap::default(), FxHashMap::default());
     for (index, file) in files.iter().enumerate() {
-        if live.is_some_and(|live| !live[index]) {
+        let selected = live.is_none_or(|live| live[index]);
+        if !selected {
             continue;
         }
         match file.extraction_view() {
@@ -31,16 +33,20 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
                     }
                 }
             }
-            ExtractionView::Summary { syms, .. } => {
+            ExtractionView::Summary { syms, lazy, .. } => {
                 for symbol in syms {
                     let (name, reference) = match symbol {
                         LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => (*name, true),
                         LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => (*name, false),
                     };
                     if wanted.contains(name) {
-                        if reference {
+                        // LLD's symbol table contains unextracted lazy names.
+                        // Their definitions can activate PROVIDE; references
+                        // hidden in dead archive members still cannot.
+                        if lld && lazy && live.is_none() && !reference || reference {
                             refs.entry(name.to_vec()).or_insert(index + 1);
-                        } else {
+                        }
+                        if !reference {
                             defs.entry(name.to_vec()).or_insert(index + 1);
                         }
                     }
@@ -48,7 +54,12 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
             }
             ExtractionView::Dso(dso) => {
                 for name in dso.defs.keys().filter(|name| wanted.contains(**name)) {
-                    defs.entry(name.to_vec()).or_insert(index + 1);
+                    // Shared definitions are replaceable by LLD PROVIDEs.
+                    if lld {
+                        refs.entry(name.to_vec()).or_insert(index + 1);
+                    } else {
+                        defs.entry(name.to_vec()).or_insert(index + 1);
+                    }
                 }
                 for (name, _) in dso.strong_undefs.iter().filter(|(name, _)| wanted.contains(*name)) {
                     refs.entry(name.to_vec()).or_insert(index + 1);
@@ -57,6 +68,33 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
         }
     }
     (refs, defs)
+}
+
+fn lld_catalog_mentions<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    wanted: &FxHashSet<&[u8]>,
+) -> FxHashMap<Vec<u8>, usize> {
+    let mut mentions = FxHashMap::default();
+    for (index, file) in files.iter().enumerate() {
+        match file.extraction_view() {
+            ExtractionView::Summary { lazy: true, syms, .. } => {
+                for symbol in syms {
+                    if let LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) = symbol
+                        && wanted.contains(name)
+                    {
+                        mentions.entry(name.to_vec()).or_insert(index + 1);
+                    }
+                }
+            }
+            ExtractionView::Dso(dso) => {
+                for name in dso.defs.keys().filter(|name| wanted.contains(**name)) {
+                    mentions.entry(name.to_vec()).or_insert(index + 1);
+                }
+            }
+            ExtractionView::Object(_) | ExtractionView::Summary { lazy: false, .. } => {}
+        }
+    }
+    mentions
 }
 
 /// Do not perform a provisional selection unless a PROVIDE's RHS has reads
@@ -76,7 +114,7 @@ pub fn needs_expansion<'link, T: ExtractionInput<'link>>(files: &[T], undefined:
     {
         return true;
     }
-    !observations(files, None, &wanted).0.is_empty()
+    !observations(files, None, &wanted, plan.lld).0.is_empty()
 }
 
 /// Reach a fixed point using only references in selected members. A read
@@ -96,13 +134,14 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
         provides: Vec::new(),
     };
     let mut active = vec![false; plan.provides.len()];
+    let mut catalog_mentions = None;
     let mut wanted: FxHashSet<_> = plan.provides.iter().map(|p| p.name.as_bytes()).collect();
     if !plan.lld {
         wanted.extend(plan.provides.iter().flat_map(|p| p.reads.iter().map(|r| r.name.as_bytes())));
     }
     loop {
         let live = select(&current)?;
-        let (mut refs, mut defs) = observations(files, Some(&live), &wanted);
+        let (mut refs, mut defs) = observations(files, Some(&live), &wanted, plan.lld);
         for name in undefined {
             refs.insert(name.as_bytes().to_vec(), 0);
         }
@@ -110,6 +149,22 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
             refs.entry(read.name.as_bytes().to_vec())
                 .and_modify(|p| *p = (*p).min(read.position))
                 .or_insert(read.position);
+        }
+        // Actual reads keep the ordinary selected-only pass. Only an LLD
+        // provider with no selected mention needs the lazy symbol catalog;
+        // cache it across the fixed point rather than rescanning dead members.
+        if plan.lld
+            && plan.provides.iter().enumerate().any(|(index, provide)| {
+                !active[index]
+                    && !provide.reads.is_empty()
+                    && !refs.contains_key(provide.name.as_bytes())
+                    && !defs.contains_key(provide.name.as_bytes())
+            })
+        {
+            for (name, &position) in catalog_mentions.get_or_insert_with(|| lld_catalog_mentions(files, &wanted)).iter()
+            {
+                refs.entry(name.clone()).or_insert(position);
+            }
         }
         let mut changed = false;
         for (index, provide) in plan.provides.iter().enumerate() {
@@ -190,5 +245,20 @@ pub fn prepare<'link, T: ExtractionInput<'link>>(
     match plan.filter(|plan| needs_expansion(files, undefined, plan)) {
         Some(plan) => expand(files, undefined, plan, select).map(Some),
         None => Ok(None),
+    }
+}
+
+/// Preserve scan positions internally while displaying expression roots as internal references.
+pub fn report_roots(
+    names: &[usize],
+    records: Option<&mut Vec<bald_resolve_extract_types::WhyExtract<'_>>>,
+    start: usize,
+) {
+    if let Some(records) = records {
+        for record in &mut records[start..] {
+            if names.binary_search(&(record.symbol.as_ptr() as usize)).is_ok() {
+                record.referrer = bald_resolve_extract_types::WhyReferrer::CommandLine;
+            }
+        }
     }
 }
