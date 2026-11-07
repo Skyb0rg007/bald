@@ -21,7 +21,7 @@ fn identities<'a>(inputs: &'a [RawInput<'_>]) -> impl Iterator<Item = Identity> 
 }
 
 pub(super) fn capture(inputs: &[RawInput<'_>], enabled: bool) -> Option<Vec<Identity>> {
-    (enabled && inputs.iter().any(|input| matches!(input, RawInput::Lto(_)))).then(|| identities(inputs).collect())
+    enabled.then(|| identities(inputs).collect())
 }
 
 pub(super) fn remap<'a>(

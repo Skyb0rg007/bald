@@ -120,18 +120,21 @@ pub fn prepare_link_expanded<'link>(
     if args.elf.linking.fat_lto_objects {
         bald_link_lto_plugin::fat::extract(input_context.storage(), &mut raw)?;
     }
+    let has_original_ir = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
     let original_positions = positions::capture(
         &raw,
-        !definitions.is_empty()
-            || !provides.is_empty()
-            || !expression_plan.reads.is_empty()
-            || !expression_plan.provides.is_empty(),
+        has_original_ir
+            && (!definitions.is_empty()
+                || !provides.is_empty()
+                || !expression_plan.reads.is_empty()
+                || !expression_plan.provides.is_empty()),
     );
     let provide_names: rustc_hash::FxHashSet<_> = args
         .elf
         .script
         .script_sections
         .as_ref()
+        .filter(|_| has_original_ir || linking.ld_lld)
         .into_iter()
         .flat_map(|s| s.effective_assignments())
         .filter(|a| a.provide)
@@ -146,7 +149,7 @@ pub fn prepare_link_expanded<'link>(
         excluded_symbols: excluded_lto_symbols,
         lto_objects,
         mut trace,
-    } = if raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_))) {
+    } = if has_original_ir {
         // Selection retires unclaimed IR members before the final raw scan.
         // LLD's version checker still sees their pre-LTO lazy definitions.
         if args.elf.linking.ld_lld && needs_lazy {
