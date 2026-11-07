@@ -145,29 +145,34 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             gnu.references_at(&summaries[eager_count + index], loc.0, arrival);
         }
     }
-    let gnu_exports = if let Some(g) = &gnu {
-        let ids = export_roots::gnu(
-            &export_roots,
-            exports,
-            names,
-            ar_index,
-            &objects,
-            &summaries,
-            (missing_definers, pending_export_mangles),
-        );
-        let entry = names.intern(entry.as_bytes());
-        g.reference_at(entry, 0);
-        ids.into_iter()
-            .zip(&export_roots)
-            .map(|(id, (_, target))| {
-                let event = g.event(gnu_export_slots.get(target.as_ref()).copied().unwrap_or(0));
-                g.reference_at(id, event);
-                (event, id, false)
-            })
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    let gnu_exports =
+        if let Some(g) = &gnu {
+            let ids = export_roots::gnu(
+                &export_roots,
+                exports,
+                names,
+                ar_index,
+                &objects,
+                &summaries,
+                (missing_definers, pending_export_mangles),
+            );
+            let entry = names.intern(entry.as_bytes());
+            g.reference_at(entry, 0);
+            ids.into_iter()
+                .zip(
+                    exports.requests.iter().enumerate().filter_map(|(i, request)| {
+                        bald_pe_extract_types::explicit_local_export_target(request).map(|_| i)
+                    }),
+                )
+                .map(|(id, position)| {
+                    let event = g.event(gnu_export_slots.get(position).copied().unwrap_or(0));
+                    g.reference_at(id, event);
+                    (event, id, false)
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
     let initial_definers = gnu.as_ref().map(|g| g.initial(ar_index));
     let command_line_roots = command_line::roots(
         command_line::Inputs {

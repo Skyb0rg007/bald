@@ -118,7 +118,8 @@ pub fn load<'link>(
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     let mut modes = Vec::new();
     let mut module_definition: Option<ModuleDefinition> = None;
-    let mut definition_inputs: rustc_hash::FxHashMap<std::path::PathBuf, Vec<Vec<u8>>> = Default::default();
+    let mut definition_inputs: rustc_hash::FxHashSet<std::path::PathBuf> = Default::default();
+    let mut definition_ranges = Vec::new();
     for input in inputs {
         match &input.kind {
             kind @ (InputKind::File(_) | InputKind::ScriptFile(_) | InputKind::NativeFile(_)) => {
@@ -166,14 +167,9 @@ pub fn load<'link>(
                     let gnu = !pe_args.lld_link && !request.ld_lld;
                     let next = parse_module_definition(&path.display().to_string(), data, gnu)?;
                     if gnu {
-                        definition_inputs.insert(
-                            path.clone(),
-                            next.exports
-                                .iter()
-                                .filter_map(bald_pe_extract_types::explicit_local_export_target)
-                                .map(<[u8]>::to_vec)
-                                .collect(),
-                        );
+                        let start = module_definition.as_ref().map_or(0, |d| d.exports.len());
+                        definition_ranges.push((path.clone(), start..start + next.exports.len()));
+                        definition_inputs.insert(path.clone());
                         paths.push(path);
                         modes.push(inputs::mode(input, pe_args.whole_archive_all));
                     }
@@ -270,11 +266,12 @@ pub fn load<'link>(
     input_context.note_dependency_inputs(paths.iter().map(|path| path.as_path()));
     let staged = load_unique_inputs(&paths, |path| mmap_input(input_context, path))?;
     let mut datas = staged.data;
-    for (path, data) in paths.iter().zip(&mut datas) {
-        if definition_inputs.contains_key(path) {
-            // An empty archive keeps the DEF input's event, without giving
-            // its marker an object machine or any lazy providers.
-            *data = b"!<arch>\n";
+    if !definition_inputs.is_empty() {
+        for (path, data) in paths.iter().zip(&mut datas) {
+            if definition_inputs.contains(path) {
+                // Keep a DEF event without object machine or lazy providers.
+                *data = b"!<arch>\n";
+            }
         }
     }
     let same_bytes = if pe_args.lld_link || request.ld_lld {
@@ -554,17 +551,19 @@ pub fn load<'link>(
     if let Some(definition) = &mut module_definition {
         explicit_exports.append(&mut definition.exports);
     }
-    let mut gnu_export_slots: rustc_hash::FxHashMap<Vec<u8>, usize> = Default::default();
-    for (path, targets) in &definition_inputs {
-        let slot = paths.iter().position(|input| input == path).context("DEF input event disappeared")?;
-        for target in targets {
-            gnu_export_slots.entry(target.clone()).and_modify(|old| *old = (*old).min(slot)).or_insert(slot);
+    let mut gnu_export_slots = Vec::new();
+    if !definition_ranges.is_empty() {
+        gnu_export_slots.resize(explicit_exports.len(), 0);
+        let mut positions = rustc_hash::FxHashMap::default();
+        for (i, path) in paths.iter().enumerate() {
+            if definition_inputs.contains(path) {
+                positions.entry(path).or_insert(i);
+            }
         }
-    }
-    for target in
-        explicit_exports[..command_export_count].iter().filter_map(bald_pe_extract_types::explicit_local_export_target)
-    {
-        gnu_export_slots.insert(target.to_vec(), 0);
+        for (path, range) in definition_ranges {
+            let slot = *positions.get(&path).context("DEF input event disappeared")?;
+            gnu_export_slots[command_export_count + range.start..command_export_count + range.end].fill(slot);
+        }
     }
     for import in &mut whole_imports {
         import.member.0 = paths
