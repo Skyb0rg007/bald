@@ -160,13 +160,11 @@ pub fn scan_prepare(
     let mut export_node = bald_version_script::ExportNodes::default();
     let mut explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)> = FxHashMap::default();
     if shared || export_dynamic || list_only_exports {
-        // Version-node validity and use do not depend on dynamic visibility.
-        // Capture suppressed real definitions during the existing export walk.
+        // Capture version use even for suppressed definitions in this export walk.
         let nonexported_versions = std::sync::Mutex::new(Vec::new());
         // Some(None) means classification already proved the name unversioned.
         let remember_nonexported = |index: usize, global: &Global, parsed: Option<Option<(&[u8], bool)>>| {
-            // Parse noted the inputs with `@` in a name: a definition from
-            // any other spells no version, and its (cold) name stays unread.
+            // Inputs without parse-time `@` flags need no cold version-name reads.
             let unversioned_input =
                 matches!(global.def, Definition::Section(origin) if !files[origin.file.index()].versioned_globals);
             if !global.version_alias
@@ -462,10 +460,8 @@ pub fn scan_prepare(
             if !exported_vis {
                 return;
             }
-            // A version script binds these as it binds any export: its node
-            // versions the name, so a library asking for its own `foo@V`
-            // is not handed this one, and `local:` keeps the name in (as
-            // lld does; GNU ld refuses the link).
+            // Version nodes separate exports from a library's own foo@V;
+            // local: retains the definition, as in LLD.
             if let Some(script) = version_script.filter(|_| {
                 !(lld_exports
                     && matches!(g.def, Definition::LinkerDefined)
@@ -618,8 +614,7 @@ pub fn scan_pre(
         Some(p) => p,
         None => scan_prepare(files, dsos, resolution, opts.prepare)?,
     };
-    // A ppc64 call to a global lands on its definition's local entry point,
-    // which the definition's st_other gives; keep it in the flag byte too.
+    // Preserve the PPC64 st_other local-entry flag for global calls.
     if matches!(opts.arch, Arch::Ppc64 | Arch::Ppc64Be) {
         bald_reloc_scan_ppc64::record_local_entries(files, resolution, &mut gflags);
     }
