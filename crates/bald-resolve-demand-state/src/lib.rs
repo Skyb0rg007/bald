@@ -1,3 +1,5 @@
+pub mod candidates;
+
 use bald_dynamic::DsoSym;
 
 #[derive(Clone, Default)]

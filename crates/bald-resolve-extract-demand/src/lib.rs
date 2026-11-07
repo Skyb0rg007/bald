@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
-use bald_dynamic::{DsoRef, DsoRefKind, DsoSym, SharedObject};
+use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
 use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
@@ -14,6 +14,7 @@ use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::name_confirm;
 
 mod preparation;
+use bald_resolve_demand_state::candidates::Candidates;
 use bald_resolve_demand_state::{FirstSeen, PluginRescan};
 const NOWHERE: usize = usize::MAX;
 /// Whether ascending `libraries` are needed given the inputs `live` now.
@@ -59,10 +60,22 @@ pub fn at_read_with_kept<'link, T: ExtractionInput<'link>>(
 /// Library names indexed by keyed hash/length, behind a symbol-filtering Bloom table.
 #[derive(Clone)]
 struct Interest {
+    names: Arc<Names>,
+    renames: FxHashMap<(u64, usize), (u64, usize)>,
+}
+#[derive(Clone)]
+struct Names {
     slots: FxHashMap<(u64, usize), usize>,
     bloom: Vec<u64>,
     mask: u64,
-    renames: FxHashMap<(u64, usize), (u64, usize)>,
+}
+impl Names {
+    fn insert(&mut self, confirm: u64, len: usize) -> usize {
+        let bit = confirm & self.mask;
+        self.bloom[(bit / 64) as usize] |= 1 << (bit % 64);
+        let next = self.slots.len();
+        *self.slots.entry((confirm, len)).or_insert(next)
+    }
 }
 impl Interest {
     fn new<'link>(name_hash_keys: &NameHashKeys, libraries: &[&SharedObject<'link>]) -> (Self, Vec<Vec<usize>>) {
@@ -70,48 +83,34 @@ impl Interest {
         let largest = libraries.iter().map(|dso| dso.defs.len()).max().unwrap_or(0);
         let parallel = preparation::selected(total, largest);
         let bits = (total * 16).next_power_of_two().max(64);
-        let mut interest = Self {
-            slots: FxHashMap::default(),
-            renames: FxHashMap::default(),
-            bloom: vec![0; bits / 64],
-            mask: bits as u64 - 1,
-        };
-        interest.slots.reserve(largest);
+        let mut names = Names { slots: FxHashMap::default(), bloom: vec![0; bits / 64], mask: bits as u64 - 1 };
+        names.slots.reserve(largest);
         let by_library = if parallel {
             preparation::hashes(name_hash_keys, libraries)
                 .into_iter()
-                .map(|names| names.into_iter().map(|(hash, len)| interest.insert(hash, len)).collect())
+                .map(|hashes| hashes.into_iter().map(|(hash, len)| names.insert(hash, len)).collect())
                 .collect()
         } else {
             libraries
                 .iter()
                 .map(|dso| {
-                    dso.defs
-                        .keys()
-                        .map(|name| interest.insert(name_confirm(name_hash_keys, name), name.len()))
-                        .collect()
+                    dso.defs.keys().map(|name| names.insert(name_confirm(name_hash_keys, name), name.len())).collect()
                 })
                 .collect()
         };
-        (interest, by_library)
-    }
-    fn insert(&mut self, confirm: u64, len: usize) -> usize {
-        let bit = confirm & self.mask;
-        self.bloom[(bit / 64) as usize] |= 1 << (bit % 64);
-        let next = self.slots.len();
-        *self.slots.entry((confirm, len)).or_insert(next)
+        (Self { names: Arc::new(names), renames: FxHashMap::default() }, by_library)
     }
     #[inline(always)]
     fn may_contain(&self, confirm: u64) -> bool {
-        let bit = confirm & self.mask;
-        self.bloom.get((bit / 64) as usize).is_some_and(|word| word & (1 << (bit % 64)) != 0)
+        let bit = confirm & self.names.mask;
+        self.names.bloom.get((bit / 64) as usize).is_some_and(|word| word & (1 << (bit % 64)) != 0)
     }
     #[inline]
     fn find(&self, confirm: u64, len: usize) -> Option<usize> {
         if !self.may_contain(confirm) {
             return None;
         }
-        self.slots.get(&(confirm, len)).copied()
+        self.names.slots.get(&(confirm, len)).copied()
     }
 }
 /// Cached --as-needed names and facts; later queries scan only new live inputs.
@@ -119,10 +118,10 @@ impl Interest {
 pub struct DemandScan {
     asked: Vec<usize>,
     /// Complete catalog; its subsets share independent first-read facts.
-    libraries: Vec<usize>,
+    libraries: Arc<Vec<usize>>,
     interest: Interest,
-    slots: Vec<Vec<usize>>,
-    seen: FirstSeen,
+    slots: Arc<Vec<Vec<usize>>>,
+    seen: Arc<FirstSeen>,
     scanned: Vec<bool>,
     arrivals: Vec<(usize, usize)>,
     kept: Vec<usize>,
@@ -141,31 +140,36 @@ impl DemandScan {
         let libraries: Vec<_> =
             demand.shared.iter().filter_map(|&i| demand.dso(i).filter(|d| d.as_needed).map(|dso| (i, dso))).collect();
         let scan = cache.get_or_insert_with(|| Self::new(&demand, Vec::new(), &[], FxHashMap::default(), None));
-        let bits = (libraries.iter().map(|(_, dso)| dso.defs.len()).sum::<usize>() * 16).next_power_of_two().max(64);
-        scan.interest.bloom = vec![0; bits / 64];
-        scan.interest.mask = bits as u64 - 1;
-        for &(confirm, _) in scan.interest.slots.keys() {
-            let bit = confirm & scan.interest.mask;
-            scan.interest.bloom[(bit / 64) as usize] |= 1 << (bit % 64);
+        let total = libraries.iter().map(|(_, dso)| dso.defs.len()).sum::<usize>();
+        let bits = (total * 16).next_power_of_two().max(64);
+        let names = Arc::make_mut(&mut scan.interest.names);
+        names.slots.reserve(total.saturating_sub(names.slots.len()));
+        names.bloom = vec![0; bits / 64];
+        names.mask = bits as u64 - 1;
+        for &(confirm, _) in names.slots.keys() {
+            let bit = confirm & names.mask;
+            names.bloom[(bit / 64) as usize] |= 1 << (bit % 64);
         }
-        let mut old = std::mem::take(&mut scan.libraries).into_iter().peekable();
-        let mut old_slots = std::mem::take(&mut scan.slots).into_iter();
-        scan.libraries = libraries.iter().map(|&(library, _)| library).collect();
-        scan.slots = libraries
-            .into_iter()
-            .map(|(library, dso)| {
-                if old.next_if_eq(&library).is_some() {
-                    old_slots.next().unwrap()
-                } else {
-                    dso.defs.keys().map(|name| scan.interest.insert(name_confirm(keys, name), name.len())).collect()
-                }
-            })
-            .collect();
+        let mut old = Arc::unwrap_or_clone(std::mem::take(&mut scan.libraries)).into_iter().peekable();
+        let mut old_slots = Arc::unwrap_or_clone(std::mem::take(&mut scan.slots)).into_iter();
+        scan.libraries = Arc::new(libraries.iter().map(|&(library, _)| library).collect());
+        scan.slots = Arc::new(
+            libraries
+                .into_iter()
+                .map(|(library, dso)| {
+                    if old.next_if_eq(&library).is_some() {
+                        old_slots.next().unwrap()
+                    } else {
+                        dso.defs.keys().map(|name| names.insert(name_confirm(keys, name), name.len())).collect()
+                    }
+                })
+                .collect(),
+        );
         debug_assert!(old.next().is_none());
-        let count = scan.interest.slots.len();
-        scan.seen = FirstSeen::new(count);
+        let count = names.slots.len();
+        scan.seen = Arc::new(FirstSeen::new(count));
         scan.scanned.resize(group_limit(files, *scan.libraries.last().unwrap_or(&0)), false);
-        let mut group = scan.restarted();
+        let mut group = scan.restarted_with(scan.seen.clone());
         group.asked.clone_from(&group.libraries);
         group.plugin_rescan = None;
         Box::new(Some(group))
@@ -176,11 +180,12 @@ impl DemandScan {
         if !self.scanned.iter().zip(live).any(|(&scanned, &live)| scanned && !live) {
             return;
         }
-        self.seen.reference.fill(NOWHERE);
-        self.seen.definition.fill(NOWHERE);
-        self.seen.common.fill(NOWHERE);
-        self.seen.strong_definition.fill(NOWHERE);
-        self.seen.plugin_reference.clear();
+        let seen = Arc::make_mut(&mut self.seen);
+        seen.reference.fill(NOWHERE);
+        seen.definition.fill(NOWHERE);
+        seen.common.fill(NOWHERE);
+        seen.strong_definition.fill(NOWHERE);
+        seen.plugin_reference.clear();
         self.scanned.fill(false);
     }
     /// Replay demand at actual backward-load positions rather than original archive positions.
@@ -207,7 +212,7 @@ impl DemandScan {
             })
             .collect();
         let mut policy = PluginRescan { inputs, boundary, names, original: FxHashSet::default() };
-        policy.bind(&self.interest.slots);
+        policy.bind(&self.interest.names.slots);
         self.plugin_rescan = Some(Arc::new(policy));
     }
     /// Extraction roots retain archive DSOs, unlike ordinary as-needed libraries.
@@ -267,19 +272,19 @@ impl DemandScan {
         let (mut interest, slots) = Interest::new(demand.name_hash_keys, dsos);
         interest.renames = renames;
         let limit = group_limit(demand.files, libraries.last().copied().unwrap_or(0));
-        let mut scan = Self::empty(interest, slots, libraries, limit);
+        let mut scan = Self::empty(interest, Arc::new(slots), Arc::new(libraries), limit);
         scan.plugin_rescan = plugin_rescan;
         if let Some(policy) = &mut scan.plugin_rescan {
-            Arc::make_mut(policy).bind(&scan.interest.slots);
+            Arc::make_mut(policy).bind(&scan.interest.names.slots);
         }
         scan.update(demand);
         scan
     }
-    fn empty(interest: Interest, slots: Vec<Vec<usize>>, libraries: Vec<usize>, limit: usize) -> Self {
+    fn empty(interest: Interest, slots: Arc<Vec<Vec<usize>>>, libraries: Arc<Vec<usize>>, limit: usize) -> Self {
         Self {
-            asked: libraries.clone(),
+            asked: libraries.as_ref().clone(),
             libraries,
-            seen: FirstSeen::new(interest.slots.len()),
+            seen: Arc::new(FirstSeen::new(interest.names.slots.len())),
             interest,
             slots,
             scanned: vec![false; limit],
@@ -300,13 +305,20 @@ impl DemandScan {
     }
     /// Restart liveness and rename facts while retaining library-only name tables.
     pub fn restarted(&self) -> Self {
-        let mut interest = self.interest.clone();
-        interest.renames = FxHashMap::default();
-        let mut scan = Self::empty(interest, self.slots.clone(), self.libraries.clone(), self.scanned.len());
-        scan.asked.clone_from(&self.asked);
-        scan.plugin_rescan = self.plugin_rescan.clone();
-        scan.arrivals.clone_from(&self.arrivals);
-        scan
+        self.restarted_with(Arc::new(FirstSeen::new(self.interest.names.slots.len())))
+    }
+    fn restarted_with(&self, seen: Arc<FirstSeen>) -> Self {
+        Self {
+            asked: self.asked.clone(),
+            libraries: self.libraries.clone(),
+            interest: Interest { names: self.interest.names.clone(), renames: FxHashMap::default() },
+            slots: self.slots.clone(),
+            seen,
+            scanned: vec![false; self.scanned.len()],
+            arrivals: self.arrivals.clone(),
+            kept: Vec::new(),
+            plugin_rescan: self.plugin_rescan.clone(),
+        }
     }
     /// Seed catalog for conditional DSOs that reference archive providers.
     pub fn for_candidates<'link, T: ExtractionInput<'link>>(
@@ -348,7 +360,7 @@ impl DemandScan {
                 ((name_confirm(name_hash_keys, from), from.len()), (name_confirm(name_hash_keys, to), to.len()))
             })
             .collect();
-        Some(Self::empty(interest, slots, libraries, limit))
+        Some(Self::empty(interest, Arc::new(slots), Arc::new(libraries), limit))
     }
     pub fn note_object(
         &self,
@@ -385,6 +397,7 @@ impl DemandScan {
     }
     fn merge_impl<const LATE: bool>(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>) {
         for (file, hits) in hits.enumerate().filter(|(_, hits)| !hits.is_empty()) {
+            let seen = Arc::make_mut(&mut self.seen);
             let policy = self.plugin_rescan.as_ref().filter(|policy| LATE && policy.inputs.contains(&file));
             let arrival = if LATE {
                 self.arrivals.binary_search_by_key(&file, |load| load.0).map_or(file, |index| self.arrivals[index].1)
@@ -393,23 +406,23 @@ impl DemandScan {
             };
             for (slot, kind) in hits {
                 let (first, at) = match kind {
-                    DemandKind::Reference => (&mut self.seen.reference[slot], arrival),
+                    DemandKind::Reference => (&mut seen.reference[slot], arrival),
                     DemandKind::PluginReference => {
-                        if self.seen.plugin_reference.is_empty() {
-                            self.seen.plugin_reference.resize(self.seen.reference.len(), NOWHERE);
+                        if seen.plugin_reference.is_empty() {
+                            seen.plugin_reference.resize(seen.reference.len(), NOWHERE);
                         }
                         let at =
                             policy.filter(|policy| !policy.original.contains(&slot)).map_or(arrival, |p| p.boundary);
-                        (&mut self.seen.plugin_reference[slot], at)
+                        (&mut seen.plugin_reference[slot], at)
                     }
                     DemandKind::WeakDefinition | DemandKind::StrongDefinition | DemandKind::Common => {
-                        (&mut self.seen.definition[slot], arrival)
+                        (&mut seen.definition[slot], arrival)
                     }
                 };
                 *first = (*first).min(at);
                 let first = match kind {
-                    DemandKind::Common => &mut self.seen.common[slot],
-                    DemandKind::StrongDefinition => &mut self.seen.strong_definition[slot],
+                    DemandKind::Common => &mut seen.common[slot],
+                    DemandKind::StrongDefinition => &mut seen.strong_definition[slot],
                     DemandKind::Reference | DemandKind::PluginReference | DemandKind::WeakDefinition => continue,
                 };
                 *first = (*first).min(at);
@@ -453,76 +466,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             group_definitions: FxHashMap::default(),
             strong_referrers: None,
         }
-    }
-}
-struct Candidates<'link> {
-    /// Definitions in table order whose positions allow reference or COMMON demand.
-    guarded: Vec<(&'link [u8], &'link DsoSym<'link>, usize)>,
-    referrers: Vec<usize>,
-}
-impl<'link> Candidates<'link> {
-    fn of(
-        seen: &FirstSeen,
-        index: &FxHashMap<&[u8], Vec<usize>>,
-        (keys, interest): (&NameHashKeys, &Interest),
-        (library, boundary): (usize, usize),
-        dso: &SharedObject<'link>,
-        slots: &[usize],
-    ) -> Self {
-        if seen.plugin_reference.is_empty() {
-            Self::of_impl::<false>(seen, index, (keys, interest), (library, boundary), dso, slots)
-        } else {
-            Self::of_impl::<true>(seen, index, (keys, interest), (library, boundary), dso, slots)
-        }
-    }
-    fn of_impl<const PLUGIN: bool>(
-        seen: &FirstSeen,
-        index: &FxHashMap<&[u8], Vec<usize>>,
-        (keys, interest): (&NameHashKeys, &Interest),
-        (library, boundary): (usize, usize),
-        dso: &SharedObject<'link>,
-        slots: &[usize],
-    ) -> Self {
-        let guarded = (dso.defs.iter().zip(slots))
-            .filter(|&((&name, symbol), &slot)| {
-                (seen.reference[slot] < boundary
-                    || PLUGIN
-                        && seen
-                            .plugin_reference
-                            .get(slot)
-                            .is_some_and(|&at| at < boundary && (symbol.version.is_none() || name.contains(&b'@'))))
-                    && seen.definition[slot] >= library
-                    || seen.common[slot] < boundary
-                        && dso.displaces_common(symbol)
-                        && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { boundary }
-            })
-            .map(|((&name, &symbol), &slot)| (name, symbol, slot))
-            .collect();
-        let mut referrers: Vec<usize> = if index.len() < dso.defs.len() {
-            let mut referrers = Vec::new();
-            for (&name, libraries) in index {
-                // Raw names recover the same Interest slots without replaying wraps.
-                if dso.defs.contains_key(name)
-                    && interest
-                        .find(name_confirm(keys, name), name.len())
-                        .is_some_and(|slot| seen.definition[slot] >= library)
-                {
-                    referrers.extend(libraries.iter().copied().filter(|&other| other < boundary && other != library));
-                }
-            }
-            referrers
-        } else {
-            (dso.defs.keys().zip(slots))
-                .filter(|&(_, &slot)| seen.definition[slot] >= library)
-                .filter_map(|(name, _)| index.get(name))
-                .flatten()
-                .copied()
-                .filter(|&other| other < boundary && other != library)
-                .collect()
-        };
-        referrers.sort_unstable();
-        referrers.dedup();
-        Self { guarded, referrers }
     }
 }
 impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
@@ -577,7 +520,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             }
             _ => {
                 let renames = cache.as_ref().map(|scan| scan.interest.renames.clone()).unwrap_or_default();
-                let mut tracked = cache.as_ref().map(|scan| scan.libraries.clone()).unwrap_or_default();
+                let mut tracked = cache.as_ref().map(|scan| scan.libraries.as_ref().clone()).unwrap_or_default();
                 tracked.extend_from_slice(&asked);
                 tracked.sort_unstable();
                 tracked.dedup();
@@ -608,7 +551,14 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             (asked.par_iter().zip(&dsos).zip(&boundaries))
                 .map(|((&library, dso), &boundary)| {
                     let slots = &scan.slots[scan.position(library)?];
-                    Some(Candidates::of(&scan.seen, referrers, (keys, &scan.interest), (library, boundary), dso, slots))
+                    Some(Candidates::of(
+                        &scan.seen,
+                        referrers,
+                        |name| scan.interest.find(name_confirm(keys, name), name.len()),
+                        (library, boundary),
+                        dso,
+                        slots,
+                    ))
                 })
                 .collect()
         };

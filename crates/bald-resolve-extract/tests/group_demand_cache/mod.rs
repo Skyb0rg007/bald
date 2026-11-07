@@ -361,6 +361,39 @@ fn prepared_group_demand_matches_fresh_queries_after_visibility_and_liveness_cha
 }
 
 #[test]
+fn cloned_demand_snapshots_isolate_new_references_and_liveness_resets() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let symbols = [LazySym::StrongUndef(b"value")];
+    let metadata = [GsymMeta { h: name_bytes_hash(b"value"), c: name_confirm(keys, b"value"), len: 5, flags: 0 }];
+    let image = dso_image(&[LazySym::StrongDef(b"value")]);
+    let library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+    let inputs = [
+        Input { library: None, symbols: &symbols, metadata: &metadata, visible: true, grouped: false, rank: 0 },
+        Input { library: Some(&library), symbols: &[], metadata: &[], visible: true, grouped: false, rank: 0 },
+    ];
+    let absent = [false, true];
+    let present = [true; 2];
+    let mut original = None;
+    assert!(!as_needed_libraries_demanded_at_read(keys, &inputs, 1, &absent, &mut original));
+    let mut changed = original.clone();
+    assert!(as_needed_libraries_demanded_at_read(keys, &inputs, 1, &present, &mut changed));
+    assert_eq!(
+        as_needed_libraries_demanded_at_read(keys, &inputs, 1, &absent, &mut original),
+        as_needed_libraries_demanded_at_read(keys, &inputs, 1, &absent, &mut None),
+        "a new reference in a clone must not retain the original snapshot's library"
+    );
+    let mut retained = changed.clone();
+    changed.as_mut().unwrap().prepare_group_query(&absent);
+    assert!(!as_needed_libraries_demanded_at_read(keys, &inputs, 1, &absent, &mut changed));
+    assert_eq!(
+        as_needed_libraries_demanded_at_read(keys, &inputs, 1, &present, &mut retained),
+        as_needed_libraries_demanded_at_read(keys, &inputs, 1, &present, &mut None),
+        "resetting a clone must not discard the original snapshot's reference"
+    );
+}
+
+#[test]
 fn appended_group_catalog_preserves_seed_slots_and_compiler_reference_positions() {
     let storage = LinkStorage::new();
     let keys = storage.name_hash().keys();
@@ -403,6 +436,7 @@ fn appended_group_catalog_preserves_seed_slots_and_compiler_reference_positions(
     let mut original = Vec::new();
     main.as_ref().unwrap().note_summary::<false>(&symbols, &metadata, &mut original);
     assert_eq!(original.len(), 1);
+    let mut prior_snapshot = main.clone();
     inputs[1].visible = true;
     let mut group = DemandScan::for_group_libraries(keys, &inputs, &live, &mut main);
     let mut extended = Vec::new();
@@ -410,6 +444,11 @@ fn appended_group_catalog_preserves_seed_slots_and_compiler_reference_positions(
     assert_eq!(extended.len(), 2);
     assert_eq!(original[0].0, extended[0].0);
     assert_ne!(extended[0].0, extended[1].0);
+    let mut prior_hits = Vec::new();
+    prior_snapshot.as_ref().unwrap().note_summary::<false>(&symbols, &metadata, &mut prior_hits);
+    assert_eq!(prior_hits.len(), 1, "extending a cloned catalog must not insert names into the original");
+    assert_eq!(prior_hits[0].0, original[0].0);
+    assert!(as_needed_libraries_demanded_at_read(keys, &inputs, 2, &live, &mut prior_snapshot));
     // Binding happens after extension: compiler-only calls cannot retain an
     // earlier provider, while the independent group query keeps native facts.
     main.as_mut().unwrap().plugin_rescan(keys, 0..1, &["value".into()], 2);
