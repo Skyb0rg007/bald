@@ -1,4 +1,5 @@
 //! Optional pre-codegen extraction provenance, retained through generated inputs.
+pub mod reads;
 use bald_input_origin::{Origin, Source};
 use bald_input_types::{FileId, LazySym, RawInput};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
