@@ -324,3 +324,64 @@ fn conflicting_function_prototypes_vote_before_parent_eligibility_and_keep_first
         }
     }
 }
+
+#[test]
+fn tied_named_function_prototypes_use_earlier_unbound_types_within_or_before_an_input() {
+    let make = |name: &[u8], returns: Option<u32>, seed: bool| {
+        let mut types = vec![
+            ty(b"int", Kind::Integer { size: 4, encoding: 0x0100_0020 }),
+            ty(b"long", Kind::Integer { size: 8, encoding: 0x0100_0040 }),
+        ];
+        let mut objects = Vec::new();
+        if seed {
+            types.push(ty(b"", Kind::Function { returns: TypeId(1), args: vec![TypeId(1)], variadic: false }));
+            types.push(ty(b"", Kind::Pointer(TypeId(3))));
+            objects.push(Binding { name: b"on_event".to_vec(), ty: TypeId(4) });
+        }
+        let functions = if let Some(returns) = returns {
+            types.push(ty(
+                b"lookup",
+                Kind::Function { returns: TypeId(returns), args: vec![TypeId(1)], variadic: false },
+            ));
+            vec![Binding { name: b"lookup".to_vec(), ty: TypeId(types.len() as u32) }]
+        } else {
+            Vec::new()
+        };
+        unit(name, Dictionary { types, objects, functions, ..Dictionary::default() })
+    };
+    for (order, expected) in [
+        (vec!["seed", "a", "b"], b"int".as_slice()),
+        (vec!["a", "seed", "b"], b"long".as_slice()),
+        (vec!["a", "b", "seed"], b"long".as_slice()),
+        (vec!["seed", "b", "a"], b"int".as_slice()),
+        (vec!["b", "seed", "a"], b"int".as_slice()),
+        (vec!["b", "a", "seed"], b"int".as_slice()),
+        (vec!["inline", "b"], b"int".as_slice()),
+        (vec!["b", "inline"], b"int".as_slice()),
+    ] {
+        let input = order
+            .iter()
+            .map(|name| match *name {
+                "seed" => make(b"seed.c", None, true),
+                "a" => make(b"a.c", Some(2), false),
+                "b" => make(b"b.c", Some(1), false),
+                "inline" => make(b"a.c", Some(2), true),
+                _ => unreachable!(),
+            })
+            .collect();
+        let output = merge(input, Limits::default()).unwrap();
+        let parent = &output.entries[0].dictionary;
+        let binding = parent.functions.iter().find(|binding| binding.name == b"lookup").unwrap();
+        let Kind::Function { returns, .. } = parent.types[binding.ty.0 as usize - 1].kind else { panic!() };
+        assert_eq!(parent.types[returns.0 as usize - 1].name, expected, "input order {order:?}");
+        assert_eq!(
+            output.entries[1..]
+                .iter()
+                .flat_map(|entry| &entry.dictionary.functions)
+                .filter(|binding| binding.name == b"lookup")
+                .count(),
+            1,
+            "only the losing prototype stays in its source child, input order {order:?}"
+        );
+    }
+}

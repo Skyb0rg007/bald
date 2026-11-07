@@ -47,7 +47,9 @@ pub fn binding_conflicts<'a>(
                 let candidate = score(shape);
                 let incumbent = score(*first);
                 let prefer = if shape.0 == 1 && first.0 == 1 && (candidate.1 != 0 || incumbent.1 != 0) {
-                    candidate.1 > incumbent.1
+                    // Class IDs follow the first occurrence of any input type,
+                    // including anonymous prototypes with no function binding.
+                    candidate.1 > incumbent.1 || candidate.1 == incumbent.1 && shape.1 < first.1
                 } else {
                     candidate > incumbent
                 };
