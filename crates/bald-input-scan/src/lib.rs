@@ -2,7 +2,7 @@ pub mod object_only;
 use anyhow::{Context, Result, anyhow, bail};
 
 use bald_dynamic::validate_elf_string_table;
-use bald_elf_abi::Sym;
+use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{
     SHF_GROUP, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, STB_WEAK,
 };
@@ -555,6 +555,16 @@ fn scan_member_impl<'link>(
         is_lto: lto,
         summary_known: !lto || !prefer_lto_symbols,
     })
+}
+
+/// Cold BFD alignment repair; ordinary inputs use only the fused validation walk.
+pub fn normalize_section_alignments<'a>(storage: &'a LinkStorage, sections: &'a [Shdr]) -> &'a [Shdr] {
+    let normalized = storage.with_arena(|arena| arena.slice(sections.len(), sections[0]));
+    normalized.copy_from_slice(sections);
+    for header in normalized.iter_mut() {
+        header.sh_addralign &= header.sh_addralign.wrapping_neg();
+    }
+    normalized
 }
 
 /// Normalize x86-64 large commons only after the caller found one in validation.

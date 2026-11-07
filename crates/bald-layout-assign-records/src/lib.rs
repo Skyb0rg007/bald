@@ -272,13 +272,28 @@ pub fn canonical_ifunc_records(
 
 /// Final .symtab spelling and binding; dynamic version tables keep versions.
 #[inline]
-pub fn symtab_record(mut symbol: Sym, name: &[u8], local: bool, lld: bool) -> (Sym, &[u8]) {
+pub fn symtab_record(symbol: Sym, name: &[u8], local: bool, lld: bool) -> (Sym, &[u8]) {
+    symtab_record_unless(symbol, name, local, lld, || false)
+}
+
+/// Preserve a synthetic literal name; ask its identity only after finding `@`.
+#[inline]
+pub fn symtab_record_unless(
+    mut symbol: Sym,
+    name: &[u8],
+    local: bool,
+    lld: bool,
+    keep_name: impl FnOnce() -> bool,
+) -> (Sym, &[u8]) {
     if local {
         symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
     }
-    let name = if lld && symbol.st_shndx != SHN_UNDEF {
-        // Every defined global's name: a vector search, not a byte loop.
-        &name[..bald_byte_search::find(b'@', name).unwrap_or(name.len())]
+    let name = if lld
+        && symbol.st_shndx != SHN_UNDEF
+        && let Some(at) = bald_byte_search::find(b'@', name)
+        && !keep_name()
+    {
+        &name[..at]
     } else {
         name
     };

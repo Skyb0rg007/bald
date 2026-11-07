@@ -3,12 +3,13 @@ use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_abi::Sym;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, SectionFold, SymbolValue};
+use bald_input_types::{FileRef, GlobalId, SectionFold, SymbolValue};
 use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_link_order::prepare;
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_records::{
     alias_records, bulk_copy_records, filter_global_records, localize_script_records, symtab_record,
+    symtab_record_unless,
 };
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::SectionOptions;
@@ -378,9 +379,11 @@ pub fn assign_addresses<'link>(
     };
     let versions = options.sections.lld && files.iter().any(|file| file.versioned_globals);
     // LLD lists a defined global under its name before any default version.
-    // Only a versioned input (or a name from no input) can spell one: strip
-    // it here, where the definition is at hand, not by searching every name.
-    let unversioned = |mut record: bald_layout_assign_values::FastGlobalOut<'link>,
+    // Check versioned inputs here instead of searching every name; quoted
+    // synthetic assignments keep their literal spelling.
+    let defsym_aliases = resolution.defsym_aliases.as_slice();
+    let unversioned = |index,
+                       mut record: bald_layout_assign_values::FastGlobalOut<'link>,
                        global: &bald_resolve_types::Global<'link>| {
         let from_versioned = if let Definition::Section(origin) = global.def {
             files[origin.file.index()].versioned_globals
@@ -388,7 +391,11 @@ pub fn assign_addresses<'link>(
             true
         };
         if versions && from_versioned {
-            record.name = bald_layout_assign_records::symtab_record(record.symbol, record.name, false, true).1;
+            record.name = symtab_record_unless(record.symbol, record.name, false, true, || {
+                matches!(global.def, Definition::Absolute { .. } | Definition::LinkerDefined)
+                    || defsym_aliases.binary_search(&GlobalId::from_usize_unchecked(index)).is_ok()
+            })
+            .1;
         }
         record
     };
@@ -403,7 +410,7 @@ pub fn assign_addresses<'link>(
                     } else {
                         resolve_context.resolve_fast::<false>(index, global)
                     }?;
-                    Ok(record.filter(|_| keep_record(index, global)).map(|record| unversioned(record, global)))
+                    Ok(record.filter(|_| keep_record(index, global)).map(|record| unversioned(index, record, global)))
                 },
                 |global, stage| resolve_context.prefetch(global, stage),
             )?)
@@ -615,7 +622,17 @@ pub fn assign_addresses<'link>(
                     records,
                     prep.record_origins,
                     |record| is_local_record(&record.symbol, record.name),
-                    |record, is_local| (symtab_record(record.symbol, record.name, is_local, versions), record.origin),
+                    |record, is_local| {
+                        let symbol = symtab_record_unless(record.symbol, record.name, is_local, versions, || {
+                            resolution.lookup_idx(record.name).is_some_and(|id| {
+                                matches!(
+                                    resolution.globals[id.index()].def,
+                                    Definition::Absolute { .. } | Definition::LinkerDefined
+                                ) || resolution.is_defsym_alias(id)
+                            })
+                        });
+                        (symbol, record.origin)
+                    },
                 ),
                 GlobalRecords::Fast(records) => compact_global_records(
                     records,

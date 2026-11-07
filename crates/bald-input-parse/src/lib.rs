@@ -1,4 +1,3 @@
-mod alignment;
 pub mod object_only;
 use anyhow::{Context, Result};
 use bald_dynamic::validate_elf_string_table;
@@ -168,7 +167,7 @@ fn scan_sections<'link>(
             bald_parallel_write::prefetch_read(byte);
         }
         if !options.lld && shdr.sh_addralign & shdr.sh_addralign.wrapping_sub(1) != 0 {
-            let sections = alignment::normalize(storage, headers.sections);
+            let sections = bald_input_scan::normalize_section_alignments(storage, headers.sections);
             return scan_sections(storage, name, Headers { sections, ..headers }, options);
         }
         if shdr.sh_name as usize >= headers.shstrtab.len()

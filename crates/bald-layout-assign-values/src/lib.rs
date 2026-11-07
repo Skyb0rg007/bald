@@ -197,6 +197,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
     fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
         if let Some(at) = name.iter().position(|&byte| byte == b'@') {
+            // Quoted assignments spell literal names, not input versions.
+            if let Some(&value) = self.symbols.script_syms.get(name) {
+                return Ok(value);
+            }
             name = &name[..at];
         }
         for _ in 0..=self.linker_aliases.len() {

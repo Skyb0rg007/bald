@@ -2321,3 +2321,58 @@ fn gnu_symbolic_functions_binds_got_only_ifunc() {
     assert!(relocs.contains("R_RISCV_IRELATIVE"), "{relocs}");
     assert!(!relocs.lines().any(|line| line.contains("R_RISCV_64") && line.contains("ifn")), "{relocs}");
 }
+
+#[test]
+fn quoted_defsym_names_are_literal_beside_real_symver_definitions() {
+    if !tools() {
+        eprintln!("skip: RISC-V LLVM tools unavailable");
+        return;
+    }
+    // RISC-V takes Fast records even for this small input; x86-64 takes General.
+    for target in ["riscv64-linux-gnu", "x86_64-linux-gnu"] {
+        let t = R::new();
+        let object = bald_test_support_base::elf_tools::clang_object(
+            &t.path("combined.s"),
+            ".text\n.globl _start\n.type _start,@function\n_start: ret\n\
+             .globl bar\n.type bar,@function\nbar: ret\n\
+             .globl foo_impl\n.type foo_impl,@function\nfoo_impl: ret\n.symver foo_impl,foo@@V1\n\
+             .globl input_abs_impl\n.set input_abs_impl,789\n.symver input_abs_impl,input_abs@@V1\n",
+            &["-target", target],
+        );
+        let script = t.path("versions.map");
+        std::fs::write(&script, "V1 { global: foo; input_abs; };\n").unwrap();
+        let bald = t.path(if cfg!(windows) { "ld.lld.exe" } else { "ld.lld" });
+        make_file_link(env!("CARGO_BIN_EXE_bald"), &bald).unwrap();
+        for (label, mut command) in [("reference", reference_lld(Flavor::LdLld)), ("bald", Command::new(&bald))] {
+            let image = t.path(label);
+            output_ok(
+                command
+                    .env("BALD_CACHE", "0")
+                    .arg(format!("--version-script={}", script.display()))
+                    .args([
+                        "--defsym=\"alias@@V1\"=bar",
+                        "--defsym=\"absolute@@V1\"=123",
+                        "--defsym=ordinary_absolute=456",
+                        "--defsym=\"absolute_alias@@V1\"=ordinary_absolute",
+                    ])
+                    .arg(&object)
+                    .arg("-o")
+                    .arg(&image),
+                label,
+            );
+            let symbols = readelf_stdout(&["--symbols", "--wide"], &image);
+            let has = |name| symbols.lines().any(|line| line.split_whitespace().last() == Some(name));
+            for name in ["alias@@V1", "absolute@@V1", "absolute_alias@@V1", "foo", "input_abs"] {
+                assert!(has(name), "{target} {label} lacks {name}:\n{symbols}");
+            }
+            for name in ["alias", "absolute", "absolute_alias", "foo@@V1", "input_abs@@V1"] {
+                assert!(!has(name), "{target} {label} wrongly contains {name}:\n{symbols}");
+            }
+            assert_eq!(sym_addr(&image, "alias@@V1"), sym_addr(&image, "bar"));
+            assert_eq!(sym_addr(&image, "absolute@@V1"), 123);
+            assert_eq!(sym_addr(&image, "absolute_alias@@V1"), 456);
+            assert_eq!(sym_addr(&image, "input_abs"), 789);
+            assert!(symbols.lines().any(|line| line.contains(" ABS ") && line.ends_with(" input_abs")), "{symbols}");
+        }
+    }
+}
