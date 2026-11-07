@@ -74,16 +74,18 @@ fn gap(text: &[u8], len: usize) -> &[u8] {
     &text[len..32]
 }
 
-/// Severity: wrong-output. Input: compiler-generated (aarch64-linux-gnu-gcc
-/// `-O2 -ffunction-sections`, a 32-byte aligned function after an 8-byte one).
+/// Severity: wrong-output. Input: compiler-generated (`clang
+/// --target=powerpc64le-linux-gnu` and `--target=armv7a-linux-gnueabihf`,
+/// `-O2 -ffunction-sections`, a 32-byte aligned function after another).
 ///
-/// GNU ld pads the gaps between input sections of an AArch64 code section
-/// with `nop` (`d503201f`; BFD's AArch64 code fill): aarch64-linux-gnu-ld
-/// 2.42 and 2.44 both write six `nop`s between `first` and `second`. Bald's
-/// GNU personality writes zeros (`udf #0`; `bald-elf-code-fill` lumps
-/// AArch64 with 32-bit ARM, whose GNU padding is zeros), so `objdump -d`
-/// shows `udf`/`...` where GNU ld's output has `nop`s, and code that runs
-/// into the padding traps instead of sliding through it.
+/// LLD fills the gaps between input sections of an executable output
+/// section with the target's trap instruction (`TargetInfo::trapInstr`):
+/// `tw 31,0,0` (`7fe00008`) on ppc64, `d4d4d4d4` on ARM (and `break 0` on
+/// LoongArch, `07 07` on s390x). Bald's ld.lld personality uses trap fill
+/// only for x86 and otherwise writes GNU's padding: ppc64 `nop`s
+/// (`60000000`) and ARM zeros (`andeq r0, r0, r0`, which executes as a
+/// no-op). Code that runs into the padding keeps going instead of trapping
+/// at once, and the bytes differ from LLD 23's output.
 #[test]
 fn lld_non_x86_code_padding_is_the_target_trap() {
     if !have("clang") || !have("llvm-objcopy") {
