@@ -141,7 +141,7 @@ pub fn check_shlib_undefined<'link>(
     dynamic_linker: &str,
     (dsos, kept, lld): (&[bald_dynamic::SharedObject<'link>], &[&bald_dynamic::SharedObject<'link>], bool),
     resolution: &resolve::Resolution<'link>,
-    (gc_sections, ignore_regular): (bool, bool),
+    (gc_sections, ignore_regular, weak_ir): (bool, bool, &[Vec<u8>]),
     warn: bool,
 ) -> Result<()> {
     use std::path::Path;
@@ -178,6 +178,8 @@ pub fn check_shlib_undefined<'link>(
     } else {
         rustc_hash::FxHashSet::default()
     };
+    // Build an index only when an unresolved DSO use needs a deleted IR name.
+    let original_weak = std::cell::OnceCell::<rustc_hash::FxHashSet<&[u8]>>::new();
     let is_satisfied = |name: &[u8]| {
         resolution.lookup(name).is_some_and(|g| {
             !matches!(
@@ -193,6 +195,10 @@ pub fn check_shlib_undefined<'link>(
                         .lookup_idx(name)
                         .is_some_and(|id| resolution.file_globals.iter().any(|globals| globals.contains(&id))))
         }) || providers.iter().any(|d| d.defs.contains_key(name))
+            || (lld
+                && !weak_ir.is_empty()
+                && resolution.lookup(name).is_none_or(|g| g.strong_reference().is_none())
+                && original_weak.get_or_init(|| weak_ir.iter().map(Vec::as_slice).collect()).contains(name))
             || (lld
                 && resolution.lookup(name).is_none_or(|g| g.strong_reference().is_none())
                 && dsos

@@ -579,6 +579,9 @@ pub fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>], lld: bool) -> Refer
         .filter(|symbol| symbol.kind == LDPK_UNDEF && seen.insert(symbol.name.as_slice()))
         .map(|symbol| symbol.name.as_slice())
         .collect();
+    if let Some(original) = &mut original {
+        original.weak_undefined.retain(|name| !seen.contains(name.as_slice()));
+    }
     let undefined = (references.iter().copied()).filter(|name| !defined.contains(name)).collect();
     (references, undefined, original)
 }

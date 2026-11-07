@@ -52,20 +52,33 @@ pub fn retain_members<'link>(
     raw: &mut [RawInput<'link>],
     live: &[bool],
     extracted: &[u32],
+    ranks: Option<&[usize]>,
 ) -> Result<()> {
+    let ranks = ranks.filter(|ranks| !ranks.is_sorted());
     for (index, unit) in raw.iter_mut().enumerate() {
         if live[index]
             && let RawInput::Member(member) = unit
         {
             let object = parse_object(storage, member.name, member.data)?;
-            let origin = object
+            let mut origin = object
                 .origin
                 .with_archive_name_len(member.archive_name_len)
                 .with_rank(member.rank)
                 .with_extraction_order(extracted[index]);
+            if let Some(ranks) = ranks {
+                origin = origin.with_load_order(ranks[index] as u32 + 1, extracted[index] != 0);
+            }
             *unit = storage.with_arena(|arena| {
                 // SAFETY: the object and every borrowed view belong to link storage.
                 RawInput::Object(unsafe { arena.boxed_borrowed(ObjectFile { origin, ..object.clone() }) })
+            });
+        } else if live[index]
+            && let (Some(ranks), RawInput::Object(object)) = (ranks, &*unit)
+        {
+            let origin = object.origin.with_load_order(ranks[index] as u32 + 1, object.origin.extraction_order() != 0);
+            *unit = storage.with_arena(|arena| {
+                // SAFETY: the object and every borrowed view belong to link storage.
+                RawInput::Object(unsafe { arena.boxed_borrowed(ObjectFile { origin, ..(**object).clone() }) })
             });
         }
     }

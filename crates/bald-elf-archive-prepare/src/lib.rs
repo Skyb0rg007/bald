@@ -1,4 +1,5 @@
 //! Archive reachability, pipelined analysis, reporting, and materialization.
+mod retained;
 
 use anyhow::Result;
 use bald_elf_driver_inputs::expand_undefined_globs;
@@ -411,16 +412,44 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.ld_lld,
         None,
     );
+    let mut extracted = Vec::new();
+    let mut retained = 0;
+    if !options.roots.ld_lld && lto.is_some() {
+        // Native members became eager before codegen, but their constructors
+        // and sections still follow the archive's original extraction walk.
+        for (input, unit) in population.units().iter().enumerate() {
+            if let Some(object) = P::eager_object(unit) {
+                let order = object.origin.load_order();
+                if order != 0 {
+                    if extracted.is_empty() {
+                        extracted.resize(live.len(), 0u32);
+                    }
+                    extracted[input] = object.origin.extraction_order();
+                    retained = retained.max(order);
+                }
+            }
+        }
+    }
+    anyhow::ensure!(u64::from(retained) + (order.len() as u64) < 0x8000_0000, "too many archive extractions");
+    if retained != 0 {
+        for (position, &member) in order.iter().enumerate() {
+            extracted[member] = retained + position as u32 + 1;
+        }
+    }
+    let retained_reorder = retained != 0 && !extracted.iter().copied().filter(|&order| order != 0).is_sorted();
     let mut loaded_at: Vec<usize> = Vec::new();
     // A monotone forward closure already has population order. Only actual
     // reordering or backward loads need archive identities and placement keys.
-    if options.roots.ld_lld && !order.is_empty() || !load_at.is_empty() || !order.is_sorted() {
+    if retained_reorder || options.roots.ld_lld && !order.is_empty() || !load_at.is_empty() || !order.is_sorted() {
         loaded_at.reserve(live.len());
         let mut previous = None;
         for (input, unit) in population.units().iter().enumerate() {
             let archive = match unit.extraction_view() {
                 ExtractionView::Summary { name, lazy: true, .. } => {
                     name.get(..unit.archive_name_len() as usize).filter(|name| !name.is_empty())
+                }
+                ExtractionView::Object(object) if retained != 0 && extracted[input] != 0 => {
+                    object.name.get(..object.origin.archive_name_len() as usize).filter(|name| !name.is_empty())
                 }
                 ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => None,
             };
@@ -435,19 +464,23 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     let MaterializedInputs { mut files, dsos, mut file_indices, dso_indices } =
         population.materialize(storage, &live, pre.as_ref())?;
     bald_elf_archive_patch::record_members(storage, cache, &mut files);
-    anyhow::ensure!(order.len() < 0x8000_0000, "too many archive extractions");
-    let mut extracted = vec![0u32; live.len()];
+    if retained == 0 {
+        extracted.resize(live.len(), 0u32);
+        for (position, member) in order.into_iter().enumerate() {
+            extracted[member] = position as u32 + 1;
+        }
+    }
     for (member, at) in load_at {
         loaded_at[member] = loaded_at[member].max(at);
-    }
-    for (position, member) in order.into_iter().enumerate() {
-        extracted[member] = position as u32 + 1;
     }
     let load_key = |input: usize| (loaded_at[input], extracted[input]);
     if !loaded_at.is_empty() && file_indices.windows(2).any(|pair| load_key(pair[0]) > load_key(pair[1])) {
         let mut indexed: Vec<_> = files.into_iter().zip(file_indices).collect();
         indexed.sort_by_key(|&(_, input)| load_key(input));
         (files, file_indices) = indexed.into_iter().unzip();
+    }
+    if retained != 0 {
+        retained::order(&mut files, &mut file_indices, &extracted);
     }
     for (position, (object, &input)) in files.iter_mut().zip(&file_indices).enumerate() {
         if extracted[input] != 0 || load_order.is_some() {

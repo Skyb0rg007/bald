@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use bald_args_elf::LinkArgs;
 use bald_elf_common_policy::gc_exports::has_needed_libraries;
-use bald_elf_diagnostics::partial_warnings;
+use bald_elf_diagnostics::{SharedObjectOptions, partial_warnings};
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
@@ -716,6 +716,7 @@ pub fn finish_link_expanded<'link>(
     if opts.dynamic.no_copy_reloc && layout.dynamic.info.as_ref().is_some_and(|info| !info.metadata.copies.is_empty()) {
         anyhow::bail!("-z nocopyreloc: input requires a COPY relocation; recompile with -fPIC");
     }
+    let weak_ir = lto_ir.as_ref().map_or(&[][..], |ir| ir.weak_undefined.as_slice());
     bald_elf_diagnostics::check(
         bald_elf_diagnostics::PostLayoutChecks {
             diagnostics,
@@ -750,7 +751,7 @@ pub fn finish_link_expanded<'link>(
                     error: args.elf.diagnostics.error_rwx_segments,
                     output: &args.common.output_name,
                 },
-                shared_objects: bald_elf_diagnostics::SharedObjectOptions::from_args(args.elf, opts.dynamic.interp),
+                shared_objects: SharedObjectOptions::from_args(args.elf, opts.dynamic.interp, weak_ir),
                 no_cross_refs: &args.elf.linking.no_cross_refs,
                 map: bald_elf_diagnostics::MapOptions {
                     lld: args.elf.linking.ld_lld,
@@ -935,7 +936,6 @@ pub fn finish_link_expanded<'link>(
     }
     Ok(())
 }
-
 /// Write the selected native-only inputs using the same partial-link backend.
 /// The caller owns a temporary output path and has removed scripts and reports.
 fn native_object_only<'link>(

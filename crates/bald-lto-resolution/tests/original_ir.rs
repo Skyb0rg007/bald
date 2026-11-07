@@ -58,9 +58,32 @@ fn gnu_rescan_barrier_uses_only_referenced_loaded_regular_definitions() {
     ] {
         native.record(symbol, "input.o", Place::at(index), loaded);
     }
-    let facts = native.settled_ir_references(&[b"missing", b"weak", b"tentative", b"strong", b"unloaded"]).unwrap();
+    let facts = native
+        .settled_ir_references([b"missing".as_slice(), b"weak", b"tentative", b"strong", b"unloaded"].into_iter())
+        .unwrap();
     assert_eq!(facts.definitions, [(b"weak".to_vec(), 0), (b"strong".to_vec(), 0)]);
     assert!(facts.weak_undefined.is_empty());
-    assert!(native.settled_ir_references(&[]).is_none());
-    assert!(native.settled_ir_references(&[b"tentative", b"unloaded", b"missing"]).is_none());
+    assert!(native.settled_ir_references(std::iter::empty()).is_none());
+    assert!(native.settled_ir_references([b"tentative".as_slice(), b"unloaded", b"missing"].into_iter()).is_none());
+}
+
+#[test]
+fn a_strong_ir_declaration_prevents_a_weak_shared_library_exemption() {
+    for kinds in [[LDPK_UNDEF, LDPK_WEAKUNDEF], [LDPK_WEAKUNDEF, LDPK_UNDEF]] {
+        let claims: Vec<_> = kinds
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| ClaimedFile {
+                handle: index,
+                plugin: 0,
+                name: "input.bc",
+                position: Place::at(index),
+                excluded: false,
+                symbols: vec![symbol("callback", kind, 0)],
+            })
+            .collect();
+        let (_, undefined, facts) = strong_references(&claims, true);
+        assert_eq!(undefined, [b"callback".as_slice()]);
+        assert!(facts.unwrap().weak_undefined.is_empty());
+    }
 }

@@ -607,7 +607,13 @@ pub fn run<'link: 'options, 'options>(
         bald_link_lto_plugin::runtime::retain_shared(storage, &mut raw, selection.as_mut());
     }
     if let Some(selection) = &selection {
-        bald_lto_symbols::order::retain_members(storage, &mut raw, &selection.live, &selection.extracted)?;
+        bald_lto_symbols::order::retain_members(
+            storage,
+            &mut raw,
+            &selection.live,
+            &selection.extracted,
+            selection.index_order.as_deref().filter(|_| !options.symbols.extraction.ld_lld),
+        )?;
     }
     let ClaimedInputs {
         mut kept,

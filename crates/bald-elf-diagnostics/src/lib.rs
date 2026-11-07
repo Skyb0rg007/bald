@@ -65,6 +65,8 @@ pub struct RwxSegmentOptions<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct SharedObjectOptions<'a> {
+    /// Optional IR declarations retain their binding after backend deletion.
+    pub weak_ir: &'a [Vec<u8>],
     pub check_undefined: bool,
     pub ignore_regular: bool,
     pub dynamic_linker: &'a str,
@@ -76,8 +78,9 @@ pub struct SharedObjectOptions<'a> {
     pub regular_weak: Option<&'a bald_args_elf::ElfArgs>,
 }
 impl<'a> SharedObjectOptions<'a> {
-    pub fn from_args(elf: &'a bald_args_elf::ElfArgs, interp: &'a str) -> Self {
+    pub fn from_args(elf: &'a bald_args_elf::ElfArgs, interp: &'a str, weak_ir: &'a [Vec<u8>]) -> Self {
         Self {
+            weak_ir,
             check_undefined: elf.checks_shlib_undefined(),
             ignore_regular: matches!(
                 elf.linking.unresolved,
@@ -576,7 +579,7 @@ fn check_shared_objects<'link>(
         options.dynamic_linker,
         (dsos, &kept, options.ld_lld),
         resolution,
-        (options.gc_sections, options.ignore_regular),
+        (options.gc_sections, options.ignore_regular, options.weak_ir),
         options.warn,
     )
 }
