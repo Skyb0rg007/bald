@@ -300,12 +300,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     && region.is_none()
                     && output.addr.is_none()
                     && assigns.clone().next().is_some();
-                let start = if default_region || output.overwrite_orphan && output.nonalloc {
+                let start = if output.overlay.is_some() && output.overlay == self.overlay.group {
+                    self.overlay.vma
+                } else if default_region || output.overwrite_orphan && output.nonalloc {
                     0
                 } else if let Some(index) = region {
                     self.regions[index].cursor
-                } else if output.overlay.is_some() && output.overlay == self.overlay.group {
-                    self.overlay.vma
                 } else {
                     self.dot
                 };
