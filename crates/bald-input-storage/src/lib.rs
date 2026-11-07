@@ -41,7 +41,8 @@ impl LinkStorage {
     pub fn name_classifier(&self) -> Option<&bald_input_policy::NameClassifier> {
         self.parse.name_classes.get()
     }
-    /// Hint each named section's placement at parse; see `ParsePolicy::section_hints`.
+    /// Hint each named section's placement at parse, passing the stored
+    /// keep-text-prefix mode to its stateless callback; see `ParsePolicy::section_hints`.
     pub fn hint_sections(&self, keep_text_prefix: bool, hinter: bald_input_policy::SectionHinter) {
         let _ = self.parse.section_hints.set((keep_text_prefix, hinter));
     }

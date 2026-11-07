@@ -708,12 +708,12 @@ fn object_parse_impl<'link>(
         }
         name_flags.note_ctf(length.get() == Some(4) && name_at(headers.shstrtab, shdr.sh_name).starts_with(b".ctf\0"));
         *class = SectionClass::of(shdr);
-        if let Some((_, hinter)) = hinter
+        if let Some((keep_text_prefix, hinter)) = hinter
             && class.named()
             && let Some(len) = length.get()
             && let Some(section) = headers.shstrtab.get(shdr.sh_name as usize..).and_then(|rest| rest.get(..len))
         {
-            place_hints[index] = hinter(shdr, section, headers.ehdr.e_machine, name);
+            place_hints[index] = hinter(shdr, section, headers.ehdr.e_machine, name, *keep_text_prefix);
         }
         if shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0 {
             may_have_link_order = true;

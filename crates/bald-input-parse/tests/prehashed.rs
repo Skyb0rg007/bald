@@ -146,3 +146,35 @@ fn relocatable_lto_permission_is_scoped_to_one_link() {
     let executable = LinkStorage::new();
     assert!(parse_object(&executable, "slim.o", &bytes).is_err());
 }
+
+#[test]
+fn stateless_section_hints_receive_the_link_mode_without_changing_header_facts() {
+    fn hint(shdr: &bald_elf_abi::Shdr, name: &[u8], machine: u16, object: &str, keep_text_prefix: bool) -> u32 {
+        let sh_type = shdr.sh_type;
+        assert_eq!(sh_type, bald_elf_types::SHT_PROGBITS);
+        assert_eq!(name, b".text");
+        assert_eq!(machine, bald_elf_types::EM_X86_64);
+        assert_eq!(object, "hint.o");
+        1 + u32::from(keep_text_prefix)
+    }
+    let mut bytes = object(false);
+    bytes[411..417].copy_from_slice(b".text\0");
+    put32(&mut bytes, 64 + 4 * 64, 27);
+    put64(&mut bytes, 64 + 4 * 64 + 8, bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_EXECINSTR);
+    let unhinted = LinkStorage::new();
+    let full = parse_object(&unhinted, "hint.o", &bytes).unwrap();
+    assert!(full.place_hints.is_empty());
+    for keep_text_prefix in [false, true] {
+        let storage = LinkStorage::new();
+        storage.hint_sections(keep_text_prefix, hint);
+        let parsed = parse_object(&storage, "hint.o", &bytes).unwrap();
+        assert_eq!(parsed.place_hints.len(), parsed.sections.len());
+        assert_eq!(parsed.place_hints[4], 1 + u32::from(keep_text_prefix));
+        assert!(parsed.place_hints[..4].iter().all(|&hint| hint == 0));
+        for (hinted, original) in parsed.sec_class.iter().zip(full.sec_class) {
+            assert_eq!(hinted.alloc(), original.alloc());
+            assert_eq!(hinted.named(), original.named());
+            assert_eq!(hinted.copied(), original.copied());
+        }
+    }
+}

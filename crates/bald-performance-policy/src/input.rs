@@ -16,6 +16,10 @@ pub struct InputPolicy {
     /// the gate links (16-175 MB) spent up to 15% more instructions on
     /// them for no measurable wall time.
     prefetch_ahead_min_object_bytes: u64,
+    /// Tiny inputs' ordinary section metadata is cheap to revisit in a
+    /// small private cache; avoid parse-time callbacks and their extra table
+    /// when they are unlikely to repay a cold metadata walk.
+    section_hints_min_input_bytes: u64,
 }
 
 // Reading avoids mmap_lock contention for many medium objects, but copying
@@ -31,9 +35,19 @@ pub const PRODUCTION: InputPolicy = InputPolicy {
     large_link_read_max_bytes: 16 << 10,
     narrow_pool_workers: 16,
     prefetch_ahead_min_object_bytes: 256 << 20,
+    section_hints_min_input_bytes: 64 << 10,
 };
 
 impl InputPolicy {
+    /// Skip the extra hint table only for a completely priced, tiny input
+    /// set. Unknown sizes and long commands retain the cold-walk optimization;
+    /// their byte estimate may price only a prefix and scale the remainder.
+    #[inline]
+    pub fn parse_section_hints(self, command_inputs: usize, input_bytes: Option<u64>) -> bool {
+        command_inputs > crate::estimate::PRODUCTION.max_stats()
+            || input_bytes.is_none_or(|bytes| bytes >= self.section_hints_min_input_bytes)
+    }
+
     /// Section metadata can be dense even when one object's payload is tiny.
     #[inline]
     pub fn dense_sections(self, sections: usize) -> bool {

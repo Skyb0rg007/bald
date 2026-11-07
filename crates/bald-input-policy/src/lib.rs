@@ -27,8 +27,10 @@ pub struct ParsePolicy {
 }
 
 /// A section's placement hint from its header, name, machine and file name
-/// (see `bald_section_hints`); zero asks the full classification.
-pub type SectionHinter = Box<dyn Fn(&bald_elf_abi::Shdr, &[u8], u16, &str) -> u32 + Send + Sync>;
+/// and the link's keep-text-prefix setting (see `bald_section_hints`); zero
+/// asks the full classification. The setting is stored separately from this
+/// stateless function, so registering it needs no allocation.
+pub type SectionHinter = fn(&bald_elf_abi::Shdr, &[u8], u16, &str, bool) -> u32;
 
 /// A name's version-script class as a nonzero code (see `bald_version_script`).
 pub type NameClassifier = Box<dyn Fn(&[u8]) -> u32 + Send + Sync>;
