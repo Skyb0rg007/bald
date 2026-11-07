@@ -56,3 +56,35 @@ fn plugin_added_native_group_is_outside_original_ir_selection() {
     let added = holder(&storage, &[b"late-plugin-native-group"]).unwrap();
     assert!(selected.native_ir_mask(added).is_none());
 }
+
+#[test]
+fn ir_signature_length_filter_preserves_word_boundaries_and_long_names() {
+    use bald_lto_abi::{LDPK_WEAKDEF, PluginSym};
+    use bald_lto_comdat::{IrInput, Place, Selection};
+    let storage = LinkStorage::new();
+    let symbols: Vec<_> = [0, 1, 63, 64, 65, 127, 128, 191, 192, 255, 256, 257, 321]
+        .into_iter()
+        .map(|length| PluginSym {
+            name: vec![b'x'; length],
+            kind: LDPK_WEAKDEF,
+            visibility: 0,
+            size: 4,
+            has_comdat: true,
+        })
+        .collect();
+    let ir = [IrInput { position: Place::at(0), symbols: &symbols, keys: &[] }];
+    let selected = Selection::new(storage.name_hash().keys(), &[], &ir, true).unwrap();
+    for symbol in &symbols {
+        assert!(selected.ir_signature(storage.name_hash().keys(), &symbol.name));
+        let mut other = symbol.name.clone();
+        if let Some(first) = other.first_mut() {
+            *first = b'y';
+            assert!(!selected.ir_signature(storage.name_hash().keys(), &other));
+        }
+    }
+    // An unset short length rejects quickly; a long absent length must still
+    // perform an exact lookup rather than wrapping into the short bitset.
+    for length in [2, 66, 129, 193, 254, 320, 577] {
+        assert!(!selected.ir_signature(storage.name_hash().keys(), &vec![b'x'; length]));
+    }
+}

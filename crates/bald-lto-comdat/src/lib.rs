@@ -65,6 +65,9 @@ struct Owner {
 pub struct Selection {
     owners: FxHashMap<(u64, u32), Owner>,
     lost_ir: Vec<Vec<bool>>,
+    // Conservative filter: all short IR signature lengths, even losers.
+    // Longer names always take the full lookup, so no length is truncated.
+    ir_lengths: [u64; 4],
 }
 impl Selection {
     pub fn new(keys: &NameHashKeys, native: &[NativeInput<'_>], ir: &[IrInput<'_>], lld: bool) -> Result<Self> {
@@ -89,10 +92,14 @@ impl Selection {
                 );
             }
         }
+        let mut ir_lengths = [0u64; 4];
         for (input, file) in ir.iter().enumerate() {
             for (symbol, _) in file.symbols.iter().enumerate().filter(|(_, s)| s.has_comdat) {
                 let name = file.key(symbol);
                 let length = u32::try_from(name.len()).map_err(|e| int_context(e, "LTO COMDAT key exceeds u32"))?;
+                if name.len() < 256 {
+                    ir_lengths[name.len() / 64] |= 1u64 << (name.len() % 64);
+                }
                 add(
                     (name_confirm(keys, name), length),
                     Owner { position: file.position, native: false, origin: Origin::Ir { input, symbol } },
@@ -137,9 +144,12 @@ impl Selection {
                     .collect()
             })
             .collect();
-        Ok(Self { owners, lost_ir })
+        Ok(Self { owners, lost_ir, ir_lengths })
     }
     pub fn ir_signature(&self, keys: &NameHashKeys, name: &[u8]) -> bool {
+        if name.len() < 256 && self.ir_lengths[name.len() / 64] & (1u64 << (name.len() % 64)) == 0 {
+            return false;
+        }
         self.owners
             .get(&(name_confirm(keys, name), name.len() as u32))
             .is_some_and(|owner| matches!(owner.origin, Origin::Ir { .. }))
