@@ -10,6 +10,7 @@ pub struct Objects<'link> {
     pub count: usize,
     pub metadata: Option<Box<Metadata<'link>>>,
 }
+#[derive(Default)]
 pub struct Metadata<'link> {
     pub ir: Option<Box<bald_lto_abi::IrFacts>>,
     /// End of the original scan, where compiler-added references are first read.
@@ -17,12 +18,23 @@ pub struct Metadata<'link> {
     pub rescan_original: bool,
     /// Names claimed IR referenced strongly.
     pub references: Vec<String>,
+    /// Original claimed positions for names queried by GNU script PROVIDEs.
+    pub script_symbols: Vec<(Vec<u8>, usize, bool)>,
     /// Those names no claimed IR defines.
     pub undefined: Vec<bald_script_name::Name>,
     /// Definitions checked before internalization by LLD's version scripts.
     pub version_definitions: Vec<&'link [u8]>,
 }
 impl<'link> Objects<'link> {
+    /// Version checking without a completed plugin must not fabricate IR history.
+    pub fn uncompiled(version_definitions: Vec<&'link [u8]>) -> Self {
+        Self {
+            metadata: (!version_definitions.is_empty())
+                .then(|| Box::new(Metadata { version_definitions, ..Default::default() })),
+            ..Default::default()
+        }
+    }
+
     pub fn ir(&self) -> Option<&bald_lto_abi::IrFacts> {
         // Completed metadata verifies original IR names even without settled bindings.
         static EMPTY: bald_lto_abi::IrFacts =

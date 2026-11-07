@@ -2,19 +2,26 @@
 use bald_input_types::RawInput;
 use std::collections::HashMap;
 
-type Identity = (u8, usize);
-fn identity(input: &RawInput<'_>) -> Identity {
-    match input {
-        RawInput::Object(object) => (0, std::ptr::from_ref(*object) as usize),
-        RawInput::Member(member) => (1, std::ptr::from_ref(*member) as usize),
-        RawInput::Lto(unit) => (2, std::ptr::from_ref(*unit) as usize),
-        RawInput::Dso(dso) => (3, std::ptr::from_ref(&**dso) as usize),
-    }
+type Identity = (u8, usize, u32, usize);
+fn identities<'a>(inputs: &'a [RawInput<'_>]) -> impl Iterator<Item = Identity> + 'a {
+    let mut occurrences = HashMap::new();
+    inputs.iter().map(move |input| {
+        // Binding rewrites retain source names and ranks while replacing parse records.
+        let key = match input {
+            RawInput::Object(object) => (0, object.name.as_ptr() as usize, object.origin.rank()),
+            RawInput::Member(member) => (0, member.name.as_ptr() as usize, member.rank),
+            RawInput::Lto(unit) => (2, std::ptr::from_ref(*unit) as usize, 0),
+            RawInput::Dso(dso) => (3, std::ptr::from_ref(&**dso) as usize, 0),
+        };
+        let occurrence = occurrences.entry(key).or_insert(0);
+        let identity = (key.0, key.1, key.2, *occurrence);
+        *occurrence += 1;
+        identity
+    })
 }
 
 pub(super) fn capture(inputs: &[RawInput<'_>], enabled: bool) -> Option<Vec<Identity>> {
-    (enabled && inputs.iter().any(|input| matches!(input, RawInput::Lto(_))))
-        .then(|| inputs.iter().map(identity).collect())
+    (enabled && inputs.iter().any(|input| matches!(input, RawInput::Lto(_)))).then(|| identities(inputs).collect())
 }
 
 pub(super) fn remap<'a>(
@@ -23,7 +30,7 @@ pub(super) fn remap<'a>(
     positions: impl IntoIterator<Item = &'a mut usize>,
     generated: (usize, usize),
 ) {
-    let indices: HashMap<_, _> = inputs.iter().enumerate().map(|(i, input)| (identity(input), i)).collect();
+    let indices: HashMap<_, _> = identities(inputs).enumerate().map(|(i, identity)| (identity, i)).collect();
     let mut boundaries = vec![inputs.len(); original.len() + 1];
     for (index, key) in original.iter().enumerate().rev() {
         boundaries[index] = indices
@@ -33,5 +40,31 @@ pub(super) fn remap<'a>(
     }
     for position in positions {
         *position = boundaries.get(*position).copied().unwrap_or(inputs.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rewritten_repeated_native_members_preserve_each_original_boundary() {
+        let member = |data: &'static [u8]| bald_input_types::MemberUnit {
+            name: "lib.a(x)",
+            data,
+            archive_name_len: 5,
+            rank: 2,
+            grouped: false.into(),
+            read_until: Default::default(),
+            syms: &[],
+            meta: &[],
+            has_deplibs: false,
+        };
+        let old = [member(b"old"), member(b"same listing")];
+        let rewritten = [member(b"rewritten"), member(b"same listing")];
+        let original: Vec<_> = identities(&[RawInput::Member(&old[0]), RawInput::Member(&old[1])]).collect();
+        let inputs = [RawInput::Member(&rewritten[0]), RawInput::Member(&rewritten[1])];
+        let mut boundaries = [0, 1, 2];
+        remap(&original, &inputs, &mut boundaries, (0, 0));
+        assert_eq!(boundaries, [0, 1, 2]);
     }
 }

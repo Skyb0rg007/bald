@@ -1,5 +1,6 @@
 //! Cold activation of GNU positional PROVIDEs by earlier selected inputs.
 pub mod defined;
+pub mod positional;
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
 use bald_input_script::{PositionalProvide, ProvidePhase};
@@ -13,6 +14,7 @@ pub fn record(
     prepared: &mut PreparedLink<'_>,
     positions: &[PositionalProvide],
     extraction: &[(Vec<u8>, usize, bool)],
+    ir_references: &FxHashSet<bald_script_expr::AssignId>,
 ) {
     if positions.is_empty()
         && args.elf.script.cli_script_order.as_ref().is_none_or(|order| order.gnu_defaults.is_empty())
@@ -100,11 +102,20 @@ pub fn record(
         })
     };
     let boundary = candidates().map(read_at).max().unwrap_or(0);
-    if boundary == 0 {
+    if boundary == 0 && ir_references.is_empty() {
         sort(prepared);
         return;
     }
-    let queries: FxHashSet<&[u8]> = candidates().map(|position| position.name.as_slice()).collect();
+    let mut operands: FxHashMap<_, _> = candidates().map(|provider| (provider.assignment, None)).collect();
+    for assignment in script.effective_assignments().filter(|assignment| assignment.provide) {
+        if let Some(operands) = operands.get_mut(&assignment.id) {
+            *operands = positional::arithmetic_reads(&assignment.expr);
+        }
+    }
+    let queries: FxHashSet<&[u8]> = candidates()
+        .map(|position| position.name.as_slice())
+        .chain(operands.values().flatten().flatten().copied())
+        .collect();
     let renames = bald_resolve_types::wrap_rename::build_wrap_rename_mode(
         storage,
         &args.elf.dynamic.wrap,
@@ -124,10 +135,11 @@ pub fn record(
             }
         }
     }
+
     let mut activated = FxHashSet::default();
     for position in candidates() {
         let boundary = read_at(position);
-        if first.get(&position.name).is_some_and(|&at| at < boundary)
+        if (ir_references.contains(&position.assignment) || first.get(&position.name).is_some_and(|&at| at < boundary))
             && definitions.get(&position.name).is_none_or(|&at| at >= boundary)
             && activated.insert(position.name.as_slice())
         {
@@ -138,6 +150,21 @@ pub fn record(
                 name: position.name.clone(),
                 value: true,
             });
+            // Activation fixes the eventual value; only already-available RHS
+            // definitions also clear demand before a following --as-needed DSO.
+            if operands
+                .get(&position.assignment)
+                .and_then(Option::as_deref)
+                .is_some_and(|reads| reads.iter().all(|name| definitions.get(*name).is_some_and(|&at| at < boundary)))
+            {
+                prepared.early_defined.as_mut().unwrap().push(Defined {
+                    kind: FactKind::Assignment,
+                    boundary,
+                    assignment: Some(position.assignment),
+                    name: position.name.clone(),
+                    value: true,
+                });
+            }
         }
     }
     sort(prepared);

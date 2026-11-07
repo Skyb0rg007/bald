@@ -7529,6 +7529,7 @@ dependencies = [
  "bald-lto-comdat",
  "bald-lto-resolution",
  "bald-lto-wrap",
+ "bald-resolve-extract-types",
  "bald-resolve-types",
  "rustc-hash",
 ]
@@ -14877,6 +14878,7 @@ name = "bald-resolve-extract-expressions"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",

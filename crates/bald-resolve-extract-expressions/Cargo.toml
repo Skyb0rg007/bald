@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-input-types = { path = "../bald-input-types" }

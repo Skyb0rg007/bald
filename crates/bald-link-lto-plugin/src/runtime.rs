@@ -259,6 +259,8 @@ pub struct ArchiveSelection {
     pub live: Vec<bool>,
     /// When each member is extracted (from 1), as `Place::extracted`.
     pub extracted: Vec<u32>,
+    /// Original raw positions, retained only for GNU conditional script facts.
+    pub script_positions: Option<Vec<usize>>,
 }
 
 /// Preserve first-read GNU DSO demand, then reconsider dropped libraries for

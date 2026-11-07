@@ -10,6 +10,7 @@ fn only_completed_metadata_verifies_original_ir_names_without_allocating_empty_f
         library_rescan: Some(1),
         rescan_original: false,
         references: vec!["called".into()],
+        script_symbols: Vec::new(),
         undefined: vec!["called".into()],
         version_definitions: Vec::new(),
     }));

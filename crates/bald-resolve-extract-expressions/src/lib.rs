@@ -2,6 +2,7 @@
 pub mod definitions;
 pub mod prefix;
 use anyhow::Result;
+use bald_dynamic::DsoRefKind;
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::expressions::{Plan, Read};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
@@ -61,8 +62,16 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
                         defs.entry(name.to_vec()).or_insert(index + 1);
                     }
                 }
-                for (name, _) in dso.strong_undefs.iter().filter(|(name, _)| wanted.contains(*name)) {
-                    refs.entry(name.to_vec()).or_insert(index + 1);
+                if lld {
+                    for reference in &dso.refs {
+                        if reference.kind != DsoRefKind::Needed && wanted.contains(reference.name) {
+                            refs.entry(reference.name.to_vec()).or_insert(index + 1);
+                        }
+                    }
+                } else {
+                    for (name, _) in dso.strong_undefs.iter().filter(|(name, _)| wanted.contains(*name)) {
+                        refs.entry(name.to_vec()).or_insert(index + 1);
+                    }
                 }
             }
         }
@@ -89,6 +98,11 @@ fn lld_catalog_mentions<'link, T: ExtractionInput<'link>>(
             ExtractionView::Dso(dso) => {
                 for name in dso.defs.keys().filter(|name| wanted.contains(**name)) {
                     mentions.entry(name.to_vec()).or_insert(index + 1);
+                }
+                for reference in &dso.refs {
+                    if reference.kind != DsoRefKind::Needed && wanted.contains(reference.name) {
+                        mentions.entry(reference.name.to_vec()).or_insert(index + 1);
+                    }
                 }
             }
             ExtractionView::Object(_) | ExtractionView::Summary { lazy: false, .. } => {}

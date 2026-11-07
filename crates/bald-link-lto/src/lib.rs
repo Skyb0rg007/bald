@@ -2,7 +2,6 @@
 #![cfg_attr(windows, allow(dead_code))]
 pub mod summaries;
 use anyhow::Result;
-use bald_dynamic::DsoRefKind;
 use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
 use bald_input_load::InputContext;
 use bald_input_origin::archive_member_is_excluded;
@@ -20,6 +19,7 @@ use bald_lto::GeneratedInputs;
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
 use bald_lto_comdat::Selection;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references};
+use bald_lto_symbols::references::{dso_references, script_positions, script_symbols};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
@@ -137,6 +137,7 @@ fn select_archive_ir<'link>(
         index_order: index_order.as_ref().map(|_| Vec::new()),
         runtime: selected.runtime,
         catalog: None,
+        script_positions: None,
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
@@ -182,6 +183,7 @@ fn select_archive_ir<'link>(
             )?;
         }
     }
+    kept_selection.script_positions = script_positions(roots.expressions, &positions);
     kept_selection.catalog = selected.catalog.and_then(|catalog| catalog.remapped(&positions));
     Ok((kept, Some(kept_selection), pending_fat))
 }
@@ -445,9 +447,6 @@ fn claim_inputs<'link: 'names, 'names>(
         temporary_directory,
     })
 }
-fn dso_references<'a>(dso: &bald_dynamic::SharedObject<'a>) -> impl Iterator<Item = &'a [u8]> {
-    (dso.refs.iter()).filter(|reference| reference.kind != DsoRefKind::Needed).map(|reference| reference.name)
-}
 pub struct RunOutput<'link> {
     pub history: Option<Box<bald_lto_extraction_history::History<'link>>>,
     pub raw_inputs: Vec<RawInput<'link>>,
@@ -469,19 +468,7 @@ impl<'link> RunOutput<'link> {
             trace,
             plugin: None,
             excluded_symbols: ExcludedLtoSymbols::default(),
-            lto_objects: GeneratedObjects {
-                metadata: (!version_definitions.is_empty()).then(|| {
-                    Box::new(GeneratedMetadata {
-                        ir: None,
-                        library_rescan: None,
-                        rescan_original: false,
-                        references: Vec::new(),
-                        undefined: Vec::new(),
-                        version_definitions,
-                    })
-                }),
-                ..Default::default()
-            },
+            lto_objects: GeneratedObjects::uncompiled(version_definitions),
         }
     }
 }
@@ -871,6 +858,11 @@ pub fn run<'link: 'options, 'options>(
             start: generated_at,
             count: generated_count + held,
             metadata: Some(Box::new(GeneratedMetadata {
+                script_symbols: script_symbols(
+                    &claimed,
+                    options.symbols.extraction.expressions,
+                    selection.as_ref().and_then(|s| s.script_positions.as_deref()),
+                ),
                 ir,
                 library_rescan: library_rescan.map(|at| at + held),
                 rescan_original: claimed_member && !options.symbols.extraction.ld_lld,

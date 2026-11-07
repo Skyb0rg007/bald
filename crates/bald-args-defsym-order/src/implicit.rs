@@ -51,7 +51,7 @@ pub fn snapshot(sections: &Option<Sections>, state: &mut ElfDynamicState) {
             CliScriptEvent::Script(_) | CliScriptEvent::DeferredScript(_) => {}
         }
     }
-    if definitions || !order.memory.is_empty() {
+    if definitions || !order.memory.is_empty() || sections.as_ref().is_some_and(positional_provides) {
         order.original_sections.clone_from(sections);
     } else if sections.is_none() {
         state.cli_script_order = None;
@@ -194,15 +194,16 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     let mut ordered = OrderedCommands {
         source_layout: source.is_some() || order.original_sections.is_some(),
         commands: Vec::new(),
-        positions: (elf.linking.ld_lld
-            && (order.original_sections.as_ref().is_some_and(queries)
-                || scripts.iter().any(|script| {
-                    script.sections.as_ref().is_some_and(queries)
-                        || script
-                            .assignments
-                            .iter()
-                            .any(|assign| assign.expr.any(&|expr| matches!(expr, Expr::Defined(_))))
-                })))
+        positions: (order.original_sections.as_ref().is_some_and(positional_provides)
+            || elf.linking.ld_lld
+                && (order.original_sections.as_ref().is_some_and(queries)
+                    || scripts.iter().any(|script| {
+                        script.sections.as_ref().is_some_and(queries)
+                            || script
+                                .assignments
+                                .iter()
+                                .any(|assign| assign.expr.any(&|expr| matches!(expr, Expr::Defined(_))))
+                    })))
         .then(Vec::new),
         cli_defined: Default::default(),
         lld: elf.linking.ld_lld,
@@ -487,6 +488,12 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
 fn literal(assign: &Assign) -> bool {
     !assign.is_dot() && !assign.provide && !assign.hidden && matches!(assign.expr, Expr::Num(_))
 }
+fn positional_provides(sections: &Sections) -> bool {
+    !sections.lld
+        && sections.insert().is_some_and(|insert| !insert.section.is_empty())
+        && sections.symbol_assignments().any(|assignment| assignment.provide)
+}
+
 fn queries(sections: &Sections) -> bool {
     sections
         .effective_assignments()

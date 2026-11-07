@@ -72,6 +72,7 @@ pub fn prepare_link_expanded<'link>(
     }
     let mut provides =
         args.elf.script.cli_script_order.as_ref().map(|order| order.gnu_provides.clone()).unwrap_or_default();
+    bald_elf_provide_facts::positional::explicit(args, input_positions, raw.len(), &mut provides);
     let mut expression_plan = bald_elf_expression_demand::plan(args, input_positions, raw.len());
     let (extract_only, entry_root) = extraction_roots(args);
     let lld_symbol_names = if linking.ld_lld {
@@ -317,6 +318,10 @@ pub fn prepare_link_expanded<'link>(
     } else {
         lto_objects.version_definitions().iter().copied().filter(|name| provide_names.contains(name)).collect()
     };
+    let ir_references = bald_elf_provide_facts::positional::ir_references(
+        &provides,
+        lto_objects.metadata.as_ref().map_or(&[], |metadata| metadata.script_symbols.as_slice()),
+    );
     if let Some(original) = original_positions {
         positions::remap(
             &original,
@@ -493,7 +498,15 @@ pub fn prepare_link_expanded<'link>(
                 prepared.lto_undefined = metadata.undefined;
             }
         }
-        early::record(input_context.storage(), args, &mut prepared, &definitions, &provides, input_positions);
+        early::record(
+            input_context.storage(),
+            args,
+            &mut prepared,
+            &definitions,
+            &provides,
+            input_positions,
+            &ir_references,
+        );
         return secure_gateway_veneers(
             input_context,
             args,
@@ -534,7 +547,15 @@ pub fn prepare_link_expanded<'link>(
             prepared.lto_undefined = metadata.undefined;
         }
     }
-    early::record(input_context.storage(), args, &mut prepared, &definitions, &provides, input_positions);
+    early::record(
+        input_context.storage(),
+        args,
+        &mut prepared,
+        &definitions,
+        &provides,
+        input_positions,
+        &ir_references,
+    );
     secure_gateway_veneers(
         input_context,
         args,

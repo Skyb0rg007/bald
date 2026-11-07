@@ -385,6 +385,16 @@ impl State {
             }
             let position = provider.scan_position.min(lazy.order().inputs().saturating_sub(1));
             let mut queued = QueueEntry::reference_from(lazy, entry, position);
+            // A retained DSO read after the script can still settle its operand
+            // before the archive fallback. Earlier archives remain eligible.
+            if provider.expression
+                && self
+                    .facts
+                    .get(&provider.key)
+                    .is_some_and(|fact| fact.definition.is_some_and(|at| at < queued.target()))
+            {
+                continue;
+            }
             queued.expression = provider.expression;
             queued.after_provider = provider.position > queued.target();
             queued.in_group = queued.after_provider

@@ -7,6 +7,7 @@ pub fn record(
     prepared: &mut PreparedLink<'_>,
     definitions: &[(Vec<u8>, usize, bool)],
     input_positions: &[u32],
+    ir_references: &rustc_hash::FxHashSet<bald_script_expr::AssignId>,
 ) {
     let Some(sections) = args.elf.script.script_sections.as_deref().filter(|sections| {
         sections.check_assignment_arithmetic
@@ -92,7 +93,7 @@ pub fn record(
                 boundary: first.get(a.name.as_bytes()).copied().unwrap_or(usize::MAX),
                 assignment: Some(a.id),
                 name: a.name.as_bytes().to_vec(),
-                value: first.get(a.name.as_bytes()).is_some_and(|&at| at < boundary),
+                value: ir_references.contains(&a.id) || first.get(a.name.as_bytes()).is_some_and(|&at| at < boundary),
             });
         }
     }

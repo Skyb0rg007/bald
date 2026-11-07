@@ -186,3 +186,52 @@ fn grouped_default_becomes_visible_after_its_first_pass_members() {
     state.advance(&order, at);
     assert_eq!(state.active.get(&key), Some(&3), "a rescan default must not retroactively close first-pass archives");
 }
+
+#[test]
+fn retained_definition_after_script_settles_only_a_later_archive_fallback() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let symbols = [LazySym::StrongDef(b"x")];
+    let metadata = [GsymMeta { h: name_bytes_hash(b"x"), c: name_confirm(keys, b"x"), len: 1, flags: 0 }];
+    let member = MemberUnit {
+        name: "lib.a(x)",
+        archive_name_len: 5,
+        rank: 3,
+        read_until: Default::default(),
+        data: &[],
+        syms: &symbols,
+        meta: &metadata,
+        grouped: false.into(),
+        has_deplibs: false,
+    };
+    let empty = MemberUnit {
+        name: "empty.a()",
+        archive_name_len: 7,
+        rank: 1,
+        read_until: Default::default(),
+        data: &[],
+        syms: &[],
+        meta: &[],
+        grouped: false.into(),
+        has_deplibs: false,
+    };
+    let files = [LoadedFile::Lazy(&empty), LoadedFile::Lazy(&empty), LoadedFile::Lazy(&member)];
+    let lazy = build_lazy_table(keys, &files, &[(&[][..], 0), (&[][..], 0), (&metadata[..], 1)]);
+    let entry = lazy.entry_by_name(keys, b"x").unwrap();
+    let key = Key::Table(entry.key());
+    let mut state = tracker(key, lazy.order().boundary(1, None), true);
+    state.providers[0].expression = true;
+    state.providers[0].scan_position = 1;
+    for definition in [None, Some(1), Some(2), Some(3)] {
+        state.facts.ensure(key).definition = definition;
+        let roots = state.seeds(keys, &lazy);
+        assert_eq!(
+            roots.is_empty(),
+            definition == Some(1),
+            "only a retained definition before the archive settles its read"
+        );
+        state.providers[0].expression = false;
+        assert_eq!(state.seeds(keys, &lazy).len(), 1, "EXTERN keeps its independent root policy");
+        state.providers[0].expression = true;
+    }
+}
