@@ -6,8 +6,17 @@ pub struct Names {
     pub slots: FxHashMap<(u64, usize), usize>,
     pub bloom: Vec<u64>,
     pub mask: u64,
+    pub track_weak: bool,
 }
 impl Names {
+    #[inline(always)]
+    pub fn new(total: usize, largest: usize, track_weak: bool) -> Self {
+        let bits = (total * 16).next_power_of_two().max(64);
+        let mut names =
+            Self { slots: FxHashMap::default(), bloom: vec![0; bits / 64], mask: bits as u64 - 1, track_weak };
+        names.slots.reserve(largest);
+        names
+    }
     #[inline(always)]
     pub fn may_contain(&self, confirm: u64) -> bool {
         let bit = confirm & self.mask;

@@ -91,24 +91,19 @@ struct Interest {
     renames: FxHashMap<(u64, usize), (u64, usize)>,
 }
 impl Interest {
-    fn new<'link>(name_hash_keys: &NameHashKeys, libraries: &[&SharedObject<'link>]) -> (Self, Vec<Vec<usize>>) {
-        let total: usize = libraries.iter().map(|dso| dso.defs.len()).sum();
-        let largest = libraries.iter().map(|dso| dso.defs.len()).max().unwrap_or(0);
+    fn new(keys: &NameHashKeys, dsos: &[&SharedObject<'_>], weak: bool) -> (Self, Vec<Vec<usize>>) {
+        let total: usize = dsos.iter().map(|dso| dso.defs.len()).sum();
+        let largest = dsos.iter().map(|dso| dso.defs.len()).max().unwrap_or(0);
         let parallel = preparation::selected(total, largest);
-        let bits = (total * 16).next_power_of_two().max(64);
-        let mut names = Names { slots: FxHashMap::default(), bloom: vec![0; bits / 64], mask: bits as u64 - 1 };
-        names.slots.reserve(largest);
+        let mut names = Names::new(total, largest, weak);
         let by_library = if parallel {
-            preparation::hashes(name_hash_keys, libraries)
+            preparation::hashes(keys, dsos)
                 .into_iter()
                 .map(|hashes| hashes.into_iter().map(|(hash, len)| names.insert(hash, len)).collect())
                 .collect()
         } else {
-            libraries
-                .iter()
-                .map(|dso| {
-                    dso.defs.keys().map(|name| names.insert(name_confirm(name_hash_keys, name), name.len())).collect()
-                })
+            dsos.iter()
+                .map(|dso| dso.defs.keys().map(|name| names.insert(name_confirm(keys, name), name.len())).collect())
                 .collect()
         };
         (Self { names: Arc::new(names), renames: FxHashMap::default() }, by_library)
@@ -202,6 +197,7 @@ impl DemandScan {
         let largest = libraries.iter().map(|(_, dso)| dso.defs.len()).max().unwrap_or(0);
         let bits = (total * 16).next_power_of_two().max(64);
         let names = Arc::make_mut(&mut scan.interest.names);
+        names.track_weak |= demand.track_weak;
         names.slots.reserve(largest.saturating_sub(names.slots.len()));
         names.resize_bloom(bits);
         let mut old = Arc::unwrap_or_clone(std::mem::take(&mut scan.libraries)).into_iter().peekable();
@@ -324,7 +320,7 @@ impl DemandScan {
         renames: FxHashMap<(u64, usize), (u64, usize)>,
         plugin_rescan: Option<Arc<PluginRescan>>,
     ) -> Self {
-        let (mut interest, slots) = Interest::new(demand.name_hash_keys, dsos);
+        let (mut interest, slots) = Interest::new(demand.name_hash_keys, dsos, demand.track_weak);
         interest.renames = renames;
         let limit = group_limit(demand.files, libraries.last().copied().unwrap_or(0));
         let mut scan = Self::empty(interest, Arc::new(slots), Arc::new(libraries), limit);
@@ -390,7 +386,11 @@ impl DemandScan {
         let mut libraries = Vec::new();
         let mut dsos = Vec::new();
         let mut candidates = Vec::new();
+        let mut track_weak = plugin_libraries;
         for (index, file) in files.iter().enumerate() {
+            if !track_weak {
+                track_weak = file.is_plugin_input();
+            }
             let ExtractionView::Dso(dso) = file.extraction_view() else {
                 continue;
             };
@@ -419,7 +419,7 @@ impl DemandScan {
             None if plugin_libraries => 0,
             None => return None,
         };
-        let (mut interest, slots) = Interest::new(name_hash_keys, &dsos);
+        let (mut interest, slots) = Interest::new(name_hash_keys, &dsos, track_weak);
         interest.renames = renames
             .iter()
             .map(|(from, to)| {
@@ -517,6 +517,7 @@ struct Demand<'a, T> {
     known: FxHashMap<usize, bool>,
     prior_kept: Option<(usize, &'a [usize])>,
     shared: Vec<usize>,
+    track_weak: bool,
     group_definitions: FxHashMap<usize, FxHashSet<&'a [u8]>>,
     rescan_groups: bool,
     /// Strong shared referrers by name, ascending; built on first use.
@@ -524,6 +525,10 @@ struct Demand<'a, T> {
 }
 impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     fn new(keys: &'a NameHashKeys, files: &'a [T], live: &'a [bool], cache: &Option<DemandScan>, rescan: bool) -> Self {
+        let (shared, track_weak) = bald_resolve_extract_types::demand::shared_inputs(
+            files,
+            cache.as_ref().is_some_and(|scan| scan.interest.names.track_weak),
+        );
         Self {
             name_hash_keys: keys,
             files,
@@ -536,9 +541,8 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 FxHashMap::default()
             },
             prior_kept: None,
-            shared: (0..files.len())
-                .filter(|&i| matches!(files[i].extraction_view(), ExtractionView::Dso(_)))
-                .collect(),
+            shared,
+            track_weak,
             group_definitions: FxHashMap::default(),
             strong_referrers: None,
         }
@@ -828,7 +832,14 @@ fn scan_object(
     let mut note = |index: usize, slot: usize| {
         let symbol = &object.symbols[index];
         let kind = if symbol.is_undef() {
-            if symbol.binding() == STB_WEAK { DemandKind::WeakReference } else { DemandKind::Reference }
+            if symbol.binding() == STB_WEAK {
+                if !interest.names.track_weak {
+                    return;
+                }
+                DemandKind::WeakReference
+            } else {
+                DemandKind::Reference
+            }
         } else if symbol.is_common() {
             if symbol.st_other & 3 != 0 { DemandKind::StrongDefinition } else { DemandKind::Common }
         } else if symbol.binding() == STB_WEAK {
@@ -884,19 +895,13 @@ fn scan_summary<const PLUGIN: bool>(
         if !interest.names.may_contain(confirm) {
             continue;
         }
-        let kind = match symbol {
-            LazySym::StrongUndef(_) if PLUGIN && (!mixed || meta.flags & GsymMeta::PLUGIN_IR_SOURCE != 0) => {
-                DemandKind::PluginReference
-            }
-            LazySym::StrongUndef(_) => DemandKind::Reference,
-            LazySym::WeakUndef(_) if !PLUGIN || mixed && meta.flags & GsymMeta::PLUGIN_IR_SOURCE == 0 => {
-                DemandKind::WeakReference
-            }
-            LazySym::WeakUndef(_) => continue,
-            LazySym::Common(_) if meta.flags & GsymMeta::LOCAL_REFERENCE != 0 => DemandKind::StrongDefinition,
-            LazySym::Common(_) => DemandKind::Common,
-            LazySym::Def(_) => DemandKind::WeakDefinition,
-            LazySym::StrongDef(_) => DemandKind::StrongDefinition,
+        let Some(kind) = bald_resolve_extract_types::demand::summary_kind::<PLUGIN>(
+            symbol,
+            meta.flags,
+            mixed,
+            interest.names.track_weak,
+        ) else {
+            continue;
         };
         if let Some(slot) = interest.names.find(confirm, len) {
             hits.push((slot, kind));

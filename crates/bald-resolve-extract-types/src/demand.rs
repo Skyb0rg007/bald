@@ -12,6 +12,31 @@ pub enum Kind {
 }
 const _: [(); 16] = [(); std::mem::size_of::<(usize, Kind)>()];
 
+/// Summaries distinguish native weak referrers from plugin-only weak hints.
+#[inline(always)]
+pub fn summary_kind<const PLUGIN: bool>(
+    symbol: &bald_input_types::LazySym<'_>,
+    flags: u32,
+    mixed: bool,
+    weak: bool,
+) -> Option<Kind> {
+    use bald_input_types::{GsymMeta, LazySym};
+    Some(match symbol {
+        LazySym::StrongUndef(_) if PLUGIN && (!mixed || flags & GsymMeta::PLUGIN_IR_SOURCE != 0) => {
+            Kind::PluginReference
+        }
+        LazySym::StrongUndef(_) => Kind::Reference,
+        LazySym::WeakUndef(_) if weak && (!PLUGIN || mixed && flags & GsymMeta::PLUGIN_IR_SOURCE == 0) => {
+            Kind::WeakReference
+        }
+        LazySym::WeakUndef(_) => return None,
+        LazySym::Common(_) if flags & GsymMeta::LOCAL_REFERENCE != 0 => Kind::StrongDefinition,
+        LazySym::Common(_) => Kind::Common,
+        LazySym::Def(_) => Kind::WeakDefinition,
+        LazySym::StrongDef(_) => Kind::StrongDefinition,
+    })
+}
+
 pub fn plugin_references(hits: &mut [(usize, Kind)]) {
     for (_, kind) in hits {
         match kind {
@@ -129,4 +154,19 @@ pub fn strong_referrers<'a, 'link: 'a, T: crate::ExtractionInput<'link>>(
         }
     }
     index
+}
+
+/// Collect DSO positions and possible plugin provenance in one metadata walk.
+#[inline(always)]
+pub fn shared_inputs<'link, T: crate::ExtractionInput<'link>>(files: &[T], mut ir: bool) -> (Vec<usize>, bool) {
+    let mut shared = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        if !ir {
+            ir = file.is_plugin_input();
+        }
+        if matches!(file.extraction_view(), crate::ExtractionView::Dso(_)) {
+            shared.push(index);
+        }
+    }
+    (shared, ir)
 }
