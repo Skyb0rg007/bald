@@ -13,7 +13,7 @@ use bald_wasm_select::select::{definitions, select_comdats};
 use hashbrown::{HashMap, HashSet};
 #[derive(Default)]
 pub struct Runtime {
-    preselected: bool,
+    libcalls: Option<std::vec::IntoIter<String>>,
     pub needed: HashSet<usize>,
 }
 pub enum Action {
@@ -73,30 +73,24 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         roots,
         runtime,
     } = round;
-    if !runtime.preselected {
-        runtime.preselected = true;
-        // Like wasm-ld, all lazy bitcode runtime providers participate before
-        // optimization, even when no input IR currently calls them. Their
-        // other definitions must resolve now, and codegen may introduce uses.
-        // Native and already defined providers retain ordinary archive rules.
-        for name in lto.runtime_libcalls(None)? {
-            let id = names.intern(&name);
-            if !native.is_defined(id)
-                && !lto.has_extraction_definition(id)
-                && !shared_definitions.contains_key(&name)
-                && extraction.first_unselected_provider(&id).is_some_and(|i| bald_llvm_lto::is_bitcode(lazy[i].bytes))
-            {
-                runtime.needed.insert(id);
-            }
-        }
-        if opts.verbose {
-            eprintln!("bald-wasm: {} runtime bitcode roots before LTO", runtime.needed.len());
-        }
-        if !runtime.needed.is_empty() {
+    runtime.needed.clear();
+    if runtime.libcalls.is_none() {
+        runtime.libcalls = Some(lto.runtime_libcalls(None)?.into_iter());
+    }
+    // Visit runtime names in LLVM order, resolving each extracted member
+    // before considering the next name: it can define several libcalls.
+    // Native and already defined providers retain ordinary archive rules.
+    for name in runtime.libcalls.as_mut().unwrap() {
+        let id = names.intern(&name);
+        if !native.is_defined(id)
+            && !lto.has_extraction_definition(id)
+            && !shared_definitions.contains_key(&name)
+            && extraction.first_unselected_provider(&id).is_some_and(|i| bald_llvm_lto::is_bitcode(lazy[i].bytes))
+        {
+            runtime.needed.insert(id);
             return Ok(Action::SelectMore);
         }
     }
-    runtime.needed.clear();
     for index in lto.generated.drain(..) {
         active[index] = false;
     }

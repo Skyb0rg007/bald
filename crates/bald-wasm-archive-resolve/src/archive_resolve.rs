@@ -394,7 +394,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     unselected.extend(order.unselected.into_iter().rev());
                     continue;
                 }
-                let parsed_order = bald_wasm_archive_lto::order::parse_ranks(&objects, &lto, &order.mixed_parse);
+                // Include runtime IR and post-codegen native providers that
+                // replay could not reach from pre-LTO references.
+                let parsed_order = bald_wasm_archive_lto::order::parse_ranks(&objects, &lto, &order.file_parse);
                 let unreached = order.unreached;
                 extract_as_wasm_ld(&mut active, &member_objects, &unreached);
                 extraction_rows.retain(|(member, _)| !unreached.contains(member));

@@ -188,7 +188,8 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     match slot {
                         ExportSymbol::Empty => *slot = ExportSymbol::First(si),
                         ExportSymbol::First(first)
-                            if !symbol.undefined()
+                            if o.symbols[*first].flags & 0x20 == 0
+                                && !symbol.undefined()
                                 && !o.discarded(symbol)
                                 && (original_export((i, si)).is_some() || resolve((i, si)) == (i, si)) =>
                         {
@@ -209,7 +210,9 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             let original = original_export((i, si));
             let r = original.unwrap_or_else(|| resolve((i, si)));
             // A losing definition contributes no name unless another alias
-            // retains its body. Such exports still bind through the first alias.
+            // retains its body and the first alias did not itself own the
+            // explicit export. A losing export_name definition never lends
+            // its name to a different prevailing alias.
             if !retained_alias && original.is_none() && !o.symbols[si].undefined() && r != (i, si) {
                 continue;
             }

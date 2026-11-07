@@ -167,9 +167,15 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
         };
         // A function imported only through GOT.func has no symbol of its
         // own in the output but, as in wasm-ld, still gets its import info.
+        // A shared-library definition resolves an otherwise weak reference;
+        // the loader must require that definition rather than allow it absent.
         for r in symbols.iter().chain(dynamic_got.keys()) {
             let sym = &objects[r.0].symbols[r.1];
-            if !sym.weak() || !sym.undefined() || strongly_referenced(sym.name) {
+            if !sym.weak()
+                || !sym.undefined()
+                || strongly_referenced(sym.name)
+                || libraries.iter().any(|library| library.exports.contains_key(sym.name))
+            {
                 continue;
             }
             // A non-PIC link stubs weak undefined functions instead.

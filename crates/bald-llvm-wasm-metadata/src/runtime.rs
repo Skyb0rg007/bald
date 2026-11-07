@@ -47,10 +47,7 @@ impl Runtime {
         // Correct all known names, retaining future compiler entries, before
         // deciding which runtime definitions participate in Wasm LTO.
         let symbols = if matches!(triple.split(|&byte| byte == b'-').next(), Some(b"wasm32" | b"wasm64")) {
-            bald_lto_runtime_symbols::runtime_names(triple, Some(symbols.into_iter().map(String::into_bytes).collect()))
-                .into_iter()
-                .map(|name| String::from_utf8(name).expect("runtime names are UTF-8"))
-                .collect()
+            target_names(triple, symbols)
         } else {
             symbols
         };
@@ -112,6 +109,21 @@ unsafe extern "C" fn emit(context: *mut c_void, _kind: u32, data: *const c_char,
         output.values.push(bytes.to_vec());
     }
 }
+fn target_names(triple: &[u8], symbols: Vec<String>) -> Vec<String> {
+    let mut available = bald_lto_runtime_symbols::runtime_names(
+        triple,
+        Some(symbols.iter().map(|name| name.as_bytes().to_vec()).collect()),
+    );
+    // Archive extraction observes LLVM's libcall order. The membership
+    // correction uses a set, so retain the compiler sequence explicitly.
+    let mut ordered: Vec<_> = symbols.into_iter().filter(|name| available.remove(name.as_bytes())).collect();
+    let mut added: Vec<_> =
+        available.into_iter().map(|name| String::from_utf8(name).expect("runtime names are UTF-8")).collect();
+    added.sort_unstable();
+    ordered.extend(added);
+    ordered
+}
+
 fn select(symbols: Vec<String>, used: Option<&[Vec<u8>]>, mut intrinsic: impl FnMut(&[u8]) -> u32) -> Vec<String> {
     let Some(used) = used else {
         return symbols;

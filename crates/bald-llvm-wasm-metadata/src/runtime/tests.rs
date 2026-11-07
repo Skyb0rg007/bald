@@ -132,3 +132,15 @@ fn versioned_runtime_input(name: &[u8], producer: &[u8], version: u32) -> Vec<u8
     }
     bitcode_with_symtab(&table, &strings)
 }
+
+#[test]
+fn target_membership_preserves_compiler_libcall_order() {
+    let supplied: Vec<_> =
+        ["memcpy", "__future_runtime", "memset", "memcpy", "__gnu_f2h_ieee"].into_iter().map(str::to_owned).collect();
+    let corrected = target_names(b"wasm32-unknown-unknown", supplied);
+    assert_eq!(&corrected[..3], ["memcpy", "__future_runtime", "memset"]);
+    assert_eq!(corrected.iter().filter(|name| name.as_str() == "memcpy").count(), 1);
+    assert!(!corrected.iter().any(|name| name == "__gnu_f2h_ieee"));
+    assert!(corrected.iter().any(|name| name == "memmove"));
+    assert!(corrected[3..].windows(2).all(|pair| pair[0] < pair[1]));
+}
