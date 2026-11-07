@@ -9,8 +9,8 @@ use bald_elf_types::{SHF_TLS, STT_NOTYPE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_resolve_types::{
-    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, TLS_PLAIN_REFERENCE, TLS_REFERENCE, intern_alias, lookup_gidx,
-    merge_visibility,
+    Definition, Global, PositionalHistory, RANK_STRONG, RANK_UNDEF, Shard, StrongReference, TLS_PLAIN_REFERENCE,
+    TLS_REFERENCE, intern_alias, lookup_gidx, merge_visibility,
 };
 use bald_version_script::VersionScript;
 
@@ -33,6 +33,7 @@ pub struct SymverInputs<'a, 'link> {
     pub defsym_aliases: &'a [(String, String)],
     pub defsyms: &'a [(String, u64)],
     pub tls_candidates: &'a mut Vec<GlobalId>,
+    pub positional_history: &'a mut Vec<PositionalHistory>,
 }
 
 /// A versioned definition: its global, name, the `@`'s offset, and what
@@ -60,6 +61,7 @@ pub fn fold_versions<'link>(
         defsym_aliases,
         defsyms,
         tls_candidates,
+        positional_history,
     } = inputs;
     let (mut defaults, compat): (Vec<Versioned<'link>>, Vec<Versioned<'link>>) = globals
         .par_iter()
@@ -453,6 +455,16 @@ pub fn fold_versions<'link>(
             };
             let assigned =
                 explicit_names.contains(base) || matches!(globals[target.index()].def, Definition::LinkerDefined);
+            // An unresolved plain spelling has not chosen a version. Folding
+            // it here would let another library's default answer name@VER.
+            if !assigned
+                && !matches!(
+                    globals[target.index()].def,
+                    Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
+                )
+            {
+                continue;
+            }
             if !assigned && (lld_duplicates || matches!(globals[target.index()].visibility, 1 | 2)) {
                 continue;
             }
@@ -471,6 +483,11 @@ pub fn fold_versions<'link>(
             if default || assigned {
                 let source = GlobalId::from_usize_unchecked(source);
                 if let Some(reference) = globals[source.index()].strong_ref {
+                    if !lld_duplicates && let StrongReference::File(file) = reference {
+                        // Keep the original versioned demand before a later
+                        // regular winner redirects its relocations to plain.
+                        positional_history.push(PositionalHistory::Demand { global: source, file });
+                    }
                     globals[target.index()].strong_ref = Some(reference);
                     if let Definition::Dynamic { weak, .. } = &mut globals[target.index()].def {
                         *weak = false;

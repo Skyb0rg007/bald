@@ -364,7 +364,7 @@ pub fn resolve_finish<'link>(
         mut file_globals,
         mut shards,
         mut errors,
-        positional_history,
+        mut positional_history,
         has_common,
         mut undefined,
         mut tls_candidates,
@@ -477,6 +477,7 @@ pub fn resolve_finish<'link>(
                 defsym_aliases,
                 defsyms,
                 tls_candidates: &mut tls_candidates,
+                positional_history: &mut positional_history,
             },
             &mut errors,
         );
