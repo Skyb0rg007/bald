@@ -470,6 +470,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             extracted[member] = position as u32 + 1;
         }
     }
+    let retained_archives = (retained != 0 && !load_at.is_empty()).then(|| loaded_at.clone());
     for (member, at) in load_at {
         loaded_at[member] = loaded_at[member].max(at);
     }
@@ -480,7 +481,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         (files, file_indices) = indexed.into_iter().unzip();
     }
     if retained != 0 {
-        retained::order(&mut files, &mut file_indices, &extracted);
+        retained::order(&mut files, &mut file_indices, &extracted, retained_archives.as_deref().unwrap_or(&loaded_at));
     }
     for (position, (object, &input)) in files.iter_mut().zip(&file_indices).enumerate() {
         if extracted[input] != 0 || load_order.is_some() {

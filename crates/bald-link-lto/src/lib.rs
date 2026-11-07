@@ -673,6 +673,9 @@ pub fn run<'link: 'options, 'options>(
             }
         }
     }
+    if !options.symbols.extraction.ld_lld {
+        bald_lto_symbols::initial_bindings::preserve_definitions(&kept, &claimed, &mut native);
+    }
     let resolutions = build_resolutions(
         &claimed,
         &native,
@@ -816,6 +819,7 @@ pub fn run<'link: 'options, 'options>(
         comdats.as_ref(),
         &claimed,
         |file| plugins[file.plugin].plugin.comdat_keys(file.handle / plugin_count),
+        !options.symbols.extraction.ld_lld,
     )?;
     if options.symbols.extraction.ld_lld && !resolutions.visibility.is_empty() {
         let names: Vec<_> = resolutions

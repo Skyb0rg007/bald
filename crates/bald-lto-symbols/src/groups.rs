@@ -3,7 +3,7 @@ use anyhow::Result;
 use bald_input_parse::parse_object;
 use bald_input_scan::scan_lazy_symbols;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, LazySym, RawInput};
+use bald_input_types::{FileRef, GsymMeta, LazySym, RawInput};
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
 use bald_lto_comdat::{IrInput, NativeInput, Place, Selection};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols};
@@ -135,7 +135,12 @@ pub fn select<'link: 'names, 'names, 'keys>(
     // A single IR file cannot lose to another IR group. For ordinary weak
     // groups keyed by their sole global, symbol resolution already selects
     // the same owner. Neither case needs a second table without native groups.
-    let simple = !objects.iter().any(|file| file.object.comdat_groups.iter().any(|group| group.comdat))
+    let simple = (native.lld
+        || !raw.iter().any(|unit| {
+            matches!(unit, RawInput::Member(member)
+        if !member.meta.first().is_some_and(|meta| meta.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0))
+        }))
+        && !objects.iter().any(|file| file.object.comdat_groups.iter().any(|group| group.comdat))
         && (claimed.len() == 1
             || claimed.iter().all(|file| {
                 keys(file).is_empty()
@@ -162,12 +167,41 @@ pub fn preserve<'link, 'keys>(
     selection: Option<&Selection>,
     claimed: &[ClaimedFile<'_>],
     keys: impl Fn(&ClaimedFile<'_>) -> &'keys [(usize, Vec<u8>)],
+    suppress_late: bool,
 ) -> Result<usize> {
     let Some(selection) = selection else {
         return Ok(0);
     };
     for (index, unit) in raw.iter_mut().enumerate() {
         if generated.contains(&index) {
+            continue;
+        }
+        if suppress_late && let RawInput::Member(member) = unit {
+            if member.meta.first().is_some_and(|meta| meta.flags & GsymMeta::PLAIN_NATIVE_MEMBER != 0) {
+                continue;
+            }
+            // A later plugin rescan must respect groups already claimed by
+            // IR, even when codegen emits their definitions outside a group.
+            if let Some(bytes) = bald_lto_wrap::suppress_groups(member.data, |name: &[u8]| {
+                selection.ir_signature(storage.name_hash().keys(), name)
+            }) {
+                let bytes = storage.retain(bytes).as_slice();
+                let summary = bald_input_scan::scan_member_retained(storage, member.name, bytes)?;
+                let (syms, meta) = crate::retained_catalog(storage, member, summary.symbols, summary.metadata);
+                *unit = storage.with_arena(|arena| {
+                    // SAFETY: all symbol views and bytes belong to link storage.
+                    RawInput::Member(unsafe {
+                        arena.boxed_borrowed(bald_input_types::MemberUnit {
+                            data: bytes,
+                            syms,
+                            meta,
+                            grouped: member.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
+                            read_until: member.read_until.load(std::sync::atomic::Ordering::Relaxed).into(),
+                            ..**member
+                        })
+                    })
+                });
+            }
             continue;
         }
         let RawInput::Object(object) = unit else {

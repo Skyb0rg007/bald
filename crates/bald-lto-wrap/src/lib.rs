@@ -178,6 +178,12 @@ pub fn suppress_definitions_and_groups(
 
 /// Remove late native groups whose signatures already belong to prevailing IR.
 /// Inspect group signatures before reparsing any object or allocating a mask.
+pub fn suppress_groups(data: &[u8], losing: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+    let table = read_sections(data)?;
+    let mask = signature_mask(data, &table, losing)?;
+    discard_groups(data, &mask)
+}
+
 fn signature_mask(data: &[u8], table: &Table, losing: impl Fn(&[u8]) -> bool) -> Option<Vec<bool>> {
     let Table { layout, sections, .. } = table;
     let mut discarded = None;
