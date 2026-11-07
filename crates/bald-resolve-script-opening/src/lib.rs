@@ -2,7 +2,7 @@
 use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
 use bald_resolve_extract_queue::QueueEntry;
-use bald_resolve_extract_types::expressions::Read;
+use bald_resolve_extract_types::expressions::{Provide, Read};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
@@ -56,6 +56,7 @@ fn earlier<T: Ord + Copy>(slot: &mut Option<T>, at: T) {
 }
 struct Provider {
     key: Key,
+    operands: Vec<Key>,
     at: Visit,
     position: usize,
     scan_position: usize,
@@ -77,6 +78,7 @@ pub struct Seed<'table> {
 #[derive(Clone, Copy)]
 pub struct Commands<'a> {
     pub definitions: &'a [(Vec<u8>, usize, bool)],
+    pub values: &'a [Provide],
     pub externs: &'a [Read],
     pub reads: &'a [Read],
     pub positions: &'a [bald_input_script::opening::Position],
@@ -98,7 +100,7 @@ impl State {
         files: &[T],
         lazy: &LazyTable,
         rename: &R,
-        Commands { definitions, externs, reads, positions }: Commands<'_>,
+        Commands { definitions, values, externs, reads, positions }: Commands<'_>,
         roots: impl Iterator<Item = &'roots Name>,
     ) -> Option<Box<Self>> {
         if lazy.order().is_lld()
@@ -119,12 +121,40 @@ impl State {
             undefined: Vec::new(),
             next: 0,
         };
+        let mut operands: FxHashMap<_, Vec<_>> = FxHashMap::default();
+        for value in values.iter().rev().filter(|value| !value.unconditional) {
+            operands.entry((value.name.as_bytes(), value.position)).or_default().push(value);
+        }
         for (index, (name, position, provide)) in definitions.iter().enumerate() {
             if let Some(entry) = lazy.entry_by_name(keys, name) {
                 let descriptor = positions.binary_search_by_key(&index, |p| p.index).ok().map(|at| &positions[at]);
+                let operands = if *provide {
+                    operands
+                        .get_mut(&(name.as_slice(), *position))
+                        .and_then(Vec::pop)
+                        .map(|value| {
+                            value
+                                .reads
+                                .iter()
+                                .map(|read| {
+                                    let key = lazy.entry_by_name(keys, read.name.as_bytes()).map_or_else(
+                                        || Key::Missing(state.names.len()),
+                                        |entry| Key::Table(entry.key()),
+                                    );
+                                    let key = *state.names.entry(read.name.as_bytes().to_vec()).or_insert(key);
+                                    state.facts.ensure(key);
+                                    key
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 state.providers.push(Provider {
                     at: lazy.order().boundary(*position, descriptor.filter(|p| p.group).map(|p| p.start)),
                     key: Key::Table(entry.key()),
+                    operands,
                     position: *position,
                     scan_position: descriptor.map_or(*position, |p| p.start),
                     external: None,
@@ -156,6 +186,7 @@ impl State {
                         .then_some(descriptor.map_or(read.scan_position, |p| p.start)),
                 ),
                 key,
+                operands: Vec::new(),
                 position: read.position,
                 scan_position: descriptor.map_or(read.scan_position, |p| p.start),
                 external: Some(read.name.clone()),
@@ -172,8 +203,11 @@ impl State {
         state.providers.sort_by_key(|p| (p.at, p.position, p.order, p.external.is_none()));
         for (name, position, provide) in definitions {
             if !provide
-                && let Some(entry) = lazy.entry_by_name(keys, name)
-                && let Some(fact) = state.facts.get_mut(&Key::Table(entry.key()))
+                && let Some(key) = lazy
+                    .entry_by_name(keys, name)
+                    .map(|entry| Key::Table(entry.key()))
+                    .or_else(|| state.names.get(name).copied())
+                && let Some(fact) = state.facts.get_mut(&key)
             {
                 // An unconditional assignment at this opening precedes any archive.
                 earlier(&mut fact.definition, position.saturating_sub(1));
@@ -329,7 +363,16 @@ impl State {
                 if !provider.expression && (strong || defined || !weak) && !self.undefined.contains(name) {
                     self.undefined.push(name.clone());
                 }
-            } else if !provider.provide || (strong || weak) && !defined {
+            } else if !provider.provide
+                || (strong || weak)
+                    && !defined
+                    && provider.operands.iter().all(|key| {
+                        let fact = self.facts.get(key).unwrap();
+                        fact.definition.is_some_and(|p| p < provider.position)
+                            || fact.member_definition.is_some_and(|read| read < at)
+                            || self.active.get(key).is_some_and(|&p| p <= provider.position)
+                    })
+            {
                 self.active.entry(provider.key).or_insert(provider.position);
             }
             self.next += 1;

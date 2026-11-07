@@ -14,6 +14,7 @@ use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_seeds::shadows::dso_shadows;
 use bald_resolve_extract_seeds::{FileSeed, activation, collect_eager_seeds};
 use bald_resolve_extract_shadows::DsoShadows;
+use bald_resolve_extract_types::expressions::Provide;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer, eager_inputs};
 use bald_resolve_extract_worklist::{
     CodegenSeeds, HeldReferences, Worklist, apply_definitions, drop_defined_command_line_seeds, held,
@@ -39,11 +40,13 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
     catalog: Option<&mut Option<bald_resolve_extract_demand::DemandCatalog>>,
+    values: Option<&[Provide]>,
 ) -> Result<Selection> {
+    let values = values.unwrap_or_else(|| roots.expressions.map_or(&[], |plan| plan.provides.as_slice()));
     let expanded = bald_resolve_extract_expressions::prepare(files, roots.undefined, roots.expressions, |plan| {
         let mut reading = roots;
         reading.expressions = Some(plan);
-        select_live_inputs(storage, files, reading, pre, None, None, None).map(|selection| selection.live)
+        select_live_inputs(storage, files, reading, pre, None, None, None, Some(values)).map(|selection| selection.live)
     })?;
     let roots = Roots { expressions: expanded.as_ref().or(roots.expressions), ..roots };
     u32::try_from(files.len()).map_err(|e| int_context(e, "linker input count exceeds u32"))?;
@@ -285,6 +288,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         file_seeds: &file_seeds,
         script: bald_resolve_script_opening::Commands {
             definitions,
+            values,
             externs: expressions.map_or(&[], |p| p.externs.as_slice()),
             reads: &reads.tracked,
             positions: expressions.map_or(&[], |p| p.openings.as_slice()),
@@ -429,15 +433,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             activation_scan = activation_scan.as_ref().map(|scan| scan.after_loads(&selected.load_at));
         }
     }
-    if !expression_names.is_empty()
-        && let Some(records) = why
-    {
-        // Referrers keep scan positions; only reports render expression roots as <internal>.
-        for record in &mut records[recorded..] {
-            if expression_names.binary_search(&(record.symbol.as_ptr() as usize)).is_ok() {
-                record.referrer = WhyReferrer::CommandLine;
-            }
-        }
+    if !expression_names.is_empty() {
+        bald_resolve_extract_expressions::report_roots(&expression_names, why, recorded);
     }
     if let Some(catalog) = catalog {
         *catalog = scan.as_ref().map(DemandScan::catalog);

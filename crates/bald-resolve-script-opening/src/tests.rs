@@ -9,6 +9,7 @@ fn tracker(key: Key, at: Visit, external: bool) -> State {
     State {
         providers: vec![Provider {
             key,
+            operands: Vec::new(),
             at,
             position: 1,
             scan_position: 1,
@@ -148,5 +149,21 @@ fn tracked_expression_seeds_observe_already_applied_regular_definitions() {
         expression.providers[0].expression = false;
         assert_eq!(expression.seeds(keys, &table).len(), 1, "explicit EXTERN keeps its independent root policy");
         expression.providers[0].expression = true;
+    }
+}
+
+#[test]
+fn unresolved_or_later_operands_do_not_settle_a_positional_provide() {
+    let order = ScanOrder::new::<LoadedFile<'_>>(&[]);
+    let at = order.boundary(0, None);
+    for definition in [None, Some(0), Some(1)] {
+        let key = Key::Missing(0);
+        let operand = Key::Missing(1);
+        let mut state = tracker(key, at, false);
+        state.facts.ensure(key).reference = Some(0);
+        state.facts.ensure(operand).definition = definition;
+        state.providers[0].operands.push(operand);
+        state.advance(&order, at);
+        assert_eq!(state.active.contains_key(&key), definition == Some(0));
     }
 }

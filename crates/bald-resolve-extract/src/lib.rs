@@ -33,7 +33,7 @@ pub fn select_raw_recorded<'link>(
         return Ok(None);
     }
     let roots = Roots { lto: LtoObjects::default(), ..roots };
-    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, None)?))
+    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, None, None)?))
 }
 /// Return immutable DSO tables for a later fresh query over unchanged libraries.
 pub fn select_raw_recorded_with_catalog<'link>(
@@ -48,7 +48,7 @@ pub fn select_raw_recorded_with_catalog<'link>(
         return Ok(None);
     }
     let roots = Roots { lto: LtoObjects::default(), ..roots };
-    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, Some(catalog))?))
+    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, Some(catalog), None)?))
 }
 /// Select ordinary archive members directly from the expansion table while pipelining parses into the materializer's indexed slots.
 pub fn select_live_raw_pipelined<'link>(
@@ -60,7 +60,7 @@ pub fn select_live_raw_pipelined<'link>(
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Selection> {
     debug_assert!(!files.iter().any(|file| matches!(file, RawInput::Lto(_))));
-    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None)
+    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None)
 }
 /// Select materialized members while optionally pipelining their full parses.
 pub fn select_live_pipelined<'link>(
@@ -71,5 +71,5 @@ pub fn select_live_pipelined<'link>(
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Selection> {
-    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None)
+    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None)
 }
