@@ -13,21 +13,21 @@ impl<'link> Candidates<'link> {
         seen: &FirstSeen,
         index: &FxHashMap<&[u8], Vec<usize>>,
         lookup: impl Fn(&[u8]) -> Option<usize>,
-        (library, boundary): (usize, usize),
+        (library, boundary, referrer_boundary): (usize, usize, usize),
         dso: &SharedObject<'link>,
         slots: &[usize],
     ) -> Self {
         if seen.plugin_reference.is_empty() {
-            Self::of_impl::<false>(seen, index, &lookup, (library, boundary), dso, slots)
+            Self::of_impl::<false>(seen, index, &lookup, (library, boundary, referrer_boundary), dso, slots)
         } else {
-            Self::of_impl::<true>(seen, index, &lookup, (library, boundary), dso, slots)
+            Self::of_impl::<true>(seen, index, &lookup, (library, boundary, referrer_boundary), dso, slots)
         }
     }
     fn of_impl<const PLUGIN: bool>(
         seen: &FirstSeen,
         index: &FxHashMap<&[u8], Vec<usize>>,
         lookup: &impl Fn(&[u8]) -> Option<usize>,
-        (library, boundary): (usize, usize),
+        (library, boundary, referrer_boundary): (usize, usize, usize),
         dso: &SharedObject<'link>,
         slots: &[usize],
     ) -> Self {
@@ -51,7 +51,9 @@ impl<'link> Candidates<'link> {
             for (&name, libraries) in index {
                 // Raw names recover the same Interest slots without replaying wraps.
                 if dso.defs.contains_key(name) && lookup(name).is_some_and(|slot| seen.definition[slot] >= library) {
-                    referrers.extend(libraries.iter().copied().filter(|&other| other < boundary && other != library));
+                    referrers.extend(
+                        libraries.iter().copied().filter(|&other| other < referrer_boundary && other != library),
+                    );
                 }
             }
             referrers
@@ -61,7 +63,7 @@ impl<'link> Candidates<'link> {
                 .filter_map(|(name, _)| index.get(name))
                 .flatten()
                 .copied()
-                .filter(|&other| other < boundary && other != library)
+                .filter(|&other| other < referrer_boundary && other != library)
                 .collect()
         };
         referrers.sort_unstable();

@@ -7,6 +7,9 @@ pub struct Input<'a, T> {
     pub pass: u32,
 }
 impl<'link, T: ExtractionInput<'link>> ExtractionInput<'link> for Input<'_, T> {
+    fn group_input_kept(&self) -> bool {
+        self.visible
+    }
     fn group_event_pass(&self) -> u32 {
         self.pass
     }

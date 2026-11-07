@@ -2,7 +2,7 @@
 use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
 use bald_resolve_extract_chosen::Chosen;
-use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded, at_read_with_kept};
+use bald_resolve_extract_demand::{DemandScan, at_group_read, at_read_with_kept};
 use bald_resolve_extract_seeds::FileSeed;
 use bald_resolve_extract_types::group_input::Input;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
@@ -70,19 +70,24 @@ impl Libraries {
             return false;
         };
         let mut changed = false;
-        for (input, file) in files.iter().enumerate() {
-            if self.passes[input].is_some() || !file.grouped() {
-                continue;
-            }
-            let rank = lazy.order().read(input).group_pass().0;
-            let last = visits
-                .iter()
-                .filter(|visit| visit.group_pass().0 == rank)
-                .map(|visit| visit.group_pass().1)
-                .max()
-                .unwrap_or(0)
-                + 1;
-            for pass in 1..=last {
+        let last_pass = visits.iter().map(|visit| visit.group_pass().1).max().unwrap_or(0) + 1;
+        // Publish first reads across the whole group before considering its rescan.
+        for pass in 0..=last_pass {
+            for (input, file) in files.iter().enumerate() {
+                if self.passes[input].is_some() || !file.grouped() {
+                    continue;
+                }
+                let rank = lazy.order().read(input).group_pass().0;
+                let last = visits
+                    .iter()
+                    .filter(|visit| visit.group_pass().0 == rank)
+                    .map(|visit| visit.group_pass().1)
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                if pass > last {
+                    continue;
+                }
                 let at = lazy.order().read(input).with_group_pass(pass);
                 let mut before: Vec<_> = live
                     .iter()
@@ -98,12 +103,12 @@ impl Libraries {
                     before[index] &= view.visible && !matches!(files[index].extraction_view(), ExtractionView::Dso(_));
                 }
                 views[input].visible = true;
+                views[input].pass = pass;
                 let scan = self.scan.as_deref_mut().unwrap();
                 scan.as_mut().unwrap().prepare_group_query(&before);
-                if as_needed_libraries_demanded(keys, &views, &[input], &before, scan)[0] {
+                if at_group_read(keys, &views, input, &before, scan) {
                     self.passes[input] = Some(pass);
                     changed = true;
-                    break;
                 }
             }
         }

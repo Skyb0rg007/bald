@@ -71,7 +71,7 @@ pub fn collect<'link, T: ExtractionInput<'link> + Sync, R: Fn(&[u8]) -> Option<&
                     }
                 }
             }
-            ExtractionView::Dso(dso) if dso.as_needed => {}
+            ExtractionView::Dso(dso) if dso.as_needed && !file.group_input_kept() => {}
             ExtractionView::Dso(dso) => {
                 for reference in &dso.refs {
                     add(

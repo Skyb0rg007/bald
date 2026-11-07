@@ -1,9 +1,4 @@
 //! GNU --as-needed retention with cached first-read facts and DT_NEEDED-aware DSO references.
-
-use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::Arc;
-
 use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
 use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
@@ -12,7 +7,9 @@ use bald_resolve_extract_types::demand::{Kind as DemandKind, plugin_references};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::name_confirm;
-
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 mod preparation;
 use bald_resolve_demand_state::candidates::Candidates;
 use bald_resolve_demand_state::catalog::Names;
@@ -55,6 +52,23 @@ pub fn at_read_with_kept<'link, T: ExtractionInput<'link>>(
 ) -> bool {
     let mut demand = Demand::new(keys, files, live, cache, false);
     demand.prior_kept = (!kept.is_empty()).then_some((library, kept));
+    demand.evaluate(&[library], Some(cache));
+    demand.known.get(&library).copied().unwrap_or(false)
+}
+/// Reconsider one conditional DSO at a specific chronological group visit.
+pub fn at_group_read<'link, T: ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    files: &[T],
+    library: usize,
+    live: &[bool],
+    cache: &mut Option<DemandScan>,
+) -> bool {
+    let mut demand = Demand::new(keys, files, live, cache, files[library].group_event_pass() != 0);
+    for (index, file) in files.iter().enumerate() {
+        if index != library && file.group_input_kept() && matches!(file.extraction_view(), ExtractionView::Dso(_)) {
+            demand.known.insert(index, true);
+        }
+    }
     demand.evaluate(&[library], Some(cache));
     demand.known.get(&library).copied().unwrap_or(false)
 }
@@ -325,7 +339,6 @@ impl DemandScan {
     }
     fn update<'a, 'link: 'a, T: ExtractionInput<'link>>(&mut self, demand: &Demand<'a, T>) {
         let limit = self.scanned.len();
-        // Identical liveness masks produce no hits and leave every cached fact unchanged.
         if limit <= demand.files.len() && self.scanned == demand.live[..limit] {
             return;
         }
@@ -408,7 +421,6 @@ impl DemandScan {
     ) {
         scan_summary::<PLUGIN>(syms, meta, &self.interest, hits);
     }
-
     pub fn absorb(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>, live: &[bool], rescan: bool) {
         self.merge(hits);
         let limit = self.scanned.len();
@@ -575,6 +587,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         }
         let boundaries: Vec<usize> = asked.iter().map(|&library| self.boundary(library)).collect();
         let keys = self.name_hash_keys;
+        let plugin_boundary = self.plugin_rescan.as_ref().map(|p| p.boundary);
         let referrers = self.strong_referrers();
         let candidates: Vec<Option<Candidates<'link>>> = {
             use rayon::prelude::*;
@@ -585,7 +598,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                         &scan.seen,
                         referrers,
                         |name| scan.interest.find(name_confirm(keys, name), name.len()),
-                        (library, boundary),
+                        (library, boundary, plugin_boundary.unwrap_or(boundary)),
                         dso,
                         slots,
                     ))
@@ -645,12 +658,19 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             .collect()
     }
     fn shared_before(&self, library: usize) -> impl Iterator<Item = (usize, &'a SharedObject<'link>)> {
-        let end = self.shared.partition_point(|&index| index < library);
         let files = self.files;
-        self.shared[..end].iter().filter_map(move |&index| match files[index].extraction_view() {
-            ExtractionView::Dso(dso) => Some((index, dso)),
-            ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
-        })
+        let pass = files[library].group_event_pass();
+        let rank = files[library].rank();
+        let end = if pass == 0 { self.shared.partition_point(|&index| index < library) } else { self.shared.len() };
+        self.shared[..end]
+            .iter()
+            .filter(move |&&index| {
+                index < library || pass != 0 && files[index].rank() == rank && files[index].group_event_pass() < pass
+            })
+            .filter_map(move |&index| match files[index].extraction_view() {
+                ExtractionView::Dso(dso) => Some((index, dso)),
+                ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
+            })
     }
     fn shared_definition_before(&mut self, library: usize, name: &[u8]) -> bool {
         // Resolve this name's preceding providers even if extraction never queried them.

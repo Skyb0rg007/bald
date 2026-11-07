@@ -14,6 +14,10 @@ pub enum ExtractionView<'a, 'link> {
 }
 
 pub trait ExtractionInput<'link>: Sync {
+    /// A chronological replay has already retained this conditional input.
+    fn group_input_kept(&self) -> bool {
+        false
+    }
     /// The earliest group pass in which a conditional input publishes events.
     fn group_event_pass(&self) -> u32 {
         0
