@@ -13,7 +13,9 @@ use bald_wasm_select::select::{definitions, select_comdats};
 use hashbrown::{HashMap, HashSet};
 #[derive(Default)]
 pub struct Runtime {
-    libcalls: Option<std::vec::IntoIter<String>>,
+    libcalls: Option<std::vec::IntoIter<usize>>,
+    /// Runtime extraction roots, replayed after inputs and before generated code.
+    pub selected_roots: Vec<usize>,
     pub needed: HashSet<usize>,
 }
 pub enum Action {
@@ -81,19 +83,32 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
             .iter()
             .enumerate()
             .any(|(i, member)| !extraction.is_selected(i) && bald_llvm_lto::is_bitcode(member.bytes));
-        runtime.libcalls = Some(if pending { lto.runtime_libcalls(None)? } else { Vec::new() }.into_iter());
+        let mut candidates: Vec<_> = if pending { lto.runtime_libcalls(None)? } else { Vec::new() }
+            .into_iter()
+            .filter_map(|name| {
+                let id = names.find(&name)?;
+                extraction
+                    .first_unselected_provider(&id)
+                    .is_some_and(|i| bald_llvm_lto::is_bitcode(lazy[i].bytes))
+                    .then_some((name, id))
+            })
+            .collect();
+        // LLD 23 visits its runtime-name set lexically. Sort only names
+        // backed by lazy IR, without interning the other compiler libcalls.
+        candidates.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        runtime.libcalls = Some(candidates.into_iter().map(|(_, id)| id).collect::<Vec<_>>().into_iter());
     }
-    // Visit runtime names in LLVM order, resolving each extracted member
+    // Visit runtime candidates in LLD order, resolving each extracted member
     // before considering the next name: it can define several libcalls.
     // Native and already defined providers retain ordinary archive rules.
-    for name in runtime.libcalls.as_mut().unwrap() {
-        let id = names.intern(&name);
+    for id in runtime.libcalls.as_mut().unwrap() {
         if !native.is_defined(id)
             && !lto.has_extraction_definition(id)
-            && !shared_definitions.contains_key(&name)
+            && !shared_definitions.contains_key(names.get(id))
             && extraction.first_unselected_provider(&id).is_some_and(|i| bald_llvm_lto::is_bitcode(lazy[i].bytes))
         {
             runtime.needed.insert(id);
+            runtime.selected_roots.push(id);
             return Ok(Action::SelectMore);
         }
     }

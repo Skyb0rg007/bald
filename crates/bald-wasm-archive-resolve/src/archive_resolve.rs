@@ -388,6 +388,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     selected_for: &selected_for,
                     lto: &lto,
                     shared: (&shared_definitions, &library_positions),
+                    runtime_roots: &runtime.selected_roots,
                     wrapped: &wraps.wrapped,
                 });
                 if !order.unselected.is_empty() {
@@ -492,6 +493,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         first_definitions: &mut first_definitions,
                         unselected: &mut unselected,
                         unreached: &mut unreached,
+                        runtime_roots: &runtime.selected_roots,
                         wrapped: &wraps.wrapped,
                     })
                     && let Some(slots) = &mut retained_definitions
@@ -589,6 +591,7 @@ struct Reorder<'x, 'a> {
     unselected: &'x mut Vec<(usize, usize)>,
     /// Set to Order::unreached, whose objects are deactivated.
     unreached: &'x mut Vec<usize>,
+    runtime_roots: &'x [usize],
     wrapped: &'x [String],
 }
 /// Names shared libraries define, each with the first library to define it,
@@ -610,6 +613,7 @@ struct Sources<'x, 'a> {
     selected_for: &'x [Option<usize>],
     lto: &'x bald_wasm_lto::lto::Lto<'a>,
     shared: Shared<'x>,
+    runtime_roots: &'x [usize],
     wrapped: &'x [String],
 }
 /// Replay wasm-ld's load order, with `generated` LTO objects last.
@@ -629,6 +633,7 @@ fn replay(sources: &Sources<'_, '_>, generated: &[usize], mut spelled: Option<&m
         selected_for,
         lto,
         shared,
+        runtime_roots,
         wrapped,
     } = sources;
     // Replay post-input roots before wrapping, in wasm-ld order.
@@ -647,7 +652,11 @@ fn replay(sources: &Sources<'_, '_>, generated: &[usize], mut spelled: Option<&m
     let wrapped: Vec<_> =
         wrapped.iter().flat_map(|name| [format!("__real_{name}"), format!("__wrap_{name}")]).collect();
     roots.extend(wrapped.iter().map(String::as_str));
-    let roots: Vec<_> = roots.into_iter().filter_map(|name| names.find(name)).collect();
+    let mut roots: Vec<_> = roots.into_iter().filter_map(|name| names.find(name)).collect();
+    // Speculative runtime IR is loaded before codegen discovers references.
+    // Replay those roots here so all definitions in their selected members
+    // precede generated references to sibling libcalls.
+    roots.extend_from_slice(runtime_roots);
     // Bitcode symbols in libLTO's order; names nothing else spells cannot
     // extract a member. `spelled` collects bitcode definitions of such names,
     // given IDs after the interned ones, when asked.
@@ -754,6 +763,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         first_definitions,
         unselected,
         unreached,
+        runtime_roots,
         wrapped,
     } = input;
     let order = replay(
@@ -772,6 +782,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
             selected_for,
             lto,
             shared,
+            runtime_roots,
             wrapped,
         },
         &lto.generated,
