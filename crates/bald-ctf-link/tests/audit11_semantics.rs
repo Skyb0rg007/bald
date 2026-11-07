@@ -258,3 +258,69 @@ fn nominal_typedefs_count_only_source_occurrences_for_ordinary_name_majorities()
     assert_eq!(parent.types[target.0 as usize - 1].name, b"short");
     assert_eq!(parent.objects.len(), 4);
 }
+
+#[test]
+fn conflicting_function_prototypes_vote_before_parent_eligibility_and_keep_first_on_ties() {
+    for (private_shapes, named, parent_has_f) in [
+        (vec![true, true, false], true, false),
+        (vec![false, true, true], true, false),
+        (vec![true, false], true, false),
+        (vec![false, true], true, true),
+        (vec![true, false, false], true, true),
+        (vec![true, false], false, true),
+        (vec![false, true], false, true),
+    ] {
+        let inputs = private_shapes
+            .iter()
+            .enumerate()
+            .map(|(index, &private)| {
+                unit(
+                    format!("u{index}").as_bytes(),
+                    Dictionary {
+                        types: vec![
+                            ty(b"int", Kind::Integer { size: 4, encoding: 0x0100_0020 }),
+                            ty(
+                                b"e",
+                                Kind::Enum {
+                                    size: 4,
+                                    values: vec![Enumerator {
+                                        name: if private { b"A".to_vec() } else { b"C".to_vec() },
+                                        value: 8,
+                                    }],
+                                },
+                            ),
+                            ty(
+                                if named { b"f" } else { b"" },
+                                Kind::Function {
+                                    returns: TypeId(if private { 2 } else { 1 }),
+                                    args: vec![],
+                                    variadic: false,
+                                },
+                            ),
+                        ],
+                        functions: vec![Binding { name: b"f".to_vec(), ty: TypeId(3) }],
+                        ..Dictionary::default()
+                    },
+                )
+            })
+            .collect();
+        let output = merge(inputs, Limits::default()).unwrap();
+        assert_eq!(
+            output.entries[0].dictionary.functions.iter().any(|binding| binding.name == b"f"),
+            parent_has_f,
+            "prototype privacy order {private_shapes:?}"
+        );
+        for (index, &private) in private_shapes.iter().enumerate() {
+            let child = output
+                .entries
+                .iter()
+                .find(|entry| entry.dictionary.cu_name == format!("u{index}").as_bytes())
+                .expect("conflicting enum keeps its source child");
+            assert_eq!(
+                child.dictionary.functions.iter().any(|binding| binding.name == b"f"),
+                private || !parent_has_f,
+                "prototype privacy order {private_shapes:?}, unit {index}"
+            );
+        }
+    }
+}

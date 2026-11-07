@@ -41,7 +41,17 @@ pub fn binding_conflicts<'a>(
                         )
                     })
                 };
-                if score(shape) > score(*first) {
+                // Prototype popularity is chosen before checking whether its
+                // type may live in the parent. A private winner does not make
+                // a less popular public prototype eligible to replace it.
+                let candidate = score(shape);
+                let incumbent = score(*first);
+                let prefer = if shape.0 == 1 && first.0 == 1 && (candidate.1 != 0 || incumbent.1 != 0) {
+                    candidate.1 > incumbent.1
+                } else {
+                    candidate > incumbent
+                };
+                if prefer {
                     *first = shape;
                 }
                 conflicts.insert(binding.name.clone(), *first);
