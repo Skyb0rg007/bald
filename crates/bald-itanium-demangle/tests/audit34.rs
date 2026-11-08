@@ -518,3 +518,42 @@ fn llvm_cp_is_the_call_operator() {
 fn llvm_argument_pack_is_not_a_parameter_type() {
     assert_eq!(demangle_llvm(b"_Z1fJiv"), None);
 }
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's `parseExpr` only honours `gs` on `new`/`delete` and
+/// unresolved names; on any other expression it is dropped:
+/// `_Z1fIiEvDTgsplLi1ELi2EE` is `void f<int>(decltype(1 + 2))`.
+/// Repro: bald prints `::1 + 2`, `::static_cast<int*>(fp)`, `::-fp`.
+/// Offending function: `unary` (`gs`) in crates/bald-itanium-demangle/src/llvm_expr.rs.
+#[test]
+fn llvm_global_scope_prefix_only_on_new_delete_and_names() {
+    llvm_cases(&[
+        ("_Z1fIiEvDTgsplLi1ELi2EE", "void f<int>(decltype(1 + 2))"),
+        ("_Z1fIiEvDTgsscPifp_E", "void f<int>(decltype(static_cast<int*>(fp)))"),
+        ("_Z1fIiEvDTgsngfp_E", "void f<int>(decltype(-fp))"),
+        ("_Z1fIiEvDTgsclfp_EE", "void f<int>(decltype(fp()))"),
+    ]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's `parseFunctionType` skips every `v` among a function
+/// type's parameters: `_Z1fPFiviE` is `f(int (*)(int))`.
+/// Repro: bald prints `int (*)(void, int)`.
+/// Offending function: function-type parsing in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_function_types_skip_void_parameters() {
+    llvm_cases(&[("_Z1fPFiviE", "f(int (*)(int))"), ("_Z1fPFvvvE", "f(void (*)())")]);
+}
+
+/// Severity: wrong-output (malformed input). Same root cause as
+/// `llvm_qualifiers_on_qualified_template_args_repeat` (A34-DEMANGLE-09).
+/// Reference: LLVM prints each mangled qualifier, `_Z1fKKi` is
+/// `f(int const const)`.
+/// Repro: bald merges them (`f(int const)`).
+/// Offending function: qualifier printing in LLVM mode
+/// (crates/bald-itanium-demangle-print/src/lib.rs).
+#[test]
+fn llvm_repeated_qualifiers_repeat() {
+    llvm_cases(&[("_Z1fKKi", "f(int const const)"), ("_Z1fPrri", "f(int restrict restrict*)")]);
+}

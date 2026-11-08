@@ -118,7 +118,12 @@ fn unary(p: &mut Printer<'_, '_>, id: Id) {
         return;
     }
     if op_code == "gs" {
-        p.s("::");
+        // LLVM keeps `::` only on new, delete and names.
+        let expression = matches!(p.kind(value), Kind::Unary | Kind::Binary | Kind::Trinary);
+        let inner = p.left(value).map_or("", |op| code(p, op));
+        if !expression || matches!(inner, "nw" | "na" | "dl" | "da") {
+            p.s("::");
+        }
         p.comp(Some(value));
         return;
     }
