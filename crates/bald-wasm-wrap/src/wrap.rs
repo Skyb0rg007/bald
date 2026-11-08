@@ -200,6 +200,8 @@ pub fn apply<'a>(
         };
         ensure!(objects[target.0].symbols[target.1].kind == 0, "wrapper is not a function: {wrapper}");
         let real = storage.retain(format!("__real_{name}")).as_str();
+        let original_rank = objects[original.0].symbol_ranks.get(original.1).copied().unwrap_or(usize::MAX);
+        rename_ranks.insert(real, original_rank);
         let wrapper = storage.retain(wrapper).as_str();
         let mut alias = objects[original.0].symbols[original.1].clone();
         alias.name = real;
@@ -240,6 +242,12 @@ pub fn apply<'a>(
                     *rank = rename_ranks[s.name];
                 }
                 s.name = wrapper;
+            } else if !s.local()
+                && let Some(&rank) = rename_ranks.get(s.name)
+            {
+                if let Some(slot) = object.symbol_ranks.get_mut(si) {
+                    *slot = rank;
+                }
             }
         }
     }

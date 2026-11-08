@@ -245,4 +245,26 @@ fn wrapped_definition_after_its_real_reference_keeps_its_first_seen_export_order
     assert_eq!(reference, ["__wasm_call_ctors", "__wrap_fn", "helper", "fn", "go"], "reference export order");
     let bald = export_names(&wasm_link(false, &args, &dir.join("bald.wasm")));
     assert_eq!(bald, reference, "the wrapped definition is exported in its own first-seen slot");
+    for flags in [
+        vec!["--experimental-pic", "-shared", "--wrap=fn"],
+        vec!["--no-entry", "--export-all", "--wrap=fn"],
+        vec!["--no-entry", "--export-dynamic", "--wrap=fn"],
+    ] {
+        for reverse in [false, true] {
+            let inputs = if reverse { [&lib, &wrap] } else { [&wrap, &lib] };
+            let args: Vec<_> = flags.iter().map(OsStr::new).chain(inputs.iter().map(|p| p.as_os_str())).collect();
+            let reference = export_names(&wasm_link(true, &args, &dir.join("reference-control.wasm")));
+            let mut previous = None;
+            for threads in ["--threads=1", "--threads=4"] {
+                let mut args = args.clone();
+                args.push(OsStr::new(threads));
+                let bytes = wasm_link(false, &args, &dir.join("control.wasm"));
+                assert_eq!(export_names(&bytes), reference, "{flags:?}, reverse={reverse}");
+                if let Some(previous) = &previous {
+                    assert_eq!(&bytes, previous);
+                }
+                previous = Some(bytes);
+            }
+        }
+    }
 }
