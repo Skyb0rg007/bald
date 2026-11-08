@@ -210,7 +210,15 @@ fn image_version(source: &str, line: usize, tokens: &[Token], gnu: bool) -> Resu
     let version = version.to_str().with_context(|| format!("{source}:{line}: invalid VERSION"))?;
     let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
     let parse = |part: &str| {
-        let value = if gnu { part.parse::<u16>().ok() } else { bald_args_spelling::numbers::decimal_version(part) };
+        // GNU: a DIGITS token (`[0-9][0-9a-fA-Fx]*`) read by strtoul(s, 0, 0).
+        let value = if gnu {
+            part.starts_with(|c: char| c.is_ascii_digit())
+                .then(|| gnu_number(part.as_bytes()))
+                .flatten()
+                .map(|v| v as u16)
+        } else {
+            bald_args_spelling::numbers::decimal_version(part)
+        };
         value.with_context(|| format!("{source}:{line}: invalid VERSION `{version}`"))
     };
     Ok((parse(major)?, parse(minor)?))

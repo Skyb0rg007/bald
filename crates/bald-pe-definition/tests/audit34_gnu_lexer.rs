@@ -45,3 +45,24 @@ fn a34_args_11_gnu_identifiers_end_at_bytes_def_lex_skips() {
         assert_eq!(gnu_names(text), expected, "{text:?}");
     }
 }
+
+/// Severity: wrong-output (a .def file GNU ld accepts is rejected).
+/// Reference: GNU ld's deffilep.y reads `VERSION NUMBER '.' NUMBER`, where a
+/// NUMBER is a DIGITS token (`[0-9][0-9a-fA-Fx]*`) converted by
+/// `strtoul (s, 0, 0)`: `VERSION 0x10.0x2`, `VERSION 70000.1` and
+/// `VERSION 1a.2` all link with `i686-w64-mingw32-ld -shared g.o t.def`
+/// (GNU ld 2.42; binutils 2.44 deffilep.y has the same rules).
+/// Repro: bald (`-m i386pe`) fails "t.def:1: invalid VERSION `0x10.0x2`".
+/// Offender: bald-pe-definition/src/lib.rs image_version(), which reads a
+/// GNU component as a decimal u16.
+#[test]
+fn a34_args_12_gnu_version_numbers_are_strtoul_digits() {
+    for (text, expected) in [("VERSION 0x10.0x2\n", (16, 2)), ("VERSION 010.011\n", (8, 9)), ("VERSION 1a.2\n", (1, 2))]
+    {
+        let definition = parse_module_definition("t.def", text.as_bytes(), true)
+            .unwrap_or_else(|error| panic!("{text:?}: {error:#}"));
+        assert_eq!(definition.image_version, Some(expected), "{text:?}");
+    }
+    assert!(parse_module_definition("t.def", b"VERSION 70000.1\n", true).is_ok());
+    assert!(parse_module_definition("t.def", b"VERSION a.1\n", true).is_err());
+}
