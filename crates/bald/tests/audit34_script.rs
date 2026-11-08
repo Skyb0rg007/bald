@@ -29,6 +29,25 @@ impl Case {
         std::fs::write(self.dir.join(name), text).unwrap();
     }
 
+    /// Assemble `source` into `a.o`, replacing the default object.
+    fn assemble(&self, source: &str) {
+        self.write("a.s", source);
+        let out = Command::new("as").args(["a.s", "-o", "a.o"]).current_dir(&self.dir).output().unwrap();
+        assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// The first PT_LOAD's offset, vaddr, paddr, filesz and memsz.
+    fn first_load(&self) -> Vec<u64> {
+        let out = Command::new("readelf").args(["-lW", "out"]).current_dir(&self.dir).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let load = text.lines().find(|line| line.trim_start().starts_with("LOAD")).unwrap_or_else(|| panic!("{text}"));
+        load.split_whitespace()
+            .skip(1)
+            .take(5)
+            .map(|field| u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap())
+            .collect()
+    }
+
     /// Link `a.o` with bald run as `ld` or `ld.lld`, then return `nm` lines.
     fn link(&self, linker: &str, args: &[&str]) -> String {
         let out = Command::new(self.dir.join(linker))
@@ -284,4 +303,31 @@ fn gnu_filehdr_only_load_spans_the_program_headers() {
         .map(|field| u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap())
         .collect();
     assert_eq!(fields, [0, 0, 0, 0xb0, 0xb0], "offset, vaddr, paddr, filesz, memsz:\n{text}");
+}
+
+/// Severity: wrong-output (file bytes inside the segment become zeros).
+/// Rule: LLD sizes a segment from its first and last member sections:
+/// `p_filesz = last->offset - first->offset`, plus `last->size` unless
+/// `last` is NOBITS (Writer.cpp `setPhdrs`). Whatever lies between them in
+/// the file, including a section of another segment or `:NONE`, is covered.
+/// Repro: `PHDRS { a PT_LOAD; } SECTIONS { . = 0x1000; .text :a .rodata :a
+/// .data : { *(.data) } :NONE .bss :a }` with 1-byte .text, 8-byte .rodata and
+/// .data, 16-byte .bss -> ld.lld 18/23: filesz 0x11 (to .bss's offset 0x1011),
+/// memsz 0x21; bald as ld.lld: filesz 0x9, so `.data`'s bytes are not mapped
+/// from the file. GNU ld gives 0x9 (bald's GNU mode agrees).
+/// Offender: `bald-layout-script-phdr/src/lib.rs` file extent (`file_end`
+/// from the members' own non-NOBITS ends) for the LLD personality.
+#[test]
+fn lld_phdrs_filesz_runs_to_the_last_member_offset() {
+    let case = Case::new();
+    case.assemble(
+        ".text\n.globl _start\n_start: ret\n.section .rodata,\"a\"\n.quad 1\n.data\n.quad 2\n.bss\n.zero 16\n",
+    );
+    case.write(
+        "nobits.ld",
+        "PHDRS { a PT_LOAD; }\nSECTIONS { . = 0x1000; .text : { *(.text) } :a .rodata : { *(.rodata) } :a \
+         .data : { *(.data) } :NONE .bss : { *(.bss) } :a }\n",
+    );
+    case.link("ld.lld", &["-T", "nobits.ld"]);
+    assert_eq!(case.first_load(), [0x1000, 0x1000, 0x1000, 0x11, 0x21], "offset, vaddr, paddr, filesz, memsz");
 }
