@@ -191,6 +191,25 @@ fn gnu_post_plugin_rescan_weak_reference_skips_a_later_member_of_the_same_archiv
     }
     case.link("bald", "bald.out", &args);
     assert_eq!(case.run("bald.out"), "ctor g\nL:h\n", "h.o follows g.o in libA.a: the rescan leaves it out");
+    case.ar("libBefore.a", &["h.o", "g.o"]);
+    case.ar("libAfter.a", &["g.o", "h.o"]);
+    case.ar("libH.a", &["h.o"]);
+    case.ar("libG.a", &["g.o"]);
+    for (libraries, expected) in [
+        (vec!["-lBefore", "-lL"], "ctor g\nctor h\nA:h\n"),
+        (vec!["-lAfter", "-lL"], "ctor g\nL:h\n"),
+        (vec!["-Wl,--start-group", "-lH", "-lG", "-Wl,--end-group", "-lL"], "ctor g\nctor h\nA:h\n"),
+        (vec!["-Wl,--start-group", "-lG", "-lH", "-Wl,--end-group", "-lL"], "ctor g\nL:h\n"),
+    ] {
+        let mut args = vec!["-no-pie", "-flto", "m.o", "-L."];
+        args.extend(libraries);
+        if case.reference() {
+            case.link("ref", "control-ref", &args);
+            assert_eq!(case.run("control-ref"), expected, "{args:?}");
+        }
+        case.link("bald", "control", &args);
+        assert_eq!(case.run("control"), expected, "{args:?}");
+    }
 }
 
 /// The common inputs of the weak-hook cases: `libL.so` defines `h` and `k`,

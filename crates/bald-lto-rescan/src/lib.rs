@@ -16,18 +16,19 @@ pub fn weak_member_references<'link>(
     let positions: FxHashMap<_, _> = inputs
         .iter()
         .enumerate()
-        .filter_map(
-            |(index, input)| {
-                if let RawInput::Object(object) = input { Some((object.name, index)) } else { None }
-            },
-        )
+        .filter_map(|(index, input)| {
+            if let RawInput::Object(object) = input { Some(((object.name, object.origin.rank()), index)) } else { None }
+        })
         .collect();
     let mut weak = FxHashMap::default();
     for (index, input) in inputs.iter().enumerate() {
         if let RawInput::Dso(dso) = input {
             for (&name, &(file, rank)) in native_weak {
-                if positions.get(file).is_some_and(|&at| at < index) && dso.definition(name).is_some() {
-                    weak.insert(name, rank);
+                if let Some(&at) = positions.get(&(file, rank))
+                    && at < index
+                    && dso.definition(name).is_some()
+                {
+                    weak.insert(name, (rank, at));
                 }
             }
         }
@@ -36,13 +37,13 @@ pub fn weak_member_references<'link>(
         return Vec::new();
     }
     let mut wanted = FxHashSet::default();
-    for input in inputs {
+    for (index, input) in inputs.iter().enumerate() {
         if let RawInput::Member(member) = input
             && member.read_until.load(std::sync::atomic::Ordering::Relaxed) == u32::MAX
         {
             for symbol in member.syms {
                 if let LazySym::StrongDef(name) | LazySym::Def(name) | LazySym::Common(name) = symbol
-                    && weak.get(name).is_some_and(|&rank| member.rank <= rank)
+                    && weak.get(name).is_some_and(|&(rank, at)| member.rank <= rank && index < at)
                 {
                     wanted.insert(*name);
                 }
