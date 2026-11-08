@@ -55,7 +55,7 @@ fn unclaimed_copy_storage_is_inside_script_bss() {
         Command::new(t.path("ld.lld")).arg("-shared").arg(library).arg("-o").arg(t.path("lib.so")).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     for common in ["", "*(COMMON)"] {
-        std::fs::write(t.path("s.ld"), format!("SECTIONS {{ . = 0x400000 + SIZEOF_HEADERS; .text : {{ *(.text) }} . = ALIGN(0x1000); .bss : {{ *(.bss) {common} }} }}")).unwrap();
+        std::fs::write(t.path("s.ld"), format!("SECTIONS {{ . = 0x400000 + SIZEOF_HEADERS; .text : {{ *(.text) }} .dynamic ALIGN(0x1000) : {{ *(.dynamic) }} .bss ALIGN(0x1000) : {{ *(.bss) {common} }} }}")).unwrap();
         let out = Command::new(t.path("ld.lld"))
             .args(["--no-fork", "-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-T"])
             .arg(t.path("s.ld"))

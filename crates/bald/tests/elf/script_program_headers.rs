@@ -111,8 +111,8 @@ fn script_without_room_for_headers_writes_no_null_program_header() {
     let script = write_file(
         &t,
         "s.ld",
-        "SECTIONS { . = 0x10000; .text : { *(.text) } .rodata : { *(.rodata) }\n\
-         .data : { *(.data) } }\n",
+        "SECTIONS { . = 0x10000; .rodata : { *(.rodata) } .text ALIGN(0x1000) : { *(.text) }\n\
+         .dynamic ALIGN(0x1000) : { *(.dynamic) } .data ALIGN(0x1000) : { *(.data) } }\n",
     );
     let script = script.to_str().unwrap();
     let have_gnu = system_ld().is_some();

@@ -43,15 +43,39 @@ class Options(unittest.TestCase):
 
     def test_F131_output_mode_pairs_and_triples(self):
         require_gnu_ld(self)
+        # GNU can retain -r's builtin header layout after -no-pie. A
+        # header-covering fallback keeps mode comparisons meaningful there.
+        layout = self.d / 'modes.ld'
+        layout.write_text('PHDRS { header PT_PHDR PHDRS; interp PT_INTERP; '
+                          'load PT_LOAD FILEHDR PHDRS; dynamic PT_DYNAMIC; } '
+                          'SECTIONS { . = SIZEOF_HEADERS; '
+                          '.interp : { *(.interp) } :load :interp '
+                          '.text : { *(.text*) } :load '
+                          '.data : { *(.data*) } :load '
+                          '.dynamic : { *(.dynamic) } :load :dynamic '
+                          '.bss : { *(.bss*) } :load }')
         opts = ['-shared', '-pie', '-no-pie', '-static', '-r']
         for n in (2, 3):
             for flags in itertools.product(opts, repeat=n):
                 for ref, own in [('ld', self.d/'ld'), (reference_lld('ld.lld'), self.d/'ld.lld')]:
                     results = []
+                    reference_error = ''
                     for i, linker in enumerate((ref, own)):
                         out = self.d / f'out{i}'
-                        p = self.run_tool([linker, '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', *flags, 'a.o', '-o', out], ok=False)
+                        p = self.run_tool([linker, '--dynamic-linker=/lib64/ld-linux-x86-64.so.2',
+                                           *flags, 'a.o', '-o', out], ok=False)
+                        if i == 0:
+                            reference_error = p.stderr
                         results.append((p.returncode == 0, self.elf(out) if p.returncode == 0 else None))
+                    if 'PHDR segment not covered by LOAD segment' in reference_error:
+                        # Retest both linkers with explicit headers. Ordinary
+                        # cases retain their default-layout interpreter checks.
+                        results = []
+                        for i, linker in enumerate((ref, own)):
+                            out = self.d / f'out{i}'
+                            p = self.run_tool([linker, '--dynamic-linker=/lib64/ld-linux-x86-64.so.2',
+                                               '-T', layout, *flags, 'a.o', '-o', out], ok=False)
+                            results.append((p.returncode == 0, self.elf(out) if p.returncode == 0 else None))
                     self.assertEqual(*results, f'{ref}: {flags}')
 
     def test_F133_strip_discard_symbols_and_relocation_targets(self):

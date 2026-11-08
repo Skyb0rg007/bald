@@ -160,15 +160,15 @@ pub fn scan_prepare(
     let mut export_node = bald_version_script::ExportNodes::default();
     let mut explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)> = FxHashMap::default();
     if shared || export_dynamic || list_only_exports {
-        // Capture version use even for suppressed definitions in this export walk.
+        // Named nodes retain hidden uses; anonymous executable scripts do not.
         let nonexported_versions = std::sync::Mutex::new(Vec::new());
         // Some(None) means classification already proved the name unversioned.
         let remember_nonexported = |index: usize, global: &Global, parsed: Option<Option<(&[u8], bool)>>| {
-            // Inputs without parse-time `@` flags need no cold version-name reads.
             let unversioned_input =
                 matches!(global.def, Definition::Section(origin) if !files[origin.file.index()].versioned_globals);
             if !global.version_alias
                 && !unversioned_input
+                && (shared || lld_exports || version_script.is_none_or(|s| s.has_named_version()))
                 && !matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
                 && let Some((version, default)) = parsed.unwrap_or_else(|| split_symver(global.name).1)
             {

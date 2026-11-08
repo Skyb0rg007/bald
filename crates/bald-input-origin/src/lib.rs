@@ -152,9 +152,16 @@ impl Source<'_> {
     /// bytes, which selectors match: never the display spelling or the
     /// link's encoding of a non-UTF-8 name.
     pub fn with_native_parts<R>(self, f: impl FnOnce(&[u8], Option<&[u8]>) -> R) -> R {
+        self.with_selector_parts::<false, R>(f)
+    }
+    /// GNU qualifies thin members by the path opened relative to their archive.
+    pub fn with_gnu_selector_parts<R>(self, f: impl FnOnce(&[u8], Option<&[u8]>) -> R) -> R {
+        self.with_selector_parts::<true, R>(f)
+    }
+    fn with_selector_parts<const GNU: bool, R>(self, f: impl FnOnce(&[u8], Option<&[u8]>) -> R) -> R {
         if let Some(native) = self.origin.native(self.name) {
             let (archive, member) = native.parts();
-            return f(archive, member);
+            return f(archive, if GNU { native.gnu_thin_name.as_deref().or(member) } else { member });
         }
         let (archive, member) = self.origin.file_names(self.name);
         let member = member.map(bald_input_file_name::decode);

@@ -170,17 +170,19 @@ fn provide_identity_is_preserved_in_section_bodies_and_partial_links() {
     let loader = loader(&t);
     let lld = t.path("ld.lld");
     make_file_link(bald_executable(), &lld).unwrap();
+    // Full layouts keep read-only, executable and writable pages distinct so
+    // glibc can load either personality while these assertions exercise symbols.
     for (script, expected) in [
         (
-            "SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) alias = value; PROVIDE(alias = missing); } }",
+            "SECTIONS { . = SIZEOF_HEADERS; .text ALIGN(0x1000) : { *(.text) } .dynamic ALIGN(0x1000) : { *(.dynamic) } .data ALIGN(0x1000) : { *(.data) alias = value; PROVIDE(alias = missing); } }",
             None,
         ),
         (
-            "SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) PROVIDE(alias = value); PROVIDE(alias = missing); } }",
+            "SECTIONS { . = SIZEOF_HEADERS; .text ALIGN(0x1000) : { *(.text) } .dynamic ALIGN(0x1000) : { *(.dynamic) } .data ALIGN(0x1000) : { *(.data) PROVIDE(alias = value); PROVIDE(alias = missing); } }",
             None,
         ),
         (
-            "SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) alias = ABSOLUTE(0x12345); PROVIDE(alias = missing); } }",
+            "SECTIONS { . = SIZEOF_HEADERS; .text ALIGN(0x1000) : { *(.text) } .dynamic ALIGN(0x1000) : { *(.dynamic) } .data ALIGN(0x1000) : { *(.data) alias = ABSOLUTE(0x12345); PROVIDE(alias = missing); } }",
             Some("0x12345"),
         ),
     ] {
@@ -223,7 +225,7 @@ fn absolute_values_in_section_bodies_do_not_acquire_relative_relocations() {
     make_file_link(bald_executable(), &lld).unwrap();
     for script in [
         "SECTIONS { .extra : { alias = ABSOLUTE(0x12345); BYTE(0) } } INSERT AFTER .data;",
-        "SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) alias = ABSOLUTE(0x12345); } }",
+        "SECTIONS { . = SIZEOF_HEADERS; .text ALIGN(0x1000) : { *(.text) } .dynamic ALIGN(0x1000) : { *(.dynamic) } .data ALIGN(0x1000) : { *(.data) alias = ABSOLUTE(0x12345); } }",
     ] {
         std::fs::write(t.path("symbols.ld"), script).unwrap();
         for linker in [bald_executable(), lld.clone()] {

@@ -187,7 +187,7 @@ impl FilePattern {
         if let Self::Lld(pattern) = self {
             return pattern.matches(file);
         }
-        file.with_native_parts(|archive, member| match self {
+        file.with_gnu_selector_parts(|archive, member| match self {
             Self::Name(pattern) => {
                 ((member.is_none() || EXCLUDE || !pattern.is_wildcard()) && matches_name(pattern, archive))
                     || member.is_some_and(|member| matches_name(pattern, member))

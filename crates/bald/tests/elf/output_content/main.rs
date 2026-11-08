@@ -165,9 +165,8 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
     }
     let flags = sections(&so).into_iter().find(|row| row.0 == ".dynamic").unwrap().2;
     assert_eq!(flags, "A");
-    // A lazily bound library with a PLT and no startup files has nothing
-    // left for RELRO: its `.got.plt` stays writable, so it gets no
-    // PT_GNU_RELRO (as in lld).
+    // GNU protects the reserved GOTPLT prefix, while lazy binding's jump
+    // slots stay outside RELRO even when `.dynamic` is read-only.
     let caller = source(&t, "caller.c", "int get(void); int twice(void) { return get() * 2; }\n");
     let lazy = gcc_ok(
         &t,
@@ -185,7 +184,15 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
         "libcaller.so",
     );
     let headers = readelf_stdout(&["-lW"], &lazy);
-    assert!(!headers.contains("GNU_RELRO"), "{headers}");
+    let relro = headers.lines().find(|line| line.trim_start().starts_with("GNU_RELRO")).unwrap();
+    let fields: Vec<_> = relro.split_whitespace().collect();
+    let start = u64::from_str_radix(fields[2].trim_start_matches("0x"), 16).unwrap();
+    let size = u64::from_str_radix(fields[5].trim_start_matches("0x"), 16).unwrap();
+    assert_eq!(size, 3 * 8, "{headers}");
+    for relocation in readelf_stdout(&["-rW"], &lazy).lines().filter(|line| line.contains("JUMP_SLOT")) {
+        let address = u64::from_str_radix(relocation.split_whitespace().next().unwrap(), 16).unwrap();
+        assert!(!(start..start + size).contains(&address), "{relocation}: {headers}");
+    }
     let user = source(
         &t,
         "user.c",
