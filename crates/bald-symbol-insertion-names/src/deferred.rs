@@ -68,47 +68,53 @@ impl<'a> Insertions<'a> {
         push_names(&mut self.parts, start..self.names.len(), 0);
     }
     pub fn materialize(&mut self, storage: &'a LinkStorage) {
-        for source in std::mem::take(&mut self.deferred) {
+        use rayon::prelude::*;
+        // Each source's names are its own; build them in parallel and keep
+        // them in source order.
+        let built: Vec<_> = std::mem::take(&mut self.deferred)
+            .into_par_iter()
+            .with_max_len(1)
+            .filter_map(|source| source_names(storage, source))
+            .collect();
+        self.names.reserve(built.iter().map(|(names, _)| names.len()).sum());
+        for (names, rows) in built {
             let start = self.names.len();
-            let rows = match source {
-                Source::Opaque(..) => continue,
-                Source::Archive(position, name) => {
-                    self.names.extend(
-                        storage
-                            .archive_symbols(name)
-                            .into_iter()
-                            .flatten()
-                            .map(|name| (position, name, Insertion::Lazy, None)),
-                    );
-                    0
-                }
-                Source::Symbols(position, symbols, metadata, lazy) => {
-                    for (index, symbol) in symbols.iter().enumerate() {
-                        let (name, undefined, weak) = match symbol {
-                            LazySym::Def(name) => (*name, false, true),
-                            LazySym::StrongDef(name) | LazySym::Common(name) => (*name, false, false),
-                            LazySym::StrongUndef(name) => (*name, true, false),
-                            LazySym::WeakUndef(name) => (*name, true, true),
-                        };
-                        if lazy && undefined {
-                            continue;
-                        }
-                        let meta = (metadata.len() == symbols.len()).then(|| &metadata[index]);
-                        self.names.push((
-                            position,
-                            name,
-                            if lazy { Insertion::Lazy } else { kind(undefined, weak) },
-                            meta,
-                        ));
-                    }
-                    if metadata.len() == symbols.len() { metadata.as_ptr() as usize } else { 0 }
-                }
-            };
+            self.names.extend(names);
             push_names(&mut self.parts, start..self.names.len(), rows);
         }
         self.parts.sort_by_key(|part| match part {
             Part::Object(position, _) => *position,
             Part::Names(range, _) => self.names[range.start].0,
         });
+    }
+}
+
+/// One source's names and their metadata rows' address (0 unless one member's).
+fn source_names<'a>(storage: &'a LinkStorage, source: Source<'a>) -> Option<(Vec<Name<'a>>, usize)> {
+    match source {
+        Source::Opaque(..) => None,
+        Source::Archive(position, name) => Some((
+            (storage.archive_symbols(name).into_iter().flatten())
+                .map(|name| (position, name, Insertion::Lazy, None))
+                .collect(),
+            0,
+        )),
+        Source::Symbols(position, symbols, metadata, lazy) => {
+            let mut names = Vec::with_capacity(symbols.len());
+            for (index, symbol) in symbols.iter().enumerate() {
+                let (name, undefined, weak) = match symbol {
+                    LazySym::Def(name) => (*name, false, true),
+                    LazySym::StrongDef(name) | LazySym::Common(name) => (*name, false, false),
+                    LazySym::StrongUndef(name) => (*name, true, false),
+                    LazySym::WeakUndef(name) => (*name, true, true),
+                };
+                if lazy && undefined {
+                    continue;
+                }
+                let meta = (metadata.len() == symbols.len()).then(|| &metadata[index]);
+                names.push((position, name, if lazy { Insertion::Lazy } else { kind(undefined, weak) }, meta));
+            }
+            Some((names, if metadata.len() == symbols.len() { metadata.as_ptr() as usize } else { 0 }))
+        }
     }
 }
