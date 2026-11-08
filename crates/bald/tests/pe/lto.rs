@@ -513,8 +513,9 @@ fn forced_duplicate_native_comdats_link_beside_bitcode() {
         let output = link.arg(force).args([&entry, &first, &second]).output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{force}: {stderr}");
-        // Both spellings retain this invocation's MSVC warning policy.
-        assert!(stderr.contains("duplicate COMDAT `dup` in"), "{force}: {stderr}");
+        // /FORCE:MULTIPLE warns; GNU --allow-multiple-definition is quiet.
+        // Both retain the first body, checked by the executable below.
+        assert_eq!(stderr.contains("duplicate COMDAT `dup` in"), force.starts_with('/'), "{force}: {stderr}");
         if let Some(mut runner) = pe_command(&t.path("app.exe")) {
             assert_eq!(runner.output().unwrap().status.code(), Some(1), "{force}");
         }

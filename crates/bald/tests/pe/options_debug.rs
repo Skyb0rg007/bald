@@ -871,8 +871,11 @@ fn incremental_pdb_patches_replace_overlong_publics() {
         let pdb = t.path(&format!("{name}.pdb"));
         let mut command = bald("start", &t.path(&format!("{name}.exe")));
         command.args(["-m", "i386pep"]).arg(format!("--pdb={}", pdb.display())).arg(object).env_remove("BALD_CACHE");
-        if incremental {
-            command.arg("--incremental");
+        // Compare the same reserved geometry. A non-incremental GNU image
+        // can omit empty .data/.bss and their synthetic boundary publics.
+        command.arg("--incremental");
+        if !incremental {
+            command.env("BALD_CACHE", "0");
         }
         run(&mut command);
         let dump = pdbutil(&["dump", "--publics"], &pdb);

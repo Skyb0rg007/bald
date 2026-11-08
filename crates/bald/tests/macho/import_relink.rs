@@ -360,6 +360,7 @@ fn imported_weak_definitions_keep_coalescing_metadata_across_patches() {
                 let (fresh, _) = link(&object, false);
                 assert!(stats.contains("patch-link"), "{key}: {stats}");
                 assert_eq!(ordinal(&cached, "_value"), if flat { 254 } else { 1 });
+                assert_eq!(ordinal(&cached, "_value"), ordinal(&fresh, "_value"));
                 let actual = weak_metadata(&cached);
                 assert_eq!(actual, weak_metadata(&fresh), "{key}: {stats}");
                 assert_ne!(actual.0 & 0x10000, 0, "{key} must bind to weak definition");

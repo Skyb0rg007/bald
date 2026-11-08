@@ -1793,7 +1793,11 @@ fn re_placed_objects_may_add_imports() {
          int helper(void){return 42+(GetCurrentThreadId()!=0)+(RtlGetCurrentProcessorNumber()<4096)\
          +(GetCurrentProcessId()==0);}",
     );
-    assert_patched(&link(&t, &object, &extra), "new slot imports and DLL");
+    let new_dll = link(&t, &object, &extra);
+    // The cached placement does not authenticate a new DLL's LLD discovery
+    // position. Fall back safely while retaining fast edits within a DLL.
+    assert!(stderr(&new_dll).contains("a new LLD DLL group has no authenticated discovery order"));
+    assert!(!stderr(&new_dll).contains(" pe-replace:"));
     assert_exit(&t, 44);
     assert_pdb_matches(&t);
     let imports = readobj(&["--coff-imports"], &t.path("app.exe"));
@@ -1882,7 +1886,16 @@ fn re_placed_imports_get_the_thunk_records_of_a_fresh_link() {
     ] {
         helper(body);
         let out = link_replacing(&t, &object, &extra);
-        assert!(stderr(&out).contains(" pe-replace:"), "{what}: {}", stderr(&out));
+        if what.contains("new DLL") {
+            assert!(
+                stderr(&out).contains("a new LLD DLL group has no authenticated discovery order"),
+                "{what}: {}",
+                stderr(&out)
+            );
+            assert!(!stderr(&out).contains(" pe-replace:"), "{what}: {}", stderr(&out));
+        } else {
+            assert!(stderr(&out).contains(" pe-replace:"), "{what}: {}", stderr(&out));
+        }
         scratch(&t);
         let thunks = pdb_thunks(&t.path("app.pdb"));
         assert_eq!(thunks, pdb_thunks(&t.path("scratch.pdb")), "{what}");

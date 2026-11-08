@@ -615,6 +615,8 @@ pub fn patch(
         exports.as_deref(),
         &strengths,
         &weak_imports,
+        &flat_providers,
+        &uses,
     )?;
     phase("patch-linkedit");
     let signature = bald_macho_incr_sign::sign(&file, &image, &mut overlay, &tail)?;

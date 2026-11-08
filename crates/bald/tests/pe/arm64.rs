@@ -2,9 +2,9 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
-    P, arm64_veneer_target, bald, coff_relocation_offset, first_pointer_in, has, header_field, hex, lld_link,
-    pe_data_directory, pe_section, pe_section_bytes, read_at_rva, read_u32, readobj, run, run_arm64_pe_payload,
-    run_arm64_pe_payload_on_macos, run_err, tools,
+    P, arm64_veneer_target, bald, bald_msvc, coff_relocation_offset, first_pointer_in, has, header_field, hex,
+    lld_link, pe_data_directory, pe_section, pe_section_bytes, read_at_rva, read_u32, readobj, run,
+    run_arm64_pe_payload, run_arm64_pe_payload_on_macos, run_err, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,6 +13,14 @@ use std::process::Command;
 fn link_lld_machine(t: &P, out: &str, machine: &str, inputs: &[&Path]) -> PathBuf {
     let exe = t.path(out);
     run(lld_link("entry", &exe).arg(format!("/machine:{machine}")).args(inputs));
+    exe
+}
+
+/// Compare like personalities: GNU PE also emits constructor/destructor
+/// boundary contributions, which change section indices and .rdata bytes.
+fn link_bald_machine(t: &P, out: &str, machine: &str, inputs: &[&Path]) -> PathBuf {
+    let exe = t.path(out);
+    run(bald_msvc("entry", &exe).arg(format!("/machine:{machine}")).args(inputs));
     exe
 }
 
@@ -77,7 +85,7 @@ fn grouped_section_contributions_are_lexically_ordered() {
         // stable input order within one same-name block.
         let late = t.cc_target(target, &format!("group_late_{tag}.s"), late);
         let early = t.cc_target(target, &format!("group_early_{tag}.s"), early);
-        let bald = t.link_bald(&format!("grouped_{tag}.exe"), "entry", &[&late, &early]);
+        let bald = link_bald_machine(&t, &format!("grouped_{tag}.exe"), machine, &[&late, &early]);
         let lld = link_lld_machine(&t, &format!("grouped_{tag}_lld.exe"), machine, &[&late, &early]);
         let bald_data = pe_section_bytes(&bald, b".rdata");
         let lld_data = pe_section_bytes(&lld, b".rdata");
@@ -106,7 +114,7 @@ fn allocated_section_relative_relocations_match_lld() {
              .data\n.space 0x234\n.globl target\ntarget:\n.long 0\n\
              .globl reloc_values\nreloc_values:\n.secidx target\n.secrel32 target\n",
         );
-        let bald = t.link_bald(&format!("section_pair_{tag}.exe"), "entry", &[&object]);
+        let bald = link_bald_machine(&t, &format!("section_pair_{tag}.exe"), machine, &[&object]);
         let lld = link_lld_machine(&t, &format!("section_pair_{tag}_lld.exe"), machine, &[&object]);
 
         let bald_data = pe_section_bytes(&bald, b".data");
