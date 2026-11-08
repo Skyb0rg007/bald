@@ -13,6 +13,7 @@ bald-input-load = { path = "../bald-input-load" }
 bald-lto-profile = { path = "../bald-lto-profile" }
 bald-sha256 = { path = "../bald-sha256" }
 anyhow.workspace = true
+rustc-hash.workspace = true
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
 bald-llvm-lto-adapter = { path = "../bald-llvm-lto-adapter" }
 

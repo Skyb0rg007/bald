@@ -1,5 +1,29 @@
 //! Native archive demand follows the bitcode file's serialized linker-symbol order.
 use bald_llvm_irsymtab::SymbolKind;
+use bald_llvm_lto_types::ModuleMetadata;
+use rustc_hash::FxHashSet;
+
+pub struct Bindings {
+    pub weak: Vec<FxHashSet<Vec<u8>>>,
+    pub strong: FxHashSet<Vec<u8>>,
+}
+/// Collect original IR strength before codegen turns interposable probe
+/// definitions into COFF weak externals with private fallback COMDATs.
+pub fn bindings<'a>(modules: impl Iterator<Item = anyhow::Result<&'a ModuleMetadata>>) -> anyhow::Result<Bindings> {
+    let mut result = Bindings { weak: Vec::new(), strong: FxHashSet::default() };
+    for module in modules {
+        let mut weak = FxHashSet::default();
+        for (name, flags) in &module?.symbols {
+            if flags & 0x700 == 0x300 && flags & 0x4000 == 0 {
+                weak.insert(name.clone());
+            } else if flags & 0x700 == 0x100 || flags & 0x700 == 0x300 && flags & 0x4000 != 0 {
+                result.strong.insert(name.clone());
+            }
+        }
+        result.weak.push(weak);
+    }
+    Ok(result)
+}
 
 /// Supported tables contain global linker names with target decoration applied.
 /// Fall back to LLVM reconstruction when this reader cannot interpret the table.
