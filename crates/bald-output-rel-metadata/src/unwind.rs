@@ -99,11 +99,12 @@ pub fn bytes<'a>(
     if deletions.total(id) == 0 {
         return Ok(bytes);
     }
+    let section_deletions = deletions.section(id).expect("nonempty EH deletions");
     for entry in records_in(data, object.big_endian) {
         let Entry::Record(record) = entry? else {
             continue;
         };
-        if !record.is_fde() || deletions.deleted_at(id, record.offset() as u64) {
+        if !record.is_fde() || section_deletions.erased(record.offset() as u64) {
             continue;
         }
         let old_cie = (record.id_offset() as u64).checked_sub(record.id()).context("invalid FDE CIE reference")?;
