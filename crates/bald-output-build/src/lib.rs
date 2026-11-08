@@ -798,5 +798,11 @@ pub fn record_folded_comdats(
 
 /// GNU aligns compressed sections for their ELF compression header; LLD uses one.
 pub fn compressed_alignment(lld: bool, elf32: bool) -> u64 {
-    if lld { 1 } else if elf32 { 4 } else { 8 }
+    if lld {
+        1
+    } else if elf32 {
+        4
+    } else {
+        8
+    }
 }
