@@ -123,7 +123,9 @@ impl<'link> ReadOrder<'link> {
                     .then_some((fresh_orders[slot], index))
             })
             .collect();
-        fresh.sort_unstable_by_key(|&(order, _)| order);
+        // GNU rescans an archive's map in member order, independently of
+        // the order in which generated/native undefined names were queued.
+        fresh.sort_unstable_by_key(|&(_, index)| index);
         for (_, index) in fresh {
             let id = archive[index].expect("fresh archive member");
             let anchor = tails[id].unwrap_or(run_tails[preceding[index]]);
@@ -202,7 +204,7 @@ mod tests {
             source("tail.so", 0, 4),
         ];
         let h = history(&s, &[true, true, false, false, true, true], &[0, 1, 2, 3, 2, 3]);
-        assert_eq!(h.placements(&s, &[0, 0, 2, 1, 0, 0]), [1, 2, 4, 3, 5, 6]);
+        assert_eq!(h.placements(&s, &[0, 0, 2, 1, 0, 0]), [1, 2, 3, 4, 5, 6]);
     }
     #[test]
     fn read_ranks_and_exact_buffers_survive_groups_and_repeated_names() {

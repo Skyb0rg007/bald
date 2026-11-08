@@ -68,14 +68,25 @@ pub fn omit_root_ir_references<'link>(
             .chain(roots.expressions.into_iter().flat_map(|plan| &plan.externs).map(|read| read.name.as_bytes()))
             .collect();
         for (index, unit) in raw.iter().enumerate() {
-            if live[index]
-                && let RawInput::Object(object) = unit
-            {
-                for symbol in &object.symbols[object.first_global..] {
-                    if !symbol.is_undef() {
-                        names.remove(object.sym_name(symbol));
+            if !live[index] {
+                continue;
+            }
+            match unit {
+                RawInput::Object(object) => {
+                    for symbol in &object.symbols[object.first_global..] {
+                        if !symbol.is_undef() {
+                            names.remove(object.sym_name(symbol));
+                        }
                     }
                 }
+                RawInput::Member(member) => {
+                    for symbol in member.syms {
+                        if let LazySym::StrongDef(name) | LazySym::Def(name) | LazySym::Common(name) = symbol {
+                            names.remove(name);
+                        }
+                    }
+                }
+                RawInput::Lto(_) | RawInput::Dso(_) => {}
             }
         }
         if !names.is_empty() {
