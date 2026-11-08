@@ -422,6 +422,7 @@ fn maps_demangle_symbol_names_by_default() {
 /// Offending function: `bald_macho_map::render_map`
 /// (crates/bald-macho-map/src/lib.rs), which pushes common symbols with
 /// file index 0 although `CommonSymbol::object` names the owner.
+/// Status: fixed (unit test crates/bald-macho-map/tests/audit34.rs).
 #[test]
 fn macho_map_attributes_commons_to_their_object() {
     if !have("clang") {

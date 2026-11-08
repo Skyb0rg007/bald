@@ -170,10 +170,11 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
     common_order.sort_unstable_by_key(|symbol| symbol.address);
     for (index, symbol) in common_order.iter().enumerate() {
         let end = common_order.get(index + 1).map_or(common_end, |next| next.address);
+        // File indices start at 1 for objects; 0 is the linker itself.
         syms.push((
             symbol.address,
             end.saturating_sub(symbol.address),
-            0,
+            symbol.object + 1,
             String::from_utf8_lossy(&names[symbol.name]).into_owned(),
         ));
     }
