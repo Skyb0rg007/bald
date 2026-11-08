@@ -239,3 +239,62 @@ fn gnu_dot_assignments_reading_later_symbols_settle_like_gnu() {
     case.link("ld", &[]);
     assert_eq!(symbol(&case, "end_sym"), 0x1018);
 }
+
+/// Severity: wrong-output.
+/// Rule (GNU ld 2.42, ldlang.c `lang_add_section` / `size_input_section`):
+/// `SUBALIGN(n)` overrides the alignment of each *input* section when it is
+/// placed, but the output section's own alignment was already raised to the
+/// inputs' natural alignments when they were added, and is raised again to
+/// `n`; so it is `max(n, natural)`. ld.lld instead replaces it with `n`.
+/// Repro (`ld -T t.ld a.o`): `SECTIONS { . = 0x1001; .text : { *(.text) } .a :
+/// SUBALIGN(1) { *(.a) *(.b) } .c : { *(.c) } }` with `.a` 1 byte (align 1)
+/// and `.b` 8 bytes (align 8): GNU puts `.a` at 0x1008 with sh_addralign 8,
+/// the `.b` input packed at 0x1009, and `.c` at 0x1011; bald's GNU mode uses
+/// LLD's rule (`.a` at 0x1002, align 1, `.c` at 0x100b). ld.lld mode is right
+/// (0x1002).
+/// Offender: crates/bald-layout-script-walk/src/walker.rs `place_vma`
+/// (`header_alignment(inputs.linker_made, subalign, true)` passes `lld =
+/// true` in both personalities; `header_align` already implements GNU's
+/// `max(subalign, natural)` for `lld = false`).
+#[test]
+fn gnu_subalign_keeps_the_output_sections_natural_alignment() {
+    let case = Case::new(
+        BASE,
+        "SECTIONS { . = 0x1001; .text : { *(.text) } .a : SUBALIGN(1) { *(.a) *(.b) } .c : { *(.c) } }\n",
+    );
+    case.link("ld.lld", &[]);
+    assert_eq!(case.section_address(".a"), 0x1002, "ld.lld control");
+    case.link("ld", &[]);
+    assert_eq!(case.section_address(".a"), 0x1008, "{}", case.readelf("-SW"));
+    assert_eq!(case.section_address(".c"), 0x1011);
+}
+
+/// Severity: wrong-output (load address).
+/// Rule (ld.lld 23, `LinkerScript::assignOffsets`): `state->lmaOffset` is
+/// reset to 0 for a section with neither `AT()` nor `AT>` when the previous
+/// section had an `AT>` region (`!prevLMARegionIsDefault`), and that
+/// includes the zero-size `.data`/`.bss` orphans `as` always emits; a
+/// PT_LOAD's first section then fixes the offset for the sections after
+/// it. Repro (ld.lld -T): `MEMORY { rom (rx) : ORIGIN = 0x10000, LENGTH =
+/// 0x10000 ram (rw) : ORIGIN = 0x80000, LENGTH = 0x10000 } SECTIONS { .text
+/// : { *(.text) } > rom .o1 : { *(.b) } > ram AT> rom .o2 : { *(.c) } > ram
+/// l2 = LOADADDR(.o2); }` with `.b` "aw" (8 bytes) and `.c` "awx": the empty
+/// `.data`/`.bss` orphans land between `.o1` and `.o2`, and LLD gives
+/// `LOADADDR(.o2)` = 0x80008 (= VMA; p_paddr likewise). bald keeps `.o1`'s
+/// rom offset: 0x10009. With `.data`/`.bss` named in `.o1` both agree
+/// (0x80018 shape), as does `.c` "aw" (orphans then follow `.o2`).
+/// Offender: ld.lld LMA history in crates/bald-layout-script-output/src/pass.rs
+/// / bald-layout-script-walk (empty orphans do not reset the inherited
+/// VMA->LMA offset). Incomplete repair of F2054 (which covered empty
+/// descriptions, not empty orphans).
+#[test]
+fn lld_empty_orphans_reset_the_inherited_load_offset() {
+    let case = Case::new(
+        ".text\n.globl _start\n_start: nop\n.section .b,\"aw\"\n.quad 0xbb\n.section .c,\"awx\"\n.byte 0xcc\n",
+        "MEMORY { rom (rx) : ORIGIN = 0x10000, LENGTH = 0x10000  ram (rw) : ORIGIN = 0x80000, LENGTH = 0x10000 }\n\
+         SECTIONS { .text : { *(.text) } > rom .o1 : { *(.b) } > ram AT> rom .o2 : { *(.c) } > ram l2 = LOADADDR(.o2); }\n",
+    );
+    case.link("ld.lld", &[]);
+    assert_eq!(symbol(&case, "l2"), 0x80008);
+    assert!(case.loads().iter().any(|load| load[1] == 0x80008 && load[2] == 0x80008), "{:x?}", case.loads());
+}
