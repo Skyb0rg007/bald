@@ -21,6 +21,18 @@ const RANK_WEAK: u8 = 1;
 const RANK_COMMON: u8 = 2;
 const RANK_STRONG: u8 = 3;
 
+/// GNU's default-version definition also owns the plain linker name.
+fn lookup_name(name: &[u8], lld: bool) -> &[u8] {
+    if !lld
+        && name.contains(&b'@')
+        && let Some(at) = name.windows(2).position(|pair| pair == b"@@")
+    {
+        &name[..at]
+    } else {
+        name
+    }
+}
+
 fn ir_rank(symbol: &PluginSym) -> Option<u8> {
     match symbol.kind {
         LDPK_DEF => Some(RANK_STRONG),
@@ -287,21 +299,21 @@ fn settle(
             let Some(rank) = ir_rank(symbol) else {
                 continue;
             };
-            let Some(&(current_claim, current_index)) = best.get(symbol.name.as_slice()) else {
-                best.insert(&symbol.name, (claim, index));
+            let name = lookup_name(&symbol.name, options.lld);
+            let Some(&(current_claim, current_index)) = best.get(name) else {
+                best.insert(name, (claim, index));
                 continue;
             };
-            if let Some(history) = unique_ir.get_mut(symbol.name.as_slice()) {
+            if let Some(history) = unique_ir.get_mut(name) {
                 history.push((claim, index));
-            } else if native.unique_history.contains_key(symbol.name.as_slice())
-                || native.definitions.get(symbol.name.as_slice()).is_some_and(|d| d.unique)
+            } else if native.unique_history.contains_key(name) || native.definitions.get(name).is_some_and(|d| d.unique)
             {
-                unique_ir.insert(&symbol.name, vec![(current_claim, current_index), (claim, index)]);
+                unique_ir.insert(name, vec![(current_claim, current_index), (claim, index)]);
             }
             let current = &claimed[current_claim].symbols[current_index];
             let current_rank = ir_rank(current).unwrap_or(0);
             if rank > current_rank || rank == RANK_COMMON && current_rank == RANK_COMMON && symbol.size > current.size {
-                best.insert(&symbol.name, (claim, index));
+                best.insert(name, (claim, index));
             } else if rank == RANK_STRONG && current_rank == RANK_STRONG && !options.allow_multiple_definitions {
                 bald_args_diagnostics::report_duplicate(
                     options.duplicate_warnings,
@@ -318,7 +330,7 @@ fn settle(
                 && (rank != RANK_COMMON || symbol.size == current.size)
                 && first(claim, current_claim)
             {
-                best.insert(&symbol.name, (claim, index));
+                best.insert(name, (claim, index));
             }
         }
     }
@@ -488,7 +500,7 @@ pub fn build_resolutions(
             if !options.lld
                 && (options.allow_multiple_definitions || options.duplicate_warnings.is_some())
                 && symbol.kind == LDPK_DEF
-                && winners.get(symbol.name.as_slice()) != Some(&Winner::Ir(claim, index))
+                && winners.get(lookup_name(&symbol.name, options.lld)) != Some(&Winner::Ir(claim, index))
                 && !options.comdats.is_some_and(|groups| groups.ir_lost(claim, index))
             {
                 continue;
@@ -534,7 +546,8 @@ fn resolve_one(
         return LDPR_PREEMPTED_REG;
     }
     let name = symbol.name.as_slice();
-    let winner = winners.get(name).copied();
+    let lookup = lookup_name(name, options.lld);
+    let winner = winners.get(lookup).copied();
     if options.lld
         && matches!(symbol.kind, LDPK_UNDEF | LDPK_WEAKUNDEF)
         && (native.redefined.contains(name) || native.absolute.contains(name))
@@ -544,11 +557,11 @@ fn resolve_one(
     match symbol.kind {
         LDPK_UNDEF | LDPK_WEAKUNDEF => match winner {
             Some(Winner::Native) => LDPR_RESOLVED_EXEC,
-            None if native.redefined.contains(name) => LDPR_RESOLVED_EXEC,
+            None if native.redefined.contains(lookup) => LDPR_RESOLVED_EXEC,
             Some(Winner::Ir(owner, _)) if claimed[owner].plugin != claimed[claim].plugin => LDPR_RESOLVED_EXEC,
             Some(Winner::Ir(..)) => LDPR_RESOLVED_IR,
-            None if native.definitions.contains_key(name) => LDPR_RESOLVED_EXEC,
-            None if native.dynamic.contains(name) => LDPR_RESOLVED_DYN,
+            None if native.definitions.contains_key(lookup) => LDPR_RESOLVED_EXEC,
+            None if native.dynamic.contains(lookup) => LDPR_RESOLVED_DYN,
             None => LDPR_UNDEF,
         },
         LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON => match winner {
@@ -567,13 +580,13 @@ fn resolve_one(
                     && !matches!(visibility.get(name).copied().unwrap_or(symbol.visibility), 1 | 2)
                     && options.version_script.is_none_or(|script| script.classify(name).is_some());
                 if options.preserve_all
-                    || native.references.contains(name)
-                    || native.definitions.contains_key(name)
+                    || native.references.contains(lookup)
+                    || native.definitions.contains_key(lookup)
                     // LLD treats an explicit export as visible to regular
                     // objects, even for omittable linkonce_odr definitions.
                     || (options.lld
                         && exportable
-                        && (native.dynamic.contains(name)
+                        && (native.dynamic.contains(lookup)
                             || options.dynamic_list.is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
                 {
                     LDPR_PREVAILING_DEF
@@ -615,7 +628,7 @@ pub fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>], lld: bool) -> Refer
             }
         })
         .filter(|symbol| [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON].contains(&symbol.kind))
-        .map(|symbol| symbol.name.as_slice())
+        .map(|symbol| lookup_name(&symbol.name, lld))
         .collect();
     let mut seen = FxHashSet::default();
     let references: Vec<&[u8]> = (symbols())
@@ -625,7 +638,7 @@ pub fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>], lld: bool) -> Refer
     if let Some(original) = &mut original {
         original.weak_undefined.retain(|name| !seen.contains(name.as_slice()));
     }
-    let undefined = (references.iter().copied()).filter(|name| !defined.contains(name)).collect();
+    let undefined = (references.iter().copied()).filter(|name| !defined.contains(lookup_name(name, lld))).collect();
     (references, undefined, original)
 }
 
