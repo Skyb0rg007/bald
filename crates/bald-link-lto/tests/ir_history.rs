@@ -121,9 +121,13 @@ fn post_codegen_selection_keeps_original_ir_barriers_and_independent_helper_dema
                         RawInput::Object(generated),
                     ];
                     let facts = if weak_ir {
-                        IrFacts { definitions: vec![], weak_undefined: vec![b"target".to_vec()] }
+                        IrFacts { definitions: vec![], weak_undefined: vec![b"target".to_vec()], ..Default::default() }
                     } else {
-                        IrFacts { definitions: vec![(b"target".to_vec(), 0)], weak_undefined: vec![] }
+                        IrFacts {
+                            definitions: vec![(b"target".to_vec(), 0)],
+                            weak_undefined: vec![],
+                            ..Default::default()
+                        }
                     };
                     let selected = select_live_raw_pipelined(
                         &storage,

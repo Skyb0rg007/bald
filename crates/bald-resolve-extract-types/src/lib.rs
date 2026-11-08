@@ -301,9 +301,23 @@ pub struct LtoObjects<'a> {
 
 pub struct Selection {
     pub script_undefined: Option<Vec<bald_script_name::Name>>,
+    /// Accepted GNU openings, published only by the original IR selection.
+    pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
     pub live: Vec<bool>,
     pub order: Vec<usize>,
     pub load_order: Option<Vec<u32>>,
     /// Sparse backward-load positions; forward members join at their archive.
     pub load_at: Vec<(usize, usize)>,
+}
+impl Selection {
+    pub fn eager(live: Vec<bool>) -> Self {
+        Self {
+            live,
+            order: Vec::new(),
+            load_order: None,
+            load_at: Vec::new(),
+            script_undefined: None,
+            script_provided: None,
+        }
+    }
 }

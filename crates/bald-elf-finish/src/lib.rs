@@ -716,7 +716,7 @@ pub fn finish_link_expanded<'link>(
     if opts.dynamic.no_copy_reloc && layout.dynamic.info.as_ref().is_some_and(|info| !info.metadata.copies.is_empty()) {
         anyhow::bail!("-z nocopyreloc: input requires a COPY relocation; recompile with -fPIC");
     }
-    let weak_ir = lto_ir.as_ref().map_or(&[][..], |ir| ir.weak_undefined.as_slice());
+    let ir = (lto_ir.as_ref().map_or(&[][..], |ir| &ir.weak_undefined[..]), &lto_undefined[..]);
     bald_elf_diagnostics::check(
         bald_elf_diagnostics::PostLayoutChecks {
             diagnostics,
@@ -751,7 +751,7 @@ pub fn finish_link_expanded<'link>(
                     error: args.elf.diagnostics.error_rwx_segments,
                     output: &args.common.output_name,
                 },
-                shared_objects: SharedObjectOptions::from_args(args.elf, opts.dynamic.interp, weak_ir),
+                shared_objects: SharedObjectOptions::from_args(args.elf, opts.dynamic.interp, ir, lto.is_some()),
                 no_cross_refs: &args.elf.linking.no_cross_refs,
                 map: bald_elf_diagnostics::MapOptions {
                     lld: args.elf.linking.ld_lld,

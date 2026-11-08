@@ -87,6 +87,165 @@ fn library_image(reference_first: Option<bool>) -> Vec<u8> {
 }
 
 #[test]
+fn fresh_retention_reuses_first_read_only_outside_groups() {
+    use bald_resolve_extract_demand::first_read_libraries;
+    for grouped in [false, true] {
+        for versioned in [false, true] {
+            for plugin in [false, true] {
+                for weak in [false, true] {
+                    for early in [false, true] {
+                        let storage = LinkStorage::new();
+                        let keys = storage.name_hash().keys();
+                        let image = library_image(None);
+                        let mut library =
+                            SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+                        library.grouped = grouped;
+                        let mut definition = *library.defs[b"hook".as_slice()];
+                        definition.version = versioned.then_some(b"V".as_slice());
+                        library.defs.insert(b"hook", &definition);
+                        let symbols = [if weak { LazySym::WeakUndef(b"hook") } else { LazySym::StrongUndef(b"hook") }];
+                        let metadata =
+                            [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
+                        let files: Vec<_> = (0..3)
+                            .map(|index| Input {
+                                library: (index == 1).then_some(&library),
+                                symbols: if index == if early { 0 } else { 2 } { &symbols } else { &[] },
+                                metadata: if index == if early { 0 } else { 2 } { &metadata } else { &[] },
+                                plugin,
+                                lazy: false,
+                            })
+                            .collect();
+                        let first = first_read_libraries(keys, &files, &[1], &[true; 3], &mut None);
+                        let initial = as_needed_libraries_demanded(keys, &files, &[1], &[true; 3], &mut None);
+                        let demanded = !weak && (!plugin || !versioned);
+                        assert_eq!(first, [early && demanded]);
+                        assert_eq!(initial, [(early || grouped) && demanded]);
+                        if !grouped {
+                            assert_eq!(initial, first, "an ungrouped fresh query is the original-read proof");
+                        }
+                        if grouped && !early && demanded {
+                            assert_ne!(initial, first, "a later group referrer must not become a first-read keeper");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn definitions_only_groups_reuse_actual_first_read_answers() {
+    use bald_resolve_extract_demand::first_read_libraries;
+    use bald_resolve_extract_types::demand::distinct_group_reads;
+    struct Ranked<'a>(Input<'a>, u32);
+    impl<'a> ExtractionInput<'a> for Ranked<'a> {
+        fn rank(&self) -> u32 {
+            self.1
+        }
+        fn is_plugin_input(&self) -> bool {
+            self.0.plugin
+        }
+        fn extraction_view(&self) -> ExtractionView<'_, 'a> {
+            self.0.extraction_view()
+        }
+    }
+    for grouped in [false, true] {
+        for same_rank in [false, true] {
+            for live in [false, true] {
+                for early in [false, true] {
+                    for versioned in [false, true] {
+                        // DSO definitions, weak/strong DSO refs, native/IR refs,
+                        // native definitions, and an opaque/empty IR summary.
+                        for suffix in 0..7 {
+                            let storage = LinkStorage::new();
+                            let keys = storage.name_hash().keys();
+                            let image = library_image(None);
+                            let mut provider =
+                                SharedObject::parse(&storage, "p.so".into(), "p.so", &image, true).unwrap();
+                            provider.grouped = grouped;
+                            let mut definition = *provider.defs[b"hook".as_slice()];
+                            definition.version = versioned.then_some(b"V".as_slice());
+                            provider.defs.insert(b"hook", &definition);
+                            let mut later =
+                                SharedObject::parse(&storage, "later.so".into(), "later.so", &image, false).unwrap();
+                            if suffix == 1 || suffix == 2 {
+                                later.refs.push(bald_dynamic::DsoRef {
+                                    variant_cc: false,
+                                    name: b"hook",
+                                    kind: if suffix == 1 {
+                                        bald_dynamic::DsoRefKind::Weak
+                                    } else {
+                                        bald_dynamic::DsoRefKind::Strong
+                                    },
+                                    sym_type: 2,
+                                    versioned: false,
+                                    symbol_index: 0,
+                                });
+                            }
+                            let undefined = [LazySym::StrongUndef(b"hook")];
+                            let defined = [LazySym::StrongDef(b"hook")];
+                            let metadata =
+                                [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
+                            let files = [
+                                Ranked(
+                                    Input {
+                                        library: None,
+                                        symbols: if early { &undefined } else { &[] },
+                                        metadata: if early { &metadata } else { &[] },
+                                        plugin: false,
+                                        lazy: false,
+                                    },
+                                    0,
+                                ),
+                                Ranked(
+                                    Input {
+                                        library: Some(&provider),
+                                        symbols: &[],
+                                        metadata: &[],
+                                        plugin: false,
+                                        lazy: false,
+                                    },
+                                    1,
+                                ),
+                                Ranked(
+                                    Input {
+                                        library: (suffix < 3).then_some(&later),
+                                        symbols: match suffix {
+                                            3 | 4 => &undefined,
+                                            5 => &defined,
+                                            _ => &[],
+                                        },
+                                        metadata: if (3..6).contains(&suffix) { &metadata } else { &[] },
+                                        plugin: suffix == 4 || suffix == 6,
+                                        lazy: false,
+                                    },
+                                    if same_rank { 1 } else { 2 },
+                                ),
+                            ];
+                            let mask = [true, true, live];
+                            let needs_first = distinct_group_reads(&files, &mask);
+                            assert_eq!(needs_first, grouped && same_rank && (suffix == 2 || suffix >= 3 && live));
+                            let first = first_read_libraries(keys, &files, &[1], &mask, &mut None);
+                            let initial = as_needed_libraries_demanded(keys, &files, &[1], &mask, &mut None);
+                            if !needs_first {
+                                assert_eq!(
+                                    initial, first,
+                                    "group={grouped}/rank={same_rank}/live={live}/early={early}/version={versioned}/suffix={suffix}"
+                                );
+                            }
+                            if grouped && same_rank && !early && (suffix == 2 || suffix == 3 && live) {
+                                assert_eq!(first, [false]);
+                                assert_eq!(initial, [true], "later live/strong group demand must use separate proof");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn default_version_alias_distinguishes_native_ir_and_explicit_version_references() {
     for versioned in [false, true] {
         for plugin in [false, true] {
@@ -151,7 +310,11 @@ fn version_alias_only_defers_unneeded_plugin_archive_shadows() {
             assert_eq!(shadows.plugin_version_aliases.len(), usize::from(plugin && versioned));
             let entry = table.entry_by_name(keys, b"hook").unwrap();
             let reference = QueueEntry::reference_from(&table, entry, 0);
-            assert_eq!(shadows.hides(&reference, 0, table.order()), !plugin || !versioned, "{versioned}/{plugin}");
+            assert_eq!(
+                shadows.hides(&reference, 0, table.order(), true),
+                !plugin || !versioned,
+                "{versioned}/{plugin}"
+            );
             shadows.plugin_version_aliases.insert((entry.key(), 1));
             assert!(!shadows.hides_plugin_reference(&reference, 1));
             shadows.record_active(1);

@@ -465,7 +465,7 @@ fn extern_replay_keeps_an_original_ir_definition_settled_after_codegen() {
                 let selected = select_live_pipelined(&storage, &native, roots, None, None, None).unwrap();
                 assert_eq!(
                     selected.live,
-                    [true, !settled && !(retained_body && codegen_span), true],
+                    [true, !settled && !retained_body, true],
                     "retained body={retained_body}, settled={settled}"
                 );
             }

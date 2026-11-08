@@ -1,10 +1,10 @@
 use bald_dynamic::SharedObject;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
-use bald_lto_abi::{LDPK_DEF, LDPK_UNDEF, PluginSym};
+use bald_lto_abi::{LDPK_DEF, LDPK_UNDEF, LDPK_WEAKUNDEF, PluginSym};
 use bald_lto_comdat::Place;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols};
-use bald_lto_symbols::initial_bindings::{preserve_at, preserve_definitions};
+use bald_lto_symbols::initial_bindings::{preserve_at, preserve_definitions, preserve_with_history};
 
 fn image(versioned: bool) -> Vec<u8> {
     let mut bytes = vec![0u8; 472];
@@ -100,4 +100,51 @@ fn pending_dso_keeps_matching_ir_definitions_without_premature_dynamic_export() 
     let mut native = NativeSymbols::default();
     preserve_definitions(&[RawInput::Dso(Box::new(library))], &[claim(LDPK_DEF), hidden], &mut native);
     assert!(native.references.is_empty(), "a hidden declaration merges visibility into the default definition");
+}
+
+#[test]
+fn first_ir_insertion_keeps_libraries_eligible_for_later_ir_references() {
+    let storage = LinkStorage::new();
+    let plain = image(false);
+    for early_ir in [false, true] {
+        let library = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &plain, true).unwrap();
+        let mut inputs = [RawInput::Dso(Box::new(library))];
+        let mut late = claim(LDPK_UNDEF);
+        late.position = Place::at(3);
+        let mut claims = vec![late];
+        if early_ir {
+            let mut early = claim(LDPK_DEF);
+            early.symbols[0].name = b"unrelated".to_vec();
+            claims.push(early);
+        }
+        preserve_at(&mut inputs, &[b"f"], Some((&[2], None, &claims)));
+        let RawInput::Dso(library) = &inputs[0] else { panic!("not DSO") };
+        assert_eq!(library.defs.contains_key(b"f".as_slice()), early_ir);
+    }
+}
+
+#[test]
+fn late_retention_and_weak_ir_do_not_restore_displaced_default_aliases() {
+    let storage = LinkStorage::new();
+    let versioned = image(true);
+    for late_retained in [false, true] {
+        for kind in [LDPK_UNDEF, LDPK_WEAKUNDEF] {
+            let first =
+                SharedObject::parse(&storage, "first.so".into(), "first.so", &versioned, !late_retained).unwrap();
+            let later = SharedObject::parse(&storage, "later.so".into(), "later.so", &versioned, false).unwrap();
+            let mut inputs = [RawInput::Dso(Box::new(first)), RawInput::Dso(Box::new(later))];
+            let claims = [claim(kind)];
+            let references = if kind == LDPK_UNDEF { vec![b"f".as_slice()] } else { Vec::new() };
+            preserve_with_history(
+                &mut inputs,
+                &references,
+                Some((&[1, 2], None, &claims)),
+                if late_retained { &[1] } else { &[] },
+            );
+            let RawInput::Dso(first) = &inputs[0] else { panic!("not DSO") };
+            assert!(!first.defs.contains_key(b"f".as_slice()));
+            assert!(first.defs.contains_key(b"f@VER".as_slice()));
+            assert_eq!(first.as_needed, !late_retained, "alias pruning does not change dependency retention");
+        }
+    }
 }

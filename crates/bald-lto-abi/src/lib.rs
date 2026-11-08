@@ -123,4 +123,10 @@ mod tests {
 pub struct IrFacts {
     pub definitions: Vec<(Vec<u8>, u8)>,
     pub weak_undefined: Vec<Vec<u8>>,
+    /// Shared providers settle original IR hints, but not new regular ELF demand.
+    pub shared_definitions: Vec<Vec<u8>>,
+}
+impl IrFacts {
+    pub const EMPTY: Self =
+        Self { definitions: Vec::new(), weak_undefined: Vec::new(), shared_definitions: Vec::new() };
 }

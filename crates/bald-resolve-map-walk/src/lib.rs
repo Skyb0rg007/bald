@@ -74,6 +74,9 @@ impl MapWalk {
     pub fn finish_script(&mut self, lazy: &LazyTable) -> Option<Vec<bald_script_name::Name>> {
         self.script.as_mut().and_then(|script| script.finish(lazy.order()))
     }
+    pub fn script_provided(&self) -> Option<Vec<(Vec<u8>, usize)>> {
+        self.script.as_ref().and_then(|script| script.provided())
+    }
     /// Find every name that can ask whether the archive map skipped its
     /// provider. Include unselected members: extraction can reveal a COMMON
     /// after the map has already passed that name's strong definition.

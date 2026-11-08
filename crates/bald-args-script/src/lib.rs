@@ -549,11 +549,12 @@ fn implicit_script_args_for<'view, 'arg>(
     scripts.retain(bald_input_script::ImplicitScript::has_directives);
     if scripts.is_empty()
         && !elf.script.cli_script_order.as_ref().is_some_and(|order| {
-            order.events.iter().any(|(_, event)| {
-                matches!(event, bald_input_script::CliScriptEvent::Frozen(_))
-                    || order.original_sections.is_some()
-                        && matches!(event, bald_input_script::CliScriptEvent::Defsym(_))
-            })
+            !elf.linking.ld_lld && order.original_sections.is_some()
+                || order.events.iter().any(|(_, event)| {
+                    matches!(event, bald_input_script::CliScriptEvent::Frozen(_))
+                        || order.original_sections.is_some()
+                            && matches!(event, bald_input_script::CliScriptEvent::Defsym(_))
+                })
         })
     {
         return Ok(None);

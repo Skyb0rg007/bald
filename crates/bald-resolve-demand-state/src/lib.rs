@@ -26,6 +26,31 @@ impl FirstSeen {
             ..Self::default()
         }
     }
+    /// Only an empty-span pre-codegen replay proves these are first-pass definitions.
+    /// Actual generated spans can publish later archive loads at earlier coordinates.
+    pub fn settled_before_plugin(&self, slot: Option<usize>, policy: Option<&PluginRescan>) -> bool {
+        policy.is_some_and(|policy| {
+            policy.inputs.is_empty() && slot.is_some_and(|slot| self.definition[slot] < policy.boundary)
+        })
+    }
+    /// A command root supplies the regular flag copied to its default-version alias.
+    pub fn root_ir_reference(&mut self, slot: usize, library: usize) {
+        if let Some(&at) = self.plugin_reference.get(slot)
+            && at < library
+            && self.definition[slot] >= library
+            && !self.replaced_ir(slot, library, library)
+        {
+            self.reference[slot] = self.reference[slot].min(at);
+        }
+    }
+    pub fn forget_inputs(&mut self) {
+        self.reference.fill(usize::MAX);
+        self.definition.fill(usize::MAX);
+        self.common.fill(usize::MAX);
+        self.strong_definition.fill(usize::MAX);
+        self.plugin_reference.clear();
+        self.weak_reference.clear();
+    }
     #[inline]
     pub fn reference(&self, slot: usize, name: &[u8], symbol: &DsoSym<'_>) -> usize {
         self.reference_at(slot, name, symbol, usize::MAX, usize::MAX)

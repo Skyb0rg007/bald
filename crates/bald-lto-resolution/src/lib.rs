@@ -61,10 +61,10 @@ impl<'a> NativeSymbols<'a> {
     pub fn settled_ir_references(&self, names: impl Iterator<Item = &'a [u8]>) -> Option<Box<IrFacts>> {
         let mut facts: Option<Box<IrFacts>> = None;
         for name in names {
-            if self.definitions.get(name).is_some_and(|definition| definition.rank != RANK_COMMON)
-                || self.dynamic.contains(name)
-            {
+            if self.definitions.get(name).is_some_and(|definition| definition.rank != RANK_COMMON) {
                 facts.get_or_insert_with(Default::default).definitions.push((name.to_vec(), 0));
+            } else if self.dynamic.contains(name) {
+                facts.get_or_insert_with(Default::default).shared_definitions.push(name.to_vec());
             }
         }
         facts

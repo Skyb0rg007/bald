@@ -37,9 +37,16 @@ fn only_layout_independent_arithmetic_can_prove_rhs_available_at_opening() {
     assert_eq!(arithmetic_reads(&alias), Some(vec![b"target".as_slice()]));
     let arithmetic = Expr::Max(Box::new(alias), Box::new(Expr::Num(1)));
     assert_eq!(arithmetic_reads(&arithmetic), Some(vec![b"target".as_slice()]));
-    for expression in
-        [Expr::Dot, Expr::Addr(".text".into()), Expr::SizeOf(".text".into()), Expr::Defined("target".into())]
-    {
+    assert_eq!(arithmetic_reads(&Expr::Defined("target".into())), Some(vec![]));
+    assert_eq!(
+        arithmetic_reads(&Expr::Cond(
+            Box::new(Expr::Defined("target".into())),
+            Box::new(Expr::Sym("target".into())),
+            Box::new(Expr::Sym("fallback".into()))
+        )),
+        Some(vec![b"fallback".as_slice()])
+    );
+    for expression in [Expr::Dot, Expr::Addr(".text".into()), Expr::SizeOf(".text".into())] {
         assert_eq!(arithmetic_reads(&expression), None);
     }
 }

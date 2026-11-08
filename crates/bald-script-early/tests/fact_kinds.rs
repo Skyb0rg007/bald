@@ -31,6 +31,11 @@ fn dso_definition_completion_does_not_activate_a_provide_observation() {
     assert!(name_provided(Some(&activated), b"chosen"));
     assert!(!input_provided(Some(&activated), AssignId::from_u32(8)));
     assert!(!name_provided(Some(&activated), b"other"));
+    activated[0].value = false;
+    assert!(
+        with_dso_definitions(Some(&activated), &[(b"chosen".to_vec(), 1)]).is_none(),
+        "an activated self-default retains its earlier false DEFINED observation"
+    );
 }
 
 #[test]

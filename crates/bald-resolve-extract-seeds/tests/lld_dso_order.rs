@@ -9,18 +9,22 @@ use bald_resolve_lazy_table::build_lazy_table;
 use bald_resolve_types::name_hash;
 enum Input<'a> {
     Summary { symbols: &'a [LazySym<'a>], metadata: &'a [GsymMeta], rank: u32, lazy: bool },
+    Rescanned { symbols: &'a [LazySym<'a>], metadata: &'a [GsymMeta], rank: u32, lazy: bool },
     Library(&'a SharedObject<'a>),
 }
 impl<'a> ExtractionInput<'a> for Input<'a> {
     fn rank(&self) -> u32 {
         match self {
-            Self::Summary { rank, .. } => *rank,
+            Self::Summary { rank, .. } | Self::Rescanned { rank, .. } => *rank,
             Self::Library(dso) => dso.rank,
         }
     }
+    fn read_until(&self) -> u32 {
+        if matches!(self, Self::Rescanned { .. }) { u32::MAX } else { self.rank() }
+    }
     fn extraction_view(&self) -> ExtractionView<'_, 'a> {
         match self {
-            Self::Summary { symbols, metadata, lazy, .. } => {
+            Self::Summary { symbols, metadata, lazy, .. } | Self::Rescanned { symbols, metadata, lazy, .. } => {
                 ExtractionView::Summary { name: "input", data: &[], syms: symbols, meta: metadata, lazy: *lazy }
             }
             Self::Library(dso) => ExtractionView::Dso(dso),
@@ -185,19 +189,22 @@ fn original_ir_history_blocks_only_named_lazy_demands_and_shared_strength() {
         .collect();
     let files = [
         Input::Library(&library),
-        Input::Summary { symbols: &providers, metadata: &metadata, rank: 2, lazy: true },
+        Input::Rescanned { symbols: &providers, metadata: &metadata, rank: 2, lazy: true },
         Input::Summary { symbols: &generated, metadata: &metadata, rank: 3, lazy: false },
     ];
     let mut table = build_lazy_table(keys, &files, &[(&[][..], 0), (&metadata, 3), (&[][..], 0)]);
     table.choose_as_lld();
-    for (definitions, weak) in [
-        (vec![(b"target".to_vec(), 2)], vec![]),
-        (vec![], vec![b"target".to_vec()]),
-        (vec![(b"absent".to_vec(), 0)], vec![b"absent@V".to_vec()]),
+    for (definitions, weak, shared) in [
+        (vec![(b"target".to_vec(), 2)], vec![], vec![]),
+        (vec![], vec![b"target".to_vec()], vec![]),
+        (vec![], vec![], vec![b"target".to_vec()]),
+        (vec![(b"target".to_vec(), 0)], vec![], vec![b"target".to_vec()]),
+        (vec![(b"absent".to_vec(), 0)], vec![b"absent@V".to_vec()], vec![]),
     ] {
         let mut seeds = collect_eager_seeds(keys, &files, &table, &|_| None, false, true, (None, &Names::default()));
         assert!(seeds[0].names.contains(&b"target".as_slice()));
-        let history = bald_resolve_extract_seeds::original::preserve(keys, &table, &mut seeds, &definitions, &weak);
+        let history =
+            bald_resolve_extract_seeds::original::preserve(keys, &table, &mut seeds, &definitions, &weak, &shared);
         let mut shadows = bald_resolve_extract_shadows::DsoShadows::default();
         shadows.original_ir = history;
         for name in names {
@@ -205,11 +212,14 @@ fn original_ir_history_blocks_only_named_lazy_demands_and_shared_strength() {
             let root = bald_resolve_extract_queue::QueueEntry::new(&table, target, false);
             assert_eq!(
                 shadows.hides_root(&root, table.order()),
-                definitions.iter().any(|(defined, _)| defined.as_slice() == name),
+                definitions.iter().any(|(defined, _)| defined.as_slice() == name)
+                    || shared.iter().any(|n| n.as_slice() == name),
                 "only a settled definition suppresses the command-line root {name:?}"
             );
         }
-        let blocks = definitions.iter().any(|(name, _)| name == b"target") || !weak.is_empty() && weak[0] == b"target";
+        let blocks = definitions.iter().any(|(name, _)| name == b"target")
+            || !weak.is_empty() && weak[0] == b"target"
+            || shared.iter().any(|n| n == b"target");
         assert_eq!(seeds[0].names.contains(&b"target".as_slice()), !blocks);
         assert_eq!(
             seeds[2].names.contains(&b"target".as_slice()),
@@ -220,5 +230,30 @@ fn original_ir_history_blocks_only_named_lazy_demands_and_shared_strength() {
         for seed in seeds {
             assert_eq!(seed.names.len(), seed.queue.len());
         }
+    }
+}
+
+#[test]
+fn shared_ir_settlement_releases_actual_native_demand_only_for_scheduled_rescans() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let target = [LazySym::StrongDef(b"target")];
+    let reference = [LazySym::StrongUndef(b"target")];
+    let metadata = [GsymMeta { h: name_hash(b"target"), c: name_confirm(keys, b"target"), len: 6, flags: 0 }];
+    for rescan in [false, true] {
+        let archive = if rescan {
+            Input::Rescanned { symbols: &target, metadata: &metadata, rank: 2, lazy: true }
+        } else {
+            Input::Summary { symbols: &target, metadata: &metadata, rank: 2, lazy: true }
+        };
+        let files = [archive, Input::Summary { symbols: &reference, metadata: &metadata, rank: 3, lazy: false }];
+        let table = build_lazy_table(keys, &files, &[(&metadata[..], 1), (&[][..], 0)]);
+        let mut seeds = collect_eager_seeds(keys, &files, &table, &|_| None, false, true, (None, &Names::default()));
+        assert_eq!(seeds[1].queue.len(), 1);
+        let history =
+            bald_resolve_extract_seeds::original::preserve(keys, &table, &mut seeds, &[], &[], &[b"target".to_vec()]);
+        assert_eq!(seeds[1].queue.len(), usize::from(rescan));
+        assert_eq!(seeds[1].names.len(), seeds[1].queue.len());
+        assert_eq!(*history.values().next().unwrap(), 4, "original hints remain settled in either mode");
     }
 }

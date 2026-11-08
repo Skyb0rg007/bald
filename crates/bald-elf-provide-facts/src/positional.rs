@@ -6,13 +6,7 @@ use bald_script_sections::{Command, SecCommand};
 use rustc_hash::FxHashSet;
 
 pub fn explicit(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize, provides: &mut Vec<PositionalProvide>) {
-    let Some(script) = args
-        .elf
-        .script
-        .script_sections
-        .as_deref()
-        .filter(|s| !s.lld && s.insert().is_some_and(|insert| !insert.section.is_empty()))
-    else {
+    let Some(script) = args.elf.script.script_sections.as_deref().filter(|s| !s.lld) else {
         return;
     };
     let Some(commands) = script.cli_defined.positions() else {
@@ -58,7 +52,8 @@ pub fn ir_references(provides: &[PositionalProvide], symbols: &[(Vec<u8>, usize,
         .collect()
 }
 
-/// Operand availability is provable without layout only for plain arithmetic.
+/// Arithmetic and DEFINED tests settle without section placement. Guarded
+/// value reads need only the branch whose name is not protected by DEFINED.
 pub fn arithmetic_reads(expression: &bald_script_expr::Expr) -> Option<Vec<&[u8]>> {
     use bald_script_expr::Expr;
     if expression.any(&|node| {
@@ -66,6 +61,7 @@ pub fn arithmetic_reads(expression: &bald_script_expr::Expr) -> Option<Vec<&[u8]
             node,
             Expr::Num(_)
                 | Expr::Sym(_)
+                | Expr::Defined(_)
                 | Expr::Neg(_)
                 | Expr::Not(_)
                 | Expr::LogicalNot(_)

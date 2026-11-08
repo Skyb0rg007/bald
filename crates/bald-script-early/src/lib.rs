@@ -374,6 +374,17 @@ pub fn with_dso_definitions(facts: Option<&Vec<Defined>>, definitions: &[(Vec<u8
     let facts = facts?;
     let mut completed: Option<Vec<Defined>> = None;
     for (index, fact) in facts.iter().enumerate().filter(|(_, fact)| fact.kind == FactKind::Defined && !fact.value) {
+        // An accepted self-default observes its pre-assignment value, not the
+        // dynamic definition which the script's own binding supersedes.
+        if fact.assignment.is_some_and(|id| {
+            let first = facts.partition_point(|f| (f.kind, f.assignment) < (FactKind::Provide, Some(id)));
+            facts[first..]
+                .iter()
+                .take_while(|f| f.kind == FactKind::Provide && f.assignment == Some(id))
+                .any(|f| f.value && f.name == fact.name)
+        }) {
+            continue;
+        }
         if definitions
             .binary_search_by(|(name, _)| name.cmp(&fact.name))
             .is_ok_and(|at| definitions[at].1 < fact.boundary)
@@ -386,13 +397,15 @@ pub fn with_dso_definitions(facts: Option<&Vec<Defined>>, definitions: &[(Vec<u8
 
 /// A preceding undefined input has already activated this user PROVIDE.
 pub fn input_provided(facts: Option<&Vec<Defined>>, assignment: bald_script_expr::AssignId) -> bool {
-    facts.is_some_and(|facts| {
-        let first = facts.partition_point(|fact| (fact.kind, fact.assignment) < (FactKind::Provide, Some(assignment)));
-        facts[first..]
-            .iter()
-            .take_while(|fact| fact.kind == FactKind::Provide && fact.assignment == Some(assignment))
-            .any(|fact| fact.value)
-    })
+    facts.is_some_and(|facts| provided_at(facts, assignment))
+}
+/// The same activation lookup for an evaluation environment's borrowed slice.
+pub fn provided_at(facts: &[Defined], assignment: bald_script_expr::AssignId) -> bool {
+    let first = facts.partition_point(|fact| (fact.kind, fact.assignment) < (FactKind::Provide, Some(assignment)));
+    facts[first..]
+        .iter()
+        .take_while(|fact| fact.kind == FactKind::Provide && fact.assignment == Some(assignment))
+        .any(|fact| fact.value)
 }
 /// Whether an activated user PROVIDE supplies the final conditional name.
 pub fn name_provided(facts: Option<&Vec<Defined>>, name: &[u8]) -> bool {

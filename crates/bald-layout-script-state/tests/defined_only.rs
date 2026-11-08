@@ -52,6 +52,26 @@ fn dso_definition_has_presence_without_numeric_value() {
     assert!(!env.defined(b"missing"));
     assert_eq!(env.symbol(b"absolute"), Some(7));
     assert_eq!(std::mem::size_of::<ObjSym>(), 32);
+    let id = bald_script_expr::AssignId::from_u32(7);
+    let facts = vec![
+        bald_script_early::Defined {
+            kind: bald_script_early::FactKind::Defined,
+            assignment: Some(id),
+            boundary: 1,
+            name: b"provider".to_vec(),
+            value: false,
+        },
+        bald_script_early::Defined {
+            kind: bald_script_early::FactKind::Provide,
+            assignment: Some(id),
+            boundary: 1,
+            name: b"provider".to_vec(),
+            value: true,
+        },
+    ];
+    let env = LayoutEnv { assignment: Some(b"provider"), defined_at: Some((id, &facts)), ..env };
+    assert!(!env.defined(b"provider"), "a PROVIDE cannot see its own dynamic placeholder");
+    assert!(env.defined(b"absolute"), "ordinary definitions stay visible");
 }
 
 #[test]

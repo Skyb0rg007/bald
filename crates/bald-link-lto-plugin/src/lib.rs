@@ -256,25 +256,12 @@ fn direct_assembly_output<'a>(
     output: &'a Path,
     save_temps: bool,
 ) -> std::borrow::Cow<'a, Path> {
-    if options.iter().any(|option| option == "bald-lld-emit-asm")
-        && !save_temps
-        && !options.iter().any(|option| {
-            option.starts_with("thinlto-index-only")
-                || option == "bald-thinlto-emit-index-files"
-                || option.strip_prefix("lto-partitions=").is_some_and(|count| count != "1")
-        })
-        && raw.iter().all(|input| match input {
+    bald_lto_assembly::direct_output(options, output, save_temps, || {
+        raw.iter().all(|input| match input {
             RawInput::Lto(unit) => bald_llvm_irsymtab::bitstream::is_thin(unit.data).is_ok_and(|thin| !thin),
             RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => true,
         })
-    {
-        options.retain(|option| option != "bald-lld-emit-asm" && !option.starts_with("obj-path="));
-        options.push("emit-asm".to_owned());
-        let mut assembly = output.as_os_str().to_owned();
-        assembly.push(".lto.s");
-        return std::borrow::Cow::Owned(assembly.into());
-    }
-    std::borrow::Cow::Borrowed(output)
+    })
 }
 
 pub struct BackendShape {

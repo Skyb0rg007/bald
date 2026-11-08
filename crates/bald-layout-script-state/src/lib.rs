@@ -287,6 +287,14 @@ impl BaseEnv for LayoutEnv<'_> {
         if let Some(value) =
             self.defined_at.and_then(|(id, facts)| bald_script_early::observed_defined(facts, id, name))
         {
+            // A folded PROVIDE must not see its own resolution placeholder
+            // as an earlier definition while evaluating DEFINED(self).
+            if !value
+                && self.assignment == Some(name)
+                && self.defined_at.is_some_and(|(id, facts)| bald_script_early::provided_at(facts, id))
+            {
+                return false;
+            }
             return value
                 || !self.sc.lld
                     && (self.syms.contains_key(name)

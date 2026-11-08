@@ -104,12 +104,14 @@ pub fn prepare_link_expanded<'link>(
     let mut raw = copy_needed(input_context, args, raw, &expression_plan)?;
     // What GNU ld loads for the shared libraries' DT_NEEDED, before the
     // plugin runs: their references keep IR definitions exported.
-    let line: Vec<_> = (raw.iter())
-        .filter_map(|unit| match unit {
-            input_types::RawInput::Dso(dso) => Some(&**dso),
-            input_types::RawInput::Object(_) | input_types::RawInput::Lto(_) | input_types::RawInput::Member(_) => None,
-        })
-        .collect();
+    let (mut line, mut has_original_ir) = (Vec::new(), false);
+    for unit in &raw {
+        match unit {
+            input_types::RawInput::Dso(dso) => line.push(&**dso),
+            input_types::RawInput::Lto(_) => has_original_ir = true,
+            input_types::RawInput::Object(_) | input_types::RawInput::Member(_) => {}
+        }
+    }
     let mut needed = bald_elf_needed::load(input_context, args, &line)?;
     drop(line);
     if !needed.line.is_empty() {
@@ -119,8 +121,8 @@ pub fn prepare_link_expanded<'link>(
     // the ordinary extraction below starts from.
     if args.elf.linking.fat_lto_objects {
         bald_link_lto_plugin::fat::extract(input_context.storage(), &mut raw)?;
+        has_original_ir = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
     }
-    let has_original_ir = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
     let original_positions = positions::capture(
         &raw,
         has_original_ir
@@ -129,17 +131,16 @@ pub fn prepare_link_expanded<'link>(
                 || !expression_plan.reads.is_empty()
                 || !expression_plan.provides.is_empty()),
     );
-    let provide_names: rustc_hash::FxHashSet<_> = args
-        .elf
-        .script
-        .script_sections
-        .as_ref()
-        .filter(|_| has_original_ir || linking.ld_lld)
-        .into_iter()
-        .flat_map(|s| s.effective_assignments())
-        .filter(|a| a.provide)
-        .map(|a| a.name.as_bytes())
-        .collect();
+    let mut provide_names = rustc_hash::FxHashSet::default();
+    if (has_original_ir || linking.ld_lld)
+        && let Some(script) = args.elf.script.script_sections.as_deref()
+    {
+        for assignment in script.effective_assignments() {
+            if assignment.provide {
+                provide_names.insert(assignment.name.as_bytes());
+            }
+        }
+    }
     let needs_lazy = args.elf.dynamic.version_script.is_some() || !provide_names.is_empty();
     let mut lazy_ir_definitions = Vec::new();
     let lto::RunOutput {
@@ -358,6 +359,7 @@ pub fn prepare_link_expanded<'link>(
     }
     timer.phase("lto");
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
+        reads: lto_objects.metadata.as_ref().and_then(|m| m.reads.as_deref()),
         history: history.as_deref(),
         trace_symbols: &args.elf.diagnostics.trace_symbols,
         trace_inputs: lto.as_ref().map(|_| (lto_objects.start, lto_objects.count)),
@@ -481,8 +483,14 @@ pub fn prepare_link_expanded<'link>(
         names.extend(lazy_definitions[members_end..].iter().copied().filter(|name| spells_default(name)));
         names
     };
-    let raw_members = raw.iter().filter(|unit| matches!(unit, input_types::RawInput::Member(_))).count();
-    let has_lto = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
+    let (mut raw_members, mut has_lto) = (0, false);
+    for unit in &raw {
+        match unit {
+            input_types::RawInput::Member(_) => raw_members += 1,
+            input_types::RawInput::Lto(_) => has_lto = true,
+            input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) => {}
+        }
+    }
     if bald_performance_policy::extraction::PRODUCTION.direct_raw_members(raw_members, has_lto) {
         timer.phase("parse");
         let mut prepared = bald_elf_archive_prepare::prepare_raw(

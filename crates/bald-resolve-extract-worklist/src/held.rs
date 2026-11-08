@@ -68,6 +68,89 @@ pub fn defer_replaced_ir<'link, T: ExtractionInput<'link>>(
     }
 }
 
+/// GNU's explicit undefined entry contributes regular flags to its first default alias.
+/// A weak IR declaration or a command root alone contributes no retention demand.
+pub fn rooted_ir_libraries<'link, T: ExtractionInput<'link>>(
+    (keys, files, lazy): (&NameHashKeys, &[T], Option<&LazyTable>),
+    roots: bald_resolve_extract_types::Roots<'_>,
+    libraries: &[usize],
+    live: &[bool],
+    scan: &mut Option<DemandScan>,
+) {
+    if roots.ld_lld || roots.forced.is_empty() && roots.expressions.is_none_or(|plan| plan.externs.is_empty()) {
+        return;
+    }
+    let mut candidates: Vec<_> = roots
+        .forced
+        .iter()
+        .map(|name| (name, 0))
+        .chain(
+            roots.expressions.into_iter().flat_map(|plan| &plan.externs).map(|read| (&read.name, read.scan_position)),
+        )
+        .filter_map(|(name, read)| {
+            files
+                .iter()
+                .enumerate()
+                .find_map(|(input, file)| {
+                    let ExtractionView::Dso(dso) = file.extraction_view() else { return None };
+                    dso.defs.get(name.as_bytes()).map(|symbol| (input, dso.as_needed, symbol.version.is_some()))
+                })
+                .filter(|(input, needed, versioned)| {
+                    *input >= read && *needed && *versioned && (libraries.is_empty() || libraries.contains(input))
+                })
+                .map(|(input, _, _)| (name.as_bytes(), input))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let mut undefined: FxHashSet<_> = candidates.iter().map(|&(name, _)| name).collect();
+    if let Some(lazy) = lazy {
+        undefined.retain(|name| lazy.entry_by_name(keys, name).is_none());
+    }
+    let mut defined = |name: &[u8]| {
+        undefined.remove(name);
+        if name.contains(&b'@')
+            && let Some(at) = name.windows(2).position(|bytes| bytes == b"@@")
+        {
+            undefined.remove(&name[..at]);
+        }
+    };
+    for (input, file) in files.iter().enumerate() {
+        match file.extraction_view() {
+            ExtractionView::Summary { lazy: true, .. } if lazy.is_some() || !live[input] => {}
+            ExtractionView::Summary { syms, .. } => {
+                for symbol in syms {
+                    if let LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) = symbol {
+                        defined(name);
+                    }
+                }
+            }
+            ExtractionView::Object(object) => {
+                for symbol in &object.symbols[object.first_global..] {
+                    if !symbol.is_undef() {
+                        defined(object.sym_name(symbol));
+                    }
+                }
+            }
+            ExtractionView::Dso(_) => {}
+        }
+    }
+    candidates.retain(|(name, _)| undefined.contains(name));
+    if candidates.is_empty() {
+        return;
+    }
+    let mut asked: Vec<_> = candidates.iter().map(|&(_, input)| input).collect();
+    asked.sort_unstable();
+    asked.dedup();
+    bald_resolve_extract_demand::first_read_libraries(keys, files, &asked, live, scan);
+    if let Some(scan) = scan {
+        for (name, input) in candidates {
+            scan.root_ir_reference(keys, name, input);
+        }
+    }
+}
+
 /// A command root beside IR demand does not bind to a DSO retained only by IR.
 /// Native first-read keepers still make that DSO an ordinary binding provider.
 pub fn command_ir_roots<'link, T: ExtractionInput<'link>>(
@@ -142,30 +225,62 @@ pub fn command_ir_roots<'link, T: ExtractionInput<'link>>(
     }
 }
 
-/// EXTERN replay observes only settled history and definitions from actual codegen inputs.
-/// Cache provenance only inside this extraction attempt, after the first applicable root.
-pub fn settled_script_roots<'a, 'link: 'a, 'table: 'a>(
-    seeds: &'a [bald_resolve_extract_seeds::FileSeed<'link, 'table>],
-    shadows: &'a DsoShadows,
-    lazy: &'table LazyTable,
-) -> impl FnMut(&QueueEntry<'table>) -> bool + 'a {
-    let mut generated = None;
-    move |entry| {
-        shadows.original_ir.get(&entry.entry.key()).is_some_and(|bits| bits & 1 != 0)
-            || entry.entry.regular_state(lazy).is_defined() && !shadows.lto_objects.is_empty() && {
-                let generated = generated.get_or_insert_with(|| {
-                    shadows
-                        .lto_objects
-                        .clone()
-                        .flat_map(|input| {
-                            seeds[input].definitions.iter().map(move |definition| definition.read_at(input))
-                        })
-                        .filter(|definition| definition.value.is_defined())
-                        .map(|definition| std::ptr::from_ref(definition.state) as usize)
-                        .collect::<FxHashSet<_>>()
-                });
-                generated.contains(&(std::ptr::from_ref(entry.entry.state(lazy)) as usize))
-            }
+/// Apply the same binding proof to positional EXTERNs without moving their read boundary.
+/// Tracked expression reads use only the settled original regular-definition history.
+pub fn queue_script_seeds<'link, 'table, T: ExtractionInput<'link>>(
+    storage: &'link bald_input_storage::LinkStorage,
+    (keys, files, seeds, shadows, scan): (
+        &NameHashKeys,
+        &[T],
+        &[bald_resolve_extract_seeds::FileSeed<'link, 'table>],
+        &DsoShadows,
+        &Option<DemandScan>,
+    ),
+    (lazy, live): (&'table LazyTable, &[bool]),
+    chosen: &mut Chosen<'link>,
+    want_why: bool,
+    (queue, causes): (&mut Vec<QueueEntry<'table>>, &mut Vec<bald_resolve_extract_queue::Cause<'link>>),
+) {
+    let mut script = chosen.map_walk.script_seeds(keys, lazy);
+    if !lazy.order().is_lld()
+        && shadows.has_conditional()
+        && script.iter().any(|seed| seed.external)
+        && !shadows.plugin_inputs.is_empty()
+    {
+        let mut probes: Vec<_> = script
+            .iter()
+            .map(|seed| {
+                let mut entry = seed.entry;
+                entry.early =
+                    seed.external && shadows.first.get(&entry.entry.key()).is_none_or(|&input| input >= seed.position);
+                entry
+            })
+            .collect();
+        command_ir_roots((keys, files, seeds, live), (shadows, scan), (lazy, &mut probes));
+        for (seed, probe) in script.iter_mut().zip(probes) {
+            seed.entry.local = probe.local;
+        }
+    }
+    for seed in script {
+        let settled = if seed.entry.expression {
+            shadows.original_ir.get(&seed.entry.entry.key()).is_some_and(|bits| bits & 1 != 0)
+        } else {
+            !keeps_seed(lazy, &seed.entry) || shadows.hides_root(&seed.entry, lazy.order())
+        };
+        if settled {
+            continue;
+        }
+        queue.push(seed.entry);
+        if want_why {
+            let name = storage.retain(seed.name.into_bytes());
+            chosen.map_walk.script_cause(seed.command, name);
+            let referrer = if seed.external {
+                WhyReferrer::CommandLine
+            } else {
+                WhyReferrer::File(FileId::from_usize_unchecked(seed.position))
+            };
+            causes.push((name, referrer));
+        }
     }
 }
 
@@ -355,7 +470,7 @@ pub fn release<'link, 'table, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<
             .seed
             .queue
             .iter()
-            .any(|entry| keeps(lazy, entry, &commons) && !shadows.hides(entry, library.library, order))
+            .any(|entry| keeps(lazy, entry, &commons) && !shadows.hides(entry, library.library, order, false))
     });
     if held.is_empty() {
         return false;
@@ -381,7 +496,7 @@ pub fn release<'link, 'table, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
         for (index, entry) in library.seed.queue.iter().enumerate() {
             if keeps(lazy, entry, &commons)
-                && !shadows.hides(entry, library.library, worklist.lazy.order())
+                && !shadows.hides(entry, library.library, worklist.lazy.order(), false)
                 && shadows.conditional_for(entry, library.library, order).is_empty()
             {
                 worklist.queue.push(*entry);

@@ -115,7 +115,7 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
                         local: meta.flags & GsymMeta::LOCAL_REFERENCE != 0,
                         ..QueueEntry::picked(entry, self.lazy.pick(entry, index))
                     };
-                    self.shadows.hides(&reference, index, self.lazy.order())
+                    self.shadows.hides(&reference, index, self.lazy.order(), true)
                 })
             {
                 *slot = None;

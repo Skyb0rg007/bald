@@ -14,7 +14,6 @@ mod preparation;
 use bald_resolve_demand_state::candidates::Candidates;
 use bald_resolve_demand_state::catalog::Names;
 use bald_resolve_demand_state::{FirstSeen, PluginRescan};
-const NOWHERE: usize = usize::MAX;
 /// Whether ascending `libraries` are needed given the inputs `live` now.
 pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
@@ -163,6 +162,11 @@ impl DemandScan {
     pub fn omit_ir_references(&mut self) {
         Arc::make_mut(&mut self.seen).plugin_reference.clear();
     }
+    pub fn root_ir_reference(&mut self, keys: &NameHashKeys, name: &[u8], library: usize) {
+        if let Some(slot) = self.interest.names.find(name_confirm(keys, name), name.len()) {
+            Arc::make_mut(&mut self.seen).root_ir_reference(slot, library);
+        }
+    }
     /// Dependency retention preserves original IR flags after archive binding settled.
     pub fn retain_ir_dependencies(&mut self) -> bool {
         if self.seen.retain_ir_dependencies || !self.seen.weak_replaced_ir() {
@@ -234,13 +238,7 @@ impl DemandScan {
         if !self.scanned.iter().zip(live).any(|(&scanned, &live)| scanned && !live) {
             return;
         }
-        let seen = Arc::make_mut(&mut self.seen);
-        seen.reference.fill(NOWHERE);
-        seen.definition.fill(NOWHERE);
-        seen.common.fill(NOWHERE);
-        seen.strong_definition.fill(NOWHERE);
-        seen.plugin_reference.clear();
-        seen.weak_reference.clear();
+        Arc::make_mut(&mut self.seen).forget_inputs();
         self.scanned.fill(false);
     }
     /// Replay demand at actual backward-load positions rather than original archive positions.
@@ -259,6 +257,10 @@ impl DemandScan {
         references: &[String],
         boundary: usize,
     ) {
+        // Original-scan settlement includes loaded definitions after the last DSO.
+        if inputs.is_empty() {
+            self.scanned.resize(boundary, false);
+        }
         let names = references
             .iter()
             .map(|name| {
@@ -700,19 +702,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             .collect()
     }
     fn shared_before(&self, library: usize) -> impl Iterator<Item = (usize, &'a SharedObject<'link>)> {
-        let files = self.files;
-        let pass = files[library].group_event_pass();
-        let rank = files[library].rank();
-        let end = if pass == 0 { self.shared.partition_point(|&index| index < library) } else { self.shared.len() };
-        self.shared[..end]
-            .iter()
-            .filter(move |&&index| {
-                index < library || pass != 0 && files[index].rank() == rank && files[index].group_event_pass() < pass
-            })
-            .filter_map(move |&index| match files[index].extraction_view() {
-                ExtractionView::Dso(dso) => Some((index, dso)),
-                ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
-            })
+        bald_resolve_extract_types::demand::preceding_shared(self.files, &self.shared, library)
     }
     fn shared_definition_before(&mut self, scan: &DemandScan, library: usize, name: &[u8]) -> bool {
         // Resolve this name's preceding providers even if extraction never queried them.
@@ -797,7 +787,14 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             self.kept(index, other)
                 && other.refs.iter().any(|reference| {
                     self.leaves(&scan.interest, &scan.seen, library, dso, reference)
-                        && (!backward_plugin || !settled_shared(self.files, &self.shared, &scan.kept, reference.name))
+                        && (!backward_plugin
+                            || !(settled_shared(self.files, &self.shared, &scan.kept, reference.name)
+                                || scan.seen.settled_before_plugin(
+                                    scan.interest
+                                        .names
+                                        .find(name_confirm(self.name_hash_keys, reference.name), reference.name.len()),
+                                    self.plugin_rescan.as_deref(),
+                                )))
                         && !self.shared_definition_before(scan, library, reference.name)
                 })
         })

@@ -24,7 +24,7 @@ pub fn before_script(state: &mut ElfDynamicState) {
     bald_input_script::cli::start(&mut state.cli_script_order, state.defsyms.len());
 }
 
-pub fn snapshot(sections: &Option<Sections>, state: &mut ElfDynamicState) {
+pub fn snapshot(sections: &mut Option<Sections>, state: &mut ElfDynamicState) {
     let freeze = sections.is_some() || !state.defsym_order.is_empty();
     let Some(order) = &mut state.cli_script_order else {
         return;
@@ -50,6 +50,22 @@ pub fn snapshot(sections: &Option<Sections>, state: &mut ElfDynamicState) {
             CliScriptEvent::Defsym(_) | CliScriptEvent::Frozen(_) => definitions = true,
             CliScriptEvent::Script(_) | CliScriptEvent::DeferredScript(_) => {}
         }
+    }
+    // One replacing script already has its final command program. Retain its
+    // opening coordinates without cloning/rebuilding all section patterns.
+    // Actual later implicit assignments still enter prepare's ordinary replay.
+    if !definitions
+        && order.memory.is_empty()
+        && let Some(sections) = sections.as_mut()
+        && sections.inserts.is_empty()
+        && sections.regions().is_empty()
+        && sections.aliases().is_empty()
+        && positional_provides(sections)
+        && let [(position, CliScriptEvent::Script(end))] = order.events.as_slice()
+        && *end == sections.commands().len()
+    {
+        sections.cli_defined.set_positions(vec![*position; *end]);
+        return;
     }
     if definitions || !order.memory.is_empty() || sections.as_ref().is_some_and(positional_provides) {
         order.original_sections.clone_from(sections);
@@ -489,9 +505,7 @@ fn literal(assign: &Assign) -> bool {
     !assign.is_dot() && !assign.provide && !assign.hidden && matches!(assign.expr, Expr::Num(_))
 }
 fn positional_provides(sections: &Sections) -> bool {
-    !sections.lld
-        && sections.insert().is_some_and(|insert| !insert.section.is_empty())
-        && sections.symbol_assignments().any(|assignment| assignment.provide)
+    !sections.lld && sections.symbol_assignments().any(|assignment| assignment.provide)
 }
 
 fn queries(sections: &Sections) -> bool {

@@ -12,6 +12,7 @@ pub struct Objects<'link> {
 }
 #[derive(Default)]
 pub struct Metadata<'link> {
+    pub reads: Option<Box<bald_lto_extraction_history::reads::ReadOrder<'link>>>,
     pub ir: Option<Box<bald_lto_abi::IrFacts>>,
     /// End of the original scan, where compiler-added references are first read.
     pub library_rescan: Option<usize>,
@@ -37,8 +38,7 @@ impl<'link> Objects<'link> {
 
     pub fn ir(&self) -> Option<&bald_lto_abi::IrFacts> {
         // Completed metadata verifies original IR names even without settled bindings.
-        static EMPTY: bald_lto_abi::IrFacts =
-            bald_lto_abi::IrFacts { definitions: Vec::new(), weak_undefined: Vec::new() };
+        static EMPTY: bald_lto_abi::IrFacts = bald_lto_abi::IrFacts::EMPTY;
         self.metadata.as_ref().map(|m| m.ir.as_deref().unwrap_or(&EMPTY))
     }
     #[inline]

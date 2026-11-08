@@ -1807,6 +1807,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-types",
  "bald-script-decls",
+ "bald-script-name",
  "memchr",
  "rustc-hash",
 ]
@@ -7127,12 +7128,14 @@ dependencies = [
  "bald-lto",
  "bald-lto-abi",
  "bald-lto-assembly",
+ "bald-lto-extraction-history",
  "bald-lto-index",
  "bald-lto-resolution",
  "bald-lto-runtime-symbols",
  "bald-resolve-extract",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-types",
+ "bald-resolve-extract-worklist",
  "bald-script-name",
  "rustc-hash",
  "tempfile",
@@ -7532,6 +7535,7 @@ dependencies = [
  "bald-lto-wrap",
  "bald-resolve-extract-types",
  "bald-resolve-types",
+ "bald-script-sections",
  "rustc-hash",
 ]
 

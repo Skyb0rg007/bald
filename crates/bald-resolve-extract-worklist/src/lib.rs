@@ -136,10 +136,9 @@ pub fn hold_as_needed_libraries<'a, 'link, 'table>(
         .enumerate()
         .filter(|(library, seed)| {
             seed.as_needed
-                && seed
-                    .queue
-                    .iter()
-                    .any(|entry| !entry.expression && keeps_seed(lazy, entry) && !shadows.hides(entry, *library, order))
+                && seed.queue.iter().any(|entry| {
+                    !entry.expression && keeps_seed(lazy, entry) && !shadows.hides(entry, *library, order, false)
+                })
         })
         .map(|(library, seed)| HeldReferences { library, seed })
         .collect()
@@ -266,7 +265,7 @@ pub fn queue_file_seeds<'link, 'table>(
             // Script reads attached to this input boundary outlive a dropped DSO.
             let keep = (!held_library || entry.expression)
                 && keeps_seed(lazy, entry)
-                && !shadows.hides(entry, file_index, order)
+                && !shadows.hides(entry, file_index, order, !file.dso)
                 && !(file.dso
                     && !entry.expression
                     && !order.is_lld()

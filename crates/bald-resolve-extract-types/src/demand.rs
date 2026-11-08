@@ -60,6 +60,36 @@ pub fn group_limit<'link, T: crate::ExtractionInput<'link>>(files: &[T], library
     end
 }
 
+/// Whether extending a conditional DSO read to its group end can add facts.
+/// Definitions-only DSOs and inactive archive members add no demand candidates.
+pub fn distinct_group_reads<'link, T: crate::ExtractionInput<'link>>(files: &[T], live: &[bool]) -> bool {
+    let mut group = None;
+    for (index, file) in files.iter().enumerate() {
+        let rank = file.rank();
+        if group != Some(rank) {
+            group = None;
+        }
+        match file.extraction_view() {
+            crate::ExtractionView::Dso(dso) => {
+                if group.is_some()
+                    && dso.refs.iter().any(|reference| reference.kind == bald_dynamic::DsoRefKind::Strong)
+                {
+                    return true;
+                }
+                if dso.as_needed && dso.grouped {
+                    group = Some(rank);
+                }
+            }
+            crate::ExtractionView::Object(_) | crate::ExtractionView::Summary { .. } => {
+                if group.is_some() && live[index] {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Include earlier conditional referrers of script-relevant libraries in the
 /// fused name catalog. Only DSO metadata is inspected; native input facts are
 /// still collected by the existing seed walk.
@@ -185,4 +215,27 @@ pub fn settled_shared<'link, T: crate::ExtractionInput<'link>>(
         matches!(files[index].extraction_view(), crate::ExtractionView::Dso(dso)
             if !dso.as_needed && dso.definition(name).is_some())
     })
+}
+
+/// Shared providers preceding this input's exact chronological group visit.
+pub fn preceding_shared<'a, 'b, 'link: 'a, T: crate::ExtractionInput<'link>>(
+    files: &'a [T],
+    shared: &'b [usize],
+    library: usize,
+) -> impl Iterator<Item = (usize, &'a bald_dynamic::SharedObject<'link>)> + 'b
+where
+    'a: 'b,
+{
+    let pass = files[library].group_event_pass();
+    let rank = files[library].rank();
+    let end = if pass == 0 { shared.partition_point(|&index| index < library) } else { shared.len() };
+    shared[..end]
+        .iter()
+        .filter(move |&&index| {
+            index < library || pass != 0 && files[index].rank() == rank && files[index].group_event_pass() < pass
+        })
+        .filter_map(move |&index| match files[index].extraction_view() {
+            crate::ExtractionView::Dso(dso) => Some((index, dso)),
+            crate::ExtractionView::Object(_) | crate::ExtractionView::Summary { .. } => None,
+        })
 }

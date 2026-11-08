@@ -261,6 +261,8 @@ pub struct ArchiveSelection {
     pub extracted: Vec<u32>,
     /// Original raw positions, retained only for GNU conditional script facts.
     pub script_positions: Option<Vec<usize>>,
+    /// Opening-time GNU script definitions preempt later claimed IR.
+    pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
 }
 
 /// Preserve first-read GNU DSO demand, then reconsider dropped libraries for
@@ -269,7 +271,8 @@ pub fn retain_shared(
     storage: &bald_input_storage::LinkStorage,
     raw: &mut [RawInput<'_>],
     mut selection: Option<&mut ArchiveSelection>,
-) {
+    roots: Roots<'_>,
+) -> Vec<usize> {
     let mut unconditional = 0;
     let libraries: Vec<_> = raw
         .iter()
@@ -284,10 +287,17 @@ pub fn retain_shared(
         })
         .collect();
     if libraries.is_empty() {
-        return;
+        return Vec::new();
     }
     let live = selection.as_ref().map(|s| s.live.clone()).unwrap_or_else(|| vec![true; raw.len()]);
     let mut scan = selection.as_mut().and_then(|s| s.catalog.take()).and_then(|c| c.fresh_scan(raw));
+    let keys = storage.name_hash().keys();
+    bald_resolve_extract_worklist::held::rooted_ir_libraries((keys, raw, None), roots, &libraries, &live, &mut scan);
+    let versioned = libraries.iter().any(|&i| matches!(&raw[i], RawInput::Dso(dso) if dso.has_version_definitions));
+    // A group with no additional input facts shares its initial retention
+    // proof, including system-library groups containing only definitions.
+    let first_read = (versioned && bald_resolve_extract_types::demand::distinct_group_reads(raw, &live))
+        .then(|| bald_resolve_extract_demand::first_read_libraries(keys, raw, &libraries, &live, &mut scan));
     let query = |scan: &mut Option<bald_resolve_extract_demand::DemandScan>| {
         bald_resolve_extract_demand::as_needed_libraries_demanded(
             storage.name_hash().keys(),
@@ -298,6 +308,15 @@ pub fn retain_shared(
         )
     };
     let mut demanded = query(&mut scan);
+    let deferred = if versioned {
+        libraries
+            .iter()
+            .zip(first_read.as_deref().unwrap_or(&demanded))
+            .filter_map(|(&i, &keep)| (!keep).then_some(i))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // A listing kept on the initial scan owns this library's arrival. A
     // post-plugin rescan cannot reopen another listing of the same DSO and
     // move its DT_NEEDED entry ahead of that first successful listing.
@@ -341,4 +360,5 @@ pub fn retain_shared(
             }
         }
     }
+    deferred
 }

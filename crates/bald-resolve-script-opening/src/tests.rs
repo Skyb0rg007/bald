@@ -18,6 +18,7 @@ fn tracker(key: Key, at: Visit, external: bool) -> State {
             external: external.then(|| "x".into()),
             expression: false,
             provide: !external,
+            accepted: false,
             group: false,
             group_end: 1,
             order: 0,
@@ -32,6 +33,29 @@ fn tracker(key: Key, at: Visit, external: bool) -> State {
         undefined: Vec::new(),
         next: 0,
     }
+}
+
+#[test]
+fn accepted_opening_survives_a_later_rhs_without_suppressing_archive_demand() {
+    let files: [LoadedFile<'_>; 0] = [];
+    let order = ScanOrder::new(&files);
+    let key = Key::Missing(0);
+    let mut state = tracker(key, Visit::default(), false);
+    state.names.insert(b"hook".to_vec(), key);
+    state.facts.get_mut(&key).unwrap().reference = Some(0);
+    let operand = Key::Missing(1);
+    state.facts.ensure(operand);
+    state.providers[0].operands.push(operand);
+    state.finish(&order);
+    assert!(state.active.is_empty(), "the unresolved RHS still permits ordinary archive reads");
+    assert_eq!(state.provided(), Some(vec![(b"hook".to_vec(), 1)]));
+    let mut defined = tracker(key, Visit::default(), false);
+    defined.names.insert(b"hook".to_vec(), key);
+    let fact = defined.facts.get_mut(&key).unwrap();
+    fact.reference = Some(0);
+    fact.definition = Some(0);
+    defined.finish(&order);
+    assert!(defined.provided().is_none(), "an earlier definition suppresses the conditional opening");
 }
 
 #[test]

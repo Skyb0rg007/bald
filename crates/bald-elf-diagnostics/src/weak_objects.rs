@@ -53,6 +53,44 @@ pub fn check(
     }
     Ok(())
 }
+/// Final imports retain regular and original IR requirements after optional providers drop.
+pub fn check_imports(
+    diagnostics: &Diagnostics,
+    elf: &ElfArgs,
+    (files, resolution): (&[FileRef], &Resolution),
+    (dsos, kept): (&[SharedObject], &[&SharedObject]),
+    (imports, strong_ir, layout): (&[GlobalId], &[bald_script_name::Name], MapLayout<'_, '_>),
+) -> anyhow::Result<()> {
+    for &id in imports {
+        let global = &resolution.globals[id.index()];
+        let (source, required) = match global.def {
+            Definition::Dynamic { source, weak, .. } => (source, !weak || global.strong_reference().is_some()),
+            Definition::WeakUndef | Definition::DeferredUndef => {
+                (bald_resolve_types::DynamicSource::UNRESOLVED, global.strong_reference().is_some())
+            }
+            _ => continue,
+        };
+        if source.dso().and_then(|id| dsos.get(id.index())).is_some_and(|provider| !provider.as_needed)
+            || kept.iter().any(|dso| dso.definition(global.name).is_some())
+            || elf.linking.ignore_unresolved.iter().any(|name| name.as_bytes() == global.name)
+            || !required && !strong_ir.iter().any(|name| name.as_bytes() == global.name)
+            || !live_reference(files, resolution, layout, id)
+        {
+            continue;
+        }
+        let error = format!(
+            "undefined reference to `{}` (no retained provider for its live reference)",
+            String::from_utf8_lossy(global.name)
+        );
+        match elf.linking.undef_action {
+            UndefAction::Fail => return Err(bald_error::implementation::message(error)),
+            UndefAction::Warn => diagnostics.warn(format_args!("{error}")),
+            UndefAction::ReportOnly => eprintln!("bald: error: {error} (--noinhibit-exec: writing the output anyway)"),
+        }
+    }
+    Ok(())
+}
+
 fn live_reference(files: &[FileRef], resolution: &Resolution<'_>, layout: MapLayout<'_, '_>, id: GlobalId) -> bool {
     for (file, object) in files.iter().enumerate() {
         if !resolution.file_globals[file].contains(&id) {

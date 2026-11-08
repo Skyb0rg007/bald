@@ -187,7 +187,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         sections.pending_inserts = false;
     }
     let dynamic = &mut state.elf_dynamic;
-    bald_args_defsym_order::implicit::snapshot(&state.script.script_sections, dynamic);
+    bald_args_defsym_order::implicit::snapshot(&mut state.script.script_sections, dynamic);
     let ordered_defsyms_only = bald_args_script::ordered_defsym_assignments(
         &mut state.script.script_sections,
         dynamic,

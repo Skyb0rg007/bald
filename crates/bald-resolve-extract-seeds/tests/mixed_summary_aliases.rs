@@ -125,6 +125,6 @@ fn embedded_native_reference_keeps_default_alias_as_native() {
         let seeded: Vec<_> = files.iter().map(Seeded).collect();
         let shadows = dso_shadows(keys, &table, &seeded, &seeds, (0..0, &[]), &|_| None);
         let reference = QueueEntry::reference_from(&table, table.entry_by_name(keys, b"hook").unwrap(), 0);
-        assert_eq!(shadows.hides(&reference, 0, table.order()), native);
+        assert_eq!(shadows.hides(&reference, 0, table.order(), true), native);
     }
 }

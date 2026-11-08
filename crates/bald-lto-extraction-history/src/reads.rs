@@ -43,7 +43,14 @@ impl<'link> ReadOrder<'link> {
     pub fn placements(&self, sources: &[Source<'_>], fresh_orders: &[u32]) -> Vec<usize> {
         let count = self.reads.len();
         let sentinel = count;
-        let mut original = FxHashMap::default();
+        // Index only surviving native sources. Most original archive members
+        // never enter the output, but still delimit physical archive runs.
+        let mut current = FxHashMap::with_capacity_and_hasher(sources.len(), Default::default());
+        let mut duplicates = vec![None; sources.len()];
+        let mut mapping = vec![None; sources.len()];
+        for (slot, source) in sources.iter().enumerate() {
+            duplicates[slot] = current.insert(key(*source), slot);
+        }
         let mut archive_count = 0;
         let mut previous_archive = None;
         let mut archive = vec![None; count];
@@ -51,7 +58,11 @@ impl<'link> ReadOrder<'link> {
         let mut regular = sentinel;
         for (index, read) in self.reads.iter().enumerate() {
             let Some(read) = read else { continue };
-            original.insert(key(read.source), index);
+            let mut slot = current.get(&key(read.source)).copied();
+            while let Some(at) = slot {
+                mapping[at] = Some(index);
+                slot = duplicates[at];
+            }
             if let (name, Some(_)) = read.source.encoded_parts() {
                 let identity = (name, read.source.origin.rank());
                 if previous_archive != Some(identity) {
@@ -95,7 +106,6 @@ impl<'link> ReadOrder<'link> {
             owners[index] = owner;
             run_tails[owner] = index;
         }
-        let mapping: Vec<_> = sources.iter().map(|source| original.get(&key(*source)).copied()).collect();
         let mut fresh: Vec<_> = mapping
             .iter()
             .enumerate()
@@ -149,6 +159,24 @@ mod tests {
                 .map(|(i, source)| Some(Read { source: *source, live: live[i], order: order[i] }))
                 .collect(),
         }
+    }
+    #[test]
+    fn sparse_outputs_keep_boundaries_and_repeated_current_sources() {
+        let unused: Vec<_> = (0..32).map(|i| format!("B(unused{i}.o)")).collect();
+        let a = source("A(a.o)", 1, 2);
+        let main = source("main.bc", 0, 1);
+        let tail = source("tail.o", 0, 3);
+        let mut original = vec![main, a];
+        original.extend(unused.iter().map(|name| source(name, 1, 2)));
+        original.push(tail);
+        let mut live = vec![false; original.len()];
+        live[0] = true;
+        live[1] = true;
+        live[original.len() - 1] = true;
+        let mut order: Vec<_> = (0..original.len()).collect();
+        order[original.len() - 1] = 2;
+        let h = history(&original, &live, &order);
+        assert_eq!(h.placements(&[a, a, tail, source("generated.o", 0, 0)], &[0; 4]), [2, 2, 3, 0]);
     }
     #[test]
     fn untouched_archive_joins_preceding_regular_child_run() {

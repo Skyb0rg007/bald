@@ -51,6 +51,7 @@ pub struct Roots<'a> {
 
 #[derive(Clone, Copy)]
 pub struct PreparationOptions<'a> {
+    pub reads: Option<&'a bald_lto_extraction_history::reads::ReadOrder<'a>>,
     pub history: Option<&'a bald_lto_extraction_history::History<'a>>,
     pub trace_symbols: &'a [String],
     pub trace_inputs: Option<(usize, usize)>,
@@ -300,7 +301,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     // Eager objects are already parsed. Their edge scan shares the extraction
     // window, whose serial reachability drain would otherwise leave workers
     // idle. Both population adapters expose only their eager object variant.
-    let bald_resolve_extract_types::Selection { live, order, load_order, load_at, script_undefined } =
+    let bald_resolve_extract_types::Selection { live, order, load_order, load_at, script_undefined, .. } =
         if let Some(retained) = retained {
             why_records = retained.why;
             bald_resolve_extract_types::Selection {
@@ -309,6 +310,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                 load_order: retained.load_order,
                 load_at: retained.load_at,
                 script_undefined: retained.script_undefined,
+                script_provided: None,
             }
         } else if let Some(pipeline) = gc_pipeline.as_ref() {
             rayon::join(select, || {
@@ -412,6 +414,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.ld_lld,
         None,
     );
+    let fresh = !order.is_empty();
     let mut extracted = Vec::new();
     let mut retained = 0;
     if !options.roots.ld_lld && lto.is_some() {
@@ -470,7 +473,6 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             extracted[member] = position as u32 + 1;
         }
     }
-    let retained_archives = (retained != 0 && !load_at.is_empty()).then(|| loaded_at.clone());
     for (member, at) in load_at {
         loaded_at[member] = loaded_at[member].max(at);
     }
@@ -480,8 +482,8 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         indexed.sort_by_key(|&(_, input)| load_key(input));
         (files, file_indices) = indexed.into_iter().unzip();
     }
-    if retained != 0 {
-        retained::order(&mut files, &mut file_indices, &extracted, retained_archives.as_deref().unwrap_or(&loaded_at));
+    if retained != 0 || fresh && options.reads.is_some() {
+        retained::order(&mut files, &mut file_indices, &extracted, options.reads.filter(|_| fresh));
     }
     for (position, (object, &input)) in files.iter_mut().zip(&file_indices).enumerate() {
         if extracted[input] != 0 || load_order.is_some() {

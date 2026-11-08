@@ -56,13 +56,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         if provisional && !roots.ld_lld {
             held::retain_libraries(name_hash_keys, files, values, &mut live, &mut None);
         }
-        return Ok(Selection {
-            live,
-            order: Vec::new(),
-            load_order: None,
-            load_at: Vec::new(),
-            script_undefined: None,
-        });
+        return Ok(Selection::eager(live));
     }
     let Roots {
         undefined,
@@ -157,26 +151,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     } else {
         Vec::new()
     };
-    if lto.count != 0 {
-        if !ld_lld {
-            for seed in &mut file_seeds[lto.start..lto.start + lto.count] {
-                bald_resolve_extract_types::demand::plugin_references(&mut seed.demand_hits);
-            }
-        }
-        // Original IR demand still drives GNU archive rescans after codegen.
-        // Keep it separate from generated ELF bindings; settled providers are pruned below.
-        let seed = &mut file_seeds[lto.start];
-        let original_names = if ld_lld || lto.ir.is_some() { lto.undefined } else { &[] };
-        for name in original_names {
-            let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
-            if let Some(target) = lazy.entry_by_name(name_hash_keys, name)
-                && (ld_lld || files[lazy.pick(target, lto.start).index()].read_until() == u32::MAX)
-            {
-                seed.queue.push(QueueEntry::reference_from(&lazy, target, lto.start));
-                if why.is_some() {
-                    seed.names.push(storage.retain(name.to_vec()).as_slice());
-                }
-            }
+    if lto.count != 0 && !ld_lld {
+        for seed in &mut file_seeds[lto.start..lto.start + lto.count] {
+            bald_resolve_extract_types::demand::plugin_references(&mut seed.demand_hits);
         }
     }
     let original_ir = if let Some(ir) = lto.ir {
@@ -186,10 +163,29 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             &mut file_seeds,
             &ir.definitions,
             &ir.weak_undefined,
+            &ir.shared_definitions,
         )
     } else {
         Default::default()
     };
+    if lto.count != 0 {
+        // Original IR demand still drives GNU archive rescans after codegen.
+        // Keep it separate from generated ELF bindings; settled providers are pruned below.
+        let seed = &mut file_seeds[lto.start];
+        let original_names = if ld_lld || lto.ir.is_some() { lto.undefined } else { &[] };
+        for name in original_names {
+            let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
+            if let Some(target) = lazy.entry_by_name(name_hash_keys, name)
+                && original_ir.get(&target.key()).is_none_or(|bits| bits & 5 == 0)
+                && (ld_lld || files[lazy.pick(target, lto.start).index()].read_until() == u32::MAX)
+            {
+                seed.queue.push(QueueEntry::reference_from(&lazy, target, lto.start));
+                if why.is_some() {
+                    seed.names.push(storage.retain(name.to_vec()).as_slice());
+                }
+            }
+        }
+    }
     let mut group_libraries =
         crate::group_libraries::Libraries::new(name_hash_keys, files, &file_seeds, &lazy, &live, &mut scan);
     if let Some(scan) = &mut scan {
@@ -199,6 +195,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         let hits = file_seeds.iter_mut().map(|seed| std::mem::take(&mut seed.demand_hits));
         scan.absorb(hits, &live, !group_libraries.passes.is_empty());
     }
+    held::rooted_ir_libraries((name_hash_keys, files, Some(&lazy)), roots, &[], &live, &mut scan);
     let active = activation::initial(&file_seeds);
     DemandScan::force_archive_roots(&mut scan, files, undefined, forced, (name_hash_keys, &lazy));
     let mut shadows = dso_shadows(
@@ -212,7 +209,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if !shadows.plugin_inputs.is_empty() {
         held::defer_replaced_ir((name_hash_keys, files, &file_seeds, &live), (&mut shadows, &lazy, &mut scan));
     }
-    if !undefined.is_empty() || expressions.is_some_and(|plan| !plan.externs.is_empty()) {
+    if !undefined.is_empty() || expressions.is_some_and(|plan| !plan.externs.is_empty() || !plan.reads.is_empty()) {
         shadows.original_ir = original_ir;
     } else {
         drop(original_ir);
@@ -259,7 +256,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                         seed.names.push(names[slot]);
                     }
                 } else if !lto.library_rescan.map_or_else(
-                    || shadows.hides(&entry, index, lazy.order()),
+                    || shadows.hides(&entry, index, lazy.order(), false),
                     |_| shadows.hides_plugin_reference(&entry, lto.start + lto.count),
                 ) {
                     entry.after_provider = true;
@@ -587,23 +584,14 @@ where
     if !chosen.lld_order() {
         drop_defined_command_line_seeds((file_seeds, shadows), &mut worklist, command_line_seeds, want_why);
     }
-    let mut settled_script = held::settled_script_roots(file_seeds, shadows, lazy);
-    for seed in chosen.map_walk.script_seeds(name_hash_keys, lazy) {
-        if seed.external && settled_script(&seed.entry) {
-            continue;
-        }
-        worklist.queue.push(seed.entry);
-        if want_why {
-            let name = storage.retain(seed.name.into_bytes());
-            chosen.map_walk.script_cause(seed.command, name);
-            let referrer = if seed.external {
-                WhyReferrer::CommandLine
-            } else {
-                WhyReferrer::File(FileId::from_usize_unchecked(seed.position))
-            };
-            worklist.causes.push((name, referrer));
-        }
-    }
+    held::queue_script_seeds(
+        storage,
+        (name_hash_keys, files, file_seeds, shadows, &scan),
+        (lazy, demand_live.unwrap_or(&worklist.live)),
+        chosen,
+        want_why,
+        (&mut worklist.queue, &mut worklist.causes),
+    );
     if !chosen.in_order() {
         for common in &deferred_commons {
             common.apply();
@@ -699,6 +687,9 @@ where
             };
             return Ok(Selection {
                 script_undefined: chosen.map_walk.finish_script(lazy),
+                script_provided: (!shadows.plugin_inputs.is_empty())
+                    .then(|| chosen.map_walk.script_provided())
+                    .flatten(),
                 live: worklist.live,
                 load_order,
                 order: worklist.order,

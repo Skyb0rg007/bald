@@ -58,11 +58,15 @@ fn gnu_rescan_barrier_uses_only_referenced_loaded_regular_definitions() {
     ] {
         native.record(symbol, "input.o", Place::at(index), loaded);
     }
+    native.dynamic.extend([b"shared".as_slice(), b"strong"]);
     let facts = native
-        .settled_ir_references([b"missing".as_slice(), b"weak", b"tentative", b"strong", b"unloaded"].into_iter())
+        .settled_ir_references(
+            [b"missing".as_slice(), b"weak", b"tentative", b"strong", b"unloaded", b"shared"].into_iter(),
+        )
         .unwrap();
     assert_eq!(facts.definitions, [(b"weak".to_vec(), 0), (b"strong".to_vec(), 0)]);
     assert!(facts.weak_undefined.is_empty());
+    assert_eq!(facts.shared_definitions, [b"shared".to_vec()]);
     assert!(native.settled_ir_references(std::iter::empty()).is_none());
     assert!(native.settled_ir_references([b"tentative".as_slice(), b"unloaded", b"missing"].into_iter()).is_none());
 }

@@ -250,3 +250,28 @@ mod tests {
         );
     }
 }
+
+/// Select direct full-LTO assembly output after all option guards succeed.
+pub fn direct_output<'a>(
+    options: &mut Vec<String>,
+    output: &'a std::path::Path,
+    save_temps: bool,
+    full_lto: impl FnOnce() -> bool,
+) -> std::borrow::Cow<'a, std::path::Path> {
+    if options.iter().any(|option| option == "bald-lld-emit-asm")
+        && !save_temps
+        && !options.iter().any(|option| {
+            option.starts_with("thinlto-index-only")
+                || option == "bald-thinlto-emit-index-files"
+                || option.strip_prefix("lto-partitions=").is_some_and(|count| count != "1")
+        })
+        && full_lto()
+    {
+        options.retain(|option| option != "bald-lld-emit-asm" && !option.starts_with("obj-path="));
+        options.push("emit-asm".to_owned());
+        let mut assembly = output.as_os_str().to_owned();
+        assembly.push(".lto.s");
+        return std::borrow::Cow::Owned(assembly.into());
+    }
+    std::borrow::Cow::Borrowed(output)
+}

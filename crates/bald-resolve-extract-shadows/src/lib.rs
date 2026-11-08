@@ -22,7 +22,7 @@ use std::ops::Range;
 /// does bald. Keyed by table entry, valued by the first such input's index.
 #[derive(Clone, Default)]
 pub struct DsoShadows {
-    /// Replayed original IR facts: bit 1 marks a settled definition, bit 2 a weak reference.
+    /// Replayed IR facts: bit 1 static definition, bit 2 weak reference, bit 4 shared provider.
     pub original_ir: FxHashMap<usize, u8>,
     pub plugin_inputs: FxHashSet<usize>,
     /// Native references embedded beside IR still carry ordinary reference flags.
@@ -128,21 +128,32 @@ impl DsoShadows {
 
     /// Whether a plain reference from input `file` binds to a later input.
     #[inline]
-    pub fn hides(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {
+    pub fn hides(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder, regular: bool) -> bool {
         if entry.local {
-            return self.hides_regular(entry, file, order);
+            return regular
+                && !entry.expression
+                && order.rescanned_at_end(entry.target())
+                && self.regular.contains_key(&entry.entry.key())
+                || self.hides_regular(entry, file, order);
         }
         // `codegen` holds only `needed`'s entries.
         if (self.first.is_empty() && self.needed.is_empty() && self.after_group.is_empty()) || entry.upgrade_common {
             return false;
         }
         let key = entry.entry.key();
-        if self.after_group.get(&key).is_some_and(|&boundary| file > boundary || entry.target() > boundary) {
+        let rescan = regular && !entry.expression && order.rescanned_at_end(entry.target());
+        if rescan && self.regular.contains_key(&key) {
             return true;
         }
+        if self.after_group.get(&key).is_some_and(|&boundary| {
+            (!rescan || entry.target() > boundary) && (file > boundary || entry.target() > boundary)
+        }) {
+            return true;
+        }
+        let precedes = |library| !rescan || library < entry.target();
         let added_by_codegen = || self.lto_objects.contains(&file) && !self.lto_references.contains(&key);
         let hidden = match self.first.get(&key) {
-            Some(&library) => read_first(order, library, entry, file) || added_by_codegen(),
+            Some(&library) => precedes(library) && read_first(order, library, entry, file) || added_by_codegen(),
             None => self.codegen.contains(&key) && added_by_codegen(),
         };
         // GNU ld reads the first such library after the reference with the
@@ -161,7 +172,7 @@ impl DsoShadows {
                             && ((self.is_active(library) && library < file)
                                 || conditional_first(order, library, entry, file))
                     })
-                    .is_some_and(|&library| read_first(order, library, entry, file))
+                    .is_some_and(|&library| precedes(library) && read_first(order, library, entry, file))
             })
     }
 
@@ -228,10 +239,10 @@ impl DsoShadows {
     /// Active shared providers and regular definitions retain ordinary order.
     pub fn hides_root(&self, entry: &QueueEntry<'_>, order: &ScanOrder) -> bool {
         if entry.local {
-            return self.original_ir.get(&entry.entry.key()).is_some_and(|bits| bits & 1 != 0)
+            return self.original_ir.get(&entry.entry.key()).is_some_and(|bits| bits & 5 != 0)
                 || self.regular.get(&entry.entry.key()).is_some_and(|&input| read_first(order, input, entry, 0));
         }
-        self.original_ir.get(&entry.entry.key()).is_some_and(|bits| bits & 1 != 0)
+        self.original_ir.get(&entry.entry.key()).is_some_and(|bits| bits & 5 != 0)
             || self.first.get(&entry.entry.key()).is_some_and(|&input| read_first(order, input, entry, 0))
             || self.after_group.get(&entry.entry.key()).is_some_and(|&boundary| entry.target() > boundary)
     }

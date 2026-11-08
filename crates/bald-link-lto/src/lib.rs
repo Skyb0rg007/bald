@@ -8,9 +8,7 @@ use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
 use bald_link_lto_generated::{LibraryOptions, integrate_generated};
-use bald_link_lto_plugin::generated::{
-    Metadata as GeneratedMetadata, Objects as GeneratedObjects, version_definitions as version_definitions_of_claims,
-};
+use bald_link_lto_plugin::generated::{Metadata, Objects, version_definitions as claimed_versions};
 use bald_link_lto_plugin::runtime::ArchiveSelection;
 use bald_link_lto_plugin::{
     BackendShape, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins, module_name,
@@ -138,6 +136,7 @@ fn select_archive_ir<'link>(
         runtime: selected.runtime,
         catalog: None,
         script_positions: None,
+        script_provided: selection.script_provided,
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
@@ -188,6 +187,7 @@ fn select_archive_ir<'link>(
     Ok((kept, Some(kept_selection), pending_fat))
 }
 struct ClaimedInputs<'link, 'names> {
+    reads: Option<Box<bald_lto_extraction_history::reads::ReadOrder<'link>>>,
     kept: Vec<RawInput<'link>>,
     kept_positions: Vec<usize>,
     claimed: Vec<ClaimedFile<'link>>,
@@ -235,6 +235,8 @@ fn claim_inputs<'link: 'names, 'names>(
         Ok(bald_input_file_name::of_path(&path).into_owned())
     };
     let raw_count = raw.len();
+    let mut reads = (!symbol_options.extraction.ld_lld)
+        .then(|| Box::new(bald_lto_extraction_history::reads::ReadOrder::with_capacity(raw_count)));
     let mut claimed = Vec::with_capacity(lto_count);
     let mut claimed_member = false;
     let mut excluded_symbols = ExcludedLtoSymbols::default();
@@ -269,21 +271,12 @@ fn claim_inputs<'link: 'names, 'names>(
     for (_, target) in symbol_options.defsym_aliases {
         native.references.insert(target.as_bytes());
     }
-    for name in (symbol_options.script.iter()).flat_map(|script| script.symbol_refs()) {
-        native.references.insert(name);
-    }
-    for read in symbol_options.extraction.expressions.into_iter().flat_map(|plan| &plan.externs) {
-        native.references.insert(read.name.as_bytes());
-    }
-    {
-        native.redefined.extend(symbol_options.defsyms.iter().map(|(name, _)| name.as_bytes()));
-        let aliases = symbol_options.defsym_aliases.iter();
-        native.redefined.extend(aliases.map(|(alias, _)| alias.as_bytes()));
-        let assigned = (symbol_options.script.iter()).flat_map(|script| script.effective_assignments());
-        let assigned = assigned
-            .filter(|a| !a.provide && (symbol_options.extraction.ld_lld || !a.expr.reads_value(a.name.as_bytes())));
-        native.redefined.extend(assigned.map(|a| a.name.as_bytes()));
-    }
+    bald_lto_symbols::references::seed_script(
+        &mut native,
+        (symbol_options.script, symbol_options.extraction.ld_lld),
+        (symbol_options.defsyms, symbol_options.defsym_aliases),
+        (symbol_options.extraction.expressions, selection.and_then(|s| s.script_provided.as_deref())),
+    );
     for dso in symbol_options.needed {
         native.dynamic.extend(dso.defs.keys().copied());
         native.references.extend(dso_references(dso));
@@ -296,6 +289,15 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut prepared = std::collections::VecDeque::new();
     let mut inputs = bald_link_lto_generated::index_order::inputs(raw, index_order);
     while let Some((index, unit)) = inputs.next() {
+        if let Some(reads) = &mut reads {
+            reads.record(
+                storage,
+                &unit,
+                index,
+                selection.is_none_or(|s| s.live[index]),
+                index_order.map_or(index, |r| r[index]),
+            );
+        }
         let place = bald_lto_symbols::order::position(
             index,
             selection.map_or(0, |selection| selection.extracted[index]),
@@ -439,6 +441,7 @@ fn claim_inputs<'link: 'names, 'names>(
         (kept, kept_positions) = physical.into_iter().unzip();
     }
     Ok(ClaimedInputs {
+        reads,
         kept,
         kept_positions,
         claimed,
@@ -455,7 +458,7 @@ pub struct RunOutput<'link> {
     pub raw_inputs: Vec<RawInput<'link>>,
     pub plugin: Option<Plugins<'link>>,
     pub excluded_symbols: ExcludedLtoSymbols,
-    pub lto_objects: GeneratedObjects<'link>,
+    pub lto_objects: Objects<'link>,
     pub trace: bald_elf_reports::symbol_trace::Deferred,
 }
 impl<'link> RunOutput<'link> {
@@ -471,7 +474,7 @@ impl<'link> RunOutput<'link> {
             trace,
             plugin: None,
             excluded_symbols: ExcludedLtoSymbols::default(),
-            lto_objects: GeneratedObjects::uncompiled(version_definitions),
+            lto_objects: Objects::uncompiled(version_definitions),
         }
     }
 }
@@ -593,9 +596,11 @@ pub fn run<'link: 'options, 'options>(
         )?;
         return Ok(RunOutput::unchanged(raw, trace, history, version_definitions));
     }
-    if !options.symbols.extraction.ld_lld {
-        bald_link_lto_plugin::runtime::retain_shared(storage, &mut raw, selection.as_mut());
-    }
+    let deferred_bindings = if !options.symbols.extraction.ld_lld {
+        bald_link_lto_plugin::runtime::retain_shared(storage, &mut raw, selection.as_mut(), options.symbols.extraction)
+    } else {
+        Vec::new()
+    };
     if let Some(selection) = &selection {
         bald_lto_symbols::order::retain_members(
             storage,
@@ -606,6 +611,7 @@ pub fn run<'link: 'options, 'options>(
         )?;
     }
     let ClaimedInputs {
+        reads,
         mut kept,
         kept_positions,
         claimed,
@@ -640,31 +646,23 @@ pub fn run<'link: 'options, 'options>(
         return Ok(RunOutput::unchanged(kept, trace, history, version_definitions));
     }
     if plugins.len() > 1 {
-        let definitions: FxHashMap<&[u8], usize> = claimed
-            .iter()
-            .flat_map(|file| {
-                file.symbols
-                    .iter()
-                    .filter(|s| [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON].contains(&s.kind))
-                    .map(move |symbol| (symbol.name.as_slice(), file.plugin))
-            })
-            .collect();
-        for file in &claimed {
-            for symbol in &file.symbols {
-                if definitions.get(symbol.name.as_slice()).is_some_and(|&owner| owner != file.plugin) {
-                    native.references.insert(storage.retain(symbol.name.clone()).as_slice());
-                }
-            }
-        }
+        bald_lto_symbols::initial_bindings::cross_plugin(storage, &claimed, &mut native);
     }
     let (lto_references, mut lto_undefined, mut ir) = strong_references(&claimed, options.symbols.extraction.ld_lld);
     if !options.symbols.extraction.ld_lld {
-        bald_lto_symbols::initial_bindings::preserve_at(
+        bald_lto_symbols::initial_bindings::preserve_with_history(
             &mut kept,
             &lto_references,
             Some((&kept_positions, selection.as_ref().and_then(|s| s.index_order.as_deref()), &claimed)),
+            &deferred_bindings,
         );
-        ir = native.settled_ir_references(claimed.iter().flat_map(|file| &file.symbols).map(|s| s.name.as_slice()));
+        let reads = bald_lto_symbols::references::provided_reads(
+            options.symbols.extraction.expressions,
+            selection.as_ref().and_then(|s| s.script_provided.as_deref()),
+        );
+        ir = native.settled_ir_references(
+            claimed.iter().flat_map(|file| &file.symbols).map(|s| s.name.as_slice()).chain(reads),
+        );
     }
     if options.symbols.extraction.ld_lld {
         for name in options.symbols.wrap {
@@ -703,7 +701,7 @@ pub fn run<'link: 'options, 'options>(
         && (options.symbols.version_script.is_some()
             || options.symbols.script.is_some_and(|script| script.effective_assignments().any(|a| a.provide)))
     {
-        version_definitions.extend(version_definitions_of_claims(
+        version_definitions.extend(claimed_versions(
             storage,
             &claimed,
             &resolutions,
@@ -861,14 +859,15 @@ pub fn run<'link: 'options, 'options>(
         raw_inputs: out,
         plugin: Some(Plugins(plugins.into_iter().map(|setup| setup.plugin).collect())),
         excluded_symbols,
-        lto_objects: GeneratedObjects {
+        lto_objects: Objects {
             start: generated_at,
             count: generated_count + held,
-            metadata: Some(Box::new(GeneratedMetadata {
+            metadata: Some(Box::new(Metadata {
+                reads,
                 script_symbols: script_symbols(
                     &claimed,
                     options.symbols.extraction.expressions,
-                    selection.as_ref().and_then(|s| s.script_positions.as_deref()),
+                    (selection.as_ref().and_then(|s| s.script_positions.as_deref()), &native.redefined),
                 ),
                 ir,
                 library_rescan: library_rescan.map(|at| at + held),

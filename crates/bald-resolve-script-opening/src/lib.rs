@@ -63,6 +63,7 @@ struct Provider {
     external: Option<Name>,
     expression: bool,
     provide: bool,
+    accepted: bool,
     group: bool,
     group_end: usize,
     order: u64,
@@ -175,6 +176,7 @@ impl State {
                     external: None,
                     expression: false,
                     provide: *provide,
+                    accepted: false,
                     group: descriptor.is_some_and(|p| p.group),
                     group_end: group_end(
                         *position,
@@ -212,6 +214,7 @@ impl State {
                 external: Some(read.name.clone()),
                 expression,
                 provide: false,
+                accepted: false,
                 group: descriptor.map_or(read.scan_position != read.position, |p| p.group),
                 group_end: group_end(
                     read.position,
@@ -407,7 +410,7 @@ impl State {
         seeds
     }
     fn process(&mut self, _order: &ScanOrder, final_pass: bool, visit: Visit) {
-        while let Some(provider) = self.providers.get(self.next) {
+        while let Some(provider) = self.providers.get_mut(self.next) {
             let at = provider.at;
             if !final_pass && at > visit {
                 break;
@@ -420,6 +423,7 @@ impl State {
                 || fact.member_weak_reference.is_some_and(|read| read < at);
             let defined = fact.definition.is_some_and(|p| p < provider.position)
                 || fact.member_definition.is_some_and(|read| read < at);
+            provider.accepted |= provider.provide && (strong || weak) && !defined;
             if let Some(name) = &provider.external {
                 if if provider.expression { defined || weak && !strong } else { strong || weak || defined } {
                     if let Some(cause) = provider.cause {
@@ -516,6 +520,24 @@ impl State {
             .iter()
             .any(|p| p.external.is_some() && !p.expression)
             .then(|| std::mem::take(&mut self.undefined))
+    }
+    /// Activation fixes a script value even when its RHS must read a later
+    /// archive. The ready-operand map separately controls archive suppression.
+    pub fn provided(&self) -> Option<Vec<(Vec<u8>, usize)>> {
+        let mut accepted = FxHashMap::default();
+        for provider in self.providers.iter().filter(|p| p.accepted) {
+            accepted.entry(provider.key).or_insert(provider.position);
+        }
+        if accepted.is_empty() {
+            return None;
+        }
+        let mut provided = Vec::with_capacity(accepted.len());
+        for (name, key) in &self.names {
+            if let Some(&position) = accepted.get(key) {
+                provided.push((name.clone(), position));
+            }
+        }
+        Some(provided)
     }
 }
 

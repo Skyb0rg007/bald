@@ -65,7 +65,9 @@ pub struct RwxSegmentOptions<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct SharedObjectOptions<'a> {
+    pub generated_imports: Option<&'a bald_args_elf::ElfArgs>,
     /// Optional IR declarations retain their binding after backend deletion.
+    pub strong_ir: &'a [bald_script_name::Name],
     pub weak_ir: &'a [Vec<u8>],
     pub check_undefined: bool,
     pub ignore_regular: bool,
@@ -78,19 +80,28 @@ pub struct SharedObjectOptions<'a> {
     pub regular_weak: Option<&'a bald_args_elf::ElfArgs>,
 }
 impl<'a> SharedObjectOptions<'a> {
-    pub fn from_args(elf: &'a bald_args_elf::ElfArgs, interp: &'a str, weak_ir: &'a [Vec<u8>]) -> Self {
-        Self {
-            weak_ir,
-            check_undefined: elf.checks_shlib_undefined(),
-            ignore_regular: matches!(
+    pub fn from_args(
+        elf: &'a bald_args_elf::ElfArgs,
+        interp: &'a str,
+        (weak_ir, strong_ir): (&'a [Vec<u8>], &'a [bald_script_name::Name]),
+        has_lto: bool,
+    ) -> Self {
+        let ignore_regular = matches!(
+            elf.linking.unresolved,
+            bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
+        ) || (elf.output_kind.is_shared()
+            && !elf.linking.no_undefined
+            && !matches!(
                 elf.linking.unresolved,
-                bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
-            ) || (elf.output_kind.is_shared()
-                && !elf.linking.no_undefined
-                && !matches!(
-                    elf.linking.unresolved,
-                    bald_args_elf::Unresolved::ReportAll | bald_args_elf::Unresolved::IgnoreInSharedLibs
-                )),
+                bald_args_elf::Unresolved::ReportAll | bald_args_elf::Unresolved::IgnoreInSharedLibs
+            ));
+        Self {
+            generated_imports: (has_lto && !elf.linking.ld_lld && !elf.output_kind.is_relocatable() && !ignore_regular)
+                .then_some(elf),
+            weak_ir,
+            strong_ir,
+            check_undefined: elf.checks_shlib_undefined(),
+            ignore_regular,
             dynamic_linker: interp,
             gc_sections: elf.layout.gc_sections,
             warn: elf.linking.undef_action != bald_args_elf::UndefAction::Fail,
@@ -538,7 +549,7 @@ fn check_shared_objects<'link>(
         return Ok(());
     }
     let weak = options.regular_weak.map(|elf| weak_objects::candidates(resolution, elf)).unwrap_or_default();
-    if !options.check_undefined && weak.is_empty() {
+    if !options.check_undefined && weak.is_empty() && options.generated_imports.is_none() {
         return Ok(());
     }
     // GNU ld keeps those and, transitively, what it loaded for them (layout
@@ -568,6 +579,15 @@ fn check_shared_objects<'link>(
         let kept = closure(dsos, |index| retained.contains(dsos[index].soname.as_slice()), needed);
         kept.libraries(dsos, needed)
     };
+    if let (Some(elf), Some(dynamic)) = (options.generated_imports, dynamic) {
+        weak_objects::check_imports(
+            diagnostics,
+            elf,
+            (files, resolution),
+            (dsos, &kept),
+            (&dynamic.metadata.dynsyms, options.strong_ir, map),
+        )?;
+    }
     if let Some(elf) = options.regular_weak {
         weak_objects::check(diagnostics, elf, files, resolution, &kept, map, &weak)?;
     }

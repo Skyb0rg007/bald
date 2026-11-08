@@ -12,16 +12,17 @@ pub fn preserve(
     seeds: &mut [FileSeed<'_, '_>],
     definitions: &[(Vec<u8>, u8)],
     weak: &[Vec<u8>],
+    shared: &[Vec<u8>],
 ) -> FxHashMap<usize, u8> {
     let mut matched: FxHashMap<usize, u8> = FxHashMap::default();
-    for (name, _) in definitions {
+    for (name, bit) in definitions
+        .iter()
+        .map(|(name, _)| (name, 1))
+        .chain(weak.iter().map(|name| (name, 2)))
+        .chain(shared.iter().map(|name| (name, 4)))
+    {
         if let Some(entry) = lazy.entry_by_name(keys, name) {
-            *matched.entry(entry.key()).or_default() |= 1;
-        }
-    }
-    for name in weak {
-        if let Some(entry) = lazy.entry_by_name(keys, name) {
-            *matched.entry(entry.key()).or_default() |= 2;
+            *matched.entry(entry.key()).or_default() |= bit;
         }
     }
     if matched.is_empty() {
@@ -32,7 +33,8 @@ pub fn preserve(
         let names = !seed.names.is_empty();
         seed.queue.retain(|entry| {
             let bits = matched.get(&entry.entry.key()).copied().unwrap_or(0);
-            let keep = bits & 1 == 0 && (!seed.dso || bits & 2 == 0);
+            let shared = bits & 4 == 0 || !seed.dso && lazy.order().rescanned_at_end(entry.target());
+            let keep = bits & 1 == 0 && shared && (!seed.dso || bits & 2 == 0);
             if keep && names {
                 seed.names[kept] = seed.names[index];
             }
