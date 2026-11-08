@@ -387,7 +387,6 @@ pub fn finish_link_expanded<'link>(
             },
         )
     };
-    // little to overlap, so the replay ranks with parallel passes.
     let parallel_replay = args.common.icf == bald_args_common::IcfArg::None;
     let icf_folds = if serial {
         replayed = rank_plan.map(|plan| plan.replay(false));
@@ -479,6 +478,7 @@ pub fn finish_link_expanded<'link>(
                 resolution: &resolution,
                 core_options: bald_layout_build_options::bin_options(&opts),
                 finish_options: bald_layout_build_options::bin_finish_options(&opts),
+                folds: &icf_folds,
                 deletions: &deletions,
                 merge_roots: None,
             },

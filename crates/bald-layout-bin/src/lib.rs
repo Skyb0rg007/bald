@@ -65,6 +65,7 @@ pub struct BinInputs<'a, 'link> {
     pub cache: bald_input_cache_state::CacheRecorder<'link>,
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
+    pub folds: &'a [bald_input_types::SectionFold],
     pub core_options: bald_layout_bin_types::options::BinOptions<'a>,
     pub finish_options: BinFinishOptions<'a>,
     pub deletions: &'a Deletions,
@@ -95,6 +96,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         cache,
         files,
         resolution,
+        folds,
         core_options,
         finish_options: opts,
         deletions,
@@ -181,6 +183,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     // Its remaining inputs still use default-layout symbol/profile ordering.
     let ordering_scripted = opts.script.is_some_and(|script| script.owns_addresses())
         && !(opts.lld && script_plans.is_empty() && opts.script.is_some_and(|script| script.insert().is_some()));
+    let folded = bald_layout_bin_order::folded_sections(
+        if opts.lld && (!opts.symbol_order.is_empty() || opts.call_graph_profile_sort.enabled()) { folds } else { &[] },
+    );
     let symbol_order = |outsecs: &mut _, placements: &mut [_], script_plans: &mut [_]| {
         ordering::apply_symbol_order(
             diagnostics,
@@ -191,6 +196,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             opts.lld,
             if opts.lld { script_plans } else { &mut [] },
             opts.symbol_order,
+            &folded,
             opts.warn_symbol_ordering,
             deletions,
             outsecs,
@@ -208,6 +214,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             resolution,
             opts.lld,
             opts.symbol_order,
+            &folded,
             opts.warn_symbol_ordering,
         )
     } else {
@@ -227,6 +234,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             if opts.lld { &mut script_plans } else { &mut [] },
             opts.call_graph_profile_sort,
             opts.call_graph_order,
+            &folded,
             opts.print_symbol_order.filter(|_| !opts.balanced_order.enabled()),
             prefix,
             deletions,

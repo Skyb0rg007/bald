@@ -211,7 +211,6 @@ fn compute_inner<'link>(
         && retry.loongarch.is_none()
         && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps);
     let (inputs, options) = (&plan.build_inputs, &plan.build_options);
-    // Only the row count feeds `prepare_tail`; with every other hint
     // unchanged, a relayout replays the tail on a copy of the earlier base.
     let same_base = |old: &Hints| Hints { eh_count: None, ..*old } == Hints { eh_count: None, ..hints };
     let prepared = match reuse.as_ref().filter(|(old, _)| direct && same_base(old)) {
@@ -694,6 +693,7 @@ fn prepare_base<'link>(
         resolution,
         core_options: bin_core,
         finish_options: bin_finish,
+        folds: inputs.folds,
         deletions,
         merge_roots,
     };

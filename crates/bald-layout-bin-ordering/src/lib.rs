@@ -202,6 +202,7 @@ pub fn apply_symbol_order(
     lld: bool,
     plans: &mut [ScriptSecPlan],
     symbol_order: &[Vec<u8>],
+    folded: &FxHashMap<InputSectionId, InputSectionId>,
     warn_missing: bool,
     deletions: &Deletions,
     outsecs: &mut OutSecs,
@@ -211,7 +212,7 @@ pub fn apply_symbol_order(
     // `--symbol-ordering-file`: the sections defining the named symbols go first in their output section, in the order the file lists them;
     // everything else keeps the order it had, behind them.
     if !symbol_order.is_empty() && !relocatable && (!scripted || !plans.is_empty()) {
-        let wanted = symbol_order_sections(diagnostics, files, resolution, lld, symbol_order, warn_missing);
+        let wanted = symbol_order_sections(diagnostics, files, resolution, lld, symbol_order, folded, warn_missing);
         place_ranked(&wanted, plans, files, deletions, &mut placements[..], &mut outsecs.secs, incremental)?;
         if lld && !scripted {
             bald_layout_bin_order::place_arrays(&wanted, files, deletions, placements, &mut outsecs.secs, incremental);
@@ -228,6 +229,7 @@ pub fn symbol_order_sections(
     resolution: &Resolution,
     lld: bool,
     symbol_order: &[Vec<u8>],
+    folded: &FxHashMap<InputSectionId, InputSectionId>,
     warn_missing: bool,
 ) -> Vec<InputSectionId> {
     let rank: FxHashMap<&[u8], usize> =
@@ -257,6 +259,9 @@ pub fn symbol_order_sections(
             }
         }
     }
+    for (_, section) in &mut ranked {
+        *section = folded.get(section).copied().unwrap_or(*section);
+    }
     ranked.sort_by_key(|&(at, _)| at);
     let mut seen = FxHashSet::default();
     let wanted = (ranked.into_iter()).filter_map(|(_, section)| seen.insert(section).then_some(section)).collect();
@@ -282,6 +287,7 @@ pub fn apply_call_graph_order(
     plans: &mut [ScriptSecPlan],
     profile_sort: CallGraphProfileSort,
     text_edges: &[NamedCallGraphEdge],
+    folded: &FxHashMap<InputSectionId, InputSectionId>,
     print_order: Option<&std::path::Path>,
     mut prefix: Vec<InputSectionId>,
     deletions: &Deletions,
@@ -305,7 +311,8 @@ pub fn apply_call_graph_order(
     let prefix_set: FxHashSet<_> = if profile_work { prefix.iter().copied().collect() } else { FxHashSet::default() };
     let mut order = Vec::new();
     if profile_work {
-        let edges = collect_call_graph(diagnostics, files, resolution, object_profiles, text_edges, placements)?;
+        let edges =
+            collect_call_graph(diagnostics, files, resolution, object_profiles, text_edges, folded, placements)?;
         // With every profiled section explicitly ranked, clustering cannot
         // influence placement. A requested profile-order artifact still needs
         // the original clustering and is written before prefix composition.

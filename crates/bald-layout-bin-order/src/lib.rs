@@ -13,6 +13,11 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
 use bald_resolve_types::{Definition, Resolution};
 
+/// ICF endpoints used by explicitly requested ordering passes.
+pub fn folded_sections(folds: &[bald_input_types::SectionFold]) -> FxHashMap<InputSectionId, InputSectionId> {
+    folds.iter().map(|fold| (fold.removed(), fold.representative())).collect()
+}
+
 /// Move the sections in `wanted` to the front of their output sections, in
 /// the order given, leaving everything else where it was. Both
 /// `--symbol-ordering-file` and the call-graph sort end here: they differ
@@ -188,6 +193,7 @@ pub fn collect_call_graph(
     resolution: &Resolution,
     profile_sort: bool,
     text_edges: &[NamedCallGraphEdge],
+    folded: &FxHashMap<InputSectionId, InputSectionId>,
     placements: &[&mut [Placement]],
 ) -> Result<Vec<CallGraphEdge>> {
     // A symbol's defining section, following the resolution for globals: a
@@ -227,6 +233,8 @@ pub fn collect_call_graph(
     let mut index: FxHashMap<(InputSectionId, InputSectionId), usize> = FxHashMap::default();
     let mut out: Vec<CallGraphEdge> = Vec::new();
     let mut add = |from: InputSectionId, to: InputSectionId, weight: u64| {
+        let from = folded.get(&from).copied().unwrap_or(from);
+        let to = folded.get(&to).copied().unwrap_or(to);
         let Some(section) = output(from) else {
             return;
         };
