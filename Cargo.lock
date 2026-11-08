@@ -7059,12 +7059,14 @@ dependencies = [
  "bald-input-types",
  "bald-link-lto-generated",
  "bald-link-lto-plugin",
+ "bald-link-lto-select",
  "bald-llvm-irsymtab",
  "bald-lto",
  "bald-lto-abi",
  "bald-lto-comdat",
  "bald-lto-extraction-history",
  "bald-lto-index",
+ "bald-lto-rescan",
  "bald-lto-resolution",
  "bald-lto-symbols",
  "bald-lto-wrap",
@@ -7134,6 +7136,7 @@ dependencies = [
  "bald-lto-assembly",
  "bald-lto-extraction-history",
  "bald-lto-index",
+ "bald-lto-rescan",
  "bald-lto-resolution",
  "bald-lto-runtime-symbols",
  "bald-resolve-extract",
@@ -7143,6 +7146,25 @@ dependencies = [
  "bald-script-name",
  "rustc-hash",
  "tempfile",
+]
+
+[[package]]
+name = "bald-link-lto-select"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-elf-reports",
+ "bald-input-load",
+ "bald-input-scan",
+ "bald-input-types",
+ "bald-link-lto-generated",
+ "bald-link-lto-plugin",
+ "bald-lto-extraction-history",
+ "bald-lto-index",
+ "bald-lto-symbols",
+ "bald-resolve-extract-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -7502,6 +7524,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-lto-rescan"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-types",
+ "bald-resolve-extract-demand",
+ "bald-resolve-extract-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-lto-resolution"
 version = "1.0.0"
 dependencies = [
@@ -7529,7 +7562,6 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-dynamic",
- "bald-elf-types",
  "bald-input-parse",
  "bald-input-scan",
  "bald-input-storage",

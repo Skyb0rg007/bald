@@ -319,6 +319,13 @@ fn gnu_post_plugin_rescan_extracts_a_member_for_a_weak_reference_to_a_shared_def
     }
     case.link("bald", "bald.out", &args);
     assert_eq!(case.run("bald.out"), "ctor g\nctor h\nA:h\n", "the post-plugin rescan of libA.a extracts h.o");
+    let direct = ["-flto", "m.o", "g.o", "-L.", "-Wl,--as-needed", "-lA", "-lL", "-Wl,--no-as-needed"];
+    if case.reference() {
+        case.link("ref", "direct-ref.out", &direct);
+        assert_eq!(case.run("direct-ref.out"), "ctor g\nL:h\n");
+    }
+    case.link("bald", "direct.out", &direct);
+    assert_eq!(case.run("direct.out"), "ctor g\nL:h\n", "a command-line weak reference remains optional");
 }
 
 /// Severity: runtime. Input: compiler-generated (a `gcc -flto` program

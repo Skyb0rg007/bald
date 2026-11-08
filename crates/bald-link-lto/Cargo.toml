@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-link-lto-select = { path = "../bald-link-lto-select" }
+bald-lto-rescan = { path = "../bald-lto-rescan" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-error = { path = "../bald-error" }
 bald-link-lto-generated = { path = "../bald-link-lto-generated" }

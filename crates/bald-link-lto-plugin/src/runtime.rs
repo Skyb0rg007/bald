@@ -269,8 +269,7 @@ pub struct ArchiveSelection {
     /// Opening-time GNU script definitions preempt later claimed IR.
     pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
 }
-/// Preserve first-read GNU DSO demand, then reconsider dropped libraries for
-/// strong references of kept libraries at the post-plugin rescan boundary.
+/// Preserve first-read DSO demand before reconsidering dropped libraries on the plugin rescan.
 pub fn retain_shared(
     storage: &bald_input_storage::LinkStorage,
     raw: &mut [RawInput<'_>],
@@ -296,35 +295,7 @@ pub fn retain_shared(
     let live = selection.as_ref().map(|s| s.live.clone()).unwrap_or_else(|| vec![true; raw.len()]);
     let mut scan = selection.as_mut().and_then(|s| s.catalog.take()).and_then(|c| c.fresh_scan(raw));
     let keys = storage.name_hash().keys();
-    // Command roots already carry regular demand. GNU does not also retain
-    // ref_ir_nonweak for that name when deciding first-read DSO retention.
-    if !roots.forced.is_empty() || roots.expressions.is_some_and(|plan| !plan.externs.is_empty()) {
-        let mut names: FxHashSet<_> = roots
-            .forced
-            .iter()
-            .map(|name| name.as_bytes())
-            .chain(roots.expressions.into_iter().flat_map(|plan| &plan.externs).map(|read| read.name.as_bytes()))
-            .collect();
-        for (index, unit) in raw.iter().enumerate() {
-            if live[index]
-                && let RawInput::Object(object) = unit
-            {
-                for symbol in &object.symbols[object.first_global..] {
-                    if !symbol.is_undef() {
-                        names.remove(object.sym_name(symbol));
-                    }
-                }
-            }
-        }
-        if !names.is_empty() {
-            bald_resolve_extract_demand::first_read_libraries(keys, raw, &libraries, &live, &mut scan);
-            if let Some(scan) = &mut scan {
-                for name in names {
-                    scan.omit_ir_reference(keys, name);
-                }
-            }
-        }
-    }
+    bald_lto_rescan::omit_root_ir_references(keys, raw, roots, &libraries, &live, &mut scan);
     bald_resolve_extract_worklist::held::rooted_ir_libraries((keys, raw, None), roots, &libraries, &live, &mut scan);
     let versioned = libraries.iter().any(|&i| matches!(&raw[i], RawInput::Dso(dso) if dso.has_version_definitions));
     // A group with no additional input facts shares its initial retention

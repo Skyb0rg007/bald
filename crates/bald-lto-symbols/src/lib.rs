@@ -5,7 +5,6 @@ pub mod initial_bindings;
 pub mod lld;
 pub mod order;
 pub mod references;
-pub mod rescan;
 
 use anyhow::Result;
 use bald_input_parse::parse_object;
