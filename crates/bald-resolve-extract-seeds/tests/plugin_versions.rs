@@ -524,9 +524,10 @@ fn native_weak_referrers_replace_only_prior_ir_demand_before_the_library_read() 
 
 #[test]
 fn rescan_displaces_only_compiler_added_references_inside_generated_inputs() {
+    use bald_resolve_extract_demand::as_needed_libraries_demanded_at_read;
     for original in [false, true] {
         for plugin in [false, true] {
-            for generated in [0, 2] {
+            for (generated, library_at) in [(0, 1), (0, 4), (2, 1), (2, 4)] {
                 for kind in [
                     LazySym::StrongUndef(b"hook"),
                     LazySym::Def(b"hook"),
@@ -553,7 +554,7 @@ fn rescan_displaces_only_compiler_added_references_inside_generated_inputs() {
                                 &[]
                             };
                             Input {
-                                library: (index == 4).then_some(&library),
+                                library: (index == library_at).then_some(&library),
                                 symbols: syms,
                                 metadata: if syms.is_empty() { &[] } else { &metadata },
                                 plugin: plugin && index == generated,
@@ -562,7 +563,10 @@ fn rescan_displaces_only_compiler_added_references_inside_generated_inputs() {
                         })
                         .collect();
                     let mut cache = None;
-                    assert_eq!(as_needed_libraries_demanded(keys, &files, &[4], &[false; 5], &mut cache), [false]);
+                    assert_eq!(
+                        as_needed_libraries_demanded(keys, &files, &[library_at], &[false; 5], &mut cache),
+                        [false]
+                    );
                     let names = if original { vec!["hook".to_owned()] } else { Vec::new() };
                     cache.as_mut().unwrap().plugin_rescan(
                         keys,
@@ -570,11 +574,20 @@ fn rescan_displaces_only_compiler_added_references_inside_generated_inputs() {
                         &names,
                         5,
                     );
-                    let actual = as_needed_libraries_demanded(keys, &files, &[4], &[true; 5], &mut cache);
+                    // Compiler-added references occur at the rescan boundary,
+                    // so they cannot retain the DSO at its original first read.
+                    assert_eq!(
+                        as_needed_libraries_demanded_at_read(keys, &files, library_at, &[true; 5], &mut cache),
+                        !defining && generated < library_at && (!plugin || original),
+                        "first read {original}/{plugin}/{generated}/{library_at}/defining={defining}"
+                    );
+                    // The full plugin rescan revisits DSOs after its insertion
+                    // point, including compiler-added demand, but not prior DSOs.
+                    let actual = as_needed_libraries_demanded(keys, &files, &[library_at], &[true; 5], &mut cache);
                     assert_eq!(
                         actual,
-                        [!defining && (!plugin || original)],
-                        "{original}/{plugin}/{generated}/defining={defining}"
+                        [!defining && generated < library_at],
+                        "rescan {original}/{plugin}/{generated}/{library_at}/defining={defining}"
                     );
                 }
             }
