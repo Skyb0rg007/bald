@@ -14419,6 +14419,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-reloc-ifunc-address"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-reloc-records"
 version = "1.0.0"
 dependencies = [
@@ -14478,6 +14485,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-reloc-ifunc-address",
  "bald-resolve-types",
  "bald-x86-got-relax",
  "rustc-hash",
