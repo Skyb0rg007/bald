@@ -159,10 +159,13 @@ pub fn record(
         }
     }
 
+    let forced: FxHashSet<_> = args.elf.dynamic.undefined.iter().map(|name| name.as_bytes()).collect();
     let mut activated = FxHashSet::default();
     for position in candidates() {
         let boundary = read_at(position);
-        if (ir_references.contains(&position.assignment) || first.get(&position.name).is_some_and(|&at| at < boundary))
+        if (ir_references.contains(&position.assignment)
+            || forced.contains(position.name.as_slice())
+            || first.get(&position.name).is_some_and(|&at| at < boundary))
             && definitions.get(&position.name).is_none_or(|&at| at >= boundary)
             && activated.insert(position.name.as_slice())
         {
