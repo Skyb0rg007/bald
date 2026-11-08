@@ -17,29 +17,27 @@ pub fn parse<'a>(
         skip_gnu_invalid(&mut parser, diagnostics);
     }
     parser.skip_ws();
-    let name =
-        if !lld && parser.src.get(parser.pos) != Some(&b'"') {
-            let start = parser.pos;
-            while parser.src.get(parser.pos).is_some_and(|&b| {
-                b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'-' | b'/' | b'~' | b'\\')
-            }) {
-                parser.pos += 1;
-            }
-            if parser.pos > start && parser.src[parser.pos - 1] == b'-' && parser.src.get(parser.pos) == Some(&b'=') {
-                parser.pos -= 1;
-            }
-            if parser.pos == start || parser.src[start].is_ascii_digit() || parser.src[start] == b'-' {
-                return Err(literal("--defsym expects an assignment name"));
-            }
-            text[start..parser.pos].to_owned()
-        } else {
-            String::from_utf8(
-                parser
-                    .optional_statement_name()?
-                    .ok_or_else(|| literal("--defsym expects an assignment name"))?
-                    .into_bytes(),
-            )?
-        };
+    let name = if !lld && parser.src.get(parser.pos) != Some(&b'"') {
+        let start = parser.pos;
+        while parser
+            .src
+            .get(parser.pos)
+            .is_some_and(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'/' | b'~' | b'\\'))
+        {
+            parser.pos += 1;
+        }
+        if parser.pos == start || parser.src[start].is_ascii_digit() {
+            return Err(literal("--defsym expects an assignment name"));
+        }
+        text[start..parser.pos].to_owned()
+    } else {
+        String::from_utf8(
+            parser
+                .optional_statement_name()?
+                .ok_or_else(|| literal("--defsym expects an assignment name"))?
+                .into_bytes(),
+        )?
+    };
     if !lld {
         skip_gnu_invalid(&mut parser, diagnostics);
     }
