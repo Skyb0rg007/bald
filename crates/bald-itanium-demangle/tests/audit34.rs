@@ -557,3 +557,51 @@ fn llvm_function_types_skip_void_parameters() {
 fn llvm_repeated_qualifiers_repeat() {
     llvm_cases(&[("_Z1fKKi", "f(int const const)"), ("_Z1fPrri", "f(int restrict restrict*)")]);
 }
+
+/// Severity: wrong-output (names stay mangled).
+/// Reference: LLVM demangles the C++20 constrained placeholders
+/// `Dk <type-constraint>` (`C auto`) and `DK <type-constraint>`
+/// (`C decltype(auto)`).
+/// Repro: bald's LLVM mode rejects them.
+/// Offending function: builtin/`D` type parsing in
+/// crates/bald-itanium-demangle-parse/src/lib.rs.
+#[test]
+fn llvm_constrained_placeholders() {
+    llvm_cases(&[
+        ("_ZN1A1fEDk1C", "A::f(C auto)"),
+        ("_Z1fIiEDK1Cv", "C decltype(auto) f<int>()"),
+        ("_Z1fIiEDkNSt8integralEv", "std::integral auto f<int>()"),
+    ]);
+}
+
+/// Severity: wrong-output (names stay mangled).
+/// Reference: LLVM demangles the elaborated type specifiers `Ts`, `Tu`,
+/// `Te` as `struct A`, `union A`, `enum A`.
+/// Repro: bald's LLVM mode rejects them.
+/// Offending function: type parsing (`T` prefix) in
+/// crates/bald-itanium-demangle-parse/src/lib.rs.
+#[test]
+fn llvm_elaborated_type_specifiers() {
+    llvm_cases(&[("_Z1fTs1A", "f(struct A)"), ("_Z1fTu1A", "f(union A)"), ("_Z1fTe1A", "f(enum A)")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's `parseDiscriminator` also takes bare decimal digits
+/// after a local entity (an old GCC extension), so `_ZZ1fvE1a12` is
+/// `f()::a` and `_ZZ1fvEs0` is `f()::string literal`.
+/// Repro: bald rejects them.
+/// Offending function: `discriminator` (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_bare_digit_discriminators() {
+    llvm_cases(&[("_ZZ1fvE1a0", "f()::a"), ("_ZZ1fvE1a12", "f()::a"), ("_ZZ1fvEs0", "f()::string literal")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM accepts a vector type with no dimension, `Dv_f`, as
+/// `float vector[]`.
+/// Repro: bald rejects it.
+/// Offending function: vector-type parsing (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_vector_without_dimension() {
+    llvm_cases(&[("_Z2evDv_f", "ev(float vector[])"), ("_Z1fDv_i", "f(int vector[])")]);
+}
