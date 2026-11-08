@@ -3550,8 +3550,9 @@ object claiming ELFv1 is refused.
   `_savegpr1_N`, `_restgpr1_N`, `_savefpr_N`, `_restfpr_N`, `_savevr_N`,
   `_restvr_N`) come from a synthetic archive member taken on demand.
 - Base 0x10000000, 64 KiB max page size (GNU ld). `--gc-sections`, `--icf`,
-  `-r`, `--emit-relocs` and static PIE work; `--emit-relocs` keeps rewritten
-  TLS sequences' original relocations (GNU ld rewrites them).
+  `-r`, `--emit-relocs` and static PIE work. In GNU mode, `--emit-relocs`
+  rewrites retained GD, LD and IE TLS records with the relaxed instructions,
+  including Power10 PC-relative sequences.
 - **Not done:** GNU ld's `.toc` optimizations, lld's `pld`→`pla` relaxation
   (mold lacks both), the `__tls_get_addr_opt` fast path, and multiple TOCs
   beyond the 64 KiB small-model (`R_PPC64_TOC16_DS`) reach.
