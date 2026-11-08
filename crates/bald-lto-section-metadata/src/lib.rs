@@ -1,4 +1,5 @@
 //! LLVMgold's LLD section policy, confined to linker metadata in codegen views.
+mod common;
 mod reader;
 use anyhow::Result;
 use bald_llvm_irsymtab::{bitstream, sections};
@@ -9,16 +10,18 @@ pub const ENABLE: &str = "bald-lld-section-policy";
 pub const ROOT: &str = "bald-lld-used-section=";
 pub struct Policy {
     plugin: String,
+    common_sizes: bool,
     reader: Option<Reader>,
     roots: FxHashSet<Vec<u8>>,
     owned: Vec<std::sync::Arc<[u8]>>,
     pub needed: bool,
 }
 impl Policy {
-    pub fn from_options(plugin: &str, options: &[String]) -> Option<Box<Self>> {
+    pub fn from_options(plugin: &str, options: &[String], final_link: bool) -> Option<Box<Self>> {
         options.iter().any(|s| s == ENABLE).then(|| {
             Box::new(Self {
                 plugin: plugin.to_owned(),
+                common_sizes: final_link,
                 reader: None,
                 roots: options.iter().filter_map(|s| s.strip_prefix(ROOT)).map(|s| s.as_bytes().to_vec()).collect(),
                 owned: Vec::new(),

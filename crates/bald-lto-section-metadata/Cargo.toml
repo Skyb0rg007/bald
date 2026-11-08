@@ -7,6 +7,7 @@ license.workspace = true
 license-file.workspace = true
 description.workspace = true
 [dependencies]
+bald-lto-abi = { path = "../bald-lto-abi" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-dynamic-library = { path = "../bald-dynamic-library" }

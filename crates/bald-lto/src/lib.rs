@@ -72,6 +72,7 @@ struct Claims {
     resolutions: Vec<Vec<c_int>>,
     /// Set while claim_file runs: the handle add_symbols may target.
     claiming: Option<usize>,
+    zero_sized_common: bool,
 }
 
 #[derive(Default)]
@@ -243,6 +244,7 @@ unsafe extern "C" fn cb_add_symbols(handle: *mut c_void, nsyms: c_int, syms: *co
                     keys.push((i, key.to_vec()));
                 }
             }
+            claims.zero_sized_common |= symbol.def == bald_lto_abi::LDPK_COMMON && symbol.size == 0;
             out.push(PluginSym {
                 name,
                 kind: symbol.def,
@@ -553,7 +555,11 @@ impl<'link> LtoPlugin<'link> {
             _strings: Vec::new(),
             _fds: Vec::new(),
             input_fd_policy,
-            section_policy: bald_lto_section_metadata::Policy::from_options(path, options),
+            section_policy: bald_lto_section_metadata::Policy::from_options(
+                path,
+                options,
+                output_type != bald_lto_abi::LDPO_REL,
+            ),
             onload_complete: false,
             cleanup_on_drop: true,
             _input_lifetime: std::marker::PhantomData,
@@ -658,6 +664,7 @@ impl<'link> LtoPlugin<'link> {
         // Normal inputs already have exact standalone backing files. Reuse
         // them instead of copying every IR object into a memfd; the fallback
         // still supports non-file callers of this crate.
+        let original = data;
         let data = if let Some(policy) = &mut self.section_policy { policy.prepare(data)? } else { data };
         let file_size = i64::try_from(data.len())
             .map_err(|_| anyhow::anyhow!("{name}: LTO input is too large for the plugin ABI"))?;
@@ -668,6 +675,7 @@ impl<'link> LtoPlugin<'link> {
         self.claims.comdat_keys.push(Vec::new());
         self.claims.views.push(data.as_ptr());
         self.claims.claiming = Some(idx);
+        self.claims.zero_sized_common = false;
         // Publish backing metadata before a nested get_input_file callback.
         self.claims.input_names.push(cfile_name);
         self.claims.input_fds.push(fd.as_raw_fd());
@@ -697,6 +705,12 @@ impl<'link> LtoPlugin<'link> {
         // a bitcode module with no externally visible symbols without calling
         // add_symbols, and still rereads it during all_symbols_read.
         let is_claimed = claimed != 0;
+        if is_claimed
+            && self.claims.zero_sized_common
+            && let Some(policy) = &mut self.section_policy
+        {
+            policy.complete_common_sizes(original, &mut self.claims.syms[idx])?;
+        }
         let retain = is_claimed && matches!(self.input_fd_policy, InputFdPolicy::RetainThroughFinish);
         if retain {
             self._fds.push(fd);

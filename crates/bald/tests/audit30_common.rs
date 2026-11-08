@@ -93,23 +93,59 @@ int main(int argc, char **argv) {
     std::fs::create_dir_all(&bald_dir).unwrap();
     let bald = bald_dir.join("ld.lld");
     std::os::unix::fs::symlink(bald_executable(), &bald).unwrap();
-    let mut results = Vec::new();
-    for (linker, tag) in [(reference_lld_path(Flavor::LdLld), "ref"), (bald, "bald")] {
-        ok(
-            Command::new("clang")
-                .arg("-fuse-ld=lld")
-                .arg(format!("--ld-path={}", linker.display()))
-                .args(["-O2", "-flto=thin", "d1.o", "d2.o", "-o", tag])
-                .current_dir(dir)
-                .env("BALD_CACHE", "0"),
-            &format!("{tag} link"),
-        );
-        let out = ok(&mut Command::new(dir.join(tag)), &format!("{tag} run"));
-        results.push(String::from_utf8_lossy(&out.stdout).into_owned());
+    std::fs::write(dir.join("d3.c"), "int table[8];\n").unwrap();
+    for (first, second, hidden, reverse) in [
+        ("thin", "thin", false, false),
+        ("thin", "thin", false, true),
+        ("full", "thin", false, false),
+        ("thin", "full", false, false),
+        ("thin", "thin", true, false),
+    ] {
+        for (name, mode) in [("d1", first), ("d2", second), ("d3", "thin")] {
+            ok(
+                Command::new("clang")
+                    .args([
+                        "-O2",
+                        "-fcommon",
+                        &format!("-flto={mode}"),
+                        "-c",
+                        &format!("{name}.c"),
+                        "-o",
+                        &format!("{name}.o"),
+                    ])
+                    .current_dir(dir),
+                "clang LTO variant",
+            );
+            if hidden {
+                let path = dir.join(format!("{name}.o"));
+                let bytes = std::fs::read(&path).unwrap();
+                let bytes = bald_llvm_irsymtab::bitstream::without_symbol_tables(&bytes).unwrap().unwrap();
+                std::fs::write(path, bytes).unwrap();
+            }
+        }
+        for (linker, tag) in [(reference_lld_path(Flavor::LdLld), "ref"), (bald.clone(), "bald")] {
+            let inputs = if reverse { ["d2.o", "d1.o", "d3.o"] } else { ["d1.o", "d2.o", "d3.o"] };
+            ok(
+                Command::new("clang")
+                    .arg("-fuse-ld=lld")
+                    .arg(format!("--ld-path={}", linker.display()))
+                    .args(["-O2", "-flto=thin", "-rdynamic"])
+                    .args(inputs)
+                    .args(["-o", tag])
+                    .current_dir(dir)
+                    .env("BALD_CACHE", "0"),
+                tag,
+            );
+            let out = ok(&mut Command::new(dir.join(tag)), tag);
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "guard=0 table=1\n",
+                "{tag}: {first}/{second}, hidden={hidden}, reverse={reverse}"
+            );
+            let table = ok(Command::new("readelf").args(["--dyn-syms", "-W", tag]).current_dir(dir), "readelf");
+            let text = String::from_utf8_lossy(&table.stdout);
+            let row = text.lines().find(|line| line.split_whitespace().last() == Some("table")).unwrap();
+            assert_eq!(row.split_whitespace().nth(2), Some("256"), "{tag}: {row}");
+        }
     }
-    assert_eq!(results[0], "guard=0 table=1\n", "LLD 23 reference changed");
-    assert_eq!(
-        results[1], results[0],
-        "the larger ThinLTO common must prevail so the second unit's writes stay inside `table`"
-    );
 }

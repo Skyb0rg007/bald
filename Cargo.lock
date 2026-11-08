@@ -7604,6 +7604,7 @@ dependencies = [
  "bald-llvm-irsymtab",
  "bald-llvm-lto-adapter",
  "bald-llvm-lto-core",
+ "bald-lto-abi",
  "rustc-hash",
 ]
 
