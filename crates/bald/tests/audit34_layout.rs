@@ -318,3 +318,35 @@ fn gnu_partial_gc_does_not_keep_start_stop_sections() {
         assert!(!symbols.lines().any(|line| line.ends_with(" kf")), "{linker}: `foo` must be collected:\n{symbols}");
     }
 }
+
+/// Severity: crash.
+/// Rule: as for `gnu_partial_link_survives_a_mid_section_eh_frame_terminator`,
+/// GNU ld 2.42 and ld.lld 23 link `-r --gc-sections -e main` of an object
+/// whose `.eh_frame` has a zero terminator mid-section. bald's GNU
+/// personality panics "invalid relaxation deletion ranges": the GC pass has
+/// already recorded deletions for the dead functions' FDEs, and
+/// `partial_deletions` appends the range from the terminator to the end of
+/// the section on top of them, so the ranges overlap.
+/// Repro: `MID_TERMINATOR` with each function in its own section; `ld -r
+/// --gc-sections -e main et.o`.
+/// Offender: `crates/bald-eh-frame-policy/src/lib.rs` `partial_deletions`
+/// (pushes `(terminator, rest)` without merging it with the existing
+/// ranges), panicking in `crates/bald-layout-placement/src/lib.rs`
+/// `SectionDels::with_rebase`.
+#[test]
+fn gnu_partial_gc_survives_a_mid_section_eh_frame_terminator() {
+    let case = Case::new();
+    let source = MID_TERMINATOR.replace(
+        "main: ret\nf1: ret\nf2: ret\nf3: ret\nf4: ret\n",
+        "main: ret\n.section .text.f1,\"ax\"\nf1: ret\n.section .text.f2,\"ax\"\nf2: ret\n\
+         .section .text.f3,\"ax\"\nf3: ret\n.section .text.f4,\"ax\"\nf4: ret\n",
+    );
+    assert_ne!(source, MID_TERMINATOR);
+    case.assemble("et", &source);
+    for linker in ["ld", "ld.lld"] {
+        let out = case.run(linker, &["-r", "--gc-sections", "-e", "main", "et.o"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("panicked"), "{linker} -r --gc-sections panicked:\n{stderr}");
+        assert!(out.status.success(), "{linker} -r --gc-sections: {:?}\n{stderr}", out.status);
+    }
+}
