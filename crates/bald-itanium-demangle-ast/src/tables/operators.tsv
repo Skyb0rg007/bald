@@ -69,5 +69,7 @@ sc	static_cast	2
 ss	<=>	2
 st	sizeof 	1
 sz	sizeof 	1
+te	typeid	1
+ti	typeid	1
 tr	throw	0
 tw	throw 	1

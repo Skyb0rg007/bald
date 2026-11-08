@@ -45,10 +45,14 @@ pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
         Kind::Trinary => trinary(p, id),
         Kind::Literal | Kind::LiteralNeg => literal(p, id),
         Kind::PackExpansion => {
-            let pack = if p.in_lambda() { None } else { find_pack(p, node.left) };
+            let pack = if p.in_lambda() && !p.is_llvm() { None } else { find_pack(p, node.left) };
             match pack {
                 None => {
-                    subexpr(p, node.left);
+                    if p.is_llvm() {
+                        p.comp(node.left);
+                    } else {
+                        subexpr(p, node.left);
+                    }
                     p.s("...");
                 }
                 Some(pack) => {
@@ -371,7 +375,8 @@ pub(super) fn find_pack(p: &mut Printer<'_, '_>, id: Option<Id>) -> Option<Id> {
             let arg = p.lookup_raw(id)?;
             (p.kind(arg) == Kind::TemplateArgList).then_some(arg)
         }
-        Kind::PackExpansion
+        Kind::VendorType
+        | Kind::PackExpansion
         | Kind::Lambda
         | Kind::Name
         | Kind::TaggedName

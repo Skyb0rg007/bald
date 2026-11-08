@@ -92,3 +92,97 @@ pub fn substitution_number(input: &[u8]) -> Option<(usize, usize)> {
     }
     None
 }
+
+/// Decimal grammar number, including libiberty's optional negative sign.
+#[inline]
+pub fn number(input: &[u8], pos: &mut usize) -> Option<i64> {
+    let negative = input.get(*pos) == Some(&b'n');
+    *pos += usize::from(negative);
+    let mut value = 0i64;
+    while let Some(&digit) = input.get(*pos).filter(|c| c.is_ascii_digit()) {
+        value = value * 10 + i64::from(digit - b'0');
+        *pos += 1;
+        if value > i64::from(i32::MAX) {
+            return None;
+        }
+    }
+    Some(if negative { -value } else { value })
+}
+/// A local-name discriminator; LLVM also accepts the old bare digit form.
+pub fn discriminator(input: &[u8], pos: &mut usize, llvm: bool) -> Option<()> {
+    if llvm && input.get(*pos).is_some_and(u8::is_ascii_digit) {
+        while input.get(*pos).is_some_and(u8::is_ascii_digit) {
+            *pos += 1;
+        }
+        return Some(());
+    }
+    if input.get(*pos) != Some(&b'_') {
+        return Some(());
+    }
+    *pos += 1;
+    let double = input.get(*pos) == Some(&b'_');
+    *pos += usize::from(double);
+    if llvm {
+        if !input.get(*pos).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        *pos += 1;
+        if !double {
+            return Some(());
+        }
+        while input.get(*pos).is_some_and(u8::is_ascii_digit) {
+            *pos += 1;
+        }
+        if input.get(*pos) != Some(&b'_') {
+            return None;
+        }
+        *pos += 1;
+    } else {
+        let value = number(input, pos)?;
+        if value < 0 {
+            return None;
+        }
+        if double && value >= 10 {
+            if input.get(*pos) != Some(&b'_') {
+                return None;
+            }
+            *pos += 1;
+        }
+    }
+    Some(())
+}
+
+/// Read a length-prefixed identifier's bytes and canonical anonymous namespace.
+#[inline]
+pub fn identifier(tree: &mut Tree<'_>, pos: &mut usize, len: usize) -> Option<Id> {
+    let start = *pos;
+    let Some(name) = tree.input.get(start..start.checked_add(len)?) else {
+        *pos = tree.input.len();
+        return None;
+    };
+    *pos += len;
+    if len >= 10 && name.starts_with(b"_GLOBAL_") && matches!(name[8], b'.' | b'_' | b'$') && name[9] == b'N' {
+        return Some(tree.static_name(Kind::Name, "(anonymous namespace)"));
+    }
+    Some(tree.name_from(start, len))
+}
+/// The ABI's underscore-terminated index, biased by one except for `_`.
+#[inline]
+pub fn compact_number(input: &[u8], pos: &mut usize) -> Option<i64> {
+    let value = match input.get(*pos) {
+        Some(b'_') => 0,
+        Some(b'n') => return None,
+        _ => number(input, pos)?.checked_add(1)?,
+    };
+    if value < 0 || input.get(*pos) != Some(&b'_') {
+        return None;
+    }
+    *pos += 1;
+    Some(value)
+}
+
+/// LLVM excludes expression-only operator codes from unqualified names.
+#[inline]
+pub fn nameable_operator(code: [u8; 2]) -> bool {
+    !matches!(&code, b"dt" | b"ds" | b"st" | b"sz" | b"at" | b"az" | b"tr" | b"tw" | b"sc" | b"dc" | b"cc" | b"rc")
+}

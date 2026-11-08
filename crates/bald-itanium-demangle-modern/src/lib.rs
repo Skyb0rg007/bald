@@ -32,7 +32,9 @@ pub fn unnamed(p: &mut Parser<'_>) -> R<Id> {
     if kind == b't' {
         let num = p.compact_number()?;
         let ret = p.numbered(Kind::UnnamedType, None, num);
-        p.add_substitution(ret);
+        if !p.llvm {
+            p.add_substitution(ret);
+        }
         return Some(ret);
     }
     let saved_lambda = p.context.lambda;
@@ -174,6 +176,49 @@ fn template_parm_inner(p: &mut Parser<'_>, register: bool) -> R<Option<Id>> {
 pub fn print(p: &mut Printer<'_, '_>, id: Id) {
     let node = *p.tree.node(id);
     match node.kind {
+        Kind::RequiresExpr => {
+            p.s("requires { ");
+            let mut list = node.left;
+            while let Some(item) = list {
+                p.comp(p.left(item));
+                p.s("; ");
+                list = p.right(item);
+            }
+            p.c(b'}');
+        }
+        Kind::ExprRequirement => {
+            p.c(b'{');
+            p.comp(node.left);
+            p.c(b'}');
+            if node.num != 0 {
+                p.s(" noexcept");
+            }
+            if node.right.is_some() {
+                p.s(" -> ");
+                p.comp(node.right);
+            }
+        }
+        Kind::TypeRequirement => {
+            p.s("typename ");
+            p.comp(node.left);
+        }
+        Kind::NestedRequirement => {
+            p.s("requires ");
+            p.comp(node.left);
+        }
+        Kind::StringLiteral => {
+            p.s("\"<");
+            p.comp(node.left);
+            p.s(">\"");
+        }
+        Kind::Subobject => {
+            p.comp(node.right);
+            p.s(".<");
+            p.comp(node.left);
+            p.s(" at offset ");
+            p.num(node.num);
+            p.c(b'>');
+        }
         Kind::ModuleEntity => {
             p.comp(node.left);
             p.c(b'@');
@@ -265,6 +310,37 @@ pub fn print(p: &mut Printer<'_, '_>, id: Id) {
 
 /// LLVM's template argument declaration precedes its instantiated value.
 pub fn argument_decl(p: &mut Parser<'_>) -> R<Id> {
-    template_parm(p, false)??;
-    p.template_arg()
+    let decl = template_parm(p, false)??;
+    let arg = p.template_arg()?;
+    Some(if p.tree.kind(decl) == Kind::TemplatePackParm { p.add(Kind::VendorType, Some(arg), None) } else { arg })
+}
+
+/// The requirements in an LLVM requires-expression, terminated by `E`.
+pub fn requires_expression(p: &mut Parser<'_>) -> R<Id> {
+    let mut requirements = Vec::new();
+    while !p.check(b'E') {
+        let kind = p.bump();
+        let id = match kind {
+            b'X' => {
+                let expr = p.expression()?;
+                let noexcept = p.check(b'N');
+                let constraint = if p.check(b'R') { Some(p.name()?) } else { None };
+                let id = p.add(Kind::ExprRequirement, Some(expr), constraint);
+                p.tree.node_mut(id).num = i64::from(noexcept);
+                id
+            }
+            b'T' => {
+                let ty = p.ty()?;
+                p.add(Kind::TypeRequirement, Some(ty), None)
+            }
+            b'Q' => {
+                let expr = p.expression()?;
+                p.add(Kind::NestedRequirement, Some(expr), None)
+            }
+            _ => return None,
+        };
+        requirements.push(id);
+    }
+    let list = if requirements.is_empty() { None } else { Some(p.list(Kind::ArgList, requirements)) };
+    Some(p.add(Kind::RequiresExpr, list, None))
 }

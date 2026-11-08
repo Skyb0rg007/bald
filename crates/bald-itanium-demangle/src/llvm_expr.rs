@@ -23,7 +23,7 @@ fn precedence(p: &Printer<'_, '_>, id: Option<Id>) -> u8 {
     let op = node.left.map_or("", |op| code(p, op));
     match node.kind {
         Kind::Unary => {
-            if matches!(op, "pp" | "mm") && node.right.is_some_and(|r| p.kind(r) == Kind::BinaryArgs) {
+            if matches!(op, "pp" | "mm") {
                 1
             } else {
                 2
@@ -75,6 +75,16 @@ fn enclosed(p: &mut Printer<'_, '_>, id: Option<Id>) {
 pub(super) fn print(p: &mut Printer<'_, '_>, id: Id) -> bool {
     let n = *p.tree.node(id);
     match n.kind {
+        Kind::InitializerList => {
+            if !char_string(p, id) {
+                if n.left.is_some() {
+                    p.comp(n.left);
+                }
+                p.c(b'{');
+                p.comp(n.right);
+                p.c(b'}');
+            }
+        }
         Kind::Unary => unary(p, id),
         Kind::Binary => binary(p, id),
         Kind::Trinary => trinary(p, id),
@@ -108,7 +118,12 @@ fn unary(p: &mut Printer<'_, '_>, id: Id) {
     if matches!(op_code, "sZ" | "sP") {
         p.s(if op_code == "sP" { "sizeof... " } else { "sizeof..." });
         let hold = p.with_pack_index(-1);
-        enclosed(p, Some(value));
+        p.c(b'(');
+        p.comp(Some(value));
+        if op_code == "sZ" && find_pack(p, Some(value)).is_none() {
+            p.s("...");
+        }
+        p.c(b')');
         p.with_pack_index(hold);
         return;
     }
@@ -129,9 +144,7 @@ fn unary(p: &mut Printer<'_, '_>, id: Id) {
     }
     if matches!(op_code, "st" | "sz" | "at" | "az" | "nx" | "ti" | "te") {
         op(p, operator);
-        if !matches!(op_code, "ti" | "te") {
-            p.c(b' ');
-        }
+        p.c(b' ');
         enclosed(p, Some(value));
         return;
     }
@@ -146,7 +159,7 @@ fn unary(p: &mut Printer<'_, '_>, id: Id) {
         p.c(b' ');
         p.comp(Some(value));
     } else {
-        operand(p, Some(value), 2, false);
+        operand(p, Some(value), if matches!(op_code, "pp" | "mm") { 1 } else { 2 }, false);
     }
 }
 fn binary(p: &mut Printer<'_, '_>, id: Id) {
@@ -185,9 +198,8 @@ fn binary(p: &mut Printer<'_, '_>, id: Id) {
         p.c(b']');
         return;
     }
-    // LLVM only protects > and >> where they would close template arguments.
-    let protect =
-        matches!(op_code, "gt" | "rs") && p.expression_context.template && p.expression_context.parentheses == 0;
+    // LLVM 23 always encloses > and >> expressions.
+    let protect = matches!(op_code, "gt" | "rs");
     if protect {
         p.c(b'(');
         p.expression_context.parentheses += 1;
@@ -320,4 +332,55 @@ fn expanded_pack(p: &mut Printer<'_, '_>, value: Option<Id>) {
     }
     p.expression_context.parentheses -= 1;
     p.c(b')');
+}
+
+fn char_string(p: &mut Printer<'_, '_>, id: Id) -> bool {
+    let Some(ty) = p.left(id).filter(|&ty| p.kind(ty) == Kind::ArrayType) else {
+        return false;
+    };
+    let Some(ch) = p.right(ty) else {
+        return false;
+    };
+    if p.kind(ch) != Kind::Builtin || bald_itanium_demangle_ast::builtin_info(p.tree.node(ch).num as usize).0 != "char"
+    {
+        return false;
+    }
+    let mut list = p.right(id);
+    let mut chars = Vec::new();
+    while let Some(item) = list {
+        if let Some(lit) = p.left(item) {
+            if p.kind(lit) != Kind::Literal
+                || p.left(lit) != Some(ch)
+                    && p.left(lit)
+                        .is_none_or(|t| p.kind(t) != Kind::Builtin || p.tree.node(t).num != p.tree.node(ch).num)
+            {
+                return false;
+            }
+            let Some(value) = p.right(lit) else {
+                return false;
+            };
+            let Ok(text) = std::str::from_utf8(p.tree.text(value)) else {
+                return false;
+            };
+            let Ok(value) = text.parse::<u8>() else {
+                return false;
+            };
+            chars.push(value);
+        }
+        list = p.right(item);
+    }
+    p.c(b'"');
+    for ch in chars {
+        match ch {
+            b'\\' => p.s("\\\\"),
+            b'"' => p.s("\\\""),
+            b'\n' => p.s("\\n"),
+            b'\r' => p.s("\\r"),
+            b'\t' => p.s("\\t"),
+            32..=126 => p.c(ch),
+            _ => p.s(&format!("\\{ch:o}")),
+        }
+    }
+    p.c(b'"');
+    true
 }

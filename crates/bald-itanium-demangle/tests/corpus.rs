@@ -67,8 +67,8 @@ fn special_names_use_libiberty_prefixes() {
 }
 
 /// An inheriting constructor is named after the base class it inherits
-/// from, as libiberty names it. libiberty also skips over a base type that
-/// fails to parse; such names are refused.
+/// from, as libiberty names it. A failed inherited-base parse can still
+/// leave a usable name, including a source name with an incomplete ABI tag.
 #[test]
 fn inheriting_constructors_name_the_base() {
     for (mangled, expected) in [
@@ -78,10 +78,11 @@ fn inheriting_constructors_name_the_base() {
         ("_ZN1BCI1St6vectorIiSaIiEEEi", "B::vector(int)"),
         ("_ZN1BIiECI21AIiEEi", "B<int>::A(int)"),
         ("_Z1fN1ACI11BEi", "f(A::B, int)"),
+        ("_ZN1ACI11xBEi", "A::x(int)"),
     ] {
         assert_eq!(demangle(mangled), expected, "{mangled}");
     }
-    for garbage in ["_ZN1ACI2NS1BrEi", "_ZN1ACI11xBEi", "_ZN1ACI141Ei"] {
+    for garbage in ["_ZN1ACI2NS1BrEi", "_ZN1ACI141Ei"] {
         assert_eq!(demangle(garbage), garbage);
     }
 }

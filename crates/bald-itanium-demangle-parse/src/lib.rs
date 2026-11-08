@@ -142,6 +142,10 @@ impl<'a> Parser<'a> {
         }
 
         if matches!(self.peek(), 0 | b'E') || (self.llvm && self.peek() == b'.') {
+            let mut name = name;
+            while self.llvm && self.tree.kind(name).is_function_qualifier() {
+                name = self.tree.left(name)?;
+            }
             return Some(name);
         }
         let mut function = self.bare_function_type(self.has_return_type(name))?;
@@ -221,6 +225,9 @@ impl<'a> Parser<'a> {
                     _ => self.module_entity(scope, module)?,
                 };
                 if self.peek() != b'I' {
+                    if self.llvm && subst {
+                        return None;
+                    }
                     return Some(dc);
                 }
                 if !subst {
@@ -353,7 +360,13 @@ impl<'a> Parser<'a> {
                 }
                 ret = Some(self.template_param()?);
             } else if c == b'M' {
+                if self.llvm && ret.is_none() {
+                    return None;
+                }
                 self.pos += 1;
+                if self.llvm && self.peek() == b'E' {
+                    break;
+                }
                 continue;
             } else if c == b'S' {
                 let sub = self.substitution(true)?;
@@ -387,6 +400,12 @@ impl<'a> Parser<'a> {
             module = (self.hooks.module_name)(self, module)?;
         }
         let friend = self.check(b'F');
+        if self.llvm && friend && scope.is_none() {
+            return None;
+        }
+        if self.llvm {
+            self.check(b'L');
+        }
         let c = self.peek();
         let mut ret = if c.is_ascii_digit() {
             self.source_name()?
@@ -433,6 +452,12 @@ impl<'a> Parser<'a> {
         } else {
             return None;
         };
+        if self.llvm && !matches!(self.tree.kind(ret), Kind::Ctor | Kind::Dtor) {
+            self.last_name = Some(match self.tree.kind(ret) {
+                Kind::UnnamedType | Kind::Lambda => self.static_name(Kind::Name, ""),
+                _ => ret,
+            });
+        }
         if let Some(module) = module {
             ret = self.add(Kind::ModuleEntity, Some(ret), Some(module));
         }
@@ -457,6 +482,9 @@ impl<'a> Parser<'a> {
         Some(dc)
     }
     pub fn source_name(&mut self) -> R<Id> {
+        if self.llvm && self.peek() == b'0' {
+            return None;
+        }
         let len = self.number()?;
         if len <= 0 {
             return None;
@@ -466,49 +494,16 @@ impl<'a> Parser<'a> {
         Some(ret)
     }
     fn identifier(&mut self, len: usize) -> R<Id> {
-        let start = self.pos;
-        if self.tree.input.len() - start < len {
-            return None;
-        }
-        self.pos += len;
-        let name = &self.tree.input[start..start + len];
-        if len >= 10 && name.starts_with(b"_GLOBAL_") && matches!(name[8], b'.' | b'_' | b'$') && name[9] == b'N' {
-            return Some(self.static_name(Kind::Name, "(anonymous namespace)"));
-        }
-        Some(self.name_from(start, len))
+        bald_itanium_context::identifier(&mut self.tree, &mut self.pos, len)
     }
-    /// `[n] <digits>`, 0 when there are no digits (libiberty's rule), and a
-    /// failure past `i32::MAX`.
     pub fn number(&mut self) -> R<i64> {
-        let negative = self.check(b'n');
-        let mut value: i64 = 0;
-        while self.peek().is_ascii_digit() {
-            value = value * 10 + i64::from(self.bump() - b'0');
-            if value > i64::from(i32::MAX) {
-                return None;
-            }
-        }
-        Some(if negative { -value } else { value })
+        bald_itanium_context::number(self.tree.input, &mut self.pos)
     }
     pub fn compact_number(&mut self) -> R<i64> {
-        let num = match self.peek() {
-            b'_' => 0,
-            b'n' => return None,
-            _ => self.number()?.checked_add(1)?,
-        };
-        (num >= 0 && self.check(b'_')).then_some(num)
+        bald_itanium_context::compact_number(self.tree.input, &mut self.pos)
     }
     pub fn discriminator(&mut self) -> R<()> {
-        if self.peek() != b'_' {
-            return Some(());
-        }
-        self.pos += 1;
-        let double = self.check(b'_');
-        let discriminator = self.number()?;
-        if discriminator < 0 || (double && discriminator >= 10 && !self.check(b'_')) {
-            return None;
-        }
-        Some(())
+        bald_itanium_context::discriminator(self.tree.input, &mut self.pos, self.llvm)
     }
     fn ctor_dtor_name(&mut self) -> R<Id> {
         match self.peek() {
@@ -527,7 +522,7 @@ impl<'a> Parser<'a> {
                     if self.llvm {
                         self.name()?;
                     } else {
-                        self.ty()?;
+                        let _ = self.ty();
                     }
                 }
                 if self.llvm {
@@ -567,7 +562,11 @@ impl<'a> Parser<'a> {
             self.is_conversion = was_conversion;
             return Some(self.add(kind, Some(ty?), None));
         }
-        let index = operator(&[c1, c2])?;
+        if self.llvm && !self.is_expression && !bald_itanium_context::nameable_operator([c1, c2]) {
+            return None;
+        }
+        let spelling = if self.llvm && [c1, c2] == *b"cp" { *b"cl" } else { [c1, c2] };
+        let index = operator(&spelling)?;
         Some(self.numbered(Kind::Operator, None, index))
     }
     pub fn parmlist(&mut self) -> R<Id> {
@@ -599,14 +598,14 @@ impl<'a> Parser<'a> {
         Some(self.list(Kind::ArgList, types))
     }
     pub fn list(&mut self, kind: Kind, items: Vec<Id>) -> Id {
-        self.tree.list(kind, items)
+        if items.is_empty() { self.add(kind, None, None) } else { self.tree.list(kind, items) }
     }
     fn bare_function_type(&mut self, mut has_return_type: bool) -> R<Id> {
-        if self.check(b'J') {
+        if !self.llvm && self.check(b'J') {
             has_return_type = true;
         }
         let ret = if has_return_type { Some(self.ty()?) } else { None };
-        let params = self.parmlist()?;
+        let params = if self.llvm && self.check(b'v') { self.add(Kind::ArgList, None, None) } else { self.parmlist()? };
         Some(self.add(Kind::FunctionType, ret, Some(params)))
     }
     fn function_type(&mut self) -> R<Id> {
@@ -614,7 +613,24 @@ impl<'a> Parser<'a> {
             return None;
         }
         self.check(b'Y');
-        let mut ret = self.bare_function_type(true)?;
+        let mut ret = if self.llvm {
+            let result = self.ty()?;
+            let mut params = Vec::new();
+            while !matches!(self.peek(), 0 | b'E') && !(matches!(self.peek(), b'R' | b'O') && self.peek_next() == b'E')
+            {
+                if !self.check(b'v') {
+                    params.push(self.ty()?);
+                }
+            }
+            let params = self.list(Kind::ArgList, params);
+            self.add(Kind::FunctionType, Some(result), Some(params))
+        } else {
+            let result = self.bare_function_type(true);
+            if result.is_none() {
+                self.check(b'E');
+            }
+            result?
+        };
         if let Some(kind) = self.ref_qualifier_kind() {
             ret = self.add(kind, Some(ret), None);
         }
@@ -671,6 +687,18 @@ impl<'a> Parser<'a> {
                 let class = self.ty()?;
                 let member = self.ty()?;
                 self.add(Kind::PtrmemType, Some(class), Some(member))
+            }
+            b'T' if self.llvm && matches!(self.peek_next(), b's' | b'u' | b'e') => {
+                self.pos += 1;
+                let prefix = match self.bump() {
+                    b's' => "struct ",
+                    b'u' => "union ",
+                    _ => "enum ",
+                };
+                let name = self.name()?;
+                let ret = self.add(Kind::VendorType, Some(name), None);
+                self.tree.node_mut(ret).text = Text::Static(prefix);
+                ret
             }
             b'T' => {
                 let mut ret = self.template_param()?;
@@ -762,6 +790,12 @@ impl<'a> Parser<'a> {
                         can_subst = true;
                         self.add(Kind::PackExpansion, Some(inner), None)
                     }
+                    b'k' | b'K' if self.llvm => {
+                        let suffix = if self.tree.input[self.pos - 1] == b'k' { "auto" } else { "decltype(auto)" };
+                        let constraint = self.name()?;
+                        let suffix = self.static_name(Kind::Name, suffix);
+                        self.add(Kind::VendorTypeQual, Some(constraint), Some(suffix))
+                    }
                     b'a' => self.static_name(Kind::Name, "auto"),
                     b'c' => self.static_name(Kind::Name, "decltype(auto)"),
                     b'f' => builtin(self, DECIMAL32),
@@ -843,17 +877,19 @@ impl<'a> Parser<'a> {
     fn vector_type(&mut self) -> R<Id> {
         // libiberty reads a number (printed by value) unless `_` precedes
         // an expression.
-        let dim = if self.check(b'_') {
-            self.expression()?
+        let dim = if self.llvm {
+            self.dimension()?
+        } else if self.check(b'_') {
+            Some(self.expression()?)
         } else {
             let n = self.number()?;
-            self.numbered(Kind::Number, None, n)
+            Some(self.numbered(Kind::Number, None, n))
         };
         if !self.check(b'_') {
             return None;
         }
         let element = self.ty()?;
-        Some(self.add(Kind::VectorType, Some(dim), Some(element)))
+        Some(self.add(Kind::VectorType, dim, Some(element)))
     }
     pub fn template_param(&mut self) -> R<Id> {
         let start = self.pos;

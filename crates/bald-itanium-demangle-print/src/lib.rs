@@ -288,7 +288,7 @@ impl<'t, 'a> Printer<'t, 'a> {
                         if !self.kind(entry.node).is_cv() {
                             break;
                         }
-                        if self.kind(entry.node) == node.kind {
+                        if !self.llvm && self.kind(entry.node) == node.kind {
                             self.comp(node.left);
                             return;
                         }
@@ -324,7 +324,11 @@ impl<'t, 'a> Printer<'t, 'a> {
                 let suffix = self.tree.text(id).to_vec();
                 self.bytes(&suffix);
             }
-            Kind::VendorType => self.comp(node.left),
+            Kind::VendorType => {
+                let text = self.tree.text(id).to_vec();
+                self.bytes(&text);
+                self.comp(node.left);
+            }
             Kind::FunctionType => {
                 if let Some(ret) = node.left {
                     let m = self.push_mod(id);
@@ -361,6 +365,7 @@ impl<'t, 'a> Printer<'t, 'a> {
                     }
                 }
             }
+            Kind::InitializerList if self.llvm => (self.expression)(self, id),
             Kind::InitializerList => {
                 if node.left.is_some() {
                     self.comp(node.left);
@@ -817,7 +822,9 @@ impl<'t, 'a> Printer<'t, 'a> {
             Kind::TypedName => self.comp(self.left(id)),
             Kind::VectorType => {
                 self.s(if self.llvm { " vector[" } else { " __vector(" });
-                self.comp(self.left(id));
+                if self.left(id).is_some() {
+                    self.comp(self.left(id));
+                }
                 self.c(if self.llvm { b']' } else { b')' });
             }
             _ => self.comp(Some(id)),
