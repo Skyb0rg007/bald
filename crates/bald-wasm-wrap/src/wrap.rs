@@ -117,7 +117,7 @@ pub fn apply<'a>(
     }
     // The original symbol keeps its insertion slot when --wrap redirects its
     // references. Partial links retain that original import through __real_.
-    if opts.relocatable() && objects.iter().all(|object| object.symbol_ranks.is_empty()) {
+    if objects.iter().all(|object| object.symbol_ranks.is_empty()) {
         let mut ranks = hashbrown::HashMap::new();
         for (object, &active) in objects.iter_mut().zip(active.iter()) {
             if !active {
@@ -166,6 +166,7 @@ pub fn apply<'a>(
         wrapped.push((name, original, wrapper, target));
     }
     let mut renames = hashbrown::HashMap::new();
+    let mut rename_ranks = hashbrown::HashMap::new();
     let mut targets = Vec::new();
     for (name, original, wrapper, target) in wrapped {
         let target = if let Some(target) = target {
@@ -209,6 +210,7 @@ pub fn apply<'a>(
             objects[original.0].symbol_ranks.resize(alias_ref.1, usize::MAX);
             objects[original.0].symbol_ranks.push(rank);
         }
+        rename_ranks.insert(name.as_str(), objects[target.0].symbol_ranks.get(target.1).copied().unwrap_or(usize::MAX));
         renames.insert(name.as_str(), wrapper);
         defs.insert(real, alias_ref);
         defs.insert(storage.retain(name.clone()), target);
@@ -233,6 +235,9 @@ pub fn apply<'a>(
             {
                 if s.undefined() {
                     object.redirected_imports.push(si);
+                }
+                if let Some(rank) = object.symbol_ranks.get_mut(si) {
+                    *rank = rename_ranks[s.name];
                 }
                 s.name = wrapper;
             }
