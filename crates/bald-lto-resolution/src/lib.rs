@@ -278,7 +278,7 @@ fn settle(
             }
             let current = &claimed[current_claim].symbols[current_index];
             let current_rank = ir_rank(current).unwrap_or(0);
-            if rank > current_rank {
+            if rank > current_rank || rank == RANK_COMMON && current_rank == RANK_COMMON && symbol.size > current.size {
                 best.insert(&symbol.name, (claim, index));
             } else if rank == RANK_STRONG && current_rank == RANK_STRONG && !options.allow_multiple_definitions {
                 bald_args_diagnostics::report_duplicate(
@@ -292,7 +292,10 @@ fn settle(
                     ),
                     options.lld,
                 );
-            } else if rank == current_rank && first(claim, current_claim) {
+            } else if rank == current_rank
+                && (rank != RANK_COMMON || symbol.size == current.size)
+                && first(claim, current_claim)
+            {
                 best.insert(&symbol.name, (claim, index));
             }
         }
