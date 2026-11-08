@@ -111,11 +111,13 @@ pub fn render_archive_members<'a>(why: &[WhyExtract], name_of: &dyn Fn(input::Fi
             column = 0;
         }
         out.extend(std::iter::repeat_n(b' ', 30 - column));
-        match record.referrer {
-            WhyReferrer::CommandLine => out.extend_from_slice(b"--undefined"),
-            WhyReferrer::File(file) => name_of(file).with_gnu_display_bytes(|name| out.extend_from_slice(name)),
+        // GNU names no file for a command-line or script reference (`-u`,
+        // `-e`, `EXTERN`): the symbol follows the padding directly.
+        if let WhyReferrer::File(file) = record.referrer {
+            name_of(file).with_gnu_display_bytes(|name| out.extend_from_slice(name));
+            out.push(b' ');
         }
-        out.extend_from_slice(b" (");
+        out.push(b'(');
         out.extend_from_slice(record.symbol);
         out.extend_from_slice(b")\n");
     }
