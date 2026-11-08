@@ -24,6 +24,7 @@ import tempfile
 import unittest
 
 from reference_lld import reference_lld
+from clang_features import clang_for
 
 BINARY = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else 'target/debug/bald-wasm').resolve())
 CLANG = os.environ.get('CLANG', 'clang')
@@ -585,11 +586,11 @@ class WasmTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
 
-    def obj(self, name, source, *flags):
+    def obj(self, name, source, *flags, compiler=None):
         c = self.dir / (name + '.c')
         c.write_text(source)
         o = c.with_suffix('.o')
-        run(CLANG, '--target=wasm32-unknown-unknown', '-O1', '-ffunction-sections',
+        run(compiler or CLANG, '--target=wasm32-unknown-unknown', '-O1', '-ffunction-sections',
             '-fdata-sections', '-c', c, '-o', o, *flags)
         return o
 
@@ -2634,18 +2635,25 @@ helper:
         source += 'int result(void){return ' + '+'.join(f'fn{i}()' for i in range(32)) + ';}'
         for wide in [False, True]:
             self.node_flags = MEMORY64_NODE_FLAGS if wide else []
-            obj = self.obj('dense-type-owners', source, *(['--target=wasm64'] if wide else []))
-            relocs = run('llvm-readobj', '--relocations', obj).stdout
-            self.assertGreaterEqual(relocs.count('R_WASM_TYPE_INDEX_LEB'), 544)
-            flags = ['-mwasm64'] if wide else []
-            partial = self.partial([obj], *flags)
-            for inputs in [[obj], [partial]]:
-                for compression in [[], ['--strip-all', '--compress-relocations']]:
-                    for linker in [BINARY, LLD]:
-                        out = self.link(inputs, *flags, *compression, '--export=result', linker=linker)
-                        self.assertEqual(self.execute(out, 'e.result()'), 1264)
-                        types = next(payload for kind, payload in wasm_sections(out.read_bytes()) if kind == 1)
-                        self.assertEqual(read_leb(types, 0)[0], 4)
+            producers = [(CLANG, differential_linkers(wide))]
+            if wide and CLANG_MAJOR < 19:
+                # Keep the legacy fixture for Bald and add a modern one for
+                # both linkers: LLD cannot link old table32 indices as table64.
+                producers.append((clang_for(19, 'wasm64 indirect-call fixtures'), [BINARY, LLD]))
+            for compiler, linkers in producers:
+                obj = self.obj('dense-type-owners', source, *(['--target=wasm64'] if wide else []),
+                               compiler=compiler)
+                relocs = run('llvm-readobj', '--relocations', obj).stdout
+                self.assertGreaterEqual(relocs.count('R_WASM_TYPE_INDEX_LEB'), 544)
+                flags = ['-mwasm64'] if wide else []
+                partial = self.partial([obj], *flags)
+                for inputs in [[obj], [partial]]:
+                    for compression in [[], ['--strip-all', '--compress-relocations']]:
+                        for linker in linkers:
+                            out = self.link(inputs, *flags, *compression, '--export=result', linker=linker)
+                            self.assertEqual(self.execute(out, 'e.result()'), 1264)
+                            types = next(payload for kind, payload in wasm_sections(out.read_bytes()) if kind == 1)
+                            self.assertEqual(read_leb(types, 0)[0], 4)
 
     def test_stack_and_data_pointer_addend(self):
         a = self.obj('a', 'extern int sum(int*); int result(void) { int x[3] = {10,20,12}; return sum(x); }')

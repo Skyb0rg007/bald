@@ -23,8 +23,20 @@ FULL=0
 # runnable; raise it for a real soak (FUZZ_SECS=300 scripts/test-all.sh --full).
 FUZZ_SECS=${FUZZ_SECS:-20}
 
-LOG=$(mktemp)
-trap 'rm -f "$LOG"' EXIT
+LOG=
+CORRECTNESS_AUDIT_OUTPUTS=
+TEST_TMPDIR_BASE=
+cleanup_test_all() {
+    local status=$?
+    [ -z "$CORRECTNESS_AUDIT_OUTPUTS" ] || rm -rf -- "$CORRECTNESS_AUDIT_OUTPUTS"
+    [ -z "$LOG" ] || rm -f -- "$LOG"
+    [ -z "$TEST_TMPDIR_BASE" ] || rm -rf -- "$TEST_TMPDIR_BASE"
+    return "$status"
+}
+trap cleanup_test_all EXIT
+source scripts/test-tmpdir.sh
+select_test_tmpdir || exit 1
+LOG=$(mktemp) || exit 1
 
 echo "== Rust crate-size guard =="
 uv run --managed-python --script scripts/check-crate-size.py || exit 1
@@ -209,14 +221,13 @@ python3 scripts/test-correctness-audit-matching.py target/release/bald || exit 1
 for format in elf pe; do
     BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-audit-matching.py "target/release/bald-$format" || exit 1
 done
-CORRECTNESS_AUDIT_OUTPUTS=$(mktemp -d)
-trap 'rm -f "$LOG"; rm -rf "$CORRECTNESS_AUDIT_OUTPUTS"' EXIT
+CORRECTNESS_AUDIT_OUTPUTS=$(mktemp -d) || exit 1
 python3 scripts/test-correctness-audit-outputs.py --bald target/release/bald --out "$CORRECTNESS_AUDIT_OUTPUTS/all" || exit 1
 for format in elf macho pe; do
     python3 scripts/test-correctness-audit-outputs.py --bald "target/release/bald-$format" --format "$format" --out "$CORRECTNESS_AUDIT_OUTPUTS/$format" || exit 1
 done
 rm -rf "$CORRECTNESS_AUDIT_OUTPUTS"
-trap 'rm -f "$LOG"' EXIT
+CORRECTNESS_AUDIT_OUTPUTS=
 
 echo
 

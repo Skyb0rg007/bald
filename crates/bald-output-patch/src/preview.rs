@@ -151,10 +151,19 @@ fn padding(arch: Arch, lld: bool, bytes: &mut [u8], at: usize, whole: Range<usiz
             cursor = to;
         }
     } else {
-        let start = whole.start.max(at & !3);
-        let limit = whole.end.min(end.checked_add(3)? & !3);
+        let origin = if lld
+            && matches!(
+                arch,
+                Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 | Arch::Ppc32 | Arch::LoongArch64 | Arch::LoongArch32
+            ) {
+            whole.start
+        } else {
+            0
+        };
+        let start = whole.start.max(origin + ((at - origin) & !3));
+        let limit = whole.end.min(origin.checked_add((end - origin).checked_add(3)? & !3)?);
         let mut fill = vec![0; limit - start];
-        bald_elf_code_fill::code_fill(arch, &mut fill, start as u64);
+        bald_elf_code_fill::code_fill_for(arch, lld, &mut fill, start as u64);
         bytes.copy_from_slice(&fill[at - start..end - start]);
     }
     Some(())

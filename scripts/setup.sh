@@ -52,9 +52,9 @@ log() { echo "==> $*"; }
 # finishes in roughly five minutes; a slower setup runs again for every new
 # session. So independent steps run concurrently: apt in the foreground, the
 # GNU ld build and the Rust toolchain in the background. The benchmark
-# workloads and reference linkers (mold, wild, ripgrep) take a large share of
-# the time and the test suite uses none of them, so they are fetched and
-# built only with BALD_SETUP_BENCH=1.
+# workloads and source builds of reference linkers take a large share of
+# the time, so they are fetched and built only with BALD_SETUP_BENCH=1.
+# The packaged mold is still needed by the cross-options correctness tests.
 BENCH=${BALD_SETUP_BENCH:-0}
 # Mold and Wild pin their own toolchains (`stable`, an older release); build
 # them with Bald's instead, so setup installs one toolchain and every
@@ -136,11 +136,18 @@ fi
 #   strace           records the actual files opened by untimed provenance links
 #   libzstd-dev      the static zstd LLVM's libraries need in the W6/W8 link
 #   libclang-rt-18-dev  clang's profiling runtime, for the PGO profile tests
+#   mold / binutils-gold  references for cross-options correctness checks
+#   libc6-i386       executes the 32-bit glibc regparm regression
+#   g++-powerpc64le-linux-gnu  PPC64 C++ exception and relocation tests
 #   flex             GNU ld 2.44's configure needs it (installed first, below)
 APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev libclang-rt-18-dev mingw-w64 musl-tools valgrind strace
+          mold binutils-gold curl gnupg ca-certificates
           flex
           pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev
-          g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static)
+          g++-aarch64-linux-gnu g++-riscv64-linux-gnu g++-powerpc64le-linux-gnu qemu-user-static)
+if [ "$(dpkg --print-architecture)" = amd64 ]; then
+    APT_PKGS+=(libc6-i386)
+fi
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)
 
@@ -180,6 +187,26 @@ if [ "${#MISSING_APT[@]}" -gt 0 ] || [ -n "$WINE32" ]; then
 else
     log "apt packages already present: ${APT_PKGS[*]}"
 fi
+
+# CREL and table64 fixture producers need newer clang without changing the
+# default compiler used with the native LLVM SDK. The feature-specific
+# selectors use clang-22 or BALD_TEST_LLVM22_BIN only for those inputs.
+if ! command -v clang-22 >/dev/null 2>&1; then
+    if ! apt-cache show clang-22 >/dev/null 2>&1; then
+        . /etc/os-release
+        LLVM_APT_CODENAME=${VERSION_CODENAME:?cannot determine LLVM apt distribution}
+        log "adding LLVM 22 packages for $LLVM_APT_CODENAME"
+        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | gpg --dearmor \
+            | $SUDO tee /etc/apt/trusted.gpg.d/bald-llvm22.gpg >/dev/null
+        printf 'deb https://apt.llvm.org/%s/ llvm-toolchain-%s-22 main\n' \
+            "$LLVM_APT_CODENAME" "$LLVM_APT_CODENAME" \
+            | $SUDO tee /etc/apt/sources.list.d/bald-llvm22.list >/dev/null
+        $SUDO apt-get update -qq
+    fi
+    $SUDO apt-get install -y --no-install-recommends clang-22
+fi
+clang-22 --version | head -1
 command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
     && x86_64-w64-mingw32-gcc --version | head -1 || log "mingw-w64 not found"
 command -v wine >/dev/null 2>&1 && wine --version 2>/dev/null | head -1 || true

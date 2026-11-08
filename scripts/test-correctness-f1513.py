@@ -4,21 +4,26 @@ from pathlib import Path
 import sys
 import unittest
 from correctness_completion_support import Audit
+from clang_features import clang_for
 
 Audit.binary = Path(sys.argv.pop(1)).resolve()
 
 from correctness_wasm_table_support import table_flags
 
+# LLVM 19 changed wasm64 indirect calls to use table64. These fixtures mix
+# that modern ABI with deliberately retained legacy table32 objects.
+CLANG = clang_for(19, 'mixed wasm64 table32/table64 fixtures')
+
 class Tables(Audit):
     def c(self,name,text):
         source=self.root/(name+'.c');source.write_text(text)
-        self.checked(['clang','--target=wasm64','-O2','-c',source,'-o',source.with_suffix('.o')])
+        self.checked([CLANG,'--target=wasm64','-O2','-c',source,'-o',source.with_suffix('.o')])
         return source.with_suffix('.o')
 
     def legacy(self):
         source=self.root/'u.c'
         assembly=self.root/'legacy.s'
-        self.checked(['clang','--target=wasm64','-O2','-S',source,'-o',assembly])
+        self.checked([CLANG,'--target=wasm64','-O2','-S',source,'-o',assembly])
         text=assembly.read_text().replace('\tcall_indirect','\ti32.wrap_i64\n\tcall_indirect')
         text=text.replace('run','oldrun').replace('hp','oldhp')
         # h is a definition in the modern object; let legacy code share it.
@@ -27,7 +32,7 @@ class Tables(Audit):
         text=text[:begin]+text[finish:]
         assembly.write_text(text)
         output=assembly.with_suffix('.o')
-        self.checked(['clang','--target=wasm64','-c',assembly,'-o',output])
+        self.checked([CLANG,'--target=wasm64','-c',assembly,'-o',output])
         data=bytearray(output.read_bytes())
         for at,flags in table_flags(data):data[at]=flags&~4
         output.write_bytes(data)

@@ -93,7 +93,10 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
     assert!(conditional_definitions(&[false, true, false], &shadows));
     let mut later = DsoShadows::default();
     later.conditional(&table, table.entry_by_name(keys, b"unique").unwrap(), 2, true);
-    assert!(!conditional_definitions(&[false, true, false], &later));
+    // A retained later library can close a backward archive fallback, so
+    // selecting its provider still needs chronological replay.
+    assert!(conditional_definitions(&[false, true, false], &later));
+    assert!(!conditional_definitions(&[false, false, false], &later));
     let unique = table.entry_by_name(keys, b"unique").unwrap().key();
     assert_eq!(later.selected_later_boundary(&[false, true, false]), Some(2));
     assert!(!later.later_selected_reference(&[false, true, false], unique, 1));

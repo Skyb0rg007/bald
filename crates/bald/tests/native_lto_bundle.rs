@@ -21,6 +21,10 @@ fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {
     let (bin, library) = llvm_toolchain();
     let root = tempfile::tempdir().unwrap();
     let path = |name: &str| root.path().join(name);
+    let source = path("answer.c");
+    std::fs::write(&source, "int answer(void){return 42;}\n").unwrap();
+    // Compiler-created helpers preserve the caller's umask, like this input.
+    let helper_read_bits = std::fs::metadata(&source).unwrap().permissions().mode() & 0o444;
     std::fs::create_dir_all(path("install/bin")).unwrap();
     let bald = path("install/bin/bald");
     std::fs::copy(env!("CARGO_BIN_EXE_bald"), &bald).unwrap();
@@ -51,14 +55,12 @@ fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {
     for entry in value["helpers"].as_array().unwrap() {
         assert_eq!(
             std::fs::metadata(catalog.join(entry["helper"].as_str().unwrap())).unwrap().permissions().mode() & 0o444,
-            0o444
+            helper_read_bits
         );
     }
     // An unwritable cache proves the release helper is used directly, without
     // extracting the Cargo helper or compiling a replacement in the cache.
     std::fs::write(path("blocked-cache"), "not a directory").unwrap();
-    let source = path("answer.c");
-    std::fs::write(&source, "int answer(void){return 42;}\n").unwrap();
     for (sdk, library) in [(bin, library), (newer.root.join("bin"), newer.root.join("lib/libLTO.so"))] {
         let mirror = path(if sdk.starts_with(&newer.root) { "runtime-newer" } else { "runtime-build" });
         std::fs::create_dir_all(mirror.join("lib")).unwrap();
