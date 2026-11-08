@@ -23,15 +23,23 @@ BALD_EXPORT const char *bald_wasm_metadata_version() {
 
 // Runtime queries emit symbol names with kind 1, borrowed during callbacks.
 using Emit = void (*)(void *, uint32_t, const char *, size_t, uint32_t);
+// Some distribution SDKs backport the target-aware query. Detect the
+// signature rather than assuming that it follows the major version.
+template <typename T>
+static auto runtimeSymbols(const llvm::Triple &triple, int)
+    -> decltype(T::getRuntimeLibcallSymbols(triple)) {
+  return T::getRuntimeLibcallSymbols(triple);
+}
+template <typename T>
+static auto runtimeSymbols(const llvm::Triple &, long)
+    -> decltype(T::getRuntimeLibcallSymbols()) {
+  return T::getRuntimeLibcallSymbols();
+}
 // Ask the compiling LLVM which runtime definitions it may introduce.
 BALD_EXPORT void bald_wasm_runtime_libcalls(const char *triple, size_t size,
                                               void *context, Emit emit) {
-#if LLVM_VERSION_MAJOR >= 22
-  auto symbols = llvm::lto::LTO::getRuntimeLibcallSymbols(
-      llvm::Triple(llvm::StringRef(triple, size)));
-#else
-  auto symbols = llvm::lto::LTO::getRuntimeLibcallSymbols();
-#endif
+  auto symbols = runtimeSymbols<llvm::lto::LTO>(
+      llvm::Triple(llvm::StringRef(triple, size)), 0);
   for (auto *symbol : symbols) {
     llvm::StringRef name(symbol);
     emit(context, 1, name.data(), name.size(), 0);
