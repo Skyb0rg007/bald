@@ -61,6 +61,7 @@ version = "1.0.0"
 name = "bald-alloc-pages"
 version = "1.0.0"
 dependencies = [
+ "bald-memory-advice",
  "libc",
  "windows-sys",
 ]
@@ -407,6 +408,7 @@ dependencies = [
  "bald-args-values",
  "bald-driver-options",
  "bald-native-argv",
+ "bald-response",
 ]
 
 [[package]]
@@ -808,6 +810,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-ctf-types",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]
