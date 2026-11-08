@@ -20,10 +20,9 @@ pub fn check_data_tls(objects: &[Object<'_>], a: Ref, b: Ref) -> Result<()> {
     );
     Ok(())
 }
-/// A plain GOT declaration can bind TLS; it carries no non-TLS address use.
+/// An unused or GOT-only declaration carries no non-TLS address use.
 #[cold]
 fn got_only(object: &Object<'_>, symbol: usize) -> bool {
-    let mut seen = false;
     for chunk in object
         .code
         .iter()
@@ -36,11 +35,10 @@ fn got_only(object: &Object<'_>, symbol: usize) -> bool {
                 if !matches!(relocation.kind, 7 | 13) {
                     return false;
                 }
-                seen = true;
             }
         }
     }
-    seen
+    true
 }
 pub fn function_type_index(objects: &[Object<'_>], r: Ref) -> Result<u32> {
     let o = &objects[r.0];
