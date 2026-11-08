@@ -178,7 +178,12 @@ fn swap_image(out: &mut [u8], plan: &Plan) {
 /// after another: the header, their contents and the section header table.
 /// Every other section keeps its header but no bytes (offset and size
 /// zero). RELRO ranges and loader property notes keep their program headers.
-fn partial<'link>(storage: &'link LinkStorage, plan: &Plan, data: &[u8], keep: &[bool]) -> Result<&'link [u8]> {
+fn partial<'link, const DEDUP: bool>(
+    storage: &'link LinkStorage,
+    plan: &Plan,
+    data: &[u8],
+    keep: &[bool],
+) -> Result<&'link [u8]> {
     let mut headers = plan.headers.clone();
     let program: Vec<_> = plan
         .phdrs
@@ -194,17 +199,11 @@ fn partial<'link>(storage: &'link LinkStorage, plan: &Plan, data: &[u8], keep: &
         .collect();
     let mut len = EHDR + program.len() * PHDR;
     let mut properties = Vec::new();
-    let mut end = 0;
-    let may_alias = plan.contents.iter().enumerate().any(|(i, range)| {
-        let Some(range) = range.as_ref().filter(|_| keep[i]) else {
-            return false;
-        };
-        let overlap = range.start < end;
-        end = end.max(range.end);
-        overlap
-    });
+    // Ordinary inputs use the original layout without alias bookkeeping.
+    // Only excessive image growth triggers one deduplicating retry.
     let mut copies = FxHashMap::default();
-    let mut shared = vec![false; headers.len()];
+    let alias_key =
+        |range: &Range<usize>, h: &Shdr| (range.start, range.end, h.sh_type, h.sh_flags & SHF_COMPRESSED, h.sh_entsize);
     let limit = data.len().saturating_mul(3).saturating_add(headers.len().saturating_mul(72)).saturating_add(len);
     for (index, header) in program.iter().enumerate() {
         if u32::from_be_bytes(header[..4].try_into().unwrap()) != bald_elf_types::PT_GNU_PROPERTY {
@@ -222,32 +221,43 @@ fn partial<'link>(storage: &'link LinkStorage, plan: &Plan, data: &[u8], keep: &
             .filter(|&len| len <= limit)
             .context("overlapping GNU properties amplify the image")?;
     }
-    for (i, (h, range)) in headers.iter_mut().zip(&plan.contents).enumerate() {
+    for i in 0..headers.len() {
+        let range = &plan.contents[i];
         let Some(range) = range else {
             continue;
         };
         if keep[i] {
+            let h = &mut headers[i];
             len = len.next_multiple_of(8);
             h.sh_offset = len as u64;
             // Share a converted range only when its conversion is identical.
             // Reusing a swapped table also avoids swapping aliased bytes twice.
-            if may_alias {
-                let key = (range.start, range.end, h.sh_type, h.sh_flags & SHF_COMPRESSED, h.sh_entsize);
+            if DEDUP {
+                let key = alias_key(range, h);
                 if let Some(&offset) = copies.get(&key) {
                     h.sh_offset = offset;
-                    shared[i] = true;
                     continue;
                 }
                 copies.insert(key, h.sh_offset);
             }
-            len = len
-                .checked_add(range.len())
-                .filter(|&len| len <= limit)
-                .context("overlapping sections amplify the big-endian image")?;
+            let Some(next) = len.checked_add(range.len()) else {
+                if DEDUP {
+                    bail!("overlapping sections amplify the big-endian image");
+                }
+                return partial::<true>(storage, plan, data, keep);
+            };
+            len = next;
         } else {
-            h.sh_offset = 0;
-            h.sh_size = 0;
+            headers[i].sh_offset = 0;
+            headers[i].sh_size = 0;
         }
+    }
+    // Check the complete plan before allocating any section contents.
+    if len > limit {
+        if DEDUP {
+            bail!("overlapping sections amplify the big-endian image");
+        }
+        return partial::<true>(storage, plan, data, keep);
     }
     let shoff = len.next_multiple_of(8);
     let out = storage.with_arena(|arena| arena.alloc(shoff + headers.len() * SHDR));
@@ -266,13 +276,18 @@ fn partial<'link>(storage: &'link LinkStorage, plan: &Plan, data: &[u8], keep: &
     }
     out[40..48].copy_from_slice(&(shoff as u64).to_le_bytes()); // e_shoff
     out[56..58].copy_from_slice(&(program.len() as u16).to_le_bytes());
+    // Every fresh copy follows the previous one; aliases point backward.
+    let mut copied_end = 0;
     for (i, h) in headers.iter().enumerate() {
         if let Some(range) = plan.contents[i].clone()
             && keep[i]
-            && !shared[i]
         {
             let at = h.sh_offset as usize;
-            let bytes = &mut out[at..at + range.len()];
+            if DEDUP && at < copied_end {
+                continue;
+            }
+            copied_end = at + range.len();
+            let bytes = &mut out[at..copied_end];
             bytes.copy_from_slice(&data[range]);
             swap_section(bytes, h);
         }
@@ -302,7 +317,7 @@ pub fn transcode<'link>(storage: &'link LinkStorage, name: &str, data: &[u8]) ->
     let plan = plan(name, data)?;
     if plan.e_type == ET_DYN {
         let keep = keeps(&sections(&plan, data), plan.shstrndx, Partial::Library);
-        return partial(storage, &plan, data, &keep);
+        return partial::<false>(storage, &plan, data, &keep);
     }
     let ppc64_object = plan.machine == EM_PPC64 && plan.e_type == ET_REL;
     let grow = if ppc64_object { bald_input_ppc64_opd::growth_bound(&plan.headers, plan.shstrndx, data) } else { 0 };
@@ -331,7 +346,7 @@ pub fn summary<'link>(storage: &'link LinkStorage, name: &str, data: &[u8]) -> R
         return transcode(storage, name, data);
     }
     let keep = keeps(&sections(&plan, data), plan.shstrndx, Partial::Summary);
-    partial(storage, &plan, data, &keep)
+    partial::<false>(storage, &plan, data, &keep)
 }
 
 /// A big-endian 64-bit relocatable object that can be transcoded where it

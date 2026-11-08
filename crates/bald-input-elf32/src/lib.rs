@@ -114,16 +114,16 @@ fn widen<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8], summ
     // One instantiation per byte order: the little-endian targets' widening
     // does not test the order per field.
     if data.len() > 5 && data[5] == ELFDATA2MSB {
-        widen_in::<true>(storage, name, data, summary)
+        widen_in::<true, false>(storage, name, data, summary)
     } else {
-        widen_in::<false>(storage, name, data, summary)
+        widen_in::<false, false>(storage, name, data, summary)
     }
 }
 
 /// `widen`, for one byte order. A big-endian file's tables are read in its
 /// order and written little-endian like every other table the parser reads;
 /// its section contents keep the target's order (see `bald_input_be64`).
-fn widen_in<'link, const BE: bool>(
+fn widen_in<'link, const BE: bool, const DEDUP: bool>(
     storage: &'link LinkStorage,
     name: &str,
     data: &'link [u8],
@@ -275,19 +275,13 @@ fn widen_in<'link, const BE: bool>(
     let mut new_type = vec![0u32; shnum];
     let mut new_entsize = vec![0u64; shnum];
     let mut len = size_of::<Ehdr>() + relro.len() * size_of::<Phdr>();
-    // Ordinary objects keep file order and disjoint ranges. Avoid allocating
-    // or probing an alias table on that path.
-    let mut end = 0u64;
-    let may_alias = headers.iter().enumerate().any(|(i, h)| {
-        if !keep[i] || h[1] == SHT_NOBITS || h[5] == 0 {
-            return false;
-        }
-        let overlap = u64::from(h[4]) < end;
-        end = end.max(u64::from(h[4]) + u64::from(h[5]));
-        overlap
-    });
+    // Compile alias tracking out of ordinary inputs. Only a layout that
+    // exceeds the linear image budget is retried with deduplication enabled.
     let mut copies = FxHashMap::default();
-    let mut shared = vec![false; shnum];
+    let alias_key = |h: &[u32; 10]| {
+        let target = if h[1] == SHT_REL || (h[1] == SHT_RELA && sh_addends) { h[7] } else { 0 };
+        (h[4], h[5], h[1], h[2] & SHF_COMPRESSED as u32, target)
+    };
     // Disjoint sections expand by at most 3x (REL -> RELA), plus headers
     // and alignment. Bound incompatible overlaps too: unlike aliases,
     // different REL targets can require different addends for the same bytes.
@@ -336,32 +330,47 @@ fn widen_in<'link, const BE: bool>(
         };
         new_entsize[i] = entsize;
         new_size[i] = if sh_type == SHT_NOBITS { h[5] as u64 } else { size as u64 };
-        if may_alias && size != 0 {
-            let target = if sh_type == SHT_REL || (sh_type == SHT_RELA && sh_addends) { h[7] } else { 0 };
-            let key = (h[4], h[5], sh_type, h[2] & SHF_COMPRESSED as u32, target);
+        if DEDUP && size != 0 {
+            let key = alias_key(h);
             if let Some(&offset) = copies.get(&key) {
                 new_off[i] = offset;
-                shared[i] = true;
                 continue;
             }
             copies.insert(key, new_off[i]);
         }
-        len = len
-            .checked_add(size)
-            .filter(|&len| len <= limit)
-            .ok_or_else(|| anyhow!("{name}: overlapping sections amplify the ELF32 image"))?;
+        let Some(next) = len.checked_add(size) else {
+            if DEDUP {
+                bail!("{name}: overlapping sections amplify the ELF32 image");
+            }
+            return widen_in::<BE, true>(storage, name, data, summary);
+        };
+        len = next;
+    }
+    // Planning allocates only section metadata; enforce the image budget
+    // once, immediately before reserving any section contents.
+    if len > limit {
+        if DEDUP {
+            bail!("{name}: overlapping sections amplify the ELF32 image");
+        }
+        return widen_in::<BE, true>(storage, name, data, summary);
     }
     let shoff = len.next_multiple_of(8);
     let total = shoff + shnum * size_of::<Shdr>();
     let out = storage.with_arena(|arena| arena.alloc(total));
 
+    // New copies are laid out monotonically; only aliases point backward.
+    let mut copied_end = 0;
     for (i, h) in headers.iter().enumerate() {
-        if !keep[i] || h[1] == SHT_NOBITS || shared[i] {
+        if !keep[i] || h[1] == SHT_NOBITS {
             continue;
         }
-        let raw = content(h)?;
         let at = new_off[i] as usize;
-        let dst = &mut out[at..at + new_size[i] as usize];
+        if DEDUP && at < copied_end {
+            continue;
+        }
+        copied_end = at + new_size[i] as usize;
+        let raw = content(h)?;
+        let dst = &mut out[at..copied_end];
         match h[1] {
             SHT_SYMTAB | SHT_DYNSYM => {
                 for (e, d) in raw.as_chunks::<SYM32>().0.iter().zip(dst.as_chunks_mut::<24>().0) {
