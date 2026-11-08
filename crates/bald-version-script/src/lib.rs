@@ -433,11 +433,11 @@ impl VersionScript {
     pub fn exact_global_node(&self, name: &[u8]) -> Option<usize> {
         self.exact_global.get(name).copied()
     }
-    /// LLD's matching script exports override archive exclusion.
+    /// LLD's matching named script exports override archive exclusion.
     /// Unmatched symbols and GNU scripts retain ordinary exclusion policy.
     pub fn overrides_archive_exclusion(&self, name: &[u8]) -> bool {
         let base = name.windows(2).position(|pair| pair == b"@@").map_or(name, |at| &name[..at]);
-        self.lld && matches!(self.classify(base), Some(ExportVersion::Node(_)))
+        self.lld && matches!(self.classify(base), Some(ExportVersion::Node(node)) if self.nodes[node].name.is_some())
     }
     /// Resolve a defined global's fate: `Some` if the symbol is exported,
     /// distinguishing the base version from a named script node; `None` if it
