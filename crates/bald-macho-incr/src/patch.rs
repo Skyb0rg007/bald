@@ -305,18 +305,18 @@ pub fn patch(
     // A full link drops an import nothing uses any more; a patch does not unbind one.
     let mut uses: rustc_hash::FxHashMap<usize, (i64, i64)> = rustc_hash::FxHashMap::default();
     for &object in mini.old.iter().chain(&mini.removed) {
-        for (import, weak) in state.import_ref_strengths(object) {
+        for (import, weak, live) in state.import_declarations(object) {
             let delta = uses.entry(import).or_default();
-            delta.0 -= 1;
+            delta.0 -= i64::from(live);
             delta.1 -= i64::from(!weak);
         }
     }
     for object in 0..mini.objects.len() {
-        let (refs, weak_refs) = bald_macho_incr_next::mini_refs(&mini, object);
+        let (refs, weak_refs, dead_refs) = bald_macho_incr_next::mini_refs(&mini, object);
         for name in refs {
             if let Some(import) = state.import_index(&name) {
                 let delta = uses.entry(import).or_default();
-                delta.0 += 1;
+                delta.0 += i64::from(dead_refs.binary_search(&name).is_err());
                 let weak = weak_refs.binary_search(&name).is_ok();
                 delta.1 += i64::from(!weak);
             }

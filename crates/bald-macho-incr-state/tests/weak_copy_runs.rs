@@ -6,6 +6,7 @@ fn object(name: &str, copies: &[(&str, bool)]) -> ObjectState {
         atoms: Vec::new(),
         refs: Vec::new(),
         selector_refs: Default::default(),
+        dead_refs: Vec::new(),
         weak_refs: Vec::new(),
         weak_copies: copies.iter().map(|&(name, hidden)| (name.into(), hidden)).collect(),
     }

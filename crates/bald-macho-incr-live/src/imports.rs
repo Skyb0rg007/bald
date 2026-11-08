@@ -82,3 +82,17 @@ pub fn retain_live(
         .collect();
     imports.names.retain(|name| used.contains(name) || std::str::from_utf8(names.get(*name)).is_ok_and(&required));
 }
+
+/// Keep declaration strength independent of relocation reachability.
+pub fn dead_references<'a>(
+    object: &MachoObject,
+    refs: &[String],
+    live: impl FnMut(usize) -> bool,
+    name: impl Fn(usize) -> &'a [u8],
+) -> Vec<String> {
+    let used: FxHashSet<_> = live_symbols(object, live).into_iter().map(name).collect();
+    let mut dead: Vec<_> = refs.iter().filter(|name| !used.contains(name.as_bytes())).cloned().collect();
+    dead.sort_unstable();
+    dead.dedup();
+    dead
+}

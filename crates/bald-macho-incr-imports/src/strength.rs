@@ -22,7 +22,7 @@ pub fn update(
         }
         let before = i64::from(state.strong_import_users(index));
         let after = before + strong_delta;
-        if after < 0 || after > users {
+        if after < 0 {
             return Err("import reference counts are inconsistent".into());
         }
         if (before == 0) != (after == 0) || (state.import_users(index) == 0 && users > 0) {

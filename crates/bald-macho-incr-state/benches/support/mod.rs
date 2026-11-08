@@ -84,6 +84,7 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
                     shared: false,
                 }],
                 refs,
+                dead_refs: Vec::new(),
                 weak_refs,
                 weak_copies: if definition_mode {
                     Vec::new()

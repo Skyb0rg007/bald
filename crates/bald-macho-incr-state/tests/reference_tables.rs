@@ -8,6 +8,7 @@ fn object(name: &str, refs: &[&str], weak: &[&str]) -> ObjectState {
         atoms: Vec::new(),
         refs: refs.iter().map(|s| (*s).into()).collect(),
         selector_refs: Default::default(),
+        dead_refs: Vec::new(),
         weak_refs: weak.iter().map(|s| (*s).into()).collect(),
         weak_copies: vec![("_a".into(), true), ("_z".into(), false)],
     }
@@ -51,7 +52,7 @@ fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
         ],
     };
     let encoded = state.encode();
-    // Preserve the independent BMOINC22 table oracle. Version 23 invalidates
+    // Preserve the independent BMOINC22 table oracle. Version 24 invalidates
     // old import-declaration semantics, changing only this tag and checksum.
     let legacy = include_bytes!("legacy-state.bin");
     let end = legacy.len() - 16;
@@ -59,7 +60,7 @@ fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
     assert_eq!(twox_hash::XxHash3_128::oneshot(&legacy[..end]).to_le_bytes(), legacy[end..]);
     assert!(StateView::parse(legacy).is_none(), "old import-reference state must be rejected");
     let mut expected = legacy.to_vec();
-    expected[..8].copy_from_slice(b"BMOINC23");
+    expected[..8].copy_from_slice(b"BMOINC24");
     let checksum = twox_hash::XxHash3_128::oneshot(&expected[..end]);
     expected[end..].copy_from_slice(&checksum.to_le_bytes());
     assert_eq!(encoded, expected);
@@ -77,4 +78,36 @@ fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
     assert!(view.has_weak_import_refs);
     assert_eq!((view.import_users(1), view.strong_import_users(1)), (3, 3));
     assert_eq!((view.import_users(2), view.strong_import_users(2)), (3, 1));
+}
+
+#[test]
+fn dead_declarations_keep_strength_without_counting_as_live_users() {
+    let mut dead = object("dead.o", &["_hook"], &[]);
+    dead.dead_refs.push("_hook".into());
+    let state = IncrState {
+        optional_dylibs: Vec::new(),
+        uuid: [1; 16],
+        strings_used: 0,
+        object_bytes: 0,
+        has_weak_dylib_exports: false,
+        sections: Vec::new(),
+        globals: Vec::new(),
+        imports: vec![import("_hook")],
+        local_got: Vec::new(),
+        local_symbol_slots: Default::default(),
+        objects: vec![dead, object("weak.o", &["_hook"], &["_hook"])],
+    };
+    let bytes = state.encode();
+    let view = StateView::parse(&bytes).unwrap();
+    assert_eq!(view.import_refs(0).count(), 0);
+    assert_eq!(view.dead_import_refs(0).collect::<Vec<_>>(), [0]);
+    assert_eq!(view.import_ref_strengths(0).collect::<Vec<_>>(), [(0, false)]);
+    assert_eq!(view.import_refs(1).collect::<Vec<_>>(), [0]);
+    assert_eq!((view.import_users(0), view.strong_import_users(0)), (1, 1));
+    let mut old = bytes;
+    old[..8].copy_from_slice(b"BMOINC23");
+    let end = old.len() - 16;
+    let checksum = twox_hash::XxHash3_128::oneshot(&old[..end]).to_le_bytes();
+    old[end..].copy_from_slice(&checksum);
+    assert!(StateView::parse(&old).is_none(), "old liveness semantics require a fresh link");
 }

@@ -92,6 +92,24 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             &link.imports.objc_stub,
             object_index,
         );
+        let mut dead_refs = if link.dead_strip {
+            bald_macho_incr_live::imports::dead_references(
+                object,
+                &refs,
+                |atom| {
+                    let id = AtomId::from_indices_unchecked(object_index, atom);
+                    source.placements.get(id).is_some() && !folded.contains(&id)
+                },
+                |symbol| {
+                    link.names.get(link.object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol)))
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        if !selector_refs.is_empty() {
+            dead_refs.retain(|name| name != "_objc_msgSend");
+        }
         bald_macho_incr_refs::slots::objc_references(&mut refs, &mut weak_refs, !selector_refs.is_empty());
         states.push(ObjectState {
             commons: bald_macho_incr_refs::commons::shape(object, |name| {
@@ -104,6 +122,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             atoms,
             refs,
             weak_refs,
+            dead_refs,
             weak_copies: (bald_macho_incr_live::weak::weak_copies(object))
                 .map(|(symbol_index, hidden)| {
                     let name = link.object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));

@@ -28,6 +28,7 @@ fn definition_runs_keep_empty_objects_name_order_and_foreign_definers() {
                 atoms: Vec::new(),
                 refs: Vec::new(),
                 selector_refs: Default::default(),
+                dead_refs: Vec::new(),
                 weak_refs: Vec::new(),
                 weak_copies: Vec::new(),
             })

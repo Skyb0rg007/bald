@@ -268,3 +268,62 @@ fn wrapped_definition_after_its_real_reference_keeps_its_first_seen_export_order
         }
     }
 }
+
+#[test]
+fn incremental_import_membership_and_strength_survive_repeated_edits() {
+    if !bald_test_support_macho::macho::have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        for chained in [false, true] {
+            let t = bald_test_support_macho::macho::Md::new();
+            let target = format!("{arch}-apple-macos13");
+            let compile = |name: &str, source: &str| t.cc_with(name, source, &["-O1", "-target", &target]);
+            let library = t.path("libq.tbd");
+            std::fs::write(&library, "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libq.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ _q0, _q1 ]\n...\n").unwrap();
+            let helper = compile("helper.c", "extern int q0(void); int kept(void){return q0();}\n");
+            let dead = compile("dead.c", "extern int q0(void); int unused(void){return q0();}\n");
+            let cache = t.path("cache");
+            let cached = t.path("cached");
+            let link = |out: &Path, main: &Path, incremental: bool| {
+                let mut cmd = Command::new(bald_executable());
+                cmd.args([
+                    "-arch",
+                    arch,
+                    "-platform_version",
+                    "macos",
+                    "13.0",
+                    "13.0",
+                    "-dead_strip",
+                    if chained { "-fixup_chains" } else { "-no_fixup_chains" },
+                ]);
+                if incremental {
+                    cmd.args(["--incremental", "--no-fork", "--stats"]).env("BALD_CACHE", &cache);
+                } else {
+                    cmd.env("BALD_CACHE", "0");
+                }
+                let out = cmd.arg(main).arg(&helper).arg(&dead).arg(&library).arg("-o").arg(out).output().unwrap();
+                bald_test_support_macho::macho::assert_success(&out, "repeated import patch");
+                String::from_utf8_lossy(&out.stderr).into_owned()
+            };
+            let main = compile(
+                "main.c",
+                "extern int q0(void),q1(void),kept(void); int main(void){return q0()+kept()+q1();}\n",
+            );
+            link(&cached, &main, true);
+            for extra in ["", "+1"] {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                let main = compile(
+                    "main.c",
+                    &format!("extern int q1(void),kept(void); int main(void){{return kept()+q1(){extra};}}\n"),
+                );
+                let stats = link(&cached, &main, true);
+                assert!(stats.contains("patch-link:"), "{arch}, chained={chained}: {stats}");
+                let fresh = t.path("fresh");
+                link(&fresh, &main, false);
+                assert_eq!(undefined_symbols(&cached), undefined_symbols(&fresh));
+                assert_eq!(undefined_symbols(&cached), ["_q0", "_q1"]);
+            }
+        }
+    }
+}

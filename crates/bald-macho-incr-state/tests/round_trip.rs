@@ -41,6 +41,7 @@ fn states_round_trip_and_reject_truncation() {
         objects: vec![ObjectState {
             commons: 0x123456789abcdef0,
             name: "main.o".into(),
+            dead_refs: Vec::new(),
             weak_refs: Vec::new(),
             selector_refs: Default::default(),
             refs: vec!["_main".into(), "_absent".into(), "_printf".into()],

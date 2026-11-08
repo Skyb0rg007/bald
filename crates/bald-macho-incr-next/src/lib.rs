@@ -32,7 +32,7 @@ pub fn next_state(
     let objects = (0..state.object_count() + added)
         .map(|index| match changed_index.get(&index) {
             Some(&mini_index) => {
-                let (refs, weak_refs) = mini_refs(mini, mini_index);
+                let (refs, weak_refs, dead_refs) = mini_refs(mini, mini_index);
                 ObjectState {
                     commons: bald_macho_incr_refs::commons::retained_shape(state, &mini.objects[mini_index]),
                     name: changed[mini_index].name.clone(),
@@ -40,6 +40,7 @@ pub fn next_state(
                     refs,
                     selector_refs: selectors(mini, mini_index),
                     weak_refs,
+                    dead_refs,
                     weak_copies: mini_weak_copies(mini, mini_index),
                 }
             }
@@ -50,6 +51,7 @@ pub fn next_state(
                 refs: Vec::new(),
                 selector_refs: Default::default(),
                 weak_refs: Vec::new(),
+                dead_refs: Vec::new(),
                 weak_copies: Vec::new(),
             },
             None => {
@@ -67,6 +69,9 @@ pub fn next_state(
                     }))
                     .collect();
                 weak_refs.sort_unstable();
+                let mut dead_refs: Vec<_> =
+                    state.dead_import_refs(index).map(|import| state.import_at(import).name.to_owned()).collect();
+                dead_refs.sort_unstable();
                 ObjectState {
                     commons: state.object_commons(index),
                     name: renames.get(name).map_or(name, |new| new).to_owned(),
@@ -75,6 +80,7 @@ pub fn next_state(
                         state.encoded_selector_refs(index),
                     ),
                     weak_refs,
+                    dead_refs,
                     refs,
                     weak_copies: (state.weak_copies(index))
                         .map(|(global, hidden)| (state.global_at(global).name.to_owned(), hidden))
@@ -375,7 +381,7 @@ pub fn mini_weak_copies(mini: &Mini, object: usize) -> Vec<(String, bool)> {
 }
 
 /// The names a changed object refers to without defining them.
-pub fn mini_refs(mini: &Mini, object: usize) -> (Vec<String>, Vec<String>) {
+pub fn mini_refs(mini: &Mini, object: usize) -> (Vec<String>, Vec<String>, Vec<String>) {
     let (mut refs, mut weak) = bald_macho_incr_live::imports::references(
         &mini.objects[object],
         |index| {
@@ -386,6 +392,23 @@ pub fn mini_refs(mini: &Mini, object: usize) -> (Vec<String>, Vec<String>) {
         true,
         None,
     );
-    bald_macho_incr_refs::slots::objc_references(&mut refs, &mut weak, !selectors(mini, object).is_empty());
-    (refs, weak)
+    let mut dead = if mini.dead_strip {
+        bald_macho_incr_live::imports::dead_references(
+            &mini.objects[object],
+            &refs,
+            |atom| mini.placements.get(bald_macho_ids::AtomId::from_indices_unchecked(object, atom)).is_some(),
+            |symbol| {
+                mini.names
+                    .get(mini.object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(object, symbol)))
+            },
+        )
+    } else {
+        Vec::new()
+    };
+    let has_selectors = !selectors(mini, object).is_empty();
+    if has_selectors {
+        dead.retain(|name| name != "_objc_msgSend");
+    }
+    bald_macho_incr_refs::slots::objc_references(&mut refs, &mut weak, has_selectors);
+    (refs, weak, dead)
 }

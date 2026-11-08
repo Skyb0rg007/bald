@@ -100,6 +100,8 @@ pub struct ObjectState {
     pub selector_refs: selector_refs::SelectorRefs,
     /// Sorted names this object declares as weak undefined references.
     pub weak_refs: Vec<String>,
+    /// Sorted declarations with no reference from a retained atom.
+    pub dead_refs: Vec<String>,
     /// The weak names it holds a copy of, winning or not, by name, and
     /// whether its copy is hidden: which copy wins, and whether the name
     /// stays visible, depends on them all.
@@ -126,7 +128,7 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC23";
+const MAGIC: &[u8; 8] = b"BMOINC24";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
 const HEADER: usize = 8 + 16 + 24 + 16 * (TABLES + 1);
@@ -229,7 +231,7 @@ impl IncrState {
             for name in &object.refs {
                 if let Some(&index) = import_of.get(name.as_str()) {
                     let counts = &mut import_users[index as usize];
-                    counts.0 += 1;
+                    counts.0 += u32::from(object.dead_refs.binary_search(name).is_err());
                     counts.1 += u32::from(object.weak_refs.binary_search(name).is_err());
                 }
             }
@@ -285,7 +287,11 @@ impl IncrState {
                 let index = *import_of.get(name.as_str())?;
                 let weak = object.weak_refs.binary_search(name).is_ok();
                 has_weak_import_refs |= weak;
-                Some(u64::from(index) | (u64::from(weak) << 32))
+                Some(
+                    u64::from(index)
+                        | (u64::from(weak) << 32)
+                        | (u64::from(object.dead_refs.binary_search(name).is_ok()) << 33),
+                )
             }) {
                 import_refs.extend_from_slice(&index.to_le_bytes());
             }
@@ -602,26 +608,37 @@ impl<'a> StateView<'a> {
         (start..start + count).map(|at| u32_at(self.record(6, REF, at), 0) as usize)
     }
 
-    /// The imports object `index` refers to, by index.
-    pub fn import_refs(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+    /// Import declarations: index, weak flag, and retained-reference flag.
+    pub fn import_declarations(&self, index: usize) -> impl Iterator<Item = (usize, bool, bool)> + '_ {
         let (start, count) = self.object_run(index, 32);
-        (start..start + count).map(|at| u32_at(self.record(8, IMPORT_REF, at), 0) as usize)
+        (start..start + count).map(|at| {
+            let entry = self.record(8, IMPORT_REF, at);
+            let flags = u32_at(entry, 4);
+            (u32_at(entry, 0) as usize, flags & 1 != 0, flags & 2 == 0)
+        })
+    }
+
+    /// The imports retained atoms of object `index` reference.
+    pub fn import_refs(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        self.import_declarations(index).filter_map(|(index, _, live)| live.then_some(index))
+    }
+
+    /// Import declarations with no retained relocation in this object.
+    pub fn dead_import_refs(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        self.import_declarations(index).filter_map(|(index, _, live)| (!live).then_some(index))
     }
 
     /// Each import declaration, with its object-specific weak flag.
     pub fn import_ref_strengths(&self, index: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
-        let (start, count) = self.object_run(index, 32);
-        (start..start + count).map(|at| {
-            let entry = self.record(8, IMPORT_REF, at);
-            (u32_at(entry, 0) as usize, u32_at(entry, 4) != 0)
-        })
+        self.import_declarations(index).map(|(index, weak, _)| (index, weak))
     }
 
+    /// Strong declarations include dead atoms, so this can exceed live users.
     pub fn strong_import_users(&self, index: usize) -> u32 {
         (u64_at(self.record(2, IMPORT, index), 56) >> 32) as u32
     }
 
-    /// How many objects refer to import `index`.
+    /// How many objects have a retained reference to import `index`.
     pub fn import_users(&self, index: usize) -> u32 {
         u64_at(self.record(2, IMPORT, index), 56) as u32
     }
