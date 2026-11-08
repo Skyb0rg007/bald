@@ -20,3 +20,22 @@ fn output_directory_does_not_change_debug_identity() {
     opts.pdb_path = Some("different.pdb".into());
     assert_ne!(first, fingerprint(&opts));
 }
+
+#[test]
+fn gnu_identity_ignores_pdb_module_paths_but_keeps_the_recorded_pdb_path() {
+    let mut opts = PeOptions {
+        gnu_ld: true,
+        pdb_path: Some("app.pdb".into()),
+        pdb_names: Some(vec![("/one/m.o".into(), "/one/m.o".into())]),
+        ..PeOptions::default()
+    };
+    let before = bald_pe_guid_policy::fingerprint(&opts);
+    opts.pdb_names = Some(vec![("/two/deeper/m.o".into(), "/two/deeper/m.o".into())]);
+    assert_eq!(before, bald_pe_guid_policy::fingerprint(&opts));
+    opts.pdb_path = Some("other.pdb".into());
+    assert_ne!(before, bald_pe_guid_policy::fingerprint(&opts));
+    opts.gnu_ld = false;
+    let before = bald_pe_guid_policy::fingerprint(&opts);
+    opts.pdb_names = None;
+    assert_ne!(before, bald_pe_guid_policy::fingerprint(&opts));
+}

@@ -240,8 +240,15 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         large_address_aware,
         allow_multiple_definition,
         dll,
-        pdb_names,
     );
+    // GNU image identities describe the linked image; PDB module paths still
+    // name real source locations but do not change that image's CodeView GUID.
+    "pdb_names".hash(&mut hash);
+    if *gnu_ld {
+        None::<Vec<(String, String)>>.hash(&mut hash);
+    } else {
+        pdb_names.hash(&mut hash);
+    }
     if *dll || !exports.is_empty() || *auto_export_all || *export_all_symbols {
         dll_name.hash(&mut hash);
     }

@@ -31,18 +31,25 @@ fn gnu_pe_ld() -> PathBuf {
 /// (`pdb_names` in the fingerprint) / bald-pe-map (`pdb_names`).
 #[test]
 fn gnu_pe_pdb_guid_does_not_depend_on_the_directory_of_relative_objects() {
-    if !has("x86_64-w64-mingw32-gcc") || !gnu_pe_ld().exists() {
+    if (!has("x86_64-w64-mingw32-gcc") && !has("clang")) || !gnu_pe_ld().exists() {
         eprintln!("skipping: MinGW gcc or {GNU_PE_LD} unavailable");
         return;
     }
     let t = P::new();
-    let object = t.cc_flags(
-        "x86_64-w64-mingw32",
-        "m.c",
-        "int __stdcall DllMainCRTStartup(void *h, unsigned r, void *p) { return 1; }\n\
-         __declspec(dllexport) int answer(void) { return 42; }\n",
-        &[],
-    );
+    let source = "int __stdcall DllMainCRTStartup(void *h, unsigned r, void *p) { return 1; }\n\
+         __declspec(dllexport) int answer(void) { return 42; }\n";
+    let object = if has("x86_64-w64-mingw32-gcc") {
+        t.cc_flags("x86_64-w64-mingw32", "m.c", source, &[])
+    } else {
+        std::fs::write(t.path("m.c"), source).unwrap();
+        let object = t.path("m.o");
+        run(Command::new("clang")
+            .args(["--target=x86_64-w64-windows-gnu", "-g", "-O1", "-c"])
+            .arg(t.path("m.c"))
+            .arg("-o")
+            .arg(&object));
+        object
+    };
     let link = |linker: &Path, dir: &str| {
         let dir = t.path(dir);
         std::fs::create_dir_all(&dir).unwrap();
