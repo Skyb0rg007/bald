@@ -148,7 +148,7 @@ fn riscv_tail_compression_and_map_use_final_sizes() {
     let insn = u16::from_le_bytes(read_at_va(&exe, address, 2).try_into().unwrap());
     assert_eq!(insn & 0xe003, 0xa001, "tail must be c.j");
     let text = std::fs::read_to_string(map).unwrap();
-    let line = text.lines().find(|l| l.starts_with("    .text ") && l.ends_with("start.o")).unwrap();
+    let line = text.lines().find(|l| l.split_whitespace().next() == Some(".text") && l.ends_with("start.o")).unwrap();
     assert_eq!(line.split_whitespace().nth(2), Some("0x2"), "{line}");
     t.run("qemu-riscv64", &exe, 42);
     let retained = t.ok("retained", &["--emit-relocs"], &[&start, &body]);

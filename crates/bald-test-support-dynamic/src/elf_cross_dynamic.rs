@@ -4,6 +4,7 @@ use std::process::{Command, Output};
 use crate::elf_core::{TestDir, output_ok};
 use crate::elf_libc::bald_as_ld;
 use crate::elf_tools::available;
+use bald_test_support_base::cross::sysroot_path;
 
 /// `<prefix>g++`, when it and the emulator (if one is named) are installed.
 fn cross_gxx(prefix: &str, qemu: &str) -> Option<String> {
@@ -52,7 +53,7 @@ fn run_emulated(qemu: &str, sysroot: &str, exe: &Path, lib_dir: &Path) -> Output
         Command::new(exe)
     } else {
         let mut command = Command::new(qemu);
-        command.env("QEMU_LD_PREFIX", sysroot).arg(exe);
+        command.env("QEMU_LD_PREFIX", sysroot_path(sysroot)).arg(exe);
         command
     };
     command.env("LD_LIBRARY_PATH", lib_dir).output().expect("run linked program")
@@ -178,7 +179,7 @@ pub fn interpose_intra_dso_call(prefix: &str, qemu: &str, sysroot: &str) {
             Command::new(&exe)
         } else {
             let mut c = Command::new(qemu);
-            c.env("QEMU_LD_PREFIX", sysroot).arg(&exe);
+            c.env("QEMU_LD_PREFIX", sysroot_path(sysroot)).arg(&exe);
             c
         };
         cmd.env("LD_LIBRARY_PATH", dir);
@@ -299,6 +300,7 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
         return;
     }
     let absolute_calls = prefix.starts_with("m68k") || prefix.starts_with("sh4");
+    let accepts_canonical = ["arm-", "riscv", "s390x", "sparc64"].iter().any(|target| prefix.starts_with(target));
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
     let dir = t.dir.path();
@@ -369,6 +371,9 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
             refused.status.success() && stderr.contains("direct reference to protected function `pfun'"),
             "{prefix}: {refused:?}"
         );
+    } else if accepts_canonical {
+        // These GNU backends permit a canonical protected function address.
+        assert!(refused.status.success(), "{prefix}: {refused:?}");
     } else {
         assert!(!refused.status.success() && stderr.contains("cannot preempt symbol `pfun'"), "{prefix}: {refused:?}");
     }

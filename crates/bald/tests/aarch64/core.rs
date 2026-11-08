@@ -311,9 +311,15 @@ fn dynamic_link_against_shared_library() {
     let plt_off = objdump(&exe, "foo@plt")
         .lines()
         .find_map(|l| {
-            (l.contains("\tldr\t") && l.contains("#0x"))
-                .then(|| u64::from_str_radix(l.rsplit("#0x").next().unwrap().trim_end_matches(']').trim(), 16).ok())
-                .flatten()
+            let operands = l.split_once("\tldr\t")?.1;
+            let Some((_, immediate)) = operands.split_once('#') else {
+                return operands.contains("[x16]").then_some(0);
+            };
+            let immediate = immediate.split(']').next()?.trim();
+            match immediate.strip_prefix("0x") {
+                Some(hex) => u64::from_str_radix(hex, 16).ok(),
+                None => immediate.parse().ok(),
+            }
         })
         .expect("no ldr in foo@plt");
     let plt_page = objdump(&exe, "foo@plt")

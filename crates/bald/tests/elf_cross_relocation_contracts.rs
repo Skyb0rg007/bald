@@ -267,7 +267,11 @@ fn riscv_pic_direct_relocations_refuse_loader_bound_weak_symbols() {
                     let out = link(&image, &[&object], &flags, threads);
                     assert_eq!(out.status.success(), !dynamic, "{kind}/{bits}: {out:?}");
                     if dynamic {
-                        assert!(String::from_utf8_lossy(&out.stderr).contains("loader-bound"), "{out:?}");
+                        // GNU JAL may use a PLT requested by another call;
+                        // this fixture has none. Other direct fields have
+                        // no PLT alternative and fail the earlier scan.
+                        let reason = if kind == "R_RISCV_JAL" { "requires a PLT entry" } else { "loader-bound" };
+                        assert!(String::from_utf8_lossy(&out.stderr).contains(reason), "{out:?}");
                     }
                 }
             }
