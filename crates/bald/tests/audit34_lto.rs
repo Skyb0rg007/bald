@@ -556,3 +556,163 @@ fn gnu_default_version_archive_entry_stops_at_a_defined_nondefault_version() {
     assert_eq!(ours, reference, "bald");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Severity: wrong-output (exports and binding). Input: hand-written (one
+/// object defining a plain `foo`, `fi` with `.symver fi, foo@V2`, and `use`
+/// calling `foo@PLT`; `-shared` with `V1 { }; V2 { global: *; } V1;`;
+/// round-34 symbol-version fuzzer, lld seeds 1032, 1057, 1092, 1205, 1257,
+/// 1270, 1309, 1334, 1353, 1665, reduced).
+///
+/// After parsing, LLD's `redirectSymbols` combines each non-default
+/// `foo@v1` with a defined plain `foo` that the version script assigns the
+/// same version `v1`: the plain symbol is redirected to `foo@v1`. LLD 23
+/// (and 18) export only `fi@@V2` and `foo@V2` (no `foo@@V2`), and the
+/// library's own call to `foo` binds to `foo@V2` (`R_X86_64_JUMP_SLOT
+/// foo@V2`, i.e. `fi`); the same with a weak plain `foo` or with the two in
+/// separate objects. bald's ld.lld personality keeps the plain `foo` as a
+/// separate default-version export `foo@@V2` and binds the call to it.
+/// Offending: crates/bald-resolve-symver (LLD `foo@v1`/`foo@@v1` combining
+/// covers the `@@` twin but not the script-versioned plain twin).
+#[test]
+fn lld_nondefault_version_absorbs_the_plain_definition_the_script_gives_that_version() {
+    let lld = reference_lld_path(Flavor::LdLld);
+    if !lld.is_file() {
+        eprintln!("skipping: the pinned ld.lld missing");
+        return;
+    }
+    let dir = scratch("plain-into-nondefault");
+    assemble(
+        &dir,
+        "c",
+        ".text\n.globl foo\n.type foo,@function\nfoo: ret\n.globl fi\n.type fi,@function\nfi: nop\nret\n\
+         .symver fi, foo@V2\n.globl use\nuse: call foo@PLT\n",
+    );
+    std::fs::write(dir.join("v.map"), "V1 { };\nV2 { global: *; } V1;\n").unwrap();
+    let bald = bald_lld(&dir);
+    let mut found = Vec::new();
+    for (linker, out) in [(lld.as_path(), "lld.so"), (bald.as_path(), "bald.so")] {
+        run_ok(
+            Command::new(linker).current_dir(&dir).args(["-shared", "--version-script=v.map", "c.o", "-o", out]),
+            out,
+        );
+        let relocs = run_ok(Command::new("readelf").current_dir(&dir).args(["-rW", out]), "readelf -r");
+        let slot = String::from_utf8_lossy(&relocs.stdout)
+            .lines()
+            .find(|line| line.contains("JUMP_SLOT"))
+            .and_then(|line| line.split_whitespace().nth(4).map(str::to_owned));
+        found.push((dynsym_versions(&dir, out, "foo"), slot));
+    }
+    assert_eq!(found[0], (vec!["foo@V2".to_owned()], Some("foo@V2".to_owned())), "LLD");
+    assert_eq!(found[1], found[0], "bald");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Severity: rejection. Input: hand-written (`wp.o`: weak plain `foo`;
+/// `a1.o`: `f1` with `.symver f1, foo@@V1`; `a2.o`: `f2` with `.symver f2,
+/// foo@@V2`; `-shared` with `V1 { global: foo; local: *; }; V2 { } V1;`;
+/// round-34 symbol-version fuzzer, gnu seeds 1231 and 1550, reduced).
+///
+/// GNU ld ties `foo@@V1` to the plain `foo` (the script gives it V1 too) but
+/// keeps `foo@@V2` separate, because the plain `foo` is a regular definition
+/// the script versions differently (`_bfd_elf_add_default_symbol`, the F2134
+/// rule): GNU ld 2.44 links and exports `foo@@V1` and `foo@@V2`. (Without
+/// `wp.o`, or with `a1.o` first, GNU reports the multiple definition too.)
+/// bald refuses every order with "multiple definition of `foo': foo@@V1 and
+/// foo@@V2 are both default versions".
+/// Offending: crates/bald-resolve-symver/src/lib.rs (the "both default
+/// versions" check ignores the F2134 split).
+#[test]
+fn gnu_two_default_versions_are_allowed_when_the_plain_definition_splits_them() {
+    if !gnu_ld().is_file() {
+        eprintln!("skipping: GNU ld 2.44 missing");
+        return;
+    }
+    let dir = scratch("two-defaults");
+    assemble(&dir, "wp", ".text\n.weak foo\n.type foo,@function\nfoo: nop\nret\n");
+    assemble(&dir, "a1", ".text\n.globl f1\n.type f1,@function\nf1: ret\n.symver f1, foo@@V1\n");
+    assemble(&dir, "a2", ".text\n.globl f2\n.type f2,@function\nf2: nop\nnop\nret\n.symver f2, foo@@V2\n");
+    std::fs::write(dir.join("v.map"), "V1 { global: foo; local: *; };\nV2 { } V1;\n").unwrap();
+    let [reference, ours] = gnu_shared_pair(&dir, &["wp.o", "a1.o", "a2.o"], "foo");
+    assert_eq!(reference, Ok(vec!["foo@@V1".to_owned(), "foo@@V2".to_owned()]), "GNU ld 2.44");
+    assert_eq!(ours, reference, "bald");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Severity: wrong-output (missing export). Input: hand-written (`nv.o`:
+/// `b2` with `.symver b2, bar@V2`; `pl.o`: strong plain `bar`; `d1.o`: `b1`
+/// with `.symver b1, bar@@V1`; `-shared` with `V1 { global: *; }; V2 {
+/// global: bar; } V1;`; round-34 symbol-version fuzzer, gnu seed 1222,
+/// reduced).
+///
+/// GNU ld 2.44 exports `bar@V2` (nv.o), `bar@@V1` (d1.o) and the plain
+/// `bar` as `bar@@V2` (the script's version), in the orders `nv pl d1`, `pl
+/// d1 nv` and `pl nv d1`; without `d1.o` it hides the plain `bar` behind
+/// the explicit `bar@V2`, and bald agrees there. With `d1.o` read after the
+/// plain definition bald still demotes the plain `bar` to a local hidden
+/// symbol: no `bar@@V2` in `.dynsym`, and the library's own calls to `bar`
+/// bind locally instead of through `bar@@V2`.
+/// Offending: GNU version assignment for a plain definition split from a
+/// later `@@` twin (crates/bald-resolve-symver, F2134 repair).
+#[test]
+fn gnu_split_plain_definition_keeps_its_script_version_beside_a_nondefault_twin() {
+    if !gnu_ld().is_file() {
+        eprintln!("skipping: GNU ld 2.44 missing");
+        return;
+    }
+    let dir = scratch("split-nondefault");
+    assemble(&dir, "nv", ".text\n.globl b2\n.type b2,@function\nb2: ret\n.symver b2, bar@V2\n");
+    assemble(&dir, "pl", ".text\n.globl bar\n.type bar,@function\nbar: nop\nret\n");
+    assemble(&dir, "d1", ".text\n.globl b1\n.type b1,@function\nb1: nop\nnop\nret\n.symver b1, bar@@V1\n");
+    std::fs::write(dir.join("v.map"), "V1 { global: *; };\nV2 { global: bar; } V1;\n").unwrap();
+    let [reference, ours] = gnu_shared_pair(&dir, &["nv.o", "pl.o", "d1.o"], "bar");
+    assert_eq!(reference, Ok(vec!["bar@@V1".to_owned(), "bar@@V2".to_owned(), "bar@V2".to_owned()]), "GNU ld 2.44");
+    assert_eq!(ours, reference, "bald");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Severity: rejection. Input: hand-written (`n1.o`: `x1` with `.symver x1,
+/// bar@V1`; `dd1.o`: `x2` with `.symver x2, bar@@V1`; `-shared` with
+/// `V1 { local: *; };`; round-34 symbol-version fuzzer, lld seed 5276,
+/// reduced). Over-reach of the F661 repair.
+///
+/// LLD combines a defined `bar@V1` with `bar@@V1` and reports a duplicate
+/// when both are strong (F661), but a `local:` pattern that matches the
+/// non-default `bar@V1` makes it local first, and a local `bar@V1` takes no
+/// part: LLD 23 (and 18) link and export `bar@@V1` (x2), in either input
+/// order. With `V1 { };`, `V1 { global: bar; };` or `V1 { global: *; };` LLD
+/// reports the duplicate, as bald does. bald also hides `bar@V1` under
+/// `local: *` (n1.o alone exports nothing) but still refuses "duplicate
+/// symbol: bar@@V1 defined in both dd1.o and n1.o".
+/// Offending: crates/bald-resolve-symver (the F661 `@V`/`@@V` combine runs
+/// before, or regardless of, version-script localization).
+#[test]
+fn lld_localized_nondefault_version_does_not_collide_with_the_default() {
+    let lld = reference_lld_path(Flavor::LdLld);
+    if !lld.is_file() {
+        eprintln!("skipping: the pinned ld.lld missing");
+        return;
+    }
+    let dir = scratch("local-nondefault");
+    assemble(&dir, "n1", ".text\n.globl x1\n.type x1,@function\nx1: ret\n.symver x1, bar@V1\n");
+    assemble(&dir, "dd1", ".text\n.globl x2\n.type x2,@function\nx2: nop\nret\n.symver x2, bar@@V1\n");
+    std::fs::write(dir.join("v.map"), "V1 { local: *; };\n").unwrap();
+    let bald = bald_lld(&dir);
+    let mut found = Vec::new();
+    for (linker, out) in [(lld.as_path(), "lld.so"), (bald.as_path(), "bald.so")] {
+        run_ok(
+            Command::new(linker).current_dir(&dir).args([
+                "-shared",
+                "--version-script=v.map",
+                "n1.o",
+                "dd1.o",
+                "-o",
+                out,
+            ]),
+            out,
+        );
+        found.push(dynsym_versions(&dir, out, "bar"));
+    }
+    assert_eq!(found[0], ["bar@@V1"], "LLD");
+    assert_eq!(found[1], found[0], "bald");
+    let _ = std::fs::remove_dir_all(&dir);
+}
