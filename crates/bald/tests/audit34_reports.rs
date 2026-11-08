@@ -448,3 +448,68 @@ fn macho_map_attributes_commons_to_their_object() {
     let row = map.lines().find(|line| line.ends_with(" _cv")).unwrap_or_else(|| panic!("_cv missing:\n{map}"));
     assert!(row.contains("[  1]"), "_cv attributed to {row:?}, not mc.o:\n{map}");
 }
+
+/// Severity: wrong-output (`--why-live` states a wrong reason).
+/// Reference: LLD 23 records why each section became live during the mark,
+/// so a root is reported as one: with `_start` calling `a` and `a` calling
+/// `_start`, `--why-live=_start` prints `live symbol: wl.o:(_start) (entry
+/// point)`; likewise a `-u uu` symbol in a cycle is `(undefined command
+/// line flag)`.
+/// Repro: `ld.lld --gc-sections --why-live=_start -o a.out wl.o` with that
+/// cycle. bald prints `live symbol: _start ... >>> referenced by
+/// wl.o:(.text.a) >>> which is a root of the link`: `.text.a` is no root,
+/// and the entry point is not named.
+/// Offending function: `bald_gc_why_live::why_live`
+/// (crates/bald-gc-why-live/src/lib.rs): the chain walks referrers
+/// breadth-first and calls wherever the walk stops "a root" without
+/// checking the actual roots, so a cycle through a root ends at a non-root.
+#[test]
+fn lld_why_live_names_a_root_inside_a_reference_cycle() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    case.assemble(
+        "wl",
+        ".section .text._start,\"ax\"\n.globl _start\n_start: call a\nret\n\
+         .section .text.a,\"ax\"\n.globl a\na: call _start\nret\n",
+    );
+    let report = case.ok("ld.lld", &["--gc-sections", "--why-live=_start", "-o", "a.out", "wl.o"]);
+    assert!(report.contains("entry point"), "the entry point is not named as the root:\n{report}");
+    assert!(!report.contains("referenced by"), "a root is reported as kept by a reference:\n{report}");
+}
+
+/// Severity: wrong-output (`-Map` omits linker-generated code, both
+/// personalities).
+/// Reference: a range-extension thunk occupies bytes of its output section
+/// and both maps give it a row: GNU ld 2.42 (aarch64)
+/// ` .text.a.stub  0x10008  0x18 linker stubs`, LLD 23
+/// `10008 10008 10 8  <internal>:(.text.thunk)`.
+/// Repro: aarch64 `_start: bl far` with `far` placed 512 MiB away by
+/// `SECTIONS { .text.a 0x10000 : { *(.text.a) } .text.far 0x20000000 :
+/// { *(.text.far) } }`. bald writes the thunk (`nm`:
+/// `__AArch64ADRPThunk_0x20000000` / `__0x20000000_veneer` at 0x10008) and
+/// sizes `.text.a` 0x18, but neither map has a row for the 0x10 bytes after
+/// `th.o:(.text.a)`.
+/// Offending code: `bald_elf_map::{gnu, lld}::render`
+/// (crates/bald-elf-map/src): rows come only from input-section placements;
+/// thunks are not among them.
+#[test]
+fn maps_list_range_extension_thunks() {
+    if !have("aarch64-linux-gnu-as") {
+        eprintln!("skipping: no aarch64-linux-gnu-as");
+        return;
+    }
+    let case = Case::new();
+    case.write("th.s", ".section .text.a,\"ax\"\n.globl _start\n_start: bl far\nret\n.section .text.far,\"ax\"\n.globl far\nfar: ret\n");
+    let out =
+        Command::new("aarch64-linux-gnu-as").args(["th.s", "-o", "th.o"]).current_dir(&case.dir).output().unwrap();
+    assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
+    case.write("th.ld", "SECTIONS { .text.a 0x10000 : { *(.text.a) } .text.far 0x20000000 : { *(.text.far) } }\n");
+    case.ok("ld", &["-T", "th.ld", "-o", "g.out", "th.o", "-Map", "g.map"]);
+    let gnu = case.read("g.map");
+    assert!(gnu.contains("linker stubs"), "GNU map has no stub row:\n{gnu}");
+    case.ok("ld.lld", &["-T", "th.ld", "-o", "l.out", "th.o", "-Map", "l.map"]);
+    let lld = case.read("l.map");
+    assert!(lld.contains("thunk"), "ld.lld map has no thunk row:\n{lld}");
+}
