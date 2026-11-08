@@ -152,7 +152,9 @@ pub fn why_live(
         })
     });
     for (name, origin) in globals.chain(locals) {
-        if !patterns.iter().any(|p| p.matches(name)) { continue; }
+        if !patterns.iter().any(|p| p.matches(name)) {
+            continue;
+        }
         let Some(shndx) = files[origin.file.index()].sym_real_section(origin.sym.index()) else { continue };
         let section = InputSectionId::new(origin.file, shndx);
         if !live(section) {

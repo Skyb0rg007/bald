@@ -188,3 +188,40 @@ pub fn count_tls_relocations(
         })
         .sum()
 }
+
+/// GAS emits an unused GOT symbol for TLS instructions even after local-exec
+/// relaxation. Its mere presence must not create an empty backend section.
+pub fn tls_only_empty_got(
+    files: &[bald_input_types::FileRef<'_>],
+    got: &GotTable,
+    resolution: &Resolution<'_>,
+    target: (Arch, bool),
+    live: impl Fn(usize, usize) -> bool,
+) -> anyhow::Result<bool> {
+    use bald_elf_types::{R_X86_64_GOTOFF64, R_X86_64_GOTPC32, R_X86_64_GOTPC64, R_X86_64_PLTOFF64};
+    if target != (Arch::X86_64, true)
+        || !got.entries.is_empty()
+        || !got.no_relaxable_addresses
+        || resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none()
+    {
+        return Ok(false);
+    }
+    for (fi, file) in files.iter().enumerate() {
+        for (si, header) in file.sections.iter().enumerate() {
+            if header.sh_flags & SHF_ALLOC == 0 || !live(fi, si) {
+                continue;
+            }
+            for rela in file.relas_for(si)?.iter() {
+                if matches!(rela.rtype(), R_X86_64_GOTOFF64 | R_X86_64_GOTPC32 | R_X86_64_GOTPC64 | R_X86_64_PLTOFF64)
+                    || file
+                        .symbols
+                        .get(rela.sym() as usize)
+                        .is_some_and(|s| file.sym_name(s) == b"_GLOBAL_OFFSET_TABLE_")
+                {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}

@@ -704,6 +704,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 })
             }
             Definition::LinkerDefined => {
+                if global.name == b"_GLOBAL_OFFSET_TABLE_"
+                    && self.layout.synthetic.got_sec.is_none()
+                    && self.layout.synthetic.dyn_info.is_none()
+                {
+                    global.value = SymbolValue::ZERO;
+                    return Ok(None);
+                }
                 if self.headers.missing(global, self.relocation_needed.get(global_index) == Some(&true), false)? {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);

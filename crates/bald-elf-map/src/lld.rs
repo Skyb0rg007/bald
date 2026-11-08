@@ -44,8 +44,12 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
     rows.sort_unstable_by_key(|row| (row.position, row.offset, row.input));
     let mut row_of: FxHashMap<_, _> = rows.iter().enumerate().map(|(index, row)| (row.input, index)).collect();
     // Folded symbols belong under their representative's contribution.
-    let by_address: FxHashMap<_, _> =
-        rows.iter().enumerate().map(|(index, row)| ((row.position, row.offset), index)).collect();
+    let by_address: FxHashMap<_, _> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.size != 0)
+        .map(|(index, row)| ((row.position, row.offset), index))
+        .collect();
     for (fi, placements) in layout.placements.iter().enumerate() {
         for (si, placement) in placements.iter().enumerate() {
             let id = InputSectionId::from_usize_unchecked(fi, si);
@@ -94,7 +98,14 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             }
             out.extend_from_slice(b")\n");
             while let Some(symbol) = symbols.get(symbol_index).filter(|symbol| symbol.row == row_index) {
-                prefix(&mut out, width, symbol.value, load.wrapping_add(symbol.value.wrapping_sub(address)), symbol.size, 1);
+                prefix(
+                    &mut out,
+                    width,
+                    symbol.value,
+                    load.wrapping_add(symbol.value.wrapping_sub(address)),
+                    symbol.size,
+                    1,
+                );
                 out.extend_from_slice(b"                ");
                 out.extend_from_slice(symbol.name);
                 out.push(b'\n');
@@ -123,7 +134,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             prefix(&mut out, width, global.value.resolved_value(), global.value.resolved_value(), 0, 1);
             out.extend_from_slice(b"                ");
             out.extend_from_slice(global.name);
-            out.extend_from_slice(b" = .\n");
+            out.push(b'\n');
         }
     }
     out
@@ -151,6 +162,12 @@ fn symbols<'a>(
                 let full = layout.full.expect("merged contribution");
                 let map = &full.sections.merge[layout.placements[file][section.index()].merge_map().index()];
                 layout.outsecs[output].addr + map.map_offset(symbol.st_value).unwrap_or(offset)
+            } else if layout.placements[file][section.index()].out_sec == bald_layout_placement::EH_FRAME_SEC {
+                let full = layout.full.expect("unwind contribution");
+                full.synthetic
+                    .eh
+                    .label((full.synthetic.eh_sec, layout.outsecs), id, symbol.st_value)
+                    .unwrap_or(layout.outsecs[output].addr + offset)
             } else {
                 layout.outsecs[output].addr + offset + value
             };

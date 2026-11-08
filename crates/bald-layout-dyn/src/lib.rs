@@ -528,14 +528,24 @@ pub fn build_dynamic_shape(
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
         || matches!(opts.script, Some(s) if !opts.output.lld || s.insert().is_none());
-    let got_sec = configure_got_section(
-        outsecs,
+    let got_sec = if bald_layout_dyn_got::tls_only_empty_got(
+        files,
         &got,
         access.get(),
-        writable,
-        toc_base,
-        !opts.output.lld && dyn_info.is_some() && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
-    );
+        (opts.output.arch, dyn_info.is_none()),
+        |fi, si| placements[fi][si].out_sec.output_section().is_some(),
+    )? {
+        None
+    } else {
+        configure_got_section(
+            outsecs,
+            &got,
+            access.get(),
+            writable,
+            toc_base,
+            !opts.output.lld && dyn_info.is_some() && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
+        )
+    };
     if dyn_info.is_none()
         && got_sec.is_some()
         && (!opts.output.lld && opts.output.arch.is_riscv()

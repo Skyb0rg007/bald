@@ -480,7 +480,9 @@ fn layout_retained(
         if policy.rules.lld.is_some_and(|s| !s.xosegment) && segment.flags == PF_X {
             segment.flags |= PF_R;
         }
-        if policy.script.lld && policy.rules.separate_code && policy.rules.paging == Paging::Demand
+        if policy.script.lld
+            && policy.rules.separate_code
+            && policy.rules.paging == Paging::Demand
             && segment.flags & PF_X != 0
         {
             offset = bald_arithmetic::checked_align_up_pow2(offset, page)
