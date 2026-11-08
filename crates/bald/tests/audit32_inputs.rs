@@ -80,33 +80,55 @@ fn gnu_gc_sections_keeps_unreferenced_binary_format_inputs() {
     let ref_dir = link_dir(dir, "ref", &reference);
     let bald_dir = link_dir(dir, "bald", &bald_executable());
 
-    let build =
-        |ld_dir: &Path, out: &str| -> (String, String) {
-            run_ok(
-                Command::new("gcc")
-                    .current_dir(dir)
-                    .env("BALD_CACHE", "0")
-                    .arg(format!("-B{}", ld_dir.display()))
-                    .args(["main.o", "-Wl,--gc-sections", "-Wl,-b,binary,payload.bin,-b,default", "-o", out]),
-                out,
-            );
-            let run = run_ok(Command::new(dir.join(out)).current_dir(dir), "run");
-            let nm = run_ok(Command::new("nm").arg(dir.join(out)), "nm");
-            let mut syms: Vec<String> = String::from_utf8_lossy(&nm.stdout)
-                .lines()
-                .filter_map(|l| l.split_whitespace().last())
-                .filter(|s| s.starts_with("_binary_payload_bin"))
-                .map(str::to_owned)
-                .collect();
-            syms.sort();
-            (String::from_utf8_lossy(&run.stdout).trim().to_owned(), syms.join(" "))
-        };
-    let (ref_run, ref_syms) = build(&ref_dir, "ref.out");
+    let build = |ld_dir: &Path, out: &str, partial: bool| -> (String, String) {
+        run_ok(
+            Command::new("gcc")
+                .current_dir(dir)
+                .env("BALD_CACHE", "0")
+                .arg(format!("-B{}", ld_dir.display()))
+                .args(["main.o", "-Wl,--gc-sections"])
+                .args(if partial {
+                    vec![format!("{out}.o")]
+                } else {
+                    vec!["-Wl,-b,binary,payload.bin,-b,default".into()]
+                })
+                .args(["-o", out]),
+            out,
+        );
+        let run = run_ok(Command::new(dir.join(out)).current_dir(dir), "run");
+        let nm = run_ok(Command::new("nm").arg(dir.join(out)), "nm");
+        let mut syms: Vec<String> = String::from_utf8_lossy(&nm.stdout)
+            .lines()
+            .filter_map(|l| l.split_whitespace().last())
+            .filter(|s| s.starts_with("_binary_payload_bin"))
+            .map(str::to_owned)
+            .collect();
+        syms.sort();
+        (String::from_utf8_lossy(&run.stdout).trim().to_owned(), syms.join(" "))
+    };
+    let (ref_run, ref_syms) = build(&ref_dir, "ref.out", false);
     assert_eq!(ref_run, "found", "GNU ld keeps the -b binary payload under --gc-sections");
-    let (bald_run, bald_syms) = build(&bald_dir, "bald.out");
+    let (bald_run, bald_syms) = build(&bald_dir, "bald.out", false);
     assert_eq!(
         (bald_run.as_str(), bald_syms.as_str()),
         (ref_run.as_str(), ref_syms.as_str()),
         "bald GNU mode must keep an unreferenced -b binary input under --gc-sections as GNU ld does"
     );
+    let mut partials = Vec::new();
+    for (linker, out) in [(&ref_dir, "ref-partial.out"), (&bald_dir, "bald-partial.out")] {
+        run_ok(
+            Command::new(linker.join("ld")).current_dir(dir).args([
+                "-r",
+                "-b",
+                "binary",
+                "payload.bin",
+                "-o",
+                &format!("{out}.o"),
+            ]),
+            "partial binary input",
+        );
+        partials.push(build(linker, out, true));
+    }
+    assert_eq!(partials[0].0, "missing", "a partial link turns the blob into collectable ELF data");
+    assert_eq!(partials[1], partials[0], "binary provenance must not turn into persistent ELF retention flags");
 }
