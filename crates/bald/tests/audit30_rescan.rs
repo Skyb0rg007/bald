@@ -285,6 +285,28 @@ fn gnu_post_plugin_rescan_honours_a_weak_reference_from_a_whole_archive_member()
     assert_eq!(case.run("plain.out"), "ctor g\nctor h\nA:h\n", "the repaired extracted-member case");
     case.link("bald", "bald.out", &whole);
     assert_eq!(case.run("bald.out"), "ctor g\nctor h\nA:h\n", "a --whole-archive member's weak reference counts too");
+    for args in [
+        vec!["-pie", "-flto", "m.o", "-L.", "-lH", "-Wl,--whole-archive", "-lA", "-Wl,--no-whole-archive", "-lL"],
+        vec![
+            "-no-pie",
+            "-flto",
+            "m.o",
+            "-L.",
+            "-lH",
+            "-Wl,--whole-archive",
+            "-lA",
+            "-Wl,--no-whole-archive",
+            "-lL",
+            "-lH",
+        ],
+    ] {
+        if case.reference() {
+            case.link("ref", "control-ref", &args);
+            let expected = case.run("control-ref");
+            case.link("bald", "control", &args);
+            assert_eq!(case.run("control"), expected, "{args:?}");
+        }
+    }
 }
 
 /// Severity: runtime. Input: compiler-generated (a `gcc -flto` program

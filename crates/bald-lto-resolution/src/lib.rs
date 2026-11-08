@@ -61,7 +61,7 @@ pub struct NativeSymbols<'a> {
     pub dynamic: FxHashSet<&'a [u8]>,
     pub references: FxHashSet<&'a [u8]>,
     pub weak_references: Option<Box<FxHashSet<&'a [u8]>>>,
-    /// GNU weak references from members already extracted before codegen.
+    /// GNU weak references from native archive inputs loaded before codegen.
     pub rescan_weak: Option<Box<FxHashMap<&'a [u8], (&'a str, u32)>>>,
     /// Names the linker defines over any input's definition (GNU ld and ld.lld's
     /// `--defsym` and script assignments): they preempt IR.
@@ -162,7 +162,7 @@ impl<'a> NativeSymbols<'a> {
             }
             let summary = if symbol.is_undef() {
                 if symbol.binding() == STB_WEAK {
-                    if !self.lld && object.origin.extraction_order() != 0 {
+                    if !self.lld && (object.origin.extraction_order() != 0 || object.origin.archive_name_len() != 0) {
                         self.rescan_weak
                             .get_or_insert_with(Default::default)
                             .entry(name)
