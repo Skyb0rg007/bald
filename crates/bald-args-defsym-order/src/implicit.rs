@@ -111,8 +111,8 @@ pub struct OrderedCommands {
     commands: Vec<Command>,
     positions: Option<Vec<usize>>,
     cli_defined: bald_script_assignments::cli::Definitions,
-    /// New command ends for each old boundary in the selected layout.
-    boundaries: Vec<usize>,
+    /// Starts and ends differ when CLI definitions separate source slices.
+    boundaries: Vec<(usize, usize)>,
     lld: bool,
     gnu_bounds: Vec<(String, u64)>,
 }
@@ -201,14 +201,13 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         }
     }
     elf.script.script_sections = order.original_sections.clone().map(std::sync::Arc::new);
-    let source = scripts.iter().position(|s| s.sections.is_some());
-    let source_path = source.map(|index| scripts[index].path.as_str());
-    let source_len = source.map_or_else(
-        || order.original_sections.as_ref().map_or(0, |s| s.commands().len()),
-        |index| scripts[index].sections.as_ref().unwrap().commands().len(),
-    );
+    // Appending layouts gives each source its own slice of the old program.
+    // Replay may interleave CLI definitions and nested INPUT fragments with it.
+    let original_len = order.original_sections.as_ref().map_or(0, |s| s.commands().len());
+    let source_len =
+        original_len + scripts.iter().filter_map(|s| s.sections.as_ref()).map(|s| s.commands().len()).sum::<usize>();
     let mut ordered = OrderedCommands {
-        source_layout: source.is_some() || order.original_sections.is_some(),
+        source_layout: source_len != 0,
         commands: Vec::new(),
         positions: (order.original_sections.as_ref().is_some_and(positional_provides)
             || elf.linking.ld_lld
@@ -232,7 +231,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
                 .cloned()
                 .collect()
         },
-        boundaries: vec![0; source_len + 1],
+        boundaries: vec![(0, 0); source_len + 1],
     };
     // GNU moves preceding definitions with INSERT groups. Later CLI
     // definitions retain their order against the script's trailing commands.
@@ -277,19 +276,26 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     for event in leading {
         ordered.event(event, original, &numbers, &mut start, false, 0)?;
     }
-    for (index, script) in scripts.iter().enumerate() {
+    let mut layout_bases = rustc_hash::FxHashMap::default();
+    let mut layout_base = original_len;
+    for script in scripts {
+        if let Some(layout) = &script.sections {
+            layout_bases.insert((script.path.as_str(), script.position), layout_base);
+            layout_base += layout.commands().len();
+        }
         while events.peek().is_some_and(|(position, _)| *position <= script.position) {
             let (position, event) = events.next().unwrap();
-            ordered.event(event, original, &numbers, &mut start, source.is_none(), position)?;
+            ordered.event(event, original, &numbers, &mut start, true, position)?;
         }
         if let Some((start, commands)) = &script.command_fragment {
             if script.applied_fragment {
                 let range = &deferred[&script.position];
                 let start = range.start + start;
-                ordered.extend(&original[start..start + commands.len()], source.is_none(), start, script.position);
+                ordered.extend(&original[start..start + commands.len()], true, start, script.position);
                 continue;
             }
-            ordered.extend(commands, source_path == Some(script.path.as_str()), *start, script.position);
+            let base = layout_bases.get(&(script.path.as_str(), script.position)).copied();
+            ordered.extend(commands, base.is_some(), base.unwrap_or(0) + start, script.position);
         } else if let Some(layout) = &script.sections {
             if !ordered.lld
                 && layout.insert().is_some_and(|i| i.section.is_empty())
@@ -299,7 +305,12 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
             {
                 ordered.cli_defined.commands(ordered.commands.len()..ordered.commands.len() + layout.commands().len());
             }
-            ordered.extend(layout.commands(), source == Some(index), 0, script.position);
+            ordered.extend(
+                layout.commands(),
+                true,
+                layout_bases[&(script.path.as_str(), script.position)],
+                script.position,
+            );
         } else {
             if !ordered.lld {
                 ordered.cli_defined.commands(ordered.commands.len()..ordered.commands.len() + script.assignments.len());
@@ -311,9 +322,9 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         }
     }
     for (position, event) in events {
-        ordered.event(event, original, &numbers, &mut start, source.is_none(), position)?;
+        ordered.event(event, original, &numbers, &mut start, true, position)?;
     }
-    ordered.extend(&original[start..], source.is_none(), start, usize::MAX);
+    ordered.extend(&original[start..], true, start, usize::MAX);
     Ok(Some(ordered))
 }
 
@@ -322,13 +333,13 @@ impl OrderedCommands {
         if let Some(positions) = &mut self.positions {
             positions.extend(std::iter::repeat_n(position, commands.len()));
         }
-        if source && (self.lld || self.boundaries[start] == 0) {
-            self.boundaries[start] = self.commands.len();
-        }
         for (index, command) in commands.iter().enumerate() {
+            if source {
+                self.boundaries[start + index].0 = self.commands.len();
+            }
             self.commands.push(command.clone());
             if source {
-                self.boundaries[start + index + 1] = self.commands.len();
+                self.boundaries[start + index + 1].1 = self.commands.len();
             }
         }
     }
@@ -429,15 +440,18 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
     });
     let sections = std::sync::Arc::make_mut(sections);
     for insert in &mut sections.inserts {
+        let empty = insert.start == insert.end;
         if !synthetic
             && ordered.source_layout
-            && let Some(&start) = ordered.boundaries.get(insert.start)
+            && let Some(&(start, _)) = ordered.boundaries.get(insert.start)
         {
             insert.start = start;
         }
         if insert.section.is_empty() {
             insert.end = ordered.commands.len();
-        } else if let Some(&end) = ordered.boundaries.get(insert.end) {
+        } else if empty {
+            insert.end = insert.start;
+        } else if let Some(&(_, end)) = ordered.boundaries.get(insert.end) {
             insert.end = end;
         }
     }

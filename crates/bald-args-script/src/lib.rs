@@ -680,6 +680,11 @@ pub fn apply_implicit_scripts(
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     bald_args_defsym_order::implicit::finish(elf, ordered);
+    if let Some(capture) = provides {
+        // Replay assigned final IDs; INSERT may now prune inactive duplicates.
+        // Keep their opening observations even when their AST nodes disappear.
+        capture.finish(elf.script.script_sections.as_deref(), &mut elf.script.cli_script_order)?;
+    }
     if let Some(layout) = elf.script.script_sections.as_mut().map(std::sync::Arc::make_mut)
         && layout.pending_inserts
     {
@@ -689,9 +694,6 @@ pub fn apply_implicit_scripts(
     }
     if let (Some(bindings), Some(sections)) = (literal_bindings, &mut elf.script.script_sections) {
         bald_input_script::registration::bind_sections(std::sync::Arc::make_mut(sections), &bindings);
-    }
-    if let Some(capture) = provides {
-        capture.finish(elf.script.script_sections.as_deref(), &mut elf.script.cli_script_order)?;
     }
     Ok(())
 }

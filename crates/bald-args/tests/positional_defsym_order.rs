@@ -21,7 +21,7 @@ fn parsed<'a>(program: &str, options: &'a [&'a str]) -> Args<'a> {
 
 fn script(position: usize, text: &[u8]) -> ImplicitScript {
     let mut parsed = bald_input_script::parse_for(text, None, true).unwrap().unwrap();
-    let mut script = bald_input_script::directives("positional.ld", &mut parsed).unwrap();
+    let mut script = bald_input_script::directives(&format!("positional-{position}.ld"), &mut parsed).unwrap();
     script.position = position;
     script
 }
@@ -209,7 +209,10 @@ fn positional_providers_bind_final_ids_across_interleaved_layouts() {
         }
     }
     let recorded = &args.elf.script.cli_script_order.as_ref().unwrap().gnu_provides;
-    assert_eq!(recorded.iter().map(|p| p.assignment).collect::<Vec<_>>(), ids);
+    assert_eq!(recorded.iter().map(|p| p.assignment).collect::<std::collections::HashSet<_>>().len(), 5);
+    // INSERT prunes inactive duplicate providers, without renumbering the winner.
+    assert_eq!(ids, [recorded[0].assignment]);
+    assert_eq!(sections.effective_assignments().find(|a| a.provide).unwrap().expr, Expr::Num(3));
     assert_eq!(recorded.iter().map(|p| p.position).collect::<Vec<_>>(), [13, 17, 3, 3, 7]);
     assert!(recorded.iter().all(|p| p.name == b"p"));
     assert_eq!(

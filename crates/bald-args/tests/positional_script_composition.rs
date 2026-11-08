@@ -46,7 +46,7 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                 // The ELF runtime sets the personality before input scripts are applied.
                 args.elf.linking.ld_lld = program == "ld.lld";
                 let mut second = bald_script::parse_linking_for(
-                    "SECTIONS { .second 0x401000 : { second = .; QUAD(1); *(.second) } } \
+                    "SECTIONS { .text : { *(.text) } .second 0x401000 : { second = .; QUAD(1); *(.second) } } \
                      alias = second; PROVIDE(provided = second); HIDDEN(hidden = second);",
                     None,
                     false,
@@ -82,5 +82,47 @@ fn positional_layouts_compose_with_explicit_layouts_in_document_order() {
                 assert_eq!(inputs.iter().collect::<HashSet<_>>().len(), inputs.len());
             }
         }
+    }
+}
+
+#[test]
+fn explicit_and_positional_insert_groups_keep_independent_source_ranges() {
+    for program in ["ld", "ld.lld"] {
+        let path = std::env::temp_dir().join(format!(
+            "bald-compose-inserts-{}-{}.ld",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&path, "SECTIONS { .old : { old = .; BYTE(1); } } INSERT AFTER .text;").unwrap();
+        let options = ["-T", path.to_str().unwrap(), "--defsym=seam=1", "new.ld", "base.ld", "input.o"];
+        let ControlFlow::Continue(mut args) = parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            options.iter().copied(),
+            Some(OsStr::new(program)),
+        )
+        .unwrap() else {
+            panic!("unexpected informational option")
+        };
+        std::fs::remove_file(&path).unwrap();
+        args.elf.linking.ld_lld = program == "ld.lld";
+        let scripts =
+            ["SECTIONS { .new : { new = .; BYTE(2); } } INSERT BEFORE .text;", "SECTIONS { .text : { *(.text) } }"]
+                .into_iter()
+                .enumerate()
+                .map(|(position, text)| {
+                    let mut parsed = bald_script::parse_linking_for(text, None, false, program == "ld.lld").unwrap();
+                    let mut script =
+                        bald_input_script::directives(&format!("insert-{position}.ld"), &mut parsed).unwrap();
+                    script.position = position;
+                    script
+                })
+                .collect();
+        bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, scripts).unwrap();
+        let layout = args.elf.script.script_sections.as_ref().unwrap();
+        assert_eq!(layout.names().collect::<Vec<_>>(), [b".new".as_slice(), b".text", b".old"]);
+        assert!(matches!(layout.commands().first(), Some(bald_script_sections::Command::Assign(a))
+            if a.name.as_bytes() == b"seam"));
+        let identities: HashSet<_> = layout.effective_assignments().map(|a| a.id).collect();
+        assert_eq!(identities.len(), 3);
     }
 }
