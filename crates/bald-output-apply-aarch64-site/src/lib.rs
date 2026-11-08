@@ -200,6 +200,7 @@ pub fn apply_site<const BE: bool>(
     // The caller has resolved preemptible PLT targets. Calls beyond the
     // architectural branch range route through a layout-created veneer.
     let branch = matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26);
+    let thunkable = branch || (layout.lld && rtype == R_AARCH64_PLT32);
     let page = matches!(rtype, R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC);
     let relative = matches!(
         rtype,
@@ -230,9 +231,13 @@ pub fn apply_site<const BE: bool>(
     }
     let in_branch_range = |target: u64| {
         let distance = (target as i64).wrapping_sub(place);
-        (-(1 << 27)..(1 << 27)).contains(&distance) && distance & 3 == 0
+        if branch {
+            (-(1 << 27)..(1 << 27)).contains(&distance) && distance & 3 == 0
+        } else {
+            i32::try_from(distance).is_ok()
+        }
     };
-    if branch
+    if thunkable
         && let Some(routes) = layout.branch_routes
         && let Some(target) = routes.get(branch_symbol.wrapping_add(branch_addend) as u64)
         && in_branch_range(target)
@@ -240,7 +245,7 @@ pub fn apply_site<const BE: bool>(
         // A direct in-range destination supersedes a veneer for the old chain.
         branch_symbol = target as i64;
         branch_addend = 0;
-    } else if branch && let Some(veneer) = routes.get_at(place as u64, || (job.output.start() + off) as u64) {
+    } else if thunkable && let Some(veneer) = routes.get_at(place as u64, || (job.output.start() + off) as u64) {
         branch_symbol = veneer as i64;
         branch_addend = 0;
     }

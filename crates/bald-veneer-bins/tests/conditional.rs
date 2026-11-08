@@ -51,3 +51,24 @@ fn near_filter_keeps_indices_and_retains_calls_at_risk() {
     walk.observe(call(500, Origin::UNKNOWN_SHORT), 416, 0, true);
     assert_eq!(walk.far[3].index, 5);
 }
+
+#[test]
+fn aarch64_plt32_reach_uses_signed_bytes_without_shortening_branches() {
+    for (distance, reachable) in [
+        (1i64 << 28, true),
+        (i32::MAX as i64, true),
+        (i32::MIN as i64, true),
+        (i32::MAX as i64 + 1, false),
+        (i32::MIN as i64 - 1, false),
+    ] {
+        let call = Call {
+            out_sec: OutputSectionId::from_u32(0),
+            index: 0,
+            site: 1 << 33,
+            target: (1u64 << 33).wrapping_add_signed(distance),
+            origin: Origin::UNKNOWN_AARCH64_PLT32,
+        };
+        assert_eq!(call.in_reach(1 << 27), reachable, "distance {distance}");
+        assert!(!Call { origin: Origin::UNKNOWN, ..call }.in_reach(1 << 27));
+    }
+}

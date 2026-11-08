@@ -40,6 +40,8 @@ pub enum Origin {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Unknown {
     Branch,
+    /// An AArch64 PLT32 word has a signed 32-bit byte displacement.
+    Aarch64Plt32,
     /// An ARM-state branch (BL, BLX or B), which reaches twice as far as a
     /// Thumb one.
     Wide,
@@ -57,6 +59,7 @@ const _: [(); 16] = [(); std::mem::size_of::<Origin>()];
 
 impl Origin {
     pub const UNKNOWN: Self = Self::Unknown(Unknown::Branch);
+    pub const UNKNOWN_AARCH64_PLT32: Self = Self::Unknown(Unknown::Aarch64Plt32);
     pub const UNKNOWN_WIDE: Self = Self::Unknown(Unknown::Wide);
     pub const UNKNOWN_FORCED: Self = Self::Unknown(Unknown::Forced);
     pub const UNKNOWN_SHORT: Self = Self::Unknown(Unknown::ArmShort);
@@ -67,7 +70,8 @@ impl Origin {
         match self {
             Self::Unknown(Unknown::ArmShort) => Some(ARM_CONDITIONAL_RANGE),
             Self::Unknown(Unknown::Ppc64Short) => Some(PPC64_CONDITIONAL_RANGE),
-            Self::Known { .. } | Self::Unknown(Unknown::Branch | Unknown::Wide | Unknown::Forced) => None,
+            Self::Known { .. }
+            | Self::Unknown(Unknown::Branch | Unknown::Aarch64Plt32 | Unknown::Wide | Unknown::Forced) => None,
         }
     }
 
@@ -91,6 +95,9 @@ impl Call {
         let o = self.origin;
         if o == Origin::UNKNOWN_FORCED {
             return false;
+        }
+        if o == Origin::UNKNOWN_AARCH64_PLT32 {
+            return i32::try_from(i128::from(self.target) - i128::from(self.site)).is_ok();
         }
         let range = o.conditional_range().map_or(range, |short| range.min(short));
         let wide = o == Origin::UNKNOWN_WIDE;
