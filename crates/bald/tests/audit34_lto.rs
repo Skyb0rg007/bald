@@ -294,3 +294,67 @@ fn lld_save_temps_writes_no_gold_named_task_objects() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Assemble `source` into `dir/<stem>.o` with the host `as`.
+fn assemble(dir: &Path, stem: &str, source: &str) {
+    std::fs::write(dir.join(format!("{stem}.s")), source).unwrap();
+    run_ok(Command::new("as").current_dir(dir).arg(format!("{stem}.s")).arg("-o").arg(format!("{stem}.o")), stem);
+}
+
+/// The defined GLOBAL names of `.symtab` (not `.dynsym`), sorted.
+fn symtab_globals(dir: &Path, file: &str) -> Vec<String> {
+    let out = run_ok(Command::new("readelf").current_dir(dir).args(["-sW", file]), "readelf -s");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let symtab = text.split("Symbol table '.symtab'").nth(1).unwrap_or("");
+    let mut names: Vec<String> = symtab
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            (fields.len() >= 8 && fields[4] == "GLOBAL" && fields[6] != "UND").then(|| fields[7].to_owned())
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// Severity: wrong-output (low: `.symtab`). Input: hand-written (`m.o`
+/// calls `foo`; `f.o` defines `foo_impl` with `.symver foo_impl, foo@@V1`;
+/// `-shared --version-script` with `V1 { global: *; };`).
+///
+/// A plain-name reference binds to the default-version definition `foo@@V1`
+/// and both linkers write that one global once: LLD 23 lists `.symtab`
+/// globals `_start foo foo_impl`, GNU ld 2.44 `foo@@V1` with no plain `foo`. bald writes
+/// the referencing plain symbol as a second defined global: `foo` twice in
+/// the ld.lld personality, an extra `foo` beside `foo@@V1` in the GNU
+/// personality. Without `m.o`'s reference bald matches both.
+/// Offending: the plain/default-version twin folding for `.symtab`
+/// (crates/bald-resolve-symver, the version-twin merge after resolution).
+#[test]
+fn plain_reference_to_a_default_version_definition_is_one_symtab_global() {
+    let lld = reference_lld_path(Flavor::LdLld);
+    if !lld.is_file() || !gnu_ld().is_file() {
+        eprintln!("skipping: the pinned ld.lld or GNU ld 2.44 missing");
+        return;
+    }
+    let dir = scratch("symver-symtab");
+    assemble(&dir, "m", ".globl _start\n_start: call foo\n");
+    assemble(&dir, "f", ".globl foo_impl\nfoo_impl: ret\n.symver foo_impl, foo@@V1\n");
+    std::fs::write(dir.join("v.map"), "V1 { global: *; };\n").unwrap();
+    let bald_lld = bald_lld(&dir);
+    let link = |linker: &Path, out: &str| {
+        run_ok(
+            Command::new(linker).current_dir(&dir).args(["-shared", "m.o", "f.o", "--version-script=v.map", "-o", out]),
+            out,
+        );
+        symtab_globals(&dir, out)
+    };
+    let lld_names = link(&lld, "lld.so");
+    assert_eq!(lld_names.iter().filter(|name| *name == "foo").count(), 1, "LLD: {lld_names:?}");
+    let ours = link(&bald_lld, "bald-lld.so");
+    assert_eq!(ours, lld_names, "bald ld.lld personality");
+    let gnu_names = link(&gnu_ld(), "gnu.so");
+    assert!(!gnu_names.iter().any(|name| name == "foo"), "GNU ld: {gnu_names:?}");
+    let ours = link(&dir.join("bald/ld"), "bald-gnu.so");
+    assert_eq!(ours, gnu_names, "bald GNU personality");
+    let _ = std::fs::remove_dir_all(&dir);
+}
