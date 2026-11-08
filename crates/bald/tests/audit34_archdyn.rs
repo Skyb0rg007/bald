@@ -434,3 +434,60 @@ m_ifn_p:
         .collect();
     assert_eq!(at_word, ["R_PPC64_IRELATIVE"], "GNU ld 2.42 relocates the 8-byte word with IRELATIVE");
 }
+
+/// Severity: wrong-output (dynamic relocations; run-time binding).
+///
+/// GNU ld 2.42 resolves an undefined weak symbol named by a data word of a
+/// non-PIE executable to 0 at link time on ARM, AArch64, RISC-V, s390x,
+/// m68k, SPARC64 and x86 (SPARC64 and x86 also in a PIE): no dynamic
+/// relocation and no `.dynsym` entry, so a library loaded later (or
+/// `LD_PRELOAD`) that defines the name does not change the word. bald's GNU
+/// mode does that on x86 but writes symbolic `R_ARM_ABS32` / `R_390_64` /
+/// `R_68K_32` / `R_SPARC_64` relocations against the weak name on ARM,
+/// s390x, m68k and SPARC64 (and still lists the name in `.dynsym` on
+/// AArch64/RISC-V/LoongArch). Repro: `.weak w; .data; .quad w` + any DSO,
+/// `ld m.o l.so` (no `-pie`): GNU `.rela.dyn` empty, bald
+/// `R_390_64 w`. Offending code: the per-target undefined-weak export
+/// decision in GNU mode (`bald-layout-dyn-common` binding / the targets'
+/// `absolute_word` scan paths).
+#[test]
+fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("undef-weak");
+    let cases: [(&str, &str, &[&str]); 4] = [
+        ("armv7a-linux-gnueabihf", ".word", &[]),
+        ("s390x-linux-gnu", ".quad", &[]),
+        ("m68k-linux-gnu", ".long", &[]),
+        ("sparc64-linux-gnu", ".xword", &["-pie"]),
+    ];
+    for (triple, word, extra) in cases {
+        let tag = triple.split('-').next().unwrap();
+        assemble(&dir, triple, &format!("{tag}-lib"), ".globl dummy\ndummy:\n");
+        assemble(
+            &dir,
+            triple,
+            &format!("{tag}-main"),
+            &format!(".weak w\n.text\n.globl _start\n_start:\n nop\n.data\n.p2align 3\n{word} w\n"),
+        );
+        let lib = format!("{tag}-lib.so");
+        linked(&dir, "ld", &["-shared", "-soname", &lib, &format!("{tag}-lib.o"), "-o", &lib]);
+        let mut modes: Vec<&[&str]> = vec![&[]];
+        if !extra.is_empty() {
+            modes.push(extra);
+        }
+        for mode in modes {
+            let exe = format!("{tag}{}.out", mode.join(""));
+            let mut args: Vec<&str> = mode.to_vec();
+            let main = format!("{tag}-main.o");
+            args.extend([main.as_str(), lib.as_str(), "-o", exe.as_str()]);
+            linked(&dir, "ld", &args);
+            let relocs = dynamic_relocations(&dir.join(&exe));
+            assert!(
+                !relocs.iter().any(|(_, sym)| sym == "w"),
+                "{tag} {mode:?}: GNU ld 2.42 resolves the undefined weak word to 0 with no dynamic relocation: {relocs:?}"
+            );
+        }
+    }
+}
