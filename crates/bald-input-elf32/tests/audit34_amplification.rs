@@ -60,3 +60,38 @@ fn aliased_sections_do_not_multiply_the_widened_image() {
         image.len()
     );
 }
+
+#[test]
+fn aliased_symbol_tables_are_widened_once() {
+    let mut data = aliased_elf32();
+    let shoff = u32::from_le_bytes(data[32..36].try_into().unwrap()) as usize;
+    for i in 1..=ALIASES {
+        data[shoff + i * 40 + 4..shoff + i * 40 + 8].copy_from_slice(&2u32.to_le_bytes());
+    }
+    data[56..60].copy_from_slice(&0x12345678u32.to_le_bytes()); // first st_value
+    let storage = LinkStorage::new();
+    let image = bald_input_elf32::transcode(&storage, "aliased.o", &data).unwrap();
+    let shoff = u64::from_le_bytes(image[40..48].try_into().unwrap()) as usize;
+    let first = u64::from_le_bytes(image[shoff + 64 + 24..shoff + 64 + 32].try_into().unwrap());
+    for i in 1..=ALIASES {
+        let at = shoff + i * 64 + 24;
+        assert_eq!(u64::from_le_bytes(image[at..at + 8].try_into().unwrap()), first);
+    }
+    let at = first as usize + 8;
+    assert_eq!(u64::from_le_bytes(image[at..at + 8].try_into().unwrap()), 0x12345678);
+    assert!(image.len() <= 4 * data.len());
+}
+
+#[test]
+fn distinct_overlapping_sections_cannot_amplify_storage() {
+    let mut data = aliased_elf32();
+    let shoff = u32::from_le_bytes(data[32..36].try_into().unwrap()) as usize;
+    for i in 1..=ALIASES {
+        let at = shoff + i * 40;
+        data[at + 16..at + 20].copy_from_slice(&((52 + i) as u32).to_le_bytes());
+        data[at + 20..at + 24].copy_from_slice(&((BLOB - ALIASES) as u32).to_le_bytes());
+    }
+    let storage = LinkStorage::new();
+    let error = bald_input_elf32::transcode(&storage, "overlap.o", &data).unwrap_err();
+    assert!(error.to_string().contains("overlapping sections"));
+}

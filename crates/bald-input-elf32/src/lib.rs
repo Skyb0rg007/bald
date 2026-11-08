@@ -31,6 +31,7 @@
 //! own byte order; see `bald-elf-byteorder` for why.
 
 use anyhow::{Context, Result, anyhow, bail};
+use rustc_hash::FxHashMap;
 
 use bald_elf_abi::{Dyn, Ehdr, Phdr, Rela, Shdr, Sym};
 use bald_elf_byteorder::{
@@ -274,6 +275,23 @@ fn widen_in<'link, const BE: bool>(
     let mut new_type = vec![0u32; shnum];
     let mut new_entsize = vec![0u64; shnum];
     let mut len = size_of::<Ehdr>() + relro.len() * size_of::<Phdr>();
+    // Ordinary objects keep file order and disjoint ranges. Avoid allocating
+    // or probing an alias table on that path.
+    let mut end = 0u64;
+    let may_alias = headers.iter().enumerate().any(|(i, h)| {
+        if !keep[i] || h[1] == SHT_NOBITS || h[5] == 0 {
+            return false;
+        }
+        let overlap = u64::from(h[4]) < end;
+        end = end.max(u64::from(h[4]) + u64::from(h[5]));
+        overlap
+    });
+    let mut copies = FxHashMap::default();
+    let mut shared = vec![false; shnum];
+    // Disjoint sections expand by at most 3x (REL -> RELA), plus headers
+    // and alignment. Bound incompatible overlaps too: unlike aliases,
+    // different REL targets can require different addends for the same bytes.
+    let limit = data.len().saturating_mul(3).saturating_add(shnum.saturating_mul(72)).saturating_add(len);
     for (i, h) in headers.iter().enumerate() {
         let sh_type = h[1];
         new_type[i] = sh_type;
@@ -318,14 +336,27 @@ fn widen_in<'link, const BE: bool>(
         };
         new_entsize[i] = entsize;
         new_size[i] = if sh_type == SHT_NOBITS { h[5] as u64 } else { size as u64 };
-        len += size;
+        if may_alias && size != 0 {
+            let target = if sh_type == SHT_REL || (sh_type == SHT_RELA && sh_addends) { h[7] } else { 0 };
+            let key = (h[4], h[5], sh_type, h[2] & SHF_COMPRESSED as u32, target);
+            if let Some(&offset) = copies.get(&key) {
+                new_off[i] = offset;
+                shared[i] = true;
+                continue;
+            }
+            copies.insert(key, new_off[i]);
+        }
+        len = len
+            .checked_add(size)
+            .filter(|&len| len <= limit)
+            .ok_or_else(|| anyhow!("{name}: overlapping sections amplify the ELF32 image"))?;
     }
     let shoff = len.next_multiple_of(8);
     let total = shoff + shnum * size_of::<Shdr>();
     let out = storage.with_arena(|arena| arena.alloc(total));
 
     for (i, h) in headers.iter().enumerate() {
-        if !keep[i] || h[1] == SHT_NOBITS {
+        if !keep[i] || h[1] == SHT_NOBITS || shared[i] {
             continue;
         }
         let raw = content(h)?;

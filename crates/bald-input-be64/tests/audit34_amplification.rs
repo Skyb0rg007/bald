@@ -60,3 +60,39 @@ fn aliased_library_sections_do_not_multiply_the_partial_image() {
         image.len()
     );
 }
+
+#[test]
+fn aliased_dynamic_tables_are_swapped_once() {
+    let mut data = aliased_be64_library();
+    let shoff = u64::from_be_bytes(data[40..48].try_into().unwrap()) as usize;
+    for i in 1..=ALIASES {
+        data[shoff + i * 64 + 4..shoff + i * 64 + 8].copy_from_slice(&6u32.to_be_bytes());
+    }
+    data[64..72].copy_from_slice(&1u64.to_be_bytes());
+    data[72..80].copy_from_slice(&0x12345678u64.to_be_bytes());
+    let storage = LinkStorage::new();
+    let image = bald_input_be64::transcode(&storage, "aliased.so", &data).unwrap();
+    let shoff = u64::from_le_bytes(image[40..48].try_into().unwrap()) as usize;
+    let first = u64::from_le_bytes(image[shoff + 64 + 24..shoff + 64 + 32].try_into().unwrap());
+    for i in 1..=ALIASES {
+        let at = shoff + i * 64 + 24;
+        assert_eq!(u64::from_le_bytes(image[at..at + 8].try_into().unwrap()), first);
+    }
+    let at = first as usize + 8;
+    assert_eq!(u64::from_le_bytes(image[at..at + 8].try_into().unwrap()), 0x12345678);
+    assert!(image.len() <= 4 * data.len());
+}
+
+#[test]
+fn distinct_overlapping_sections_cannot_amplify_storage() {
+    let mut data = aliased_be64_library();
+    let shoff = u64::from_be_bytes(data[40..48].try_into().unwrap()) as usize;
+    for i in 1..=ALIASES {
+        let at = shoff + i * 64;
+        data[at + 24..at + 32].copy_from_slice(&((64 + i) as u64).to_be_bytes());
+        data[at + 32..at + 40].copy_from_slice(&((BLOB - ALIASES) as u64).to_be_bytes());
+    }
+    let storage = LinkStorage::new();
+    let error = bald_input_be64::transcode(&storage, "overlap.so", &data).unwrap_err();
+    assert!(error.to_string().contains("overlapping sections"));
+}

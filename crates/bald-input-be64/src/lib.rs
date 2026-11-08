@@ -24,6 +24,7 @@ use bald_error::implementation::integer_context as int_context;
 use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
+use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Shdr;
 use bald_elf_byteorder::{ELF64, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words};
@@ -193,6 +194,18 @@ fn partial<'link>(storage: &'link LinkStorage, plan: &Plan, data: &[u8], keep: &
         .collect();
     let mut len = EHDR + program.len() * PHDR;
     let mut properties = Vec::new();
+    let mut end = 0;
+    let may_alias = plan.contents.iter().enumerate().any(|(i, range)| {
+        let Some(range) = range.as_ref().filter(|_| keep[i]) else {
+            return false;
+        };
+        let overlap = range.start < end;
+        end = end.max(range.end);
+        overlap
+    });
+    let mut copies = FxHashMap::default();
+    let mut shared = vec![false; headers.len()];
+    let limit = data.len().saturating_mul(3).saturating_add(headers.len().saturating_mul(72)).saturating_add(len);
     for (index, header) in program.iter().enumerate() {
         if u32::from_be_bytes(header[..4].try_into().unwrap()) != bald_elf_types::PT_GNU_PROPERTY {
             continue;
@@ -204,7 +217,10 @@ fn partial<'link>(storage: &'link LinkStorage, plan: &Plan, data: &[u8], keep: &
         let bytes = data.get(start..end).context("GNU property segment outside DSO")?;
         len = len.next_multiple_of(8);
         properties.push((index, len, bytes));
-        len = len.checked_add(size).context("GNU property image size overflows")?;
+        len = len
+            .checked_add(size)
+            .filter(|&len| len <= limit)
+            .context("overlapping GNU properties amplify the image")?;
     }
     for (i, (h, range)) in headers.iter_mut().zip(&plan.contents).enumerate() {
         let Some(range) = range else {
@@ -213,7 +229,21 @@ fn partial<'link>(storage: &'link LinkStorage, plan: &Plan, data: &[u8], keep: &
         if keep[i] {
             len = len.next_multiple_of(8);
             h.sh_offset = len as u64;
-            len += range.len();
+            // Share a converted range only when its conversion is identical.
+            // Reusing a swapped table also avoids swapping aliased bytes twice.
+            if may_alias {
+                let key = (range.start, range.end, h.sh_type, h.sh_flags & SHF_COMPRESSED, h.sh_entsize);
+                if let Some(&offset) = copies.get(&key) {
+                    h.sh_offset = offset;
+                    shared[i] = true;
+                    continue;
+                }
+                copies.insert(key, h.sh_offset);
+            }
+            len = len
+                .checked_add(range.len())
+                .filter(|&len| len <= limit)
+                .context("overlapping sections amplify the big-endian image")?;
         } else {
             h.sh_offset = 0;
             h.sh_size = 0;
@@ -239,6 +269,7 @@ fn partial<'link>(storage: &'link LinkStorage, plan: &Plan, data: &[u8], keep: &
     for (i, h) in headers.iter().enumerate() {
         if let Some(range) = plan.contents[i].clone()
             && keep[i]
+            && !shared[i]
         {
             let at = h.sh_offset as usize;
             let bytes = &mut out[at..at + range.len()];

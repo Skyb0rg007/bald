@@ -3792,6 +3792,7 @@ dependencies = [
  "bald-input-ppc64-opd",
  "bald-input-storage",
  "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -4056,6 +4057,7 @@ dependencies = [
  "bald-input-ppc64-opd",
  "bald-input-storage",
  "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]
