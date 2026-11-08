@@ -5,17 +5,17 @@ pub mod content;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};
 use bald_pe_incr_model::{SectionState, keys::section_keys};
-use bald_pe_incr_ordered_state::{CALLBACKS, Owner, Row, TLS, group};
+use bald_pe_incr_ordered_state::{CALLBACKS, Owner, Row, TLS, group, namespace, tracked_group};
 use bald_pe_incr_state::state::State;
 use bald_relink_reason::{Decline, Kind};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-fn geometry(oi: usize, object: &CoffObject<'_>, keys: &[Vec<u8>]) -> Owner {
+fn geometry(oi: usize, object: &CoffObject<'_>, keys: &[Vec<u8>], registries: &[Vec<u8>]) -> Owner {
     let mut bytes: [Vec<u8>; 2] = std::array::from_fn(|_| Vec::new());
     let mut groups = 0;
     for (si, header) in object.sections.iter().enumerate() {
         let name = object.section_name_at(si);
-        if let Some(id) = group(name) {
+        if let Some(id) = tracked_group(name, registries) {
             groups |= 1 << id;
             bald_cache_codec::write_blob(&mut bytes[id], name);
             bald_cache_codec::write_blob(&mut bytes[id], &keys[si]);
@@ -35,7 +35,10 @@ fn geometry(oi: usize, object: &CoffObject<'_>, keys: &[Vec<u8>]) -> Owner {
 /// driver reads them through its existing digest-proved source loader.
 pub fn affected(state: &mut State, objects: &[(usize, CoffObject<'_>)]) -> Result<Vec<u32>, Decline> {
     if state.ordered.is_none() {
-        if !objects.iter().any(|(_, o)| (0..o.sections.len()).any(|si| group(o.section_name_at(si)).is_some())) {
+        if !objects
+            .iter()
+            .any(|(_, o)| (0..o.sections.len()).any(|si| tracked_group(o.section_name_at(si), &state.groups).is_some()))
+        {
             return Ok(Vec::new());
         }
         state.ordered =
@@ -49,7 +52,7 @@ pub fn affected(state: &mut State, objects: &[(usize, CoffObject<'_>)]) -> Resul
             continue;
         }
         let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
-        let now = geometry(*oi, object, &section_keys(object, &roles));
+        let now = geometry(*oi, object, &section_keys(object, &roles), &state.groups);
         for id in 0..2 {
             if old.map_or([0; 16], |o| o.shapes[id]) != now.shapes[id] {
                 active |= 1 << id;
@@ -143,14 +146,14 @@ pub fn project(
         let old: FxHashMap<&[u8], &SectionState> = detail.sections.iter().map(|s| (s.key.as_slice(), s)).collect();
         let own: FxHashSet<_> = detail.pinned.iter().map(|p| p.key).collect();
         let keep = bald_pe_incr_select::selection(object, &roles, &keys, &old, &own, state)?;
-        let shape = geometry(*oi, object, &keys);
+        let shape = geometry(*oi, object, &keys, &state.groups);
         if shape.groups != 0 || groups.owner(*oi as u32).ok_or("ordered owner is unreadable")?.is_some() {
             shapes.push(shape);
         }
         let mut targets = vec![None; object.sections.len()];
         for (si, header) in object.sections.iter().enumerate() {
             let name = object.section_name_at(si);
-            let Some(id) = group(name) else {
+            let Some(id) = tracked_group(name, &state.groups) else {
                 continue;
             };
             if keep[si] != Some(true) {
@@ -190,171 +193,194 @@ pub fn project(
         row.definitions.dedup_by_key(|d| d.0);
     }
     let mut extents = groups.extents;
+    let mut named_extents = groups.named_extents.clone();
     let mut updated = None;
     for id in 0..2 {
         if active & (1 << id) == 0 {
             continue;
         }
-        let old: Vec<_> = groups.previous.iter().filter(|r| group(&r.name) == Some(id)).collect();
-        let output = match old.first() {
-            Some(row) => row.output,
-            None => bald_pe_incr_model::output_named(
-                &state.outputs,
-                &state.merges,
-                if id == TLS { b".tls" } else { b".CRT" },
-            )
-            .ok_or("new ordered group has no output placement")?,
-        };
-        if old.iter().any(|r| r.output != output) {
-            return Err("ordered group spans output sections".into());
+        let mut tables: std::collections::BTreeMap<Vec<u8>, (Vec<Row>, Vec<&Row>)> = Default::default();
+        for row in std::mem::take(&mut rows[id]) {
+            tables.entry(namespace(&row.name).to_vec()).or_default().0.push(row);
         }
-        let (barrier, pure) = if id == TLS { bounds::limit(state, output, &old) } else { (u64::MAX, false) };
-        if old.iter().any(|r| r.offset.saturating_add(r.len) > barrier) {
-            return Err("ordered group has an overlapping foreign contribution".into());
+        for row in groups.previous.iter().filter(|r| group(&r.name) == Some(id)) {
+            tables.entry(namespace(&row.name).to_vec()).or_default().1.push(row);
         }
-        let out = &mut state.outputs[output as usize];
-        let (start, old_end) = match extents[id] {
-            Some((saved_output, start, capacity)) if saved_output == output => (start, start + capacity),
-            Some(_) => return Err("ordered storage changed output section".into()),
-            None => (
-                old.iter().map(|r| r.offset).min().unwrap_or(0),
-                old.iter().map(|r| r.offset + r.len).max().unwrap_or(0),
-            ),
-        };
-        rows[id].sort_by(|a, b| (&a.name, a.owner, a.ordinal).cmp(&(&b.name, b.owner, b.ordinal)));
-        let rva = out.rva;
-        let place = |rows: &mut [Row], start: u64| -> u64 {
-            let mut at = start;
-            for row in rows {
-                at = (rva + at).next_multiple_of(u64::from(row.alignment)) - rva;
-                row.output = output;
-                row.offset = at;
-                at += row.len;
-            }
-            at
-        };
-        let mut end = place(&mut rows[id], start);
-        if id == CALLBACKS {
-            let current = updated.as_ref().unwrap_or(headers);
-            let number = current
-                .sections
-                .iter()
-                .position(|h| u64::from(h.rva) == out.rva)
-                .ok_or("callback output header is absent")?;
-            let initialized = objects.iter().any(|(_, object)| {
-                object.sections.iter().enumerate().any(|(si, h)| {
-                    group(object.section_name_at(si)) == Some(CALLBACKS)
-                        && h.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
-                        && h.size_of_raw_data != 0
-                })
-            });
-            if let Some(backed) = backing::ensure(out, current, number, end, initialized, image)? {
-                updated = Some(backed);
-            }
-        }
-        if id == TLS {
-            if end > barrier {
-                return Err(Decline::new(Kind::Capacity, "ordered TLS exceeds its contiguous owned extent"));
-            }
-            let (number, _) = headers
-                .sections
-                .iter()
-                .enumerate()
-                .find(|(_, h)| u64::from(h.rva) == out.rva)
-                .ok_or("TLS output header is absent")?;
-            let initialized = objects.iter().any(|(_, o)| {
-                o.sections.iter().enumerate().any(|(si, h)| {
-                    group(o.section_name_at(si)) == Some(TLS)
-                        && h.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
-                        && h.size_of_raw_data != 0
-                })
-            });
-            if let Some(backed) = backing::ensure(out, headers, number, end, initialized, image)? {
-                updated = Some(backed);
-            }
-            let header = &updated.as_ref().unwrap_or(headers).sections[number];
-            let mapped = u64::from(header.virtual_size.max(header.raw_size).max(1))
-                .next_multiple_of(u64::from(headers.section_alignment.max(1)));
-            let next = headers
-                .sections
-                .iter()
-                .filter(|h| h.rva > header.rva)
-                .map(|h| u64::from(h.rva - header.rva))
-                .min()
-                .unwrap_or(u64::MAX);
-            let capacity =
-                if initialized { u64::from(header.raw_size).min(mapped).min(next) } else { mapped.min(next) };
-            if end > capacity || out.file_off != u64::from(header.raw_offset) {
-                return Err(Decline::new(Kind::Capacity, "ordered TLS exceeds its mapped output capacity"));
-            }
-            let virtual_size = if pure && out.reserve.1 == 0 { end } else { out.size.max(end) };
-            if virtual_size != out.size {
-                out.size = virtual_size;
-                image.write(header.at + 8, &(virtual_size as u32).to_le_bytes())?;
-                let next = updated.get_or_insert_with(|| headers.clone());
-                next.sections[number].virtual_size = virtual_size as u32;
-            }
-        } else if end > old_end {
-            let current_headers = updated.as_ref().unwrap_or(headers);
-            if out.reserve.1 != 0 {
-                let at = out.cursor;
-                end = place(&mut rows[id], at);
-                let capacity = (end - at).saturating_add((end - at).max(32)).min(out.reserve.1.saturating_sub(at));
-                if end > out.reserve.1 {
-                    // Worded so the next full link grows this reserve.
-                    return Err(Decline::new(
-                        Kind::Capacity,
-                        format!(
-                            "the reserve of {} is full (ordered callbacks need {:#x} bytes)",
-                            String::from_utf8_lossy(&out.name),
-                            end - at
-                        ),
-                    ));
-                }
-                out.cursor = at + capacity;
-                extents[id] = Some((output, at, capacity));
+        for (table, (mut table_rows, old)) in tables {
+            let mut extent = if id == TLS {
+                extents[0]
+            } else if table == b".CRT" {
+                extents[1]
             } else {
-                let (number, header) = current_headers
+                named_extents.remove(&table)
+            };
+            let output = match old.first() {
+                Some(row) => row.output,
+                None => bald_pe_incr_model::output_named(&state.outputs, &state.merges, &table)
+                    .ok_or("new ordered group has no output placement")?,
+            };
+            if old.iter().any(|r| r.output != output) {
+                return Err("ordered group spans output sections".into());
+            }
+            let (barrier, pure) = if id == TLS { bounds::limit(state, output, &old) } else { (u64::MAX, false) };
+            if old.iter().any(|r| r.offset.saturating_add(r.len) > barrier) {
+                return Err("ordered group has an overlapping foreign contribution".into());
+            }
+            let out = &mut state.outputs[output as usize];
+            let (start, old_end) = match extent {
+                Some((saved_output, start, capacity)) if saved_output == output => (start, start + capacity),
+                Some(_) => return Err("ordered storage changed output section".into()),
+                None => (
+                    old.iter().map(|r| r.offset).min().unwrap_or(0),
+                    old.iter().map(|r| r.offset + r.len).max().unwrap_or(0),
+                ),
+            };
+            table_rows.sort_by(|a, b| (&a.name, a.owner, a.ordinal).cmp(&(&b.name, b.owner, b.ordinal)));
+            let rva = out.rva;
+            let place = |rows: &mut [Row], start: u64| -> u64 {
+                let mut at = start;
+                for row in rows {
+                    at = (rva + at).next_multiple_of(u64::from(row.alignment)) - rva;
+                    row.output = output;
+                    row.offset = at;
+                    at += row.len;
+                }
+                at
+            };
+            let mut end = place(&mut table_rows, start);
+            if id == CALLBACKS {
+                let current = updated.as_ref().unwrap_or(headers);
+                let number = current
+                    .sections
+                    .iter()
+                    .position(|h| u64::from(h.rva) == out.rva)
+                    .ok_or("callback output header is absent")?;
+                let initialized = objects.iter().any(|(_, object)| {
+                    object.sections.iter().enumerate().any(|(si, h)| {
+                        namespace(object.section_name_at(si)) == table.as_slice()
+                            && h.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+                            && h.size_of_raw_data != 0
+                    })
+                });
+                if let Some(backed) = backing::ensure(out, current, number, end, initialized, image)? {
+                    updated = Some(backed);
+                }
+            }
+            if id == TLS {
+                if end > barrier {
+                    return Err(Decline::new(Kind::Capacity, "ordered TLS exceeds its contiguous owned extent"));
+                }
+                let (number, _) = headers
                     .sections
                     .iter()
                     .enumerate()
                     .find(|(_, h)| u64::from(h.rva) == out.rva)
-                    .ok_or("callback output header is absent")?;
-                let at = out.size;
-                end = place(&mut rows[id], at);
-                let mapped = u64::from(header.virtual_size)
-                    .next_multiple_of(u64::from(current_headers.section_alignment.max(1)));
-                let next = current_headers
+                    .ok_or("TLS output header is absent")?;
+                let initialized = objects.iter().any(|(_, o)| {
+                    o.sections.iter().enumerate().any(|(si, h)| {
+                        group(o.section_name_at(si)) == Some(TLS)
+                            && h.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+                            && h.size_of_raw_data != 0
+                    })
+                });
+                if let Some(backed) = backing::ensure(out, headers, number, end, initialized, image)? {
+                    updated = Some(backed);
+                }
+                let header = &updated.as_ref().unwrap_or(headers).sections[number];
+                let mapped = u64::from(header.virtual_size.max(header.raw_size).max(1))
+                    .next_multiple_of(u64::from(headers.section_alignment.max(1)));
+                let next = headers
                     .sections
                     .iter()
                     .filter(|h| h.rva > header.rva)
                     .map(|h| u64::from(h.rva - header.rva))
                     .min()
                     .unwrap_or(u64::MAX);
-                let capacity = u64::from(header.raw_size).min(mapped).min(next);
+                let capacity =
+                    if initialized { u64::from(header.raw_size).min(mapped).min(next) } else { mapped.min(next) };
                 if end > capacity || out.file_off != u64::from(header.raw_offset) {
-                    return Err(Decline::new(Kind::Capacity, "ordered callbacks exceed their mapped output capacity"));
+                    return Err(Decline::new(Kind::Capacity, "ordered TLS exceeds its mapped output capacity"));
                 }
-                extents[id] = Some((output, at, capacity - at));
+                let virtual_size = if pure && out.reserve.1 == 0 { end } else { out.size.max(end) };
+                if virtual_size != out.size {
+                    out.size = virtual_size;
+                    image.write(header.at + 8, &(virtual_size as u32).to_le_bytes())?;
+                    let next = updated.get_or_insert_with(|| headers.clone());
+                    next.sections[number].virtual_size = virtual_size as u32;
+                }
+            } else if end > old_end {
+                let current_headers = updated.as_ref().unwrap_or(headers);
+                if out.reserve.1 != 0 {
+                    let at = out.cursor;
+                    end = place(&mut table_rows, at);
+                    let capacity = (end - at).saturating_add((end - at).max(32)).min(out.reserve.1.saturating_sub(at));
+                    if end > out.reserve.1 {
+                        // Worded so the next full link grows this reserve.
+                        return Err(Decline::new(
+                            Kind::Capacity,
+                            format!(
+                                "the reserve of {} is full (ordered callbacks need {:#x} bytes)",
+                                String::from_utf8_lossy(&out.name),
+                                end - at
+                            ),
+                        ));
+                    }
+                    out.cursor = at + capacity;
+                    extent = Some((output, at, capacity));
+                } else {
+                    let (number, header) = current_headers
+                        .sections
+                        .iter()
+                        .enumerate()
+                        .find(|(_, h)| u64::from(h.rva) == out.rva)
+                        .ok_or("callback output header is absent")?;
+                    let at = out.size;
+                    end = place(&mut table_rows, at);
+                    let mapped = u64::from(header.virtual_size)
+                        .next_multiple_of(u64::from(current_headers.section_alignment.max(1)));
+                    let next = current_headers
+                        .sections
+                        .iter()
+                        .filter(|h| h.rva > header.rva)
+                        .map(|h| u64::from(h.rva - header.rva))
+                        .min()
+                        .unwrap_or(u64::MAX);
+                    let capacity = u64::from(header.raw_size).min(mapped).min(next);
+                    if end > capacity || out.file_off != u64::from(header.raw_offset) {
+                        return Err(Decline::new(
+                            Kind::Capacity,
+                            "ordered callbacks exceed their mapped output capacity",
+                        ));
+                    }
+                    extent = Some((output, at, capacity - at));
+                    out.size = end;
+                    image.write(header.at + 8, &(end as u32).to_le_bytes())?;
+                    let next = updated.get_or_insert_with(|| headers.clone());
+                    next.sections[number].virtual_size = end as u32;
+                }
+            } else if id != TLS && old_end > start {
+                extent = Some((output, start, old_end - start));
+            }
+            if id != TLS && end > out.size {
+                let (number, header) = headers
+                    .sections
+                    .iter()
+                    .enumerate()
+                    .find(|(_, h)| u64::from(h.rva) == out.rva)
+                    .ok_or("ordered header is missing")?;
                 out.size = end;
                 image.write(header.at + 8, &(end as u32).to_le_bytes())?;
                 let next = updated.get_or_insert_with(|| headers.clone());
                 next.sections[number].virtual_size = end as u32;
             }
-        } else if id != TLS && old_end > start {
-            extents[id] = Some((output, start, old_end - start));
-        }
-        if id != TLS && end > out.size {
-            let (number, header) = headers
-                .sections
-                .iter()
-                .enumerate()
-                .find(|(_, h)| u64::from(h.rva) == out.rva)
-                .ok_or("ordered header is missing")?;
-            out.size = end;
-            image.write(header.at + 8, &(end as u32).to_le_bytes())?;
-            let next = updated.get_or_insert_with(|| headers.clone());
-            next.sections[number].virtual_size = end as u32;
+            if id == TLS {
+                extents[0] = extent;
+            } else if table == b".CRT" {
+                extents[1] = extent;
+            } else if let Some(extent) = extent {
+                named_extents.insert(table, extent);
+            }
+            rows[id].extend(table_rows);
         }
     }
     let groups = state.ordered.as_mut().unwrap();
@@ -371,6 +397,7 @@ pub fn project(
         }
     }
     groups.extents = extents;
+    groups.named_extents = named_extents;
     groups.projected =
         rows.into_iter().enumerate().filter(|(id, _)| active & (1 << id) != 0).flat_map(|(_, rows)| rows).collect();
     Ok(updated)
@@ -391,20 +418,25 @@ pub fn clear(
             continue;
         }
         for rows in [&groups.previous, &groups.projected] {
-            let selected: Vec<_> = rows.iter().filter(|r| group(&r.name) == Some(id)).collect();
-            let Some(first) = selected.first() else {
-                continue;
-            };
-            let out = &state.outputs[first.output as usize];
-            let header = headers
-                .sections
-                .iter()
-                .find(|h| u64::from(h.rva) == out.rva)
-                .ok_or("ordered output header is missing")?;
-            let start = selected.iter().map(|r| r.offset).min().unwrap();
-            let end = selected.iter().map(|r| r.offset + r.len).max().unwrap().min(u64::from(header.raw_size));
-            if header.raw_offset != 0 && start < end {
-                image.fill((out.file_off + start) as usize, (end - start) as usize, 0)?;
+            let mut tables: std::collections::BTreeMap<(u32, Vec<u8>), Vec<&Row>> = Default::default();
+            for row in rows.iter().filter(|r| group(&r.name) == Some(id)) {
+                tables.entry((row.output, namespace(&row.name).to_vec())).or_default().push(row);
+            }
+            for selected in tables.into_values() {
+                let Some(first) = selected.first() else {
+                    continue;
+                };
+                let out = &state.outputs[first.output as usize];
+                let header = headers
+                    .sections
+                    .iter()
+                    .find(|h| u64::from(h.rva) == out.rva)
+                    .ok_or("ordered output header is missing")?;
+                let start = selected.iter().map(|r| r.offset).min().unwrap();
+                let end = selected.iter().map(|r| r.offset + r.len).max().unwrap().min(u64::from(header.raw_size));
+                if header.raw_offset != 0 && start < end {
+                    image.fill((out.file_off + start) as usize, (end - start) as usize, 0)?;
+                }
             }
         }
     }

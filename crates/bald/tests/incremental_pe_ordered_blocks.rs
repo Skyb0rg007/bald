@@ -70,3 +70,52 @@ fn ordered_owner_blocks_survive_repeated_tls_and_callback_edits() {
         }
     }
 }
+
+#[test]
+fn merged_registries_reflow_independently_across_repeated_edits() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let fixed = t.cc_target("x86_64-pc-windows-msvc", "fixed.s", ".text\n.globl entry\nentry: ret\n.section .rdata,\"dr\"\n.quad 0x123456789abcdef0\n.section alpha$a,\"dr\"\n.long 0xaaaaaaaa\n.section alpha$z,\"dr\"\n.long 0xcccccccc\n.section beta$a,\"dr\"\n.long 0xdddddddd\n.section beta$m,\"dr\"\n.long 0xeeeeeeee\n.section beta$z,\"dr\"\n.long 0xffffffff\n");
+    for (generation, count) in [3, 1, 4, 2].into_iter().enumerate() {
+        let changed = t.cc_target(
+            "x86_64-pc-windows-msvc",
+            "changed.s",
+            &format!(".section alpha$m,\"dr\"\n{}", ".long 0xbbbbbbbb\n".repeat(count)),
+        );
+        let log = Command::new(bald_executable())
+            .args([
+                "--no-fork",
+                "--threads=1",
+                "--stats",
+                "/incremental",
+                "/opt:noref",
+                "/nodefaultlib",
+                "/entry:entry",
+                "/subsystem:console",
+                "/merge:alpha=.rdata",
+                "/merge:beta=.rdata",
+            ])
+            .arg(format!("/out:{}", t.path("warm.exe").display()))
+            .arg(&fixed)
+            .arg(&changed)
+            .env("BALD_CACHE", t.path("warm.cache"))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&log.stderr);
+        assert!(log.status.success(), "generation {generation}: {text}");
+        if generation > 0 {
+            assert!(text.contains("patch-link"), "generation {generation}: {text}");
+        }
+        let data = pe_section_bytes(&t.path("warm.exe"), b".rdata");
+        let alpha = [vec![0xaa; 4], vec![0xbb; count * 4], vec![0xcc; 4]].concat();
+        assert!(data.windows(alpha.len()).any(|w| w == alpha), "alpha generation {generation}");
+        let beta = [vec![0xdd; 4], vec![0xee; 4], vec![0xff; 4]].concat();
+        assert!(data.windows(beta.len()).any(|w| w == beta), "beta generation {generation}");
+        assert!(
+            data.windows(8).any(|w| w == 0x123456789abcdef0u64.to_le_bytes()),
+            "foreign data generation {generation}"
+        );
+    }
+}

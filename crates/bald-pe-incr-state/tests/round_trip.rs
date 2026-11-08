@@ -337,10 +337,10 @@ fn pseudo(owner: u32, output: u32, rva: u32, capacity: u32) -> Vec<u8> {
 fn pseudo_state_is_optional_checked_and_published_in_the_mutable_tail() {
     let mut state = fixture();
     let ordinary = state.encode();
-    assert_eq!(&ordinary[..8], b"BPEINC13");
+    assert_eq!(&ordinary[..8], b"BPEINC17");
     state.pseudo = Some(pseudo(0, 0, 0x1800, 3));
     let encoded = state.encode();
-    assert_eq!(&encoded[..8], b"BPEINC14");
+    assert_eq!(&encoded[..8], b"BPEINC18");
     assert_eq!(&encoded[8..ordinary.len() - 2], &ordinary[8..ordinary.len() - 2]);
     // The optional GUID mode and optional binding root terminate both tails.
     assert_eq!(&encoded[encoded.len() - 2..], &ordinary[ordinary.len() - 2..]);
@@ -366,7 +366,7 @@ fn pseudo_state_is_optional_checked_and_published_in_the_mutable_tail() {
     corrupt[ordinary.len() + 20] ^= 1;
     assert!(State::decode(&corrupt).is_none());
     let mut mislabeled = encoded;
-    mislabeled[..8].copy_from_slice(b"BPEINC13");
+    mislabeled[..8].copy_from_slice(b"BPEINC17");
     assert!(State::decode(&mislabeled).is_none());
     for magic in [
         b"BPEINC01",
@@ -379,6 +379,12 @@ fn pseudo_state_is_optional_checked_and_published_in_the_mutable_tail() {
         b"BPEINC08",
         b"BPEINC09",
         b"BPEINC10",
+        b"BPEINC11",
+        b"BPEINC12",
+        b"BPEINC13",
+        b"BPEINC14",
+        b"BPEINC15",
+        b"BPEINC16",
         b"BPEINCRT",
         b"BPEINCRU",
         b"BPEINCRV",

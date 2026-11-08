@@ -147,6 +147,9 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                                 .checked_sub(object.imports.len())
                                 .and_then(|ci| function_ids[oi].get(ci).copied().flatten())
                             && !literal.contains(&(1, index))
+                            && names[index as usize]
+                                .as_deref()
+                                .is_some_and(|old| old.strip_prefix("__wrap_") == Some(name))
                         {
                             names[index as usize] = Some(Cow::Borrowed(name));
                         }

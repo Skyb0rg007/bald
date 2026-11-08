@@ -3,7 +3,7 @@ mod ordinary;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};
 use bald_pe_incr_model::FIXED_RUN;
-use bald_pe_incr_ordered_state::{Owner, Proof, Row, group};
+use bald_pe_incr_ordered_state::{Owner, Proof, Row, tracked_group};
 use bald_pe_incr_refs::policy::fixed_position;
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;
@@ -22,8 +22,16 @@ fn exception_records(name: &[u8]) -> bool {
     name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata.")
 }
 
-pub fn record(objects: &[CoffObject<'_>], prepared: &Prepared<'_>, hot: &[bool]) -> (Runs, Proof<'static>) {
-    if !prepared.out_index.contains_key(b".tls".as_slice()) && !prepared.out_index.contains_key(b".CRT".as_slice()) {
+pub fn record(
+    objects: &[CoffObject<'_>],
+    prepared: &Prepared<'_>,
+    hot: &[bool],
+    registries: &[Vec<u8>],
+) -> (Runs, Proof<'static>) {
+    if registries.is_empty()
+        && !prepared.out_index.contains_key(b".tls".as_slice())
+        && !prepared.out_index.contains_key(b".CRT".as_slice())
+    {
         return (ordinary::runs(objects, prepared, hot), Proof::default());
     }
     let mut captured = objects
@@ -51,8 +59,7 @@ pub fn record(objects: &[CoffObject<'_>], prepared: &Prepared<'_>, hot: &[bool])
                 let fixed = fixed_position(name);
                 // Spare null entries have no source file to reload during reflow.
                 if object.name != "<incremental>"
-                    && (fixed || name == b".tls")
-                    && let Some(id) = group(name)
+                    && let Some(id) = tracked_group(name, registries)
                 {
                     present |= 1 << id;
                     capture.rows[id].push(Row {
@@ -108,7 +115,7 @@ pub fn record(objects: &[CoffObject<'_>], prepared: &Prepared<'_>, hot: &[bool])
                 let mut bytes: [Vec<u8>; 2] = std::array::from_fn(|_| Vec::new());
                 for (si, header) in object.sections.iter().enumerate() {
                     let name = object.section_name_at(si);
-                    if let Some(id) = group(name) {
+                    if let Some(id) = tracked_group(name, registries) {
                         raw_groups |= 1 << id;
                         bald_cache_codec::write_blob(&mut bytes[id], name);
                         let ordinal = if bald_pe_incr_model::keys::numbered(prepared.comdats[oi][si]) {

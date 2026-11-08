@@ -390,7 +390,7 @@ pub fn keeps(lazy: &LazyTable, entry: &QueueEntry<'_>, commons: &FxHashMap<usize
         && (keeps_seed(lazy, entry)
             || !entry.after_provider
                 && !entry.blocked
-                && entry.entry.definition_state(lazy) == Definition::Common
+                && entry.definition_state(lazy) == Definition::Common
                 && commons.get(&entry.entry.key()).is_some_and(|&input| input > entry.target()))
 }
 
@@ -403,9 +403,10 @@ pub fn commons<'link, T: ExtractionInput<'link>>(
     let lazy = worklist.lazy;
     let mut commons = FxHashMap::default();
     if !held.iter().any(|h| {
-        h.seed.queue.iter().any(|entry| {
-            !entry.after_provider && !entry.blocked && entry.entry.definition_state(lazy) == Definition::Common
-        })
+        h.seed
+            .queue
+            .iter()
+            .any(|entry| !entry.after_provider && !entry.blocked && entry.definition_state(lazy) == Definition::Common)
     }) {
         return commons;
     }

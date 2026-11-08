@@ -376,11 +376,6 @@ pub fn mini_weak_copies(mini: &Mini, object: usize) -> Vec<(String, bool)> {
 
 /// The names a changed object refers to without defining them.
 pub fn mini_refs(mini: &Mini, object: usize) -> (Vec<String>, Vec<String>) {
-    let live_symbols = mini.dead_strip.then(|| {
-        bald_macho_incr_live::imports::live_symbols(&mini.objects[object], |section| {
-            mini.placements.get(bald_macho_ids::AtomId::from_indices_unchecked(object, section)).is_some()
-        })
-    });
     let (mut refs, mut weak) = bald_macho_incr_live::imports::references(
         &mini.objects[object],
         |index| {
@@ -389,7 +384,7 @@ pub fn mini_refs(mini: &Mini, object: usize) -> (Vec<String>, Vec<String>) {
                 .then(|| String::from_utf8_lossy(mini.names.get(name)).into_owned())
         },
         true,
-        live_symbols.as_ref(),
+        None,
     );
     bald_macho_incr_refs::slots::objc_references(&mut refs, &mut weak, !selectors(mini, object).is_empty());
     (refs, weak)

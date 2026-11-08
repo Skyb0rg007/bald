@@ -249,7 +249,7 @@ impl<'tracking> Chosen<'tracking> {
     /// The archive map finds a regular strong definition already read.
     pub fn strong_before(&self, order: &ScanOrder, entry: EntryRef<'_>, visit: Visit) -> bool {
         self.strong_definers.get(&entry.key()).is_some_and(|&file| order.read(file) <= visit)
-            || self.shared_commons.before(order, entry.key(), visit)
+            || !order.is_lld() && self.shared_commons.before(order, entry.key(), visit)
     }
 
     /// Note that `input`, inside a group, defines the name with table key
