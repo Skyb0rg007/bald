@@ -545,3 +545,44 @@ fn lld_map_lists_an_ifunc_at_its_symtab_value() {
     let row = lld_row(&map, "ifn").unwrap_or_else(|| panic!("ifn missing:\n{map}"));
     assert_eq!(u64::from_str_radix(row[0], 16).unwrap(), value, "map and .symtab disagree on ifn:\n{map}");
 }
+
+/// Severity: wrong-output / rejection (ld.lld `--print-memory-usage` and
+/// MEMORY overflow checking).
+/// Reference: LLD 23 removes empty synthetic sections before assigning
+/// addresses, so they spend no MEMORY region: with a static TLS access
+/// (`tv@tpoff`) and the orphan `.tdata`/`.tbss` after a 100-byte NOLOAD
+/// `.ccm`, `CCM` ends at 0x1000006c and LLD prints `CCM: 108 B`; a region of
+/// exactly 108 bytes links.
+/// Repro: `ld.lld -T m.ld -o a.out t.o --print-memory-usage` (script below).
+/// bald writes the same layout (no `.got` in the output) but prints
+/// `CCM: 112 B`, and with `LENGTH = 108` fails: "section `.got' will not
+/// fit in region `CCM' ... overflowed by 4 bytes".
+/// Offending code: the MEMORY region cursor
+/// (crates/bald-layout-script-regions/src/lib.rs `RegionChecks::place` /
+/// `assigned`), which advances for an empty `.got` that the output later
+/// drops (its 8-byte alignment pads the cursor from 0x6c to 0x70).
+#[test]
+fn lld_memory_regions_do_not_spend_space_on_an_empty_got() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    case.assemble(
+        "t",
+        ".globl _start\n_start: mov %fs:0, %rax\nmov tv@tpoff(%rax), %eax\nret\n\
+         .section .tdata,\"awT\",@progbits\n.globl tv\ntv: .long 1\n.section .tbss,\"awT\",@nobits\n.zero 4\n",
+    );
+    let script = "MEMORY { FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 64K\n\
+                  RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 20K\n\
+                  CCM (rw) : ORIGIN = 0x10000000, LENGTH = @SIZE@ }\n\
+                  SECTIONS { .text : { *(.text*) } > FLASH\n\
+                  .data : { *(.data*) } > RAM AT > FLASH\n\
+                  .bss : { *(.bss*) *(COMMON) } > RAM\n\
+                  .ccm (NOLOAD) : { . += 100; } > CCM }\n";
+    case.write("big.ld", &script.replace("@SIZE@", "1M"));
+    let usage = case.ok("ld.lld", &["-T", "big.ld", "-o", "a.out", "t.o", "--print-memory-usage"]);
+    let ccm = usage.lines().find(|line| line.trim_start().starts_with("CCM:")).unwrap_or_default();
+    assert!(ccm.contains(" 108 B"), "CCM usage should be 108 B:\n{usage}");
+    case.write("exact.ld", &script.replace("@SIZE@", "108"));
+    case.ok("ld.lld", &["-T", "exact.ld", "-o", "b.out", "t.o"]);
+}
