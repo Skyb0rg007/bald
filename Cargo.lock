@@ -7440,9 +7440,12 @@ version = "1.0.0"
 dependencies = [
  "bald-args-diagnostics",
  "bald-elf-reports",
+ "bald-elf-types",
  "bald-input-origin",
  "bald-input-storage",
  "bald-input-types",
+ "bald-lto-abi",
+ "bald-lto-resolution",
  "bald-resolve-extract-types",
  "bald-resolve-scan-order",
  "rustc-hash",

@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 pub fn script_symbols(
     claimed: &[ClaimedFile<'_>],
     plan: Option<&Plan>,
-    (positions, redefined): (Option<&[usize]>, &FxHashSet<&[u8]>),
+    positions: Option<&[usize]>,
 ) -> Vec<(Vec<u8>, usize, bool)> {
     let Some(plan) = plan.filter(|plan| !plan.lld && !plan.provides.is_empty()) else {
         return Vec::new();
@@ -19,23 +19,16 @@ pub fn script_symbols(
     claimed
         .iter()
         .flat_map(|file| {
-            file.symbols
-                .iter()
-                .filter(|symbol| {
-                    names.contains(symbol.name.as_slice())
-                        && (matches!(symbol.kind, LDPK_UNDEF | LDPK_WEAKUNDEF)
-                            || !redefined.contains(symbol.name.as_slice()))
-                })
-                .map(|symbol| {
-                    (
-                        symbol.name.clone(),
-                        positions
-                            .and_then(|positions| positions.get(file.position.index))
-                            .copied()
-                            .unwrap_or(file.position.index),
-                        matches!(symbol.kind, LDPK_UNDEF | LDPK_WEAKUNDEF),
-                    )
-                })
+            file.symbols.iter().filter(|symbol| names.contains(symbol.name.as_slice())).map(|symbol| {
+                (
+                    symbol.name.clone(),
+                    positions
+                        .and_then(|positions| positions.get(file.position.index))
+                        .copied()
+                        .unwrap_or(file.position.index),
+                    matches!(symbol.kind, LDPK_UNDEF | LDPK_WEAKUNDEF),
+                )
+            })
         })
         .collect()
 }

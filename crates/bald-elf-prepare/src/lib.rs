@@ -315,11 +315,20 @@ pub fn prepare_link_expanded<'link>(
         }
     };
     trace.emit();
-    let lto_definitions = if provide_names.is_empty() {
+    let mut lto_definitions: Vec<&[u8]> = if provide_names.is_empty() {
         Vec::new()
     } else {
         lto_objects.version_definitions().iter().copied().filter(|name| provide_names.contains(name)).collect()
     };
+    if let Some(metadata) = &lto_objects.metadata {
+        lto_definitions.extend(
+            metadata
+                .script_symbols
+                .iter()
+                .filter(|(_, _, reference)| !reference)
+                .map(|(name, _, _)| input_context.storage().retain(name.clone()).as_slice()),
+        );
+    }
     let ir_references = bald_elf_provide_facts::positional::ir_references(
         &provides,
         lto_objects.metadata.as_ref().map_or(&[], |metadata| metadata.script_symbols.as_slice()),
