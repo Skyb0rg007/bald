@@ -17,8 +17,17 @@ pub struct MapLayout<'a, 'link> {
     pub script: Option<&'a bald_script_sections::Sections>,
 }
 
-pub fn render_map(files: &[input::FileRef], resolution: &Resolution, layout: MapLayout<'_, '_>, lld: bool) -> Vec<u8> {
-    if lld { lld::render(files, resolution, layout) } else { gnu::render(files, resolution, layout) }
+pub fn render_map(
+    files: &[input::FileRef],
+    resolution: &Resolution,
+    layout: MapLayout<'_, '_>,
+    (lld, demangle): (bool, bool),
+) -> Vec<u8> {
+    if lld {
+        lld::render(files, resolution, layout, demangle)
+    } else {
+        gnu::render(files, resolution, layout, demangle)
+    }
 }
 
 /// The value `.symtab` gives a global, which GNU ld's map lists: an IFUNC's
@@ -123,4 +132,15 @@ fn extra_symbols<'a>(
             Some(ExtraSymbol { output: address_output(layout, value)?, value, size, align, file, name: global.name })
         })
         .collect()
+}
+
+/// Map names follow the same personality-specific spelling as diagnostics.
+fn symbol_name<'n>(name: &'n [u8], demangle: bool, lld: bool) -> std::borrow::Cow<'n, [u8]> {
+    if demangle {
+        let demangled = if lld { bald_demangle::llvm(name) } else { bald_demangle::gnu(name) };
+        if let Some(text) = demangled {
+            return std::borrow::Cow::Owned(text.into_bytes());
+        }
+    }
+    std::borrow::Cow::Borrowed(name)
 }

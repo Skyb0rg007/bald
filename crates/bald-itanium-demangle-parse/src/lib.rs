@@ -453,9 +453,10 @@ impl<'a> Parser<'a> {
             return None;
         };
         if self.llvm && !matches!(self.tree.kind(ret), Kind::Ctor | Kind::Dtor) {
-            self.last_name = Some(match self.tree.kind(ret) {
-                Kind::UnnamedType | Kind::Lambda => self.static_name(Kind::Name, ""),
-                _ => ret,
+            self.last_name = Some(if matches!(self.tree.kind(ret), Kind::UnnamedType | Kind::Lambda) {
+                self.static_name(Kind::Name, "")
+            } else {
+                ret
             });
         }
         if let Some(module) = module {

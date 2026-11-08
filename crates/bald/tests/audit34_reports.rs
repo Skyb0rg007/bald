@@ -409,6 +409,9 @@ fn maps_demangle_symbol_names_by_default() {
         case.ok(linker, &["-shared", "-o", "a.so", "v.o", "-Map", "a.map"]);
         let map = case.read("a.map");
         assert!(map.contains("bar(int)") && !map.contains("_Z3bari"), "{linker}: map not demangled:\n{map}");
+        case.ok(linker, &["-shared", "-o", "a.so", "v.o", "-Map", "a.map", "--no-demangle"]);
+        let map = case.read("a.map");
+        assert!(map.contains("_Z3bari") && !map.contains("bar(int)"), "{linker}: --no-demangle ignored:\n{map}");
     }
 }
 

@@ -2388,6 +2388,7 @@ dependencies = [
 name = "bald-elf-map"
 version = "1.0.0"
 dependencies = [
+ "bald-demangle",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-merge-types",

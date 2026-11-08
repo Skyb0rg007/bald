@@ -139,11 +139,13 @@ impl<'a> ExprParser for Parser<'a> {
         }
         // At statement start the name is a complete wildcard/filename token.
         // Preserve the existing compound-operator path when it is not followed by '='.
-        if raw != b"=" && bald_script_parse_selectors::assignment_boundaries(self) && self.peek() == Some(b'=') {
-            if let Some(a) = self.assign_rest(raw.into(), false, false)? {
-                self.assignment_end()?;
-                return Ok(SecCommand::Assign(a));
-            }
+        if raw != b"="
+            && bald_script_parse_selectors::assignment_boundaries(self)
+            && self.peek() == Some(b'=')
+            && let Some(a) = self.assign_rest(raw.into(), false, false)?
+        {
+            self.assignment_end()?;
+            return Ok(SecCommand::Assign(a));
         }
         if raw == b"=" {
             return Err("an assignment requires a symbol name".into());

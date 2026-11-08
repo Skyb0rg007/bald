@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub type Remap<'a> = Box<dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync + 'a>;
+type TraceInputs<'a> = Mutex<Vec<(bald_input_origin::Source<'a>, bool)>>;
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
     opened: OpenedInputs<'a>,
@@ -39,7 +40,7 @@ pub struct InputContext<'a> {
     record_dependencies: bool,
     archive_reports: Option<Box<bald_input_cache_notes::archives::Archives>>,
     report_names: bool,
-    trace_inputs: Option<Box<Mutex<Vec<(bald_input_origin::Source<'a>, bool)>>>>,
+    trace_inputs: Option<Box<TraceInputs<'a>>>,
     /// Script search paths in source order, also used for DT_NEEDED entries.
     search_dirs: Mutex<Vec<(u32, usize, PathBuf)>>,
     native_sources: bald_input_cache_notes::native_paths::Registry,

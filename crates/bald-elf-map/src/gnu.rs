@@ -1,11 +1,11 @@
 //! GNU ld's map rows, consumed by firmware memory and image-size tools.
-use crate::{MapLayout, contribution, extra_symbols, symtab_value};
+use crate::{MapLayout, contribution, extra_symbols, symbol_name, symtab_value};
 use bald_elf_types::{EM_ARM, STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_resolve_types::{Definition, Resolution};
 use std::io::Write;
 
-pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, '_>) -> Vec<u8> {
+pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, '_>, demangle: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let elf32 = files.first().is_some_and(|file| file.elf32);
     let width = if elf32 { 10 } else { 18 };
@@ -97,8 +97,11 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             out.push(b'\n');
         }
         for &(address, name) in &symbols[id.index()] {
-            let _ =
-                writeln!(out, "                {address:#0width$x}                {}", String::from_utf8_lossy(name));
+            let _ = writeln!(
+                out,
+                "                {address:#0width$x}                {}",
+                String::from_utf8_lossy(&symbol_name(name, demangle, false))
+            );
         }
         for extra in extras.iter().filter(|extra| extra.output == id) {
             let _ = writeln!(
@@ -112,7 +115,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
                 out,
                 "                {:#0width$x}                {}",
                 extra.value,
-                String::from_utf8_lossy(extra.name)
+                String::from_utf8_lossy(&symbol_name(extra.name, demangle, false))
             );
         }
         out.push(b'\n');
@@ -125,7 +128,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
                 out,
                 "                {:#0width$x}                {}",
                 global.value.resolved_value(),
-                String::from_utf8_lossy(global.name)
+                String::from_utf8_lossy(&symbol_name(global.name, demangle, false))
             );
         }
     }

@@ -1,4 +1,4 @@
-use crate::{MapLayout, contribution, extra_symbols, symtab_value};
+use crate::{MapLayout, contribution, extra_symbols, symbol_name, symtab_value};
 use bald_elf_types::{STT_FILE, STT_SECTION, STT_TLS};
 use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_resolve_types::{Definition, Resolution};
@@ -19,7 +19,7 @@ struct SymbolRow<'a> {
     name: &'a [u8],
 }
 
-pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, '_>) -> Vec<u8> {
+pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, '_>, demangle: bool) -> Vec<u8> {
     let width = if files.first().is_some_and(|file| file.elf32) { 8 } else { 16 };
     let mut positions = vec![usize::MAX; layout.outsecs.len()];
     for (position, &section) in layout.order.iter().enumerate() {
@@ -107,7 +107,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
                     1,
                 );
                 out.extend_from_slice(b"                ");
-                out.extend_from_slice(symbol.name);
+                out.extend_from_slice(&symbol_name(symbol.name, demangle, true));
                 out.push(b'\n');
                 symbol_index += 1;
             }
@@ -124,7 +124,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             }
             prefix(&mut out, width, extra.value, extra.value, extra.size, 1);
             out.extend_from_slice(b"                ");
-            out.extend_from_slice(extra.name);
+            out.extend_from_slice(&symbol_name(extra.name, demangle, true));
             out.push(b'\n');
         }
     }
@@ -133,7 +133,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             let Some(global) = resolution.lookup(assign.name.as_bytes()) else { continue };
             prefix(&mut out, width, global.value.resolved_value(), global.value.resolved_value(), 0, 1);
             out.extend_from_slice(b"                ");
-            out.extend_from_slice(global.name);
+            out.extend_from_slice(&symbol_name(global.name, demangle, true));
             out.push(b'\n');
         }
     }

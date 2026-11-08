@@ -109,7 +109,7 @@ pub fn classify(
             // defined it.
             let unbound_weak = matches!(global.def, Definition::Dynamic { weak: true, .. })
                 && effective.get(&global_index).is_some_and(|metadata| metadata.source.dso().is_none());
-            if unbound_weak && global.name.contains(&b'@') {
+            if (unbound_weak || matches!(global.def, Definition::WeakUndef)) && global.name.contains(&b'@') {
                 bail!("undefined symbol: {} (no needed library provides it)", String::from_utf8_lossy(global.name));
             }
             if !policy.lld

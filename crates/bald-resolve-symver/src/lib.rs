@@ -233,8 +233,8 @@ pub fn fold_versions<'link>(
             && plain.is_some_and(|index| {
                 let global = &globals[index.index()];
                 let position = plain_positions.get(&index).copied();
-                !same_symbol(global.def, def)
-                    && position.is_some_and(|before| order(def).is_some_and(|after| before < after.0))
+                (same_symbol(global.def, def)
+                    || position.is_some_and(|before| order(def).is_some_and(|after| before < after.0)))
                     && version_script.is_some_and(|script| match script.classify(&name[..at]) {
                         None => true,
                         Some(bald_version_script::ExportVersion::Node(node)) => {
@@ -382,7 +382,16 @@ pub fn fold_versions<'link>(
                 let global = &mut globals[index.index()];
                 // A plain definition that is the versioned symbol itself
                 // folds into it, as in lld: only foo@@V is exported.
-                let mut folds = global.rank == RANK_UNDEF || same_symbol(global.def, def);
+                let same = same_symbol(global.def, def);
+                if !lld_duplicates && alias.len() == at && same && !allow_multiple_definitions {
+                    bald_args_diagnostics::report_duplicate(
+                        duplicate_warnings,
+                        errors,
+                        format!("multiple definition of `{}`", String::from_utf8_lossy(alias)),
+                        false,
+                    );
+                }
+                let mut folds = global.rank == RANK_UNDEF || same;
                 // Another plain definition is a second definition of foo,
                 // which foo@@V is: strong beats weak, the first of two weak
                 // ones wins, and two strong ones are a duplicate (GNU ld and

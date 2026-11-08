@@ -112,6 +112,22 @@ fn apply(
     if shared && !native_tls && !libraries.iter().any(|library| library.has_tls_definitions) {
         return Ok(());
     }
+    // Only actual default-version definitions need the extra single-@ key.
+    // Ordinary objects skip both the name scan and auxiliary allocation.
+    let versioned = !shared && files.iter().any(|file| file.versioned_globals);
+    let mut default_names = FxHashMap::default();
+    if versioned {
+        for (index, global) in resolution.globals.iter().enumerate() {
+            if let Definition::Section(origin) = global.def
+                && files[origin.file.index()].versioned_globals
+                && let Some(at) = global.name.windows(2).position(|pair| pair == b"@@")
+            {
+                let mut name = global.name.to_vec();
+                name.remove(at);
+                default_names.insert(name, GlobalId::from_usize_unchecked(index));
+            }
+        }
+    }
     let (mut cache, regular) = if shared {
         (Vec::new(), false)
     } else {
@@ -125,6 +141,7 @@ fn apply(
                     Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
                 )
             },
+            versioned.then_some(&default_names),
         )
     };
     // Most DSO-heavy links only import these names. The lookup already proves

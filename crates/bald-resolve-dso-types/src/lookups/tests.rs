@@ -85,6 +85,7 @@ fn one_and_two_workers_keep_definition_reference_and_needed_slots() {
                             lookup(name)
                         },
                         native,
+                        None,
                     );
                     assert_eq!(found, expected);
                     assert_eq!(regular, expected.iter().copied().flatten().any(native));

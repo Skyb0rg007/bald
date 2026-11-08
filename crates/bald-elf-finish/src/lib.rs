@@ -614,7 +614,7 @@ pub fn finish_link_expanded<'link>(
                     regions: &[],
                     script: args.elf.script.script_sections.as_deref(),
                 },
-                args.elf.linking.ld_lld,
+                (args.elf.linking.ld_lld, diagnostics.demangles()),
             ));
             if let Some(path) = args.common.map_file.as_deref() {
                 bald_output_io::write_artifact(path, &map, output_transaction)

@@ -230,7 +230,14 @@ pub fn check<'link>(checks: PostLayoutChecks<'_, 'link>, layout: PostLayoutView<
         post_layout.no_cross_refs,
         layout.segments.first().map_or(0, |segment| segment.vaddr),
     )?;
-    write_map(files, resolution, layout.map, post_layout.map, output_transaction, &cross_reference)
+    write_map(
+        files,
+        resolution,
+        layout.map,
+        (post_layout.map, post_layout.symbol_uses.demangle),
+        output_transaction,
+        &cross_reference,
+    )
 }
 
 /// Only an explicit PHDRS table can suppress an otherwise present TLS segment.
@@ -690,7 +697,7 @@ fn write_map(
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,
     layout: MapLayout<'_, '_>,
-    options: MapOptions<'_>,
+    (options, demangle): (MapOptions<'_>, bool),
     output_transaction: &OutputTransaction,
     cross_reference: &[u8],
 ) -> Result<()> {
@@ -700,7 +707,9 @@ fn write_map(
         }
         return Ok(());
     }
-    let map = [options.archive_members, &render_map(files, resolution, layout, options.lld), cross_reference].concat();
+    let map =
+        [options.archive_members, &render_map(files, resolution, layout, (options.lld, demangle)), cross_reference]
+            .concat();
     if let Some(path) = options.path {
         bald_output_io::write_artifact(path, &map, output_transaction)
             .with_context(|| format!("cannot write map file {}", path.display()))?;
