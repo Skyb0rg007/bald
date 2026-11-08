@@ -415,3 +415,60 @@ fn llvm_member_prefix_and_friend_positions() {
         assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
     }
 }
+
+/// Severity: wrong-output (GNU, malformed input).
+/// Reference: libiberty's `tl` (braced initializer) and `sr` productions
+/// ignore a `cplus_demangle_type` failure and go on untyped:
+/// `_Z1fIiEvDTtlFELi1EEE` is `void f<int>(decltype ({1}))` and
+/// `_Z1fIiEDTsrFE1xEv` is `decltype (x) f<int>()`.
+/// Repro: bald rejects both.
+/// Offending function: `tl` / `sr` parsing in crates/bald-itanium-demangle-expr/src/expr.rs.
+#[test]
+fn gnu_initializer_and_scope_types_are_optional() {
+    for (name, expected) in [
+        ("_Z1fIiEvDTtlFELi1EEE", "void f<int>(decltype ({1}))"),
+        ("_Z1fIiEvDTtlTEE", "void f<int>(decltype ({}))"),
+        ("_Z1fIiEDTsrFE1xEv", "decltype (x) f<int>()"),
+        ("_Z1fIiEDTclsrF3stdE7declvalIT_EEEv", "decltype ((declval<int>)()) f<int>()"),
+    ] {
+        assert_eq!(demangle(name.as_bytes()).as_deref(), Some(expected), "{name}");
+    }
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM wraps a template argument that carries an explicit
+/// template-parameter declaration (`Tp Tn m J...E`, `Tp Ty J...E`) in a
+/// `TemplateParamQualifiedArg`, so a later expansion of that parameter finds
+/// no pack and prints `X...`. GCC's libstdc++ `std::pair` piecewise
+/// constructor ends `std::_Index_tuple<0ul>, std::_Index_tuple<...>)` in LLD 23.
+/// Repro: bald expands the pack (`std::_Index_tuple<>`, `A<int, char>`).
+/// Offending function: template-argument binding for `Tp` declarations in
+/// LLVM mode (crates/bald-itanium-demangle-parse/src/lib.rs, -print).
+#[test]
+fn llvm_declared_pack_arguments_do_not_expand() {
+    llvm_cases(&[
+        ("_Z1fITpTyJicEEvDpT_", "void f<int, char>(int, char...)"),
+        ("_Z1fITpTyJicEEv1AIJDpT_EE", "void f<int, char>(A<int, char...>)"),
+        ("_Z1fITpTyJEEv1AIJDpT_EE", "void f<>(A<...>)"),
+        ("_Z1fITpTniJLi1ELi2EEEv1AIJXspT_EEE", "void f<1, 2>(A<1, 2...>)"),
+        ("_Z1fITpTyJicEEvDTsZT_E", "void f<int, char>(decltype(sizeof...(int, char...)))"),
+        (
+            "_ZNSt4pairIKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt6vectorISt10shared_ptrISt7variantIJiS5_EEESaISB_EEEC2IJOS5_EJLm0EEJETpTnmJEEERSt5tupleIJDpT_EERSH_IJDpT1_EESt12_Index_tupleIJXspT0_EEESQ_IJXspT2_EEE",
+            "std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const, std::vector<std::shared_ptr<std::variant<int, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>>, std::allocator<std::shared_ptr<std::variant<int, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>>>>>::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>&&, 0ul>(std::tuple<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>&&>&, std::tuple<>&, std::_Index_tuple<0ul>, std::_Index_tuple<...>)",
+        ),
+    ]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's `sr <unresolved-type>` only takes a template
+/// parameter, decltype or substitution (or a simple id); a pointer or
+/// function type such as `srPi1x` leaves the name mangled.
+/// Repro: bald prints `decltype(int*::x) f<int>()`.
+/// Offending function: unresolved-name parsing in LLVM mode
+/// (crates/bald-itanium-demangle-expr/src/expr.rs).
+#[test]
+fn llvm_scope_resolution_types_are_restricted() {
+    for name in ["_Z1fIiEDTsrPi1xEv", "_Z1fIiEDTsrFvvE1xEv"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
