@@ -10,7 +10,10 @@ use std::process::{Command, Output};
 
 use bald_test_support_base::elf_tools::available;
 
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
+fn gnu_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
+}
 
 fn run_ok(command: &mut Command, what: &str) -> Output {
     let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
@@ -39,7 +42,13 @@ fn ld_dir(dir: &Path, name: &str, target: &Path) -> PathBuf {
 /// Run `exe`; returns (exit code or -signal, stdout).
 fn run_program(exe: &Path) -> (i32, String) {
     use std::os::unix::process::ExitStatusExt;
-    let out = Command::new(exe).output().expect("run program");
+    let out = match Command::new(exe).output() {
+        Err(error) if error.raw_os_error() == Some(8) && available("qemu-i386") => {
+            Command::new("qemu-i386").arg(exe).output()
+        }
+        result => result,
+    }
+    .expect("run program");
     let code = out.status.code().unwrap_or_else(|| -out.status.signal().unwrap_or(0));
     (code, String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -70,7 +79,7 @@ fn run_program(exe: &Path) -> (i32, String) {
 /// `-no-pie`, bald's output runs.
 #[test]
 fn gnu_i386_non_pic_eh_frame_relocations_in_a_pie_do_not_overrun_rel_plt() {
-    if !available("g++") || !Path::new(GNU_LD).exists() {
+    if !available("g++") || !gnu_ld().exists() {
         eprintln!("skipping: g++ or GNU ld 2.44 missing");
         return;
     }
@@ -103,7 +112,7 @@ fn gnu_i386_non_pic_eh_frame_relocations_in_a_pie_do_not_overrun_rel_plt() {
             return;
         }
     }
-    let reference_dir = ld_dir(&dir, "ref", Path::new(GNU_LD));
+    let reference_dir = ld_dir(&dir, "ref", &gnu_ld());
     let bald_dir = ld_dir(&dir, "bald", &bald_test_support_base::bald_executable());
     let mut results = Vec::new();
     for (name, bin) in [("ref", &reference_dir), ("bald", &bald_dir)] {

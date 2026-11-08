@@ -33,7 +33,7 @@ pub fn trim(
                 )
                 .is_none()
             {
-                unused += 24;
+                unused += info.metadata.arch.reloc_entry_size();
             } else {
                 retained = true;
             }
