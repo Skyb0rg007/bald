@@ -546,7 +546,10 @@ impl<'a> Lto<'a> {
                     let visible = opts.relocatable()
                         || opts.export_all
                         || resolution.visible.contains(name)
-                        || ((opts.export_dynamic || (opts.shared() && kind == 0x300)) && public)
+                        // An IR declaration is not a regular-object reference.
+                        // Export policy belongs to definitions, whose hidden
+                        // visibility must survive public IR declarations.
+                        || (defined && (opts.export_dynamic || (opts.shared() && kind == 0x300)) && public)
                         || opts.wrap.iter().any(|wrapped| {
                             name == wrapped
                                 || name == format!("__real_{wrapped}")
@@ -556,7 +559,7 @@ impl<'a> Lto<'a> {
                         | (u8::from(visible) << 1)
                         | (u8::from(prevailing && (!opts.pic() || opts.symbolic)) << 2)
                         | (u8::from(opts.wrap.contains(name)) << 3)
-                        | (u8::from(opts.export_dynamic && public) << 4);
+                        | (u8::from(defined && opts.export_dynamic && public) << 4);
                     resolutions.insert(name, bits);
                 }
                 worker_modules.push(bald_llvm_lto_types::Module { identifier: &compiler_names[i], bytes, resolutions });

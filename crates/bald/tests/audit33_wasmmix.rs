@@ -298,6 +298,18 @@ fn lld_shared_lto_bitcode_reference_does_not_keep_a_hidden_definition_global() {
         let reference = names(&link(true, &[&main, &other]));
         assert_eq!(reference, ["__wasm_call_ctors", "go"], "{lto}");
         assert_eq!(names(&link(false, &[&main, &other])), reference, "{lto}: side-module exports");
+        let native = wasm_compile(
+            dir,
+            "native-use",
+            &format!("{pr}extern const char *greeting;\nvoid other(void) {{ pr(greeting); }}\n"),
+            &["-O2", "-fPIC"],
+        );
+        let reference = names(&link(true, &[&main, &native]));
+        assert!(
+            reference.iter().any(|name| name == "__wasm_apply_data_relocs"),
+            "{lto}: a native reference needs storage"
+        );
+        assert_eq!(names(&link(false, &[&main, &native])), reference, "{lto}: preserve native-visible data");
 
         let main = wasm_compile(
             dir,
