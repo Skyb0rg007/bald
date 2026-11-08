@@ -357,8 +357,10 @@ fn ppc64_elfv1_opd_is_relro_ahead_of_the_got() {
 
 /// Severity: wrong-output (low).
 ///
-/// GNU ld's ARM `.plt` (lazy PLT0 + 12-byte entries) has `sh_addralign` 4.
-/// bald gives it 16 (LLD's value) in the GNU personality too.
+/// GNU ld's `.plt` has `sh_addralign` 4 on ARM, s390x, m68k and SH-4.
+/// bald gives every target's `.plt` 16 (`let payload_alignment = 16;` in
+/// `crates/bald-layout-dyn-plt/src/lib.rs`), LLD's value, in the GNU
+/// personality too.
 ///
 /// Repro: `bl f` to a shared library's `f`, `ld -m armelf_linux_eabi`.
 #[test]
@@ -383,6 +385,51 @@ fn riscv_pie_without_plt_has_no_got_plt() {
     case.ld(&["-pie", &obj, "-o", "out"]);
     let names: Vec<String> = case.sections("out").into_iter().map(|s| s.name).collect();
     assert!(!names.iter().any(|n| n == ".got.plt"), "{names:?}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// On targets whose GNU script names `.sdata` after `.data`/`.data1`
+/// (elf32ppclinux, elf64loongarch, shlelf_linux), a writable orphan goes
+/// after `.data` (`ldelf_place_orphan`'s `.data` anchor) and so before
+/// `.sdata`: inputs `.sdata`, `.wfoo`, `.data` give `.data .wfoo .sdata`.
+/// bald's `small_rank` (`crates/bald-layout-default-names/src/lib.rs`)
+/// gives `.sdata` the rank of an ordinary writable orphan on these
+/// targets, so input order decides: `.data .sdata .wfoo`.
+#[test]
+fn writable_orphan_goes_between_data_and_sdata() {
+    let case = Case::new();
+    let obj = case.asm(
+        "powerpc-linux-gnu",
+        "a",
+        ".section .sdata,\"aw\",@progbits\n.byte 2\n.section .wfoo,\"aw\",@progbits\n.byte 9\n\
+         .text\n.globl _start\n_start: nop\n.data\n.byte 4\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let wfoo = case.section("out", ".wfoo").addr;
+    let sdata = case.section("out", ".sdata").addr;
+    assert!(wfoo < sdata, ".wfoo {wfoo:#x} .sdata {sdata:#x}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// `ldelf_place_orphan` sends every orphan without SEC_LOAD (any
+/// SHT_NOBITS section, writable or not) to the `.bss` anchor, so a
+/// read-only NOBITS orphan `.rbss` lands after `.bss` in the RW segment.
+/// bald places it with the read-only data, ahead of `.data`/`.bss`.
+#[test]
+fn read_only_nobits_orphan_follows_bss() {
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-linux-gnu",
+        "a",
+        ".section .rbss,\"a\",@nobits\n.zero 16\n.text\n.globl _start\n_start: nop\n\
+         .data\n.byte 2\n.bss\n.zero 4\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let rbss = case.section("out", ".rbss").addr;
+    let bss = case.section("out", ".bss").addr;
+    assert!(rbss > bss, ".rbss {rbss:#x} .bss {bss:#x}");
 }
 
 #[test]
