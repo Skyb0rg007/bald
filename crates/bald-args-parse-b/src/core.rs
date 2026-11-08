@@ -65,6 +65,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             diagnostics.silence();
         }
         "--verbose" => state.elf_link.verbose = true,
+        // GNU ld's lexsup.c alias of --verbose, in every emulation.
+        "--dll-verbose" if !state.common.lld => state.elf_link.verbose = true,
         s if s.starts_with("--verbose=") => state.elf_link.verbose = true,
         "--gc-keep-exported" => state.elf_link.gc_keep_exported = true,
         "--ignore-unresolved-symbol" => state.elf_link.ignore_unresolved.push(next(arg)?.to_string()),

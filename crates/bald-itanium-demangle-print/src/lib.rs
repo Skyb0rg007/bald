@@ -412,6 +412,10 @@ impl<'t, 'a> Printer<'t, 'a> {
                     self.c(b'}');
                 }
             }
+            Kind::Friend if self.llvm => {
+                self.s("friend ");
+                self.comp(node.left);
+            }
             Kind::Friend => {
                 self.comp(node.left);
                 self.s("[friend]");

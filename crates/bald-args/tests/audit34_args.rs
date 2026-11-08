@@ -1,0 +1,147 @@
+//! Audit 34 (ARGS): GNU ld 2.42 option spellings and abbreviations that
+//! bald's GNU personality decides differently.
+use bald_args::parse_with_diagnostics_and_program;
+use bald_args_common::InputKind;
+use bald_args_diagnostics::Diagnostics;
+use bald_args_elf::SortCommon;
+use bald_args_types::Args;
+use std::ffi::OsStr;
+use std::ops::ControlFlow;
+
+fn parsed<'a>(program: &str, argv: &[&'a str]) -> Result<Args<'a>, String> {
+    match parse_with_diagnostics_and_program(&Diagnostics::default(), argv.iter().copied(), Some(OsStr::new(program))) {
+        Ok(ControlFlow::Continue(args)) => Ok(args),
+        Ok(ControlFlow::Break(_)) => panic!("unexpected print request"),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn files(args: &Args<'_>) -> Vec<String> {
+    args.common
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            InputKind::File(path) => Some(path.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Severity: wrong-output (a valid GNU ld command line is rejected).
+/// Reference: GNU ld's lexsup.c lists `sort_common` (no argument) as an alias
+/// of `--sort-common`; `ld --sort_common a.o` and `ld -sort_common a.o` link
+/// (checked with GNU ld 2.42, x86_64 and aarch64 builds).
+/// Repro: `bald --sort_common a.o` -> "unknown flag: --sort_common".
+/// Offender: bald-args-parse-a/src/elf.rs handle(), whose `--sort-common` arm
+/// lacks the underscore spelling that bald-args-spelling's table resolves to.
+#[test]
+fn a34_args_01_sort_common_underscore_alias() {
+    for spelling in ["--sort_common", "-sort_common", "--sort_comm"] {
+        let args = parsed("ld", &[spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
+        assert_eq!(args.elf.linking.sort_common, SortCommon::Descending, "{spelling}");
+    }
+}
+
+/// Severity: wrong-output (a valid GNU ld command line is rejected).
+/// Reference: GNU ld's lexsup.c lists `noinhibit_exec` as an alias of
+/// `--noinhibit-exec`; `ld --noinhibit_exec a.o` links (GNU ld 2.42).
+/// Repro: `bald --noinhibit_exec a.o` -> "unknown flag: --noinhibit_exec".
+/// Offender: bald-args-parse-a/src/elf.rs handle(), `--noinhibit-exec` arm.
+#[test]
+fn a34_args_02_noinhibit_exec_underscore_alias() {
+    for spelling in ["--noinhibit_exec", "-noinhibit_exec", "--noinhibit_e"] {
+        let args = parsed("ld", &[spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
+        assert!(args.elf.linking.noinhibit_exec, "{spelling}");
+    }
+}
+
+/// Severity: wrong-output (a valid GNU ld command line is rejected).
+/// Reference: GNU ld's lexsup.c lists `dll-verbose` as an alias of
+/// `--verbose` (OPTION_VERBOSE) in every emulation; `ld --dll-verbose a.o`
+/// links and prints the verbose report (GNU ld 2.42, x86_64 and aarch64).
+/// Repro: `bald --dll-verbose a.o` -> "unknown flag: --dll-verbose".
+/// Offender: bald-args-parse-b/src/core.rs, whose `--verbose` arm lacks it.
+#[test]
+fn a34_args_03_dll_verbose_alias() {
+    for spelling in ["--dll-verbose", "-dll-verbose", "--dll-v"] {
+        let args = parsed("ld", &[spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
+        assert!(args.elf.linking.verbose, "{spelling}");
+    }
+}
+
+/// Severity: wrong-output (an input is misread / a valid command rejected).
+/// Reference: GNU ld's lexsup.c declares `flto-partition` and `fuse-ld` as
+/// OPTION_IGNORE with a *required* argument, so getopt consumes a separate
+/// value: `ld -flto-partition one a.o` and `ld --fuse-ld bfd a.o` link
+/// (GNU ld 2.42).
+/// Repro: `bald -flto-partition one a.o` reads `one` as an input file;
+/// `bald --fuse-ld bfd a.o` and `bald --flto-partition one a.o` report
+/// "unknown flag".
+/// Offender: bald-args-parse-b/src/compat.rs handle() ignores every
+/// `-flto*` spelling without consuming a value, and nothing handles the
+/// double-dash separated forms (bald-args-spelling folds them to one dash
+/// only when the value is attached with `=`).
+#[test]
+fn a34_args_04_ignored_options_consume_their_separate_value() {
+    for argv in [
+        ["-flto-partition", "one", "a.o"],
+        ["--flto-partition", "one", "a.o"],
+        ["--fuse-ld", "bfd", "a.o"],
+        ["-fuse-ld", "bfd", "a.o"],
+    ] {
+        let args = parsed("ld", &argv).unwrap_or_else(|error| panic!("{argv:?}: {error}"));
+        assert_eq!(files(&args), ["a.o"], "{argv:?}");
+    }
+}
+
+/// Severity: wrong-output (an ambiguous abbreviation is accepted).
+/// Reference: GNU ld parses its one-or-two-dash table with
+/// getopt_long_only, and glibc treats *any* second partial match as
+/// ambiguous in long_only mode, even when both entries name the same option.
+/// `noinhibit-exec` and `noinhibit_exec` are both in that table, so
+/// `ld --noinhibit a.o` and `ld -noinh a.o` fail with "unrecognized option"
+/// (GNU ld 2.42).
+/// Repro: `bald --noinhibit a.o` links with --noinhibit-exec.
+/// Offender: bald-args-spelling/src/lib.rs gnu_abbreviation_iter(), which
+/// collapses matches of one identity in the first (long_only) pass too.
+#[test]
+fn a34_args_05_long_only_abbreviations_of_aliases_are_ambiguous() {
+    for spelling in ["--noinhibit", "-noinhibit", "--noinh", "-noi"] {
+        let error = parsed("ld", &[spelling, "a.o"]).err().unwrap_or_else(|| panic!("{spelling} accepted"));
+        assert!(error.contains("ambiguous") || error.contains("unknown"), "{spelling}: {error}");
+    }
+}
+
+/// Severity: wrong-output (a valid abbreviation is rejected).
+/// Reference: only GNU ld's riscv emulation adds `--no-relax-gp`; on
+/// x86_64 and aarch64 `--no-rel`/`--no-rela` uniquely abbreviate
+/// `--no-relax` (`ld -m elf_x86_64 --no-rela a.o` and
+/// `aarch64-linux-gnu-ld --no-rela a.o` link, GNU ld 2.42).
+/// Repro: `bald -m elf_x86_64 --no-rela a.o` -> "option `--no-rela` is
+/// ambiguous".
+/// Offender: bald-args-spelling's GNU table (gnu-options.txt) unions the
+/// riscv emulation's long options into abbreviation matching for every
+/// emulation, even an explicit non-riscv `-m`.
+#[test]
+fn a34_args_06_riscv_only_option_does_not_make_x86_abbreviation_ambiguous() {
+    for spelling in ["--no-rela", "--no-rel"] {
+        let args =
+            parsed("ld", &["-m", "elf_x86_64", spelling, "a.o"]).unwrap_or_else(|error| panic!("{spelling}: {error}"));
+        assert!(!args.elf.optimization.relax, "{spelling}");
+    }
+}
+
+/// Severity: wrong-output (a valid GNU ld ELF command line is rejected).
+/// Reference: `--force-exe-suffix` is a generic lexsup.c option, accepted
+/// (and without effect) by GNU ld's ELF emulations: `aarch64-linux-gnu-ld
+/// --force-exe-suffix s.o` links (GNU ld 2.42, an ELF-only build).
+/// Repro: `bald --force-exe-suffix a.o` -> "unknown flag: --force-exe-suffix
+/// (a PE/COFF option)".
+/// Offender: bald-args-parse-b/src/pe.rs handle() records it as
+/// `gnu_pe_option`, which bald-driver-reports turns into that error for an
+/// ELF link.
+#[test]
+fn a34_args_07_force_exe_suffix_is_not_pe_only() {
+    let args = parsed("ld", &["--force-exe-suffix", "a.o"]).unwrap();
+    assert_eq!(args.pe.gnu_pe_option, None);
+}
