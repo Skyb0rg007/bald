@@ -102,7 +102,7 @@ fn scan_gcc_lto_symbols<'link>(
     Some(retain_plugin_summary(storage, name_hash_keys, symbols.len(), symbols.into_iter()))
 }
 
-/// Plugin IR definitions can satisfy GNU's archive upgrade of a COMMON,
+/// GCC plugin IR definitions can satisfy GNU's archive upgrade of a COMMON,
 /// including weak and common rows whose plugin table has no native ELF type.
 pub fn retain_plugin_summary<'link>(
     storage: &'link LinkStorage,
@@ -123,6 +123,16 @@ pub fn retain_ir_summary<'link>(
     retain_plugin_summary(storage, keys, count, symbols)
 }
 
+/// LLVM references keep IR chronology without GCC's COMMON-upgrade policy.
+pub fn retain_llvm_summary<'link>(
+    storage: &'link LinkStorage,
+    keys: &NameHashKeys,
+    count: usize,
+    symbols: impl Iterator<Item = LazySym<'link>>,
+) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
+    retain_summary_flags(storage, keys, count, symbols, GsymMeta::PLUGIN_IR_SOURCE)
+}
+
 /// LLVM bitcode's IR symbol table as an archive summary, as lld reads it to
 /// decide which bitcode members to extract. Bitcode without a table this
 /// reader understands yields `None`, so selection fails closed.
@@ -135,7 +145,7 @@ fn scan_bitcode_symbols<'link>(
     if dependencies {
         storage.note_dependent_libraries();
     }
-    let summary = retain_plugin_summary(
+    let summary = retain_llvm_summary(
         storage,
         name_hash_keys,
         symbols.len(),

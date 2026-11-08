@@ -153,7 +153,10 @@ fn lld_mingw_wrap_extracts_the_real_member_before_the_wrapper_member() {
     assert_eq!(got, want, "constructor order of the extracted members (bald vs LLD 23)");
 }
 
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
+fn gnu_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
+}
 
 /// A `-B` directory whose `ld`/`ld.bfd` run `linker`.
 fn gnu_dir(t: &P, name: &str, linker: &Path) -> PathBuf {
@@ -184,8 +187,8 @@ fn gnu_dir(t: &P, name: &str, linker: &Path) -> PathBuf {
 /// wrap rename).
 #[test]
 fn gnu_lto_wrapped_ir_reference_keeps_the_as_needed_wrapper_library() {
-    if !has("gcc") || !Path::new(GNU_LD).is_file() {
-        eprintln!("skipping: gcc or {GNU_LD} unavailable");
+    if !has("gcc") || !gnu_ld().is_file() {
+        eprintln!("skipping: gcc or GNU ld 2.44 unavailable");
         return;
     }
     let t = P::new();
@@ -204,7 +207,7 @@ fn gnu_lto_wrapped_ir_reference_keeps_the_as_needed_wrapper_library() {
     let gcc = |args: &[&str]| run(Command::new("gcc").current_dir(t.path("")).args(args).env("BALD_CACHE", "0"));
     gcc(&["-O2", "-flto", "-c", "m.c", "a.c"]);
     gcc(&["-fPIC", "-shared", "-o", "libw.so", "w.c"]);
-    let reference = gnu_dir(&t, "ref-bin", Path::new(GNU_LD));
+    let reference = gnu_dir(&t, "ref-bin", &gnu_ld());
     let bald = gnu_dir(&t, "bald-bin", &bald_executable());
     let link = |dir: &Path, out: &str| {
         gcc(&[

@@ -17,7 +17,22 @@ use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placeme
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::LinkWarning;
 use bald_merge_eligibility::is_mergeable;
+#[inline(always)]
 pub(super) fn bin<'link, const COMMON: bool>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
+    discarded: &[Option<Vec<bool>>],
+    opts: BinOptions<'_>,
+    deletions: &Deletions,
+) -> Result<BinCore<'link>> {
+    // Ordinary serial links have no routing branch in the section loop.
+    if opts.fragment.is_some() {
+        bin_impl::<COMMON, true>(storage, files, discarded, opts, deletions)
+    } else {
+        bin_impl::<COMMON, false>(storage, files, discarded, opts, deletions)
+    }
+}
+fn bin_impl<'link, const COMMON: bool, const ROUTING: bool>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
@@ -135,12 +150,16 @@ pub(super) fn bin<'link, const COMMON: bool>(
             if script_place == Some(bald_script_sections::Place::Discard) {
                 continue;
             }
-            let ordered = script_place
-                .is_none()
-                .then(|| {
-                    bald_layout_input_placement::ordering_fragment_name(opts.fragment, obj, in_name, shdr.sh_flags)
-                })
-                .flatten();
+            let ordered = if ROUTING {
+                script_place
+                    .is_none()
+                    .then(|| {
+                        bald_layout_input_placement::ordering_fragment_name(opts.fragment, obj, in_name, shdr.sh_flags)
+                    })
+                    .flatten()
+            } else {
+                None
+            };
             if !relocatable
                 && ordered.is_none()
                 && naming.merge_sections

@@ -742,54 +742,9 @@ pub fn local_exec_error(name: fn(u32) -> String, obj: &ObjectFile, rtype: u32, s
 }
 
 /// Direct addresses of locally bound IFUNCs use a canonical IPLT in LLD.
+#[inline]
 pub fn canonical_ifunc_address(machine: u16, kind: u32) -> bool {
-    use bald_elf_types::{
-        EM_X86_64, R_X86_64_8, R_X86_64_16, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_GOTOFF64, R_X86_64_PC8,
-        R_X86_64_PC16, R_X86_64_PC32, R_X86_64_PC64,
-    };
-    if machine == bald_elf_types::EM_386 {
-        return matches!(
-            kind,
-            bald_elf_types::R_386_32
-                | bald_elf_types::R_386_PC32
-                | bald_elf_types::R_386_GOTOFF
-                | bald_elf_types::R_386_PC16
-                | bald_elf_types::R_386_PC8
-        );
-    }
-    if machine == bald_elf_types::EM_RISCV {
-        const R_RISCV_RVC_LUI: u32 = 46;
-        return matches!(
-            kind,
-            bald_elf_types::R_RISCV_HI20
-                | R_RISCV_RVC_LUI
-                | bald_elf_types::R_RISCV_LO12_I
-                | bald_elf_types::R_RISCV_LO12_S
-                | bald_elf_types::R_RISCV_PCREL_HI20
-                | bald_elf_types::R_RISCV_32_PCREL
-                | bald_elf_types::R_RISCV_32
-                | bald_elf_types::R_RISCV_64
-        );
-    }
-    if machine == bald_elf_types::EM_AARCH64 {
-        // Direct ABS/PREL, ADR, MOVW and low-address fields; CALL26/JUMP26
-        // alone keep the resolver's IFUNC symbol.
-        return matches!(kind, 257..=280 | 284..=293 | 299);
-    }
-    machine == EM_X86_64
-        && matches!(
-            kind,
-            R_X86_64_64
-                | R_X86_64_PC32
-                | R_X86_64_PC64
-                | R_X86_64_GOTOFF64
-                | R_X86_64_32
-                | R_X86_64_32S
-                | R_X86_64_16
-                | R_X86_64_8
-                | R_X86_64_PC16
-                | R_X86_64_PC8
-        )
+    bald_reloc_ifunc_address::is_direct(machine, kind)
 }
 
 #[cold]

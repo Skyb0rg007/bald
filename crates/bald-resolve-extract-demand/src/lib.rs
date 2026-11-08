@@ -3,6 +3,10 @@ use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
 use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
+use bald_resolve_demand_preparation as preparation;
+use bald_resolve_demand_state::candidates::Candidates;
+use bald_resolve_demand_state::catalog::Names;
+use bald_resolve_demand_state::{FirstSeen, PluginRescan};
 use bald_resolve_extract_types::demand::{Kind as DemandKind, group_limit, plugin_references, settled_shared};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
@@ -10,10 +14,6 @@ use bald_resolve_types::name_confirm;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
-mod preparation;
-use bald_resolve_demand_state::candidates::Candidates;
-use bald_resolve_demand_state::catalog::Names;
-use bald_resolve_demand_state::{FirstSeen, PluginRescan};
 /// Whether ascending `libraries` are needed given the inputs `live` now.
 pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
@@ -119,7 +119,7 @@ pub struct DemandScan {
     plugin_rescan: Option<Arc<PluginRescan>>,
 }
 pub struct DemandCatalog {
-    names: Arc<Names>,
+    interest: Interest,
     libraries: Arc<Vec<usize>>,
     slots: Arc<Vec<Vec<usize>>>,
 }
@@ -144,15 +144,24 @@ impl DemandCatalog {
             }
         }
         let limit = group_limit(files, *self.libraries.last()?);
-        Some(DemandScan::empty(
-            Interest { names: self.names, renames: FxHashMap::default() },
-            self.slots,
-            self.libraries,
-            limit,
-        ))
+        Some(DemandScan::empty(self.interest, self.slots, self.libraries, limit))
     }
 }
 impl DemandScan {
+    /// Configure original wrapped IR references before recording first-read facts.
+    pub fn with_renames(cache: &mut Option<Self>, keys: &NameHashKeys, renames: &bald_resolve_types::WrapRenames<'_>) {
+        if renames.is_empty() {
+            return;
+        }
+        let scan = cache.get_or_insert_with(|| {
+            let (interest, slots) = Interest::new(keys, &[], true);
+            Self::empty(interest, Arc::new(slots), Arc::new(Vec::new()), 0)
+        });
+        scan.interest.renames = renames
+            .iter()
+            .map(|(from, to)| ((name_confirm(keys, from), from.len()), (name_confirm(keys, to), to.len())))
+            .collect();
+    }
     pub fn omit_ir_reference(&mut self, keys: &NameHashKeys, name: &[u8]) {
         if let Some(slot) = self.interest.names.find(name_confirm(keys, name), name.len())
             && let Some(at) = Arc::make_mut(&mut self.seen).plugin_reference.get_mut(slot)
@@ -189,11 +198,7 @@ impl DemandScan {
             .is_some_and(|slot| self.seen.replaced_ir(slot, library, end))
     }
     pub fn catalog(&self) -> DemandCatalog {
-        DemandCatalog {
-            names: self.interest.names.clone(),
-            libraries: self.libraries.clone(),
-            slots: self.slots.clone(),
-        }
+        DemandCatalog { interest: self.interest.clone(), libraries: self.libraries.clone(), slots: self.slots.clone() }
     }
     #[cold]
     pub fn for_group_libraries<'link, T: ExtractionInput<'link>>(
@@ -365,7 +370,7 @@ impl DemandScan {
         Self {
             asked: self.asked.clone(),
             libraries: self.libraries.clone(),
-            interest: Interest { names: self.interest.names.clone(), renames: FxHashMap::default() },
+            interest: self.interest.clone(),
             slots: self.slots.clone(),
             seen,
             scanned: vec![false; self.scanned.len()],

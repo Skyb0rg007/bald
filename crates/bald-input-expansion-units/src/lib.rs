@@ -118,6 +118,7 @@ pub fn binary_input<'link>(
     let path = path.name(storage);
     let object = parse_object(storage, path, obj)?;
     object.origin = object.origin.with_rank(rank);
+    object.name_flags = object.name_flags.with_binary_root(!input_context.lld());
     Ok(RawGroup::One(RawInput::Object(object), obj.len() as u64))
 }
 

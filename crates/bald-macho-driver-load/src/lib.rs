@@ -523,11 +523,9 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
                 }
             }
             LoadedInput::ObjcArchive(objects, members) => {
-                for object in objects {
-                    note(object.data);
-                }
-                for member in members {
-                    note(member_data(member));
+                for (index, data) in objects.iter().map(|o| o.data).chain(members.iter().map(member_data)).enumerate() {
+                    let address = data.as_ptr() as usize;
+                    order.entry(address).or_insert((position, index));
                 }
             }
             LoadedInput::Dylib(_, _, _, data) => note(data),

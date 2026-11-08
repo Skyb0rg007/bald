@@ -3,6 +3,7 @@ pub mod settings;
 #[cfg(test)]
 mod tests;
 mod weak;
+use bald_macho_driver_archive::lto::{Symbols as LtoModuleSymbols, select as select_lto_members};
 
 use anyhow::{Context, Result};
 use bald_input_load::{InputContext, mmap_input};
@@ -72,8 +73,7 @@ pub fn run_lto<'link>(
     let lto = Session::open_with_options(&library, &backend)?;
     mmap_input(input_context, lto.runtime().image())?;
     // Cache category metadata only for ObjC in this immutable arena/libLTO session.
-    let mut objc_members: Option<Box<FxHashMap<(usize, usize), bool>>> =
-        request.options.objc_load.then(Default::default);
+    let mut objc_members: Option<Box<FxHashMap<(usize, usize), u8>>> = request.options.objc_load.then(Default::default);
     let mut native_visible = FxHashSet::default();
     loop {
         select_bitcode_archive_members(state, roots, &lto, objc_members.as_deref_mut(), request, dylib_exports)?;
@@ -274,7 +274,7 @@ fn select_bitcode_archive_members<'link>(
     state: &mut LoadedState<'link>,
     roots: &[&[u8]],
     lto: &Session,
-    objc: Option<&mut FxHashMap<(usize, usize), bool>>,
+    objc: Option<&mut FxHashMap<(usize, usize), u8>>,
     request: &LoadRequest<'_, '_>,
     dylib_exports: &mut DylibExports<'link, '_>,
 ) -> Result<()> {
@@ -338,6 +338,44 @@ fn select_bitcode_archive_members<'link>(
                 .collect::<Result<_>>()?,
         });
     }
+    let force_objc = objc.is_some();
+    let forced = if let Some(cache) = objc {
+        symbols
+            .iter()
+            .take(bitcode_count)
+            .zip(&state.bitcode_members)
+            .map(|(symbols, (_, module))| {
+                let bytes = module.bytes();
+                let key = (bytes.as_ptr() as usize, bytes.len());
+                if let Some(&forced) = cache.get(&key) {
+                    return Ok(forced);
+                }
+                let class = symbols.defined.iter().any(|&name| names[name].starts_with(b"_OBJC_CLASS_$_"));
+                let forced = if class {
+                    2
+                } else {
+                    u8::from(match lto.has_objc_category(bytes)? {
+                        Some(category) => category,
+                        None => bald_llvm_irsymtab::bitstream::has_objc_category(bytes)?,
+                    })
+                };
+                cache.insert(key, forced);
+                Ok(forced)
+            })
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    let forced = if force_objc { [forced, vec![0; symbols.len() - bitcode_count]].concat() } else { forced };
+    if force_objc {
+        let priorities = state
+            .bitcode_members
+            .iter()
+            .zip(&forced)
+            .map(|((_, module), &rank)| (module.bytes().as_ptr() as usize, rank == 2))
+            .collect();
+        bald_macho_driver_archive::lto::classes_first(state, priorities);
+    }
     // Resolve native/IR providers together to retain cross-archive precedence.
     let exports = if state.dylibs.is_empty() {
         FxHashMap::default()
@@ -377,45 +415,24 @@ fn select_bitcode_archive_members<'link>(
             }
         }
     }
-    let force_objc = objc.is_some();
-    let forced = if let Some(cache) = objc {
-        symbols
-            .iter()
-            .take(bitcode_count)
-            .zip(&state.bitcode_members)
-            .map(|(symbols, (_, module))| {
-                let bytes = module.bytes();
-                let key = (bytes.as_ptr() as usize, bytes.len());
-                if let Some(&forced) = cache.get(&key) {
-                    return Ok(forced);
-                }
-                let class = symbols.defined.iter().any(|&name| names[name].starts_with(b"_OBJC_CLASS_$_"));
-                let forced = class
-                    || match lto.has_objc_category(bytes)? {
-                        Some(category) => category,
-                        None => bald_llvm_irsymtab::bitstream::has_objc_category(bytes)?,
-                    };
-                cache.insert(key, forced);
-                Ok(forced)
-            })
-            .collect::<Result<Vec<_>>>()?
-    } else {
-        Vec::new()
-    };
-    let forced = if force_objc { [forced, vec![false; symbols.len() - bitcode_count]].concat() } else { forced };
     positions.sort_unstable();
     let selected = if force_objc {
         select_lto_members::<true, _>(&symbols, &positions, &forced, &providers, &mut live)
     } else {
         select_lto_members::<false, _>(&symbols, &positions, &forced, &providers, &mut live)
     };
+    let mut selected_ir = Vec::new();
     for ((name, input), &selected) in std::mem::take(&mut state.bitcode_members).into_iter().zip(&selected) {
         if selected {
-            state.bitcode.push(input);
+            selected_ir.push(input);
         } else {
             state.bitcode_members.push((name, input));
         }
     }
+    if force_objc {
+        selected_ir.sort_by_key(|module| position(module.bytes()));
+    }
+    state.bitcode.extend(selected_ir);
     let mut native = Vec::new();
     for (index, (member, &selected)) in
         std::mem::take(&mut state.archive_members).into_iter().zip(&selected[bitcode_count..]).enumerate()
@@ -442,57 +459,6 @@ fn select_bitcode_archive_members<'link>(
     Ok(())
 }
 
-// Specialize force-load policy so ordinary scans avoid per-member ObjC checks.
-fn select_lto_members<const OBJC: bool, S: std::hash::BuildHasher + Default>(
-    symbols: &[LtoModuleSymbols],
-    positions: &[((usize, usize), usize)],
-    forced: &[bool],
-    providers: &FxHashMap<NameId, usize>,
-    live: &mut bald_archive_providers::SymbolState<NameId, S>,
-) -> Vec<bool> {
-    let mut selected = vec![false; symbols.len()];
-    loop {
-        let mut progress = false;
-        let mut start = 0;
-        while start < positions.len() {
-            let end = start + positions[start..].partition_point(|&(position, _)| position.0 == positions[start].0.0);
-            // Force categories in this archive before considering any lazy member.
-            for force in [true, false] {
-                if force && !OBJC {
-                    continue;
-                }
-                for &(_, index) in &positions[start..end] {
-                    let symbols = &symbols[index];
-                    if selected[index]
-                        || if force {
-                            !forced[index]
-                        } else {
-                            !symbols.defined.iter().any(|name| {
-                                providers.get(name) == Some(&index)
-                                    && live.references().contains(name)
-                                    && !live.is_defined(name)
-                            })
-                        }
-                    {
-                        continue;
-                    }
-                    selected[index] = true;
-                    progress = true;
-                    live.add_definitions(symbols.defined.iter().copied());
-                    for &name in &symbols.undefined {
-                        live.reference(name);
-                    }
-                }
-            }
-            start = end;
-        }
-        if !progress {
-            break;
-        }
-    }
-    selected
-}
-
 struct LtoPreserveSet {
     names: NameTable<'static>,
     ids: Vec<NameId>,
@@ -502,12 +468,6 @@ impl LtoPreserveSet {
     fn iter(&self) -> impl Iterator<Item = &[u8]> {
         self.ids.iter().map(|&id| self.names.get(id))
     }
-}
-
-#[derive(Default)]
-struct LtoModuleSymbols {
-    defined: Vec<NameId>,
-    undefined: Vec<NameId>,
 }
 
 fn intern_lto_module_symbols(

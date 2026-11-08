@@ -5,6 +5,7 @@ use bald_pe_extract_types::{ExportRoots, ExtractionCache, ParsedCoff};
 pub mod auto_import;
 pub mod import_wrap;
 pub mod stdcall;
+pub mod wrapping;
 
 /// Parse eager COFF objects and lazily extract the live members of every
 /// archive currently in the PE input list. Kept separate from `bald_pe_driver::link` so
