@@ -337,6 +337,9 @@ pub fn weak_folds(objects: &[MachoObject], names: &NameTable, object_names: &Obj
             }
             let atom = AtomId::from_indices_unchecked(oi, object.sym_sect[si].index());
             let name = object_names.get(InputSymbolId::from_indices_unchecked(oi, si));
+            if object.is_lto_weak_loser(si) {
+                independent[atom.section().index()] = true;
+            }
             if let Some((chosen, _)) = definitions[name.index()] {
                 if chosen == atom {
                     independent[atom.section().index()] = true;
