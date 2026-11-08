@@ -1,0 +1,88 @@
+# Output order policy
+
+Status: adopted 2026-11-08. This replaces exact byte identity with the pinned LLD 23
+(and GNU ld) as a requirement for bald's ELF output. Behaviour compatibility and
+determinism stay required.
+
+## Why
+
+Reproducing LLD's exact byte layout costs measurable link time, for orders that
+change nothing a program can observe:
+
+- Symbol-table insertion ranks (`bald-symbol-insertion`): about 4% of a Chrome
+  debug or release link. Skipping only the plan and replay measured -3.6% to -3.8%
+  on Chrome debug, Chrome release and ClickHouse release.
+- Archive extraction in LLD's depth-first order (`bald-resolve-extract-drain`,
+  `lld_order::settle`): 45-60 ms of mostly single-threaded work on Chrome release.
+- GOT, PLT and dynamic-relocation slots in first-reference order: this keeps the
+  relocation scan apart from GC marking, so live relocations are read twice.
+
+Order-free linkers can still be deterministic. Wild's output is byte-identical
+across runs and between 16 and 4 threads, as is bald's today.
+
+## Requirements
+
+1. **Behaviour is unchanged.** Which archive members load, which definition each
+   symbol binds to (weak, common, COMDAT, `--wrap`, versions, shared libraries),
+   visibility, relocation results and diagnostics follow the documented LLD and
+   GNU ld rules ([compatibility](compatibility.md)), in both personalities.
+2. **Runtime-visible orders keep their defined rules.** These are semantics, not
+   layout:
+   - `DT_NEEDED` order and shared-library search order;
+   - `.init_array`, `.fini_array`, `.preinit_array`, `.ctors` and `.dtors` order;
+   - IRELATIVE (ifunc resolver) order. Resolvers can call back into the program,
+     as `audit13_symrank.rs` shows, so the order needs a documented rule even
+     where it no longer comes from LLD's insertion ranks;
+   - symbol interposition and lookup order;
+   - section placement order within output sections. It sets code locality, and
+     `--symbol-ordering-file`, `--call-graph-ordering-file`, linker scripts and
+     `SHF_LINK_ORDER` refine it.
+3. **Output is deterministic.** The same inputs and options give the same bytes
+   whatever the thread count, scheduling or machine. Any parallel algorithm
+   places its results by a key that is a pure function of the inputs, never by
+   completion order.
+4. **Exact LLD byte layout is a non-goal.** Orders with no observable effect may
+   use any deterministic rule that is cheaper to compute:
+   - `.symtab` and `.dynsym` symbol order (subject to `.gnu.hash` constraints);
+   - GOT, PLT, `.got.plt` and IPLT slot numbering;
+   - dynamic-relocation order, except IRELATIVE;
+   - the placement order of extracted archive members, as long as requirement 1
+     decides which members load and requirement 2 decides section order where a
+     rule exists;
+   - merged-string pool order.
+
+   Size optimisations stay: ICF, string-fragment GC, CIE and `.eh_frame_hdr`
+   deduplication.
+
+## Verification
+
+- **Determinism tests:** every converted order gets a test that links the same
+  inputs at 1, 4 and the default thread count and compares bytes.
+- **Order-insensitive differential comparison** replaces byte comparison with LLD
+  23 wherever a converted order applies. It canonicalises both outputs, then
+  compares sections, contents after relocation, symbols with their values,
+  bindings and versions, dynamic tags and relocations as multisets, with the
+  runtime-visible orders of requirement 2 compared exactly. Building this tool
+  comes before converting any order, so the differential suite keeps its value.
+- Byte identity between bald builds (control against candidate) stays the gate
+  for performance work. A change that intentionally converts an order records
+  its new canonical rule here and rebases the suite's expectations.
+
+## Conversion order
+
+Each step lands separately, with its determinism test and a measurement.
+
+1. Order-insensitive comparison tooling.
+2. Symbol-table insertion order, replaced by file order. A documented IRELATIVE
+   rule comes first.
+3. GOT, PLT and dynamic-relocation slot order. This makes it possible to fuse the
+   relocation scan into GC marking, reading each live section's relocations once.
+4. Archive extraction order: an order-independent formulation of the documented
+   extraction rules, so members can be claimed in parallel. This is the most
+   delicate step, because extraction is partly semantics (requirement 1).
+
+## Notes for regression work
+
+Tests that assert one of LLD's cosmetic orders (requirement 4) should assert the
+underlying behaviour instead, or the canonical rule once it is recorded here.
+Tests of requirements 1-3 are unaffected.
