@@ -12,5 +12,10 @@ anyhow.workspace = true
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
 
+[dev-dependencies]
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-storage = { path = "../bald-input-storage" }
+tempfile.workspace = true
+
 [lints]
 workspace = true

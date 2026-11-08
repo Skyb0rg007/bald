@@ -785,8 +785,11 @@ dependencies = [
  "bald-binary-write",
  "bald-elf-arm",
  "bald-error",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-attrs",
+ "tempfile",
 ]
 
 [[package]]
@@ -5088,9 +5091,12 @@ dependencies = [
  "bald-binary-write",
  "bald-elf-types",
  "bald-error",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-records",
  "bald-riscv-isa-implications",
+ "tempfile",
 ]
 
 [[package]]
@@ -14174,8 +14180,11 @@ name = "bald-ppc32-attributes"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-attrs",
+ "tempfile",
 ]
 
 [[package]]
