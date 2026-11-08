@@ -98,11 +98,12 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
             byte if !lld
                 && depth == 0
                 && (!tag_byte(byte) || byte.is_ascii_digit())
-                && !matches!(byte, b'{' | b'}' | b';' | b'#')
+                && !matches!(byte, b'{' | b'}' | b';' | b'#' | b',')
+                && byte != b':'
                 && !(byte == b'/' && b.get(i + 1) == Some(&b'*'))
                 && !byte.is_ascii_whitespace() =>
             {
-                if IMPLICIT && byte != b':' {
+                if IMPLICIT {
                     return Err("invalid byte in assumed GNU version script");
                 }
                 i += 1;
@@ -128,7 +129,10 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                 }
                 i += 2;
             }
-            byte if !lld && implicit::WORD[byte as usize] == 0 && !matches!(byte, b'{' | b'}' | b';' | b':' | b'"') => {
+            byte if !lld
+                && implicit::WORD[byte as usize] == 0
+                && !matches!(byte, b'{' | b'}' | b';' | b':' | b',' | b'"') =>
+            {
                 if IMPLICIT {
                     return Err("invalid byte in assumed GNU version script");
                 }
