@@ -62,12 +62,10 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
             entries.sort_by_key(|entry| entry.2);
         }
     }
-    let mut cursors = FxHashMap::<&[u8], usize>::default();
+    let cursors = std::cell::RefCell::new(FxHashMap::<&[u8], (usize, bool)>::default());
     let has_provides = !lld && script.is_some_and(|s| s.symbol_assignments().any(|a| a.provide));
     let assigned: FxHashSet<&[u8]> =
         script.map(|s| s.symbols().into_iter().map(|(name, ..)| name).collect()).unwrap_or_default();
-    let queried = guards::queried(script);
-    let prior = std::cell::RefCell::new(FxHashSet::<Vec<u8>>::default());
     let read_expr = |expr: &Expr, position: usize, scan_position: usize| {
         let (position, scan_position) = if lld { (end, end) } else { (position, scan_position) };
         if !lld {
@@ -77,7 +75,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
                 .into_iter()
                 .map(|(name, mut guard)| {
                     if let Some(guard) = &mut guard {
-                        guards::freeze(guard, &prior.borrow());
+                        guards::freeze(guard, &|name| cursors.borrow().get(name).is_some_and(|(_, known)| *known));
                     }
                     Read { name: name.into(), guard, position, scan_position }
                 })
@@ -90,9 +88,10 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
             .map(|name| Read { guard: None, name: name.into(), position, scan_position })
             .collect::<Vec<_>>()
     };
-    let mut assignment = |a: &Assign, plan: &mut Plan| {
+    let assignment = |a: &Assign, plan: &mut Plan| {
         let (position, scan_position) = if let Some((&name, positions)) = definitions.get_key_value(a.name.as_bytes()) {
-            let cursor = cursors.entry(name).or_default();
+            let mut cursors = cursors.borrow_mut();
+            let cursor = &mut cursors.entry(name).or_default().0;
             let position = positions
                 .get(*cursor)
                 .map(|&(position, scan, _)| (position, scan))
@@ -115,8 +114,8 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
                 });
             }
             plan.reads.extend(reads);
-            if queried.contains(a.name.as_bytes()) {
-                prior.borrow_mut().insert(a.name.as_bytes().to_vec());
+            if !lld && let Some(&name) = assigned.get(a.name.as_bytes()) {
+                cursors.borrow_mut().entry(name).or_default().1 = true;
             }
         }
     };
