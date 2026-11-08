@@ -547,7 +547,7 @@ pub fn run<'link>(
         no_undefined: resolve.no_undefined,
         ignored: resolve.ignore_unresolved,
     };
-    check(diag, &resolution, files, resolve.lto_undefined, policy)?;
+    check(diag, &resolution, files, resolve.lto_undefined, gc.enabled.then_some(discarded.as_slice()), policy)?;
     let diagnostic_inputs = bald_resolve_run::UndefinedDiagnosticInputs {
         gc_sections: gc.enabled,
         pic: resolve.pic,
