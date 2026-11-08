@@ -5313,6 +5313,7 @@ dependencies = [
  "bald-output-io",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-decls",
  "bald-script-sections",
  "bald-symbol-pattern",
  "rustc-hash",

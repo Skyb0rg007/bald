@@ -7,7 +7,7 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 fn have(tool: &str) -> bool {
@@ -259,7 +259,10 @@ fn lld_ordering_file_entry_for_a_folded_function_orders_its_survivor() {
     assert_eq!(orders[1], orders[0], "text order: bald vs LLD 23");
 }
 
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
+fn gnu_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
+}
 
 /// Severity: rejection. Input: realistic-asm (a project-wide GNU ld 2.44
 /// `--section-ordering-file` that orders hot code and hot thread-local data,
@@ -275,7 +278,7 @@ const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 /// section (e.g. every `.rodata` input collected).
 #[test]
 fn gnu_section_ordering_fragment_may_name_an_empty_default_output_section() {
-    if !Path::new(GNU_LD).exists() || !have("gcc") || !have("nm") {
+    if !gnu_ld().exists() || !have("gcc") || !have("nm") {
         return;
     }
     let t = TestDir::new();
@@ -305,7 +308,7 @@ fn gnu_section_ordering_fragment_may_name_an_empty_default_output_section() {
     let ld = t.path("ld");
     std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
     let mut orders = Vec::new();
-    for (linker, output) in [(PathBuf::from(GNU_LD), "ref"), (ld, "bald")] {
+    for (linker, output) in [(gnu_ld(), "ref"), (ld, "bald")] {
         output_ok(
             Command::new(linker).current_dir(t.dir.path()).env("BALD_CACHE", "0").args([
                 "fo.o",
@@ -344,7 +347,7 @@ fn gnu_section_ordering_fragment_may_name_an_empty_default_output_section() {
 /// after `.data`) and the requested layout is not produced.
 #[test]
 fn gnu_section_ordering_fragment_captures_orphan_inputs() {
-    if !Path::new(GNU_LD).exists() || !have("gcc") || !have("readelf") {
+    if !gnu_ld().exists() || !have("gcc") || !have("readelf") {
         return;
     }
     let t = TestDir::new();
@@ -373,7 +376,7 @@ fn gnu_section_ordering_fragment_captures_orphan_inputs() {
     let ld = t.path("ld");
     std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
     let mut layouts = Vec::new();
-    for (linker, output) in [(PathBuf::from(GNU_LD), "ref"), (ld, "bald")] {
+    for (linker, output) in [(gnu_ld(), "ref"), (ld, "bald")] {
         output_ok(
             Command::new(linker).current_dir(t.dir.path()).env("BALD_CACHE", "0").args([
                 "fp.o",
