@@ -604,7 +604,7 @@ fn resource_inputs_merge_and_manifests_are_embedded() {
             format!("LANGUAGE 9,1\n{id} RCDATA {{ {value}, 2, 3 }}\n{name}_icon RCDATA {{ 7, 8, 9 }}\n"),
         )
         .unwrap();
-        run(Command::new("llvm-rc").arg("/fo").arg(t.path(&format!("{name}.res"))).arg(rc));
+        run(Command::new("llvm-rc").arg("/fo").arg(t.path(&format!("{name}.res"))).arg("--").arg(rc));
     }
     std::fs::write(t.path("ui.manifest"),r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo></assembly>"#).unwrap();
     std::fs::write(t.path("controls.manifest"),r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>"#).unwrap();
