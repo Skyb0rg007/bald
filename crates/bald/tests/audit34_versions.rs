@@ -193,3 +193,80 @@ fn gnu_executable_version_overrides_match_library_versions_the_gnu_way() {
     linked(&dir, "ld", &["m2.o", "l2.so", "-o", "m2.exe"]);
     assert_eq!(dynsym_names(&dir.join("m2.exe")), ["qux@@V3"], "GNU ld 2.42 exports the overriding default");
 }
+
+/// Severity: wrong-output (missing export that interposes), ld.lld mode.
+///
+/// Reference: LLD 23 `redirectSymbols` combines a shared library's
+/// non-default `dat@V1` with the output's own `dat` when the version script
+/// declares `V1` and that `dat` carries version `V1` (here from
+/// `.symver dat_d,dat@@V1`): the shared symbol resolves into the defined
+/// one, which marks it `exportDynamic`, so even a non-`-E` executable
+/// exports `dat@@V1`. Without a version script (no `V1` node) LLD exports
+/// nothing, as bald does.
+///
+/// Repro: `l.so` defines `dat@V1`; `m.o` defines `dat_d` spelled
+/// `dat@@V1`; `ld.lld m.o l.so --version-script` (`V1 { global: _start; };`
+/// or `V1 { global: _start; local: *; };`): LLD 23 `.dynsym` has `dat@@V1`;
+/// bald as `ld.lld` has none. (Related to A34-LTO-10, which is the same LLD
+/// combine for a *defined* `foo@V2`; here the `@V1` spelling is a shared
+/// library's.)
+///
+/// Offending code: ld.lld-mode version redirection
+/// (`crates/bald-resolve-symver/src/lib.rs` `fold_versions` combines only
+/// object-defined spellings; the shared-library side
+/// (`bald-layout-dyn-scan` export of DSO-overridden definitions) never sees
+/// `dat@V1` as the same symbol).
+#[test]
+fn lld_executable_default_version_absorbs_a_library_nondefault_spelling() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("lld-redirect-shared");
+    assemble(&dir, "l", ".text\n.globl dat_v1, other\ndat_v1:\n ret\nother:\n ret\n.symver dat_v1,dat@V1\n");
+    std::fs::write(dir.join("l.map"), "V1 {}; V3 { global: other; };\n").unwrap();
+    linked(&dir, "ld.lld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
+    assemble(&dir, "m", ".text\n.globl _start, dat_d\n_start:\n ret\ndat_d:\n ret\n.symver dat_d,dat@@V1\n");
+    // Without a version script there is no V1 node to redirect through.
+    linked(&dir, "ld.lld", &["m.o", "l.so", "-o", "plain.exe"]);
+    assert!(dynsym_names(&dir.join("plain.exe")).is_empty());
+    std::fs::write(dir.join("m.map"), "V1 { global: _start; };\n").unwrap();
+    linked(&dir, "ld.lld", &["m.o", "l.so", "--version-script=m.map", "-o", "m.exe"]);
+    assert_eq!(dynsym_names(&dir.join("m.exe")), ["dat@@V1"], "LLD 23 exports the redirected definition");
+}
+
+/// Severity: wrong-output (missing export), GNU mode.
+///
+/// Reference: GNU ld 2.42 `_bfd_elf_link_assign_sym_version` hides an
+/// explicitly versioned `name@V1` matched by `V1`'s `local:` patterns only
+/// when it is already dynamic *and* `--export-dynamic` is off. In an
+/// executable linked with `-E`, an exe definition `dat@V1` that overrides a
+/// shared library's `dat@V1` is dynamic from the start, so `local: *` in
+/// `V1` does not hide it and GNU exports `dat@V1`. bald hides it (it keeps
+/// the `-E` exemption for `-shared`, where it exports `dat@V1` as GNU does).
+///
+/// Repro: `l.so` defines `dat@V1`; `m.o` defines `dat_d` spelled `dat@V1`;
+/// `ld -E m.o l.so --version-script` (`V1 { global: _start; local: *; };`):
+/// GNU ld 2.42 `.dynsym` = `_start@@V1 dat@V1`; bald as `ld` = `_start@@V1`.
+///
+/// Offending code: GNU-mode version-script classification of explicitly
+/// versioned definitions in executables
+/// (`crates/bald-layout-dyn-scan/src/lib.rs`, the `!lld_exports &&
+/// symver.is_some() && !shared` arm uses `classify_full`, which applies the
+/// node's `local:` patterns without GNU's `export_dynamic` exemption).
+#[test]
+fn gnu_export_dynamic_keeps_a_versioned_override_matched_by_its_node_locals() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("gnu-e-local");
+    assemble(&dir, "l", ".text\n.globl dat_v1, other\ndat_v1:\n ret\nother:\n ret\n.symver dat_v1,dat@V1\n");
+    std::fs::write(dir.join("l.map"), "V1 {}; V3 { global: other; };\n").unwrap();
+    linked(&dir, "ld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
+    assemble(&dir, "m", ".text\n.globl _start, dat_d\n_start:\n ret\ndat_d:\n ret\n.symver dat_d,dat@V1\n");
+    std::fs::write(dir.join("m.map"), "V1 { global: _start; local: *; };\n").unwrap();
+    // -shared -E already keeps it, as GNU ld does.
+    linked(&dir, "ld", &["-shared", "-E", "m.o", "l.so", "--version-script=m.map", "-o", "m.so"]);
+    assert_eq!(dynsym_names(&dir.join("m.so")), ["_start@@V1", "dat@V1"]);
+    linked(&dir, "ld", &["-E", "m.o", "l.so", "--version-script=m.map", "-o", "m.exe"]);
+    assert_eq!(dynsym_names(&dir.join("m.exe")), ["_start@@V1", "dat@V1"], "GNU ld 2.42 keeps dat@V1 under -E");
+}
