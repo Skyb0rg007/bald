@@ -142,7 +142,7 @@ fn link_output<'a>(
             separate_debug_directory: opts.separate_debug_directory,
             guard_cf: opts.guard_cf,
             function_pad_min: opts.function_pad_min,
-            timestamp: opts.timestamp,
+            timestamp: if opts.gnu_ld { 0 } else { opts.timestamp },
             machine: opts.machine,
             section_alignment: opts.section_alignment,
             pdb_path: opts.pdb_path.as_deref(),
@@ -356,6 +356,7 @@ fn link_output<'a>(
         &symbols,
         &import_addresses,
         opts.image_base,
+        opts.gnu_ld.then_some(opts.timestamp),
         opts.replan.as_deref(),
     )?;
     let base_file = opts.base_file.then(|| {

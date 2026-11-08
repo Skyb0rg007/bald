@@ -47,7 +47,9 @@ fn insert_timestamp_stamps_the_export_directory_not_the_debug_directory() {
         eprintln!("skipping: MinGW gcc/objdump or llvm-readobj unavailable");
         return;
     }
-    if !Path::new(GNU_PE_LD).exists() {
+    let reference_ld = std::env::var_os("BALD_REFERENCE_GNU_PE_LD")
+        .map_or_else(|| std::path::PathBuf::from(GNU_PE_LD), std::path::PathBuf::from);
+    if !reference_ld.exists() {
         eprintln!("skipping: {GNU_PE_LD} unavailable");
         return;
     }
@@ -71,7 +73,7 @@ fn insert_timestamp_stamps_the_export_directory_not_the_debug_directory() {
             .env("BALD_CACHE", "0"));
         image
     };
-    let reference = stamps(&link(Path::new(GNU_PE_LD), "ref.dll"));
+    let reference = stamps(&link(&reference_ld, "ref.dll"));
     let bald = stamps(&link(&bald_executable(), "bald.dll"));
     assert_eq!(reference.0, "6553f100", "GNU ld export directory stamp: {reference:?}");
     assert_eq!(bald, reference, "(export directory stamp, debug directory stamp): bald vs GNU ld");
