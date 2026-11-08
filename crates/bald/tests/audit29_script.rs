@@ -76,6 +76,9 @@ impl Case {
             return Err(String::from_utf8_lossy(&result.stderr).into_owned());
         }
         let run = Command::new(&exe).current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).output().unwrap();
+        if !run.status.success() {
+            return Err(format!("{exe:?} exited {}: {}", run.status, String::from_utf8_lossy(&run.stderr)));
+        }
         Ok(String::from_utf8_lossy(&run.stdout).into_owned())
     }
 
@@ -319,13 +322,27 @@ fn gnu_self_defined_provide_after_a_library_and_an_object_takes_its_default() {
     case.gcc(&["-O1", "-c", "main.c", "sinks.c"]);
     case.gcc(&["-O1", "-fPIC", "-shared", "sink.c", "-o", "libsink.so", "-Wl,-soname,libsink.so"]);
     case.write("defaults.ld", "PROVIDE(log_sink = DEFINED(log_sink) ? log_sink : stderr_sink);\n");
-    let args = ["main.o", "libsink.so", "sinks.o", "defaults.ld", "-Wl,-rpath,$ORIGIN"];
-    assert_eq!(case.run("ref", &args).as_deref(), Ok("main\nstderr\n"), "GNU ld 2.44");
-    assert_eq!(
-        case.run("bald", &args).as_deref(),
-        Ok("main\nstderr\n"),
-        "DEFINED(log_sink) is false for a shared-library definition, so the PROVIDE takes stderr_sink"
+    case.write(
+        "insert.ld",
+        "SECTIONS { PROVIDE(log_sink = DEFINED(log_sink) ? log_sink : stderr_sink); } INSERT AFTER .text;\n",
     );
+    for inputs in [
+        vec!["main.o", "libsink.so", "sinks.o", "defaults.ld"],
+        vec!["main.o", "sinks.o", "libsink.so", "defaults.ld"],
+        vec!["defaults.ld", "main.o", "libsink.so", "sinks.o"],
+        vec!["main.o", "libsink.so", "sinks.o", "-Wl,-T,insert.ld"],
+    ] {
+        let mut args = inputs;
+        args.push("-Wl,-rpath,$ORIGIN");
+        assert_eq!(case.run("ref", &args).as_deref(), Ok("main\nstderr\n"), "GNU ld 2.44: {args:?}");
+        assert_eq!(case.run("bald", &args).as_deref(), Ok("main\nstderr\n"), "{args:?}");
+    }
+    // A preceding regular definition is still visible and suppresses the default.
+    case.write("native.c", "#include <stdio.h>\nvoid log_sink(void) { puts(\"native\"); }\n");
+    case.gcc(&["-O1", "-c", "native.c"]);
+    let args = ["main.o", "libsink.so", "sinks.o", "native.o", "defaults.ld", "-Wl,-rpath,$ORIGIN"];
+    assert_eq!(case.run("ref", &args).as_deref(), Ok("main\nnative\n"));
+    assert_eq!(case.run("bald", &args).as_deref(), Ok("main\nnative\n"));
 }
 
 /// Severity: rejection. Input: realistic script (two `INSERT` scripts that

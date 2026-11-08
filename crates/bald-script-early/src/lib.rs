@@ -374,14 +374,14 @@ pub fn with_dso_definitions(facts: Option<&Vec<Defined>>, definitions: &[(Vec<u8
     let facts = facts?;
     let mut completed: Option<Vec<Defined>> = None;
     for (index, fact) in facts.iter().enumerate().filter(|(_, fact)| fact.kind == FactKind::Defined && !fact.value) {
-        // An accepted self-default observes its pre-assignment value, not the
-        // dynamic definition which the script's own binding supersedes.
+        // A self-default observes its pre-assignment value even when opening
+        // demand was inactive and only final DSO demand selects the PROVIDE.
         if fact.assignment.is_some_and(|id| {
             let first = facts.partition_point(|f| (f.kind, f.assignment) < (FactKind::Provide, Some(id)));
             facts[first..]
                 .iter()
                 .take_while(|f| f.kind == FactKind::Provide && f.assignment == Some(id))
-                .any(|f| f.value && f.name == fact.name)
+                .any(|f| f.name == fact.name)
         }) {
             continue;
         }

@@ -291,13 +291,13 @@ impl BaseEnv for LayoutEnv<'_> {
             // as an earlier definition while evaluating DEFINED(self). Values
             // already written this pass belong to earlier assignments.
             if !value
-                && !self.syms.contains_key(name)
-                && !self.body.contains_key(name)
                 && self.assignment == Some(name)
                 && !matches!(
                     self.objsyms.get(name),
                     Some(ObjSym::Abs(_) | ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Merged { .. })
                 )
+                && !self.syms.contains_key(name)
+                && !self.body.contains_key(name)
             {
                 return false;
             }

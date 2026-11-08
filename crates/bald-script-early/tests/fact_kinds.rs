@@ -16,7 +16,7 @@ fn dso_definition_completion_does_not_activate_a_provide_observation() {
             kind: FactKind::Provide,
             boundary: 4,
             assignment: Some(assignment),
-            name: b"chosen".to_vec(),
+            name: b"other".to_vec(),
             value: false,
         },
     ];
@@ -28,14 +28,36 @@ fn dso_definition_completion_does_not_activate_a_provide_observation() {
     let mut activated = completed;
     activated[1].value = true;
     assert!(input_provided(Some(&activated), assignment));
-    assert!(name_provided(Some(&activated), b"chosen"));
+    assert!(name_provided(Some(&activated), b"other"));
     assert!(!input_provided(Some(&activated), AssignId::from_u32(8)));
-    assert!(!name_provided(Some(&activated), b"other"));
+    assert!(!name_provided(Some(&activated), b"missing"));
     activated[0].value = false;
-    assert!(
-        with_dso_definitions(Some(&activated), &[(b"chosen".to_vec(), 1)]).is_none(),
-        "an activated self-default retains its earlier false DEFINED observation"
-    );
+    assert!(with_dso_definitions(Some(&activated), &[(b"chosen".to_vec(), 1)]).unwrap()[0].value);
+}
+
+#[test]
+fn displaced_dso_definition_does_not_complete_a_self_default() {
+    for active in [false, true] {
+        let assignment = AssignId::from_u32(7);
+        let facts = vec![
+            Defined {
+                kind: FactKind::Defined,
+                boundary: 4,
+                assignment: Some(assignment),
+                name: b"chosen".to_vec(),
+                value: false,
+            },
+            Defined {
+                kind: FactKind::Provide,
+                boundary: 4,
+                assignment: Some(assignment),
+                name: b"chosen".to_vec(),
+                value: active,
+            },
+        ];
+        assert!(with_dso_definitions(Some(&facts), &[(b"chosen".to_vec(), 1)]).is_none());
+        assert_eq!(input_provided(Some(&facts), assignment), active);
+    }
 }
 
 #[test]
