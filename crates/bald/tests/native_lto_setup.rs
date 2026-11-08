@@ -62,7 +62,7 @@ fn newer_llvm_explicit_liblto_builds_once_and_reuses_the_helper_without_developm
                     .env("LD_LIBRARY_PATH", &libraries)
                     .args(flags)
                     .arg("--verbose")
-                    .arg(if target.contains("apple") { "-lto_library" } else { "--lto-library" })
+                    .arg("--lto-library")
                     .arg(&library)
                     .arg("-o")
                     .arg(&output)
