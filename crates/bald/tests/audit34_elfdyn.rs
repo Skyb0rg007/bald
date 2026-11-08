@@ -313,6 +313,11 @@ fn lld_version_script_name_bound_to_a_shared_library_is_undefined_despite_an_arc
 /// preemptible symbol in a shared library". Hand-written PIC assembly
 /// addressing its own (exported) tables `@GOTOFF` is common on i386.
 ///
+/// The same arm also refuses `e@GOTOFF` against an undefined weak `e` in
+/// a `-pie` link that has any shared library ("cannot bind directly to a
+/// loader-bound weak symbol"), which GNU ld 2.42 links: one rule (GNU's
+/// GOTOFF is always the link-time value) covers both.
+///
 /// Offending code: `crates/bald-reloc-scan-i386/src/lib.rs` (`R_386_PC16 |
 /// R_386_PC8 | R_386_GOTOFF => out.pc_relative(..)`, whose preemptible
 /// check is `crates/bald-reloc-scan-loop/src/lib.rs` `pic_error`).
@@ -332,6 +337,18 @@ fn gnu_i386_gotoff_to_an_exported_definition_links_in_a_shared_library() {
     assert!(dyn_relocs(&dir.join("g.so")).is_empty());
     let lld = link(&dir, "ld.lld", &["-m", "elf_i386", "-shared", "g.o", "-o", "l.so"]);
     assert!(!lld.status.success(), "LLD 23 refuses; bald's ld.lld mode agrees");
+    // The same GOTOFF arm refuses an undefined weak in a PIE once any
+    // shared library is linked ("cannot bind directly to a loader-bound
+    // weak symbol"); GNU ld 2.42 links it (`-pie ge.o libso.so`).
+    assemble(&dir, "i386-linux-gnu", "so", ".globl o\no:\n ret\n");
+    linked(&dir, "ld", &["-m", "elf_i386", "-shared", "so.o", "-o", "libso.so"]);
+    assemble(
+        &dir,
+        "i386-linux-gnu",
+        "ge",
+        ".weak e\n.text\n.globl _start\n_start:\n leal e@GOTOFF(%ebx), %eax\n ret\n",
+    );
+    linked(&dir, "ld", &["-m", "elf_i386", "-pie", "ge.o", "libso.so", "-o", "ge"]);
 }
 
 /// `(st_size, type, bind)` of `name` in `image`'s `.dynsym`.
