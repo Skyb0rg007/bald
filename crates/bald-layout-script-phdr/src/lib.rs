@@ -495,7 +495,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     for index in headers_only {
         let d = &decls[index];
         let start = if d.filehdr { 0 } else { ehdr_size(arch) };
-        let end = if d.phdrs { headers_size } else { ehdr_size(arch) };
+        // BFD's section-less FILEHDR LOAD maps the complete header area,
+        // including the program table even without the PHDRS keyword.
+        let end = if d.phdrs || !lld && d.filehdr && d.p_type == PT_LOAD { headers_size } else { ehdr_size(arch) };
         let load = out.iter().enumerate().find_map(|(other, header)| {
             (other != index
                 && header.p_type == PT_LOAD

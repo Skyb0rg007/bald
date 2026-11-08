@@ -660,3 +660,15 @@ fn lld_file_extents_include_the_gap_before_a_final_nobits_member() {
         }
     }
 }
+
+#[test]
+fn filehdr_only_empty_load_spans_the_table_only_in_gnu_mode() {
+    for lld in [false, true] {
+        let sections = script("head PT_LOAD FILEHDR; payload PT_LOAD;", ":payload", lld);
+        let headers = headers_for(&sections, &[output(4096)], &ORDER, &[load(4096)]);
+        let expected = if lld { 64 } else { 176 };
+        assert_eq!(headers[0].p_offset, 0);
+        assert_eq!(headers[0].p_filesz, expected);
+        assert_eq!(headers[0].p_memsz, expected);
+    }
+}
