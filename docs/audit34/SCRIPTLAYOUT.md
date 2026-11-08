@@ -17,3 +17,24 @@ semantics against GNU ld 2.42 and ld.lld 23, bald run as `ld` and `ld.lld`.
 | A34-SCRIPTLAYOUT-10 | GNU mode: `SIZEOF`/`ADDR`/`LOADADDR`/`ALIGNOF` of a dropped ONLY_IF description evaluate to 0; GNU refuses "undefined section referenced in expression" | accepts-invalid (low) | GNU-mode section lookup for script expressions | crates/bald/tests/audit34_scriptlayout.rs::gnu_dropped_only_if_sections_are_undefined_in_expressions | failing |
 | A34-SCRIPTLAYOUT-11 | GNU mode: a description with no AT/AT> after a *dropped* ONLY_IF `> ram AT> rom` description does not inherit its LMA region (GNU propagates it at parse time) | wrong-output (low) | GNU LMA-region inheritance (bald-layout-script-walk / -regions) | crates/bald/tests/audit34_scriptlayout.rs::gnu_lma_region_is_inherited_from_a_dropped_only_if_description | failing |
 | A34-SCRIPTLAYOUT-12 | GNU mode: a `(READONLY)` description of writable inputs anchors read-only orphans (`.r` placed after it); GNU places them by input flags, after the following code section | wrong-output (low) | GNU orphan anchoring (bald-layout-script-flags orphans / bald-layout-script-orphans) | crates/bald/tests/audit34_scriptlayout.rs::gnu_readonly_type_does_not_anchor_read_only_orphans | failing |
+
+Notes. A34-SCRIPTLAYOUT-07 is likely a one-argument fix (`header_alignment(.., inputs.lld)`)
+and -09 likely an early return for ld.lld in `handle_command`. Neither was applied, because
+neither could be checked against the whole-linker suite from this worktree.
+
+These areas agreed with both references. MEMORY/`AT>`/`LOADADDR` chains
+(including multiple LMA regions and region overflow), OVERLAY (LMA, `__load_*` symbols,
+NOCROSSREFS), PROVIDE/PROVIDE_HIDDEN (DSO, `-u`, weak, chains), forward references outside
+`.` assignments, ASSERT timing, `/DISCARD/` precedence and discarded-symbol diagnostics,
+KEEP with `--gc-sections`, SORT_* nesting and init priority, `archive:member` patterns, data
+commands and FILL on x86-64/aarch64_be/ppc64/s390x/sparcv9, NOBITS type deduction, symbol
+type and size, `-r` scripts, and `--section-start`/`-Ttext` with scripts.
+
+The following differences were not filed. Some are cosmetic: file offsets of NOBITS and
+empty sections, NOP choice in code gaps, LLD's header LOAD p_filesz on AArch64, and
+`sh_addralign` kept below the input alignment under an `ALIGN(8)` address. The `.dynamic`
+spare tags in ld.lld mode apply to all layouts, not only to scripts. Some are GNU-internal
+quirks: an orphan `.rela.dyn` inserted inside an OVERLAY, which breaks its LMA chain;
+`(NOLOAD)` LMA after mixed NOBITS/PROGBITS; and flags of data-only sections that are referenced
+forward. One belongs to round 1's parsing area: GNU mode accepts `ENTRY(0x1234)`, which GNU
+rejects as a syntax error.
