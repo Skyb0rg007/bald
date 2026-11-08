@@ -1,5 +1,6 @@
 //! Conditional expression roots and positional GNU archive references.
 pub mod definitions;
+pub mod globs;
 pub mod prefix;
 use anyhow::Result;
 use bald_dynamic::DsoRefKind;
@@ -278,4 +279,55 @@ pub fn report_roots(
             }
         }
     }
+}
+
+/// Additional explicit lookup names for LLD wrapping and script reads.
+pub fn query_names(lld: bool, wrap: &[String], undefined: &[Name], expressions: Option<&Plan>) -> Vec<Name> {
+    let mut wrap_queries = Vec::new();
+    if lld && !wrap.is_empty() {
+        wrap_queries.extend_from_slice(undefined);
+        for name in wrap {
+            wrap_queries.push(name.clone().into());
+            wrap_queries.push(format!("__wrap_{name}").into());
+        }
+    }
+    if let Some(plan) = expressions.filter(|plan| !plan.reads.is_empty() || !plan.externs.is_empty()) {
+        if wrap_queries.is_empty() {
+            wrap_queries.extend_from_slice(undefined);
+        }
+        wrap_queries.extend(plan.reads.iter().chain(&plan.externs).map(|read| read.name.clone()));
+    }
+    wrap_queries
+}
+
+/// Apply the existing lookup and archive-scan modes before collecting seeds.
+pub fn configure_table(
+    lazy: &mut bald_resolve_lazy_table::LazyTable,
+    ld_lld: bool,
+    skip_backward: bool,
+    skip_backward_from_dsos: bool,
+    keep_commons: bool,
+) {
+    if ld_lld {
+        lazy.choose_as_lld();
+    }
+    if skip_backward {
+        lazy.skip_backward();
+    }
+    if skip_backward_from_dsos {
+        lazy.skip_backward_from_dsos();
+    }
+    if keep_commons {
+        lazy.keep_commons();
+    }
+}
+
+/// Preserve explicit LLD wrap roots ahead of deferred glob roots.
+pub fn wrapped_roots<'link, T: ExtractionInput<'link>>(
+    ld_lld: bool,
+    files: &[T],
+    initial: &[Name],
+    wrap: &[String],
+) -> Vec<Name> {
+    if ld_lld && !wrap.is_empty() { bald_resolve_extract_wrap::option_roots(files, initial, wrap) } else { Vec::new() }
 }

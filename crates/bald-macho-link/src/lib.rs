@@ -359,6 +359,14 @@ pub fn link<'link>(
     } else {
         Vec::new()
     };
+    // Export-trie reexports name load commands even when ordinary imports
+    // use flat lookup. Capture only these targets after dylib renumbering.
+    let reexport_ordinals = (opts.flat_namespace && !reexports.is_empty()).then(|| {
+        reexports
+            .iter()
+            .filter_map(|&(_, target)| import_ordinal.get(&target).map(|&ordinal| (target, ordinal)))
+            .collect::<rustc_hash::FxHashMap<_, _>>()
+    });
     if opts.flat_namespace {
         bald_macho_dylib_plan::flatten(&mut import_ordinal);
     }
@@ -609,6 +617,7 @@ pub fn link<'link>(
                 weak_defs: &weak_defs,
                 interposable: &interposable,
                 reexports: &reexports,
+                reexport_ordinals: reexport_ordinals.as_ref(),
             },
             policies: FinishPolicies {
                 optimize_hints: opts.optimize_hints,

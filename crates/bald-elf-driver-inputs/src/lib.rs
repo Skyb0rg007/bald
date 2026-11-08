@@ -289,6 +289,16 @@ pub fn expand_undefined_globs<'link, T: bald_resolve_extract_types::ExtractionIn
     bald_resolve_extract_globs::expand_inputs(lld, undefined, undefined_globs, inputs)
 }
 
+/// Catalog matching names before LLD's deferred read-phase expansion.
+pub fn catalog_undefined_globs<'link, T: bald_resolve_extract_types::ExtractionInput<'link>>(
+    lld: bool,
+    undefined: &[bald_script_name::Name],
+    patterns: &[String],
+    inputs: &[T],
+) -> Vec<bald_script_name::Name> {
+    bald_resolve_extract_globs::catalog_inputs(lld, undefined, patterns, inputs)
+}
+
 /// `.deplibs`: the libraries an object asks the link to include.
 ///
 /// clang writes one for `#pragma comment(lib, "m")`, and the request is a

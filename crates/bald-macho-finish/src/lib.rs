@@ -62,6 +62,8 @@ pub struct FinishDynamic<'a> {
     pub interposable: &'a FxHashSet<NameId>,
     /// Imports the export trie re-exports from their dylibs.
     pub reexports: &'a [(NameId, NameId)],
+    /// Positive load-command ordinals preserved when imports use flat lookup.
+    pub reexport_ordinals: Option<&'a FxHashMap<NameId, DylibOrdinal>>,
 }
 
 pub struct FinishPolicies<'a> {
@@ -172,8 +174,9 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     } else {
         context.dynamic.dylibs.iter().flat_map(|d| d.thread_local_exports.iter().map(Vec::as_slice)).collect()
     };
+    let reexport_ordinals = context.dynamic.reexport_ordinals.unwrap_or(context.dynamic.import_ordinal);
     for &(name, target) in context.dynamic.reexports {
-        let Some(ordinal) = context.dynamic.import_ordinal.get(&target) else {
+        let Some(ordinal) = reexport_ordinals.get(&target) else {
             continue;
         };
         let bytes = &context.link.names[name];

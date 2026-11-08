@@ -31,7 +31,7 @@ pub fn select_raw_recorded<'link>(
     }
     let lto = LtoObjects { libcalls: roots.lto.libcalls, ..Default::default() };
     let roots = Roots { lto, ..roots };
-    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, None, None)?))
+    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, None, None, None)?))
 }
 /// Return immutable DSO tables for a later fresh query over unchanged libraries.
 pub fn select_raw_recorded_with_catalog<'link>(
@@ -47,7 +47,7 @@ pub fn select_raw_recorded_with_catalog<'link>(
     }
     let lto = LtoObjects { libcalls: roots.lto.libcalls, ..Default::default() };
     let roots = Roots { lto, ..roots };
-    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, Some(catalog), None)?))
+    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, Some(catalog), None, None)?))
 }
 pub fn select_live_raw_pipelined<'link>(
     storage: &'link bald_input_storage::LinkStorage,
@@ -58,7 +58,7 @@ pub fn select_live_raw_pipelined<'link>(
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Selection> {
     debug_assert!(!files.iter().any(|file| matches!(file, RawInput::Lto(_))));
-    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None)
+    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None, None)
 }
 pub fn select_live_pipelined<'link>(
     storage: &'link bald_input_storage::LinkStorage,
@@ -68,5 +68,18 @@ pub fn select_live_pipelined<'link>(
     on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Selection> {
-    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None)
+    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None, None)
+}
+
+/// LLD's explicit glob tail is drained after the original input/entry closure.
+pub fn select_live_pipelined_globs<'link, T: bald_resolve_extract_types::ExtractionInput<'link>>(
+    storage: &'link bald_input_storage::LinkStorage,
+    files: &[T],
+    roots: Roots<'_>,
+    pre: Option<&PreParsed<'link>>,
+    on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
+    why: Option<&mut Vec<WhyExtract<'link>>>,
+    globs: Option<(&[String], usize)>,
+) -> Result<Selection> {
+    engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None, globs)
 }

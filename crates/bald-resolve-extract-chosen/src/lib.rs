@@ -811,3 +811,15 @@ where
         })
     })
 }
+
+/// Reset only per-attempt table state and extraction reporting.
+pub fn forget_attempt(
+    lazy: &LazyTable,
+    why: Option<&mut Vec<bald_resolve_extract_types::WhyExtract<'_>>>,
+    recorded: usize,
+) {
+    lazy.reset_states();
+    if let Some(records) = why {
+        records.truncate(recorded);
+    }
+}

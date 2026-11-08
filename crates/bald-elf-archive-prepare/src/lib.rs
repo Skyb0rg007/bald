@@ -2,7 +2,7 @@
 mod retained;
 
 use anyhow::Result;
-use bald_elf_driver_inputs::expand_undefined_globs;
+use bald_elf_driver_inputs::{catalog_undefined_globs, expand_undefined_globs};
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_reports::{
     ExtractionReports, loaded_unit_name, raw_unit_name, warn_backward_references, write_extraction_reports,
@@ -76,6 +76,7 @@ trait ArchivePopulation<'link>: Sized + Sync {
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
+        globs: Option<(&[String], usize)>,
     ) -> Result<bald_resolve_extract_types::Selection>;
 
     fn materialize(
@@ -128,8 +129,9 @@ impl<'link> ArchivePopulation<'link> for RawArchivePopulation<'link> {
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
+        globs: Option<(&[String], usize)>,
     ) -> Result<bald_resolve_extract_types::Selection> {
-        resolve::select_live_raw_pipelined(storage, &self.0, roots, pre, on_parsed, why)
+        resolve::select_live_pipelined_globs(storage, &self.0, roots, pre, on_parsed, why, globs)
     }
 
     fn materialize(
@@ -183,8 +185,9 @@ impl<'link> ArchivePopulation<'link> for LoadedArchivePopulation<'link> {
         pre: Option<&PreParsed<'link>>,
         on_parsed: Option<&(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
         why: Option<&mut Vec<WhyExtract<'link>>>,
+        globs: Option<(&[String], usize)>,
     ) -> Result<bald_resolve_extract_types::Selection> {
-        resolve::select_live_pipelined(storage, &self.0, roots, pre, on_parsed, why)
+        resolve::select_live_pipelined_globs(storage, &self.0, roots, pre, on_parsed, why, globs)
     }
 
     fn materialize(
@@ -248,7 +251,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         plan.hash(&mut hash);
         hash.finish()
     });
-    let policy = format!(
+    let mut policy = format!(
         "{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}",
         options.roots.undefined,
         options.roots.wrap,
@@ -259,6 +262,9 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.lto.references,
         expression_key
     );
+    if options.roots.ld_lld && !options.roots.undefined_glob.is_empty() {
+        policy.push_str(&format!("|glob-read-phases-v1:{:?}", options.roots.undefined_glob));
+    }
     let closure = bald_elf_archive_reuse::Plan::open(cache.read(), population.units(), policy.as_bytes());
     let retained = closure.as_ref().and_then(|plan| plan.load(storage, population.units().len()));
     let mut why_records = Vec::new();
@@ -267,35 +273,49 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         || (options.reports.map && !options.reports.lld)
         || options.reports.backrefs.is_some();
     let mut why = want_why.then_some(&mut why_records);
-    let undefined = expand_undefined_globs(
-        options.roots.ld_lld,
-        options.roots.undefined,
-        options.roots.undefined_glob,
-        population.units(),
-    );
-    let roots: Vec<_> = (undefined.iter()).chain(options.roots.extract_only).cloned().collect();
+    let root_options = bald_resolve_extract_types::Roots {
+        expressions: options.roots.expressions,
+        undefined: &[],
+        definitions: options.roots.definitions,
+        forced: options.roots.undefined,
+        wrap: options.roots.wrap,
+        excluded_libraries: options.roots.excluded_libraries,
+        lto: options.roots.lto,
+        ld_lld: options.roots.ld_lld,
+        keep_commons: options.roots.keep_commons,
+        skip_backward: options.roots.skip_backward,
+        skip_backward_from_dsos: options.roots.skip_backward_from_dsos,
+    };
+    let undefined = if options.roots.ld_lld && !options.roots.undefined_glob.is_empty() {
+        catalog_undefined_globs(true, options.roots.undefined, options.roots.undefined_glob, population.units())
+    } else {
+        expand_undefined_globs(
+            options.roots.ld_lld,
+            options.roots.undefined,
+            options.roots.undefined_glob,
+            population.units(),
+        )
+    };
+    let mut roots: Vec<_> = options.roots.undefined.iter().chain(options.roots.extract_only).cloned().collect();
+    let start = roots.len();
+    let globs = (options.roots.ld_lld && undefined.len() > options.roots.undefined.len())
+        .then_some((options.roots.undefined_glob, start));
+    if options.roots.ld_lld {
+        roots.extend_from_slice(&undefined[options.roots.undefined.len()..]);
+    } else {
+        roots = undefined.iter().chain(options.roots.extract_only).cloned().collect();
+    }
     // `take` makes the selector closure own a mutable slot rather than the
     // borrow itself, so it can run beside the eager-object GC scan.
     let mut select = || {
         population.select_live(
             storage,
-            bald_resolve_extract_types::Roots {
-                expressions: options.roots.expressions,
-                undefined: &roots,
-                definitions: options.roots.definitions,
-                forced: options.roots.undefined,
-                wrap: options.roots.wrap,
-                excluded_libraries: options.roots.excluded_libraries,
-                lto: options.roots.lto,
-                ld_lld: options.roots.ld_lld,
-                keep_commons: options.roots.keep_commons,
-                skip_backward: options.roots.skip_backward,
-                skip_backward_from_dsos: options.roots.skip_backward_from_dsos,
-            },
+            bald_resolve_extract_types::Roots { undefined: &roots, ..root_options },
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())
                 .then_some(&analyze as &(dyn Fn(usize, &'link ObjectFile<'link>) + Sync)),
             why.take(),
+            globs,
         )
     };
     // Eager objects are already parsed. Their edge scan shares the extraction
