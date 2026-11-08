@@ -552,13 +552,14 @@ fn resolve_one(
                     || (options.lld
                         && exportable
                         && (native.dynamic.contains(name)
-                            || options.dynamic_list.is_some_and(|list| list.matches(name, false))))
+                            || options.dynamic_list.is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
                 {
                     LDPR_PREVAILING_DEF
                 } else if exportable
                     && (native.dynamic.contains(name)
                         || options.exports_all
-                        || (!options.lld && options.dynamic_list.is_some_and(|list| list.matches(name, false))))
+                        || (!options.lld
+                            && options.dynamic_list.is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
                 {
                     LDPR_PREVAILING_DEF_IRONLY_EXP
                 } else {
