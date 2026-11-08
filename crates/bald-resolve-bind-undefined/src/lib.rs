@@ -106,7 +106,23 @@ pub fn classify<'link, const HEADER_START: bool>(
             && (HEADER_START || global.name != b"__ehdr_start")
         {
             global.def = Definition::LinkerDefined;
-            if global.name == b"__tdata_start" && global.visibility == 0
+            if !inputs.symbols.ld_lld
+                && matches!(
+                    global.name,
+                    b"__ehdr_start"
+                        | b"_DYNAMIC"
+                        | b"__init_array_start"
+                        | b"__init_array_end"
+                        | b"__fini_array_start"
+                        | b"__fini_array_end"
+                        | b"__preinit_array_start"
+                        | b"__preinit_array_end"
+                        | b"__rel_iplt_start"
+                        | b"__rel_iplt_end"
+                        | b"__rela_iplt_start"
+                        | b"__rela_iplt_end"
+                )
+                || global.name == b"__tdata_start" && global.visibility == 0
                 || inputs.symbols.ld_lld && global.name == b"__ehdr_start" && matches!(global.visibility, 0 | 3)
             {
                 global.visibility = 2;
