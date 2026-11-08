@@ -173,9 +173,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         "--allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(true),
         "--no-allow-shlib-undefined" => state.elf_link.set_allow_shlib_undefined(false),
         s if s.starts_with("--orphan-handling=") => {
-            state.elf_link.orphan_handling = parse_orphan_handling(&s["--orphan-handling=".len()..])?
+            state.elf_link.orphan_handling = parse_orphan_handling(&s["--orphan-handling=".len()..], state.common.lld)?
         }
-        "--orphan-handling" => state.elf_link.orphan_handling = parse_orphan_handling(next(arg)?)?,
+        "--orphan-handling" => state.elf_link.orphan_handling = parse_orphan_handling(next(arg)?, state.common.lld)?,
         s if s.starts_with("--dependency-file=") => {
             state.common.dependency_file = bald_driver_options::report_path(&s["--dependency-file=".len()..])
         }

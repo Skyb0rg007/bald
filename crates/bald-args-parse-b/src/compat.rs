@@ -52,9 +52,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // An a.out architecture name, a SunOS assertion, a small-data
         // threshold: values with nothing to act on here, consumed so the
         // flag does not eat an input file.
-        "-A" | "--architecture" | "-assert" => {
+        "-A" | "--architecture" => {
             next(arg)?;
         }
+        // lexsup.c ignores these four assertions and refuses any other.
+        "-assert" => match next(arg)? {
+            "definitions" | "nodefinitions" | "nosymbolic" | "pure-text" => {}
+            other => bail!("unrecognized -assert option `{other}'"),
+        },
         // lexsup.c reads -G with strtoul and refuses anything left over.
         "-G" | "--gpsize" => gpsize(next(arg)?)?,
         s if s.starts_with("--gpsize=") => gpsize(&s["--gpsize=".len()..])?,

@@ -480,10 +480,11 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
     if bp.enabled() && !state.optimization.call_graph_order.is_empty() {
         bail!("balanced section ordering is incompatible with --call-graph-ordering-file");
     }
+    // GNU ld's lexsup.c refuses the pair too.
+    if state.elf_link.z.no_section_headers && state.common.relocatable {
+        bail!("-r and -z nosectionheader may not be used together");
+    }
     if state.common.lld && state.elf_link.z.no_section_headers {
-        if state.common.relocatable {
-            bail!("-r and -z nosectionheader may not be used together");
-        }
         state.common.strip_all = true;
         state.diagnostics.gdb_index = false;
     }

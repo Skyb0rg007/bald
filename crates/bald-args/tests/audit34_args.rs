@@ -243,3 +243,51 @@ fn a34_args_16_ignored_numeric_values_are_still_validated() {
         assert!(parsed("ld", argv).is_ok(), "{argv:?}");
     }
 }
+
+/// Severity: wrong-output (a valid GNU ld command line is rejected).
+/// Reference: GNU ld's lexsup.c compares `--orphan-handling` values with
+/// strcasecmp: `ld --orphan-handling=WARN a.o` links and warns about each
+/// orphan (GNU ld 2.42; binutils 2.44 unchanged). ld.lld matches exactly.
+/// Repro: `bald --orphan-handling=WARN a.o` -> "unknown --orphan-handling
+/// mode: WARN".
+/// Offender: bald-args-values/src/lib.rs parse_orphan_handling().
+#[test]
+fn a34_args_17_gnu_orphan_handling_is_case_insensitive() {
+    for value in ["--orphan-handling=WARN", "--orphan-handling=Place", "--orphan-handling=DISCARD"] {
+        assert!(parsed("ld", &[value, "a.o"]).is_ok(), "{value}");
+    }
+    assert!(parsed("ld.lld", &["--orphan-handling=WARN", "a.o"]).is_err());
+}
+
+/// Severity: wrong-output (an invalid command line is accepted).
+/// Reference: GNU ld's lexsup.c accepts only `-assert definitions`,
+/// `nodefinitions`, `nosymbolic` and `pure-text`, failing "unrecognized
+/// -assert option" for anything else (`ld -assert bogus a.o`, GNU ld 2.42).
+/// Repro: `bald -assert bogus a.o` links.
+/// Offender: bald-args-parse-b/src/compat.rs, which consumes the value
+/// unchecked.
+#[test]
+fn a34_args_18_assert_keywords_are_checked() {
+    for keyword in ["definitions", "nodefinitions", "nosymbolic", "pure-text"] {
+        assert!(parsed("ld", &["-assert", keyword, "a.o"]).is_ok(), "{keyword}");
+    }
+    assert!(parsed("ld", &["-assert", "bogus", "a.o"]).is_err());
+}
+
+/// Severity: wrong-output (an invalid command line links, ignoring
+/// `-z nosectionheader`).
+/// Reference: GNU ld's lexsup.c fails "-r and -z nosectionheader may not be
+/// used together" (`ld -r -z nosectionheader a.o`, GNU ld 2.42), as ld.lld
+/// 23 does.
+/// Repro: `bald -r -z nosectionheader a.o -o x.o` writes a relocatable
+/// object with its 13 section headers.
+/// Offender: bald-args/src/lib.rs finish checks, which reject the pair only
+/// for ld.lld.
+#[test]
+fn a34_args_19_gnu_rejects_relocatable_without_section_headers() {
+    for program in ["ld", "ld.lld"] {
+        for argv in [&["-r", "-z", "nosectionheader", "a.o"][..], &["-z", "nosectionheader", "-r", "a.o"]] {
+            assert!(parsed(program, argv).is_err(), "{program} {argv:?}");
+        }
+    }
+}

@@ -62,13 +62,16 @@ pub fn check_input_format(name: &str) -> Result<bool> {
         other => Err(msg(format!("-b {other}: unsupported input format"))),
     }
 }
-pub fn parse_orphan_handling(mode: &str) -> Result<OrphanHandling> {
-    Ok(match mode {
+/// GNU ld compares the mode with strcasecmp; ld.lld matches it exactly.
+pub fn parse_orphan_handling(mode: &str, lld: bool) -> Result<OrphanHandling> {
+    let folded =
+        if lld { std::borrow::Cow::Borrowed(mode) } else { std::borrow::Cow::Owned(mode.to_ascii_lowercase()) };
+    Ok(match folded.as_ref() {
         "place" => OrphanHandling::Place,
         "warn" => OrphanHandling::Warn,
         "error" => OrphanHandling::Error,
         "discard" => OrphanHandling::Discard,
-        other => return Err(msg(format!("unknown --orphan-handling mode: {other}"))),
+        _ => return Err(msg(format!("unknown --orphan-handling mode: {mode}"))),
     })
 }
 pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool) -> Result<()> {
