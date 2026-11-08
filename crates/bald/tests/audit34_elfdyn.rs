@@ -296,3 +296,88 @@ fn lld_version_script_name_bound_to_a_shared_library_is_undefined_despite_an_arc
     let with = link(&dir, "ld.lld", &["-shared", "u.o", "libd.so", "liblz.a", "--version-script=g.map", "-o", "b.so"]);
     assert!(!with.status.success(), "LLD 23 still refuses: `c` is a shared-library symbol");
 }
+
+/// Severity: rejection (valid input refused), GNU mode, i386.
+///
+/// Reference: GNU ld 2.42 (`elf_i386_relocate_section`) refuses
+/// `R_386_GOTOFF` in a shared library only against an *undefined* symbol
+/// or a protected function; against the library's own default-visibility
+/// definition (preemptible, exported) it links and binds the reference to
+/// that definition, `sym - GOT`, with no dynamic record. LLD 23 refuses
+/// ("relocation R_386_GOTOFF cannot be used against symbol 'd'"), which
+/// bald's ld.lld mode matches.
+///
+/// Repro: `.globl d; .data; d: .long 1; .text; f: leal d@GOTOFF(%ebx),%eax`,
+/// `ld -m elf_i386 -shared`: GNU ld 2.42 rc 0 (`lea 0x0(%ebx)`, `d`
+/// exported); bald as `ld`: "R_386_GOTOFF against `d` cannot bind to a
+/// preemptible symbol in a shared library". Hand-written PIC assembly
+/// addressing its own (exported) tables `@GOTOFF` is common on i386.
+///
+/// Offending code: `crates/bald-reloc-scan-i386/src/lib.rs` (`R_386_PC16 |
+/// R_386_PC8 | R_386_GOTOFF => out.pc_relative(..)`, whose preemptible
+/// check is `crates/bald-reloc-scan-loop/src/lib.rs` `pic_error`).
+#[test]
+fn gnu_i386_gotoff_to_an_exported_definition_links_in_a_shared_library() {
+    if !have("llvm-mc") {
+        return;
+    }
+    let dir = scratch("i386-gotoff");
+    assemble(
+        &dir,
+        "i386-linux-gnu",
+        "g",
+        ".globl d\n.type d,@object\n.data\nd: .long 1\n.text\n.globl f\nf:\n leal d@GOTOFF(%ebx), %eax\n ret\n",
+    );
+    linked(&dir, "ld", &["-m", "elf_i386", "-shared", "g.o", "-o", "g.so"]);
+    assert!(dyn_relocs(&dir.join("g.so")).is_empty());
+    let lld = link(&dir, "ld.lld", &["-m", "elf_i386", "-shared", "g.o", "-o", "l.so"]);
+    assert!(!lld.status.success(), "LLD 23 refuses; bald's ld.lld mode agrees");
+}
+
+/// `(st_size, type, bind)` of `name` in `image`'s `.dynsym`.
+fn dynsym_entry(image: &Path, name: &str) -> Option<(String, String, String)> {
+    let out = Command::new("llvm-readelf").args(["--dyn-syms", "-W"]).arg(image).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        (fields.len() >= 8 && fields[7] == name)
+            .then(|| (fields[2].to_string(), fields[3].to_string(), fields[4].to_string()))
+    })
+}
+
+/// Severity: wrong-output (exported symbol type/size), GNU mode.
+///
+/// Reference: GNU ld 2.42 (`elf_link_add_object_symbols` /
+/// `_bfd_elf_merge_symbol`): when a regular definition overrides a shared
+/// library's definition read *earlier*, a size-0 regular definition keeps
+/// the library's `st_size`, and a *weak* regular definition keeps the
+/// library's symbol type. bald exports the regular definition's own type
+/// and size.
+///
+/// Repro: `libdb.so` defining `b` as an 8-byte `OBJECT`; `rb.o` with
+/// `.weak b; .type b,@function; .size b,0; b: ret`. `ld -shared libdb.so
+/// rb.o`: GNU ld 2.42 exports `b` as `8 OBJECT WEAK` (with `.globl b`:
+/// `8 FUNC GLOBAL`); bald as `ld`: `0 FUNC WEAK` (`0 FUNC GLOBAL`). An
+/// executable that copy-relocates `b` against the library copies 8 bytes
+/// for GNU's and none for bald's. With the library *after* the object the
+/// two agree.
+///
+/// Offending code: `crates/bald-output-dyn-symbols/src/lib.rs` (the
+/// `Definition::Section` arm takes `st_size`/`st_info` from the winning
+/// object symbol only; resolution keeps no record of the overridden
+/// library definition's type and size).
+#[test]
+fn gnu_regular_definition_over_an_earlier_library_keeps_its_type_and_size() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("dso-type-size");
+    assemble(&dir, "x86_64-linux-gnu", "db", ".globl b\n.type b,@object\n.size b,8\n.data\nb: .quad 1\n");
+    linked(&dir, "ld", &["-shared", "db.o", "-soname", "libdb.so", "-o", "libdb.so"]);
+    assemble(&dir, "x86_64-linux-gnu", "rw", ".weak b\n.type b,@function\n.size b,0\n.text\nb: ret\n");
+    assemble(&dir, "x86_64-linux-gnu", "rg", ".globl b\n.type b,@function\n.size b,0\n.text\nb: ret\n");
+    linked(&dir, "ld", &["-shared", "libdb.so", "rw.o", "-o", "w.so"]);
+    linked(&dir, "ld", &["-shared", "libdb.so", "rg.o", "-o", "g.so"]);
+    let entry = |size: &str, kind: &str, bind: &str| Some((size.to_string(), kind.to_string(), bind.to_string()));
+    assert_eq!(dynsym_entry(&dir.join("w.so"), "b"), entry("8", "OBJECT", "WEAK"));
+    assert_eq!(dynsym_entry(&dir.join("g.so"), "b"), entry("8", "FUNC", "GLOBAL"));
+}

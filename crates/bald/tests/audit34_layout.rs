@@ -173,3 +173,46 @@ fn gnu_compressed_debug_sections_align_their_compression_header() {
     assert_eq!(align, 8, "GNU ld gives a compressed section the Elf64_Chdr alignment");
     assert_eq!(offset % 8, 0, "the Elf64_Chdr must sit at an 8-aligned offset (0x{offset:x})");
 }
+
+/// An `.eh_frame` whose CIE and two FDEs are followed by a zero terminator
+/// and a second CIE with three more FDEs (what concatenating a terminated
+/// table with another produces, e.g. hand-written start files or older
+/// partial links).
+const MID_TERMINATOR: &str = ".text\n.globl main\nmain: ret\nf1: ret\nf2: ret\nf3: ret\nf4: ret\n\
+.section .eh_frame,\"a\",@unwind\n\
+cie1: .long cie1e-cie1-4\n .long 0\n .byte 1\n .asciz \"zR\"\n .uleb128 1\n .sleb128 -8\n .uleb128 16\n\
+ .uleb128 1\n .byte 0x1b\n .byte 0x0c,7,8,0x90,1\n .p2align 2\ncie1e:\n\
+fa: .long fae-fa-4\n .long fa+4-cie1\n .long main-.\n .long 1\n .uleb128 0\n .p2align 2\nfae:\n\
+fb: .long fbe-fb-4\n .long fb+4-cie1\n .long f1-.\n .long 1\n .uleb128 0\n .p2align 2\nfbe:\n\
+ .long 0\n\
+cie2: .long cie2e-cie2-4\n .long 0\n .byte 1\n .asciz \"zR\"\n .uleb128 1\n .sleb128 -8\n .uleb128 16\n\
+ .uleb128 1\n .byte 0x1b\n .byte 0x0c,7,8,0x90,1,0\n .p2align 2\ncie2e:\n\
+fc: .long fce-fc-4\n .long fc+4-cie2\n .long f2-.\n .long 1\n .uleb128 0\n .p2align 2\nfce:\n\
+fd: .long fde-fd-4\n .long fd+4-cie2\n .long f3-.\n .long 1\n .uleb128 0\n .p2align 2\nfde:\n\
+fe: .long fee-fe-4\n .long fe+4-cie2\n .long f4-.\n .long 1\n .uleb128 0\n .p2align 2\nfee:\n";
+
+/// Severity: crash.
+/// Rule: GNU ld 2.42 and ld.lld 23 both accept an input `.eh_frame` that
+/// holds a zero terminator in the middle, followed by more records, under
+/// `-r` (GNU reports "error in et.o(.eh_frame)" but writes the object;
+/// both keep the table up to the terminator). bald's GNU personality
+/// deletes the bytes from the terminator on (`partial_deletions`), then
+/// rewrites the CIE pointers of the FDEs that follow it anyway: their
+/// remapped offsets lie past the shortened section and the copy panics
+/// ("range start index ... out of range for slice of length ...").
+/// Repro: `ld -r et.o` with `MID_TERMINATOR` assembled (found by mutating
+/// the length of a g++ FDE so that a relocated zero reads as a terminator).
+/// Offender: `crates/bald-output-rel-metadata/src/unwind.rs` `bytes`
+/// (skips only FDEs whose record start is exactly a deletion start —
+/// `Deletions::deleted_at` — not those inside a deleted range).
+#[test]
+fn gnu_partial_link_survives_a_mid_section_eh_frame_terminator() {
+    let case = Case::new();
+    case.assemble("et", MID_TERMINATOR);
+    for linker in ["ld", "ld.lld"] {
+        let out = case.run(linker, &["-r", "et.o"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("panicked"), "{linker} -r panicked:\n{stderr}");
+        assert!(out.status.success(), "{linker} -r: {:?}\n{stderr}", out.status);
+    }
+}
