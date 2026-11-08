@@ -15,12 +15,10 @@ fn llvm_23_missing_grammar_and_rendering_contracts() {
 }
 
 #[test]
-fn signed_number_limits_and_malformed_function_types_are_rejected() {
-    for name in [
-        "??0?$T@$0IAAAAAAAAAAAAAAA@@@QAE@XZ",  // positive 2^63
-        "??0?$T@$0?IAAAAAAAAAAAAAAB@@@QAE@XZ", // below i64::MIN
-        "??$foo@$$A8@BAHXZ@@YAXXZ",            // missing second @
-    ] {
-        assert!(demangle(name.as_bytes()).is_none(), "{name}");
+fn full_unsigned_magnitudes_and_malformed_function_types() {
+    // LLVM keeps a separate sign and u64 magnitude (A34-DEMANGLE-25).
+    for name in ["??0?$T@$0IAAAAAAAAAAAAAAA@@@QAE@XZ", "??0?$T@$0?IAAAAAAAAAAAAAAB@@@QAE@XZ"] {
+        assert!(demangle(name.as_bytes()).is_some(), "{name}");
     }
+    assert!(demangle(b"??$foo@$$A8@BAHXZ@@YAXXZ").is_none()); // missing second @
 }
