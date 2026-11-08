@@ -269,7 +269,13 @@ pub fn emit(
                 .filter(|name| opts.wrap.contains(*name))
                 .and_then(|name| resolution.canonical.get(format!("__real_{name}").as_str()).copied())
                 .filter(|&r| r.0 == oi && objects[r.0].symbols[r.1].index == symbol.index);
-            let value = values[&original.unwrap_or_else(|| resolve((oi, si)))];
+            let target = original.unwrap_or_else(|| resolve((oi, si)));
+            // A partial link drops an export attached to a losing definition;
+            // it must not donate that name to the prevailing body elsewhere.
+            if original.is_none() && !symbol.undefined() && target != (oi, si) {
+                continue;
+            }
+            let value = values[&target];
             let label = Cow::Borrowed(label.as_str());
             if let Some(old) = exports.insert(label.clone(), value) {
                 ensure!(old == value, "conflicting export {label}");

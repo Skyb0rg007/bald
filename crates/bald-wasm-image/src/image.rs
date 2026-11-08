@@ -360,22 +360,26 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // As in wasm-ld, only BSS is left out of the data section: TLS zeros
     // stay in the one TLS segment that each thread's block copies.
     let zero_fill = !opts.emit_relocs && (init_memory_id.is_some() || zeroed);
+    let mut function_offsets = bald_wasm_patch::FunctionOffsets::new();
     for &(oi, di) in &data {
         if objects[oi].data_strings[di] && strings.pool((oi, di)).is_some() {
             continue;
         }
         let d = &objects[oi].data[di];
         let name = bald_wasm_segments::segments::name(objects[oi].data_names[di], d.tls, opts.merge_data_segments);
+        let previous_offsets = function_offsets.len();
         pending_segments.push((
             name,
             data_addrs[oi][di].expect("missing data address"),
             if d.relocs.is_empty() {
                 Cow::Borrowed(d.bytes)
             } else {
-                Cow::Owned(patcher.patch(oi, d, Some(di), None, &code_offsets)?)
+                Cow::Owned(patcher.patch_data(oi, di, &code_offsets, &mut function_offsets)?)
             },
             d.tls,
-            name.starts_with(".bss") && zero_fill,
+            // A function-relative initializer may become nonzero once the
+            // synthetic CODE prefix is added; retain its storage until then.
+            name.starts_with(".bss") && zero_fill && function_offsets.len() == previous_offsets,
         ));
     }
     for &(address, size) in commons.values() {
@@ -627,6 +631,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     code_offsets.shift(&functions[..signature_prefix], code_prefix.len().try_into()?)?;
     code_offsets.shift(&functions[signature_prefix..], prefix_len)?;
     code_offset = code_offset.checked_add(prefix_len).context("code section overflow")?;
+    crate::offsets::refresh(&mut output_segments, &patcher, &code_offsets, function_offsets)?;
     let mut code_tail = Vec::new();
     for (_, body) in wrappers {
         blob(&mut code_tail, &body);
