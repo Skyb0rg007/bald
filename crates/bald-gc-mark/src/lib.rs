@@ -615,8 +615,11 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
     // the references a live section makes (ld's `-z nostart-stop-gc`), or,
     // where they are exported, outright, as GNU ld keeps an export's section.
     // Disabling implicit marker edges does not disable explicit -u roots.
-    let start_stop = (!start_stop_gc || !undefined.is_empty() || !resolution.start_stop_defined.is_empty())
-        .then(|| StartStop::with_policy(files, resolution, if lld { None } else { script }, !lld && !start_stop_gc));
+    // A partial link leaves automatic start/stop markers undefined; their
+    // references cannot retain identifier sections until the final link.
+    let start_stop = (!relocatable
+        && (!start_stop_gc || !undefined.is_empty() || !resolution.start_stop_defined.is_empty()))
+    .then(|| StartStop::with_policy(files, resolution, if lld { None } else { script }, !lld && !start_stop_gc));
     let mut unrooted_merge_targets = Vec::new();
     let start_stop = start_stop
         .map(|mut markers| {
