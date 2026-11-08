@@ -241,6 +241,11 @@ impl<'a> RegularMentions<'a> {
             slots.entry(name.as_bytes()).or_insert(next);
         }
         let count = slots.len();
+        // Only a name as long as a wrapped one can be one, and only `@@`
+        // right after such a prefix can end one: test those, not every name.
+        let mut lengths: Vec<usize> = slots.keys().map(|name| name.len()).collect();
+        lengths.sort_unstable();
+        lengths.dedup();
         let (mentioned, defined) = (files.par_iter())
             .fold(
                 || (vec![false; count], vec![false; count]),
@@ -248,18 +253,22 @@ impl<'a> RegularMentions<'a> {
                     for sym in &file.symbols[file.first_global..] {
                         let raw = file.sym_name(sym);
                         let definition = !sym.is_undef();
-                        if let Some(&slot) = slots.get(raw) {
+                        if lengths.binary_search(&raw.len()).is_ok()
+                            && let Some(&slot) = slots.get(raw)
+                        {
                             mentioned[slot] = true;
                             defined[slot] |= definition;
                         }
-                        // Each `@@` may end a wrapped name.
-                        let mut from = 0;
-                        while definition && let Some(at) = raw[from..].windows(2).position(|pair| pair == b"@@") {
-                            if let Some(&slot) = slots.get(&raw[..from + at]) {
+                        if !definition {
+                            continue;
+                        }
+                        for &len in lengths.iter().take_while(|&&len| len + 2 <= raw.len()) {
+                            if raw[len..len + 2] == *b"@@"
+                                && let Some(&slot) = slots.get(&raw[..len])
+                            {
                                 mentioned[slot] = true;
                                 defined[slot] = true;
                             }
-                            from += at + 1;
                         }
                     }
                     (mentioned, defined)
