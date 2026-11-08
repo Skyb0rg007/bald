@@ -74,7 +74,7 @@ fn already_read_weak_names_follow_actual_frontiers_and_archive_declarations() {
     let names = expand_inputs_at_read(true, &[], &patterns, &[&early, &later], Some((&live, &order, &[0, 1])));
     assert_eq!(
         names,
-        ["plugin_gzip", "plugin_zlib"].map(Name::from),
-        "one archive publishes all lazy names before reading its member"
+        ["plugin_zlib", "plugin_gzip"].map(Name::from),
+        "reading a member inserts its references before later members publish their names"
     );
 }

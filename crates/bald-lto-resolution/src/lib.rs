@@ -146,6 +146,23 @@ impl<'a> NativeSymbols<'a> {
                 LazySym::StrongDef(name)
             };
             self.record_binding(summary, object.name, position, true, self.lld && symbol.binding() == STB_GNU_UNIQUE);
+            // A default version defines the plain name too, even when that
+            // name is localized by an export policy. Decide preemption before
+            // the plugin can internalize a losing weak IR definition.
+            if object.versioned_globals
+                && !symbol.is_undef()
+                && let Some(at) = name.windows(2).position(|pair| pair == b"@@")
+            {
+                let plain = &name[..at];
+                let alias = if symbol.is_common() {
+                    LazySym::Common(plain)
+                } else if symbol.binding() == STB_WEAK {
+                    LazySym::Def(plain)
+                } else {
+                    LazySym::StrongDef(plain)
+                };
+                self.record_binding(alias, object.name, position, true, self.lld && symbol.binding() == STB_GNU_UNIQUE);
+            }
         }
     }
 

@@ -56,6 +56,7 @@ fn select_archive_ir<'link>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,
     roots: bald_resolve_extract_types::Roots<'_>,
+    globs: Option<(&[String], usize)>,
     index_options: &[String],
     plugin_path: Option<&str>,
     tracing: (&[String], Option<&mut bald_elf_reports::symbol_trace::Deferred>),
@@ -96,6 +97,7 @@ fn select_archive_ir<'link>(
         roots,
         plugin_path,
         report.0 || roots.ld_lld && bald_lto_index::skipped::enabled(index_options),
+        globs,
     )?
     else {
         return Ok((raw, None, Vec::new()));
@@ -143,12 +145,10 @@ fn select_archive_ir<'link>(
     let mut pending_fat = Vec::new();
     let (mut claimed_members, mut positions) = (FxHashMap::default(), vec![None; raw.len()]);
     for (index, ((unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
-        // GNU can rediscover a COMMON IR member in repeated archives; claim its immutable bytes only once.
         if live
             && let RawInput::Lto(member) = &unit
             && member.archive_name_len != 0
         {
-            // Match spelling/header offset, comparing bytes only on collisions to distinguish positional remaps.
             match claimed_members.entry((member.name, member.archive_offset)) {
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     entry.insert(member.data);
@@ -529,14 +529,15 @@ pub fn run<'link: 'options, 'options>(
     } else {
         None
     };
-    let expanded = (opaque && !options.symbols.undefined_globs.is_empty()).then(|| {
-        bald_resolve_extract_globs::expand_inputs(
+    let expanded = ((opaque || options.plugin.lld) && !options.symbols.undefined_globs.is_empty()).then(|| {
+        bald_resolve_extract_globs::catalog_inputs(
             options.symbols.extraction.ld_lld,
             options.symbols.undefined,
             options.symbols.undefined_globs,
             &raw,
         )
     });
+    let glob_start = options.symbols.extraction.undefined.len();
     let undefined = expanded.as_deref().unwrap_or(options.symbols.undefined);
     let options = RunOptions {
         symbols: SymbolOptions {
@@ -558,6 +559,7 @@ pub fn run<'link: 'options, 'options>(
         input_context,
         raw,
         options.symbols.extraction,
+        (options.plugin.lld && expanded.is_some()).then_some((options.symbols.undefined_globs, glob_start)),
         options.plugin.arguments,
         options.plugin.path,
         (options.symbols.trace_symbols, opaque.then_some(&mut trace)),

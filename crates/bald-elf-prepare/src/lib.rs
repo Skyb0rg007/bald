@@ -178,7 +178,7 @@ pub fn prepare_link_expanded<'link>(
             let mut lto_roots = bald_elf_driver_inputs::expand_undefined_globs(
                 args.elf.linking.ld_lld,
                 &args.elf.dynamic.undefined,
-                &args.elf.dynamic.undefined_glob,
+                if args.elf.linking.ld_lld { &[] } else { &args.elf.dynamic.undefined_glob },
                 &raw,
             );
             lto_roots.extend(extract_only.iter().cloned());

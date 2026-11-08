@@ -184,7 +184,9 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
             }
         }
         let mut changed = false;
-        for (index, provide) in plan.provides.iter().enumerate() {
+        for step in 0..plan.provides.len() {
+            let index = if plan.lld { plan.provides.len() - 1 - step } else { step };
+            let provide = &plan.provides[index];
             if provide.unconditional {
                 active[index] = true;
             } else if !active[index]

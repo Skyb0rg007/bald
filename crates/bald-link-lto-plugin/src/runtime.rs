@@ -13,7 +13,6 @@ use std::{
     ffi::{CStr, c_char},
     path::Path,
 };
-
 fn query(context: &InputContext<'_>, plugin: Option<&str>) -> Option<(FxHashSet<Vec<u8>>, DynamicLibrary)> {
     let parent = Path::new(plugin?).parent()?;
     let path = parent.join(if cfg!(windows) { "LTO.dll" } else { "libLTO.so" });
@@ -38,7 +37,6 @@ fn query(context: &InputContext<'_>, plugin: Option<&str>) -> Option<(FxHashSet<
         .collect();
     Some((symbols, library))
 }
-
 fn membership(
     context: &InputContext<'_>,
     raw: &[RawInput<'_>],
@@ -62,7 +60,6 @@ fn defined<'a>(symbol: &LazySym<'a>) -> Option<&'a [u8]> {
         LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
     }
 }
-
 #[derive(Default)]
 pub struct Runtime {
     pub names: Vec<Name>,
@@ -80,14 +77,21 @@ pub fn select<'link>(
     roots: Roots<'_>,
     plugin: Option<&str>,
     record: bool,
+    globs: Option<(&[String], usize)>,
 ) -> Result<Option<Selected<'link>>> {
     // GNU's lenient backward extraction applies after optimization: an
     // unused IR reference may disappear before it needs any native member.
     let roots = Roots { skip_backward: roots.skip_backward || !roots.ld_lld, ..roots };
     let mut why = Vec::new();
     let mut catalog = None;
-    let Some(mut selection) =
-        select_raw_recorded_with_catalog(context.storage(), raw, roots, record.then_some(&mut why), &mut catalog)?
+    let Some(mut selection) = select_raw_recorded_with_catalog(
+        context.storage(),
+        raw,
+        roots,
+        record.then_some(&mut why),
+        &mut catalog,
+        globs,
+    )?
     else {
         return Ok(None);
     };
@@ -160,6 +164,7 @@ pub fn select<'link>(
                 roots,
                 record.then_some(&mut why),
                 &mut catalog,
+                globs,
             )?
             .unwrap();
             let mut order = selection.order.clone();
@@ -231,6 +236,7 @@ pub fn select<'link>(
             Roots { lto: bald_resolve_extract_types::LtoObjects { libcalls: &libcalls, ..roots.lto }, ..roots },
             record.then_some(&mut why),
             &mut catalog,
+            globs,
         )?
         .unwrap();
     }
@@ -249,7 +255,6 @@ pub fn select<'link>(
         .collect();
     Ok(Some(Selected { why, selection, catalog, runtime: Runtime { names: runtime, _library: library } }))
 }
-
 /// The archive members selected before the plugin runs, by retained input.
 pub struct ArchiveSelection {
     /// Optional public-index ordering; ordinary code generation retains physical positions.
@@ -264,7 +269,6 @@ pub struct ArchiveSelection {
     /// Opening-time GNU script definitions preempt later claimed IR.
     pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
 }
-
 /// Preserve first-read GNU DSO demand, then reconsider dropped libraries for
 /// strong references of kept libraries at the post-plugin rescan boundary.
 pub fn retain_shared(
@@ -295,7 +299,6 @@ pub fn retain_shared(
     bald_resolve_extract_worklist::held::rooted_ir_libraries((keys, raw, None), roots, &libraries, &live, &mut scan);
     let versioned = libraries.iter().any(|&i| matches!(&raw[i], RawInput::Dso(dso) if dso.has_version_definitions));
     // A group with no additional input facts shares its initial retention
-    // proof, including system-library groups containing only definitions.
     let first_read = (versioned && bald_resolve_extract_types::demand::distinct_group_reads(raw, &live))
         .then(|| bald_resolve_extract_demand::first_read_libraries(keys, raw, &libraries, &live, &mut scan));
     let query = |scan: &mut Option<bald_resolve_extract_demand::DemandScan>| {
@@ -317,9 +320,6 @@ pub fn retain_shared(
     } else {
         Vec::new()
     };
-    // A listing kept on the initial scan owns this library's arrival. A
-    // post-plugin rescan cannot reopen another listing of the same DSO and
-    // move its DT_NEEDED entry ahead of that first successful listing.
     let duplicate: Option<Vec<bool>> = if libraries.len() + unconditional > 1 && demanded.contains(&false) {
         let identity = |index: usize| match &raw[index] {
             RawInput::Dso(dso) => {

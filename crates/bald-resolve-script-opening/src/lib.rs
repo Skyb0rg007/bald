@@ -249,7 +249,7 @@ impl State {
                 && let Some(fact) = state.facts.get_mut(&key)
             {
                 // Command-line roots exist before the first input boundary.
-                earlier(&mut fact.member_reference, Visit::default());
+                earlier(&mut fact.external_reference, 0);
             }
         }
         for (index, file) in files.iter().enumerate() {
