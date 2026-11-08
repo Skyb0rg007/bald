@@ -219,3 +219,38 @@ fn memory_expressions_see_headers_and_symbols_as_the_reference_does() {
     let symbols = case.link("ld.lld", &["-T", "symbol.ld"]);
     assert_eq!(value(&symbols, "a"), Some(0x1000), "LLD object symbol:\n{symbols}");
 }
+
+/// Severity: wrong-output (unloadable mapping).
+/// Rule: a PHDRS segment with FILEHDR/PHDRS is extended back over the ELF
+/// headers in both address spaces: p_offset 0, p_vaddr = the first section's
+/// address minus the header bytes, p_filesz/p_memsz covering headers and
+/// sections. `AT(expr)` sets only p_paddr (GNU ld 2.42/2.44, ld.lld 23 for
+/// p_vaddr). Every section must still satisfy
+/// `sh_addr - p_vaddr == sh_offset - p_offset`.
+/// Repro: `PHDRS { t PT_LOAD FILEHDR PHDRS AT(0x10000); } SECTIONS {
+/// . = SIZEOF_HEADERS; .text : { *(.text) } :t }` -> GNU ld: LOAD offset 0,
+/// vaddr 0, paddr 0x10000, filesz 0x79; bald (GNU mode): vaddr 0x78,
+/// filesz 0x78, so `.text` (offset 0x78, address 0x78) maps to 0xf0 and its
+/// last byte is outside the segment. (`AT(ADDR(.text))` happens to work.)
+/// Offender: `bald-layout-script-phdr/src/lib.rs` header back-extension
+/// for PHDRS entries with AT (GNU path).
+#[test]
+fn gnu_phdrs_at_keeps_header_extension_in_vaddr() {
+    let case = Case::new();
+    case.write(
+        "at.ld",
+        "PHDRS { t PT_LOAD FILEHDR PHDRS AT(0x10000); }\n\
+         SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } :t }\n",
+    );
+    case.link("ld", &["-T", "at.ld"]);
+    let out = Command::new("readelf").args(["-lW", "out"]).current_dir(&case.dir).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let load = text.lines().find(|line| line.trim_start().starts_with("LOAD")).unwrap_or_else(|| panic!("{text}"));
+    let fields: Vec<u64> = load
+        .split_whitespace()
+        .skip(1)
+        .take(5)
+        .map(|field| u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap())
+        .collect();
+    assert_eq!(fields, [0, 0, 0x10000, 0x79, 0x79], "offset, vaddr, paddr, filesz, memsz:\n{text}");
+}
