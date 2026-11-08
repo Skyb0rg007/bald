@@ -138,7 +138,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                                 && !o.discarded(symbol)
                                 && (original_export((i, si)).is_some() || resolve((i, si)) == (i, si)) =>
                         {
-                            *slot = ExportSymbol::RetainedAlias(*first);
+                            *slot = ExportSymbol::RetainedAlias(si);
                         }
                         ExportSymbol::First(_) | ExportSymbol::RetainedAlias(_) | ExportSymbol::Nominated(_) => {}
                     }

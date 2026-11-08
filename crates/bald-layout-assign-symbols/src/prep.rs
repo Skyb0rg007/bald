@@ -329,14 +329,17 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         // Empty -Tdata descriptions move their successor, not the preceding
         // _edata assignment. A zero-size output may still have address zero.
         (file_backed_end, bss_start) = rodata_bounds.unwrap_or_else(|| {
-            empty_data_cursor.bounds(
-                file_backed_end.max(relro_range.1),
-                file.map_or(
-                    if empty_text_cursor.is_some() { bald_elf_types::PF_R | bald_elf_types::PF_X } else { 0 },
-                    |s| s.perm_for(false),
-                ),
-                bss.map_or(1, |s| s.align),
-            )
+            let address = file_backed_end.max(relro_range.1);
+            let flags = file.map_or(
+                if empty_text_cursor.is_some() { bald_elf_types::PF_R | bald_elf_types::PF_X } else { 0 },
+                |s| s.perm_for(false),
+            );
+            if !real_bss && !data_cursor_placed && !bss_placed {
+                let end = empty_data_cursor.at(address, flags);
+                (end, end)
+            } else {
+                empty_data_cursor.bounds(address, flags, bss.map_or(1, |s| s.align))
+            }
         });
     } else if empty_data {
         file_backed_end = if !lld && script.is_none() && file.is_some() {

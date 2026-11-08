@@ -2395,7 +2395,18 @@ fn incremental_first_reference_to_exported_weak_definition_coalesces() {
                 };
                 let object = p.object(&format!("{key}.c"), &source("int get(void){return anchor;}"));
                 let (initial, _) = link(&object, true);
-                assert_eq!(le32(&std::fs::read(initial).unwrap(), 24) & 0x10000, 0, "fixture already binds weakly");
+                // Weak exports set MH_BINDS_TO_WEAK even before the first
+                // location needs coalescing. Inspect the actual fixups rather
+                // than using that header bit as a reference counter.
+                assert_ne!(le32(&std::fs::read(&initial).unwrap(), 24) & 0x10000, 0);
+                let fixups = |image: &Path| {
+                    objdump(&["--macho", if chained { "--chained-fixups" } else { "--weak-bind" }], image)
+                };
+                let initial_fixups = fixups(&initial);
+                assert!(
+                    !initial_fixups.contains("_value") && !initial_fixups.contains("_target"),
+                    "fixture already binds weakly: {initial_fixups}"
+                );
                 p.settle();
                 let object = p.object(&format!("{key}.c"), &source(body));
                 let (cached, stats) = link(&object, true);
@@ -2403,6 +2414,15 @@ fn incremental_first_reference_to_exported_weak_definition_coalesces() {
                 let flags = |path: &Path| le32(&std::fs::read(path).unwrap(), 24) & 0x10000;
                 assert_ne!(flags(&fresh), 0, "fresh link must coalesce {key}");
                 assert_eq!(flags(&cached), flags(&fresh), "{key}: cached link misses first weak binding:\n{stats}");
+                let symbol = if label == "call" { "_target" } else { "_value" };
+                let fresh_fixups = fixups(&fresh);
+                let cached_fixups = fixups(&cached);
+                assert!(fresh_fixups.contains(symbol), "fresh link must bind {symbol}: {fresh_fixups}");
+                assert_eq!(
+                    cached_fixups.matches(symbol).count(),
+                    fresh_fixups.matches(symbol).count(),
+                    "{key}: cached binding differs: {cached_fixups}"
+                );
                 if separate && label == "got" {
                     p.settle();
                     let object = p.object(&format!("{key}.c"), &source("int get(void){return value+1;}"));

@@ -284,6 +284,10 @@ impl<'a> Evaluator<'a> {
             Expr::Sym(name) => match env.symbol(name) {
                 Some(value) => match if self.lld {
                     env.symbol_provenance(name)
+                } else if self.sane && self.section.is_none() && !self.command_line && !env.defined(name) {
+                    // GNU's forward scalar keeps the value supplied by the
+                    // preceding pass, without that later definition's section.
+                    (None, SymbolOrigin::Ordinary)
                 } else {
                     (env.symbol_section(name), SymbolOrigin::Ordinary)
                 } {

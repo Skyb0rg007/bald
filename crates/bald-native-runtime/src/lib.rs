@@ -570,6 +570,7 @@ fn run(
         .with_archive_reports(parsed.elf.linking.ld_lld && parsed.elf.diagnostics.print_archive_stats.is_some())
         .with_report_names(
             parsed.common.map_file.is_some()
+                || parsed.elf.script.script_sections.as_deref().is_some_and(|script| script.file_sensitive())
                 || parsed.elf.diagnostics.print_map
                 || parsed.elf.diagnostics.why_extract.is_some()
                 || parsed.common.trace != 0,

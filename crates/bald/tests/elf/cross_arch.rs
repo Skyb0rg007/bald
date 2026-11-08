@@ -4,6 +4,7 @@
 
 use std::process::Command;
 
+use bald_test_support_base::cross::sysroot_path;
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::{available, readelf, readelf_stdout};
 use bald_test_support_dynamic::elf_cross_dynamic::{
@@ -87,7 +88,7 @@ fn interpose_intra_dso_call_riscv64() {
     on(RISCV64, interpose_intra_dso_call);
 }
 
-/// Under lazy binding `.got.plt` must stay writable, outside PT_GNU_RELRO,
+/// Under lazy binding the JUMP_SLOT cells in `.got.plt` stay outside RELRO,
 /// even when a `.preinit_array` is present (riscv64's crt has one; x86-64's
 /// does not, so this test adds it).
 #[test]
@@ -112,13 +113,13 @@ fn preinit_array_does_not_drag_got_plt_into_relro() {
     let exe = t.path("pre.out");
     output_ok(driver(&t, "cc").args(["-no-pie", "-o"]).arg(&exe).arg(&src), "cc -no-pie link");
 
-    let gotplt = readelf_stdout(&["-SW"], &exe)
+    let (gotplt, gotplt_size) = readelf_stdout(&["-SW"], &exe)
         .lines()
         .find(|l| l.contains(".got.plt"))
         .and_then(|l| {
             let c: Vec<&str> = l.split_whitespace().collect();
             let i = c.iter().position(|s| *s == ".got.plt")?;
-            u64::from_str_radix(c.get(i + 2)?, 16).ok()
+            Some((u64::from_str_radix(c.get(i + 2)?, 16).ok()?, u64::from_str_radix(c.get(i + 4)?, 16).ok()?))
         })
         .expect("no .got.plt in output");
 
@@ -128,11 +129,23 @@ fn preinit_array_does_not_drag_got_plt_into_relro() {
     // GNU_RELRO Offset VirtAddr PhysAddr FileSiz MemSiz Flg Align
     let vaddr = u64::from_str_radix(c[2].trim_start_matches("0x"), 16).unwrap();
     let memsz = u64::from_str_radix(c[5].trim_start_matches("0x"), 16).unwrap();
-    assert!(
-        gotplt < vaddr || gotplt >= vaddr + memsz,
-        ".got.plt ({gotplt:#x}) is inside RELRO [{vaddr:#x}, {:#x}); lazy PLT writes would fault",
-        vaddr + memsz
-    );
+    // The ABI's reserved GOTPLT prefix may be read-only after startup;
+    // GNU ld deliberately puts it in RELRO. Check the actual loader writes.
+    let relocs = readelf_stdout(&["-rW"], &exe);
+    let slots: Vec<_> = relocs
+        .lines()
+        .filter(|line| line.contains("JUMP_SLOT"))
+        .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
+        .collect();
+    assert!(!slots.is_empty(), "no lazy PLT binding slots: {relocs}");
+    for slot in slots {
+        assert!(slot >= gotplt && slot + 8 <= gotplt + gotplt_size, "JUMP_SLOT is outside .got.plt");
+        assert!(
+            slot + 8 <= vaddr || slot >= vaddr + memsz,
+            "JUMP_SLOT ({slot:#x}) is inside RELRO [{vaddr:#x}, {:#x}); lazy PLT writes would fault",
+            vaddr + memsz
+        );
+    }
 }
 
 #[test]
@@ -353,19 +366,21 @@ fn weak_undefined_words_follow_target_runtime_binding_defaults() {
         for flags in [["-no-pie", "-fno-pie"], ["-pie", "-fPIE"]] {
             build(&[flags[0], flags[1], "-O1", "m.c", "-o", "m"]);
             // GNU x86-64 settles these data-only references to zero in either
-            // executable mode; RISC-V and LoongArch do so for non-PIE images.
-            let preloaded =
-                if cc == "gcc" || flags[0] == "-no-pie" && matches!(cc, "riscv64-linux-gnu-gcc" | LOONGARCH64_GCC) {
-                    "0 0\n"
-                } else {
-                    "42 5\n"
-                };
+            // executable mode; AArch64, RISC-V and LoongArch do so for non-PIE images.
+            let preloaded = if cc == "gcc"
+                || flags[0] == "-no-pie"
+                    && matches!(cc, "aarch64-linux-gnu-gcc" | "riscv64-linux-gnu-gcc" | LOONGARCH64_GCC)
+            {
+                "0 0\n"
+            } else {
+                "42 5\n"
+            };
             for (preload, expected) in [(None, "0 0\n"), (Some(t.path("libhook.so")), preloaded)] {
                 let mut command = if qemu.is_empty() {
                     std::process::Command::new(t.path("m"))
                 } else {
                     let mut command = std::process::Command::new(qemu);
-                    command.env("QEMU_LD_PREFIX", sysroot).arg(t.path("m"));
+                    command.env("QEMU_LD_PREFIX", sysroot_path(sysroot)).arg(t.path("m"));
                     command
                 };
                 if let Some(library) = &preload {
@@ -422,7 +437,7 @@ fn run_cross(t: &TestDir, qemu: &str, sysroot: &str) -> std::process::Output {
         std::process::Command::new(t.path("m"))
     } else {
         let mut command = std::process::Command::new(qemu);
-        command.env("QEMU_LD_PREFIX", sysroot).arg(t.path("m"));
+        command.env("QEMU_LD_PREFIX", sysroot_path(sysroot)).arg(t.path("m"));
         command
     };
     command.env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap()

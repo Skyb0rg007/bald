@@ -5,6 +5,12 @@ use bald_input_archive::display_name as member;
 use bald_wasm_compress::compress::locations::Locations;
 use bald_wasm_object::object::Chunk;
 type Ref = (usize, usize);
+/// Data fields whose function offsets must follow the finalized synthetic prefix.
+pub type FunctionOffsets = Vec<(usize, usize, bald_wasm_object::object::Reloc)>;
+struct Destination<'a> {
+    bytes: &'a mut [u8],
+    offsets: Option<&'a mut FunctionOffsets>,
+}
 /// Concrete image relocation state shared by section and code emitters.
 /// Resolution and stub tests are direct methods, so the relocation path
 /// makes no indirect calls.
@@ -77,7 +83,7 @@ impl Patcher<'_, '_> {
     ) -> Result<()> {
         // Applied directly: proving and replaying a retained chunk cost twice
         // the relocation it skips (a Rust program's emit: 127 ms against 46).
-        self.apply(oi, c, data_index, tombstone, code_offsets, bytes)
+        self.apply(oi, c, data_index, tombstone, code_offsets, Destination { bytes, offsets: None })
     }
     fn apply(
         &self,
@@ -86,8 +92,9 @@ impl Patcher<'_, '_> {
         data_index: Option<usize>,
         tombstone: Option<u64>,
         code_offsets: &Locations,
-        bytes: &mut [u8],
+        destination: Destination<'_>,
     ) -> Result<()> {
+        let Destination { bytes, mut offsets } = destination;
         let debug = tombstone.is_some();
         let opts = self.opts;
         let objects = self.objects;
@@ -157,12 +164,19 @@ impl Patcher<'_, '_> {
             } else if matches!(r.kind, 8 | 22) {
                 let target = target.expect("function-offset relocation target");
                 let obj = &objects[target.0];
-                obj.symbols[target.1]
+                let value = obj.symbols[target.1]
                     .index
                     .checked_sub(obj.imports.len() as u32)
                     .and_then(|ci| code_offsets.get((target.0, ci as usize)))
                     .map(|location| location.relocation_address(r.addend))
-                    .transpose()?
+                    .transpose()?;
+                if value.is_some()
+                    && let Some(offsets) = offsets.as_mut()
+                    && let Some(di) = data_index
+                {
+                    offsets.push((oi, di, r.clone()));
+                }
+                value
             } else if r.kind == 0
                 && let Some(&index) = target.and_then(|t| self.call_imports.get(&t))
             {
@@ -420,6 +434,26 @@ impl Patcher<'_, '_> {
     ) -> Result<Vec<u8>> {
         let mut bytes = c.bytes.to_vec();
         self.in_place(oi, c, data_index, tombstone, code_offsets, &mut bytes)?;
+        Ok(bytes)
+    }
+    /// Capture only function-offset data relocations during the existing walk.
+    pub fn patch_data(
+        &self,
+        oi: usize,
+        di: usize,
+        code_offsets: &Locations,
+        offsets: &mut FunctionOffsets,
+    ) -> Result<Vec<u8>> {
+        let chunk = &self.objects[oi].data[di];
+        let mut bytes = chunk.bytes.to_vec();
+        self.apply(
+            oi,
+            chunk,
+            Some(di),
+            None,
+            code_offsets,
+            Destination { bytes: &mut bytes, offsets: Some(offsets) },
+        )?;
         Ok(bytes)
     }
 }

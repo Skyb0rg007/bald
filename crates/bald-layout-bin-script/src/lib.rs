@@ -832,18 +832,27 @@ pub fn apply_backend_inputs(
             outsecs[plan.out_sec].sh_type = bald_elf_types::SHT_NOTE;
         }
     }
-    let leading_build_id = !lld
-        && plan.items.iter().find_map(|item| match item {
-            ScriptItem::Data { .. } | ScriptItem::Input { .. } | ScriptItem::Commons { size: 1.., .. } => Some(false),
-            ScriptItem::Synthetic { name } => linker_made
+    let leading_type = (!lld)
+        .then(|| {
+            plan.items
                 .iter()
-                .find(|input| input.name == *name && input.size != 0)
-                .map(|input| input.name == b".note.gnu.build-id" && input.sh_type == bald_elf_types::SHT_NOTE),
-            _ => None,
-        }) == Some(true);
-    if leading_build_id {
-        outsecs[plan.out_sec].sh_type = bald_elf_types::SHT_NOTE;
-        outsecs[plan.out_sec].remember_script_input_type(Some(bald_elf_types::SHT_NOTE));
+                .find_map(|item| match item {
+                    ScriptItem::Data { .. } => Some(Some(bald_elf_types::SHT_PROGBITS)),
+                    ScriptItem::Input { .. } | ScriptItem::Commons { size: 1.., .. } => Some(None),
+                    ScriptItem::Synthetic { name } => {
+                        linker_made.iter().find(|input| input.name == *name && input.size != 0).map(|input| {
+                            (input.name == b".note.gnu.build-id" && input.sh_type == bald_elf_types::SHT_NOTE)
+                                .then_some(bald_elf_types::SHT_NOTE)
+                        })
+                    }
+                    _ => None,
+                })
+                .flatten()
+        })
+        .flatten();
+    if let Some(sh_type) = leading_type {
+        outsecs[plan.out_sec].sh_type = sh_type;
+        outsecs[plan.out_sec].remember_script_input_type(Some(sh_type));
     }
     for item in &plan.items {
         if let ScriptItem::Synthetic { name } = item

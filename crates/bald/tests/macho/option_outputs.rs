@@ -27,6 +27,7 @@ fn library_warnings_follow_live_references_and_warning_controls() {
     };
     let used = stub("used");
     let unused = stub("unused");
+    let unreferenced = stub("unreferenced");
     let alias = t.path("alias.tbd");
     std::fs::copy(&used, &alias).unwrap();
     let member = t.cc("archive.c", "int archived(void) { return 1; }");
@@ -41,6 +42,7 @@ fn library_warnings_follow_live_references_and_warning_controls() {
             .arg(&used)
             .arg(&alias)
             .arg(&unused)
+            .arg(&unreferenced)
             .arg(&archive)
             .arg(&archive)
             .args(flags)
@@ -55,14 +57,18 @@ fn library_warnings_follow_live_references_and_warning_controls() {
         let (ok, stderr) = link(&flags);
         assert!(ok, "{stderr}");
         assert_eq!(stderr.matches("duplicate library:").count(), 2, "{stderr}");
-        assert!(stderr.contains("unused dylib: /example/libunused.dylib"), "{stderr}");
+        assert!(stderr.contains("unused dylib: /example/libunreferenced.dylib"), "{stderr}");
+        // Dylib load policy includes references from dead atoms, even though
+        // the emitted bindings remain live-only.
+        assert!(!stderr.contains("unused dylib: /example/libunused.dylib"), "{stderr}");
         assert!(!stderr.contains("unused dylib: /example/libused.dylib"), "{stderr}");
         assert!(!stderr.contains("null-link"), "{stderr}");
     }
     let symbols = success(Command::new("llvm-nm").arg("-u").arg(t.path("out")));
     assert!(symbols.contains("_used") && !symbols.contains("_unused"), "{symbols}");
     let (ok, stderr) = link(&["-warn_unused_dylibs"]);
-    assert!(ok && !stderr.contains("unused dylib:"), "{stderr}");
+    assert!(ok && stderr.contains("unused dylib: /example/libunreferenced.dylib"), "{stderr}");
+    assert!(!stderr.contains("unused dylib: /example/libunused.dylib"), "{stderr}");
     let (ok, stderr) = link(&[&flags[..], &["--fatal-warnings"]].concat());
     assert!(!ok && stderr.contains("warning:"), "{stderr}");
     for disable in

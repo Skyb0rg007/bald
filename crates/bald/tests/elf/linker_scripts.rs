@@ -2242,7 +2242,7 @@ fn overwrite_sections_redefines_a_description() {
     t.compile(
         "ow.s",
         ".globl _start\n.text\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n\
-         .section .foo,\"a\"\n.byte 1\n.section .bar,\"a\"\n.byte 2\n",
+         .section .foo,\"ax\"\n.byte 1\n.section .bar,\"ax\"\n.byte 2\n",
         &[],
     );
     let alone = write_file(&t, "alone.ld", "OVERWRITE_SECTIONS { .foo : { *(.foo) *(.bar) foo_end = .; } }\n");
@@ -3002,7 +3002,7 @@ fn debug_references_to_discarded_sections_are_cleared_like_ld() {
     info.extend_from_slice(&0x1001u64.to_le_bytes());
     assert_eq!(dump(".debug_info"), info);
     assert_eq!(dump(".debug_ranges"), 1u64.to_le_bytes());
-    assert_eq!(dump(".debug_loc"), 1u64.to_le_bytes());
+    assert_eq!(dump(".debug_loc"), 0u64.to_le_bytes());
     let relocs = readelf_stdout(&["-rW"], &exe);
     let none = relocs.lines().filter(|l| l.contains("R_X86_64_NONE")).count();
     assert_eq!(none, 4, "{relocs}");
@@ -3468,12 +3468,9 @@ fn lld_script_layout_ends_a_load_where_the_permissions_change() {
     }
 }
 
-/// Sections of other permissions on one page stay in one LOAD run as
-/// ld.lld, as in GNU ld: lld gives each its own LOAD there, but glibc's
-/// loader refuses LOADs that share a page, and the kernel maps the page once
-/// with the later LOAD's permissions, so lld's image of code then data
-/// faults at its first instruction. Code and data make one RWE LOAD; data
-/// sharing read-only data's page makes that LOAD RW, leaving the code's R E.
+/// GNU keeps sections sharing a page in one LOAD. LLD ends a LOAD on a
+/// permission change even inside a page. Compare LLD's headers and runtime
+/// result while retaining GNU's successful execution and combined permissions.
 #[test]
 fn lld_script_layout_keeps_sections_on_one_page_in_one_load() {
     if !x86_64_host() {
@@ -3493,17 +3490,28 @@ fn lld_script_layout_keeps_sections_on_one_page_in_one_load() {
         ),
         (
             ".text 0x400000 : { *(.text) } .rodata 0x401000 : { *(.rodata) } .data : { *(.data) }",
-            &[("400000", "RE"), ("401000", "RW")][..],
+            &[("400000", "RWE")][..],
         ),
     ]
     .into_iter()
     .enumerate()
     {
         let script = write_file(&t, &format!("s{i}.ld"), format!("SECTIONS {{ {body} }}\n"));
-        let ours = link_as_ld_lld(&t, &["-z", "noseparate-code", "-T", script.to_str().unwrap()]);
+        let args = ["-z", "noseparate-code", "-T", script.to_str().unwrap()];
+        let ours = t.link_ok(&args);
         let expected: Vec<(String, String)> =
             (expected.iter()).map(|&(vaddr, flags)| (format!("0x{vaddr:0>16}"), flags.to_owned())).collect();
         assert_eq!(load_flags(&ours), expected, "{body}");
         assert_eq!(run(&ours).status.code(), Some(7), "{body}");
+        if let Some(ld) = system_ld() {
+            let reference = t.path("gnu-reference");
+            output_ok(Command::new(ld).args(args).args(&t.objects).arg("-o").arg(&reference), "GNU ld");
+            assert_eq!(load_flags(&ours), load_flags(&reference), "{body}");
+        }
+        let ours = link_as_ld_lld(&t, &args);
+        let reference = t.path("reference");
+        output_ok(reference_lld(Flavor::LdLld).args(args).args(&t.objects).arg("-o").arg(&reference), "reference LLD");
+        assert_eq!(load_flags(&ours), load_flags(&reference), "{body}");
+        assert_eq!(run(&ours).status, run(&reference).status, "{body}");
     }
 }

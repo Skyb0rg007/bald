@@ -66,7 +66,7 @@ int d2[1]; int u1(void){printf("d2=%d",d2[0]);return 0;}"#,
     }
 }
 #[test]
-fn gcc_ir_common_and_weak_definitions_extract_for_common() {
+fn gcc_ir_common_and_weak_definitions_do_not_upgrade_native_common() {
     if !elf_x86_64_host() {
         return;
     }
@@ -93,10 +93,12 @@ extern int d0[]; int u3(void) __attribute__((weak)); int main(){printf("%d %d\n"
                     if fat { &["-flto", "-ffat-lto-objects"] } else { &["-flto"] },
                 );
                 archive(&t, "lib.a", "member.o");
+                // GNU ld 2.44 leaves both IR COMMON and weak definitions lazy
+                // when native COMMON already satisfies the strong reference.
                 run(
                     &t,
                     &["main.o", "common.o", "lib.a"],
-                    "0 3
+                    "0 -1
 ",
                 );
             }

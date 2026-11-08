@@ -123,6 +123,8 @@ pub fn rebuild(
     new_exports: Option<&[u8]>,
     strengths: &FxHashMap<String, bool>,
     weak_def_imports: &FxHashSet<Vec<u8>>,
+    providers: &FxHashMap<String, i64>,
+    uses: &FxHashMap<usize, (i64, i64)>,
 ) -> Result<Tail, String> {
     let base = image.base();
     let symtab = image.symtab;
@@ -426,6 +428,19 @@ pub fn rebuild(
         if undefined_index.contains_key(&name) {
             continue;
         }
+        // Weak lookup belongs to the chained fixup, not n_desc: the full
+        // symbol table keeps the actual provider's ordinal.
+        let ordinal = if ordinal == -3 {
+            let text = std::str::from_utf8(&name).map_err(|_| "a weak import's name is invalid")?;
+            providers
+                .get(text)
+                .copied()
+                .or_else(|| state.import(text).map(|import| import.ordinal))
+                .filter(|&provider| provider > 0)
+                .ok_or("a weak import has no authenticated provider ordinal")?
+        } else {
+            ordinal
+        };
         // As the full link writes it: a dylib's, -bundle_loader's
         // (EXECUTABLE_ORDINAL for BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE), else flat lookup.
         let ordinal = match ordinal {
@@ -453,7 +468,28 @@ pub fn rebuild(
     let new_nlocal = locals.len() as u32;
     let new_ndef = defined.len() as u32;
     let mut table: Vec<u8> = Vec::with_capacity((locals.len() + defined.len() + undefined.len()) * 16);
+    // Flat weak bindings use ordinal -2, so their retained coalescing policy
+    // comes from N_REF_TO_WEAK, not the chained weak-lookup ordinal -3.
+    let mut retain_flat_weak = state.has_weak_dylib_exports
+        && u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default()) & 0x10080 == 0x10000;
     for symbol in locals.iter().chain(&defined).chain(&undefined) {
+        if retain_flat_weak
+            && symbol.n_type & (N_TYPE | N_STAB) == 0
+            && symbol.n_desc & 0x80 != 0
+            && symbol.n_strx < used
+        {
+            let name = string(overlay, symbol.n_strx).ok_or("a weak import's name cannot be read")?;
+            let live = std::str::from_utf8(&name)
+                .ok()
+                .and_then(|name| state.import_index(name))
+                .is_some_and(|index| i64::from(state.import_users(index)) + uses.get(&index).map_or(0, |d| d.0) > 0);
+            if live {
+                let flags = overlay.read(24, 4).ok_or("the Mach-O header cannot be read")?;
+                let flags = u32::from_le_bytes(flags.try_into().unwrap()) | 0x10000;
+                overlay.write(24, &flags.to_le_bytes()).ok_or("the weak-binding header cannot be updated")?;
+                retain_flat_weak = false;
+            }
+        }
         table.extend_from_slice(&symbol.n_strx.to_le_bytes());
         table.push(symbol.n_type);
         table.push(symbol.n_sect);

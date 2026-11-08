@@ -778,7 +778,8 @@ fn reports_named_dash_go_to_standard_output() {
     assert_success(&out);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.starts_with("reference\textracted\tsymbol\n"), "{stdout}");
-    assert!(stdout.contains("SECTION"), "{stdout}");
+    assert!(stdout.contains("Linker script and memory map"), "{stdout}");
+    assert!(stdout.contains(".text") && stdout.contains("main"), "{stdout}");
     assert!(!dir.join("-").exists());
 }
 

@@ -164,7 +164,8 @@ class FirstY(unittest.TestCase):
                     data, _, sections = self.image()
                     text = sections['.text']
                     words = struct.unpack_from(endian + 'IIII', data, text[4])
-                    displacement = sections['.got'][3] + 8 - self.symbols().get('.TOC.', sections['.got'][3] + 0x8000)
+                    toc = self.symbols().get('.TOC.', struct.unpack_from(endian + 'Q', got)[0])
+                    displacement = sections['.got'][3] + 8 - toc
                     self.assertEqual(words[0] & 0xffff, ((displacement + 0x8000) >> 16) & 0xffff)
                     self.assertEqual(words[1] & 0xfffc, displacement & 0xfffc)
                     self.assertEqual(words[2] & 0xfffc, displacement & 0xfffc)

@@ -1,5 +1,5 @@
 //! SDK-independent regressions for final links and archive selection.
-use bald_test_support_macho::image::{le64, read_at_vmaddr};
+use bald_test_support_macho::image::{le32, le64, read_at_vmaddr, section};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -105,17 +105,29 @@ fn authenticated_pointer_addends_retain_their_literal() {
     }
     let t = Md::new();
     let object = t.cc_for("arm64e-apple-macos11", "auth.s", ".text\n.globl _main\n_main: ret\n.cstring\nl_base: .asciz \"abcdefg\"\n.asciz \"XYZ\"\n.data\n.globl _ptr\n_ptr: .quad (l_base+8)@AUTH(ia,0)\n.subsections_via_symbols\n");
-    let image = linked(&t, "auth", "arm64e", &[&object], &["-dylib", "-dead_strip"]);
+    // Older cross assemblers accept @AUTH but emit an ordinary UNSIGNED
+    // relocation. Encode the documented signing relocation explicitly so
+    // this fixture always exercises authentication rather than a plain pointer.
+    let mut input = std::fs::read(&object).unwrap();
+    let data = section(&input, "__data").unwrap();
+    assert_eq!(data.nreloc, 1);
+    let at = data.reloff as usize + 4;
+    let info = le32(&input, at);
+    input[at..at + 4].copy_from_slice(&((info & 0x0fff_ffff) | (11 << 28)).to_le_bytes());
+    std::fs::write(&object, input).unwrap();
+    let flags = ["-dylib", "-fixup_chains", "-platform_version", "macos", "13", "13"];
+    let image = linked(&t, "auth", "arm64e", &[&object], &[&flags[..], &["-dead_strip"]].concat());
     let field = pointer(&image, "_ptr", 0);
     assert_ne!(field >> 63, 0, "lost authentication");
     assert_string(&image, field & u64::from(u32::MAX));
     let prefix = prefix(&t, "arm64e-apple-macos11");
-    let image = linked(&t, "folded-auth", "arm64e", &[&prefix, &object], &["-dylib", "--deduplicate-strings"]);
+    let image =
+        linked(&t, "folded-auth", "arm64e", &[&prefix, &object], &[&flags[..], &["--deduplicate-strings"]].concat());
     assert_string(&image, pointer(&image, "_ptr", 0) & u64::from(u32::MAX));
 }
 
 #[test]
-fn got_references_to_local_absolute_symbols_relax_to_distinct_constant_addresses() {
+fn got_references_to_local_absolute_symbols_preserve_distinct_constant_addresses() {
     if !have_tools() {
         return;
     }
@@ -137,8 +149,11 @@ fn got_references_to_local_absolute_symbols_relax_to_distinct_constant_addresses
         let pc = sym_addr(&image, &format!("_get{i}"));
         let code = read_at_vmaddr(&bytes, pc, 7).unwrap();
         let disp = i32::from_le_bytes(code[3..7].try_into().unwrap());
-        assert_eq!(&code[..3], &[0x48, 0x8d, 0x05], "local absolute GOT loads relax to LEA as in ld64.lld");
-        assert_eq!((pc + 7).wrapping_add_signed(i64::from(disp)), value);
+        // LEA would add the runtime slide to an absolute value. Keep an
+        // unrebased constant slot, as an absolute GOT reference requires.
+        assert_eq!(&code[..3], &[0x48, 0x8b, 0x05], "absolute GOT loads must retain their constant slot");
+        let slot = (pc + 7).wrapping_add_signed(i64::from(disp));
+        assert_eq!(le64(&read_at_vmaddr(&bytes, slot, 8).unwrap(), 0), value);
     }
     assert!(!objdump(&["--macho", "--rebase"], &image).contains("pointer"));
 }

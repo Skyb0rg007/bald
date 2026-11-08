@@ -256,6 +256,11 @@ fn same_size_code_and_data_edits_patch() {
         let compile = |t: &Relink, value, data: &str| {
             let mut options = table(value, data);
             options.extend(cflags.iter().map(|flag| (*flag).to_owned()));
+            // Changing a -D value must change only code/data, not a compiler
+            // command line embedded in .debug_str. Keep DWARF itself enabled.
+            if cflags.contains(&"-g") {
+                options.push("-gno-record-command-line".into());
+            }
             let options: Vec<&str> = options.iter().map(String::as_str).collect();
             t.compile("value.c", TABLE_C, &options);
         };
@@ -810,6 +815,45 @@ fn wasm_section(bytes: &[u8], id: u8) -> &[u8] {
     panic!("missing Wasm section {id}")
 }
 
+/// Locate the named fixture function independently of linker-made CODE bodies.
+fn named_function_offset(bytes: &[u8], name: &str) -> usize {
+    use bald_wasm_binary::binary::Reader;
+    let mut input = Reader::new(&bytes[8..]);
+    while !input.done() {
+        let kind = input.byte().unwrap();
+        let payload = input.blob().unwrap();
+        if kind != 0 {
+            continue;
+        }
+        let mut custom = Reader::new(payload);
+        if custom.name_ref().unwrap() != "name" {
+            continue;
+        }
+        while !custom.done() {
+            let kind = custom.byte().unwrap();
+            let payload = custom.blob().unwrap();
+            if kind != 1 {
+                continue;
+            }
+            let mut names = Reader::new(payload);
+            for _ in 0..names.u32().unwrap() {
+                let index = names.u32().unwrap();
+                if names.name_ref().unwrap() != name {
+                    continue;
+                }
+                let mut code = Reader::new(wasm_section(bytes, 10));
+                assert!(index < code.u32().unwrap()); // Every fixture function is defined locally.
+                for _ in 0..index {
+                    code.blob().unwrap();
+                }
+                code.u32().unwrap(); // Body size precedes the function-offset coordinate.
+                return code.pos;
+            }
+        }
+    }
+    panic!("missing function name {name}")
+}
+
 /// Emit the function-offset form, which LLVM's assembler emits only in custom
 /// sections. Other producers may use it in ordinary data too.
 fn function_offset_data(path: &Path, wide: bool) {
@@ -921,18 +965,12 @@ ptr:
             let linked = t.link("out.wasm", &[]);
             verdict(&linked);
             let image = std::fs::read(t.path("out.wasm")).unwrap();
-            let code = wasm_section(&image, 10);
-            let mut reader = bald_wasm_binary::binary::Reader::new(code);
-            reader.u32().unwrap(); // function count
-            let first = reader.u32().unwrap();
-            reader.take(first as usize).unwrap();
-            reader.u32().unwrap(); // target's body length
-            let expected = reader.pos;
             if !tls
                 && mode != "-r"
                 && mode != "--shared-memory"
                 && Command::new("node").arg("--version").output().is_ok()
             {
+                let expected = named_function_offset(&image, "target");
                 assert_eq!(run(&t.path("out.wasm")), Some(expected.to_string()));
             }
             relink(&t, &[], "null"); // compare cached output with a scratch link

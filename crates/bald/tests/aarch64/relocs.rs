@@ -94,17 +94,25 @@ int main(void) {
     ] {
         let obj = format!("wt-{model}.o");
         t.cc(&[flags, &["-O2", "-c", "wt.c", "-o", &obj]].concat());
-        // A dynamic PIE too: its GOT slot holds offset 0 for the loader-less
-        // weak symbol, as GNU ld's and lld's relocation resolves it.
+        // A dynamic PIE too: explicitly keep the weak symbol loader-less.
+        // The default permits the loader to bind it (an unresolved TLSDESC
+        // then produces a null address instead of the thread pointer).
         for mode in ["-static", "-static-pie", "-pie"] {
             if model == "le" && mode != "-static" {
                 continue;
             }
             let exe = format!("wt-{model}{mode}");
-            t.cc(&[mode, &obj, "-o", &exe]);
+            let weak = if mode == "-pie" { &["-Wl,-z,nodynamic-undefined-weak"][..] } else { &[] };
+            t.cc(&[&[mode][..], weak, &[&obj, "-o", &exe]].concat());
             t.expect(&exe, "1 1\n");
         }
     }
+    // Retain the default loader-bound policy too, against GNU ld: the
+    // unresolved descriptor's address is null, not TP offset zero.
+    t.cc(&["-pie", "wt-desc.o", "-o", "wt-desc-loader"]);
+    t.gnu(&["-pie", "wt-desc.o", "-o", "wt-desc-loader-gnu"]);
+    t.expect("wt-desc-loader", "0 0\n");
+    t.expect("wt-desc-loader-gnu", "0 0\n");
     // Local-exec adds GNU ld's zero offset to the thread pointer, in both
     // halves.
     t.gnu(&["-static", "wt-le.o", "-o", "wt-le-gnu"]);

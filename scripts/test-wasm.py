@@ -6718,14 +6718,23 @@ delta:
                             section(3, bytes([1, 0])) + section(7, exports) +
                             section(10, bytes([1]) + blob(bytes([0, 0x41, 42, 0x0b]))) +
                             section(0, blob(b'linking') + bytes([2]) + section(8, symbols)))
-            partial = self.dir/'export_alias.partial.o'
-            run(BINARY,'-r',obj,provider,'-o',partial)
-            for inputs in [[obj,provider],[partial]]:
-                # Like wasm-ld, --export=result adds no export for the
-                # object itself: the function is exported under its explicit
-                # names alone. The partial link keeps `result` apart.
-                out = self.link(inputs, '--export=result')
-                self.assertEqual(self.execute(out, f'["result" in e,...Array.from({{length:{count}}},(_,i)=>e["explicit_alias"+i]())]'), [inputs == [partial]]+[77]*count)
+            # Current wasm-ld retains the original body for a direct export.
+            # A partial link drops names attached to the losing first alias,
+            # leaving the separately named result available to the final link.
+            # Bald retains every explicit name; wasm-ld stores only the last
+            # export_name for one function. Both must bind the original body.
+            for linker in [BINARY, LLD]:
+                partial = self.dir/('export_alias.'+('bald' if linker == BINARY else 'lld')+'.o')
+                run(linker,'-r',obj,provider,'-o',partial)
+                for inputs in [[obj,provider],[partial]]:
+                    out = self.link(inputs, '--export=result', linker=linker)
+                    actual = self.execute(out, "Object.entries(e).filter(([k,v])=>typeof v==='function').map(([k,v])=>[k,v()])")
+                    if inputs == [partial]:
+                        expected = [['result',42]]
+                    else:
+                        indices = range(count) if linker == BINARY else [count-1]
+                        expected = [[f'explicit_alias{i}',42] for i in indices]
+                    self.assertEqual(actual, expected)
 
     def test_local_no_strip_retention_policy(self):
         def functions(path):

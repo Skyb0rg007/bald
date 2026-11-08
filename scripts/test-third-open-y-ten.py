@@ -160,6 +160,7 @@ class ThirdOpenY(previous.FifthTen):
                 self.run_tool([linker, '--no-relax', '--no-toc-optimize', '-o', 'out', obj])
                 got = self.dump('.got')
                 values = struct.unpack(endian + 'Q' * (len(got) // 8), got)
+                got_address = int(re.search(r'\]\s+\.got\s+\S+\s+([0-9a-fA-F]+)', self.read('-SW'))[1], 16)
                 value = self.symbols()['value']
                 self.assertEqual(set(values[1:]), {value, value + 8, value - 8})
                 code = self.dump('.text')
@@ -168,7 +169,9 @@ class ThirdOpenY(previous.FifthTen):
                 self.assertEqual(len(set(immediates)), 3)
                 for displacement, addend in zip(immediates, [0, 8, -8, 8]):
                     signed = displacement - 0x10000 if displacement & 0x8000 else displacement
-                    self.assertEqual(values[(0x8000 + signed) // 8], value + addend)
+                    # The ABI header contains r2's TOC pointer. GNU rounds
+                    # its base down to 256 bytes; it need not be GOT+0x8000.
+                    self.assertEqual(values[(values[0] + signed - got_address) // 8], value + addend)
 
                 # An interposable target needs one GLOB_DAT per distinct slot,
                 # carrying each addend; repeated +8 references share a slot.

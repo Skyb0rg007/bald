@@ -128,7 +128,7 @@ fn toc_relative_references_alone_give_the_link_a_got() {
     std::fs::write(
         &script,
         "SECTIONS {\n  . = 0x10000000;\n  .text : { *(.text) }\n  . = ALIGN(0x10000);\n  \
-         .data : { *(.data) }\n  .got : { __toc_start = .; *(.got) *(.toc) }\n}\n",
+         .data : { *(.data) }\n  .got ALIGN(256) : { __toc_start = .; *(.got) *(.toc) }\n}\n",
     )
     .unwrap();
     for lld in [false, true] {
