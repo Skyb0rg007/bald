@@ -23,10 +23,12 @@ pub(super) fn positions(
     let retention = lld.then(bald_script_empty_policy::Retention::default);
     let mut command = -1;
     let mut ordinal = 0;
-    for entry in plan(sc, outsecs, fed, by_command, lld, arch) {
+    let (entries, generated) = plan(sc, outsecs, fed, by_command, lld, arch);
+    for entry in entries {
         match entry {
             Entry::Command(ci) => {
                 if lld
+                    && generated[ci].is_none()
                     && matches!(&sc.commands()[ci], Command::Output(o)
                     if !retention.as_ref().unwrap().keeps(sc, ci) && o.body.iter().all(|c| matches!(c, SecCommand::Input(_)))
                     && by_command[ci].is_none_or(|oi| !fed[oi] && !outsecs[oi].backend_metadata.produced() && !outsecs[oi].inputs.any()))
@@ -54,7 +56,7 @@ pub(crate) fn empty_positions(
 ) -> Vec<(usize, Option<OrphanAnchor>)> {
     let mut previous = None;
     let mut result = Vec::new();
-    for entry in plan(sc, outsecs, fed, by_command, false, arch) {
+    for entry in plan(sc, outsecs, fed, by_command, false, arch).0 {
         match entry {
             Entry::Orphan(oi) => previous = Some(OrphanAnchor::Section(oi)),
             Entry::Command(ci) => {
@@ -76,7 +78,7 @@ fn plan(
     by_command: &[Option<usize>],
     lld: bool,
     arch: bald_elf_types::Arch,
-) -> Vec<Entry> {
+) -> (Vec<Entry>, Vec<Option<u32>>) {
     let marked = |ci: usize| matches!(&sc.commands()[ci], Command::Output(o) if o.overwrite_orphan);
     let mut list: Vec<Entry> = (0..sc.commands().len()).filter(|&ci| !marked(ci)).map(Entry::Command).collect();
     let mut orphans: Vec<Entry> = outsecs
@@ -310,7 +312,7 @@ fn plan(
         list.splice(at..at, orphans[next..end].iter().copied());
         next = end;
     }
-    list
+    (list, generated)
 }
 
 /// LLD's permission, TLS, RELRO and NOBITS rank bits. The large-section bit
