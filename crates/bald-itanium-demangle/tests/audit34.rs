@@ -472,3 +472,49 @@ fn llvm_scope_resolution_types_are_restricted() {
         assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
     }
 }
+
+/// Severity: wrong-output (malformed input).
+/// Reference: in LLVM a standard substitution (`Ss`, `Sa`) is only a name
+/// when template arguments follow, so `_ZSs` and `_ZSsv` stay mangled
+/// (`_ZSaIiE` is `std::allocator<int>`).
+/// Repro: bald prints `std::string`, `std::string()`.
+/// Offending function: unscoped-template-name parsing in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_bare_substitution_is_not_a_name() {
+    for name in ["_ZSs", "_ZSa", "_ZSsv"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's `parseFunctionType` reads parameters until `E`, so
+/// `F <return> E` is a function of no parameters: `_Z1fPFiE` is
+/// `f(int (*)())`.
+/// Repro: bald requires at least one parameter type and rejects it.
+/// Offending function: function-type parsing in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_function_types_may_omit_parameters() {
+    llvm_cases(&[("_Z1fPFiE", "f(int (*)())"), ("_Z1fFvE", "f(void ())"), ("_Z1fF1aE", "f(a ())")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's operator table has `cp` (an unresolved call) as
+/// `operator()`, so `_ZN1AcpEv` is `A::operator()()`.
+/// Repro: bald rejects `cp` as an operator name.
+/// Offending function: `operator_name` (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_cp_is_the_call_operator() {
+    llvm_cases(&[("_ZN1AcpEv", "A::operator()()"), ("_Zcpli", "operator()(long, int)")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: `J` (an argument pack) is no type to LLVM, so `_Z1fJiv`
+/// stays mangled.
+/// Repro: bald prints `int f()`.
+/// Offending function: type parsing in LLVM mode (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_argument_pack_is_not_a_parameter_type() {
+    assert_eq!(demangle_llvm(b"_Z1fJiv"), None);
+}
