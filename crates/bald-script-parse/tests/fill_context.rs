@@ -144,7 +144,8 @@ fn type_preview_does_not_reject_valid_final_page_options() {
     assert!(sections.has_deferred_types());
     bald_script_fill_eval::resolve_types(&mut sections, 1, 1).unwrap();
     assert_eq!(sections.output(b".custom").unwrap().sh_type, Some(u32::MAX));
-    assert!(bald_script_fill_eval::resolve_types(&mut sections, 4096, 4096).is_err());
+    bald_script_fill_eval::resolve_types(&mut sections, 4096, 4096).unwrap();
+    assert_eq!(sections.output(b".custom").unwrap().sh_type, Some(4094));
     let script = parse_linking_bytes_with_pages(
         b"SECTIONS { .custom (TYPE = 1 / (CONSTANT(MAXPAGESIZE) - 4096)) : { BYTE(1) } }",
         None,

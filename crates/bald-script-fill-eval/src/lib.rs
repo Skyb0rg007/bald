@@ -267,7 +267,7 @@ pub fn resolve_types(
     };
     sections.resolve_types(|expression| -> bald_script_parse_state::Result<u32> {
         let value = bald_script_expr::eval(expression, &env).map_err(|error| error.to_string())?;
-        Ok(u32::try_from(value).map_err(|_| "section TYPE exceeds u32")?)
+        Ok(value as u32)
     })
 }
 
@@ -284,7 +284,7 @@ pub fn type_preview(
     if lld {
         let env = FillEnv { lld, pages, regions, aliases, active: RefCell::new(Vec::new()), missing_regions: None };
         let value = evaluate(expression.clone(), &env)?;
-        return u32::try_from(value).map(|value| (value, false)).map_err(|_| "section TYPE exceeds u32".into());
+        return Ok((value as u32, false));
     }
     let deferred = contains_late_values(expression);
     let env = TypeEnv {
@@ -298,8 +298,8 @@ pub fn type_preview(
         ),
     };
     let value = bald_script_expr::eval(expression, &env)
-        .map_err(|error| error.to_string().into())
-        .and_then(|value| u32::try_from(value).map_err(|_| bald_error::Diagnostic::from("section TYPE exceeds u32")));
+        .map(|value| value as u32)
+        .map_err(|error| bald_error::Diagnostic::from(error.to_string()));
     match value {
         Ok(value) => Ok((value, deferred)),
         Err(_) if deferred => Ok((0, true)),

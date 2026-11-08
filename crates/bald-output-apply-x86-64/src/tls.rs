@@ -54,7 +54,7 @@ fn tls_entry(input: ApplyInput<'_, '_>, kind: fn(GotTarget) -> GotEntry, addend:
         input.resolution,
         InputSymbolId::new(input.job.section.file(), SymbolId::from_u32(input.rela.sym())),
     )?;
-    Ok((input.layout.got_addr + input.layout.got.tls_offset(target, kind, addend, policy)?) as i64)
+    Ok(input.layout.got_addr.wrapping_add(input.layout.got.tls_offset(target, kind, addend, policy)?) as i64)
 }
 #[inline(always)]
 fn local_offset(input: ApplyInput<'_, '_>) -> i64 {

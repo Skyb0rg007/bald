@@ -48,7 +48,7 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     let imported = || layout.tls_loader_bound(obj, resolution, target);
     let tls_slot = |kind, policy| -> Result<u64> {
         let key = bald_reloc::got_target(obj, resolution, target)?;
-        Ok(layout.got_addr + layout.got.tls_offset(key, kind, site.addend, policy)?)
+        Ok(layout.got_addr.wrapping_add(layout.got.tls_offset(key, kind, site.addend, policy)?))
     };
     use bald_got_types::tls::Addend;
     // The GOT-relative forms name a slot allocated during the scan.
@@ -84,7 +84,7 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
             let word = dst.get(offset..offset + 4).ok_or_else(|| err("has out-of-bounds offset"))?;
             let addend = i64::from(i32::from_le_bytes(word.try_into().unwrap()));
             let key = bald_reloc::got_target(obj, resolution, target)?;
-            Some(layout.got_addr + layout.got.tls_offset(key, GotEntry::TpOff, addend, Addend::Address)?)
+            Some(layout.got_addr.wrapping_add(layout.got.tls_offset(key, GotEntry::TpOff, addend, Addend::Address)?))
         }
         R_386_TLS_IE_32 => Some(tls_slot(GotEntry::NegTpOff, Addend::Reject)?),
         R_386_TLS_GD | R_386_TLS_GD_32 => Some(tls_slot(GotEntry::TlsIndex, Addend::Address)?),

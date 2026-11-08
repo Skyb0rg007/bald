@@ -108,3 +108,41 @@ fn gnu_wildcard_keywords_are_not_assignment_names() {
         assert!(names.iter().any(|symbol| symbol == name.as_bytes()), "lld: {text}: {names:?}");
     }
 }
+
+/// Severity: accepts-invalid (LLD personality).
+/// Rule: LLD's top-level `readLinkerScript` tests the command keywords
+/// (`ENTRY`, `EXTERN`, `GROUP`, `INCLUDE`, `INPUT`, `MEMORY`, `NOCROSSREFS`,
+/// `NOCROSSREFS_TO`, `OUTPUT`, `OUTPUT_ARCH`, `OUTPUT_FORMAT`, `PHDRS`,
+/// `REGION_ALIAS`, `SEARCH_DIR`, `SECTIONS`, `TARGET`, `VERSION`) before it
+/// tries `readAssignment`, so `ENTRY = 2;` at top level runs `readEntry` and
+/// fails ("( expected, but got ="); ld.lld 23 rejects every one of them.
+/// GNU ld rejects them too (they are SCRIPT-state keywords).
+/// Repro: `SECTIONS { .text : { *(.text) } } ENTRY = 2;` -> bald as ld.lld
+/// defines a symbol `ENTRY`.
+/// Offender: `bald-script-parse-selectors/src/lib.rs` `assignment_name`
+/// ("LLD reads assignments before command keywords"), applied at top level.
+#[test]
+fn lld_top_level_command_keywords_are_not_assignment_names() {
+    for name in [
+        "ENTRY",
+        "EXTERN",
+        "GROUP",
+        "INCLUDE",
+        "INPUT",
+        "MEMORY",
+        "NOCROSSREFS",
+        "NOCROSSREFS_TO",
+        "OUTPUT",
+        "OUTPUT_ARCH",
+        "OUTPUT_FORMAT",
+        "PHDRS",
+        "REGION_ALIAS",
+        "SEARCH_DIR",
+        "SECTIONS",
+        "TARGET",
+        "VERSION",
+    ] {
+        let text = format!("SECTIONS {{ .text : {{ *(.text) }} }} {name} = 2;");
+        assert!(symbols(&text, true).is_err(), "ld.lld: {text} is an error");
+    }
+}

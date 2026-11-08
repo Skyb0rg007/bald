@@ -29,6 +29,25 @@ impl Case {
         std::fs::write(self.dir.join(name), text).unwrap();
     }
 
+    /// Assemble `source` into `a.o`, replacing the default object.
+    fn assemble(&self, source: &str) {
+        self.write("a.s", source);
+        let out = Command::new("as").args(["a.s", "-o", "a.o"]).current_dir(&self.dir).output().unwrap();
+        assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// The first PT_LOAD's offset, vaddr, paddr, filesz and memsz.
+    fn first_load(&self) -> Vec<u64> {
+        let out = Command::new("readelf").args(["-lW", "out"]).current_dir(&self.dir).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let load = text.lines().find(|line| line.trim_start().starts_with("LOAD")).unwrap_or_else(|| panic!("{text}"));
+        load.split_whitespace()
+            .skip(1)
+            .take(5)
+            .map(|field| u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap())
+            .collect()
+    }
+
     /// Link `a.o` with bald run as `ld` or `ld.lld`, then return `nm` lines.
     fn link(&self, linker: &str, args: &[&str]) -> String {
         let out = Command::new(self.dir.join(linker))
@@ -181,4 +200,134 @@ fn lld_phdrs_flags_include_empty_sections() {
     let loads: Vec<&str> = text.lines().filter(|line| line.trim_start().starts_with("LOAD")).collect();
     assert_eq!(loads.len(), 2, "{text}");
     assert!(loads[1].contains(" RW "), "second LOAD must be RW like ld.lld:\n{text}");
+}
+
+/// Severity: wrong-output.
+/// Rule: MEMORY `ORIGIN`/`LENGTH` expressions see what the reference linker
+/// knows when it evaluates them. LLD evaluates them lazily during address
+/// assignment: `SIZEOF_HEADERS` is the real header size and an object's
+/// symbol has its final value (ld.lld 23: `ORIGIN = 0x8000 + SIZEOF_HEADERS`
+/// -> 0x8158 here, `ORIGIN = _start` -> 0x1000). GNU ld evaluates them before
+/// layout, where `SIZEOF_HEADERS` is not yet valid: it warns "invalid origin
+/// / invalid length for memory region" and uses ORIGIN 0 and LENGTH ~0
+/// (GNU ld 2.42/2.44).
+/// Repro: `MEMORY { rom : ORIGIN = 0x1000, LENGTH = 4K ram : ORIGIN = 0x8000 +
+/// SIZEOF_HEADERS, LENGTH = 0x1000 - SIZEOF_HEADERS }` -> bald reads
+/// SIZEOF_HEADERS as 0 in both personalities (ORIGIN(ram) 0x8000, LENGTH
+/// 0x1000), and as ld.lld rejects `ORIGIN = _start` ("undefined symbol").
+/// Offender: `bald-script-memory/src/lib.rs` region evaluation (`MemoryEnv`),
+/// which runs with a constant environment before headers and object symbols
+/// are known.
+#[test]
+fn memory_expressions_see_headers_and_symbols_as_the_reference_does() {
+    let case = Case::new();
+    let script = |ram: &str| {
+        format!(
+            "MEMORY {{ rom : ORIGIN = 0x1000, LENGTH = 4K ram : {ram} }}\n\
+             SECTIONS {{ .text : {{ *(.text) }} >rom }}\n\
+             a = ORIGIN(ram); b = LENGTH(ram); h = SIZEOF_HEADERS;\n"
+        )
+    };
+    case.write("headers.ld", &script("ORIGIN = 0x8000 + SIZEOF_HEADERS, LENGTH = 0x1000 - SIZEOF_HEADERS"));
+    let symbols = case.link("ld", &["-T", "headers.ld"]);
+    assert_eq!((value(&symbols, "a"), value(&symbols, "b")), (Some(0), Some(u64::MAX)), "GNU defaults:\n{symbols}");
+    let symbols = case.link("ld.lld", &["-T", "headers.ld"]);
+    let headers = value(&symbols, "h").unwrap();
+    assert_eq!(value(&symbols, "a"), Some(0x8000 + headers), "LLD header size:\n{symbols}");
+    case.write("symbol.ld", &script("ORIGIN = _start, LENGTH = 1K"));
+    let symbols = case.link("ld.lld", &["-T", "symbol.ld"]);
+    assert_eq!(value(&symbols, "a"), Some(0x1000), "LLD object symbol:\n{symbols}");
+}
+
+/// Severity: wrong-output (unloadable mapping).
+/// Rule: a PHDRS segment with FILEHDR/PHDRS is extended back over the ELF
+/// headers in both address spaces: p_offset 0, p_vaddr = the first section's
+/// address minus the header bytes, p_filesz/p_memsz covering headers and
+/// sections. `AT(expr)` sets only p_paddr (GNU ld 2.42/2.44, ld.lld 23 for
+/// p_vaddr). Every section must still satisfy
+/// `sh_addr - p_vaddr == sh_offset - p_offset`.
+/// Repro: `PHDRS { t PT_LOAD FILEHDR PHDRS AT(0x10000); } SECTIONS {
+/// . = SIZEOF_HEADERS; .text : { *(.text) } :t }` -> GNU ld: LOAD offset 0,
+/// vaddr 0, paddr 0x10000, filesz 0x79; bald (GNU mode): vaddr 0x78,
+/// filesz 0x78, so `.text` (offset 0x78, address 0x78) maps to 0xf0 and its
+/// last byte is outside the segment. (`AT(ADDR(.text))` happens to work.)
+/// Offender: `bald-layout-script-phdr/src/lib.rs` header back-extension
+/// for PHDRS entries with AT (GNU path).
+#[test]
+fn gnu_phdrs_at_keeps_header_extension_in_vaddr() {
+    let case = Case::new();
+    case.write(
+        "at.ld",
+        "PHDRS { t PT_LOAD FILEHDR PHDRS AT(0x10000); }\n\
+         SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } :t }\n",
+    );
+    case.link("ld", &["-T", "at.ld"]);
+    let out = Command::new("readelf").args(["-lW", "out"]).current_dir(&case.dir).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let load = text.lines().find(|line| line.trim_start().starts_with("LOAD")).unwrap_or_else(|| panic!("{text}"));
+    let fields: Vec<u64> = load
+        .split_whitespace()
+        .skip(1)
+        .take(5)
+        .map(|field| u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap())
+        .collect();
+    assert_eq!(fields, [0, 0, 0x10000, 0x79, 0x79], "offset, vaddr, paddr, filesz, memsz:\n{text}");
+}
+
+/// Severity: wrong-output.
+/// Rule: GNU ld gives a PT_LOAD that has FILEHDR but no PHDRS keyword and no
+/// sections a p_filesz/p_memsz running from the ELF header through the
+/// program header table that follows it (ehdr + e_phnum * e_phentsize):
+/// `PHDRS { p0 PT_LOAD FILEHDR; p1 PT_LOAD; }` with `.text` in `p1` gives
+/// p0 filesz 0xb0 on x86-64 (0x40 + 2 * 0x38), 0xe8 with a third PHDRS entry
+/// (GNU ld 2.42 and 2.44). LLD gives 0x40 (bald's LLD mode agrees).
+/// Repro: the script below -> GNU ld: `LOAD 0x0 0x0 0x0 0xb0 0xb0 R`; bald
+/// (GNU mode): filesz/memsz 0x40.
+/// Offender: `bald-layout-script-phdr/src/lib.rs` headers-only segment sizing
+/// (`headers_only`), which uses the ELF header size alone without PHDRS.
+#[test]
+fn gnu_filehdr_only_load_spans_the_program_headers() {
+    let case = Case::new();
+    case.write(
+        "filehdr.ld",
+        "PHDRS { p0 PT_LOAD FILEHDR; p1 PT_LOAD; }\nSECTIONS { . = 0x1000; .text : { *(.text) } :p1 }\n",
+    );
+    case.link("ld", &["-T", "filehdr.ld"]);
+    let out = Command::new("readelf").args(["-lW", "out"]).current_dir(&case.dir).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let load = text.lines().find(|line| line.trim_start().starts_with("LOAD")).unwrap_or_else(|| panic!("{text}"));
+    let fields: Vec<u64> = load
+        .split_whitespace()
+        .skip(1)
+        .take(5)
+        .map(|field| u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap())
+        .collect();
+    assert_eq!(fields, [0, 0, 0, 0xb0, 0xb0], "offset, vaddr, paddr, filesz, memsz:\n{text}");
+}
+
+/// Severity: wrong-output (file bytes inside the segment become zeros).
+/// Rule: LLD sizes a segment from its first and last member sections:
+/// `p_filesz = last->offset - first->offset`, plus `last->size` unless
+/// `last` is NOBITS (Writer.cpp `setPhdrs`). Whatever lies between them in
+/// the file, including a section of another segment or `:NONE`, is covered.
+/// Repro: `PHDRS { a PT_LOAD; } SECTIONS { . = 0x1000; .text :a .rodata :a
+/// .data : { *(.data) } :NONE .bss :a }` with 1-byte .text, 8-byte .rodata and
+/// .data, 16-byte .bss -> ld.lld 18/23: filesz 0x11 (to .bss's offset 0x1011),
+/// memsz 0x21; bald as ld.lld: filesz 0x9, so `.data`'s bytes are not mapped
+/// from the file. GNU ld gives 0x9 (bald's GNU mode agrees).
+/// Offender: `bald-layout-script-phdr/src/lib.rs` file extent (`file_end`
+/// from the members' own non-NOBITS ends) for the LLD personality.
+#[test]
+fn lld_phdrs_filesz_runs_to_the_last_member_offset() {
+    let case = Case::new();
+    case.assemble(
+        ".text\n.globl _start\n_start: ret\n.section .rodata,\"a\"\n.quad 1\n.data\n.quad 2\n.bss\n.zero 16\n",
+    );
+    case.write(
+        "nobits.ld",
+        "PHDRS { a PT_LOAD; }\nSECTIONS { . = 0x1000; .text : { *(.text) } :a .rodata : { *(.rodata) } :a \
+         .data : { *(.data) } :NONE .bss : { *(.bss) } :a }\n",
+    );
+    case.link("ld.lld", &["-T", "nobits.ld"]);
+    assert_eq!(case.first_load(), [0x1000, 0x1000, 0x1000, 0x11, 0x21], "offset, vaddr, paddr, filesz, memsz");
 }

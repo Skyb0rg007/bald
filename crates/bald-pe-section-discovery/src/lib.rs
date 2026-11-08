@@ -1,6 +1,6 @@
 mod characteristics;
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SCN_MEM_EXECUTE, align_of_characteristics};
+use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SCN_MEM_EXECUTE, align_of_characteristics};
 use bald_pe_section_plan::Discovered;
 use bald_pe_write_plan::{OutSec, Placement, canonical};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
@@ -97,7 +97,14 @@ pub fn discover<'a>(
                         .enumerate()
                         .find_map(|(i, &c)| (c == b'$' || (c == b'.' && i != 0)).then_some(i))
                         .unwrap_or(name.len());
-                    (&name[..end], bald_pe_section_order::name_key(name))
+                    // LLD's `shouldStripSectionSuffix`: a MinGW COMDAT in a
+                    // standard section names its group after the `$`, so it
+                    // keeps input order with the plain section, unsorted.
+                    let comdat = sh.characteristics & IMAGE_SCN_LNK_COMDAT != 0
+                        && [b".text$".as_slice(), b".data$", b".rdata$", b".pdata$", b".xdata$", b".eh_frame$"]
+                            .iter()
+                            .any(|prefix| name.starts_with(prefix));
+                    (&name[..end], bald_pe_section_order::name_key(if comdat { &name[..end] } else { name }))
                 } else {
                     gnu_placement(name, lld_link).unwrap_or((canonical(name), bald_pe_section_order::name_key(name)))
                 };
