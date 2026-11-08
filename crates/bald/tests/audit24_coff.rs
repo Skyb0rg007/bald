@@ -43,8 +43,8 @@ fn msvc_cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
 fn constructor(label: &str) -> String {
     format!(
         "#pragma section(\".CRT$XCU\",read)\nvoid say(const char*);\n\
-         static void ctor(void) {{ say(\"ctor {label}\"); }}\n\
-         __declspec(allocate(\".CRT$XCU\")) __attribute__((used)) static void (*ctor_ptr)(void) = ctor;\n"
+         static void ctor_{label}(void) {{ say(\"ctor {label}\"); }}\n\
+         __declspec(allocate(\".CRT$XCU\")) __attribute__((used)) static void (*ctor_ptr_{label})(void) = ctor_{label};\n"
     )
 }
 
@@ -113,6 +113,7 @@ fn lto_output_precedes_libcall_members_it_loads() {
             .current_dir(t.dir.path())
             .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
             .arg(format!("/out:{}", out.display()))
+            .arg(format!("/map:{}", out.with_extension("map").display()))
             .arg(&runtime)
             .arg(&main)
             .arg(&library)
@@ -122,8 +123,10 @@ fn lto_output_precedes_libcall_members_it_loads() {
         assert!(output.status.success(), "{who}: {}", String::from_utf8_lossy(&output.stderr));
         out
     });
+    for image in &images {
+        assert_eq!(constructor_order(image), ["n", "lto", "memcpy"]);
+    }
     let Some([expected, actual]) = run_both(&images) else {
-        eprintln!("skipping run comparison: no PE runner");
         return;
     };
     assert_eq!(expected, (1, "ctor n\nctor lto\nctor memcpy\n".to_owned()), "reference");
@@ -180,6 +183,7 @@ fn mingw_lld_optional_include_follows_input_references() {
             .current_dir(t.dir.path())
             .args(["-m", "i386pep", "-e", "mainCRTStartup", "--subsystem", "console", "-u", "impl_g", "-o"])
             .arg(&out)
+            .arg(format!("-Map={}", out.with_extension("map").display()))
             .arg(&runtime)
             .arg(&library)
             .arg(&user)
@@ -189,8 +193,10 @@ fn mingw_lld_optional_include_follows_input_references() {
         assert!(output.status.success(), "{who}: {}", String::from_utf8_lossy(&output.stderr));
         out
     });
+    for image in &images {
+        assert_eq!(constructor_order(image), ["c", "g"]);
+    }
     let Some([expected, actual]) = run_both(&images) else {
-        eprintln!("skipping run comparison: no PE runner");
         return;
     };
     assert_eq!(expected, (1, "ctor c\nctor g\n".to_owned()), "reference");
@@ -199,7 +205,9 @@ fn mingw_lld_optional_include_follows_input_references() {
 
 /// GNU ld 2.44 for MinGW x86-64 (`BALD_REFERENCE_GNU_LD` names the ELF ld).
 fn gnu_ld() -> PathBuf {
-    PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld")
+    std::env::var_os("BALD_REFERENCE_GNU_PE_LD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"))
 }
 
 /// Compile MinGW C `source` as `name` into `name.o`.
@@ -266,4 +274,63 @@ fn gnu_group_survives_command_line_symbol_objects() {
             String::from_utf8_lossy(&actual.stderr)
         );
     }
+}
+
+/// Read actual constructor pointer contents; both GNU-RVA and MSVC-VA maps name their targets.
+fn constructor_order(image: &Path) -> Vec<String> {
+    let data = std::fs::read(image).unwrap();
+    let u = |at: usize, width| {
+        u64::from_le_bytes({
+            let mut v = [0; 8];
+            v[..width].copy_from_slice(&data[at..at + width]);
+            v
+        })
+    };
+    let coff = u(60, 4) as usize + 4;
+    let opt = coff + 20;
+    let width = if u(opt, 2) == 0x20b { 8 } else { 4 };
+    let base = u(opt + if width == 8 { 24 } else { 28 }, width);
+    let sections = opt + u(coff + 16, 2) as usize;
+    let mut rows = Vec::new();
+    for line in std::fs::read_to_string(image.with_extension("map")).unwrap().lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        for symbol in &fields {
+            let name = symbol.trim_start_matches('_');
+            let parsed = name
+                .strip_prefix("ctor_ptr_")
+                .map(|label| (true, label))
+                .or_else(|| name.strip_prefix("ctor_").map(|label| (false, label)));
+            let Some((pointer, label)) = parsed else { continue };
+            let address = fields
+                .iter()
+                .filter_map(|field| {
+                    let hex = field.strip_prefix("0x").unwrap_or(field);
+                    (hex.len() >= 8 && hex.len() <= 16).then(|| u64::from_str_radix(hex, 16).ok()).flatten()
+                })
+                .max()
+                .unwrap();
+            rows.push((
+                pointer,
+                label.split('.').next().unwrap().to_owned(),
+                if address < base { base + address } else { address },
+            ));
+        }
+    }
+    let mut pointers: Vec<_> = rows.iter().filter(|r| r.0).map(|r| r.2).collect();
+    pointers.sort_unstable();
+    pointers
+        .into_iter()
+        .map(|pointer| {
+            let rva = pointer - base;
+            let offset = (0..u(coff + 2, 2) as usize)
+                .find_map(|i| {
+                    let s = sections + i * 40;
+                    let start = u(s + 12, 4);
+                    (start <= rva && rva < start + u(s + 16, 4)).then(|| u(s + 20, 4) + rva - start)
+                })
+                .unwrap();
+            let target = u(offset as usize, width);
+            rows.iter().find(|r| !r.0 && r.2 == target).expect("pointer targets constructor").1.clone()
+        })
+        .collect()
 }

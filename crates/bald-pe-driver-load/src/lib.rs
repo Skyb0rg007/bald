@@ -493,8 +493,10 @@ pub fn load<'link>(
         .map(String::as_bytes)
         .chain(undefined.iter().map(|name| name.as_bytes()))
         .collect();
+    let mut late_includes = Vec::new();
     for name in inputs::optional_includes(&optional, &pe_args.include_glob, &datas)? {
-        whole_directives.push([b"/include:".as_slice(), name.as_slice()].concat());
+        let roots = if pe_args.lld_link || request.ld_lld { &mut late_includes } else { &mut whole_directives };
+        roots.push([b"/include:".as_slice(), name.as_slice()].concat());
     }
     for name in require_defined {
         command_directives.push(format!("/include:{name}"));
@@ -502,7 +504,12 @@ pub fn load<'link>(
     for (name, target) in defsym_aliases {
         command_directives.push(format!("/alternatename:{name}={target}"));
     }
-    if !command_directives.is_empty() || !whole_directives.is_empty() || !defsyms.is_empty() {
+    let source_input_count = paths.len();
+    if !command_directives.is_empty()
+        || !whole_directives.is_empty()
+        || !defsyms.is_empty()
+        || !late_includes.is_empty()
+    {
         let machine = pe_args.machine.or_else(|| {
             datas
                 .iter()
@@ -539,6 +546,16 @@ pub fn load<'link>(
             paths.insert(0, "<defsym>".into());
             datas.insert(0, input_context.storage().retain(data).as_slice());
             lazy.insert(0, false);
+        }
+        let prefix = paths.len() - source_input_count;
+        if prefix != 0 && !scan_groups.is_empty() {
+            scan_groups = scan_groups.into_iter().map(|(slot, group)| (slot + prefix, group)).collect();
+        }
+        if !late_includes.is_empty() {
+            let data = directives::object_bytes(machine, late_includes.iter().map(Vec::as_slice))?;
+            paths.push("<optional includes>".into());
+            datas.push(input_context.storage().retain(data).as_slice());
+            lazy.push(false);
         }
     }
     timer.phase("pe-load");
@@ -581,6 +598,7 @@ pub fn load<'link>(
         ..ExtractionCache::default()
     };
     let mut generated_slots: Vec<usize> = Vec::new();
+    let mut native_before_lto: Option<rustc_hash::FxHashSet<usize>> = None;
     let mut auto_imports = auto_import::Aliases::default();
     let mut stdcall_fixups = stdcall::Fixups {
         dll_cdecl,
@@ -778,6 +796,11 @@ pub fn load<'link>(
                 },
                 (&imports, pe_args.force_unresolved || request.noinhibit_exec || request.ignore_ir_undefined),
             )? {
+                if !lto.gnu_ld() && native_before_lto.is_none() {
+                    native_before_lto = Some(
+                        objects.iter().filter(|o| !lto.is_summary(o.data)).map(|o| o.data.as_ptr() as usize).collect(),
+                    );
+                }
                 let empty = directives::object(objects[0].header.machine, &[])?;
                 let empty = input_context.storage().retain(empty).as_slice();
                 for &slot in &generated_slots {
@@ -847,18 +870,16 @@ pub fn load<'link>(
     drop(extraction_cache);
     // Keep the selected bitcode inputs' directive-only views: exports remain
     // effective even when codegen discarded their defining COMDAT copy.
-    if lto.has_ir() && !lto.gnu_ld() {
-        // LLD appends generated code after every native member selected during resolution.
-        let mut generated = Vec::new();
-        objects.retain(|object| {
-            if lto.is_generated(object.data) {
-                generated.push(object.clone());
-                false
+    if let Some(before) = native_before_lto.filter(|_| !lto.gnu_ld()) {
+        inputs::order_lto_objects(&mut objects, |o| {
+            if lto.is_generated(o.data) {
+                1
+            } else if lto.is_summary(o.data) || before.contains(&(o.data.as_ptr() as usize)) {
+                0
             } else {
-                true
+                2
             }
         });
-        objects.extend(generated);
     }
     let retained_imports = if !request.gc_sections && lto.has_ir() && !imports.is_empty() {
         let selected: rustc_hash::FxHashSet<_> = imports.iter().map(|i| i.name.as_slice()).collect();

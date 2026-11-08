@@ -220,3 +220,22 @@ pub fn optional_includes(optional: &[&[u8]], globs: &[String], datas: &[&[u8]]) 
 pub fn mode(input: &bald_args_common::Input<'_>, whole_all: bool) -> InputMode {
     InputMode { binary: input.binary, group: input.group, whole: input.whole_archive || whole_all, lazy: input.lazy }
 }
+
+/// Native inputs selected before codegen, its output, then members generated references loaded.
+pub fn order_lto_objects<T: Clone>(objects: &mut Vec<T>, kind: impl Fn(&T) -> u8) {
+    let mut generated = Vec::new();
+    let mut after = Vec::new();
+    objects.retain(|object| match kind(object) {
+        1 => {
+            generated.push(object.clone());
+            false
+        }
+        2 => {
+            after.push(object.clone());
+            false
+        }
+        _ => true,
+    });
+    objects.extend(generated);
+    objects.extend(after);
+}
