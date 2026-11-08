@@ -164,6 +164,7 @@ fn lld_default_version_definition_and_its_plain_name_resolve_in_input_order_acro
         &[],
     );
     compile(&dir, "e.c", "__attribute__((weak)) const char* foo(void) { return \"foo E\"; }\n", &["-flto"]);
+    compile(&dir, "e-thin.c", "__attribute__((weak)) const char* foo(void) { return \"foo E\"; }\n", &["-flto=thin"]);
     compile(
         &dir,
         "drv.c",
@@ -173,13 +174,25 @@ fn lld_default_version_definition_and_its_plain_name_resolve_in_input_order_acro
     std::fs::write(dir.join("v.map"), "V2 { global: foo; local: *; };\n").unwrap();
     let reference = reference_lld_path(Flavor::LdLld);
     let bald = bald_lld(&dir);
-    let mut outputs = Vec::new();
-    for linker in [&reference, &bald] {
-        link(&dir, linker, &["-shared", "-Wl,--version-script=v.map", "-Wl,-soname,libv.so", "e.o", "c.o"], "libv.so");
-        link(&dir, &reference, &["drv.o", "libv.so"], "drv");
-        outputs.push(run(&dir, "drv"));
+    for ir in ["e.o", "e-thin.o"] {
+        for (inputs, expected) in [([ir, "c.o"], "foo E\n"), (["c.o", ir], "foo C\n")] {
+            let mut outputs = Vec::new();
+            for linker in [&reference, &bald] {
+                link(
+                    &dir,
+                    linker,
+                    &[&["-shared", "-Wl,--version-script=v.map", "-Wl,-soname,libv.so"][..], &inputs].concat(),
+                    "libv.so",
+                );
+                link(&dir, &reference, &["drv.o", "libv.so"], "drv");
+                outputs.push(run(&dir, "drv"));
+            }
+            assert_eq!(outputs[0], expected, "LLD 23 {inputs:?}: the first weak definition wins");
+            assert_eq!(
+                outputs[1], outputs[0],
+                "bald {inputs:?}: default-version and plain names compete in input order"
+            );
+        }
     }
-    assert_eq!(outputs[0], "foo E\n", "LLD 23 keeps the first weak definition of foo@@V2");
-    assert_eq!(outputs[1], outputs[0], "bald prefers the native foo@@V2 over the earlier bitcode foo");
     let _ = std::fs::remove_dir_all(&dir);
 }
