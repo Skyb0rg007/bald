@@ -306,20 +306,19 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .iter()
             .any(|seed| !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty());
     let seeded_groups = std::cell::OnceCell::new();
+    // Seeding reads the inputs as the library passes show them, so replays
+    // share one seed until the passes change.
+    let library_groups = std::cell::RefCell::new((Vec::new(), std::cell::OnceCell::new()));
     let ordered_gnu = |libraries: &crate::group_libraries::Libraries| {
         if libraries.passes.is_empty() {
             Chosen::in_scan_order_seeded(name_hash_keys, files, &lazy, undefined, &rename, &file_seeds, &seeded_groups)
         } else {
             let views = libraries.inputs(files);
-            Chosen::in_scan_order_seeded(
-                name_hash_keys,
-                &views,
-                &lazy,
-                undefined,
-                &rename,
-                &file_seeds,
-                &std::cell::OnceCell::new(),
-            )
+            let mut seeded = library_groups.borrow_mut();
+            if seeded.0 != libraries.passes {
+                *seeded = (libraries.passes.clone(), std::cell::OnceCell::new());
+            }
+            Chosen::in_scan_order_seeded(name_hash_keys, &views, &lazy, undefined, &rename, &file_seeds, &seeded.1)
         }
     };
     let direct_gnu = !ld_lld
