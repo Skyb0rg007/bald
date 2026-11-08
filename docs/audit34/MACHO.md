@@ -1,0 +1,7 @@
+# Audit 34 — MACHO (Mach-O linking end to end vs ld64.lld 23)
+
+| ID | Title | Severity | Location | Test | Status |
+|----|-------|----------|----------|------|--------|
+| A34-MACHO-01 | `-flat_namespace -fixup_chains`: imports of a dylib's weak definition get the flat-lookup ordinal (-2) instead of LLD's weak-lookup ordinal (-3), losing weak coalescing that the classic output keeps | wrong-output (low) | `crates/bald-macho-finish-dyld/src/lib.rs` `finish` (chained weak-lookup switch skips flat binds) | `crates/bald/tests/audit34_macho.rs::flat_namespace_chained_weak_definition_import_uses_weak_lookup` | failing |
+| A34-MACHO-02 | `-dead_strip` keeps an unreferenced global absolute symbol in the symbol table and export trie of an executable (ld64.lld strips it) | wrong-output (low) | `crates/bald-macho-exports/src/lib.rs` `collect_exports` (absolutes exported before any liveness check); symtab likewise | `crates/bald/tests/audit34_macho.rs::dead_strip_removes_unreferenced_absolute_symbol` | failing |
+| A34-MACHO-03 | A `__thread_vars` relocation straddling two TLV descriptors makes `-dead_strip`/`--icf=all` links fail with `error[internal-invariant]` (ld64.lld links) | robustness (low, malformed input) | `crates/bald-macho-link-util/src/lib.rs` `relocation_field` (section-validated field written through its per-descriptor atom) | `crates/bald/tests/audit34_macho.rs::straddling_thread_vars_relocation_is_not_an_internal_error` | failing |
