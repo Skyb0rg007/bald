@@ -90,3 +90,56 @@ fn aarch64_plt32_out_of_range_goes_through_a_thunk_as_in_lld() {
     let word = i32::from_le_bytes(text[..4].try_into().unwrap()) as i64;
     assert!(word > 0 && (word as usize) + 4 <= text.len(), "the word points at a thunk in .text: {text:02x?}");
 }
+
+fn readelf(args: &[&str], image: &Path) -> String {
+    let out = Command::new("llvm-readelf").args(args).arg(image).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Severity: wrong-output (spurious GOT slot and dynamic relocation), low.
+///
+/// Reference: the LoongArch psABI general- and local-dynamic sequences are
+/// `pcalau12i $a0, %gd_pc_hi20(v)` / `%ld_pc_hi20(v)` followed by
+/// `addi.d $a0, $a0, %got_pc_lo12(v)`: the `R_LARCH_GOT_PC_LO12` is the low
+/// half of the tls_index's address, not a request for an address GOT slot.
+/// LLD 23 (and GNU ld, which records a GOT reference only for the HI20
+/// forms) allocate just the tls_index pair.
+///
+/// Repro: `printf '.text\n.globl _start\n_start:\n pcalau12i $a0,
+/// %%gd_pc_hi20(tl)\n addi.d $a0, $a0, %%got_pc_lo12(tl)\n bl
+/// %%plt(__tls_get_addr)\n ret\n.globl __tls_get_addr\n__tls_get_addr:
+/// ret\n.section .tbss,"awT",@nobits\ntl: .zero 8\n' | llvm-mc -triple
+/// loongarch64 -filetype=obj -o lg.o; ld.lld -pie lg.o` → LLD 23: `.got` 16
+/// bytes, no dynamic relocations; bald as `ld.lld`: `.got` 24 bytes and an
+/// `R_LARCH_RELATIVE` filling a third slot with tl's TLS-template address
+/// (`-shared`: the same extra RELATIVE; an undefined weak TLS symbol even
+/// gets an `R_LARCH_64` against the TLS symbol).
+///
+/// Offending code: `bald-reloc-scan-loongarch64/src/lib.rs` scan arm
+/// `R_LARCH_GOT_PC_LO12 ... => out.got_address(s)`, taken whatever the
+/// paired HI20 is.
+#[test]
+fn loongarch_tls_gd_low_half_allocates_no_address_slot() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skip: llvm-mc or llvm-readelf unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let obj = assemble(
+        dir.path(),
+        "loongarch64",
+        "gd",
+        ".text\n.globl _start\n_start:\n pcalau12i $a0, %gd_pc_hi20(tl)\n addi.d $a0, $a0, %got_pc_lo12(tl)\n \
+         bl %plt(__tls_get_addr)\n ret\n.globl __tls_get_addr\n__tls_get_addr: ret\n\
+         .section .tbss,\"awT\",@nobits\ntl: .zero 8\n",
+    );
+    let out = dir.path().join("gd");
+    let result = link(dir.path(), "ld.lld", &["-pie"], &obj, &out);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let relocations = readelf(&["-rW"], &out);
+    assert!(
+        !relocations.contains("R_LARCH_RELATIVE"),
+        "a GD access needs only its tls_index (LLD 23 writes no dynamic relocation here):\n{relocations}"
+    );
+}
