@@ -6473,6 +6473,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
+ "bald-script-empty-policy",
  "bald-script-relro-types",
  "bald-script-sections",
 ]
