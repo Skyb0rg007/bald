@@ -1,5 +1,4 @@
-//! Link preparation after input expansion: the LTO plugin run and archive
-//! extraction.
+//! LTO and archive preparation after input expansion.
 
 pub mod capacity;
 mod early;
@@ -102,8 +101,7 @@ pub fn prepare_link_expanded<'link>(
         None,
     )?;
     let mut raw = copy_needed(input_context, args, raw, &expression_plan)?;
-    // What GNU ld loads for the shared libraries' DT_NEEDED, before the
-    // plugin runs: their references keep IR definitions exported.
+    // Load DT_NEEDED before codegen: its references keep IR definitions exported.
     let (mut line, mut has_original_ir) = (Vec::new(), false);
     for unit in &raw {
         match unit {
@@ -117,8 +115,7 @@ pub fn prepare_link_expanded<'link>(
     if !needed.line.is_empty() {
         bald_elf_extraction_dependencies::annotate(&mut raw, &needed);
     }
-    // Archive IR is selected before the plugin runs, so it needs every root
-    // the ordinary extraction below starts from.
+    // Pre-plugin archive selection needs every root of the final native scan.
     if args.elf.linking.fat_lto_objects {
         bald_link_lto_plugin::fat::extract(input_context.storage(), &mut raw)?;
         has_original_ir = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
@@ -359,8 +356,7 @@ pub fn prepare_link_expanded<'link>(
         );
     }
     if lto.is_some() {
-        // An external plugin transformed inputs; don't claim its output can
-        // be reproduced by a stat sweep.
+        // External plugin output cannot be reproduced by a stat sweep.
         input_cache::veto_null(input_context.cache_recorder());
     }
     timer.phase("lto");
