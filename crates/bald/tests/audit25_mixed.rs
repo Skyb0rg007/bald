@@ -7,6 +7,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
+use bald_test_support_pe::constructors::constructor_order;
 use bald_test_support_pe::pe::{P, has, pe_command, run, tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -260,13 +261,26 @@ fn pe_optional_include_follows_export_and_alternatename_roots() {
                 output.push(&out);
                 command.arg(&output);
             }
+            command.arg(format!(
+                "{}{}",
+                if flavor == Flavor::LdLld { "-Map=" } else { "/map:" },
+                out.with_extension("map").display()
+            ));
             let result = command.env("BALD_CACHE", "0").current_dir(t.dir.path()).args(&args).output().unwrap();
             assert!(result.status.success(), "{label} {who}: {}", String::from_utf8_lossy(&result.stderr));
             images.push(out);
         }
+        for image in &images {
+            assert_eq!(
+                constructor_order(image),
+                ["c", "g"],
+                "{label}: actual constructor pointers in {}",
+                image.display()
+            );
+        }
         let Some(mut reference) = pe_command(&images[0]) else {
-            eprintln!("skipping: no wine");
-            return;
+            eprintln!("skipping PE runtime check: no wine; constructor pointers were checked");
+            continue;
         };
         let expected = String::from_utf8_lossy(&reference.output().unwrap().stdout).replace('\r', "");
         assert_eq!(expected, "ctor c\nctor g\n", "{label}: LLD 23 output changed");

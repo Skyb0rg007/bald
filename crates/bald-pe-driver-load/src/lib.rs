@@ -495,8 +495,11 @@ pub fn load<'link>(
         .collect();
     let mut late_includes = Vec::new();
     for name in inputs::optional_includes(&optional, &pe_args.include_glob, &datas)? {
-        let roots = if pe_args.lld_link || request.ld_lld { &mut late_includes } else { &mut whole_directives };
-        roots.push([b"/include:".as_slice(), name.as_slice()].concat());
+        if pe_args.lld_link || request.ld_lld {
+            late_includes.push(name);
+        } else {
+            whole_directives.push([b"/include:".as_slice(), name.as_slice()].concat());
+        }
     }
     for name in require_defined {
         command_directives.push(format!("/include:{name}"));
@@ -505,11 +508,7 @@ pub fn load<'link>(
         command_directives.push(format!("/alternatename:{name}={target}"));
     }
     let source_input_count = paths.len();
-    if !command_directives.is_empty()
-        || !whole_directives.is_empty()
-        || !defsyms.is_empty()
-        || !late_includes.is_empty()
-    {
+    if !command_directives.is_empty() || !whole_directives.is_empty() || !defsyms.is_empty() {
         let machine = pe_args.machine.or_else(|| {
             datas
                 .iter()
@@ -551,12 +550,6 @@ pub fn load<'link>(
         if prefix != 0 && !scan_groups.is_empty() {
             scan_groups = scan_groups.into_iter().map(|(slot, group)| (slot + prefix, group)).collect();
         }
-        if !late_includes.is_empty() {
-            let data = directives::object_bytes(machine, late_includes.iter().map(Vec::as_slice))?;
-            paths.push("<optional includes>".into());
-            datas.push(input_context.storage().retain(data).as_slice());
-            lazy.push(false);
-        }
     }
     timer.phase("pe-load");
     let mut explicit_exports = pe_args
@@ -595,6 +588,7 @@ pub fn load<'link>(
         same_bytes: same_bytes.clone(),
         rewrite_member,
         eager_imports: whole_imports.clone(),
+        optional_roots: late_includes,
         ..ExtractionCache::default()
     };
     let mut generated_slots: Vec<usize> = Vec::new();

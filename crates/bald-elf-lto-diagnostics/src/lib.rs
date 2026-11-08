@@ -17,6 +17,7 @@ pub fn check(
     resolution: &Resolution<'_>,
     files: &[bald_input_types::FileRef<'_>],
     names: &[bald_script_name::Name],
+    discarded: Option<&[Option<Vec<bool>>]>,
     policy: Policy<'_>,
 ) -> Result<()> {
     if names.is_empty()
@@ -25,11 +26,46 @@ pub fn check(
     {
         return Ok(());
     }
+    let live_sources = if let Some(discarded) = discarded.filter(|_| !policy.lld) {
+        let wanted: rustc_hash::FxHashSet<_> = names.iter().filter_map(|name| resolution.lookup_idx(name.as_bytes()))
+            .filter(|id| matches!(resolution.globals[id.index()].def, Definition::WeakUndef | Definition::DeferredUndef)
+                || matches!(resolution.globals[id.index()].def, Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED)).collect();
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        let mut sources = rustc_hash::FxHashMap::default();
+        'inputs: for (fi, file) in files.iter().enumerate() {
+            for section in 0..file.sections.len() {
+                if discarded[fi].as_ref().is_some_and(|mask| mask[section]) {
+                    continue;
+                }
+                for rela in file.relas_for(section)? {
+                    let si = rela.sym() as usize;
+                    let Some(at) = si.checked_sub(file.first_global) else {
+                        continue;
+                    };
+                    let Some(&id) = resolution.file_globals[fi].get(at) else {
+                        continue;
+                    };
+                    if wanted.contains(&id) && file.symbols[si].is_undef() {
+                        sources.entry(id).or_insert(file.name);
+                        if sources.len() == wanted.len() {
+                            break 'inputs;
+                        }
+                    }
+                }
+            }
+        }
+        Some(sources)
+    } else {
+        None
+    };
     let mut errors = Vec::new();
     for name in names {
-        let Some(global) = resolution.lookup(name.as_bytes()) else {
+        let Some(id) = resolution.lookup_idx(name.as_bytes()) else {
             continue;
         };
+        let global = &resolution.globals[id.index()];
         if !matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef)
             && !matches!(global.def, Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED)
         {
@@ -38,14 +74,18 @@ pub fn check(
         if policy.ignored.iter().any(|ignored| ignored.as_bytes() == name.as_bytes()) {
             continue;
         }
-        let source = files
-            .iter()
-            .find(|file| {
-                file.symbols[file.first_global..]
-                    .iter()
-                    .any(|symbol| symbol.is_undef() && file.sym_name(symbol) == name.as_bytes())
-            })
-            .map(|file| file.name);
+        let source = if let Some(sources) = &live_sources {
+            sources.get(&id).copied()
+        } else {
+            files
+                .iter()
+                .find(|file| {
+                    file.symbols[file.first_global..]
+                        .iter()
+                        .any(|symbol| symbol.is_undef() && file.sym_name(symbol) == name.as_bytes())
+                })
+                .map(|file| file.name)
+        };
         if !policy.lld && source.is_none() {
             continue;
         }
