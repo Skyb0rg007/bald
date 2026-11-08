@@ -575,7 +575,7 @@ pub fn run<'link>(
             Some(file) => Box::new(std::io::BufWriter::new(file)),
             None => Box::new(std::io::stdout().lock()),
         };
-        bald_gc_state::report::collected_sections(files, &before, &discarded, gc.lld, &mut writer)?;
+        bald_gc_state::report::collected_sections(files, &before, &discarded, !gc.lld, &mut writer)?;
         if let Some(owners) = common_owners {
             let mut collected: Vec<_> = owners
                 .into_iter()

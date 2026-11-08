@@ -19,3 +19,8 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-storage = { path = "../bald-input-storage" }
+tempfile.workspace = true

@@ -3388,12 +3388,15 @@ dependencies = [
  "bald-elf-types",
  "bald-gc-edges",
  "bald-gc-pre",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-layout-merge-types",
  "bald-parallel-write",
  "bald-rayon",
  "bald-resolve-types",
+ "tempfile",
 ]
 
 [[package]]
