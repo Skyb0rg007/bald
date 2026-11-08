@@ -8952,6 +8952,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-link-synthetics",
  "bald-macho-names",
+ "tempfile",
 ]
 
 [[package]]

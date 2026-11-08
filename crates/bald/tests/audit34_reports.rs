@@ -389,3 +389,62 @@ fn trace_names_a_dash_l_library_already_given_by_path() {
         assert!(trace.lines().any(|line| line.trim() == "./liby.so"), "{linker}: `-ly` not traced:\n{trace}");
     }
 }
+
+/// Severity: wrong-output (`-Map` symbol names, both personalities).
+/// Reference: GNU ld 2.42 and LLD 23 demangle by default, and their maps
+/// print symbols demangled (`bar(int)`); `--no-demangle` keeps `_Z3bari`.
+/// bald's own diagnostics and `--cref` demangle by default too.
+/// Repro: `ld -shared -o a.so v.o -Map a.map` (and ld.lld) where `v.o`
+/// defines `_Z3bari`. Both bald maps print `_Z3bari`.
+/// Offending code: `bald_elf_map::render_map` (crates/bald-elf-map/src),
+/// which writes `global.name` raw and is not told the demangle setting.
+#[test]
+fn maps_demangle_symbol_names_by_default() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    case.assemble("v", ".text\n.globl _Z3bari\n_Z3bari: ret\n");
+    for linker in ["ld", "ld.lld"] {
+        case.ok(linker, &["-shared", "-o", "a.so", "v.o", "-Map", "a.map"]);
+        let map = case.read("a.map");
+        assert!(map.contains("bar(int)") && !map.contains("_Z3bari"), "{linker}: map not demangled:\n{map}");
+    }
+}
+
+/// Severity: wrong-output (ld64.lld `-map` attribution).
+/// Reference: LLD 23 attributes a common symbol's `__common` space to the
+/// object whose tentative definition was chosen: `0x00004000 0x00000004
+/// [  1] _cv`, file 1 being `mc.o`.
+/// Repro: `ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -dylib
+/// -o mc.dylib mc.o -map mc.map` with `.comm _cv, 4, 2` in `mc.o`. bald
+/// prints `[  0] _cv`, i.e. "linker synthesized".
+/// Offending function: `bald_macho_map::render_map`
+/// (crates/bald-macho-map/src/lib.rs), which pushes common symbols with
+/// file index 0 although `CommonSymbol::object` names the owner.
+/// Status: fixed (unit test crates/bald-macho-map/tests/audit34.rs).
+#[test]
+fn macho_map_attributes_commons_to_their_object() {
+    if !have("clang") {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    let case = Case::new();
+    case.write("mc.s", ".globl _f\n_f: ret\n.comm _cv, 4, 2\n");
+    let out = Command::new("clang")
+        .args(["-target", "arm64-apple-macos11", "-c", "mc.s", "-o", "mc.o"])
+        .current_dir(&case.dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
+    let out = Command::new(bald_executable())
+        .args(["-flavor", "darwin", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-dylib"])
+        .args(["-o", "mc.dylib", "mc.o", "-map", "mc.map"])
+        .current_dir(&case.dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "link: {}", String::from_utf8_lossy(&out.stderr));
+    let map = case.read("mc.map");
+    let row = map.lines().find(|line| line.ends_with(" _cv")).unwrap_or_else(|| panic!("_cv missing:\n{map}"));
+    assert!(row.contains("[  1]"), "_cv attributed to {row:?}, not mc.o:\n{map}");
+}
