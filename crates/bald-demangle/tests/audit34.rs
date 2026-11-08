@@ -135,3 +135,36 @@ fn llvm_d_variables_print_their_basic_type() {
         assert_eq!(llvm(name.as_bytes()).as_deref(), Some(expected), "{name}");
     }
 }
+
+/// Severity: wrong-output (malformed input).
+/// Reference: libiberty and LLVM reject a v0 symbol that does not parse,
+/// leaving it mangled.
+/// Repro: rustc-demangle reports such errors inline while printing, so bald
+/// spelled `<[u8; 62] as {invalid syntax}::Adler32Hash>::hash` and, for a
+/// backreference loop, `<[u8; 92] as <[u8; 92] as ... {recursion limit reached}`
+/// (470 of 48,320 mutated real v0 names).
+/// Offending function: `rust` (crates/bald-demangle/src/lib.rs).
+#[test]
+fn rust_v0_errors_reject_the_symbol() {
+    for name in [
+        "_RNvXs0_NtCs9P5wHqjEvju_12simd_adler324hasFAhj3e_NtB8_11Adler32Hash4hash",
+        "_RNvXs1u_NtCs9P5wHqjEvju_12simd_adler324hashAhj5c_NtB_11Adler32Hash4hash",
+    ] {
+        assert_eq!(gnu(name.as_bytes()), None, "{name}");
+        assert_eq!(llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (GNU, malformed input).
+/// Reference: libiberty's `parse_integer_62` wraps a base-62 number past
+/// 64 bits instead of failing, so a crate disambiguator of 12 or more
+/// digits still demangles: `_RNvNtCsgHYydB3hU8Ec_3std3env4args` is
+/// `std::env::args` to GNU ld (LLVM rejects it).
+/// Repro: rustc-demangle rejects the overflow and bald leaves it mangled.
+/// Offending function: `rust` (crates/bald-demangle/src/lib.rs).
+#[test]
+fn gnu_rust_v0_base62_numbers_wrap() {
+    assert_eq!(gnu(b"_RNvNtCsgHYydB3hU8Ec_3std3env4args").as_deref(), Some("std::env::args"));
+    assert_eq!(gnu(b"_RNvCszzzzzzzzzzzz_3std4args").as_deref(), Some("std::args"));
+    assert_eq!(llvm(b"_RNvNtCsgHYydB3hU8Ec_3std3env4args"), None);
+}

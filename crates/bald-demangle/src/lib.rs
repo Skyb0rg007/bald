@@ -87,7 +87,11 @@ fn legacy_rust(input: &[u8]) -> bool {
 }
 
 fn rust(name: &[u8]) -> Option<String> {
-    rustc_demangle::try_demangle(std::str::from_utf8(name).ok()?).ok().map(|name| format!("{name:#}"))
+    let text = format!("{:#}", rustc_demangle::try_demangle(std::str::from_utf8(name).ok()?).ok()?);
+    // rustc-demangle reports a v0 error it meets while printing inline;
+    // libiberty and LLVM reject the whole symbol.
+    let broken = ["{invalid syntax}", "{recursion limit reached}", "{size limit reached}"];
+    (!broken.iter().any(|marker| text.contains(marker))).then_some(text)
 }
 
 fn prefixed(prefix: &[u8], text: String) -> String {
