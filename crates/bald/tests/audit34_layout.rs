@@ -216,3 +216,105 @@ fn gnu_partial_link_survives_a_mid_section_eh_frame_terminator() {
         assert!(out.status.success(), "{linker} -r: {:?}\n{stderr}", out.status);
     }
 }
+
+/// `nm` value of `name` in `out`.
+fn symbol(case: &Case, name: &str) -> u64 {
+    let out = Command::new("nm").arg("out").current_dir(&case.dir).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    text.lines()
+        .find_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.len() == 3 && fields[2] == name).then(|| u64::from_str_radix(fields[0], 16).unwrap())
+        })
+        .unwrap_or_else(|| panic!("no {name}:\n{text}"))
+}
+
+/// Severity: wrong-output (low).
+/// Rule: ld.lld gives every COMMON symbol its own input section of `.bss`,
+/// and `--symbol-ordering-file` ranks those sections together with the
+/// ordinary `.bss` inputs: listing `bb2` (in `.bss.b2`) before the common
+/// `cm2` puts `bb2` first (ld.lld 23: `bb2` 0x2011a8, `cm2` 0x2011b0).
+/// bald as ld.lld lays all commons out as one block ahead of the other
+/// `.bss` inputs and applies the ordering file only within that block, so
+/// `cm2` still precedes `bb2`, against the file's order.
+/// Repro: `ld.lld --symbol-ordering-file=o.txt so.o` with o.txt =
+/// `bb2\ncm2` and so.o defining `bb2` in `.bss.b2` and `.comm cm2,8,8`.
+/// Offender: `crates/bald-layout-bin-order/src/lib.rs` `sort_commons` and
+/// the common block in `crates/bald-layout-bin/src/lib.rs`
+/// (`allocate_block`), which keep commons apart from the ranked inputs.
+#[test]
+fn lld_symbol_ordering_ranks_commons_with_other_bss_sections() {
+    let case = Case::new();
+    case.assemble(
+        "so",
+        ".globl _start\n_start: ret\n.section .bss.b2,\"aw\",@nobits\n.globl bb2\nbb2: .zero 8\n.comm cm2,8,8\n",
+    );
+    std::fs::write(case.dir.join("o.txt"), "bb2\ncm2\n").unwrap();
+    case.link("ld.lld", &["so.o", "--symbol-ordering-file=o.txt"]);
+    let (bb2, cm2) = (symbol(&case, "bb2"), symbol(&case, "cm2"));
+    assert!(bb2 < cm2, "ordering file lists bb2 first: bb2 {bb2:#x}, cm2 {cm2:#x}");
+}
+
+/// Severity: wrong-output (low).
+/// Rule: in a GNU `-r --gc-sections` link the roots come from the
+/// relocatable script (`ld -r --verbose`), which KEEPs only `.init`,
+/// `.fini`, `.eh_frame`, `.jcr` and `.gnu.attributes`, plus sections BFD
+/// types as notes or init/fini/preinit arrays. `.ctors`, `.ctors.N`,
+/// `.dtors` and `.dtors.N` are ordinary PROGBITS there and are collected when
+/// nothing references them: GNU ld 2.42 drops them and the functions they
+/// point at. bald applies its final-link KEEP list (where the default
+/// script does `KEEP (*(.ctors))`) to partial links too and keeps all four.
+/// Repro: `ld -r -e _start --gc-sections c.o` where c.o has `.ctors`,
+/// `.ctors.65000`, `.dtors`, `.dtors.9` entries pointing at k1..k4 ->
+/// GNU ld: no k1..k4 (and no .ctors/.dtors sections); bald keeps them.
+/// Offender: `crates/bald-section-class/src/lib.rs` `is_pinned` /
+/// `is_pinned_for` (the `.ctors`/`.dtors` arms take no account of `-r`).
+#[test]
+fn gnu_partial_gc_collects_unreferenced_ctors_and_dtors() {
+    let case = Case::new();
+    let mut source = String::from(".globl _start\n_start: ret\n");
+    for (i, name) in [".ctors", ".ctors.65000", ".dtors", ".dtors.9"].iter().enumerate() {
+        source.push_str(&format!(
+            ".section .text.k{i},\"ax\"\n.globl k{i}\nk{i}: ret\n.section {name},\"aw\"\n.quad k{i}\n"
+        ));
+    }
+    // `.jcr` stays: the relocatable script KEEPs it.
+    source.push_str(".section .text.kj,\"ax\"\n.globl kj\nkj: ret\n.section .jcr,\"aw\"\n.quad kj\n");
+    case.assemble("c", &source);
+    case.link("ld", &["-r", "-e", "_start", "--gc-sections", "c.o"]);
+    let out = Command::new("nm").arg("out").current_dir(&case.dir).output().unwrap();
+    let symbols = String::from_utf8(out.stdout).unwrap();
+    let kept: Vec<&str> = symbols
+        .lines()
+        .filter_map(|line| line.split_whitespace().last())
+        .filter(|name| name.starts_with('k'))
+        .collect();
+    assert_eq!(kept, ["kj"], "GNU ld -r --gc-sections keeps only kj:\n{symbols}");
+}
+
+/// Severity: wrong-output (low).
+/// Rule: `__start_SEC`/`__stop_SEC` are linker-defined only in a final
+/// link; in `-r` they stay undefined, so a reference to one is not an edge
+/// to `SEC` and `--gc-sections` collects an otherwise unreferenced `SEC`.
+/// GNU ld 2.42 and ld.lld 23 both drop `foo` (and its symbol `kf`) from
+/// `ld -r -e _start --gc-sections` when `_start` only takes `__start_foo`.
+/// bald's GNU personality keeps `foo` (its ld.lld personality drops it).
+/// Repro: `_start: lea __start_foo(%rip),%rax` plus `.section foo,"aw"`
+/// `kf: .quad 1` -> `nm` of the partial: GNU ld/LLD no `kf`; bald `kf`.
+/// Offender: the GNU start/stop GC edges (`crates/bald-gc-start-stop`,
+/// `StartStop`), which treat the undefined markers of a partial link as
+/// the linker's own.
+#[test]
+fn gnu_partial_gc_does_not_keep_start_stop_sections() {
+    let case = Case::new();
+    case.assemble(
+        "ss",
+        ".globl _start\n_start: lea __start_foo(%rip),%rax\n ret\n.section foo,\"aw\"\n.globl kf\nkf: .quad 1\n",
+    );
+    for linker in ["ld", "ld.lld"] {
+        case.link(linker, &["-r", "-e", "_start", "--gc-sections", "ss.o"]);
+        let out = Command::new("nm").arg("out").current_dir(&case.dir).output().unwrap();
+        let symbols = String::from_utf8(out.stdout).unwrap();
+        assert!(!symbols.lines().any(|line| line.ends_with(" kf")), "{linker}: `foo` must be collected:\n{symbols}");
+    }
+}
