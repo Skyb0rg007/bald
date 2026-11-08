@@ -28,25 +28,30 @@ fn only_conditional_gnu_provide_names_retain_original_claimed_positions_and_bind
         provides: vec![Provide { name: "hook".into(), position: 9, reads: Vec::new(), unconditional: false }],
         ..Default::default()
     };
-    assert!(script_symbols(std::slice::from_ref(&claim), None, (None, &Default::default())).is_empty());
+    assert!(script_symbols(std::slice::from_ref(&claim), None, None).is_empty());
     assert_eq!(
-        script_symbols(std::slice::from_ref(&claim), Some(&plan), (None, &Default::default())),
+        script_symbols(std::slice::from_ref(&claim), Some(&plan), None),
         [(b"hook".to_vec(), 7, false), (b"hook".to_vec(), 7, true), (b"hook".to_vec(), 7, true),]
     );
-    let overwritten = rustc_hash::FxHashSet::from_iter([b"hook".as_slice()]);
-    let mentions = script_symbols(std::slice::from_ref(&claim), Some(&plan), (None, &overwritten));
-    assert_eq!(mentions, [(b"hook".to_vec(), 7, true), (b"hook".to_vec(), 7, true)]);
+    let constants = [("hook".to_owned(), 42)];
+    let mut native = bald_lto_resolution::NativeSymbols::default();
+    seed_script(&mut native, (None, false), (&constants, &[]), (Some(&plan), None));
+    assert!(native.redefined.contains(b"hook".as_slice()));
+    // Linker assignments preempt IR through NativeSymbols, while the original
+    // definition fact survives so ELF preparation can suppress the PROVIDE.
+    let mentions = script_symbols(std::slice::from_ref(&claim), Some(&plan), None);
+    assert_eq!(mentions, [(b"hook".to_vec(), 7, false), (b"hook".to_vec(), 7, true), (b"hook".to_vec(), 7, true)]);
     let mapping = script_positions(Some(&plan), &[Some(0), None, Some(1)]).unwrap();
     assert_eq!(mapping, [0, 2]);
     let shifted = ClaimedFile { position: Place::at(1), ..claim };
-    let facts = script_symbols(std::slice::from_ref(&shifted), Some(&plan), (Some(&mapping), &Default::default()));
+    let facts = script_symbols(std::slice::from_ref(&shifted), Some(&plan), Some(&mapping));
     assert!(facts.iter().all(|fact| fact.1 == 2));
     let claim = shifted;
     plan.lld = true;
-    assert!(script_symbols(std::slice::from_ref(&claim), Some(&plan), (None, &Default::default())).is_empty());
+    assert!(script_symbols(std::slice::from_ref(&claim), Some(&plan), None).is_empty());
     plan.lld = false;
     plan.provides[0].unconditional = true;
-    assert!(script_symbols(&[claim], Some(&plan), (None, &Default::default())).is_empty());
+    assert!(script_symbols(&[claim], Some(&plan), None).is_empty());
 }
 
 #[test]
