@@ -114,3 +114,43 @@ fn lld_defsym_sees_its_own_name_as_defined() {
     let symbols = case.link("ld.lld", &["--defsym", "a=DEFINED(a)+1"]);
     assert_eq!(value(&symbols, "a"), Some(2), "{symbols}");
 }
+
+/// Severity: wrong-output.
+/// Rule: `DEFINED(name)` is true only for a symbol that is defined at that
+/// point. The linker-reserved names (`_end`, `end`, `_edata`, `etext`,
+/// `__bss_start`, `__executable_start`, `__ehdr_start`, `__init_array_start`,
+/// ...) are defined only by the default script's own assignments (GNU) or on
+/// demand for an undefined reference (LLD); `DEFINED` is not a reference. So
+/// with a `-T` script that does not assign them, or in an implicit script read
+/// before the default script's assignments, GNU ld 2.42 and ld.lld 23 give 0.
+/// Repro: `-T` script `SECTIONS { .text : { *(.text) } } x = DEFINED(_end);`
+/// gives x = 0 with GNU ld and ld.lld; bald gives 1 in both personalities.
+/// The same resolution also lets `y = _end;` link in bald where GNU ld
+/// ("undefined symbol `_end' referenced in expression") and LLD ("symbol not
+/// found: _end") reject it, and makes `DEFINED(__ehdr_start) ? __ehdr_start : 5`
+/// read 0x400000 where GNU gives 5.
+/// Offender: `bald-layout-script-bounds/src/lib.rs` `bound`, which answers
+/// every reserved name unconditionally, so the script environment's
+/// `defined`/`symbol` see it as defined.
+#[test]
+fn defined_is_false_for_unassigned_reserved_symbols() {
+    let case = Case::new();
+    let names =
+        ["_end", "end", "_edata", "etext", "__bss_start", "__executable_start", "__ehdr_start", "__init_array_start"];
+    let mut script = String::from("SECTIONS { .text : { *(.text) } }\n");
+    let mut implicit = String::new();
+    for (index, name) in names.iter().enumerate() {
+        script.push_str(&format!("d{index} = DEFINED({name});\n"));
+        implicit.push_str(&format!("d{index} = DEFINED({name});\n"));
+    }
+    case.write("script.ld", &script);
+    case.write("implicit.ld", &implicit);
+    for linker in ["ld", "ld.lld"] {
+        for args in [&["-T", "script.ld"][..], &["implicit.ld"][..]] {
+            let symbols = case.link(linker, args);
+            for (index, name) in names.iter().enumerate() {
+                assert_eq!(value(&symbols, &format!("d{index}")), Some(0), "{linker} {args:?}: DEFINED({name})");
+            }
+        }
+    }
+}
