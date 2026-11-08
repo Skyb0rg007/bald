@@ -136,7 +136,8 @@ fn parse_dylib_bytes_impl(
                     .to_owned();
                 if lc.cmd == LC_ID_DYLIB {
                     install_name = dylib_name;
-                } else {
+                } else if hdr.flags & bald_macho_types::MH_NO_REEXPORTED_DYLIBS == 0 {
+                    // As ld64.lld: the flag promises dyld no re-exports.
                     reexported.push(dylib_name);
                 }
             }
