@@ -422,11 +422,8 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                             LazySym::StrongDef(_) => true,
                         }
                     };
-                    let real = (real
-                        || !order.is_lld()
-                            && matches!(syms[index], LazySym::Def(_))
-                            && meta.flags & GsymMeta::PLUGIN_IR_DEFINITION != 0)
-                        && (order.is_lld() || meta.flags & GsymMeta::NON_DATA_DEFINITION == 0);
+                    // Weak IR definitions do not upgrade native COMMONs either.
+                    let real = real && (order.is_lld() || meta.flags & GsymMeta::NON_DATA_DEFINITION == 0);
                     if meta.flags & GsymMeta::DEFAULT_VERSION != 0 {
                         versioned.push((file_index, index, real));
                     }
@@ -702,7 +699,7 @@ mod tests {
             vec![LazySym::StrongDef(b"x"), LazySym::StrongDef(b"y")],
             vec![LazySym::StrongDef(b"x"), LazySym::StrongUndef(b"z")],
         ];
-        let metadata: Vec<Vec<_>> = syms
+        let mut metadata: Vec<Vec<_>> = syms
             .iter()
             .map(|syms| {
                 syms.iter()
@@ -724,6 +721,7 @@ mod tests {
                     .collect()
             })
             .collect();
+        metadata[0][0].flags |= GsymMeta::PLUGIN_IR_DEFINITION;
         let files: Vec<_> =
             syms.iter().zip(&metadata).map(|(syms, meta)| Input { syms, meta, name: "test", rank: 0 }).collect();
         let meta: Vec<_> = metadata.iter().zip([2, 2, 1]).map(|(meta, count)| (meta.as_slice(), count)).collect();

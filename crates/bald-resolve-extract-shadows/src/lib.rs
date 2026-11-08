@@ -185,9 +185,11 @@ impl DsoShadows {
         let key = entry.entry.key();
         let before = |input: usize| input < boundary || input < entry.target();
         if entry.local {
-            return self.regular.get(&key).copied().is_some_and(before);
+            return self.regular.contains_key(&key);
         }
-        self.first.get(&key).copied().is_some_and(before)
+        // Already selected native definitions settle new codegen references,
+        // even when their original position follows the lazy provider.
+        self.first.get(&key).copied().is_some_and(|input| before(input) || self.regular.contains_key(&key))
             || self.after_group.get(&key).copied().is_some_and(before)
             || self.needed.get(&key).is_some_and(|providers| {
                 providers.libraries.iter().any(|&library| {
