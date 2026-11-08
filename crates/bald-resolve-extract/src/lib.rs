@@ -1,4 +1,3 @@
-//! Archive-member reachability and extraction.
 mod engine;
 mod group_libraries;
 use anyhow::Result;

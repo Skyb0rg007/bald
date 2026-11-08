@@ -1,6 +1,6 @@
 //! Binary linker-script arithmetic, independent of section provenance.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConstantKind {
     MaxPageSize,
     CommonPageSize,
@@ -14,7 +14,7 @@ pub fn align_n(value: u64, align: u64) -> u64 {
     (value.wrapping_add(align - 1) / align).wrapping_mul(align)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BinOp {
     Add,
     Sub,

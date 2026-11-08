@@ -8,6 +8,7 @@ use rayon::prelude::{IntoParallelRefIterator as _, ParallelIterator as _};
 use std::sync::Arc;
 mod record;
 pub struct Selection<'link> {
+    pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
     pub script_undefined: Option<Vec<bald_script_name::Name>>,
     pub live: Vec<bool>,
     pub order: Vec<usize>,
@@ -29,7 +30,7 @@ impl Plan {
         }
         let session = Session::open_derived(cache, "elf-archives")?;
         let mut key = Key::default();
-        key.bytes(b"elf-archive-closure-v12");
+        key.bytes(b"elf-archive-closure-v13");
         key.word(args_identity(cache)?.args_hash());
         key.bytes(policy);
         // Root expressions, option files and shared libraries are inputs too.
@@ -55,24 +56,27 @@ impl Plan {
     }
     pub fn load<'link>(&self, storage: &'link LinkStorage, count: usize) -> Option<Selection<'link>> {
         let bytes = self.session.probe_plan("archive-closure", self.key)?;
-        let record::Decoded { live, order, load_order, load_at, script_undefined, why } =
+        let record::Decoded { live, order, load_order, load_at, script_undefined, script_provided, why } =
             storage.with_arena(|arena| record::decode(&bytes, count, |symbol| arena.copy_slice(symbol)))?;
         self.session.accept_plan("archive-closure", self.key, bytes);
-        Some(Selection { live, order, load_order, load_at, script_undefined, why })
+        Some(Selection { live, order, load_order, load_at, script_undefined, script_provided, why })
     }
     pub fn finish(
         &self,
         live: &[bool],
         order: &[usize],
         load_at: &[(usize, usize)],
-        proofs: (Option<&[u32]>, Option<&[bald_script_name::Name]>),
+        proofs: (Option<&[u32]>, Option<&[bald_script_name::Name]>, Option<&[(Vec<u8>, usize)]>),
         why: &[WhyExtract<'_>],
         stats: bool,
     ) {
-        let (load_order, script_undefined) = proofs;
+        let (load_order, script_undefined, script_provided) = proofs;
         // A retained plan was accepted as is; re-encoding it changes nothing.
         if self.session.recorded(self.key).is_none() {
-            self.session.record(self.key, &record::encode(live, order, load_order, load_at, script_undefined, why));
+            self.session.record(
+                self.key,
+                &record::encode(live, order, load_order, load_at, script_undefined, script_provided, why),
+            );
         }
         self.session.save();
         if stats {

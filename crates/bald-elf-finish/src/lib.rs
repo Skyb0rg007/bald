@@ -49,6 +49,7 @@ pub fn finish_link_expanded<'link>(
         mut lto,
         mut layout_prepopulate,
         write_workers: link_write_workers,
+        ..
     } = prepared;
     let storage = input_context.storage();
     let object_only_native = match &unclaimed_ir {
@@ -387,7 +388,6 @@ pub fn finish_link_expanded<'link>(
             },
         )
     };
-    // little to overlap, so the replay ranks with parallel passes.
     let parallel_replay = args.common.icf == bald_args_common::IcfArg::None;
     let icf_folds = if serial {
         replayed = rank_plan.map(|plan| plan.replay(false));
@@ -479,6 +479,7 @@ pub fn finish_link_expanded<'link>(
                 resolution: &resolution,
                 core_options: bald_layout_build_options::bin_options(&opts),
                 finish_options: bald_layout_build_options::bin_finish_options(&opts),
+                folds: &icf_folds,
                 deletions: &deletions,
                 merge_roots: None,
             },
@@ -648,8 +649,7 @@ pub fn finish_link_expanded<'link>(
         } else if image_lower_bound {
             prepared.grow_to(|| {
                 let bytes = memory::live_unmerged_section_bytes(&files, &discarded);
-                // An in-place --gdb-index leaves the input pubnames out and
-                // only adds its own index: the rest still bounds the image.
+                // In-place --gdb-index omits input pubnames; the rest still bounds the image.
                 let pubnames = if args.elf.diagnostics.gdb_index && omit_pubnames {
                     memory::live_gnu_pubnames_bytes(&files, &discarded)
                 } else {

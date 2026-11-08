@@ -322,9 +322,11 @@ fn apply_relocations_loop<
             {
                 let value = values[sym_idx].resolved_value();
                 if value != 0 {
-                    debug_assert!(debug_tombstones.as_ref().is_none_or(|debug| debug
-                        .value(obj, layout, resolution, job, sym_idx)
-                        .is_none()));
+                    debug_assert!(
+                        debug_tombstones
+                            .as_ref()
+                            .is_none_or(|debug| debug.value(obj, layout, resolution, job, sym_idx).is_none())
+                    );
                     // SAFETY: the field was bounds-checked just above.
                     unsafe { write64_at_off(dst, off, ((value as i64) + rela.r_addend) as u64) };
                     continue;

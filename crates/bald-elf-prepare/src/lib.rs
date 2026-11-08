@@ -148,7 +148,7 @@ pub fn prepare_link_expanded<'link>(
         raw_inputs: raw,
         plugin: lto,
         excluded_symbols: excluded_lto_symbols,
-        lto_objects,
+        mut lto_objects,
         mut trace,
     } = if has_original_ir {
         // Selection retires unclaimed IR members before the final raw scan.
@@ -326,12 +326,6 @@ pub fn prepare_link_expanded<'link>(
         &provides,
         lto_objects.metadata.as_ref().map_or(&[], |metadata| metadata.script_symbols.as_slice()),
     );
-    bald_elf_provide_facts::positional::retain_references(
-        &mut definitions,
-        &provides,
-        &ir_references,
-        lto_objects.metadata.as_ref().map_or(&[], |m| m.script_provided.as_slice()),
-    );
     if let Some(original) = original_positions {
         positions::remap(
             &original,
@@ -354,7 +348,13 @@ pub fn prepare_link_expanded<'link>(
             definitions
                 .iter_mut()
                 .map(|definition| &mut definition.1)
-                .chain(provides.iter_mut().map(|provide| &mut provide.position)),
+                .chain(provides.iter_mut().map(|provide| &mut provide.position))
+                .chain(
+                    lto_objects
+                        .metadata
+                        .iter_mut()
+                        .flat_map(|m| m.script_provided.iter_mut().flatten().map(|p| &mut p.1)),
+                ),
             (lto_objects.start, lto_objects.count),
         );
     }
@@ -510,6 +510,7 @@ pub fn prepare_link_expanded<'link>(
             layout_prepopulate,
         )?;
         if let Some(metadata) = lto_objects.metadata {
+            prepared.script_provided = metadata.script_provided;
             prepared.lto_ir = metadata.ir;
             if !args.elf.output_kind.is_relocatable() {
                 prepared.lto_undefined = metadata.undefined;
@@ -559,6 +560,7 @@ pub fn prepare_link_expanded<'link>(
     )?;
     prepared.unclaimed_ir = unclaimed_ir;
     if let Some(metadata) = lto_objects.metadata {
+        prepared.script_provided = metadata.script_provided;
         prepared.lto_ir = metadata.ir;
         if !args.elf.output_kind.is_relocatable() {
             prepared.lto_undefined = metadata.undefined;

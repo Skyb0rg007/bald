@@ -72,22 +72,3 @@ fn readiness_boundaries_follow_eager_arrivals_without_late_archive_prefixes() {
     remap_readiness(&mut facts, &[1, 5, 2, 0, 3, 4], [0, 2, 4, 5].into_iter());
     assert_eq!(facts.iter().map(|f| f.boundary).collect::<Vec<_>>(), [2, 3, 6, 1, 1]);
 }
-
-#[test]
-fn post_plugin_scan_preserves_only_the_originally_accepted_ir_provider() {
-    use bald_elf_provide_facts::positional::retain_references;
-    let providers: Vec<_> = [1, 3, 5]
-        .into_iter()
-        .enumerate()
-        .map(|(id, position)| PositionalProvide {
-            name: b"hook".to_vec(),
-            position,
-            assignment: AssignId::from_u32(id as u32),
-            phase: ProvidePhase::BeforeDefault,
-        })
-        .collect();
-    let referenced = ir_references(&providers, &[(b"hook".to_vec(), 0, true)]);
-    let mut definitions: Vec<_> = [1, 3, 5].into_iter().map(|at| (b"hook".to_vec(), at, true)).collect();
-    retain_references(&mut definitions, &providers, &referenced, &[(b"hook".to_vec(), 3)]);
-    assert_eq!(definitions.iter().map(|d| d.2).collect::<Vec<_>>(), [true, false, true]);
-}

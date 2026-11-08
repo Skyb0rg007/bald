@@ -21,7 +21,6 @@ fn identities<'a>(inputs: &'a [RawInput<'_>]) -> impl Iterator<Item = Identity> 
 pub(super) fn capture(inputs: &[RawInput<'_>], enabled: bool) -> Option<Vec<Identity>> {
     enabled.then(|| identities(inputs).collect())
 }
-
 pub(super) fn remap<'a>(
     original: &[Identity],
     inputs: &[RawInput<'_>],
@@ -46,7 +45,6 @@ pub(super) fn remap<'a>(
         *position = boundaries.get(*position).copied().unwrap_or(inputs.len());
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

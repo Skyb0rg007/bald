@@ -14998,6 +14998,7 @@ dependencies = [
  "bald-input-types",
  "bald-lto-abi",
  "bald-parallel-write",
+ "bald-script-expr",
  "bald-script-name",
  "rustc-hash",
 ]
@@ -15239,6 +15240,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
+ "bald-script-expr",
  "bald-script-name",
  "rustc-hash",
 ]

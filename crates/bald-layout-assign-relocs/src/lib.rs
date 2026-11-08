@@ -314,15 +314,16 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             global_flags[resolution.file_globals[fi][at].index()] & bald_reloc_scan::GF_INTERPOSABLE
                                 != 0
                         });
-                        if let Some(rewritten) = ppc64_tls.rewrite(obj, &relas, rela, bound, obj.section_bytes(shndx)?)
+                        if let Some(rewritten) =
+                            ppc64_tls.rewrite(obj, &relas, relocation_index, bound, obj.section_bytes(shndx)?)
                         {
                             rtype = rewritten.kind;
                             r_offset = r_offset.wrapping_add(rewritten.offset.wrapping_sub(rela.r_offset));
-                            if rewritten.consumed {
+                            if rewritten.consumed || rewritten.module {
                                 buckets[slot].push(Rela {
                                     r_offset: sec_addr + p.offset + r_offset,
-                                    r_info: 0,
-                                    r_addend: 0,
+                                    r_info: u64::from(rtype),
+                                    r_addend: if rewritten.module { tp_addr.wrapping_add(0x1000) as i64 } else { 0 },
                                 });
                                 continue;
                             }

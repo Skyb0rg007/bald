@@ -43,6 +43,17 @@ impl Definitions {
         self.1 = Some(positions.into_boxed_slice());
     }
 
+    /// Carry source coordinates and CLI markers through layout permutations.
+    pub fn reorder(&mut self, order: &[usize]) {
+        if let Some(positions) = &mut self.1 {
+            *positions = order.iter().map(|&index| positions[index]).collect();
+        }
+        if let Some(commands) = &mut self.2 {
+            **commands =
+                order.iter().enumerate().filter_map(|(at, old)| commands.contains(old).then_some(at)).collect();
+        }
+    }
+
     pub fn positions(&self) -> Option<&[usize]> {
         self.1.as_deref()
     }

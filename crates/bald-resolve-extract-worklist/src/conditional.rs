@@ -66,6 +66,11 @@ impl<'link, 'table> References<'link, 'table> {
         (!result.pending.is_empty()).then(|| Box::new(result))
     }
 
+    pub fn script_events(&mut self, keys: &NameHashKeys, events: &[(&[u8], usize, bool)]) {
+        if let Some(scan) = &mut self.scan {
+            scan.script_events(keys, events);
+        }
+    }
     #[inline(never)]
     pub fn release<T: ExtractionInput<'link>>(
         &mut self,

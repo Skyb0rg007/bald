@@ -9,14 +9,12 @@ use bald_resolve_scan_order::{ScanOrder, Visit};
 use bald_script_name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 mod facts;
-use facts::FactTable;
-
+use facts::{FactTable, Operand};
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
     Table(usize),
     Missing(usize),
 }
-
 #[derive(Default)]
 struct Facts {
     reference: Option<usize>,
@@ -50,13 +48,12 @@ fn symbol_name<'a>(symbol: &LazySym<'a>) -> &'a [u8] {
         | LazySym::Common(name) => name,
     }
 }
-
 fn earlier<T: Ord + Copy>(slot: &mut Option<T>, at: T) {
     *slot = Some(slot.map_or(at, |old| old.min(at)));
 }
 struct Provider {
     key: Key,
-    operands: Vec<Key>,
+    operands: Vec<Operand>,
     at: Visit,
     position: usize,
     scan_position: usize,
@@ -67,7 +64,6 @@ struct Provider {
     group: bool,
     group_end: usize,
     order: u64,
-    // A retained cause allocation survives queue compaction without growing QueueEntry.
     cause: Option<usize>,
 }
 pub struct Seed<'table> {
@@ -87,10 +83,12 @@ pub struct Commands<'a> {
 }
 pub struct State {
     libraries: Vec<(usize, Option<usize>)>,
+    end: usize,
     pending: FxHashSet<usize>,
     providers: Vec<Provider>,
     facts: FactTable,
     active: FxHashMap<Key, usize>,
+    defaults: FxHashMap<Key, usize>,
     names: FxHashMap<Vec<u8>, Key>,
     suppressed: FxHashSet<usize>,
     changed: FxHashSet<(u32, u32)>,
@@ -117,10 +115,12 @@ impl State {
         }
         let mut state = Self {
             libraries: Vec::new(),
+            end: files.len(),
             pending: FxHashSet::default(),
             providers: Vec::new(),
             facts: FactTable::default(),
             active: FxHashMap::default(),
+            defaults: FxHashMap::default(),
             names: FxHashMap::default(),
             suppressed: FxHashSet::default(),
             changed: FxHashSet::default(),
@@ -138,13 +138,17 @@ impl State {
                 .or_insert_with(|| start + files[start..].partition_point(|file| file.rank() == files[start].rank()))
         };
         let mut operands: FxHashMap<_, Vec<_>> = FxHashMap::default();
-        for value in values.iter().rev().filter(|value| !value.unconditional) {
+        for value in values.iter().rev() {
             operands.entry((value.name.as_bytes(), value.position)).or_default().push(value);
         }
         for (index, (name, position, provide)) in definitions.iter().enumerate() {
-            if let Some(entry) = lazy.entry_by_name(keys, name) {
+            {
+                let key = lazy
+                    .entry_by_name(keys, name)
+                    .map_or(Key::Missing(state.names.len()), |entry| Key::Table(entry.key()));
+                let key = *state.names.entry(name.clone()).or_insert(key);
                 let descriptor = positions.binary_search_by_key(&index, |p| p.index).ok().map(|at| &positions[at]);
-                let operands = if *provide {
+                let operands = {
                     operands
                         .get_mut(&(name.as_slice(), *position))
                         .and_then(Vec::pop)
@@ -159,35 +163,30 @@ impl State {
                                     );
                                     let key = *state.names.entry(read.name.as_bytes().to_vec()).or_insert(key);
                                     state.facts.ensure(key);
-                                    key
+                                    Operand { key, guard: read.guard.clone() }
                                 })
                                 .collect()
                         })
                         .unwrap_or_default()
-                } else {
-                    Vec::new()
                 };
+                let group = descriptor.is_some_and(|p| p.group);
+                let scan_position = descriptor.map_or(*position, |p| p.start);
                 state.providers.push(Provider {
-                    at: lazy.order().boundary(*position, descriptor.filter(|p| p.group).map(|p| p.start)),
-                    key: Key::Table(entry.key()),
+                    at: lazy.order().boundary(*position, group.then_some(scan_position)),
+                    key,
                     operands,
                     position: *position,
-                    scan_position: descriptor.map_or(*position, |p| p.start),
+                    scan_position,
                     external: None,
                     expression: false,
                     provide: *provide,
                     accepted: false,
-                    group: descriptor.is_some_and(|p| p.group),
-                    group_end: group_end(
-                        *position,
-                        descriptor.map_or(*position, |p| p.start),
-                        descriptor.is_some_and(|p| p.group),
-                    ),
+                    group,
+                    group_end: group_end(*position, scan_position, group),
                     order: descriptor.map_or((*position as u64).saturating_mul(2), |p| p.order),
                     cause: None,
                 });
-                state.names.insert(name.clone(), Key::Table(entry.key()));
-                state.facts.ensure(Key::Table(entry.key()));
+                state.facts.ensure(key);
             }
         }
         for (index, (read, expression)) in
@@ -200,27 +199,20 @@ impl State {
                 .map_or_else(|| Key::Missing(state.names.len()), |entry| Key::Table(entry.key()));
             let key = *state.names.entry(read.name.as_bytes().to_vec()).or_insert(key);
             state.facts.ensure(key);
+            let group = descriptor.map_or(read.scan_position != read.position, |p| p.group);
+            let scan_position = descriptor.map_or(read.scan_position, |p| p.start);
             state.providers.push(Provider {
-                at: lazy.order().boundary(
-                    read.position,
-                    descriptor
-                        .map_or(read.scan_position != read.position, |p| p.group)
-                        .then_some(descriptor.map_or(read.scan_position, |p| p.start)),
-                ),
+                at: lazy.order().boundary(read.position, group.then_some(scan_position)),
                 key,
                 operands: Vec::new(),
                 position: read.position,
-                scan_position: descriptor.map_or(read.scan_position, |p| p.start),
+                scan_position,
                 external: Some(read.name.clone()),
                 expression,
                 provide: false,
                 accepted: false,
-                group: descriptor.map_or(read.scan_position != read.position, |p| p.group),
-                group_end: group_end(
-                    read.position,
-                    descriptor.map_or(read.scan_position, |p| p.start),
-                    descriptor.map_or(read.scan_position != read.position, |p| p.group),
-                ),
+                group,
+                group_end: group_end(read.position, scan_position, group),
                 order: descriptor.map_or((read.position as u64).saturating_mul(2), |p| p.order),
                 cause: None,
             });
@@ -229,17 +221,8 @@ impl State {
             return None;
         }
         state.providers.sort_by_key(|p| (p.at, p.position, p.order, p.external.is_none()));
-        for (name, position, provide) in definitions {
-            if !provide
-                && let Some(key) = lazy
-                    .entry_by_name(keys, name)
-                    .map(|entry| Key::Table(entry.key()))
-                    .or_else(|| state.names.get(name).copied())
-                && let Some(fact) = state.facts.get_mut(&key)
-            {
-                // An unconditional assignment at this opening precedes any archive.
-                earlier(&mut fact.definition, position.saturating_sub(1));
-            }
+        for (index, provider) in state.providers.iter().enumerate().filter(|(_, p)| p.provide) {
+            state.defaults.entry(provider.key).or_insert(index);
         }
         for name in roots {
             if let Some(key) = lazy
@@ -248,8 +231,17 @@ impl State {
                 .or_else(|| state.names.get(name.as_bytes()).copied())
                 && let Some(fact) = state.facts.get_mut(&key)
             {
-                // Command-line roots exist before the first input boundary.
                 earlier(&mut fact.external_reference, 0);
+            }
+        }
+        for guard in values.iter().flat_map(|v| &v.reads).filter_map(|r| r.guard.as_deref()) {
+            let mut names = Vec::new();
+            guard.symbol_refs(&mut names);
+            for name in names {
+                let key =
+                    lazy.entry_by_name(keys, name).map_or(Key::Missing(state.names.len()), |e| Key::Table(e.key()));
+                let key = *state.names.entry(name.to_vec()).or_insert(key);
+                state.facts.ensure(key);
             }
         }
         for (index, file) in files.iter().enumerate() {
@@ -324,11 +316,10 @@ impl State {
                 ExtractionView::Summary { lazy: true, .. } => {}
             }
         }
-        // Earlier eager definitions cannot become unavailable. Stop tracking
-        // their operand names before the archive walk, preserving singleton facts.
         let mut settled = false;
         for provider in &mut state.providers {
-            provider.operands.retain(|key| {
+            provider.operands.retain(|operand| {
+                let key = &operand.key;
                 let known = state
                     .facts
                     .get(key)
@@ -337,11 +328,13 @@ impl State {
                 !known
             });
         }
-        if settled {
+        if settled && values.iter().flat_map(|v| &v.reads).all(|r| r.guard.is_none()) {
             let wanted: FxHashSet<_> = state
                 .providers
                 .iter()
-                .flat_map(|provider| std::iter::once(provider.key).chain(provider.operands.iter().copied()))
+                .flat_map(|provider| {
+                    std::iter::once(provider.key).chain(provider.operands.iter().map(|operand| operand.key))
+                })
                 .collect();
             state.facts.retain(|key| wanted.contains(&key));
             state.names.retain(|_, key| wanted.contains(key));
@@ -372,7 +365,6 @@ impl State {
             }
         }
     }
-
     pub fn seeds<'table>(&mut self, keys: &NameHashKeys, lazy: &'table LazyTable) -> Vec<Seed<'table>> {
         let mut seeds = Vec::new();
         for (command, provider) in self.providers.iter_mut().enumerate() {
@@ -382,14 +374,11 @@ impl State {
             let Some(entry) = lazy.entry_by_name(keys, name.as_bytes()) else {
                 continue;
             };
-            // Ordinary seeds have already been filtered against these definitions.
             if provider.expression && entry.definition_state(lazy).is_defined() {
                 continue;
             }
             let position = provider.scan_position.min(lazy.order().inputs().saturating_sub(1));
             let mut queued = QueueEntry::reference_from(lazy, entry, position);
-            // A retained DSO read after the script can still settle its operand
-            // before the archive fallback. Earlier archives remain eligible.
             if provider.expression
                 && self
                     .facts
@@ -422,7 +411,8 @@ impl State {
             let weak = fact.weak_reference.is_some_and(|p| p < provider.position)
                 || fact.member_weak_reference.is_some_and(|read| read < at);
             let defined = fact.definition.is_some_and(|p| p < provider.position)
-                || fact.member_definition.is_some_and(|read| read < at);
+                || fact.member_definition.is_some_and(|read| read < at)
+                || self.active.get(&provider.key).is_some_and(|&p| p < provider.position);
             provider.accepted |= provider.provide && (strong || weak) && !defined;
             if let Some(name) = &provider.external {
                 if if provider.expression { defined || weak && !strong } else { strong || weak || defined } {
@@ -438,14 +428,15 @@ impl State {
                 if !provider.expression && (strong || defined || !weak) && !self.undefined.contains(name) {
                     self.undefined.push(name.clone());
                 }
-            } else if !provider.provide
-                || (strong || weak)
-                    && !defined
-                    && provider.operands.iter().all(|key| {
-                        let fact = self.facts.get(key).unwrap();
-                        fact.definition.is_some_and(|p| p < provider.position)
-                            || fact.member_definition.is_some_and(|read| read < at)
-                            || self.active.get(key).is_some_and(|&p| p <= provider.position)
+            } else if !provider.provide && !strong && !weak
+                || (!provider.provide || (strong || weak) && !defined)
+                    && provider.operands.iter().all(|operand| {
+                        operand.ready(&self.names, |key| {
+                            let fact = self.facts.get(&key).unwrap();
+                            fact.definition.is_some_and(|p| p < provider.position)
+                                || fact.member_definition.is_some_and(|read| read < at)
+                                || self.active.get(&key).is_some_and(|&p| p <= provider.position)
+                        })
                     })
             {
                 self.active.entry(provider.key).or_insert(provider.position);
@@ -463,11 +454,15 @@ impl State {
             .copied()
             .filter(|&index| {
                 let provider = &self.providers[index];
-                provider.operands.iter().all(|key| {
-                    let fact = self.facts.get(key).unwrap();
-                    fact.definition.is_some_and(|position| position < provider.group_end)
-                        || fact.member_definition.is_some_and(|read| read.group_pass().0 <= provider.at.group_pass().0)
-                        || self.active.get(key).is_some_and(|&position| position <= provider.group_end)
+                provider.operands.iter().all(|operand| {
+                    operand.ready(&self.names, |key| {
+                        let fact = self.facts.get(&key).unwrap();
+                        fact.definition.is_some_and(|position| position < provider.group_end)
+                            || fact
+                                .member_definition
+                                .is_some_and(|read| read.group_pass().0 <= provider.at.group_pass().0)
+                            || self.active.get(&key).is_some_and(|&position| position <= provider.group_end)
+                    })
                 })
             })
             .collect();
@@ -481,11 +476,35 @@ impl State {
         let (rank, pass) = visit.group_pass();
         pass != 0 && self.changed.contains(&(rank, pass - 1))
     }
+    pub fn retention(&mut self, order: &ScanOrder) -> Vec<(&[u8], usize, bool)> {
+        self.process(order, true, Visit::default());
+        let mut events = Vec::new();
+        for (name, key) in &self.names {
+            if let Some(&at) = self.active.get(key) {
+                events.push((name.as_slice(), at, true));
+            }
+            if let Some(at) = self.facts.get(key).and_then(|f| f.external_reference) {
+                if self.providers.iter().any(|p| p.key == *key && p.provide && p.accepted) {
+                    events.push((name.as_slice(), at, false));
+                }
+            }
+        }
+        events
+    }
     pub fn libraries(&self) -> &[(usize, Option<usize>)] {
         &self.libraries
     }
     #[inline]
     pub fn advance(&mut self, order: &ScanOrder, visit: Visit) {
+        if visit.group_pass().1 != 0 {
+            for provider in self.providers.iter().filter(|p| p.group && visit.group_pass() > p.at.group_pass()) {
+                if let Some(position) = self.active.get_mut(&provider.key)
+                    && *position == provider.group_end
+                {
+                    *position = provider.position;
+                }
+            }
+        }
         if self.providers.get(self.next).is_some_and(|provider| provider.at <= visit) {
             self.process(order, false, visit);
         } else if !self.pending.is_empty() {
@@ -504,6 +523,25 @@ impl State {
     pub fn allows(&mut self, order: &ScanOrder, entry: &QueueEntry<'_>, cause: Option<&[u8]>) -> bool {
         if entry.after_provider && !entry.in_group {
             self.process(order, true, Visit::default());
+            let key = Key::Table(entry.entry.key());
+            if let Some(&index) = self.defaults.get(&key) {
+                let provider = &self.providers[index];
+                let fact = self.facts.get(&key).unwrap();
+                if fact.definition.is_none()
+                    && fact.member_definition.is_none()
+                    && provider.operands.iter().all(|operand| {
+                        operand.ready(&self.names, |key| {
+                            let fact = self.facts.get(&key).unwrap();
+                            fact.definition.is_some()
+                                || fact.member_definition.is_some()
+                                || self.active.contains_key(&key)
+                        })
+                    })
+                {
+                    self.providers[index].accepted = true;
+                    self.active.entry(key).or_insert(self.end);
+                }
+            }
         }
         if self.active.is_empty() && self.suppressed.is_empty() {
             return true;
@@ -521,14 +559,12 @@ impl State {
             .any(|p| p.external.is_some() && !p.expression)
             .then(|| std::mem::take(&mut self.undefined))
     }
-    /// Activation fixes a script value even when its RHS must read a later
-    /// archive. The ready-operand map separately controls archive suppression.
     pub fn provided(&self) -> Option<Vec<(Vec<u8>, usize)>> {
         let mut accepted = FxHashMap::default();
         for provider in self.providers.iter().filter(|p| p.accepted) {
             accepted.entry(provider.key).or_insert(provider.position);
         }
-        if accepted.is_empty() {
+        if self.providers.iter().all(|p| !p.provide) {
             return None;
         }
         let mut provided = Vec::with_capacity(accepted.len());
@@ -540,8 +576,6 @@ impl State {
         Some(provided)
     }
 }
-
-/// Only expression names that could already be weak need ordered lookup history.
 pub fn weak_reads<'link, T: ExtractionInput<'link>>(files: &[T], reads: &[Read]) -> Vec<Read> {
     if reads.is_empty() {
         return Vec::new();
@@ -576,10 +610,12 @@ pub fn weak_reads<'link, T: ExtractionInput<'link>>(files: &[T], reads: &[Read])
             }
         }
     }
-    reads.iter().filter(|read| weak.contains(read.name.as_bytes())).cloned().collect()
+    reads
+        .iter()
+        .filter(|read| read.scan_position != read.position || weak.contains(read.name.as_bytes()))
+        .cloned()
+        .collect()
 }
-
-/// Borrow ordinary reads; allocate a split only for weak-name history.
 pub struct Reads<'a> {
     pub ordinary: std::borrow::Cow<'a, [Read]>,
     pub tracked: Vec<Read>,
@@ -596,6 +632,5 @@ impl<'a> Reads<'a> {
         Self { ordinary, tracked }
     }
 }
-
 #[cfg(test)]
 mod tests;

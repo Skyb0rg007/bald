@@ -16,7 +16,7 @@ fn plan() -> Plan {
         provides: vec![Provide {
             name: "hook".into(),
             position: 1,
-            reads: vec![Read { name: "target".into(), position: 1, scan_position: 1 }],
+            reads: vec![Read { guard: None, name: "target".into(), position: 1, scan_position: 1 }],
             unconditional: false,
         }],
         ..Default::default()

@@ -150,8 +150,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         Default::default()
     };
     if lto.count != 0 {
-        // Original IR demand still drives GNU archive rescans after codegen.
-        // Keep it separate from generated ELF bindings; settled providers are pruned below.
         let seed = &mut file_seeds[lto.start];
         let original_names = if ld_lld || lto.ir.is_some() { lto.undefined } else { &[] };
         for name in original_names {
@@ -204,12 +202,13 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     );
     let mut conditional_providers = false;
     if !ld_lld {
+        let deferred = bald_resolve_extract_expressions::deferred_assignments(values);
         for (name, position, provide) in definitions {
             let Some(target) = lazy.entry_by_name(name_hash_keys, name.as_slice()) else {
                 continue;
             };
             conditional_providers |= *provide || *position != 0;
-            if *provide {
+            if *provide || deferred.contains(&(name.as_slice(), *position)) {
                 continue;
             }
             if *position <= target.as_match(&lazy).member.index() {
@@ -378,7 +377,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             &resolved,
             &shadows,
         );
-    if conditional || later_reference {
+    if conditional || later_reference || pending_activation && lto.count != 0 && lto.library_rescan.is_some() {
         let mut active = active;
         let mut activated = shadows.clone();
         let mut activation_scan = scan.clone();
@@ -414,8 +413,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                     shadows: &activated,
                 },
             );
-            // Keep first-read decisions: already-needed DSO references precede later regular
-            // inputs even when their archive provider overrides the DSO.
             let live = selected.live.clone();
             let replay = Link {
                 demand_live: Some(&live),
@@ -426,19 +423,18 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             };
             chosen = ordered_gnu(&group_libraries);
             selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
-            // The next question starts over: the replay may drop members.
             activation_scan = activation_scan.as_ref().map(|scan| scan.after_loads(&selected.load_at));
         }
     }
     if !ld_lld {
-        while let Some(actual) = held::script_replay(
-            name_hash_keys,
-            files,
-            chosen.map_walk.script_libraries(),
-            &selected.live,
-            &scan,
-            &selected.load_at,
-        ) {
+        loop {
+            let proofs = chosen.map_walk.script_libraries().to_vec();
+            let events = chosen.map_walk.script_retention(&lazy);
+            let Some(actual) =
+                held::script_replay(name_hash_keys, files, &proofs, &events, &selected.live, &scan, &selected.load_at)
+            else {
+                break;
+            };
             let live = selected.live.clone();
             forget_attempt(&lazy, why.as_deref_mut(), recorded);
             chosen = ordered_gnu(&group_libraries);
@@ -575,7 +571,7 @@ where
             common.apply();
         }
     }
-    if let Some(references) = conditional.as_mut().filter(|_| demand_live.is_some()) {
+    if let Some(references) = conditional.as_mut().filter(|_| demand_live.is_some() && script.definitions.is_empty()) {
         references.release(name_hash_keys, files, want_why, &mut worklist, demand_live);
     }
     let mut codegen_pending = !codegen.queue.is_empty();
@@ -602,6 +598,13 @@ where
         } else {
             worklist.queue.clear();
             worklist.causes.clear();
+            let events = chosen.map_walk.script_retention(lazy);
+            if let Some(scan) = &mut scan {
+                scan.script_events(name_hash_keys, &events);
+            }
+            if let Some(references) = &mut conditional {
+                references.script_events(name_hash_keys, &events);
+            }
             let needed = held::release(
                 (name_hash_keys, files, shadows),
                 want_why,
@@ -686,9 +689,7 @@ where
             };
             return Ok(Selection {
                 script_undefined: chosen.map_walk.finish_script(lazy),
-                script_provided: (!shadows.plugin_inputs.is_empty())
-                    .then(|| chosen.map_walk.script_provided())
-                    .flatten(),
+                script_provided: chosen.map_walk.script_provided(),
                 live: worklist.live,
                 load_order,
                 order: worklist.order,

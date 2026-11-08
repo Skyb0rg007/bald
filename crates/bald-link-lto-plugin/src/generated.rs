@@ -3,6 +3,7 @@ use bald_input_storage::LinkStorage;
 use bald_lto_abi::{LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_PREVAILING_DEF_IRONLY_EXP};
 use bald_lto_resolution::{ClaimedFile, Resolutions};
 use rustc_hash::FxHashMap;
+
 #[derive(Default)]
 pub struct Objects<'link> {
     pub start: usize,
@@ -16,11 +17,9 @@ pub struct Metadata<'link> {
     /// End of the original scan, where compiler-added references are first read.
     pub library_rescan: Option<usize>,
     pub rescan_original: bool,
-    /// Names claimed IR referenced strongly.
     pub references: Vec<String>,
-    /// Conditional definitions accepted during the original input scan.
-    pub script_provided: Vec<(Vec<u8>, usize)>,
     /// Original claimed positions for names queried by GNU script PROVIDEs.
+    pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
     pub script_symbols: Vec<(Vec<u8>, usize, bool)>,
     /// Those names no claimed IR defines.
     pub undefined: Vec<bald_script_name::Name>,
@@ -36,6 +35,7 @@ impl<'link> Objects<'link> {
             ..Default::default()
         }
     }
+
     pub fn ir(&self) -> Option<&bald_lto_abi::IrFacts> {
         // Completed metadata verifies original IR names even without settled bindings.
         static EMPTY: bald_lto_abi::IrFacts = bald_lto_abi::IrFacts::EMPTY;

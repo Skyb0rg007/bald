@@ -23,9 +23,16 @@ pub fn apply(sections: &mut Sections) -> Result<()> {
         let at = insert_position(&base, insert)?;
         order.splice(at..at, group);
     }
+    sections.cli_defined.reorder(&order);
     let mut reordered: Vec<_> = order.into_iter().map(|index| commands[index].take().unwrap()).collect();
     let active =
         |assignment: &bald_script_expr::Assign| !assignment.provide || provides.binary_search(&assignment.id).is_ok();
+    let retained: Vec<_> = reordered
+        .iter()
+        .enumerate()
+        .filter_map(|(at, command)| (!matches!(command, Command::Assign(a) if !active(a))).then_some(at))
+        .collect();
+    sections.cli_defined.reorder(&retained);
     reordered.retain(|command| !matches!(command, Command::Assign(a) if !active(a)));
     for command in &mut reordered {
         if let Command::Output(output) = command {

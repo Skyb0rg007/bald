@@ -74,6 +74,9 @@ impl MapWalk {
     pub fn finish_script(&mut self, lazy: &LazyTable) -> Option<Vec<bald_script_name::Name>> {
         self.script.as_mut().and_then(|script| script.finish(lazy.order()))
     }
+    pub fn script_retention(&mut self, lazy: &LazyTable) -> Vec<(&[u8], usize, bool)> {
+        self.script.as_mut().map_or_else(Vec::new, |script| script.retention(lazy.order()))
+    }
     pub fn script_provided(&self) -> Option<Vec<(Vec<u8>, usize)>> {
         self.script.as_ref().and_then(|script| script.provided())
     }

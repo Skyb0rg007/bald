@@ -85,3 +85,22 @@ mod tests {
         assert_eq!(facts.get(&Key::Table(7)).unwrap().reference, Some(1));
     }
 }
+
+/// An operand may be unavailable only in a branch the script never takes.
+pub(super) struct Operand {
+    pub key: Key,
+    pub guard: Option<Box<bald_script_expr::Expr>>,
+}
+impl From<Key> for Operand {
+    fn from(key: Key) -> Self {
+        Self { key, guard: None }
+    }
+}
+impl Operand {
+    pub fn ready(&self, names: &rustc_hash::FxHashMap<Vec<u8>, Key>, known: impl Fn(Key) -> bool) -> bool {
+        self.guard
+            .as_ref()
+            .is_some_and(|guard| !guard.predicate_value(&|name| names.get(name).is_some_and(|key| known(*key))))
+            || known(self.key)
+    }
+}

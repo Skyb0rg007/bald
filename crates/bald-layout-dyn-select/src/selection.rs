@@ -65,9 +65,11 @@ pub fn select_needed<'link>(
     }
     bald_dso_selection_policy::forced::archive_demands(dsos, resolution, options.order, &mut state);
     if !options.lld {
-        schedule
-            .events
-            .extend(bald_dso_selection_policy::forced::script_events(resolution, options.order.file_positions));
+        schedule.events.extend(bald_dso_selection_policy::forced::script_events(
+            resolution,
+            options.order.file_positions,
+            files,
+        ));
     }
     if !options.lld {
         schedule.events.extend(

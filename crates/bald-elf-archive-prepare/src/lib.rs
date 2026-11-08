@@ -321,7 +321,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     // Eager objects are already parsed. Their edge scan shares the extraction
     // window, whose serial reachability drain would otherwise leave workers
     // idle. Both population adapters expose only their eager object variant.
-    let bald_resolve_extract_types::Selection { live, order, load_order, load_at, script_undefined, .. } =
+    let bald_resolve_extract_types::Selection { live, order, load_order, load_at, script_undefined, script_provided } =
         if let Some(retained) = retained {
             why_records = retained.why;
             bald_resolve_extract_types::Selection {
@@ -330,7 +330,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                 load_order: retained.load_order,
                 load_at: retained.load_at,
                 script_undefined: retained.script_undefined,
-                script_provided: None,
+                script_provided: retained.script_provided,
             }
         } else if let Some(pipeline) = gc_pipeline.as_ref() {
             rayon::join(select, || {
@@ -349,7 +349,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             &live,
             &order,
             &load_at,
-            (load_order.as_deref(), script_undefined.as_deref()),
+            (load_order.as_deref(), script_undefined.as_deref(), script_provided.as_deref()),
             &why_records,
             timer.prints_stats(),
         );
@@ -539,6 +539,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         lto_definitions: Vec::new(),
         lazy_definitions: Vec::new(),
         lazy_default_versions: Vec::new(),
+        script_provided,
         early_defined: None,
         archive_members,
         unclaimed_ir: None,
