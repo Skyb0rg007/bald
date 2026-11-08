@@ -609,3 +609,66 @@ fn lld_last_load_owns_bytes_without_discarding_declared_membership() {
         .owners;
     assert_eq!(owners, [Some(0)]);
 }
+
+#[test]
+fn lld_file_extents_include_the_gap_before_a_final_nobits_member() {
+    for lld in [false, true] {
+        for allocated in [false, true] {
+            for nobits in [false, true] {
+                let sections = bald_script_parse::parse_linking_for(
+                    "PHDRS { meta PT_NULL; } SECTIONS { .text : { BYTE(1) } :meta .last : { BYTE(2) } :meta }",
+                    None,
+                    false,
+                    lld,
+                )
+                .unwrap()
+                .sections
+                .unwrap();
+                let mut first = output(0x100);
+                first.size = 4;
+                first.flags = if allocated { 2 } else { 0 };
+                let mut last = output(0x128);
+                last.name = b".last".to_vec().into_boxed_slice();
+                last.script_command = std::num::NonZeroU32::new(2);
+                last.addr += 0x28;
+                last.lma = Lma::at_vma(last.addr);
+                last.size = 4;
+                last.flags = first.flags;
+                last.sh_type = if nobits { 8 } else { 1 };
+                let outputs = [first, last];
+                let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+                let mut headers = headers_for(&sections, &outputs, &order, &[]);
+                let expected = if !nobits {
+                    0x2c
+                } else if lld {
+                    0x28
+                } else {
+                    4
+                };
+                assert_eq!(headers[0].p_offset, 0x100);
+                assert_eq!(headers[0].p_filesz, expected, "lld={lld} allocated={allocated} nobits={nobits}");
+                bald_layout_script_phdr::refresh_nonallocated(
+                    bald_elf_types::Arch::X86_64,
+                    Some(&sections),
+                    &outputs,
+                    &order,
+                    Some(&mut headers),
+                )
+                .unwrap();
+                assert_eq!(headers[0].p_filesz, expected, "after final nonallocated placement");
+            }
+        }
+    }
+}
+
+#[test]
+fn filehdr_only_empty_load_spans_the_table_only_in_gnu_mode() {
+    for lld in [false, true] {
+        let sections = script("head PT_LOAD FILEHDR; payload PT_LOAD;", ":payload", lld);
+        let headers = headers_for(&sections, &[output(4096)], &ORDER, &[load(4096)]);
+        let expected = if lld { 64 } else { 176 };
+        assert_eq!(headers[0].p_offset, 0);
+        assert_eq!(headers[0].p_filesz, expected);
+        assert_eq!(headers[0].p_memsz, expected);
+    }
+}

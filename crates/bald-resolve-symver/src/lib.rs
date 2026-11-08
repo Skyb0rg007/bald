@@ -354,7 +354,13 @@ pub fn fold_versions<'link>(
                             [canonical, index],
                             globals,
                             files,
-                            allow_multiple_definitions,
+                            // A plain definition assigned to V collides
+                            // with foo@@V. Other plain versions resolve
+                            // under the default's lookup key without that check.
+                            allow_multiple_definitions || !version_script.is_some_and(|script| {
+                                matches!(script.classify(alias), Some(bald_version_script::ExportVersion::Node(node))
+                                        if script.nodes[node].name().is_some_and(|bound| &bound[..] == &name[at + 2..]))
+                            }),
                             (lld_duplicates, duplicate_warnings),
                             errors,
                         );
@@ -430,18 +436,31 @@ pub fn fold_versions<'link>(
         if global.rank == RANK_UNDEF || aliases.targets.contains_key(&index) || global.name != base {
             continue;
         }
-        if same_symbol(global.def, def) {
+        let folds = if lld_duplicates {
+            match version_script.and_then(|script| match script.classify(base) {
+                Some(bald_version_script::ExportVersion::Node(node)) => script.nodes[node].name(),
+                _ => None,
+            }) {
+                Some(bound) => &bound[..] == version,
+                None => same_symbol(global.def, def),
+            }
+        } else {
+            same_symbol(global.def, def)
+        };
+        if folds {
             aliases.insert(index, canonical, globals, files);
             let global = &mut globals[index.index()];
             global.def = def;
             global.value = value;
             global.rank = rank;
             global.version_alias = index != canonical;
-        } else if version_script.is_some_and(|script| {
-            script
-                .exact_global_node(base)
-                .is_some_and(|node| script.nodes[node].name().map(|name| name.as_ref()) == Some(version))
-        }) {
+        } else if !lld_duplicates
+            && version_script.is_some_and(|script| {
+                script
+                    .exact_global_node(base)
+                    .is_some_and(|node| script.nodes[node].name().map(|name| name.as_ref()) == Some(version))
+            })
+        {
             global.visibility = STV_HIDDEN;
         }
     }

@@ -246,7 +246,8 @@ pub fn write(
                 1u64 << (word * 8 - 1) | u64::from(import.entry.hint)
             } else {
                 let at = import.entry.hint_name_off as usize;
-                data[at..at + 2].copy_from_slice(&import.entry.hint.to_le_bytes());
+                // As LLD's `HintNameChunk(extName, 0)`: delay-load names carry no hint.
+                data[at..at + 2].fill(0);
                 data[at + 2..at + 2 + import.entry.name.len()].copy_from_slice(import.entry.name.as_slice());
                 data_rva + import.entry.hint_name_off
             };

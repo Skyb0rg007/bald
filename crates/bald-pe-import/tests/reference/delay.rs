@@ -231,7 +231,7 @@ pub fn write(
                 1u64 << (word * 8 - 1) | u64::from(import.needed.hint)
             } else {
                 let at = import.name_off as usize;
-                data[at..at + 2].copy_from_slice(&import.needed.hint.to_le_bytes());
+                data[at..at + 2].fill(0);
                 data[at + 2..at + 2 + import.needed.name.len()].copy_from_slice(import.needed.name.as_bytes());
                 data_rva + import.name_off
             };

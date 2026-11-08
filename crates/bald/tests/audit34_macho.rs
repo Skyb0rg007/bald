@@ -253,3 +253,100 @@ fn straddling_thread_vars_relocation_is_not_an_internal_error() {
         "a straddling __thread_vars relocation is an input error at worst, not an internal invariant failure: {stderr}"
     );
 }
+
+/// Assemble `source` for `arch` with llvm-mc.
+fn assemble(t: &Md, arch: &str, name: &str, source: &str) -> PathBuf {
+    let path = t.path(name);
+    std::fs::write(&path, source).unwrap();
+    let object = path.with_extension("o");
+    let out = Command::new("llvm-mc")
+        .args([&format!("-triple={arch}-apple-macos11"), "-filetype=obj", "-o"])
+        .arg(&object)
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_success(&out, "llvm-mc");
+    object
+}
+
+/// The addresses `llvm-objdump --rebase` lists for a classic-fixups image.
+fn classic_rebases(image: &Path) -> Vec<u64> {
+    objdump(&["--macho", "--rebase"], image)
+        .lines()
+        .filter(|line| line.ends_with("pointer"))
+        .filter_map(|line| line.split_whitespace().nth(2))
+        .map(|address| u64::from_str_radix(address.trim_start_matches("0x"), 16).unwrap())
+        .collect()
+}
+
+/// Severity: wrong-output (runtime data corruption) and a spurious link
+/// failure with chained fixups. Input: assembler-generated.
+///
+/// When two objects define the same weak data symbol, ld64.lld 23 keeps the
+/// first definition and drops the other copy with all of its relocations.
+/// If the dropped copy also carries a local label at its start (`_d1:`
+/// followed by `_w:`), bald keeps that copy placed as an alias of the
+/// winner and still turns the copy's UNSIGNED relocations into fixups at
+/// the winner's address plus each relocation's offset. Here the kept `_d1`
+/// is 8 bytes (`.quad _main`) and the dropped one 16 (`.quad _d5+8`,
+/// `.quad _d5`): bald emits a second rebase for `_d1` and a rebase of the
+/// next symbol, `_d5`, whose stored value is 0, so at load time dyld adds
+/// the slide to `_d5`. With `-fixup_chains` the duplicated `_d1` fixup
+/// makes the link fail ("chained fixups at 0x4000 and 0x4000 are not
+/// separated by a nonzero 4-byte stride"). arm64 and x86_64 alike.
+/// `collect_rebases` in `crates/bald-macho-link-util/src/lib.rs` walks
+/// every placed section, and only `__cfstring` is filtered through
+/// `owns_fixups`.
+#[test]
+fn dropped_weak_copy_contributes_no_fixups() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = Md::new();
+    let root = sdk(&t);
+    let mut failures = Vec::new();
+    for arch in ["arm64", "x86_64"] {
+        let ret = if arch == "arm64" { "ret" } else { "retq" };
+        let first = assemble(
+            &t,
+            arch,
+            &format!("first_{arch}.s"),
+            &format!(
+                "  .section __TEXT,__text,regular,pure_instructions\n  .globl _main\n_main: {ret}\n\
+                 \x20 .section __DATA,__data\n  .p2align 3\n  .globl _d1\n  .weak_definition _d1\n\
+                 _d1: .quad _main\n  .globl _d5\n_d5: .quad 0\n.subsections_via_symbols\n"
+            ),
+        );
+        let second = assemble(
+            &t,
+            arch,
+            &format!("second_{arch}.s"),
+            "  .section __DATA,__data\n  .p2align 3\n  .globl _d1\n  .weak_definition _d1\n\
+             _d1:\n_w: .quad _d5+8\n  .quad _d5\n.subsections_via_symbols\n",
+        );
+        let (first, second) = (first.display().to_string(), second.display().to_string());
+        let reference = t.path(&format!("ref_weak_{arch}"));
+        let args = [first.as_str(), second.as_str()];
+        assert_success(&link(&reference_lld_path(Flavor::Ld64Lld), arch, &root, &reference, &args), "ld64.lld");
+        let expected = classic_rebases(&reference);
+        assert_eq!(expected.len(), 1, "{arch}: reference rebases only _d1's pointer");
+        let ours = t.path(&format!("bald_weak_{arch}"));
+        assert_success(&link(&bald_executable(), arch, &root, &ours, &args), "bald");
+        let got = classic_rebases(&ours);
+        if got.len() != 1 {
+            failures.push(format!("{arch}: classic rebases at {got:x?}"));
+        }
+        let chained = t.path(&format!("bald_weak_chained_{arch}"));
+        let args = ["-fixup_chains", first.as_str(), second.as_str()];
+        let out = link(&bald_executable(), arch, &root, &chained, &args);
+        if !out.status.success() {
+            failures.push(format!("{arch} -fixup_chains: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "ld64.lld 23 drops the losing weak copy's relocations; bald turned them into fixups at the \
+         winner's address: {failures:?}"
+    );
+}

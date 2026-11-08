@@ -292,11 +292,12 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             flags |= o.perm();
             align = align.max(o.align);
         }
-        if lld
-            && d.p_type == PT_LOAD
-            && let Some(&first) = secs.first()
-        {
+        if lld && let (Some(&first), Some(&last)) = (secs.first(), secs.last()) {
+            // LLD spans the first and last member offsets, including bytes
+            // of interleaved sections even when the last member is NOBITS.
             offset = Some(outsecs[first].offset.get());
+            let last = &outsecs[last];
+            file_end = last.offset.get() + if last.is_nobits() { 0 } else { last.size };
         }
         if let Some(segment) = loads[di] {
             offset = secs
@@ -318,22 +319,6 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
                 .map(|&(_, index)| &outsecs[index])
                 .filter(|section| section.flags & SHF_TLS == 0 || !section.is_nobits())
                 .fold(0, |end, section| u128::from(section.lma.get()).max(end) + u128::from(section.size));
-        }
-        if lld
-            && d.p_type == PT_TLS
-            && let Some(&last) = secs.last()
-            && let Some(&first) = secs.iter().min_by_key(|&&section| outsecs[section].addr)
-        {
-            let start = &outsecs[first];
-            let size = bald_layout_segments::tls_file_size(
-                outsecs,
-                order,
-                OutputSectionId::from_usize_unchecked(last),
-                start.addr,
-                mem_end,
-            );
-            offset = Some(start.offset.get());
-            file_end = start.offset.get() + size;
         }
         let mut vaddr = vaddr.unwrap_or(0);
         let mut paddr = paddr.unwrap_or(0);
@@ -510,7 +495,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
     for index in headers_only {
         let d = &decls[index];
         let start = if d.filehdr { 0 } else { ehdr_size(arch) };
-        let end = if d.phdrs { headers_size } else { ehdr_size(arch) };
+        // BFD's section-less FILEHDR LOAD maps the complete header area,
+        // including the program table even without the PHDRS keyword.
+        let end = if d.phdrs || !lld && d.filehdr && d.p_type == PT_LOAD { headers_size } else { ehdr_size(arch) };
         let load = out.iter().enumerate().find_map(|(other, header)| {
             (other != index
                 && header.p_type == PT_LOAD
@@ -688,6 +675,15 @@ pub fn refresh_nonallocated(
     let members = phdr_members(sc, outputs, order)?;
     for (header, sections) in headers.iter_mut().zip(members) {
         if header.p_type == PT_LOAD || !sections.iter().any(|&i| outputs[i].flags & SHF_ALLOC == 0) {
+            continue;
+        }
+        if sc.lld {
+            if let (Some(&first), Some(&last)) = (sections.first(), sections.last()) {
+                let (first, last) = (&outputs[first], &outputs[last]);
+                header.p_offset = first.offset.get();
+                let end = last.offset.get() + if last.is_nobits() { 0 } else { last.size };
+                header.p_filesz = end.saturating_sub(header.p_offset);
+            }
             continue;
         }
         let mut offsets = sections.iter().map(|&i| &outputs[i]).filter(|s| !s.is_nobits());

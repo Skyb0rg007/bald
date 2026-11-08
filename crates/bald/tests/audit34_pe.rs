@@ -162,6 +162,9 @@ fn gnu_pe_builtin_layout_follows_the_default_script() {
     // sections both linkers create is checked here.
     let names: Vec<String> = section_names(&image).into_iter().filter(|name| name != ".idata").collect();
     assert_eq!(names, [".text", ".data", ".rdata", ".bss", ".edata", ".CRT", ".tls", ".rsrc", ".reloc"]);
+    let sections = readobj(&["--sections"], &image);
+    let crt = sections.split("Section {").find(|section| section.contains("Name: .CRT ")).unwrap();
+    assert!(crt.contains("IMAGE_SCN_MEM_WRITE"), "GNU .CRT must remain writable: {crt}");
 }
 
 /// The COFF header's TimeDateStamp.
@@ -245,4 +248,43 @@ fn lld_link_header_size_counts_sections_removed_as_empty() {
     assert_eq!(section_names(&image), [".text", ".rdata", ".reloc"]);
     let headers = readobj(&["--file-headers"], &image);
     assert!(headers.contains("SizeOfHeaders: 1024"), "LLD counts the empty .data's header too:\n{headers}");
+}
+
+/// Severity: wrong-output (delay-import hint). LLD's
+/// `DelayLoadContents::create` builds each delay-load name entry as
+/// `HintNameChunk(extName, 0)`: the hint is always 0, while the regular
+/// import table keeps the import library's ordinal hint (LLD 23 and 18).
+/// Repro: `llvm-lib /def:` with `LIBRARY d.dll / EXPORTS f @7`, an object
+/// calling `f` and defining `__delayLoadHelper2`, `lld-link ... d.lib
+/// /delayload:d.dll` -> `llvm-readobj --coff-imports`: LLD `Symbol: f (0)`
+/// under DelayImport, bald `Symbol: f (7)`. Offending code: the delay-load
+/// hint/name table writer in crates/bald-pe-import/src/delay.rs (it reuses
+/// the regular import's hint).
+#[test]
+fn lld_link_delay_import_hints_are_zero() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let def = t.path("d.def");
+    std::fs::write(&def, "LIBRARY d.dll\nEXPORTS\n f @7\n").unwrap();
+    let lib = t.path("d.lib");
+    let status = std::process::Command::new("llvm-lib")
+        .arg("/machine:x64")
+        .arg(format!("/def:{}", def.display()))
+        .arg(format!("/out:{}", lib.display()))
+        .status();
+    if !status.is_ok_and(|status| status.success()) {
+        eprintln!("skipping: llvm-lib missing");
+        return;
+    }
+    let object = x64(
+        &t,
+        "m",
+        ".text\n.globl mainCRTStartup, __delayLoadHelper2\nmainCRTStartup: call f\nret\n__delayLoadHelper2: ret\n",
+    );
+    let image = link(&t, "m.exe", &[&object, &lib], &["/delayload:d.dll"]);
+    let imports = readobj(&["--coff-imports"], &image);
+    let delay = imports.split("DelayImport {").nth(1).expect("a delay-import descriptor");
+    assert!(delay.contains("Symbol: f (0)"), "LLD writes hint 0 in delay-load names:\n{imports}");
 }
