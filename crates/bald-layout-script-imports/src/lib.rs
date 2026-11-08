@@ -144,6 +144,9 @@ pub fn provided(
             queue.push(std::cmp::Reverse((usize::from(delayed.contains(&index)), index)));
             continue;
         };
+        if !resolution.active_provide(a.name.as_bytes()) {
+            continue;
+        }
         let Some(g) = resolution.lookup(a.name.as_bytes()).filter(|g| matches!(g.def, Definition::LinkerDefined))
         else {
             continue;

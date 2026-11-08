@@ -80,7 +80,15 @@ pub fn retained(
         .filter_map(|name| {
             resolution.lookup_idx(name).map(|global| Decision {
                 global,
-                active: demanded.contains(name),
+                active: demanded.contains(name)
+                    && !matches!(
+                        resolution.original_script_defs.get(&global),
+                        Some(
+                            bald_resolve_types::Definition::Section(_)
+                                | bald_resolve_types::Definition::Common { .. }
+                                | bald_resolve_types::Definition::Absolute { .. }
+                        )
+                    ),
                 conditional: !plain.contains(name),
             })
         })

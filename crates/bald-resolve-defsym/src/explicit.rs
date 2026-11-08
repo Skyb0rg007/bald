@@ -359,6 +359,20 @@ pub fn inject<'link>(
         }
     });
     let mut decisions = FxHashMap::default();
+    if !inputs.lld {
+        for (name, _) in &inputs.script_reads.provides {
+            if let Some(index) = lookup_gidx(shards, name_hash_keys, name)
+                && originals.get(&index).is_some_and(|definition| {
+                    matches!(
+                        definition,
+                        Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
+                    )
+                })
+            {
+                decisions.insert(globals[index.index()].name, false);
+            }
+        }
+    }
     if inputs.lld && !inputs.script_reads.provides.is_empty() {
         let overwritten = inputs
             .script_symbols
