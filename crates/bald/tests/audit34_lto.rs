@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn gnu_ld() -> PathBuf {
-    PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld")
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
 }
 
 /// A scratch directory with `bald/ld` (bald's GNU personality) and `ref/ld`
@@ -112,6 +114,34 @@ fn gnu_gcc_ir_member_with_weak_definition_of_a_common_is_not_loaded() {
         let (bald, bald_code) = gcc_link_run(&dir, "bald", &args);
         assert_eq!(bald_code, Some(7), "bald ({main}): {}", String::from_utf8_lossy(&bald.stderr));
     }
+    // A real initialized data definition still upgrades COMMON and brings
+    // the whole member in. Its strong s0 must replace the native weak one.
+    assert!(cc(&dir, "data", &["-flto"], "int s3 = 4; int s0 = 1;\n"));
+    archive(&dir, "ld.a", &["data.o"]);
+    let args = ["-O1", "-flto", "weak.o", "ld.a"];
+    for linker in ["ref", "bald"] {
+        let (output, code) = gcc_link_run(&dir, linker, &args);
+        assert_eq!(code, Some(5), "{linker}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    // A strong undefined reference extracts a weak-data member normally.
+    assert!(cc(
+        &dir,
+        "needed",
+        &["-flto"],
+        "__attribute__((weak)) int s3 = 4; int s0 = 1; int need(void) { return 3; }\n"
+    ));
+    assert!(cc(
+        &dir,
+        "caller",
+        &["-fcommon"],
+        "int s3; __attribute__((weak)) int s0 = 7; int need(void); int main(void) { return s3 + s0 + need(); }\n"
+    ));
+    archive(&dir, "ln.a", &["needed.o"]);
+    let args = ["-O1", "-flto", "caller.o", "ln.a"];
+    for linker in ["ref", "bald"] {
+        let (output, code) = gcc_link_run(&dir, linker, &args);
+        assert_eq!(code, Some(4), "{linker}: {}", String::from_utf8_lossy(&output.stderr));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -184,23 +214,72 @@ fn lld_undefined_glob_imports_a_matching_shared_library_symbol() {
     let dir = std::env::temp_dir().join(format!("bald-audit34-lto-glob-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    clang(&dir, "q", "int qq_fn(void) { return 1; }\n", &["-shared"], "libq.so");
+    clang(
+        &dir,
+        "q",
+        "int qq_fn(void) { return 1; }\n__attribute__((weak)) int qq_weak(void) { return 2; }\nint qq_data = 3;\n",
+        &["-shared"],
+        "libq.so",
+    );
     clang(&dir, "m", "int main(void) { return 0; }\n", &["-c"], "m.o");
     let bald = bald_lld(&dir);
-    let mut found = Vec::new();
-    for (linker, exe) in [(lld.as_path(), "ref.out"), (bald.as_path(), "bald.out")] {
-        run_ok(
-            Command::new("clang")
-                .current_dir(&dir)
-                .arg("-fuse-ld=lld")
-                .arg(format!("--ld-path={}", linker.display()))
-                .args(["-pie", "m.o", "-L.", "-Wl,--as-needed", "-lq", "-Wl,--undefined-glob=qq_*", "-o", exe]),
-            exe,
-        );
-        found.push(dynsym_names(&dir, exe).iter().any(|name| name == "qq_fn"));
+    for (gc, referenced) in [(false, false), (true, false), (true, true)] {
+        let source = if referenced {
+            "int qq_fn(void); int qq_weak(void); int main(void) { return qq_fn() + qq_weak(); }\n"
+        } else {
+            "int main(void) { return 0; }\n"
+        };
+        clang(&dir, "m", source, &["-c"], "m.o");
+        let mut reference_bindings = None;
+        for (linker, exe) in [(lld.as_path(), "ref.out"), (bald.as_path(), "bald.out")] {
+            let mut command = Command::new("clang");
+            command.current_dir(&dir).arg("-fuse-ld=lld").arg(format!("--ld-path={}", linker.display())).args([
+                "-pie",
+                "m.o",
+                "-L.",
+                "-Wl,--as-needed",
+                "-lq",
+                "-Wl,--undefined-glob=qq_*",
+                "-o",
+                exe,
+            ]);
+            if gc {
+                command.arg("-Wl,--gc-sections");
+            }
+            run_ok(&mut command, exe);
+            let names = dynsym_names(&dir, exe);
+            for symbol in ["qq_fn", "qq_weak", "qq_data"] {
+                assert_eq!(
+                    names.iter().any(|name| name == symbol),
+                    !gc || referenced && symbol != "qq_data",
+                    "{exe}, gc={gc}: {symbol}: {names:?}"
+                );
+            }
+            let symbols =
+                run_ok(Command::new("readelf").current_dir(&dir).args(["--dyn-syms", "-W", exe]), "readelf --dyn-syms");
+            let text = String::from_utf8(symbols.stdout).unwrap();
+            let mut bindings: Vec<_> = text
+                .lines()
+                .filter_map(|line| {
+                    let fields: Vec<_> = line.split_whitespace().collect();
+                    (fields.len() >= 8 && fields[7].starts_with("qq_"))
+                        .then(|| (fields[7].to_owned(), fields[3].to_owned(), fields[4].to_owned()))
+                })
+                .collect();
+            bindings.sort();
+            if let Some(expected) = &reference_bindings {
+                assert_eq!(&bindings, expected, "{exe}: gc={gc}, referenced={referenced}");
+            } else {
+                reference_bindings = Some(bindings);
+            }
+            let needed = run_ok(Command::new("readelf").current_dir(&dir).args(["-d", exe]), "readelf -d");
+            assert_eq!(
+                String::from_utf8_lossy(&needed.stdout).contains("libq.so"),
+                !gc || referenced,
+                "{exe}: gc={gc}, referenced={referenced}"
+            );
+        }
     }
-    assert!(found[0], "LLD imports qq_fn");
-    assert!(found[1], "bald imports qq_fn");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

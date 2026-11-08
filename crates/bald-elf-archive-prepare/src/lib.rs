@@ -520,7 +520,23 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             };
         }
     }
-    let mut undefined = if options.roots.ld_lld { options.roots.undefined.to_vec() } else { undefined };
+    let mut undefined = if options.roots.ld_lld {
+        let mut forced = options.roots.undefined.to_vec();
+        if !options.roots.undefined_glob.is_empty() {
+            // Archive glob demands become regular declarations when read.
+            // DSO-only matches have no such declaration: keep their -u
+            // demand for final resolution and dynamic-symbol emission.
+            forced.extend(
+                undefined
+                    .into_iter()
+                    .skip(options.roots.undefined.len())
+                    .filter(|name| dsos.iter().any(|dso| dso.definition(name.as_bytes()).is_some())),
+            );
+        }
+        forced
+    } else {
+        undefined
+    };
     undefined.extend(script_undefined.into_iter().flatten());
     Ok(PreparedLink {
         lld_member_names: if options.roots.ld_lld {

@@ -363,7 +363,15 @@ pub fn partial_deletions(files: &[FileRef<'_>], deletions: &mut bald_layout_plac
             if let Some(offset) = bald_eh_frame_read::terminator_offset(bytes, file.big_endian) {
                 let id = InputSectionId::from_usize_unchecked(fi, si);
                 let mut ranges = deletions.ranges(id).to_vec();
-                ranges.push((u32::try_from(offset)?, u32::try_from(bytes.len() - offset)?));
+                let (offset, end) = (u32::try_from(offset)?, u32::try_from(bytes.len())?);
+                // GC may already have deleted FDEs after the terminator.
+                // Replace that suffix with its union, including a range
+                // straddling the terminator, rather than append overlaps.
+                let keep =
+                    ranges.partition_point(|&(start, len)| u64::from(start) + u64::from(len) < u64::from(offset));
+                let start = ranges.get(keep).map_or(offset, |&(start, _)| start.min(offset));
+                ranges.truncate(keep);
+                ranges.push((start, end - start));
                 deletions.insert(id, SectionDels::new(ranges));
             }
         }

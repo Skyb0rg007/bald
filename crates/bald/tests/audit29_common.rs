@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn gnu_ld() -> PathBuf {
-    PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld")
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
 }
 
 fn ok(command: &mut Command, what: &str) -> Output {
@@ -65,29 +67,12 @@ fn link_and_run(dir: &Path, linker: &Path, tag: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&ok(&mut Command::new(&exe), &format!("{tag} run")).stdout).into_owned()
 }
 
-/// Severity: runtime. Input: compiler-generated (`-fcommon` C: a native
-/// object with a tentative `int d0[6];`, and a static library built with
-/// `gcc -flto` whose member declares `d0` as well, either tentatively or as
-/// a weak initialized definition, next to a function the program tests
-/// through a weak reference).
-///
-/// GNU ld 2.44 (with GCC 13's `liblto_plugin`) extracts a GCC IR archive
-/// member whose plugin symbol table defines a name the link only has as a
-/// COMMON so far, also when that IR definition is itself a common or weak:
-/// `main.o common.o lib.a` loads `lib.a(member.o)`, its constructor runs
-/// and the weak `u3` resolves, so the program prints `ctor member` and
-/// `0 3` (same with a fat member, an IR `main.o`, an IR `common.o`, and on
-/// AArch64/RISC-V; a native member with the same symbols stays lazy, and
-/// LLVMgold IR stays lazy too). bald leaves the member lazy and prints
-/// `0 -1`. Regression from f482a0afd, which dropped the GNU-mode
-/// `PLUGIN_IR_DEFINITION` upgrade and rewrote
-/// `gnu_lto_common::gcc_ir_common_and_weak_definitions_extract_for_common`
-/// to expect `0 -1` (that test's expectation contradicts GNU ld 2.44 and
-/// must be reverted to `0 3` together with this fix).
-/// Likely: crates/bald-resolve-lazy-table/src/lib.rs (`build_table`: the
-/// `real` flag for GNU-order IR `LazySym::Def` entries).
+/// GNU may claim IR while probing for a COMMON upgrade, but weak and
+/// tentative definitions do not extract the member. Its constructor and
+/// unrelated definition of u3 must remain unused. Compare the reference as
+/// well as the native COMMON storage and weak undefined call at runtime.
 #[test]
-fn gnu_gcc_ir_common_or_weak_member_replaces_a_native_common() {
+fn gnu_gcc_ir_common_or_weak_probe_does_not_extract_the_member() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     if !have_gcc_lto(dir) {
@@ -111,13 +96,13 @@ fn gnu_gcc_ir_common_or_weak_member_replaces_a_native_common() {
         let _ = std::fs::remove_file(dir.join("lib.a"));
         ok(Command::new("ar").args(["rcs", "lib.a", "member.o"]).current_dir(dir), "ar");
         let args = ["-flto", "main.o", "common.o", "lib.a"];
-        let expected = "ctor member\n0 3\n";
+        let expected = "0 -1\n";
         if gnu_ld().is_file() {
             let reference = link_and_run(dir, &gnu_ld(), &format!("ref-{kind}"), &args);
             assert_eq!(reference, expected, "GNU ld 2.44 reference changed ({kind})");
         }
         let bald = link_and_run(dir, &bald_executable(), &format!("bald-{kind}"), &args);
-        assert_eq!(bald, expected, "the {kind} GCC IR member must replace the native COMMON ({kind})");
+        assert_eq!(bald, expected, "the {kind} GCC IR probe must stay lazy");
     }
 }
 

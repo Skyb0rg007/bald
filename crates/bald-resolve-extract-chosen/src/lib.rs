@@ -804,11 +804,8 @@ where
         LazySym::Def(_) | LazySym::Common(_) => !real,
         LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => false,
     };
-    members(member).is_some_and(|(symbols, metadata, resolved)| {
-        symbols.iter().zip(metadata).zip(resolved).any(|((symbol, meta), slot)| {
-            (defines(symbol) || meta.flags & GsymMeta::PLUGIN_IR_DEFINITION != 0)
-                && slot.is_some_and(|e| e.key() == key)
-        })
+    members(member).is_some_and(|(symbols, _, resolved)| {
+        symbols.iter().zip(resolved).any(|(symbol, slot)| defines(symbol) && slot.is_some_and(|e| e.key() == key))
     })
 }
 

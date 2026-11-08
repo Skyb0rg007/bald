@@ -38,13 +38,7 @@ pub fn select_needed<'link>(
     };
     let mut schedule = RegularSchedule::default();
     if options.lld {
-        bald_dso_selection_policy::force_glob_providers(
-            dsos,
-            resolution,
-            options.undefined_glob,
-            &identities,
-            &mut state.used_dsos,
-        )?;
+        bald_dso_selection_policy::validate_undefined_globs(options.undefined_glob)?;
     }
     collect_initial_demands(
         (files, resolution),
