@@ -1,6 +1,6 @@
 use bald_script_env::{BaseEnv, Env};
 use bald_script_operators::{BinOp, ConstantKind};
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Expr {
     Num(u64),
     Dot,
@@ -305,5 +305,91 @@ impl BaseEnv for ConstEnv {
     }
     fn common_page_size(&self) -> u64 {
         self.common_page_size
+    }
+}
+
+/// Extraction predicates can depend on constants and DEFINED, not addresses.
+#[expect(clippy::wildcard_enum_match_arm)]
+fn extraction_predicate(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::Num(_)
+            | Expr::Defined(_)
+            | Expr::Neg(_)
+            | Expr::Not(_)
+            | Expr::LogicalNot(_)
+            | Expr::Bin(..)
+            | Expr::Chain(..)
+            | Expr::Cond(..)
+            | Expr::Max(..)
+            | Expr::Min(..)
+            | Expr::Log2Ceil(_)
+            | Expr::Absolute(_)
+            | Expr::CommandLine(_)
+    ) && e.children().into_iter().all(extraction_predicate)
+}
+impl Expr {
+    /// Preserve short-circuit branch predicates until input-order facts exist.
+    #[expect(clippy::wildcard_enum_match_arm)]
+    pub fn conditional_refs<'a>(&'a self, guard: Option<&Expr>, out: &mut Vec<(&'a [u8], Option<Box<Expr>>)>) {
+        match self {
+            Expr::Sym(name) if guard.is_some_and(|guard| asserted_definition(guard, name)) => {}
+            Expr::Sym(name) => out.push((name, guard.map(|g| Box::new(g.clone())))),
+            Expr::Cond(c, a, b) if extraction_predicate(c) => {
+                for (branch, positive) in [(a, true), (b, false)] {
+                    let predicate = if positive { (**c).clone() } else { Expr::LogicalNot(c.clone()) };
+                    let predicate = match guard {
+                        Some(parent) => Expr::Bin(BinOp::AndAnd, Box::new(parent.clone()), Box::new(predicate)),
+                        None => predicate,
+                    };
+                    branch.conditional_refs(Some(&predicate), out);
+                }
+            }
+            _ => {
+                for child in self.children() {
+                    child.conditional_refs(guard, out);
+                }
+            }
+        }
+    }
+    pub fn predicate_value(&self, defined: &dyn Fn(&[u8]) -> bool) -> bool {
+        struct Predicate<'a>(&'a dyn Fn(&[u8]) -> bool);
+        impl BaseEnv for Predicate<'_> {
+            fn headers_size(&self) -> u64 {
+                0
+            }
+            fn max_page_size(&self) -> u64 {
+                1
+            }
+            fn common_page_size(&self) -> u64 {
+                1
+            }
+            fn dot(&self) -> u64 {
+                0
+            }
+            fn symbol(&self, _: &[u8]) -> Option<u64> {
+                None
+            }
+            fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
+                None
+            }
+            fn defined(&self, name: &[u8]) -> bool {
+                (self.0)(name)
+            }
+        }
+        eval(self, &Predicate(defined)).map_or(true, |value| value != 0)
+    }
+}
+
+#[expect(clippy::wildcard_enum_match_arm)]
+fn asserted_definition(guard: &Expr, name: &[u8]) -> bool {
+    match guard {
+        Expr::Defined(defined) => defined.as_bytes() == name,
+        Expr::Bin(BinOp::AndAnd, left, right) => asserted_definition(left, name) || asserted_definition(right, name),
+        Expr::LogicalNot(inner) => match inner.as_ref() {
+            Expr::LogicalNot(positive) => asserted_definition(positive, name),
+            _ => false,
+        },
+        _ => false,
     }
 }

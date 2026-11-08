@@ -118,6 +118,9 @@ fn lld_catalog_mentions<'link, T: ExtractionInput<'link>>(
 /// and some actual input or mandatory expression can demand its name.
 /// Most links, including scripts with unreferenced defaults, stay one pass.
 pub fn needs_expansion<'link, T: ExtractionInput<'link>>(files: &[T], undefined: &[Name], plan: &Plan) -> bool {
+    if plan.reads.iter().chain(plan.provides.iter().flat_map(|p| &p.reads)).any(|read| read.guard.is_some()) {
+        return true;
+    }
     let wanted: FxHashSet<_> =
         plan.provides.iter().filter(|p| !p.unconditional && !p.reads.is_empty()).map(|p| p.name.as_bytes()).collect();
     if wanted.is_empty() {
@@ -156,8 +159,34 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
     if !plan.lld {
         wanted.extend(plan.provides.iter().flat_map(|p| p.reads.iter().map(|r| r.name.as_bytes())));
     }
+    let guards: Vec<_> = plan
+        .reads
+        .iter()
+        .chain(plan.provides.iter().flat_map(|p| &p.reads))
+        .filter_map(|read| read.guard.as_deref())
+        .collect();
+    if !guards.is_empty() {
+        for guard in guards {
+            let mut names = Vec::new();
+            guard.symbol_refs(&mut names);
+            wanted.extend(names);
+        }
+        let eager = bald_resolve_extract_types::eager_inputs(files);
+        let (_, defs) = observations(files, Some(&eager), &wanted, plan.lld);
+        current.reads.retain(|read| read_enabled(read, &defs));
+    }
     loop {
-        let live = select(&current)?;
+        let mut query;
+        let reading = if current.reads.iter().any(|read| read.guard.is_some()) {
+            query = current.clone();
+            for read in &mut query.reads {
+                read.guard = None;
+            }
+            &query
+        } else {
+            &current
+        };
+        let live = select(reading)?;
         let (mut refs, mut defs) = observations(files, Some(&live), &wanted, plan.lld);
         for name in undefined {
             refs.insert(name.as_bytes().to_vec(), 0);
@@ -183,7 +212,15 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
                 refs.entry(name.clone()).or_insert(position);
             }
         }
-        let mut changed = false;
+        let before = current.reads.len();
+        current.reads.retain(|read| read_enabled(read, &defs));
+        let mut changed = before != current.reads.len();
+        for read in &plan.reads {
+            if read_enabled(read, &defs) && !current.reads.contains(read) {
+                current.reads.push(read.clone());
+                changed = true;
+            }
+        }
         for step in 0..plan.provides.len() {
             let index = if plan.lld { plan.provides.len() - 1 - step } else { step };
             let provide = &plan.provides[index];
@@ -194,8 +231,10 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
                 && defs.get(provide.name.as_bytes()).is_none_or(|&position| !plan.lld && position > provide.position)
             {
                 active[index] = true;
+            }
+            if active[index] && !provide.unconditional {
                 for read in &provide.reads {
-                    if !current.reads.contains(read) {
+                    if read_enabled(read, &defs) && !current.reads.contains(read) {
                         current.reads.push(read.clone());
                         changed = true;
                     }
@@ -214,6 +253,9 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
             }
         }
         if !changed {
+            for read in &mut current.reads {
+                read.guard = None;
+            }
             return Ok(current);
         }
     }
@@ -332,4 +374,19 @@ pub fn wrapped_roots<'link, T: ExtractionInput<'link>>(
     wrap: &[String],
 ) -> Vec<Name> {
     if ld_lld && !wrap.is_empty() { bald_resolve_extract_wrap::option_roots(files, initial, wrap) } else { Vec::new() }
+}
+
+/// Assignments whose operands need the ordered script-opening readiness check.
+pub fn deferred_assignments(values: &[bald_resolve_extract_types::expressions::Provide]) -> FxHashSet<(&[u8], usize)> {
+    values
+        .iter()
+        .filter(|value| value.unconditional && !value.reads.is_empty())
+        .map(|value| (value.name.as_bytes(), value.position))
+        .collect()
+}
+
+fn read_enabled(read: &Read, definitions: &FxHashMap<Vec<u8>, usize>) -> bool {
+    read.guard
+        .as_ref()
+        .is_none_or(|guard| guard.predicate_value(&|name| definitions.get(name).is_some_and(|&at| at <= read.position)))
 }

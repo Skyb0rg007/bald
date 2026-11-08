@@ -370,6 +370,7 @@ pub fn script_replay<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,
     files: &[T],
     proofs: &[(usize, Option<usize>)],
+    events: &[(&[u8], usize, bool)],
     live: &[bool],
     scan: &Option<DemandScan>,
     loads: &[(usize, usize)],
@@ -378,6 +379,9 @@ pub fn script_replay<'link, T: ExtractionInput<'link>>(
         return None;
     }
     let mut actual = script_scan(scan, live, loads);
+    if let Some(scan) = &mut actual {
+        scan.script_events(keys, events);
+    }
     proofs.iter().any(|&(library, kept)| visible_at(keys, files, library, live, &mut actual) != kept).then_some(actual)
 }
 

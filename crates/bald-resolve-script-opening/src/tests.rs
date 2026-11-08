@@ -7,6 +7,7 @@ fn tracker(key: Key, at: Visit, external: bool) -> State {
     let mut facts = FactTable::default();
     facts.ensure(key);
     State {
+        end: usize::MAX,
         libraries: Vec::new(),
         pending: FxHashSet::default(),
         providers: vec![Provider {
@@ -26,6 +27,7 @@ fn tracker(key: Key, at: Visit, external: bool) -> State {
         }],
         facts,
         active: FxHashMap::default(),
+        defaults: FxHashMap::default(),
         names: FxHashMap::default(),
         suppressed: FxHashSet::default(),
         changed: FxHashSet::default(),
@@ -45,7 +47,7 @@ fn accepted_opening_survives_a_later_rhs_without_suppressing_archive_demand() {
     state.facts.get_mut(&key).unwrap().reference = Some(0);
     let operand = Key::Missing(1);
     state.facts.ensure(operand);
-    state.providers[0].operands.push(operand);
+    state.providers[0].operands.push(operand.into());
     state.finish(&order);
     assert!(state.active.is_empty(), "the unresolved RHS still permits ordinary archive reads");
     assert_eq!(state.provided(), Some(vec![(b"hook".to_vec(), 1)]));
@@ -55,7 +57,7 @@ fn accepted_opening_survives_a_later_rhs_without_suppressing_archive_demand() {
     fact.reference = Some(0);
     fact.definition = Some(0);
     defined.finish(&order);
-    assert!(defined.provided().is_none(), "an earlier definition suppresses the conditional opening");
+    assert_eq!(defined.provided(), Some(vec![]), "retain the negative opening proof for later scans");
 }
 
 #[test]
@@ -111,7 +113,6 @@ fn deferred_opening_keeps_actual_reads_and_late_extern_cause_suppression() {
         assert!(state.allows(lazy.order(), &queued, Some(cause)));
         assert_eq!(state.next, 0);
         queued.after_provider = true;
-        // The empty-set shortcut must follow forced processing of late roots.
         assert!(!state.allows(lazy.order(), &queued, Some(cause)));
         assert_eq!(state.next, 1);
         state.advance(lazy.order(), at);
@@ -125,7 +126,6 @@ fn deferred_opening_keeps_actual_reads_and_late_extern_cause_suppression() {
         }
     }
 }
-
 #[test]
 fn boundary_advancement_processes_ready_providers_once() {
     let order = ScanOrder::new::<LoadedFile<'_>>(&[]);
@@ -141,7 +141,6 @@ fn boundary_advancement_processes_ready_providers_once() {
     state.advance(&order, at);
     assert_eq!(state.next, 1);
 }
-
 #[test]
 fn tracked_expression_seeds_observe_already_applied_regular_definitions() {
     use bald_resolve_lazy_table::{Definition, raise_definition_state};
@@ -178,7 +177,6 @@ fn tracked_expression_seeds_observe_already_applied_regular_definitions() {
         expression.providers[0].expression = true;
     }
 }
-
 #[test]
 fn unresolved_or_later_operands_do_not_settle_a_positional_provide() {
     let order = ScanOrder::new::<LoadedFile<'_>>(&[]);
@@ -189,12 +187,11 @@ fn unresolved_or_later_operands_do_not_settle_a_positional_provide() {
         let mut state = tracker(key, at, false);
         state.facts.ensure(key).reference = Some(0);
         state.facts.ensure(operand).definition = definition;
-        state.providers[0].operands.push(operand);
+        state.providers[0].operands.push(operand.into());
         state.advance(&order, at);
         assert_eq!(state.active.contains_key(&key), definition == Some(0));
     }
 }
-
 #[test]
 fn grouped_default_becomes_visible_after_its_first_pass_members() {
     let order = ScanOrder::new::<LoadedFile<'_>>(&[]);
@@ -204,13 +201,12 @@ fn grouped_default_becomes_visible_after_its_first_pass_members() {
     let mut state = tracker(key, at, false);
     state.providers[0].group = true;
     state.providers[0].group_end = 3;
-    state.providers[0].operands.push(operand);
+    state.providers[0].operands.push(operand.into());
     state.facts.ensure(key).reference = Some(0);
     state.facts.ensure(operand).definition = Some(2);
     state.advance(&order, at);
     assert_eq!(state.active.get(&key), Some(&3), "a rescan default must not retroactively close first-pass archives");
 }
-
 #[test]
 fn retained_definition_after_script_settles_only_a_later_archive_fallback() {
     let context = NameHashContext::default();

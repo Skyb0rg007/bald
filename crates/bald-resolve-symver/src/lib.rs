@@ -466,7 +466,9 @@ pub fn fold_versions<'link>(
                 && !explicit_names.contains(base)
                 && matches!(
                     globals[target.index()].def,
-                    Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
+                    Definition::Section(_)
+                        | Definition::Common { .. }
+                        | Definition::Absolute { .. }
                         | Definition::LinkerDefined
                 )
             {

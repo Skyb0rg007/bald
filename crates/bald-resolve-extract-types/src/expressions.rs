@@ -4,6 +4,7 @@ use bald_script_name::Name;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Read {
     pub name: Name,
+    pub guard: Option<Box<bald_script_expr::Expr>>,
     /// Expanded input boundary. LLD ignores the position; GNU never scans a
     /// passed archive solely for a linker-expression reference.
     pub position: usize,

@@ -25,7 +25,6 @@ pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
     let mut demand = Demand::new(name_hash_keys, files, live, cache, true);
     demand.evaluate(libraries, Some(cache));
     if let Some(scan) = cache {
-        // A library kept once stays kept: later questions see it as such.
         scan.kept = demand.known.iter().filter(|&(_, &kept)| kept).map(|(&library, _)| library).collect();
     }
     libraries.iter().map(|library| demand.known.get(library).copied().unwrap_or(true)).collect()
@@ -82,7 +81,6 @@ pub fn at_group_read<'link, T: ExtractionInput<'link>>(
     demand.evaluate(&[library], Some(cache));
     demand.known.get(&library).copied().unwrap_or(false)
 }
-/// Library names indexed by keyed hash/length, behind a symbol-filtering Bloom table.
 #[derive(Clone)]
 struct Interest {
     names: Arc<Names>,
@@ -111,7 +109,6 @@ impl Interest {
 #[derive(Clone)]
 pub struct DemandScan {
     asked: Vec<usize>,
-    /// Complete catalog; its subsets share independent first-read facts.
     libraries: Arc<Vec<usize>>,
     interest: Interest,
     slots: Arc<Vec<Vec<usize>>>,
@@ -121,7 +118,6 @@ pub struct DemandScan {
     kept: Vec<usize>,
     plugin_rescan: Option<Arc<PluginRescan>>,
 }
-/// Immutable name/slot tables from the same link, without any query facts.
 pub struct DemandCatalog {
     names: Arc<Names>,
     libraries: Arc<Vec<usize>>,
@@ -157,7 +153,6 @@ impl DemandCatalog {
     }
 }
 impl DemandScan {
-    /// Query independent demand without discarding definitions or unrelated IR references.
     pub fn omit_ir_reference(&mut self, keys: &NameHashKeys, name: &[u8]) {
         if let Some(slot) = self.interest.names.find(name_confirm(keys, name), name.len())
             && let Some(at) = Arc::make_mut(&mut self.seen).plugin_reference.get_mut(slot)
@@ -165,12 +160,21 @@ impl DemandScan {
             *at = usize::MAX;
         }
     }
+    pub fn script_events(&mut self, keys: &NameHashKeys, events: &[(&[u8], usize, bool)]) {
+        self.kept.retain(|library| !events.iter().any(|&(_, at, defined)| defined && at <= *library));
+        for &(name, at, defined) in events {
+            if let Some(slot) = self.interest.names.find(name_confirm(keys, name), name.len()) {
+                let seen = Arc::make_mut(&mut self.seen);
+                let position = if defined { &mut seen.definition[slot] } else { &mut seen.reference[slot] };
+                *position = (*position).min(if defined { at.saturating_sub(1) } else { at });
+            }
+        }
+    }
     pub fn root_ir_reference(&mut self, keys: &NameHashKeys, name: &[u8], library: usize) {
         if let Some(slot) = self.interest.names.find(name_confirm(keys, name), name.len()) {
             Arc::make_mut(&mut self.seen).root_ir_reference(slot, library);
         }
     }
-    /// Dependency retention preserves original IR flags after archive binding settled.
     pub fn retain_ir_dependencies(&mut self) -> bool {
         if self.seen.retain_ir_dependencies || !self.seen.weak_replaced_ir() {
             return false;
@@ -178,7 +182,6 @@ impl DemandScan {
         Arc::make_mut(&mut self.seen).retain_ir_dependencies = true;
         true
     }
-    /// Available after this library has participated in a demand query.
     pub fn replaced_ir(&self, keys: &NameHashKeys, (name, library, end): (&[u8], usize, usize)) -> bool {
         self.interest
             .names
@@ -192,7 +195,6 @@ impl DemandScan {
             slots: self.slots.clone(),
         }
     }
-    /// Extend the pre-seed catalog without changing old slot IDs or query scope.
     #[cold]
     pub fn for_group_libraries<'link, T: ExtractionInput<'link>>(
         keys: &NameHashKeys,
@@ -235,7 +237,6 @@ impl DemandScan {
         group.plugin_rescan = None;
         Box::new(Some(group))
     }
-    /// Start an independent query; only removals invalidate regular-input facts.
     pub fn prepare_group_query(&mut self, live: &[bool]) {
         self.kept.clear();
         if !self.scanned.iter().zip(live).any(|(&scanned, &live)| scanned && !live) {
@@ -244,7 +245,6 @@ impl DemandScan {
         Arc::make_mut(&mut self.seen).forget_inputs();
         self.scanned.fill(false);
     }
-    /// Replay demand at actual backward-load positions rather than original archive positions.
     pub fn after_loads(&self, loads: &[(usize, usize)]) -> Self {
         let mut scan = self.restarted();
         scan.interest.renames = self.interest.renames.clone();
@@ -252,7 +252,6 @@ impl DemandScan {
         scan.arrivals.sort_unstable_by_key(|load| load.0);
         scan
     }
-    /// Keep original IR positions; generated calls first appear at the compiler rescan.
     pub fn plugin_rescan(
         &mut self,
         keys: &NameHashKeys,
@@ -260,10 +259,7 @@ impl DemandScan {
         references: &[String],
         boundary: usize,
     ) {
-        // Original-scan settlement includes loaded definitions after the last DSO.
-        if inputs.is_empty() {
-            self.scanned.resize(boundary, false);
-        }
+        self.scanned.resize(boundary, false);
         let names = references
             .iter()
             .map(|name| {
@@ -275,7 +271,6 @@ impl DemandScan {
         policy.bind(&self.interest.names.slots);
         self.plugin_rescan = Some(Arc::new(policy));
     }
-    /// Extraction roots retain archive DSOs, unlike ordinary as-needed libraries.
     pub fn force_archive_roots<'link, T: ExtractionInput<'link>>(
         scan: &mut Option<Self>,
         files: &[T],
@@ -331,7 +326,8 @@ impl DemandScan {
     ) -> Self {
         let (mut interest, slots) = Interest::new(demand.name_hash_keys, dsos, demand.track_weak);
         interest.renames = renames;
-        let limit = group_limit(demand.files, libraries.last().copied().unwrap_or(0));
+        let limit = group_limit(demand.files, libraries.last().copied().unwrap_or(0))
+            .max(plugin_rescan.as_ref().map_or(0, |policy| policy.boundary));
         let mut scan = Self::empty(interest, Arc::new(slots), Arc::new(libraries), limit);
         scan.plugin_rescan = plugin_rescan;
         if let Some(policy) = &mut scan.plugin_rescan {
@@ -362,7 +358,6 @@ impl DemandScan {
         self.merge(hits.into_iter());
         self.scanned.copy_from_slice(&demand.live[..limit]);
     }
-    /// Restart liveness and rename facts while retaining library-only name tables.
     pub fn restarted(&self) -> Self {
         self.restarted_with(Arc::new(FirstSeen::new(self.interest.names.slots.len())))
     }
@@ -379,7 +374,6 @@ impl DemandScan {
             plugin_rescan: self.plugin_rescan.clone(),
         }
     }
-    /// Seed catalog for conditional DSOs that reference archive providers.
     pub fn for_candidates<'link, T: ExtractionInput<'link>>(
         name_hash_keys: &NameHashKeys,
         files: &[T],
@@ -529,7 +523,6 @@ struct Demand<'a, T> {
     track_weak: bool,
     group_definitions: FxHashMap<usize, FxHashSet<&'a [u8]>>,
     rescan_groups: bool,
-    /// Strong shared referrers by name, ascending; built on first use.
     strong_referrers: Option<FxHashMap<&'a [u8], Vec<usize>>>,
 }
 impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
@@ -559,7 +552,11 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
 }
 impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     fn boundary(&self, library: usize) -> usize {
-        if self.rescan_groups { group_limit(self.files, library) } else { library }
+        let original = if self.rescan_groups { group_limit(self.files, library) } else { library };
+        self.plugin_rescan
+            .as_ref()
+            .filter(|p| self.rescan_groups && !p.inputs.is_empty() && library >= p.inputs.start)
+            .map_or(original, |p| original.max(p.boundary + 1))
     }
     fn dso(&self, index: usize) -> Option<&'a SharedObject<'link>> {
         match self.files[index].extraction_view() {
@@ -567,7 +564,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
         }
     }
-    /// Unqueried conditional DSOs count as dropped.
     fn kept(&self, index: usize, dso: &SharedObject<'_>) -> bool {
         !dso.as_needed || self.known.get(&index).copied().unwrap_or(false)
     }
@@ -628,7 +624,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         let Some(scan) = cache.as_ref() else {
             return;
         };
-        // Mark the batch first to terminate mutually dependent DSO recursion.
         for &library in &asked {
             self.known.insert(library, false);
         }
@@ -708,7 +703,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         bald_resolve_extract_types::demand::preceding_shared(self.files, &self.shared, library)
     }
     fn shared_definition_before(&mut self, scan: &DemandScan, library: usize, name: &[u8]) -> bool {
-        // Resolve this name's preceding providers even if extraction never queried them.
         let mut unasked = Vec::new();
         for (index, dso) in self.shared_before(library) {
             if self.known.get(&index) == Some(&false) || !dso.defs.contains_key(name) {
@@ -741,9 +735,8 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 && seen.definition[slot] >= library
                 && (first_reference < library
                     || seen.definition[slot] >= boundary
-                    || !self.settled_at_group_end(boundary, name, dso))
+                    || !self.settled_at_group_end(boundary, name))
                 && !self.shared_definition_before(scan, library, name);
-            // Only initialized nonweak/non-TLS providers displace visible COMMONs.
             let common = seen.common[slot] < boundary
                 && dso.displaces_common(symbol)
                 && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { boundary }
@@ -756,16 +749,27 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         regular || self.demanded_by_shared(scan, library, dso, &candidates.referrers)
     }
     #[cold]
-    fn settled_at_group_end(&mut self, boundary: usize, name: &[u8], dso: &SharedObject<'_>) -> bool {
+    fn settled_at_group_end(&mut self, boundary: usize, name: &[u8]) -> bool {
         let files = self.files;
-        let live = self.live;
-        let definitions = self
-            .group_definitions
+        let source = self.live;
+        let rescan = self.plugin_rescan.as_ref().is_some_and(|p| !p.inputs.is_empty() && boundary > p.boundary);
+        self.group_definitions
             .entry(boundary)
-            .or_insert_with(|| bald_resolve_extract_types::demand::regular_definitions(files, live, boundary));
-        definitions.contains(name) || dso.definition(name).is_none_or(|symbol| !dso.displaces_common(symbol))
+            .or_insert_with(|| {
+                let mut original;
+                let live = if rescan {
+                    original = source.to_vec();
+                    for (live, file) in original.iter_mut().zip(files) {
+                        *live &= !matches!(file.extraction_view(), ExtractionView::Summary { lazy: true, .. });
+                    }
+                    &original
+                } else {
+                    source
+                };
+                bald_resolve_extract_types::demand::regular_definitions(files, live, boundary.min(files.len()))
+            })
+            .contains(name)
     }
-    /// Backward plugin demand must remain unsettled by kept DSOs at the original scan's end.
     fn demanded_by_shared(
         &mut self,
         scan: &DemandScan,
@@ -774,7 +778,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         candidates: &[usize],
     ) -> bool {
         let soname = dso.soname.as_slice();
-        // GNU excludes referrers whose DT_NEEDED already supplies this library.
         let referrers: Vec<(usize, &'a SharedObject<'link>)> = (candidates.iter().copied())
             .filter_map(|other| self.dso(other).map(|dso| (other, dso)))
             .filter(|(_, other)| !other.needed.contains(&soname))
@@ -802,14 +805,12 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 })
         })
     }
-    /// Nested DSO questions share the fused native facts, not the answers.
     fn evaluate_cached(&mut self, libraries: &[usize], scan: &DemandScan) {
         if !libraries.is_empty() {
             let mut cache = Some(scan.clone());
             self.evaluate(libraries, Some(&mut cache));
         }
     }
-    /// A strong reference supplied here but not by an earlier regular input.
     fn leaves(
         &self,
         interest: &Interest,
@@ -855,7 +856,6 @@ fn scan_object(
         };
         hits.push((slot, kind));
     };
-    // Most symbols die at the Bloom filter on their compact metadata.
     if metadata.len() >= globals {
         for (offset, meta) in metadata[..globals].iter().enumerate() {
             let raw = (meta.c, meta.len as usize);

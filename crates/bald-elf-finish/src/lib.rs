@@ -49,6 +49,7 @@ pub fn finish_link_expanded<'link>(
         mut lto,
         mut layout_prepopulate,
         write_workers: link_write_workers,
+        ..
     } = prepared;
     let storage = input_context.storage();
     let object_only_native = match &unclaimed_ir {
@@ -648,8 +649,7 @@ pub fn finish_link_expanded<'link>(
         } else if image_lower_bound {
             prepared.grow_to(|| {
                 let bytes = memory::live_unmerged_section_bytes(&files, &discarded);
-                // An in-place --gdb-index leaves the input pubnames out and
-                // only adds its own index: the rest still bounds the image.
+                // In-place --gdb-index omits input pubnames; the rest still bounds the image.
                 let pubnames = if args.elf.diagnostics.gdb_index && omit_pubnames {
                     memory::live_gnu_pubnames_bytes(&files, &discarded)
                 } else {

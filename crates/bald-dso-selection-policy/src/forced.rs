@@ -19,13 +19,21 @@ pub fn files<'a>(files: &[FileRef<'a>], resolution: &Resolution<'a>) -> rustc_ha
 pub fn script_demands<'a, 'link>(
     resolution: &'a Resolution<'link>,
     positions: &'a [usize],
+    objects: &'a [FileRef<'link>],
 ) -> impl Iterator<Item = (usize, &'link [u8])> + 'a {
+    let forced = resolution
+        .original_script_defs
+        .keys()
+        .any(|id| resolution.globals[id.index()].strong_reference() == Some(StrongReference::Forced))
+        .then(|| files(objects, resolution));
     resolution.original_script_defs.keys().filter_map(move |id| {
         let global = &resolution.globals[id.index()];
-        let Some(StrongReference::File(file)) = global.strong_reference() else {
-            return None;
+        let file = match global.strong_reference() {
+            Some(StrongReference::File(file)) => file.index(),
+            Some(StrongReference::Forced) => *forced.as_ref()?.get(global.name)?,
+            _ => return None,
         };
-        Some((positions.get(file.index()).copied().unwrap_or(0), global.name))
+        Some((positions.get(file).copied().unwrap_or(0), global.name))
     })
 }
 
@@ -69,9 +77,10 @@ pub fn self_demand(dso: &bald_dynamic::SharedObject<'_>, mut defined_before: imp
 pub fn script_events<'a, 'link>(
     resolution: &'a Resolution<'link>,
     positions: &'a [usize],
+    objects: &'a [FileRef<'link>],
 ) -> impl Iterator<Item = (usize, bald_layout_dyn_demand::RegularEvent<'link>)> + 'a {
     use bald_layout_dyn_demand::RegularEvent;
     script_definitions(resolution, positions)
         .map(|(at, name)| (at, RegularEvent::Definition(name)))
-        .chain(script_demands(resolution, positions).map(|(at, name)| (at, RegularEvent::Demand(name, false))))
+        .chain(script_demands(resolution, positions, objects).map(|(at, name)| (at, RegularEvent::Demand(name, false))))
 }

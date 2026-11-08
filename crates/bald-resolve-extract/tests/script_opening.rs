@@ -55,9 +55,13 @@ fn select_scope(
     let native = materialize_raw(&storage, raw, lld).unwrap();
     let definitions = [(b"xa".to_vec(), at, mode != 3)];
     let plan = Plan {
-        reads: if mode == 2 { vec![Read { name: "xa".into(), position: at, scan_position: at }] } else { Vec::new() },
+        reads: if mode == 2 {
+            vec![Read { guard: None, name: "xa".into(), position: at, scan_position: at }]
+        } else {
+            Vec::new()
+        },
         externs: if mode == 1 || mode == 4 {
-            vec![Read { name: "xa".into(), position: at, scan_position: at }]
+            vec![Read { guard: None, name: "xa".into(), position: at, scan_position: at }]
         } else {
             Vec::new()
         },
@@ -110,7 +114,7 @@ fn only_actually_extracted_prior_members_can_activate_a_provider() {
     let later = [LazySym::StrongUndef(b"xa")];
     assert_eq!(
         selected(&[(&[], false), (&member, true), (&definition, true), (&later, false)], 2, false),
-        [true, false, true, true]
+        [true, false, false, true]
     );
 }
 #[test]
@@ -328,7 +332,7 @@ fn generated_native_demands_and_explicit_roots_are_distinct_from_original_ir_hin
                     let references = ["called".to_owned()];
                     let plan = Plan {
                         externs: if explicit == 2 {
-                            vec![Read { name: "called".into(), position: 0, scan_position: 0 }]
+                            vec![Read { guard: None, name: "called".into(), position: 0, scan_position: 0 }]
                         } else {
                             Vec::new()
                         },
@@ -448,7 +452,7 @@ fn extern_replay_keeps_an_original_ir_definition_settled_after_codegen() {
                 let plan = Plan {
                     externs: ["registration", "secondary"]
                         .into_iter()
-                        .map(|name| Read { name: name.into(), position: 0, scan_position: 0 })
+                        .map(|name| Read { guard: None, name: name.into(), position: 0, scan_position: 0 })
                         .collect(),
                     ..Default::default()
                 };

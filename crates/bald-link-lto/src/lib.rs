@@ -1,4 +1,3 @@
-//! Claim IR, settle plugin symbols and integrate generated native objects.
 #![cfg_attr(windows, allow(dead_code))]
 pub mod summaries;
 use anyhow::Result;
@@ -866,6 +865,7 @@ pub fn run<'link: 'options, 'options>(
             count: generated_count + held,
             metadata: Some(Box::new(Metadata {
                 reads,
+                script_provided: selection.as_ref().and_then(|s| s.script_provided.clone()),
                 script_symbols: script_symbols(
                     &claimed,
                     options.symbols.extraction.expressions,

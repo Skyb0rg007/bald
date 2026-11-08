@@ -163,11 +163,25 @@ pub fn record(
     let mut activated = FxHashSet::default();
     for position in candidates() {
         let boundary = read_at(position);
-        if (ir_references.contains(&position.assignment)
-            || forced.contains(position.name.as_slice())
-            || first.get(&position.name).is_some_and(|&at| at < boundary))
-            && definitions.get(&position.name).is_none_or(|&at| at >= boundary)
-            && activated.insert(position.name.as_slice())
+        let accepted = prepared
+            .script_provided
+            .as_ref()
+            .map(|provided| provided.iter().any(|(name, at)| *name == position.name && *at == boundary));
+        if accepted == Some(false) {
+            prepared.early_defined.get_or_insert_with(|| Box::new(Vec::new())).push(Defined {
+                kind: FactKind::Provide,
+                boundary,
+                assignment: Some(position.assignment),
+                name: position.name.clone(),
+                value: false,
+            });
+        }
+        if accepted.unwrap_or(
+            (ir_references.contains(&position.assignment)
+                || forced.contains(position.name.as_slice())
+                || first.get(&position.name).is_some_and(|&at| at < boundary))
+                && definitions.get(&position.name).is_none_or(|&at| at >= boundary),
+        ) && activated.insert(position.name.as_slice())
         {
             prepared.early_defined.get_or_insert_with(|| Box::new(Vec::new())).push(Defined {
                 kind: FactKind::Provide,

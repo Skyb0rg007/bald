@@ -25,7 +25,7 @@ fn later_eager_definition_cannot_undo_a_gnu_provide_opening_or_its_archive_read(
                 name: "hook".into(),
                 position: 1,
                 unconditional: false,
-                reads: vec![Read { name: "target".into(), position: 1, scan_position: 1 }],
+                reads: vec![Read { guard: None, name: "target".into(), position: 1, scan_position: 1 }],
             }],
             ..Default::default()
         };

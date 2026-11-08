@@ -17,9 +17,9 @@ pub struct Metadata<'link> {
     /// End of the original scan, where compiler-added references are first read.
     pub library_rescan: Option<usize>,
     pub rescan_original: bool,
-    /// Names claimed IR referenced strongly.
     pub references: Vec<String>,
     /// Original claimed positions for names queried by GNU script PROVIDEs.
+    pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
     pub script_symbols: Vec<(Vec<u8>, usize, bool)>,
     /// Those names no claimed IR defines.
     pub undefined: Vec<bald_script_name::Name>,

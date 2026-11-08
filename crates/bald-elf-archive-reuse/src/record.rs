@@ -14,6 +14,7 @@ pub(crate) fn encode(
     load_order: Option<&[u32]>,
     load_at: &[(usize, usize)],
     script_undefined: Option<&[bald_script_name::Name]>,
+    script_provided: Option<&[(Vec<u8>, usize)]>,
     why: &[WhyExtract<'_>],
 ) -> Vec<u8> {
     let names: usize = why.iter().map(|why| why.symbol.len()).sum();
@@ -49,6 +50,14 @@ pub(crate) fn encode(
             out.extend_from_slice(name.as_bytes());
         }
     }
+    word(&mut out, script_provided.map_or(u32::MAX, |names| names.len() as u32));
+    if let Some(names) = script_provided {
+        for (name, position) in names {
+            word(&mut out, name.len() as u32);
+            out.extend_from_slice(name);
+            word(&mut out, *position as u32);
+        }
+    }
     word(&mut out, why.len() as u32);
     for why in why {
         word(&mut out, why.member.get());
@@ -82,6 +91,7 @@ impl<'a> Reader<'a> {
 }
 
 pub(crate) struct Decoded<'link> {
+    pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
     pub script_undefined: Option<Vec<bald_script_name::Name>>,
     pub live: Vec<bool>,
     pub order: Vec<usize>,
@@ -159,6 +169,23 @@ pub(crate) fn decode<'link>(
         }
         _ => return None,
     };
+    let script_provided = match read.word()? {
+        u32::MAX => None,
+        n if n as usize <= read.0.len() / 8 => {
+            let mut names = Vec::with_capacity(n as usize);
+            for _ in 0..n {
+                let len = read.word()? as usize;
+                let name = read.take(len)?.to_vec();
+                let position = read.word()? as usize;
+                if position > count {
+                    return None;
+                }
+                names.push((name, position));
+            }
+            Some(names)
+        }
+        _ => return None,
+    };
     let whys = read.word()? as usize;
     let mut why = Vec::with_capacity(whys.min(read.0.len() / 13));
     for _ in 0..whys {
@@ -174,7 +201,7 @@ pub(crate) fn decode<'link>(
         let len = read.word()? as usize;
         why.push(WhyExtract { member, referrer, symbol: copy(read.take(len)?) });
     }
-    read.0.is_empty().then_some(Decoded { script_undefined, live, order, load_order, load_at, why })
+    read.0.is_empty().then_some(Decoded { script_provided, script_undefined, live, order, load_order, load_at, why })
 }
 
 #[cfg(test)]
@@ -182,12 +209,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn provider_acceptance_and_negative_proofs_round_trip() {
+        for names in [None, Some(vec![]), Some(vec![(b"hook".to_vec(), 1)])] {
+            let bytes = encode(&[true], &[], None, &[], None, names.as_deref(), &[]);
+            let decoded = decode(&bytes, 1, |s| s.to_vec().leak()).unwrap();
+            assert_eq!(decoded.script_provided, names);
+            for end in 0..bytes.len() {
+                assert!(decode(&bytes[..end], 1, |s| s.to_vec().leak()).is_none());
+            }
+        }
+        let bytes = encode(&[true], &[], None, &[], None, Some(&[(b"hook".to_vec(), 2)]), &[]);
+        assert!(decode(&bytes, 1, |s| s.to_vec().leak()).is_none());
+    }
+
+    #[test]
     fn exact_load_ranks_round_trip_and_reject_duplicate_ranks() {
-        let bytes = encode(&[false, true, true], &[2, 1], Some(&[0, 2, 1]), &[], None, &[]);
+        let bytes = encode(&[false, true, true], &[2, 1], Some(&[0, 2, 1]), &[], None, None, &[]);
         let decoded = decode(&bytes, 3, |s| s.to_vec().leak()).unwrap();
         assert_eq!(decoded.load_order.unwrap(), [0, 2, 1]);
         for ranks in [&[0, 1, 1][..], &[0, 1], &[1, 0, 2], &[0, 1, 3]] {
-            let bad = encode(&[false, true, true], &[2, 1], Some(ranks), &[], None, &[]);
+            let bad = encode(&[false, true, true], &[2, 1], Some(ranks), &[], None, None, &[]);
             assert!(decode(&bad, 3, |s| s.to_vec().leak()).is_none());
         }
     }
@@ -199,8 +240,8 @@ mod tests {
             WhyExtract { member: FileId::from_u32(1), referrer: WhyReferrer::File(FileId::from_u32(2)), symbol: b"" },
         ];
         let bytes =
-            encode(&[false, true, true], &[2, 1], Some(&[0, 2, 1]), &[(1, 3)], Some(&["new-root".into()]), &why);
-        let Decoded { live, order, load_order, load_at, script_undefined, why: decoded } =
+            encode(&[false, true, true], &[2, 1], Some(&[0, 2, 1]), &[(1, 3)], Some(&["new-root".into()]), None, &why);
+        let Decoded { live, order, load_order, load_at, script_undefined, script_provided: _, why: decoded } =
             decode(&bytes, 3, |s| s.to_vec().leak()).unwrap();
         assert_eq!(live, [false, true, true]);
         assert_eq!(order, [2, 1]);
@@ -212,7 +253,7 @@ mod tests {
         assert!(matches!(decoded[0].referrer, WhyReferrer::CommandLine));
         assert!(matches!(decoded[1].referrer, WhyReferrer::File(f) if f.get() == 2));
         assert!(decode(&bytes, 4, |s| s.to_vec().leak()).is_none());
-        let dead = encode(&[false, true, true], &[0], None, &[], None, &[]);
+        let dead = encode(&[false, true, true], &[0], None, &[], None, None, &[]);
         assert!(decode(&dead, 3, |s| s.to_vec().leak()).is_none());
         assert!(decode(&bytes[..bytes.len() - 1], 3, |s| s.to_vec().leak()).is_none());
         let mut long = bytes.clone();
@@ -223,7 +264,7 @@ mod tests {
     #[test]
     fn extern_binding_roots_are_lossless_and_legacy_records_fail_closed() {
         for names in [None, Some(Vec::new()), Some(vec![vec![b'x', 0xff].into()])] {
-            let bytes = encode(&[true], &[], None, &[], names.as_deref(), &[]);
+            let bytes = encode(&[true], &[], None, &[], names.as_deref(), None, &[]);
             let restored = decode(&bytes, 1, |s| s.to_vec().leak()).unwrap();
             assert_eq!(restored.script_undefined, names);
             let mut legacy = bytes.clone();
@@ -232,10 +273,10 @@ mod tests {
             assert!(decode(&legacy, 1, |s| s.to_vec().leak()).is_none());
         }
         for positions in [&[(1, 3), (1, 2)][..], &[(0, 1)], &[(1, 4)]] {
-            let bad = encode(&[false, true, true], &[2, 1], None, positions, None, &[]);
+            let bad = encode(&[false, true, true], &[2, 1], None, positions, None, None, &[]);
             assert!(decode(&bad, 3, |s| s.to_vec().leak()).is_none());
         }
-        let repeated = encode(&[true], &[0, 0], None, &[], None, &[]);
+        let repeated = encode(&[true], &[0, 0], None, &[], None, None, &[]);
         assert!(decode(&repeated, 1, |s| s.to_vec().leak()).is_none());
     }
 }

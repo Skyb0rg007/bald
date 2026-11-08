@@ -11,6 +11,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         && let Some(opening) = args.elf.script.cli_script_order.as_ref().and_then(|o| o.opening.as_ref())
     {
         plan.externs.extend(opening.externs.iter().enumerate().map(|(index, (name, position))| Read {
+            guard: None,
             name: name.clone(),
             position: *position,
             scan_position: opening.extern_positions.get(index).map_or(*position, |p| p.start),
@@ -66,9 +67,20 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         script.map(|s| s.symbols().into_iter().map(|(name, ..)| name).collect()).unwrap_or_default();
     let read_expr = |expr: &Expr, position: usize, scan_position: usize| {
         let (position, scan_position) = if lld { (end, end) } else { (position, scan_position) };
+        if !lld {
+            let mut names = Vec::new();
+            expr.conditional_refs(None, &mut names);
+            return names
+                .into_iter()
+                .map(|(name, guard)| Read { name: name.into(), guard, position, scan_position })
+                .collect();
+        }
         let mut names = Vec::new();
         expr.extraction_refs(&mut names, lld);
-        names.into_iter().map(|name| Read { name: name.into(), position, scan_position }).collect::<Vec<_>>()
+        names
+            .into_iter()
+            .map(|name| Read { guard: None, name: name.into(), position, scan_position })
+            .collect::<Vec<_>>()
     };
     let mut assignment = |a: &Assign, plan: &mut Plan| {
         let (position, scan_position) = if let Some((&name, positions)) = definitions.get_key_value(a.name.as_bytes()) {
@@ -86,7 +98,7 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         if a.provide {
             plan.provides.push(Provide { position, name: a.name.clone(), reads, unconditional: false });
         } else {
-            if has_provides {
+            if has_provides || !lld {
                 plan.provides.push(Provide {
                     position,
                     name: a.name.clone(),
@@ -141,11 +153,11 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
                 .map(|&(position, scan, _)| (position, scan))
                 .unwrap_or((0, 0))
         };
-        plan.reads.push(Read { name: target.as_str().into(), position, scan_position });
+        plan.reads.push(Read { guard: None, name: target.as_str().into(), position, scan_position });
     }
     for (name, condition) in &args.elf.dynamic.wrap_script_reads {
         plan.late_names.push(name.clone());
-        let read = Read { name: name.clone(), position: end, scan_position: end };
+        let read = Read { guard: None, name: name.clone(), position: end, scan_position: end };
         if let Some(condition) = condition {
             if let Some(provide) = plan.provides.iter_mut().find(|p| !p.unconditional && &p.name == condition) {
                 provide.reads.push(read);

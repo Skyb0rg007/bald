@@ -120,7 +120,7 @@ fn gnu_fallback_reads_stop_only_after_the_prior_assignment_can_define_the_name()
                     })]),
                 ];
                 let inputs: Vec<_> = members.iter().collect();
-                let read = |name: &str| Read { name: name.into(), position: 1, scan_position: 1 };
+                let read = |name: &str| Read { guard: None, name: name.into(), position: 1, scan_position: 1 };
                 let first_reads: Vec<_> = target_position.map(|_| read("target")).into_iter().collect();
                 let plan = Plan {
                     lld,
