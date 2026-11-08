@@ -34,6 +34,7 @@ pub fn extract_archive_members<'link>(
 /// Whether a member may not be loaded for a name: a dylib before its
 /// archive on the command line exports it.
 pub type Shadowed<'a> = dyn Fn(usize, &[u8]) -> bool + Sync + 'a;
+type ArchiveOrder = FxHashMap<usize, (usize, usize)>;
 
 pub fn extract_archive_members_cached<'link>(
     cache: bald_input_cache_state::CacheRead<'_>,
@@ -42,7 +43,7 @@ pub fn extract_archive_members_cached<'link>(
     why_load: bool,
     demangle: bool,
     link_roots: &[&[u8]],
-    (shadowed, order): (Option<&Shadowed<'_>>, Option<&FxHashMap<usize, (usize, usize)>>),
+    (shadowed, order): (Option<&Shadowed<'_>>, Option<&ArchiveOrder>),
 ) -> Result<Vec<ArchiveMember<'link>>> {
     if members.is_empty() {
         return Ok(members);
@@ -236,9 +237,9 @@ pub fn extract_archive_members_cached<'link>(
         load_order.iter().copied().map(take).collect()
     };
     let remaining: Vec<_> = members.into_iter().flatten().collect();
-    if read_order.is_some() {
+    if let Some(read_order) = &read_order {
         let mut ordinals = vec![0; eager + selected.len() + remaining.len()];
-        for (rank, &node) in read_order.as_ref().unwrap().iter().enumerate() {
+        for (rank, &node) in read_order.iter().enumerate() {
             ordinals[node] = u32::try_from(rank + 1)?;
         }
         let mut original: Vec<_> = std::mem::take(objects).into_iter().map(Some).collect();

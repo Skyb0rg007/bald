@@ -1,6 +1,7 @@
 //! Script output-section ordering and orphan placement.
 
 use bald_layout_insert_contract as insert;
+pub mod inputs;
 pub mod unwind;
 use bald_elf_abi::Phdr;
 use bald_elf_types::{Arch, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
@@ -168,6 +169,7 @@ pub fn order_keys(
     fed: &[bool],
     lld: bool,
     input_types: &[(OutputSectionId, u32)],
+    input_writable: &[OutputSectionId],
 ) -> Vec<OrderKey> {
     let mut by_command = vec![None; sc.commands().len()];
     for (index, output) in outsecs.iter().enumerate() {
@@ -177,7 +179,7 @@ pub fn order_keys(
             slot.get_or_insert(index);
         }
     }
-    let placed = orphan::positions(sc, outsecs, fed, &by_command, lld, input_types, arch);
+    let placed = orphan::positions(sc, outsecs, fed, &by_command, lld, input_types, input_writable, arch);
     // Position, rank and permissions of every section the script names, by
     // the index of the COMMAND that names it — the same index the address
     // walk counts commands by, so an orphan anchored here lands after the

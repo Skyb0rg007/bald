@@ -65,6 +65,7 @@ fn order_sections(
     placements: &[&mut [Placement]],
     opts: &SectionOptions<'_>,
     input_types: &[(OutputSectionId, u32)],
+    input_writable: &[OutputSectionId],
 ) -> Result<(Vec<OutputSectionId>, Vec<i64>)> {
     let SectionOptions { script, control, section_start, .. } = *opts;
     let text_start =
@@ -101,7 +102,7 @@ fn order_sections(
         Some(sc) if sc.insert().is_none() => {
             let fed = fed_sections(outsecs, placements);
             bald_layout_orphan_diagnostics::report(diagnostics, sc, outsecs, &fed, opts.orphan_diagnostics)?;
-            let keys = order_keys(opts.arch, sc, outsecs, &fed, opts.lld, input_types);
+            let keys = order_keys(opts.arch, sc, outsecs, &fed, opts.lld, input_types, input_writable);
             script_anchors = anchors(&keys);
             order.sort_by_key(|section| keys[section.index()]);
             bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
@@ -375,7 +376,14 @@ pub fn prepare<'link>(
     } else {
         Vec::new()
     };
-    let (mut order, script_anchors) = order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types)?;
+    let input_writable = opts
+        .script
+        .filter(|sc| !opts.lld && sc.commands().iter().any(|c| c.output().is_some_and(|o| o.readonly)))
+        .map_or_else(Vec::new, |sc| {
+            bald_layout_script_order::inputs::readonly_writable(sc, files, &placements, &outsecs)
+        });
+    let (mut order, script_anchors) =
+        order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types, &input_writable)?;
     if opts.lld
         && opts.headerless
         && opts.script.is_none()

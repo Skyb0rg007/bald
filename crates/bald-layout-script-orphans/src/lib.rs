@@ -112,6 +112,7 @@ struct Statement {
 
 /// Where each allocated orphan goes, as (the script command it follows, -1
 /// for none; its position among the orphans after that command).
+#[expect(clippy::too_many_arguments, reason = "orphan placement combines script, output and original-input views")]
 pub fn positions(
     sc: &Sections,
     outsecs: &[OutputSection],
@@ -119,6 +120,7 @@ pub fn positions(
     command_sections: &[Option<usize>],
     lld: bool,
     input_types: &[(OutputSectionId, u32)],
+    input_writable: &[OutputSectionId],
     arch: bald_elf_types::Arch,
 ) -> Vec<Option<(i64, u32)>> {
     if lld || sc.commands().iter().any(|c| matches!(c, Command::Output(o) if o.overwrite_orphan)) {
@@ -173,6 +175,14 @@ pub fn positions(
         })
         .collect();
     let input_type = |oi: usize| input_types.iter().find(|(section, _)| section.index() == oi).map(|(_, kind)| *kind);
+    let input_flags = |index: usize| {
+        let flags = flags_of(&outsecs[index]);
+        if input_writable.binary_search(&OutputSectionId::from_usize_unchecked(index)).is_ok() {
+            flags & !READONLY
+        } else {
+            flags
+        }
+    };
     let statement_of = |entry: Entry| -> Option<Statement> {
         let (command, name, body) = match entry {
             Entry::Orphan(oi) => {
@@ -239,7 +249,7 @@ pub fn positions(
             .or_else(|| input_type(oi))
             .or_else(|| o.script_input_type())
         {
-            return Some(Statement { flags: flags_of(o), sh_type: Some(sh_type), inputs: true });
+            return Some(Statement { flags: input_flags(oi), sh_type: Some(sh_type), inputs: true });
         }
         if named != 0
             && !fed.get(oi).copied().unwrap_or(false)
@@ -256,11 +266,11 @@ pub fn positions(
                 && !body.iter().any(|c| matches!(c, SecCommand::Data(_)))
                 && body.iter().any(|c| matches!(c, SecCommand::Input(_))))
         {
-            return Some(Statement { flags: flags_of(o), sh_type: Some(o.sh_type), inputs: true });
+            return Some(Statement { flags: input_flags(oi), sh_type: Some(o.sh_type), inputs: true });
         }
         // Script data supplies storage, but no input ELF type yet.
         if body.iter().any(|c| matches!(c, SecCommand::Data(_))) {
-            return Some(Statement { flags: flags_of(o), sh_type: Some(0), inputs: false });
+            return Some(Statement { flags: input_flags(oi), sh_type: Some(0), inputs: false });
         }
         Some(unplaced)
     };

@@ -302,7 +302,16 @@ impl BaseEnv for LayoutEnv<'_> {
             {
                 return false;
             }
-            return value || !self.sc.lld && (self.syms.contains_key(name) || self.body.contains_key(name));
+            // Native definitions remain visible after input resolution. Later
+            // script/CLI absolute values must still obey the recorded order.
+            return value
+                || !self.sc.lld
+                    && (self.syms.contains_key(name)
+                        || self.body.contains_key(name)
+                        || matches!(
+                            self.objsyms.get(name),
+                            Some(ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Merged { .. })
+                        ));
         }
         self.sc.cli_defined.contains(self.sc.lld, name)
             || self.body.contains_key(name)
@@ -409,7 +418,7 @@ impl BaseEnv for LayoutEnv<'_> {
                 .outsecs
                 .iter()
                 .any(|o| o.name.as_ref() == name)
-            || self.sc.names().any(|n| n == name)
+            || if self.sc.lld { self.sc.names().any(|n| n == name) } else { self.sc.output(name).is_some() }
             // Always-made backend sections exist even when no optional section was retained.
             || self.empty.made_align(name).is_some()
     }

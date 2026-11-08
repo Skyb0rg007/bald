@@ -172,9 +172,11 @@ fn plan(
         Entry::Empty(_, value) => value,
         Entry::Command(_) => unreachable!(),
     };
+    let input_order = lld
+        && !sc.commands().iter().any(|command| matches!(command, Command::Output(output) if !output.overwrite_orphan));
     orphans.sort_by_cached_key(|&entry| {
         let ci = match entry {
-            Entry::Orphan(_) if lld => usize::MAX,
+            Entry::Orphan(_) if input_order => usize::MAX,
             Entry::Orphan(oi) => outsecs[oi].script_index().unwrap_or(usize::MAX),
             Entry::Empty(ci, _) => ci,
             Entry::Command(_) => unreachable!(),

@@ -95,7 +95,7 @@ fn parse_dylib_bytes_impl(
         bail!("{name}: Mach-O dylib architecture does not match the requested CPU");
     }
     let commands = command_iter(data, &hdr)?;
-    let mut install_name = name.to_string();
+    let mut install_name = None;
     let mut reexported = Vec::new();
     let mut allowable_clients = Vec::new();
     let mut compatibility_version = 0x1_0000u32;
@@ -135,7 +135,7 @@ fn parse_dylib_bytes_impl(
                     .with_context(|| format!("{name}: LC_ID_DYLIB name is not UTF-8"))?
                     .to_owned();
                 if lc.cmd == LC_ID_DYLIB {
-                    install_name = dylib_name;
+                    install_name = Some(dylib_name);
                 } else if hdr.flags & bald_macho_types::MH_NO_REEXPORTED_DYLIBS == 0 {
                     // As ld64.lld: the flag promises dyld no re-exports.
                     reexported.push(dylib_name);
@@ -173,6 +173,11 @@ fn parse_dylib_bytes_impl(
             _ => {}
         }
     }
+    let install_name = match install_name {
+        Some(install_name) => install_name,
+        None if matches!(filetype(data), MH_EXECUTE | MH_BUNDLE) => name.to_owned(),
+        None => bail!("{name}: dylib missing LC_ID_DYLIB load command"),
+    };
     // An export command is authoritative even when it exports nothing.
     // Only older dylibs without one use the external-defined symbol table.
     if let Some((symoff, nsyms, stroff, strsize)) = symtab.filter(|_| !has_export_trie) {

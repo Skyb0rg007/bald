@@ -98,7 +98,7 @@ pub fn assign_reusing(
     let anchors = if sc.lld && sc.insert().is_none() {
         bald_layout_script_order::relocatable_order(sc, outsecs, &mut order)
     } else {
-        let keys = order_keys(arch, sc, outsecs, &fed, sc.lld, &[]);
+        let keys = order_keys(arch, sc, outsecs, &fed, sc.lld, &[], &[]);
         order.sort_by_key(|section| keys[section.index()]);
         anchors(&keys)
     };

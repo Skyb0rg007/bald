@@ -5,17 +5,23 @@ use bald_macho_types::{
 };
 
 fn header(size: u32) -> Vec<u8> {
-    bytemuck::bytes_of(&MachHeader64 {
+    let mut bytes = bytemuck::bytes_of(&MachHeader64 {
         magic: MH_MAGIC_64,
         cputype: CPU_TYPE_ARM64,
         cpusubtype: 0,
         filetype: MH_DYLIB,
-        ncmds: 1,
-        sizeofcmds: size,
+        ncmds: 2,
+        sizeofcmds: size + 32,
         flags: 0,
         reserved: 0,
     })
-    .to_vec()
+    .to_vec();
+    // Valid dylib identity, independent of the payload under test.
+    for word in [LC_ID_DYLIB, 32, 24, 0, 0x1_0000, 0x1_0000] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes.extend_from_slice(b"fixture\0");
+    bytes
 }
 
 fn trie(terminal: &[u8]) -> Vec<u8> {
@@ -27,7 +33,7 @@ fn trie(terminal: &[u8]) -> Vec<u8> {
 
 fn image(blob: &[u8]) -> Vec<u8> {
     let mut bytes = header(16);
-    for word in [LC_DYLD_EXPORTS_TRIE, 16, 48, blob.len() as u32] {
+    for word in [LC_DYLD_EXPORTS_TRIE, 16, 80, blob.len() as u32] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
     bytes.extend_from_slice(blob);
@@ -72,9 +78,9 @@ fn absolute_definitions_are_exported_by_the_symbol_table_fallback() {
     bytes.extend_from_slice(bytemuck::bytes_of(&SymtabCommand {
         cmd: LC_SYMTAB,
         cmdsize: 24,
-        symoff: 56,
+        symoff: 88,
         nsyms: 1,
-        stroff: 72,
+        stroff: 104,
         strsize: 7,
     }));
     bytes.extend_from_slice(bytemuck::bytes_of(&Nlist64 {
@@ -93,10 +99,10 @@ fn empty_export_commands_are_authoritative_over_the_symbol_table() {
     for command in [LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_DYLD_EXPORTS_TRIE] {
         for blob in [&[][..], &[0, 0]] {
             let command_size = if command == LC_DYLD_EXPORTS_TRIE { 16 } else { 48 };
-            let symbol_at = 32 + command_size + 24;
+            let symbol_at = 64 + command_size + 24;
             let trie_at = symbol_at + 16 + 7;
             let mut bytes = header(command_size + 24);
-            bytes[16..20].copy_from_slice(&2u32.to_le_bytes());
+            bytes[16..20].copy_from_slice(&3u32.to_le_bytes());
             let mut words = vec![command, command_size];
             if command != LC_DYLD_EXPORTS_TRIE {
                 words.extend_from_slice(&[0; 8]);
@@ -183,6 +189,6 @@ fn fixed_command_payloads_cannot_read_the_next_command() {
 #[test]
 fn trailing_load_command_padding_is_permitted() {
     let mut bytes = image(&trie(&[0, 42]));
-    bytes[20..24].copy_from_slice(&24u32.to_le_bytes());
+    bytes[20..24].copy_from_slice(&56u32.to_le_bytes());
     assert!(parse_dylib_bytes("padded", &bytes, CPU_TYPE_ARM64, None).is_ok());
 }

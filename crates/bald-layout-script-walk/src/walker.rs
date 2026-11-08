@@ -228,10 +228,22 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     fn handle_command(&mut self, index: usize, arch: bald_elf_types::Arch) -> Result<()> {
         let inputs = self.inputs;
         if inputs.layout.sections.dropped(index) {
-            if inputs.layout.sections.lld && inputs.layout.sections.constraints_after_gc() {
+            if inputs.layout.sections.lld {
                 return Ok(());
             }
             if let Command::Output(output) = &inputs.layout.sections.commands()[index] {
+                // GNU propagates AT> regions while parsing descriptions, before
+                // ONLY_IF rejection; the rejected body's bytes consume no region.
+                let region = bald_layout_script_regions::absent_region(inputs, &self.regions, output)?;
+                let (_, load) = bald_layout_script_regions::load_region(
+                    Some(output),
+                    inputs.layout.sections,
+                    &self.regions,
+                    self.loads.previous,
+                    (region, region),
+                    (true, false),
+                )?;
+                self.loads.previous = Some((region, load));
                 let before = self.dot;
                 self.dot = bald_script_rejected::walk(
                     &output.body,
@@ -451,8 +463,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         {
             if let Some(e) = cmd.and_then(|c| script.commands()[c].output()).and_then(|o| o.subalign.as_ref()) {
                 let subalign = output_alignment(self.subalign(e, self.dot)?, inputs.lld)?;
-                let header =
-                    self.plan(section).map_or(1, |p| p.header_alignment(inputs.linker_made, subalign, inputs.lld));
+                let fixed = cmd.and_then(|c| script.commands()[c].output()).is_some_and(|o| o.addr.is_some());
+                let header = self
+                    .plan(section)
+                    .map_or(1, |p| p.header_alignment(inputs.linker_made, subalign, inputs.lld || fixed));
                 if !inputs.relocatable || inputs.lld {
                     align = header;
                 }

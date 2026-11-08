@@ -18,6 +18,9 @@ use bald_macho_dylib_search::{find_reexport_fallback, find_reexport_search, is_p
 mod cache_source;
 use bald_macho_dylib_directives as directives;
 
+/// Origin bytes, whether the dependency is required, and inherited hidden names.
+type ReexportSource<'a> = (PathBuf, &'a [u8], bool, FxHashSet<Vec<u8>>);
+
 pub struct DylibRequest<'a, 'link> {
     pub input_context: &'a InputContext<'link>,
     pub record_paths: bool,
@@ -278,7 +281,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
             (dylib.reexported.drain(..)).map(|name| (name, None, 0)).collect();
         // The loader classifies DylibKind from bytes, not file extensions.
         // Text-stub promises stay required through binary intermediates.
-        let mut froms: Vec<(PathBuf, &[u8], bool, FxHashSet<Vec<u8>>)> = Vec::new();
+        let mut froms: Vec<ReexportSource<'_>> = Vec::new();
         if !queue.is_empty() {
             froms.push((path.clone(), data, matches!(kind, DylibKind::Tbd), hidden));
         }
