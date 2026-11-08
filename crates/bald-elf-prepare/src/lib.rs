@@ -142,6 +142,12 @@ pub fn prepare_link_expanded<'link>(
         }
     }
     let needs_lazy = args.elf.dynamic.version_script.is_some() || !provide_names.is_empty();
+    let lazy_definition = |symbol: &input_types::LazySym<'link>| match symbol {
+        input_types::LazySym::Def(name)
+        | input_types::LazySym::StrongDef(name)
+        | input_types::LazySym::Common(name) => Some(*name),
+        input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
+    };
     let mut lazy_ir_definitions = Vec::new();
     let lto::RunOutput {
         history,
@@ -164,12 +170,7 @@ pub fn prepare_link_expanded<'link>(
                     | input_types::RawInput::Lto(_) => None,
                 })
                 .flatten()
-                .filter_map(|symbol| match symbol {
-                    input_types::LazySym::Def(name)
-                    | input_types::LazySym::StrongDef(name)
-                    | input_types::LazySym::Common(name) => Some(*name),
-                    input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
-                })
+                .filter_map(lazy_definition)
                 .filter(|name| args.elf.dynamic.version_script.is_some() || provide_names.contains(name))
                 .collect();
         }
@@ -435,16 +436,7 @@ pub fn prepare_link_expanded<'link>(
                     None
                 }
             })
-            .flat_map_iter(|syms| {
-                (syms.iter())
-                    .filter_map(|symbol| match symbol {
-                        input_types::LazySym::Def(name)
-                        | input_types::LazySym::StrongDef(name)
-                        | input_types::LazySym::Common(name) => Some(*name),
-                        input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
-                    })
-                    .filter(wanted)
-            })
+            .flat_map_iter(|syms| (syms.iter()).filter_map(lazy_definition).filter(wanted))
             .collect()
     } else {
         Vec::new()
@@ -476,14 +468,7 @@ pub fn prepare_link_expanded<'link>(
             input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) | input_types::RawInput::Lto(_) => None,
         });
         let mut names: Vec<&[u8]> = member_names
-            .flat_map_iter(|syms| {
-                (syms.iter()).filter_map(|symbol| match symbol {
-                    input_types::LazySym::Def(name)
-                    | input_types::LazySym::StrongDef(name)
-                    | input_types::LazySym::Common(name) => Some(*name),
-                    input_types::LazySym::StrongUndef(_) | input_types::LazySym::WeakUndef(_) => None,
-                })
-            })
+            .flat_map_iter(|syms| (syms.iter()).filter_map(lazy_definition))
             .filter(|name| wanted(name) && spells_default(name))
             .collect();
         names.extend(lazy_definitions[members_end..].iter().copied().filter(|name| spells_default(name)));
