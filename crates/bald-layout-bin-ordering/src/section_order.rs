@@ -106,10 +106,14 @@ pub fn fragment(
     outputs: &mut bald_layout_script_types::OutSecs,
     placements: &mut [&mut [bald_layout_placement::Placement]],
     incremental: bool,
+    base: Option<&bald_script_sections::Sections>,
 ) -> anyhow::Result<()> {
     for output in script.commands().iter().filter_map(|command| command.output()) {
         anyhow::ensure!(
-            outputs.secs.iter().any(|section| section.name.as_ref() == output.name.as_bytes()),
+            outputs.by_name.contains_key(output.name.as_bytes())
+                || base.is_some_and(|s| s.commands().iter().filter_map(|c| c.output()).any(|o| o.name == output.name))
+                || base.is_none_or(|s| s.insert().is_some() || s.default_precedes)
+                    && bald_script_decls::default_script_section(output.name.as_bytes()),
             "section-ordering-file: output section {} must already exist",
             String::from_utf8_lossy(output.name.as_bytes())
         );

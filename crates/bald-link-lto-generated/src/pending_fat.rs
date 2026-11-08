@@ -139,7 +139,10 @@ pub fn restore<'link>(
         if precedes_codegen {
             before += 1;
         }
-        if rescan && let RawInput::Member(member) = &native {
+        if rescan
+            && !precedes_codegen
+            && let RawInput::Member(member) = &native
+        {
             member.read_until.store(u32::MAX, Ordering::Relaxed);
         }
         restored.push((slot + if precedes_codegen { 0 } else { count }, native));

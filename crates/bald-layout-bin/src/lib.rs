@@ -172,7 +172,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     }
     ordering::apply_section_ordering(
         files,
-        (relocatable, scripted),
+        (relocatable, opts.script),
         (opts.section_ordering, opts.section_ordering_script),
         deletions,
         &mut outsecs,

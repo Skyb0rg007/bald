@@ -160,7 +160,7 @@ pub fn sort_small_data(
 /// line names, in its output section, in the order of the lines.
 pub fn apply_section_ordering(
     files: &[FileRef],
-    (relocatable, scripted): (bool, bool),
+    (relocatable, base): (bool, Option<&bald_script_sections::Sections>),
     (lines, fragment): (&[Vec<u8>], Option<&bald_script_sections::Sections>),
     deletions: &Deletions,
     outsecs: &mut OutSecs,
@@ -168,9 +168,9 @@ pub fn apply_section_ordering(
     incremental: bool,
 ) -> Result<()> {
     if !relocatable && let Some(fragment) = fragment {
-        return section_order::fragment(files, fragment, deletions, outsecs, placements, incremental);
+        return section_order::fragment(files, fragment, deletions, outsecs, placements, incremental, base);
     }
-    if lines.is_empty() || relocatable || scripted {
+    if lines.is_empty() || relocatable || base.is_some() {
         return Ok(());
     }
     let ranks = section_order::Ranks::new(lines);
