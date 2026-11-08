@@ -612,7 +612,7 @@ pub fn run<'link: 'options, 'options>(
         )?;
     }
     let ClaimedInputs {
-        reads,
+        mut reads,
         mut kept,
         kept_positions,
         claimed,
@@ -632,6 +632,11 @@ pub fn run<'link: 'options, 'options>(
         reconstructed,
         options.plugin.arguments,
     )?;
+    if let Some(reads) = &mut reads {
+        for pending in pending_fat.iter().rev() {
+            reads.insert_unclaimed(pending.unit, pending.position);
+        }
+    }
     if claimed.is_empty() {
         for setup in &mut plugins {
             setup.plugin.cleanup()?;
