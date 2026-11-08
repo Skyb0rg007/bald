@@ -1924,6 +1924,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-equiv"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-icf-relocations",
+ "bald-rayon",
+ "bytemuck",
+ "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-error-policy"
 version = "1.0.0"
 dependencies = [
