@@ -8,7 +8,9 @@ use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::process::{Command, Output};
 
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
+fn gnu_ld() -> std::path::PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_LD").map_or_else(|| "/opt/bald-test/binutils-2.44/bin/ld".into(), Into::into)
+}
 
 /// Compile C `text` as `name` into `<name>.o` with `-fPIC`.
 fn object(t: &TestDir, name: &str, text: &str) {
@@ -23,7 +25,7 @@ fn object(t: &TestDir, name: &str, text: &str) {
 /// for that personality when `reference` is true, in the test directory.
 fn link(t: &TestDir, personality: &str, reference: bool, args: &[&str]) -> Output {
     let mut command = if reference {
-        if personality == "ld" { Command::new(GNU_LD) } else { reference_lld(Flavor::LdLld) }
+        if personality == "ld" { Command::new(gnu_ld()) } else { reference_lld(Flavor::LdLld) }
     } else {
         let path = t.path(personality);
         if !path.exists() {
@@ -68,7 +70,7 @@ fn symtab_bindings(t: &TestDir, output: &str, name: &str) -> Vec<String> {
 /// hits the same assertion in the ld.lld personality (second case below).
 #[test]
 fn defsym_alias_is_classified_by_its_own_name_when_localizing_symtab() {
-    if !std::path::Path::new(GNU_LD).exists() || !have("gcc") {
+    if !gnu_ld().exists() || !have("gcc") {
         eprintln!("skipping: GNU ld 2.44 or gcc missing");
         return;
     }
