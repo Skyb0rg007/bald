@@ -834,12 +834,26 @@ pub fn apply_backend_inputs(
     }
     let leading_type = (!lld)
         .then(|| {
+            let mut data = false;
             plan.items
                 .iter()
                 .find_map(|item| match item {
-                    ScriptItem::Data { .. } => Some(Some(bald_elf_types::SHT_PROGBITS)),
+                    ScriptItem::Data { .. } => {
+                        data = true;
+                        None
+                    }
+                    // Sorted mergeable strings may still be raw inputs. Their
+                    // recorded type survives the backend's NOTE header choice.
+                    ScriptItem::Input { .. }
+                        if data && outsecs[plan.out_sec].script_input_type() == Some(bald_elf_types::SHT_PROGBITS) =>
+                    {
+                        Some(Some(bald_elf_types::SHT_PROGBITS))
+                    }
                     ScriptItem::Input { .. } | ScriptItem::Commons { size: 1.., .. } => Some(None),
-                    ScriptItem::Synthetic { name } => {
+                    // Merged ordinary inputs keep PROGBITS after a data prefix.
+                    // Synthetic-only hosts retain their earlier orphan contract.
+                    ScriptItem::Merged { .. } if data => Some(Some(bald_elf_types::SHT_PROGBITS)),
+                    ScriptItem::Synthetic { name } if !data => {
                         linker_made.iter().find(|input| input.name == *name && input.size != 0).map(|input| {
                             (input.name == b".note.gnu.build-id" && input.sh_type == bald_elf_types::SHT_NOTE)
                                 .then_some(bald_elf_types::SHT_NOTE)
