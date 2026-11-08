@@ -212,6 +212,12 @@ fn apply_section(
             Err(_) if dwarf && symbol.section_number > 0 => {
                 continue;
             }
+            Err(error) if opts.gnu && prepared.demangle && error.to_string().starts_with("undefined symbol `") => {
+                bail!(
+                    "undefined symbol `{}`",
+                    bald_pe_names::diagnostic_symbol(object.symbol_name(symbol), prepared.i386, true)
+                );
+            }
             target => target?,
         };
         if discarded_local == DiscardedLocal::Ignore

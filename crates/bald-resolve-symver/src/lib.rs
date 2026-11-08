@@ -19,6 +19,8 @@ use bald_version_script::VersionScript;
 const STV_HIDDEN: u8 = 2;
 
 pub struct SymverInputs<'a, 'link> {
+    pub storage: &'link bald_input_storage::LinkStorage,
+    pub lazy_definitions: &'a [&'a [u8]],
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
@@ -52,6 +54,8 @@ pub fn fold_versions<'link>(
 ) -> dynamic_defaults::Pending {
     let mut dynamic_defaults = dynamic_defaults::Pending::default();
     let SymverInputs {
+        storage,
+        lazy_definitions,
         files,
         dsos,
         needed,
@@ -86,6 +90,23 @@ pub fn fold_versions<'link>(
             Some((GlobalId::from_usize_unchecked(index), global.name, at, global.def, global.value, global.rank))
         })
         .partition(|&(_, name, at, ..)| name.get(at + 1) == Some(&b'@'));
+    if lld_duplicates && !lazy_definitions.is_empty() {
+        let mut names = FxHashMap::default();
+        for &name in lazy_definitions {
+            let Some(at) = name.windows(2).position(|p| p == b"@@") else { continue };
+            let Some(id) = lookup_gidx(shards, name_hash_keys, &name[..at]) else { continue };
+            let global = &globals[id.index()];
+            if matches!(global.def, Definition::Section(_)) && !global.name.contains(&b'@') {
+                names.insert(id, (name, at));
+            }
+        }
+        for (id, (name, at)) in names {
+            let name = storage.retain(name.to_vec()).as_slice();
+            let global = &mut globals[id.index()];
+            global.name = name;
+            defaults.push((id, name, at, global.def, global.value, global.rank));
+        }
+    }
     // Build once rather than compare every version with every --defsym.
     let explicit_names: FxHashSet<&[u8]> = if defsyms.is_empty() && defsym_aliases.is_empty() {
         FxHashSet::default()
@@ -183,15 +204,54 @@ pub fn fold_versions<'link>(
         }
         defaults = merged;
     }
+    // GNU decides whether to split the lookup key when the default is read,
+    // before a later strong plain definition can replace the earlier weak one.
+    let mut plain_positions: FxHashMap<GlobalId, usize> = FxHashMap::default();
+    if !lld_duplicates && version_script.is_some() && !defaults.is_empty() {
+        for &(_, name, at, ..) in &defaults {
+            if let Some(id) = lookup_gidx(shards, name_hash_keys, &name[..at])
+                && let Some((file, _)) = order(globals[id.index()].def)
+            {
+                plain_positions.insert(id, file);
+            }
+        }
+        for event in positional_history.iter() {
+            if let PositionalHistory::WeakDefinition { global, file } = *event
+                && let Some(before) = plain_positions.get_mut(&global)
+            {
+                *before = (*before).min(file.index());
+            }
+        }
+    }
+    let mut split_plain = FxHashSet::default();
     // A default-version definition also satisfies unversioned references and
     // explicit requests for that same version. Preserve the definition's own
     // spelling for dynamic version metadata.
     for (canonical, name, at, mut def, mut value, mut rank) in defaults {
+        let plain = lookup_gidx(shards, name_hash_keys, &name[..at]);
+        let split = !lld_duplicates
+            && plain.is_some_and(|index| {
+                let global = &globals[index.index()];
+                let position = plain_positions.get(&index).copied();
+                !same_symbol(global.def, def)
+                    && position.is_some_and(|before| order(def).is_some_and(|after| before < after.0))
+                    && version_script.is_some_and(|script| match script.classify(&name[..at]) {
+                        None => true,
+                        Some(bald_version_script::ExportVersion::Node(node)) => {
+                            script.nodes[node].name() != Some((&name[at + 2..]).into())
+                        }
+                        Some(bald_version_script::ExportVersion::Base) => false,
+                    })
+            });
+        if split && let Some(index) = plain {
+            split_plain.insert(index);
+        }
         let prior_default = default_of.get(&name[..at]).copied();
-        if prior_default.is_none_or(|(_, prior_rank)| rank > prior_rank) {
+        if !split && prior_default.is_none_or(|(_, prior_rank)| rank > prior_rank) {
             default_of.insert(&name[..at], (name, rank));
         }
-        if rank == RANK_STRONG
+        if !split
+            && rank == RANK_STRONG
             && let Some((other, RANK_STRONG)) = prior_default
             && !allow_multiple_definitions
         {
@@ -209,7 +269,6 @@ pub fn fold_versions<'link>(
         }
         let mut versioned = name.to_vec();
         versioned.remove(at);
-        let plain = lookup_gidx(shards, name_hash_keys, &name[..at]);
         let explicit = lookup_gidx(shards, name_hash_keys, &versioned);
         let earlier_weak_winner = prior_default
             .filter(|&(_, winner_rank)| !lld_duplicates && rank != RANK_STRONG && winner_rank == RANK_STRONG)
@@ -277,7 +336,7 @@ pub fn fold_versions<'link>(
                     && matches!(globals[index.index()].def, Definition::Section(_))
                     && matches!(def, Definition::Section(_))
                     && version_script.is_some_and(|script| {
-                        script.nodes.iter().any(|node| node.name().is_some_and(|version| version == &name[at + 2..]))
+                        script.classify_versioned(&name[..at], &name[at + 2..], false).flatten().is_some()
                     })
             })
         };
@@ -310,20 +369,7 @@ pub fn fold_versions<'link>(
             }
             // GNU installs a later default version independently when the
             // earlier regular name belongs to another script scope.
-            if !lld_duplicates
-                && alias.len() == at
-                && let Some(index) = plain
-                && matches!(globals[index.index()].def, Definition::Section(_))
-                && !same_symbol(globals[index.index()].def, def)
-                && order(globals[index.index()].def) < order(def)
-                && version_script.is_some_and(|script| match script.classify(alias) {
-                    None => true,
-                    Some(bald_version_script::ExportVersion::Node(node)) => {
-                        script.nodes[node].name() != Some((&name[at + 2..]).into())
-                    }
-                    Some(bald_version_script::ExportVersion::Base) => false,
-                })
-            {
+            if split && alias.len() == at {
                 continue;
             }
             let found = if alias.len() == at { plain } else { explicit };
@@ -455,6 +501,7 @@ pub fn fold_versions<'link>(
             global.rank = rank;
             global.version_alias = index != canonical;
         } else if !lld_duplicates
+            && !split_plain.contains(&index)
             && version_script.is_some_and(|script| {
                 script
                     .exact_global_node(base)
@@ -603,7 +650,12 @@ impl Aliases {
                 == files[second.file.index()].sym_real_section(second.sym.index())
             && files[first.file.index()].symbols[first.sym.index()].st_value
                 == files[second.file.index()].symbols[second.sym.index()].st_value;
-        if a.rank == RANK_STRONG && b.rank == RANK_STRONG && !same && !allow_multiple {
+        if a.rank == RANK_STRONG
+            && b.rank == RANK_STRONG
+            && !same
+            && !allow_multiple
+            && !(lld_duplicates && first.file == second.file)
+        {
             bald_args_diagnostics::report_duplicate(
                 duplicate_warnings,
                 errors,

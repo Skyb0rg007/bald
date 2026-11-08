@@ -46,6 +46,20 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     .map(|ifunc| ifunc_slot(&site, ifunc))
     .transpose()?;
     let imported = || layout.tls_loader_bound(obj, resolution, target);
+    if matches!(rtype, R_386_GOT32 | R_386_GOT32X)
+        && !layout.lld
+        && !imported()
+        && ifunc.is_none()
+        && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0
+        && bald_elf_i386::got32_relaxable(dst, rela.r_offset)
+    {
+        dst[offset - 2] = 0x8d;
+        let value = site.symbol.wrapping_add(site.addend).wrapping_sub(layout.got_base as i64) as u32;
+        dst.get_mut(offset..offset + 4)
+            .ok_or_else(|| err("has out-of-bounds offset"))?
+            .copy_from_slice(&value.to_le_bytes());
+        return Ok(());
+    }
     let tls_slot = |kind, policy| -> Result<u64> {
         let key = bald_reloc::got_target(obj, resolution, target)?;
         Ok(layout.got_addr.wrapping_add(layout.got.tls_offset(key, kind, site.addend, policy)?))

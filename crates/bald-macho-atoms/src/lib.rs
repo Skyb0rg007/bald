@@ -232,6 +232,12 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
                     && !(sec.is_zerofill() && sec.size > i32::MAX as u64)
                     && !matches!(sec.sect_type(), 0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS))
                 || (keep_lsda && sec.segname == "__TEXT" && sec.sectname == "__gcc_except_tab")
+                // A malformed field crossing a descriptor boundary is valid
+                // at section scope. Keep that scope when atomizing TLV data.
+                || (sec.sect_type() == bald_macho_types::S_THREAD_LOCAL_VARIABLES
+                    && sec.relocs.iter().any(|r| {
+                        r.r_address as usize % 24 + r.field_width() > 24
+                    }))
         })
         .collect();
     if keep_lsda {

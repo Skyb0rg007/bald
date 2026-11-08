@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-gc-state = { path = "../bald-gc-state" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 rayon.workspace = true
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }

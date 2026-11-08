@@ -1,10 +1,8 @@
-//! Fragment GC is decided during binning, after the ordinary section report.
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::FragMap;
 use std::io::Write;
-
 pub fn merge_sections(
     args: &LinkArgs<'_, '_>,
     files: &[FileRef<'_>],

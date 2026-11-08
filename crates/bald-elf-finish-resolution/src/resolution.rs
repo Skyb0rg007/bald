@@ -15,6 +15,7 @@ pub struct ResolveOptions<'a> {
     pub lto_undefined: &'a [bald_script_name::Name],
     pub lto_ir: Option<&'a bald_lto_abi::IrFacts>,
     pub lazy_definitions: &'a [&'a [u8]],
+    pub lazy_default_versions: &'a [&'a [u8]],
     pub shared: bool,
     pub pic: bool,
     pub relocatable: bool,
@@ -185,6 +186,7 @@ pub fn run<'link>(
             bald_resolve_run::ResolveInputs {
                 storage: input_context.storage(),
                 lazy_definitions: resolve.lazy_definitions,
+                lazy_default_versions: resolve.lazy_default_versions,
                 files,
                 discarded: &discarded,
                 dsos,
@@ -479,6 +481,8 @@ pub fn run<'link>(
     if late_constraints {
         bald_script_rejected::prepare_common(&mut resolution);
     }
+    let common_owners = (gc.print_collected_sections && gc.enabled && resolution.has_common)
+        .then(|| bald_layout_common_storage::owners(files, &resolution));
     if gc.enabled && resolution.has_common {
         bald_elf_common_policy::collect(
             files,
@@ -571,7 +575,26 @@ pub fn run<'link>(
             Some(file) => Box::new(std::io::BufWriter::new(file)),
             None => Box::new(std::io::stdout().lock()),
         };
-        bald_gc_state::report::collected_sections(files, &before, &discarded, &mut writer)?;
+        bald_gc_state::report::collected_sections(files, &before, &discarded, !gc.lld, &mut writer)?;
+        if let Some(owners) = common_owners {
+            let mut collected: Vec<_> = owners
+                .into_iter()
+                .filter(|(id, _)| {
+                    matches!(resolution.globals[id.index()].def, bald_resolve_types::Definition::DiscardedCommon { .. })
+                })
+                .map(|(_, owner)| owner)
+                .collect();
+            collected.sort_unstable_by_key(|owner| (owner.file.index(), owner.sym.index()));
+            let mut previous = None;
+            for owner in collected {
+                if gc.lld || previous != Some(owner.file) {
+                    let file = files[owner.file.index()];
+                    use std::io::Write as _;
+                    writeln!(writer, "bald: removing unused section 'COMMON' in file '{}'", file.name)?;
+                    previous = Some(owner.file);
+                }
+            }
+        }
         writer.flush()?;
     }
     if let Some(script) = resolve.script {

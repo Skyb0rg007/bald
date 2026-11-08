@@ -202,13 +202,13 @@ pub fn apply_with_mode<const BE: bool>(
     match rtype {
         R_AARCH64_ABS64 => put64::<BE>(&mut dst[off..], sa as u64),
         R_AARCH64_ABS32 => {
-            if sa < i32::MIN as i64 || sa > u32::MAX as i64 {
+            if sa < if lld { i32::MIN as i64 } else { 0 } || sa > u32::MAX as i64 {
                 return Err(err("out of range for ABS32"));
             }
             put32::<BE>(&mut dst[off..], sa as u32);
         }
         R_AARCH64_ABS16 => {
-            if sa < i16::MIN as i64 || sa > u16::MAX as i64 {
+            if sa < if lld { i16::MIN as i64 } else { 0 } || sa > u16::MAX as i64 {
                 return Err(err("out of range for ABS16"));
             }
             put16::<BE>(&mut dst[off..], sa as u16);

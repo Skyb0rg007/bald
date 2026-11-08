@@ -83,7 +83,8 @@ fn parse_riscv_attributes(data: &[u8], big: bool, lld: bool) -> Result<ParsedRis
             }
             while pos < subsection_end {
                 let tag = read_uleb(data, &mut pos, subsection_end)?;
-                if lld && tag == 16 {
+                // LLVM's parser stops at a tag below 32 it does not know.
+                if lld && tag < 32 && !matches!(tag, 4 | 5 | 6 | 8 | 10 | 12 | 14) {
                     parsed.unknown = Some(tag);
                     break;
                 }
@@ -232,11 +233,8 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
             })
             .or_insert(version);
     }
-    for (register_ext, inx_ext) in [("f", "zfinx"), ("d", "zdinx"), ("q", "zqinx"), ("h", "zhinx")] {
-        if extensions.contains_key(register_ext) && extensions.contains_key(inx_ext) {
-            return Err(msg(format!("conflicting RISC-V extensions {register_ext} and {inx_ext}")));
-        }
-    }
+    // Neither GNU ld nor ld.lld checks the merged string for conflicts here:
+    // GNU checks each input alone, ld.lld the final string (`lld_output_arch`).
     Ok(format_arch(xlen, base, &base_version, extensions))
 }
 fn format_arch(
@@ -381,12 +379,18 @@ fn merge_riscv_attribute(
     merged.insert(tag, result);
     Ok(())
 }
-fn encode_riscv_attributes(attributes: &BTreeMap<u64, RiscvAttributeValue>, big: bool) -> Result<Vec<u8>> {
+fn encode_riscv_attributes(attributes: &BTreeMap<u64, RiscvAttributeValue>, big: bool, lld: bool) -> Result<Vec<u8>> {
     let word = |v: u32| {
         if big { v.to_be_bytes() } else { v.to_le_bytes() }
     };
     let mut payload = Vec::new();
-    for (&tag, value) in attributes {
+    let mut ordered: Vec<_> = attributes.iter().collect();
+    if lld {
+        // ld.lld writes its integer attributes first, in the order of its
+        // 64-bucket DenseMap (hash tag * 37), then the strings.
+        ordered.sort_by_key(|&(&tag, value)| (matches!(value, RiscvAttributeValue::String(_)), (tag * 37) & 63, tag));
+    }
+    for (&tag, value) in ordered {
         push_uleb(&mut payload, tag);
         match value {
             RiscvAttributeValue::Integer(value) => push_uleb(&mut payload, *value),
@@ -510,7 +514,7 @@ pub fn merge_riscv_attributes(
     }
     // Neither linker writes a zero privileged-spec version tag.
     attributes.retain(|tag, value| !matches!(tag, 8 | 10 | 12) || *value != RiscvAttributeValue::Integer(0));
-    encode_riscv_attributes(&attributes, big)
+    encode_riscv_attributes(&attributes, big, lld)
 }
 /// AND-merged properties: guarantees that must hold for every input object
 /// (e.g. GNU_PROPERTY_X86_FEATURE_1_AND's IBT/SHSTK bits).
@@ -570,7 +574,7 @@ mod tests {
     #[test]
     fn foreign_vendor_blocks_are_dropped_even_when_they_conflict() {
         for big in [false, true] {
-            let base = super::encode_riscv_attributes(&BTreeMap::new(), big).unwrap();
+            let base = super::encode_riscv_attributes(&BTreeMap::new(), big, false).unwrap();
             let mut bytes = base.clone();
             for value in [1, 2] {
                 let length = 10u32;
@@ -579,7 +583,7 @@ mod tests {
                 bytes.extend_from_slice(&[4, value]);
             }
             let parsed = super::parse_riscv_attributes(&bytes, big, false).unwrap();
-            assert_eq!(super::encode_riscv_attributes(&parsed.file, big).unwrap(), base);
+            assert_eq!(super::encode_riscv_attributes(&parsed.file, big, false).unwrap(), base);
             bytes.pop();
             assert!(super::parse_riscv_attributes(&bytes, big, false).is_err());
         }

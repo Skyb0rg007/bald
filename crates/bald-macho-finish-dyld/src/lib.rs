@@ -276,9 +276,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             }));
         }
         if chained && !imported_weak_defs.is_empty() {
-            for bind in binds.iter_mut().filter(|bind| {
-                imported_weak(bind) && bind.dylib_ordinal.raw() != i64::from(BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
-            }) {
+            for bind in binds.iter_mut().filter(|bind| imported_weak(bind)) {
                 bind.dylib_ordinal = DylibOrdinal::from_raw(i64::from(BIND_SPECIAL_DYLIB_WEAK_LOOKUP));
             }
         }

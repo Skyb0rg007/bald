@@ -20,6 +20,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub storage: &'link LinkStorage,
     pub lazy_definitions: &'a [&'a [u8]],
+    pub lazy_default_versions: &'a [&'a [u8]],
     pub files: &'a [FileRef<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
@@ -316,6 +317,7 @@ pub fn resolve_finish<'link>(
         script_layout,
         script_reads,
         lazy_definitions,
+        lazy_default_versions,
         phys_start_stop,
         version_script,
         wrap,
@@ -397,7 +399,8 @@ pub fn resolve_finish<'link>(
     let may_version = !defsyms.is_empty()
         || !just_symbols.0.is_empty()
         || !script_symbols.is_empty()
-        || files.iter().any(|file| file.versioned_globals);
+        || files.iter().any(|file| file.versioned_globals)
+        || symbols.ld_lld && !lazy_default_versions.is_empty();
     let injected = bald_resolve_defsym::explicit::inject(
         &mut shards,
         &mut globals,
@@ -465,6 +468,8 @@ pub fn resolve_finish<'link>(
             &mut globals,
             &mut file_globals,
             bald_resolve_symver::SymverInputs {
+                storage,
+                lazy_definitions: lazy_default_versions,
                 dsos,
                 needed,
                 duplicate_warnings: noinhibit_exec.then_some(diagnostics),

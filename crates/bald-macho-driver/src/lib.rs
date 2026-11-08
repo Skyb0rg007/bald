@@ -517,6 +517,14 @@ fn link_inner(
         dylibs.iter().flat_map(|d| d.exports.iter().map(Vec::as_slice)),
     )?;
     let page = Arch::from_cputype(target_cputype).map_or(0x4000, Arch::page);
+    if let Some(size) = macho_args.stack_size {
+        anyhow::ensure!(!shared && !macho_args.bundle, "-stack_size requires an executable output");
+        anyhow::ensure!(size % page == 0, "-stack_size must be a multiple of segment alignment");
+        anyhow::ensure!(
+            target_cputype != bald_macho_types::CPU_TYPE_ARM64 || size <= 512 * 1024 * 1024,
+            "-stack_size exceeds the arm64 limit of 512MB"
+        );
+    }
     let pagezero_size = macho_args.pagezero_size.map(|size| {
         // ld64 rounds down; a sub-page request removes __PAGEZERO entirely.
         let aligned = size & !(page - 1);

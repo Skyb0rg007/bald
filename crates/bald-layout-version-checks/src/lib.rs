@@ -145,6 +145,9 @@ pub fn check(
     // unversioned bases) are only indexed, in parallel, on the first lookup.
     let lazy = std::cell::OnceCell::new();
     let lazy_definition = |name: &[u8]| {
+        if script.lld && resolution.lookup(name).is_some_and(|g| matches!(g.def, Definition::Dynamic { .. })) {
+            return LazyDefinition::Absent;
+        }
         if expected.contains(name) {
             return answer(name);
         }

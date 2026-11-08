@@ -4,8 +4,8 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
-    IMAGE_FILE_MACHINE_ARM64, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_EXECUTE,
-    IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
+    IMAGE_FILE_MACHINE_ARM64, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE,
+    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
 };
 use bald_pe_range_thunks::RangeThunks;
 use bald_pe_section_plan::SectionPlan;
@@ -329,23 +329,34 @@ pub fn output_order_with_text(outsecs: &[OutSec], text: Option<OutputSectionId>)
         .filter(|_| !outsecs.iter().any(|section| section.name == b".text"));
     let order_key = |name: &[u8]| match name {
         b".text" => 0,
-        b".rdata" | b".edata" | b".cvinfo" | b".buildid" => 1,
-        b".pdata" | b".xdata" => 2,
-        b".bss" => 4,
-        // Resource editors may grow .rsrc in place. Keep all mapped
-        // contributions before it, then the discardable relocation/debug tail.
-        b".rsrc" => 5,
-        b".reloc" => 6,
-        name if name.starts_with(b".debug_") => 7,
-        _ => 3,
+        b".bss" => 1,
+        b".rdata" | b".cvinfo" => 2,
+        b".buildid" => 3,
+        b".data" => 4,
+        b".pdata" => 5,
+        b".idata" => 6,
+        b".edata" => 7,
+        b".didat" => 8,
+        b".rsrc" => 9,
+        b".reloc" => 10,
+        b".ctors" => 11,
+        b".dtors" => 12,
+        _ => 13,
     };
     let mut order: Vec<_> = (0..outsecs.len())
         .map(OutputSectionId::from_usize_unchecked)
         .filter(|&index| outsecs[index.index()].size > 0)
         .collect();
     order.sort_by_key(|&index| {
-        let name = &outsecs[index.index()].name;
-        (if renamed_text == Some(index) { 0 } else { order_key(name) }, dwarf_rank(name), index)
+        let section = &outsecs[index.index()];
+        let name = &section.name;
+        (
+            section.chars & IMAGE_SCN_MEM_DISCARDABLE != 0,
+            name.as_slice() == b".rsrc",
+            if renamed_text == Some(index) { 0 } else { order_key(name) },
+            name.as_slice(),
+            index,
+        )
     });
     order
 }

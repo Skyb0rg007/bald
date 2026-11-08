@@ -125,7 +125,9 @@ impl<'table> QueueEntry<'table> {
     #[inline]
     pub fn settled(&self, lazy: &LazyTable) -> bool {
         let state = self.definition_state(lazy);
-        self.blocked || ((self.after_provider || self.expression) && state.is_defined())
+        self.blocked
+            || lazy.default_blocked(self.entry, self.target())
+            || ((self.after_provider || self.expression) && state.is_defined())
     }
 }
 

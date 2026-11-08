@@ -505,7 +505,13 @@ pub fn add_defsym_assignments(
             hidden: false,
         })
         .collect();
-    Ok(append_assignments(sections, assigns))
+    let synthetic = append_assignments(sections, assigns);
+    if lld && let Some(sections) = sections {
+        for (name, _) in exprs {
+            sections.cli_defined.insert(name.as_bytes());
+        }
+    }
+    Ok(synthetic)
 }
 /// Apply input scripts' ENTRY, EXTERN and assignment directives to link options.
 /// A plain GROUP script, such as libc.so, costs no copy.

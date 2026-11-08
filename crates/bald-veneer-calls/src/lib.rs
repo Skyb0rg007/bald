@@ -3,7 +3,7 @@
 
 use bald_elf_arm::branch::{ThunkTarget, is_thunk_reloc, place_state, thunk_target};
 use bald_elf_arm::{R_ARM_CALL, R_ARM_JUMP24, R_ARM_PC24, R_ARM_PLT32};
-use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, SHF_EXECINSTR};
+use bald_elf_types::{R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_PLT32, SHF_EXECINSTR};
 use bald_got_types::{GotEntry, GotTarget};
 use bald_id::NonMaxU32;
 use bald_input_types::{FileRef, SymbolId, SymbolValue};
@@ -313,10 +313,11 @@ pub fn file_calls(
                     let sym = SymbolId::from_u32(rela.sym()).index();
                     let site = sec_addr + rela.r_offset;
                     let Some(arm) = layout.arm else {
-                        if !matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26) {
+                        let plt32 = layout.lld && rela.rtype() == R_AARCH64_PLT32;
+                        if !matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26) && !plt32 {
                             continue;
                         }
-                        let Some(target) = aarch64_target(layout, obj, file_idx, shndx, sym, rela.r_addend) else {
+                        let Some(target) = aarch64_target_raw(layout, obj, file_idx, shndx, sym, rela.r_addend) else {
                             continue;
                         };
                         let origin = (u32::try_from(shndx).ok())
@@ -329,6 +330,8 @@ pub fn file_calls(
                                 sym,
                                 addend,
                             });
+                        let (target, origin) =
+                            if plt32 { (target, Origin::UNKNOWN_AARCH64_PLT32) } else { (target & !3, origin) };
                         calls(Call { index: 0, out_sec, site, target, origin });
                         continue;
                     };
@@ -479,12 +482,23 @@ pub fn aarch64_target(
     sym: usize,
     addend: i64,
 ) -> Option<u64> {
+    aarch64_target_raw(layout, obj, file_idx, section, sym, addend).map(|target| target & !3)
+}
+
+fn aarch64_target_raw(
+    layout: VeneerLayout<'_, '_>,
+    obj: &FileRef,
+    file_idx: usize,
+    section: usize,
+    sym: usize,
+    addend: i64,
+) -> Option<u64> {
     if let Some(shared_plt) = layout.shared_plt
         && sym >= obj.first_global
         && symbol_value(layout, obj, file_idx, sym).is_some()
         && let Some(entry) = shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
     {
-        return Some(entry.wrapping_add_signed(addend) & !3);
+        return Some(entry.wrapping_add_signed(addend));
     }
     let value = symbol_value(layout, obj, file_idx, sym)?;
     if value == 0
@@ -493,7 +507,7 @@ pub fn aarch64_target(
         && let Some(weak_plt) = layout.weak_plt
         && let Some(entry) = weak_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
     {
-        return Some(entry.wrapping_add_signed(addend) & !3);
+        return Some(entry.wrapping_add_signed(addend));
     }
     // Unbound weak branches become NOPs; ignored strong LLD branches
     // target the next instruction. Neither needs a range thunk.
@@ -507,5 +521,5 @@ pub fn aarch64_target(
     {
         return None;
     }
-    Some(value.wrapping_add_signed(addend) & !3)
+    Some(value.wrapping_add_signed(addend))
 }

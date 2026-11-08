@@ -785,8 +785,11 @@ dependencies = [
  "bald-binary-write",
  "bald-elf-arm",
  "bald-error",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-attrs",
+ "tempfile",
 ]
 
 [[package]]
@@ -2393,6 +2396,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
+ "bald-layout-types",
  "bald-resolve-types",
  "bald-script-sections",
  "rustc-hash",
@@ -2993,6 +2997,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-types",
+ "bald-gc-state",
  "bald-input-cache-notes",
  "bald-input-file-name",
  "bald-input-origin",
@@ -3386,12 +3391,15 @@ dependencies = [
  "bald-elf-types",
  "bald-gc-edges",
  "bald-gc-pre",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-layout-merge-types",
  "bald-parallel-write",
  "bald-rayon",
  "bald-resolve-types",
+ "tempfile",
 ]
 
 [[package]]
@@ -4201,8 +4209,10 @@ dependencies = [
  "bald-input-io",
  "bald-input-name",
  "bald-input-note",
+ "bald-input-origin",
  "bald-input-snapshots",
  "bald-input-storage",
+ "bald-input-types",
  "bald-memory-advice",
  "bald-performance-policy",
  "bald-rayon",
@@ -5081,9 +5091,12 @@ dependencies = [
  "bald-binary-write",
  "bald-elf-types",
  "bald-error",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-records",
  "bald-riscv-isa-implications",
+ "tempfile",
 ]
 
 [[package]]
@@ -6700,6 +6713,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-address-domains",
+ "bald-arithmetic",
  "bald-elf-types",
  "bald-error",
  "bald-layout-builtin-segments",
@@ -7094,6 +7108,7 @@ dependencies = [
  "bald-llvm-irsymtab",
  "bald-lto",
  "bald-lto-abi",
+ "bald-lto-assembly",
  "bald-lto-comdat",
  "bald-lto-extraction-history",
  "bald-lto-index",
@@ -8943,6 +8958,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-link-synthetics",
  "bald-macho-names",
+ "tempfile",
 ]
 
 [[package]]
@@ -9419,6 +9435,8 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-live-state",
+ "bald-symbol-pattern",
+ "tempfile",
 ]
 
 [[package]]
@@ -12322,6 +12340,7 @@ dependencies = [
  "bald-pe-incr-ordered-state",
  "bald-pe-incr-pseudo-state",
  "bald-pe-incr-refs",
+ "bald-pe-names",
  "bald-pe-range-thunks",
  "bald-pe-relocation-routing",
  "bald-pe-resolve-target",
@@ -13388,6 +13407,7 @@ dependencies = [
 name = "bald-pe-names"
 version = "1.0.0"
 dependencies = [
+ "bald-demangle",
  "bald-name-table",
  "bald-rayon",
  "hashbrown 0.15.5",
@@ -13809,6 +13829,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-image-layout",
+ "bald-pe-names",
  "bald-pe-resolve-target",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -14161,8 +14182,11 @@ name = "bald-ppc32-attributes"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-attrs",
+ "tempfile",
 ]
 
 [[package]]
@@ -15422,6 +15446,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
+ "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
  "bald-resolve-types",

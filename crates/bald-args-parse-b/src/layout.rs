@@ -100,11 +100,15 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if state.optimization.memtag.long_option(s, || next(s))? => {}
         "--execute-only" => state.optimization.execute_only = true,
         "--no-execute-only" => state.optimization.execute_only = false,
-        "--save-temps" | "-plugin-save-temps" | "--plugin-save-temps" => state.diagnostics.save_temps = true,
+        "--save-temps" | "-plugin-save-temps" | "--plugin-save-temps" => {
+            state.diagnostics.save_temps = true;
+            state.elf_link.plugin_opts.push("bald-save-temps=all".to_owned());
+        }
         s if state.common.lld && s.starts_with("--save-temps=") => {
             let stage = &s["--save-temps=".len()..];
             bald_args_values::check_save_temps_stage(stage)?;
             state.diagnostics.save_temps = true;
+            state.elf_link.plugin_opts.push(format!("bald-save-temps={stage}"));
         }
         _ => return Ok(false),
     }

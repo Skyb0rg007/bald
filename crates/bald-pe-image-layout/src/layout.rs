@@ -95,9 +95,17 @@ fn place_sections_impl<const EXPLICIT: bool>(
     ids: &[(bald_pe_write_types::OutputSectionId, u64)],
     image_base: u64,
 ) -> Result<ImageLayout> {
-    let nsec_hint = prepared
-        .order
-        .len()
+    // LLD sizes headers before removing sections holding only empty chunks.
+    // Merged shadows have already joined their destination and do not count.
+    let section_count = if prepared.gnu_ld {
+        prepared.order.len()
+    } else {
+        (0..prepared.outsecs.len())
+            .map(OutputSectionId::from_usize_unchecked)
+            .filter(|&id| prepared.canonical(id) == id)
+            .count()
+    };
+    let nsec_hint = section_count
         .checked_add(if prepared.reserves.is_empty() { 1 } else { 6 })
         .context("PE section count overflows usize")?;
     let section_headers = u64::try_from(nsec_hint)

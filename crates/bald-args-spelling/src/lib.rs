@@ -580,6 +580,15 @@ pub fn gnu_abbreviation_iter<'a>(
     arg: &str,
     extras: impl Iterator<Item = &'a str> + Clone,
 ) -> Result<Option<String>, String> {
+    gnu_abbreviation_target(arg, extras, false)
+}
+
+/// RISC-V's emulation-only options participate only in its prefix table.
+pub fn gnu_abbreviation_target<'a>(
+    arg: &str,
+    extras: impl Iterator<Item = &'a str> + Clone,
+    riscv: bool,
+) -> Result<Option<String>, String> {
     let Some(rest) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
         return Ok(None);
     };
@@ -603,7 +612,8 @@ pub fn gnu_abbreviation_iter<'a>(
                 }
                 let start = usize::from(start);
                 let full = &GNU_OPTION_NAMES[start..start + usize::from(len)];
-                full.starts_with(name).then_some((full, usize::from(identity)))
+                (full.starts_with(name) && (riscv || !matches!(full, "relax-gp" | "no-relax-gp")))
+                    .then_some((full, usize::from(identity)))
             })
             .chain(extras.clone().enumerate().filter_map(|(index, full)| {
                 if second || !full.starts_with(name) {

@@ -44,6 +44,7 @@ fn inert(rtype: u32) -> bool {
     matches!(
         rtype,
         R_LARCH_PCADD_LO12
+            | R_LARCH_GOT_PC_LO12
             | R_LARCH_GOT_PCADD_LO12
             | R_LARCH_TLS_IE_PCADD_LO12
             | R_LARCH_TLS_LD_PCADD_LO12
@@ -409,7 +410,6 @@ impl RelocScan for LoongArch<'_> {
             R_LARCH_GOT_PCADD_HI20
             | R_LARCH_GOT_PC_HI20
             | R_LARCH_GOT_HI20
-            | R_LARCH_GOT_PC_LO12
             | R_LARCH_GOT64_PC_LO20
             | R_LARCH_GOT64_PC_HI12
             | R_LARCH_GOT_LO12

@@ -10,7 +10,7 @@ use bald_elf_types::{
     R_386_TLS_LDO_32, R_386_TLS_LE, R_386_TLS_LE_32, SHF_EXECINSTR, SHF_WRITE,
 };
 use bald_got_types::GotEntry;
-use bald_input_types::{FileId, GlobalId, ObjectFile};
+use bald_input_types::{FileId, FileRef, GlobalId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
@@ -31,10 +31,10 @@ pub fn scan_file_i386(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    scan_file(&mut I386, &context.common, file_idx, obj, placements)
+    scan_file(&mut I386(context.files), &context.common, file_idx, obj, placements)
 }
 
-struct I386;
+struct I386<'a>(&'a [FileRef<'a>]);
 
 /// The refusal for an `R_386_16`/`R_386_8` in PIC output, out of line so
 /// the scan loop keeps its `Site` in registers.
@@ -95,7 +95,7 @@ fn pc32_import(s: Site<'_>, global: GlobalId, writable: bool) -> Pc32 {
     }
 }
 
-impl RelocScan for I386 {
+impl RelocScan for I386<'_> {
     type Class = u32;
     /// Whether the section is writable: an absolute word there to an
     /// import stays a symbolic dynamic relocation (and in any section under
@@ -242,6 +242,26 @@ impl RelocScan for I386 {
                     out.relaxed_imports.push(global);
                 }
             }
+            R_386_GOTOFF
+                if !s.cx.common.lld
+                    && s.gidx().is_some_and(|g| {
+                        let global = &s.cx.common.resolution.globals[g.index()];
+                        match global.def {
+                            bald_resolve_types::Definition::Section(origin) => {
+                                !shared
+                                    || global.visibility() != 3
+                                    || self.0[origin.file.index()].symbols[origin.sym.index()].sym_type()
+                                        != bald_elf_types::STT_FUNC
+                            }
+                            bald_resolve_types::Definition::Common { .. } => true,
+                            bald_resolve_types::Definition::WeakUndef => !shared,
+                            bald_resolve_types::Definition::Absolute { .. }
+                            | bald_resolve_types::Definition::LinkerDefined
+                            | bald_resolve_types::Definition::DeferredUndef
+                            | bald_resolve_types::Definition::Dynamic { .. }
+                            | bald_resolve_types::Definition::DiscardedCommon { .. } => false,
+                        }
+                    }) => {}
             R_386_PC16 | R_386_PC8 | R_386_GOTOFF => {
                 out.pc_relative(s, bald_elf_i386::rtype_name)?;
             }
@@ -323,6 +343,14 @@ impl RelocScan for I386 {
                 }
                 // This image's GNU PIC IFUNC uses its existing resolver slot,
                 // even when its data-word binding remains interposable.
+                if !s.cx.common.lld
+                    && s.alloc
+                    && s.interposable().is_none()
+                    && ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target()).is_none()
+                    && bald_elf_i386::got32_relaxable(s.section_bytes()?, s.rela.r_offset)
+                {
+                    return Ok(0);
+                }
                 if s.cx.common.lld
                     || !s.cx.common.pic
                     || !s.alloc

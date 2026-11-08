@@ -283,6 +283,14 @@ pub fn write_symbols<'link>(
                     g.value.resolved_value()
                 };
                 let mut info = g.defined_info(plain_binding(sym.st_info, layout.gnu_unique));
+                if !layout.lld
+                    && let Some(&(kind, original_size)) = dynamic.dynsym_undef_overrides.get(&gidx)
+                {
+                    info = (info & 0xf0) | kind;
+                    if sym.st_size == 0 {
+                        size = original_size;
+                    }
+                }
                 // An IFUNC this module binds itself exports the address its
                 // own references use — its `.iplt` stub, which another
                 // module calls as a function. ELFv1

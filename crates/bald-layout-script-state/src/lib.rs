@@ -57,7 +57,7 @@ pub enum ObjSym {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ObjSym>() == 32);
 impl ObjSym {
-    fn value(&self, outsecs: &[OutputSection]) -> Option<u64> {
+    pub fn value(&self, outsecs: &[OutputSection]) -> Option<u64> {
         Some(match *self {
             ObjSym::DefinedOnly => return None,
             ObjSym::Abs(v) | ObjSym::Undefined(v) => v,
@@ -190,10 +190,11 @@ impl LayoutEnv<'_> {
         if !self.sc.lld || self.empty.memory_cursor.is_some() {
             return self.region(name).map(|(start, length)| if origin { start } else { length });
         }
-        bald_script_memory::field_at(
+        bald_script_memory::field_at_runtime(
             self.sc,
             self.page,
             self.dot,
+            self.headers_size,
             name,
             origin,
             &|name| {
@@ -204,7 +205,7 @@ impl LayoutEnv<'_> {
                         assignment: self.assignment,
                     }
                     .value(name, || match self.objsyms.get(name) {
-                        Some(ObjSym::Abs(value)) => Some(*value),
+                        Some(symbol) => symbol.value(self.outsecs),
                         _ => None,
                     })
                 })
@@ -301,14 +302,7 @@ impl BaseEnv for LayoutEnv<'_> {
             {
                 return false;
             }
-            return value
-                || !self.sc.lld
-                    && (self.syms.contains_key(name)
-                        || self.body.contains_key(name)
-                        || self
-                            .objsyms
-                            .get(name)
-                            .is_some_and(|symbol| !matches!(symbol, ObjSym::Bound(_) | ObjSym::Undefined(_))));
+            return value || !self.sc.lld && (self.syms.contains_key(name) || self.body.contains_key(name));
         }
         self.sc.cli_defined.contains(self.sc.lld, name)
             || self.body.contains_key(name)

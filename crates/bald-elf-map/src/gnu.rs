@@ -1,5 +1,5 @@
 //! GNU ld's map rows, consumed by firmware memory and image-size tools.
-use crate::{MapLayout, symtab_value};
+use crate::{MapLayout, contribution, extra_symbols, symtab_value};
 use bald_elf_types::{EM_ARM, STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_resolve_types::{Definition, Resolution};
@@ -32,9 +32,10 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
     // every input for every output section merely to print their ownership.
     let mut inputs = vec![Vec::new(); layout.outsecs.len()];
     for (fi, placements) in layout.placements.iter().enumerate() {
-        for (si, placement) in placements.iter().enumerate() {
-            if let Some(section) = placement.out_sec.output_section() {
-                inputs[section.index()].push(InputSectionId::from_usize_unchecked(fi, si));
+        for (si, _) in placements.iter().enumerate() {
+            let id = InputSectionId::from_usize_unchecked(fi, si);
+            if let Some((section, _, _)) = contribution(files, layout, id) {
+                inputs[section.index()].push(id);
             }
         }
     }
@@ -46,9 +47,11 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
         let Some(section) = files[origin.file.index()].sym_real_section(origin.sym.index()) else {
             continue;
         };
-        let Some(output) = layout.placements[origin.file.index()][section.index()].out_sec.output_section() else {
-            continue;
-        };
+        let id = InputSectionId::new(origin.file, section);
+        let output = contribution(files, layout, id)
+            .map(|v| v.0)
+            .or_else(|| layout.placements[origin.file.index()][section.index()].out_sec.output_section());
+        let Some(output) = output else { continue };
         let mut address = symtab_value(files, layout, global);
         if files[origin.file.index()].e_machine == EM_ARM
             && matches!(files[origin.file.index()].symbols[origin.sym.index()].sym_type(), STT_FUNC | STT_GNU_IFUNC)
@@ -62,6 +65,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
     for list in &mut symbols {
         list.sort_unstable();
     }
+    let extras = extra_symbols(files, resolution, layout);
     for &id in layout.order {
         let section = &layout.outsecs[id];
         let name = String::from_utf8_lossy(&section.name);
@@ -80,7 +84,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             let fi = input.file().index();
             let si = input.section().index();
             let object = files[fi];
-            let placement = &layout.placements[fi][si];
+            let (_, offset, size) = contribution(files, layout, input).expect("grouped contribution");
             let name = String::from_utf8_lossy(object.section_name(&object.sections[si]));
             if name.len() > 14 {
                 let _ = writeln!(out, " {name}");
@@ -88,8 +92,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             } else {
                 let _ = write!(out, " {name:<14} ");
             }
-            let size = object.section_geometry(si).0 - layout.deletions.map_or(0, |d| d.total(input));
-            let _ = write!(out, "{:#0width$x} {:#10x} ", section.addr + placement.offset, size);
+            let _ = write!(out, "{:#0width$x} {:#10x} ", section.addr + offset, size);
             object.origin.source(object.name).with_gnu_display_bytes(|name| out.extend_from_slice(name));
             out.push(b'\n');
         }
@@ -97,12 +100,27 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             let _ =
                 writeln!(out, "                {address:#0width$x}                {}", String::from_utf8_lossy(name));
         }
+        for extra in extras.iter().filter(|extra| extra.output == id) {
+            let _ = writeln!(
+                out,
+                " {:14} {:#0width$x} {:#10x} <internal>",
+                if extra.file.is_some() { "COMMON" } else { ".dynbss" },
+                extra.value,
+                extra.size
+            );
+            let _ = writeln!(
+                out,
+                "                {:#0width$x}                {}",
+                extra.value,
+                String::from_utf8_lossy(extra.name)
+            );
+        }
         out.push(b'\n');
     }
     // Absolute symbols need not lie inside any output section (for example a
     // firmware's stack-top symbol names the end of its MEMORY region).
     for global in &resolution.globals {
-        if matches!(global.def, Definition::Absolute { .. } | Definition::Common { .. } | Definition::LinkerDefined) {
+        if matches!(global.def, Definition::Absolute { .. } | Definition::LinkerDefined) {
             let _ = writeln!(
                 out,
                 "                {:#0width$x}                {}",

@@ -115,7 +115,7 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
         let mut weak_binds = Vec::new();
         let object_id = ObjectId::from_usize_unchecked(oi);
         for (si, sec) in obj.sections.iter().enumerate() {
-            if sec.sectname == "__cfstring" && !owns_fixups(out_sections, placements, oi, si) {
+            if sec.relocs.is_empty() || !owns_fixups(out_sections, placements, oi, si) {
                 continue;
             }
             // A thread-local descriptor holds { thunk, key, offset }: the thunk
@@ -260,7 +260,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
         let mut binds = Vec::new();
         let object_id = ObjectId::from_usize_unchecked(oi);
         for (si, sec) in obj.sections.iter().enumerate() {
-            if sec.sectname == "__cfstring" && !owns_fixups(out_secs, placements, oi, si) {
+            if sec.relocs.is_empty() || !owns_fixups(out_secs, placements, oi, si) {
                 continue;
             }
             // Debug data is never fixed up at load time, though its
@@ -315,15 +315,15 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
     Ok(per_object.into_iter().flatten().collect())
 }
 
-// Folded constant descriptors share output bytes; only the atom recorded in
-// the output's part table owns the runtime fixups for those bytes.
-#[cold]
-#[inline(never)]
+// Coalesced atoms share output bytes; only the recorded output part owns
+// their runtime fixups.
+#[inline]
 fn owns_fixups(output: &[OutSec], placements: &MachoPlacements, oi: usize, si: usize) -> bool {
     let atom = AtomId::from_indices_unchecked(oi, si);
     let Some(placement) = placements.get(atom) else {
         return false;
     };
     let parts = &output[placement.out_sec.index()].parts;
-    parts.binary_search_by_key(&placement.offset, |(_, offset)| *offset).is_ok_and(|i| parts[i].0 == atom)
+    let first = parts.partition_point(|(_, offset)| *offset < placement.offset);
+    parts[first..].iter().take_while(|(_, offset)| *offset == placement.offset).any(|(owner, _)| *owner == atom)
 }

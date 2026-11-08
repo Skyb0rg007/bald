@@ -605,6 +605,7 @@ pub fn finish_link_expanded<'link>(
                 &files,
                 &resolution,
                 bald_elf_map::MapLayout {
+                    full: None,
                     order: &order,
                     outsecs: &bin.outsecs.secs,
                     placements: &bin.placements,
@@ -650,7 +651,6 @@ pub fn finish_link_expanded<'link>(
         } else if image_lower_bound {
             prepared.grow_to(|| {
                 let bytes = memory::live_unmerged_section_bytes(&files, &discarded);
-                // In-place --gdb-index omits input pubnames; the rest still bounds the image.
                 let pubnames = if args.elf.diagnostics.gdb_index && omit_pubnames {
                     memory::live_gnu_pubnames_bytes(&files, &discarded)
                 } else {
@@ -775,6 +775,7 @@ pub fn finish_link_expanded<'link>(
             dynamic: layout.dynamic.info.as_deref(),
             link_warnings: &layout.sections.link_warnings,
             map: bald_elf_map::MapLayout {
+                full: Some(&layout),
                 order: &layout.sections.order,
                 outsecs: &layout.sections.outsecs,
                 placements: &layout.sections.placements,
@@ -938,7 +939,6 @@ pub fn finish_link_expanded<'link>(
     }
     Ok(())
 }
-/// Partial-link selected native inputs to a caller-owned path without scripts or reports.
 fn native_object_only<'link>(
     input: &bald_input_load::InputContext<'link>,
     args: &LinkArgs<'_, '_>,

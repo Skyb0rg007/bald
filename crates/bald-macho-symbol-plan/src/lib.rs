@@ -98,6 +98,9 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     resolved_imports.retain(|name| !globals.contains_key(name) && !commons.contains_key(name));
     if let Some(live) = live {
         commons.retain(|name, _| live.name_is_referenced(name.index()));
+        globals.retain(|name, definition| {
+            !matches!(definition, Def::Absolute { .. }) || live.name_is_referenced(name.index())
+        });
     }
     let aliases = bald_macho_aliases::resolve::resolve_with_warnings(
         aliases,

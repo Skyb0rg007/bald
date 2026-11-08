@@ -676,6 +676,7 @@ pub fn run<'link: 'options, 'options>(
         setup.resolution_file = None;
     }
     let strong = options.symbols.extraction.ld_lld.then(|| lto_undefined.iter().copied().collect()).unwrap_or_default();
+    let saved_objects = (options.plugin.lld && options.plugin.save_temps).then(|| generated.objects.clone());
     let mut out = integrate_generated(
         input_context,
         kept,
@@ -685,6 +686,17 @@ pub fn run<'link: 'options, 'options>(
         options.libraries,
         (options.symbols.wrap, &strong, &gcc_objects, native_preempted.as_ref()),
     )?;
+    if let Some(objects) = saved_objects {
+        bald_lto_assembly::saved::select(
+            options.plugin.output,
+            options.plugin.arguments,
+            plugins
+                .iter()
+                .filter_map(|setup| setup.index.as_ref())
+                .flat_map(|plan| plan.inputs.iter().map(|(_, name, _)| name.as_str())),
+            &objects,
+        )?;
+    }
     let (start, restored) = bald_link_lto_generated::pending_fat::restore(
         storage,
         &mut out,

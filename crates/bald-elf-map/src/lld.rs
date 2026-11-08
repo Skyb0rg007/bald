@@ -1,5 +1,5 @@
-use crate::{MapLayout, symtab_value};
-use bald_elf_types::{STT_FILE, STT_SECTION};
+use crate::{MapLayout, contribution, extra_symbols, symtab_value};
+use bald_elf_types::{STT_FILE, STT_SECTION, STT_TLS};
 use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
@@ -9,6 +9,7 @@ struct Contribution {
     position: usize,
     input: InputSectionId,
     offset: u64,
+    size: u64,
 }
 
 struct SymbolRow<'a> {
@@ -26,22 +27,43 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
     }
     let mut rows = Vec::new();
     for (file, placements) in layout.placements.iter().enumerate() {
-        for (section, placement) in placements.iter().enumerate() {
-            if let Some(output) = placement.out_sec.output_section()
+        for (section, _) in placements.iter().enumerate() {
+            let input = InputSectionId::from_usize_unchecked(file, section);
+            if let Some((output, offset, size)) = contribution(files, layout, input)
                 && positions[output.index()] != usize::MAX
             {
                 rows.push(Contribution {
                     position: positions[output.index()],
                     input: InputSectionId::from_usize_unchecked(file, section),
-                    offset: placement.offset,
+                    offset,
+                    size,
                 });
             }
         }
     }
     rows.sort_unstable_by_key(|row| (row.position, row.offset, row.input));
-    let row_of: FxHashMap<_, _> = rows.iter().enumerate().map(|(index, row)| (row.input, index)).collect();
+    let mut row_of: FxHashMap<_, _> = rows.iter().enumerate().map(|(index, row)| (row.input, index)).collect();
+    // Folded symbols belong under their representative's contribution.
+    let by_address: FxHashMap<_, _> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.size != 0)
+        .map(|(index, row)| ((row.position, row.offset), index))
+        .collect();
+    for (fi, placements) in layout.placements.iter().enumerate() {
+        for (si, placement) in placements.iter().enumerate() {
+            let id = InputSectionId::from_usize_unchecked(fi, si);
+            if layout.full.is_some_and(|full| full.sections.icf_folded.contains(&id))
+                && let Some(output) = placement.out_sec.output_section()
+                && let Some(&index) = by_address.get(&(positions[output.index()], placement.offset))
+            {
+                row_of.insert(id, index);
+            }
+        }
+    }
     let mut symbols = symbols(files, resolution, layout, &row_of);
     symbols.sort_by_key(|symbol| (symbol.row, symbol.value));
+    let extras = extra_symbols(files, resolution, layout);
     let mut out = Vec::with_capacity(128 * (rows.len() + symbols.len() + layout.order.len() + 1));
     let _ = writeln!(out, "{:>width$} {:>width$} {:>8} {:>5} Out     In      Symbol", "VMA", "LMA", "Size", "Align");
     let mut row_index = 0;
@@ -51,7 +73,9 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
         prefix(&mut out, width, output.addr, output.lma.get(), output.size, output.align);
         out.extend_from_slice(&output.name);
         out.push(b'\n');
-        if rows.get(row_index).is_none_or(|row| row.position != position) {
+        if rows.get(row_index).is_none_or(|row| row.position != position)
+            && !extras.iter().any(|extra| extra.output == section)
+        {
             prefix(&mut out, width, output.addr, output.lma.get(), output.size, output.align);
             out.extend_from_slice(b"        <internal>:(");
             out.extend_from_slice(&output.name);
@@ -61,8 +85,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             let object = files[row.input.file().index()];
             let section = row.input.section().index();
             let header = &object.sections[section];
-            let size =
-                object.section_geometry(section).0 - layout.deletions.map_or(0, |deletions| deletions.total(row.input));
+            let size = row.size;
             let address = output.addr + row.offset;
             let load = output.lma.get() + row.offset;
             prefix(&mut out, width, address, load, size, header.sh_addralign.max(1));
@@ -70,15 +93,48 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             out.extend_from_slice(&object.origin.source(object.name).display_bytes());
             out.extend_from_slice(b":(");
             out.extend_from_slice(object.section_name(header));
+            if layout.placements[row.input.file().index()][section].out_sec == bald_layout_placement::EH_FRAME_SEC {
+                let _ = write!(out, "+0x{:x}", row.offset);
+            }
             out.extend_from_slice(b")\n");
             while let Some(symbol) = symbols.get(symbol_index).filter(|symbol| symbol.row == row_index) {
-                prefix(&mut out, width, symbol.value, load + symbol.value.wrapping_sub(address), symbol.size, 1);
+                prefix(
+                    &mut out,
+                    width,
+                    symbol.value,
+                    load.wrapping_add(symbol.value.wrapping_sub(address)),
+                    symbol.size,
+                    1,
+                );
                 out.extend_from_slice(b"                ");
                 out.extend_from_slice(symbol.name);
                 out.push(b'\n');
                 symbol_index += 1;
             }
             row_index += 1;
+        }
+        for extra in extras.iter().filter(|extra| extra.output == section) {
+            prefix(&mut out, width, extra.value, extra.value, extra.size, extra.align);
+            out.extend_from_slice(b"        ");
+            if let Some(file) = extra.file {
+                out.extend_from_slice(&files[file].origin.source(files[file].name).display_bytes());
+                out.extend_from_slice(b":(COMMON)\n");
+            } else {
+                out.extend_from_slice(b"<internal>:(.bss)\n");
+            }
+            prefix(&mut out, width, extra.value, extra.value, extra.size, 1);
+            out.extend_from_slice(b"                ");
+            out.extend_from_slice(extra.name);
+            out.push(b'\n');
+        }
+    }
+    if let Some(script) = layout.script {
+        for assign in script.symbol_assignments() {
+            let Some(global) = resolution.lookup(assign.name.as_bytes()) else { continue };
+            prefix(&mut out, width, global.value.resolved_value(), global.value.resolved_value(), 0, 1);
+            out.extend_from_slice(b"                ");
+            out.extend_from_slice(global.name);
+            out.push(b'\n');
         }
     }
     out
@@ -100,14 +156,25 @@ fn symbols<'a>(
             let Some(section) = object.sym_real_section(index) else { continue };
             let id = InputSectionId::new(FileId::from_usize_unchecked(file), section);
             let Some(&row) = row_of.get(&id) else { continue };
-            let placement = &layout.placements[file][section.index()];
+            let Some((output, offset, _)) = contribution(files, layout, id) else { continue };
             let value = layout.deletions.map_or(symbol.st_value, |deletions| deletions.remap(id, symbol.st_value));
-            rows.push(SymbolRow {
-                row,
-                value: layout.outsecs[placement.out_sec.output_index()].addr + placement.offset + value,
-                size: symbol_size(layout, id, symbol.st_value, symbol.st_size),
-                name,
-            });
+            let mut value = if layout.placements[file][section.index()].out_sec == bald_layout_placement::MERGE_SEC {
+                let full = layout.full.expect("merged contribution");
+                let map = &full.sections.merge[layout.placements[file][section.index()].merge_map().index()];
+                layout.outsecs[output].addr + map.map_offset(symbol.st_value).unwrap_or(offset)
+            } else if layout.placements[file][section.index()].out_sec == bald_layout_placement::EH_FRAME_SEC {
+                let full = layout.full.expect("unwind contribution");
+                full.synthetic
+                    .eh
+                    .label((full.synthetic.eh_sec, layout.outsecs), id, symbol.st_value)
+                    .unwrap_or(layout.outsecs[output].addr + offset)
+            } else {
+                layout.outsecs[output].addr + offset + value
+            };
+            if symbol.sym_type() == STT_TLS {
+                value = value.wrapping_sub(layout.full.and_then(|full| full.synthetic.tls).map_or(0, |tls| tls.vaddr));
+            }
+            rows.push(SymbolRow { row, value, size: symbol_size(layout, id, symbol.st_value, symbol.st_size), name });
         }
     }
     for global in &resolution.globals {
@@ -119,7 +186,12 @@ fn symbols<'a>(
         let symbol = &object.symbols[origin.sym.index()];
         rows.push(SymbolRow {
             row,
-            value: symtab_value(files, layout, global),
+            value: if symbol.sym_type() == STT_TLS {
+                symtab_value(files, layout, global)
+                    .wrapping_sub(layout.full.and_then(|full| full.synthetic.tls).map_or(0, |tls| tls.vaddr))
+            } else {
+                symtab_value(files, layout, global)
+            },
             size: symbol_size(layout, id, symbol.st_value, symbol.st_size),
             name: global.name,
         });

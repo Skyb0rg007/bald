@@ -132,7 +132,7 @@ impl LayoutControl {
         match self.separate_code {
             Some(SeparateCode::Off) => false,
             Some(SeparateCode::Code | SeparateCode::Loadable) => true,
-            None => matches!(arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86),
+            None => !self.ld_lld && matches!(arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86),
         }
     }
 
