@@ -1,0 +1,364 @@
+#![cfg(target_os = "linux")]
+//! Round-34 audit of dynamic-linking structures on the non-x86 ELF targets
+//! (ARM, AArch64, RISC-V, ppc32, ppc64, s390x, SPARC64, LoongArch), checked
+//! against GNU ld 2.42 cross linkers and LLD 23.
+
+use bald_test_support_base::bald_executable;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn have(tool: &str) -> bool {
+    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bald-audit34-archdyn-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
+fn driver(dir: &Path, name: &str) -> PathBuf {
+    let link = dir.join(name);
+    if !link.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    }
+    link
+}
+
+fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
+    let src = dir.join(format!("{name}.s"));
+    std::fs::write(&src, source).unwrap();
+    let obj = dir.join(format!("{name}.o"));
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", triple])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    obj
+}
+
+fn link(dir: &Path, flavor: &str, args: &[&str]) -> Output {
+    Command::new(driver(dir, flavor)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+}
+
+fn linked(dir: &Path, flavor: &str, args: &[&str]) {
+    let out = link(dir, flavor, args);
+    assert!(out.status.success(), "bald as {flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn readelf(args: &[&str], image: &Path) -> String {
+    let out = Command::new("llvm-readelf").args(args).arg(image).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Symbol-table rows (`-s` for `.symtab`, `--dyn-syms`) as whitespace fields.
+fn symbol_rows(image: &Path, table: &str) -> Vec<Vec<String>> {
+    readelf(&[table, "-W"], image)
+        .lines()
+        .map(|line| line.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+        .filter(|f| f.len() >= 8 && f[0].strip_suffix(':').is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())))
+        .collect()
+}
+
+fn static_symbol(image: &Path, name: &str) -> Option<Vec<String>> {
+    symbol_rows(image, "-s").into_iter().find(|f| f.last().is_some_and(|n| n == name))
+}
+
+fn dynamic_symbol_line(image: &Path, name: &str) -> String {
+    readelf(&["--dyn-syms", "-W"], image)
+        .lines()
+        .find(|line| line.split_whitespace().last().is_some_and(|n| n == name || n.starts_with(&format!("{name}@"))))
+        .unwrap_or_else(|| panic!("no dynamic symbol {name} in {}", image.display()))
+        .to_owned()
+}
+
+fn dynamic_symbol_value(image: &Path, name: &str) -> u64 {
+    let line = dynamic_symbol_line(image, name);
+    u64::from_str_radix(line.split_whitespace().nth(1).unwrap(), 16).unwrap()
+}
+
+/// `(type, symbol)` for every dynamic relocation.
+fn dynamic_relocations(image: &Path) -> Vec<(String, String)> {
+    readelf(&["-r", "-W"], image)
+        .lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            (f.len() >= 3 && f[2].starts_with("R_") && u64::from_str_radix(f[0], 16).is_ok())
+                .then(|| (f[2].to_owned(), f.get(4).map_or(String::new(), |s| (*s).to_owned())))
+        })
+        .collect()
+}
+
+/// Severity: wrong-output (symbol table, low).
+///
+/// GNU ld 2.42 (`_bfd_elf_link_create_dynamic_sections`, every target) and
+/// LLD 23 (`ElfSym`/`addOptionalRegular` with `_DYNAMIC` always added when
+/// `.dynamic` exists) define `_DYNAMIC` in every dynamic output and write it
+/// to `.symtab` as a local symbol (GNU: LOCAL OBJECT; LLD: LOCAL HIDDEN) at
+/// the start of `.dynamic`, whether or not an input references it. bald
+/// defines `_DYNAMIC` only for inputs that name it, so a plain `-shared` /
+/// `-pie` / dynamic executable has none. Repro: `ld -shared f.o`
+/// (x86-64, ARM, s390x, ppc64, LoongArch, ... both personalities) and
+/// `readelf -s` shows no `_DYNAMIC`.
+/// Offending code: `bald-elf-reserved-symbols/src/lib.rs` (`_DYNAMIC` is a
+/// reference-driven reserved symbol, `defines_image`).
+#[test]
+fn dynamic_outputs_list_dynamic_in_the_symbol_table() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("dynamic-symbol");
+    for (triple, tag) in [("x86_64-linux-gnu", "x86"), ("armv7a-linux-gnueabihf", "arm")] {
+        assemble(&dir, triple, tag, ".text\n.globl f\nf:\n nop\n");
+        for flavor in ["ld", "ld.lld"] {
+            let out = format!("{tag}-{flavor}.so");
+            linked(&dir, flavor, &["-shared", &format!("{tag}.o"), "-o", &out]);
+            let image = dir.join(&out);
+            let dynamic = readelf(&["-S", "-W"], &image)
+                .lines()
+                .find_map(|line| {
+                    let f: Vec<&str> = line.split_whitespace().collect();
+                    let at = f.iter().position(|s| *s == ".dynamic")?;
+                    u64::from_str_radix(f.get(at + 2)?, 16).ok()
+                })
+                .expect(".dynamic");
+            let symbol = static_symbol(&image, "_DYNAMIC")
+                .unwrap_or_else(|| panic!("{tag} as {flavor}: no _DYNAMIC in .symtab (GNU ld and LLD write one)"));
+            assert_eq!(u64::from_str_radix(&symbol[1], 16).unwrap(), dynamic, "{tag} as {flavor}: {symbol:?}");
+            assert_eq!(symbol[4], "LOCAL", "{tag} as {flavor}: {symbol:?}");
+        }
+    }
+}
+
+/// Severity: wrong-output (symbol table, low).
+///
+/// GNU ld 2.42 defines `_GLOBAL_OFFSET_TABLE_` whenever it creates the GOT
+/// on a `want_got_sym` target (`_bfd_elf_create_got_section`: ARM, AArch64,
+/// LoongArch, RISC-V, s390x, SPARC, x86, ...), so `.symtab` lists it (LOCAL
+/// OBJECT at the GOT base) even when no input names it. bald's GNU mode does
+/// that on x86-64 but not on ARM or LoongArch: `arm-linux-gnueabihf-ld
+/// -shared` of a `.word x(GOT_PREL)` object has `_GLOBAL_OFFSET_TABLE_` at
+/// `.got`, bald's has none. Offending code: the reserved-symbol policy in
+/// `bald-elf-reserved-symbols/src/lib.rs` (reference-driven outside x86).
+#[test]
+fn gnu_mode_arm_got_lists_the_global_offset_table_symbol() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("got-symbol");
+    assemble(
+        &dir,
+        "armv7a-linux-gnueabihf",
+        "a",
+        ".text\n.globl f\nf:\n bx lr\n.word x(GOT_PREL)\n.data\n.globl x\nx: .word 1\n",
+    );
+    linked(&dir, "ld", &["-shared", "a.o", "-o", "a.so"]);
+    let image = dir.join("a.so");
+    assert!(
+        dynamic_relocations(&image).iter().any(|(kind, sym)| kind == "R_ARM_GLOB_DAT" && sym == "x"),
+        "expected a GOT slot for x"
+    );
+    assert!(
+        static_symbol(&image, "_GLOBAL_OFFSET_TABLE_").is_some(),
+        "GNU ld 2.42 lists _GLOBAL_OFFSET_TABLE_ in .symtab of an ARM output with a GOT"
+    );
+}
+
+/// Severity: wrong-output (dynamic relocations / symbol values, low).
+///
+/// GNU ld 2.42 on ARM, AArch64, RISC-V, s390x, SPARC64 and m68k resolves an
+/// absolute data word naming a shared library's function in a non-PIE
+/// executable through a canonical PLT entry: the word holds the PLT address
+/// at link time, there is no symbolic dynamic relocation for it, and the
+/// undefined `.dynsym` entry gets the PLT address as `st_value` (x86, ppc
+/// and LoongArch keep the symbolic relocation). bald's GNU mode always writes
+/// `R_*_ABS64`/`R_ARM_ABS32` etc. for a word in writable data
+/// (`Demands::absolute_word_or_canonical`, whose comment says "as in lld and
+/// GNU ld"; LLD 23 does keep the dynamic relocation). Repro:
+/// `.data; ptr: .xword lib_func` + a DSO defining `lib_func`, `ld m.o l.so`:
+/// GNU gives `R_AARCH64_JUMP_SLOT lib_func` and `st_value` = PLT entry, bald
+/// `R_AARCH64_ABS64 lib_func`, `st_value` 0.
+/// Offending code: `bald-reloc-scan-loop/src/demands.rs`
+/// `absolute_word_or_canonical`.
+#[test]
+fn gnu_mode_data_word_to_a_library_function_uses_a_canonical_plt() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("canonical-word");
+    let cases = [
+        ("aarch64-linux-gnu", ".xword", "ret", "R_AARCH64_ABS64"),
+        ("armv7a-linux-gnueabihf", ".word", "bx lr", "R_ARM_ABS32"),
+        ("riscv64-linux-gnu", ".dword", "ret", "R_RISCV_64"),
+        ("s390x-linux-gnu", ".quad", "br %r14", "R_390_64"),
+    ];
+    for (triple, word, ret, symbolic) in cases {
+        let tag = triple.split('-').next().unwrap();
+        assemble(
+            &dir,
+            triple,
+            &format!("{tag}-lib"),
+            &format!(".text\n.globl lib_func\n.type lib_func,%function\nlib_func:\n {ret}\n"),
+        );
+        assemble(
+            &dir,
+            triple,
+            &format!("{tag}-main"),
+            &format!(".text\n.globl _start\n_start:\n {ret}\n.data\n.globl ptr\nptr: {word} lib_func\n"),
+        );
+        let lib = format!("{tag}-lib.so");
+        linked(&dir, "ld", &["-shared", "-soname", &lib, &format!("{tag}-lib.o"), "-o", &lib]);
+        let exe = format!("{tag}.out");
+        linked(&dir, "ld", &[&format!("{tag}-main.o"), &lib, "-o", &exe]);
+        let image = dir.join(&exe);
+        let relocs = dynamic_relocations(&image);
+        assert!(
+            !relocs.iter().any(|(kind, sym)| kind == symbolic && sym.starts_with("lib_func")),
+            "{tag}: GNU ld 2.42 gives the word lib_func's canonical PLT entry, bald wrote {relocs:?}"
+        );
+        assert_ne!(dynamic_symbol_value(&image, "lib_func"), 0, "{tag}: canonical PLT entry as st_value");
+    }
+}
+
+/// Severity: wrong-output (symbol values, low).
+///
+/// SPARC64 `call lib_func` in non-PIC code is `R_SPARC_WDISP30`, a plain
+/// PC-relative reference. In a non-PIE executable against a shared library's
+/// function both GNU ld 2.42 and LLD 23 give it a canonical PLT entry: the
+/// undefined `.dynsym` entry gets the PLT entry's address as `st_value`
+/// (LLD: `R_PC` against a non-preemptible-in-place function needs a canonical
+/// address; GNU: `ref_regular_nonweak` keeps the PLT value). s390x GNU ld
+/// does the same for every PLT-called function in an executable
+/// (`brasl %r14, f@PLT`, `R_390_PLT32DBL`): `st_value` = PLT entry. bald writes
+/// `st_value` 0 in both cases (both personalities on SPARC64). Repro:
+/// `_start: call lib_func; nop` + DSO; `ld m.o l.so`; `readelf --dyn-syms`.
+/// Offending code: the SPARC64 scan (`bald-reloc-scan-sparc64`, WDISP30 →
+/// plain call) and the canonical-PLT `st_value` choice in
+/// `bald-output-dyn-symbols` for s390x GNU mode.
+#[test]
+fn sparc64_and_s390x_plt_calls_in_executables_give_a_canonical_address() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("canonical-call");
+    let cases: [(&str, &str, &str, &[&str]); 2] = [
+        ("sparc64-linux-gnu", "retl\n nop", "call lib_func\n nop", &["ld", "ld.lld"]),
+        ("s390x-linux-gnu", "br %r14", "brasl %r14, lib_func@PLT", &["ld"]),
+    ];
+    for (triple, ret, call, flavors) in cases {
+        let tag = triple.split('-').next().unwrap();
+        assemble(
+            &dir,
+            triple,
+            &format!("{tag}-lib"),
+            &format!(".text\n.globl lib_func\n.type lib_func,@function\nlib_func:\n {ret}\n"),
+        );
+        assemble(&dir, triple, &format!("{tag}-main"), &format!(".text\n.globl _start\n_start:\n {call}\n {ret}\n"));
+        for flavor in flavors {
+            let lib = format!("{tag}-{flavor}-lib.so");
+            linked(&dir, flavor, &["-shared", "-soname", &lib, &format!("{tag}-lib.o"), "-o", &lib]);
+            let exe = format!("{tag}-{flavor}.out");
+            linked(&dir, flavor, &[&format!("{tag}-main.o"), &lib, "-o", &exe]);
+            assert_ne!(
+                dynamic_symbol_value(&dir.join(&exe), "lib_func"),
+                0,
+                "{tag} as {flavor}: the PLT entry is lib_func's canonical address"
+            );
+        }
+    }
+}
+
+/// Severity: wrong-output (`.dynsym` `st_other`, low).
+///
+/// On ELFv2 ppc64 both GNU ld 2.42 (`ppc64_elf_merge_symbol_attribute`
+/// copies the non-visibility `st_other` bits of a dynamic definition) and
+/// LLD 23 (a `SharedSymbol` keeps the library's `stOther`) write the
+/// library definition's local-entry bits (`STO_PPC64_LOCAL`, 0x60 for an
+/// 8-byte global entry) into the executable's undefined `.dynsym` entry;
+/// glibc uses them with `PPC64_OPT_LOCALENTRY`. bald writes `st_other` 0.
+/// Repro: a DSO with `f: addis 2,12,.TOC.-f@ha; addi ...; .localentry f,.-f`,
+/// an executable calling `f`; `readelf --dyn-syms` shows `[<other: 0x60>]
+/// UND f` for both references, plain `UND f` for bald.
+/// Offending code: `bald-output-dyn-symbols` (undefined entries written with
+/// visibility only).
+#[test]
+fn ppc64_undefined_dynamic_symbols_keep_the_library_local_entry_bits() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("localentry");
+    let triple = "powerpc64le-linux-gnu";
+    assemble(
+        &dir,
+        triple,
+        "lib",
+        ".abiversion 2\n.text\n.globl f\n.type f,@function\nf:\n addis 2,12,.TOC.-f@ha\n addi 2,2,.TOC.-f@l\n.localentry f, .-f\n blr\n",
+    );
+    assemble(&dir, triple, "main", ".abiversion 2\n.text\n.globl _start\n_start:\n bl f\n nop\n blr\n");
+    for flavor in ["ld", "ld.lld"] {
+        let lib = format!("lib-{flavor}.so");
+        linked(&dir, flavor, &["-shared", "-soname", &lib, "lib.o", "-o", &lib]);
+        assert!(dynamic_symbol_line(&dir.join(&lib), "f").contains("0x60"), "{flavor}: library f has localentry 8");
+        let exe = format!("main-{flavor}");
+        linked(&dir, flavor, &["main.o", &lib, "-o", &exe]);
+        let line = dynamic_symbol_line(&dir.join(&exe), "f");
+        assert!(line.contains("0x60"), "{flavor}: GNU ld and LLD keep the library's local-entry bits: {line}");
+    }
+}
+
+/// Severity: wrong-output (runtime value of a data word).
+///
+/// LLD 23 (`ElfSym` for ppc32: `addOptionalRegular("_SDA_BASE_", nullptr,
+/// 0)`) defines `_SDA_BASE_` as an absolute 0 (LOCAL HIDDEN ABS), so in a
+/// PIE `.long _SDA_BASE_` (glibc's Scrt1.o has one) gets no dynamic
+/// relocation and reads 0 at run time. bald's ld.lld mode gives it `.sdata`
+/// + 0x8000 (or 0 without `.sdata`) and treats it as section-relative: the
+/// word gets `R_PPC_RELATIVE` (addend 0 without `.sdata`), so at run time it
+/// holds the load base, while `.symtab` claims an ABS symbol. Repro:
+/// `.data; .long _SDA_BASE_`, `ld.lld -pie`. Offending code:
+/// `bald-layout-assign-values/src/lib.rs` (`_SDA_BASE_` arm) with the
+/// reserved symbol treated as relocatable.
+#[test]
+fn lld_mode_ppc32_sda_base_is_absolute_zero() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("sda-base");
+    assemble(&dir, "powerpc-linux-gnu", "a", ".text\n.globl _start\n_start:\n blr\n.data\n.long _SDA_BASE_\n");
+    linked(&dir, "ld.lld", &["-pie", "a.o", "-o", "a.out"]);
+    let image = dir.join("a.out");
+    let relocs = dynamic_relocations(&image);
+    assert!(relocs.is_empty(), "LLD 23 writes no dynamic relocation for the absolute _SDA_BASE_: {relocs:?}");
+    let symbol = static_symbol(&image, "_SDA_BASE_").expect("_SDA_BASE_");
+    assert_eq!(u64::from_str_radix(&symbol[1], 16).unwrap(), 0, "{symbol:?}");
+}
+
+/// Severity: rejection (valid link refused).
+///
+/// GNU ld 2.42's ppc32 back end provides both small-data bases,
+/// `_SDA_BASE_` and `_SDA2_BASE_` (`ppc_elf_set_sdata_syms`, the latter
+/// relative to `.sdata2`/`.sbss2` or the GOT region when those are absent),
+/// whenever an input names them. bald's GNU mode defines only `_SDA_BASE_`
+/// and refuses `.long _SDA2_BASE_` with "undefined symbol: _SDA2_BASE_"
+/// (EABI/`-msdata=eabi` objects use it through `R_PPC_EMB_SDA2*`). Repro:
+/// `.data; .long _SDA2_BASE_`, `powerpc-linux-gnu-ld -pie` links (symbol
+/// `_SDA2_BASE_` LOCAL OBJECT), bald fails. Offending code:
+/// `bald-elf-reserved-symbols/src/lib.rs` (`is_linker_defined` lists only
+/// `_SDA_BASE_`).
+#[test]
+fn gnu_mode_ppc32_provides_sda2_base() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("sda2-base");
+    assemble(&dir, "powerpc-linux-gnu", "a", ".text\n.globl _start\n_start:\n blr\n.data\n.long _SDA2_BASE_\n");
+    let out = link(&dir, "ld", &["a.o", "-o", "a.out"]);
+    assert!(out.status.success(), "GNU ld 2.42 provides _SDA2_BASE_: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(static_symbol(&dir.join("a.out"), "_SDA2_BASE_").is_some());
+}
