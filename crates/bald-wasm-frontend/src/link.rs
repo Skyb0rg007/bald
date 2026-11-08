@@ -174,6 +174,7 @@ fn link_impl<'a>(
         bald_input_cache_state::veto_null(context.cache_recorder());
     }
     let Some(bald_wasm_archive_resolve::archive_resolve::Resolved {
+        lazy_data,
         stubs,
         mut active,
         archive_pool,
@@ -355,6 +356,7 @@ fn link_impl<'a>(
         want_ctors,
         weak_functions,
     } = bald_wasm_imports::imports::run(bald_wasm_imports::imports::ImportsInputs {
+        lazy_data,
         active,
         defs,
         diagnostics,

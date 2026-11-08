@@ -31,6 +31,8 @@ pub struct ResolvedInputs<'ctx, 'a> {
     pub timer: &'ctx mut bald_timing::Timer,
 }
 pub struct Resolved<'a> {
+    /// Weak data names that remain lazy after archive closure, not undefined.
+    pub lazy_data: HashSet<&'a str>,
     pub stubs: HashMap<String, Vec<String>>,
     pub active: Vec<bool>,
     pub archive_pool: Option<ArchivePool>,
@@ -114,6 +116,8 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut duplicate_definitions = false;
     let mut referenced = Vec::new();
     let mut weak_stubs = HashSet::new();
+    let record_lazy_data = !lazy.is_empty() && opts.import_dynamic() && !opts.pic();
+    let mut weak_data = Vec::new();
     let mut ctors_used = false;
     let mut dtors_checked = false;
     // Before code generation, definitions only accumulate until closure. Keep
@@ -177,7 +181,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 let mut duplicate_warnings = Vec::new();
                 let (defs, variants) =
                     definitions(&objects, &active, opts, &mut duplicate_warnings, &lto, archive_pool.as_deref(), &[])?;
-                break (defs, variants, duplicate_warnings);
+                break (defs, variants, duplicate_warnings, HashSet::new());
             }
             for (i, o) in objects.iter().enumerate().skip(processed).filter(|(i, _)| active[*i]) {
                 bald_wasm_archive_lto::stubs::inherit(&mut stubs, o);
@@ -191,6 +195,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     }
                     if s.undefined() && s.weak() {
                         let id = names.intern(s.name);
+                        if record_lazy_data && s.kind == 1 {
+                            weak_data.push((id, s.name));
+                        }
                         file_ids.push(load_order::Symbol::new(id, si, false).with_weak(true));
                     }
                     if s.undefined() && !s.weak() {
@@ -519,11 +526,30 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     extraction_rows.retain(|(member, _)| !unreached.contains(member));
                     retained_definitions = None;
                 }
+                let mut lazy_data: HashSet<_> = weak_data
+                    .iter()
+                    .filter(|(id, _)| extraction.first_unselected_provider(id).is_some())
+                    .map(|&(_, name)| name)
+                    .collect();
+                // PIC inputs still require their existing loader-supplied GOT
+                // globals, even when the final output is not itself PIC.
+                if !lazy_data.is_empty() {
+                    for (object, _) in objects.iter().zip(&active).filter(|(_, active)| **active) {
+                        for global in &object.globals {
+                            if global.module == "GOT.mem" {
+                                lazy_data.remove(global.name);
+                            }
+                        }
+                        if lazy_data.is_empty() {
+                            break;
+                        }
+                    }
+                }
                 let mut duplicate_warnings = Vec::new();
                 if let Some(slots) = retained_definitions {
                     let mut defs = Definitions::Interned { names, slots };
                     keep_first_definitions(&objects, &lto, &mut defs, &first_definitions);
-                    break (defs, BTreeMap::new(), duplicate_warnings);
+                    break (defs, BTreeMap::new(), duplicate_warnings, lazy_data);
                 }
                 let (mut defs, variants) = definitions(
                     &objects,
@@ -535,7 +561,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     &first_definitions,
                 )?;
                 keep_first_definitions(&objects, &lto, &mut defs, &first_definitions);
-                break (defs, variants, duplicate_warnings);
+                break (defs, variants, duplicate_warnings, lazy_data);
             }
         };
         Ok::<_, anyhow::Error>(Some(resolved))
@@ -543,12 +569,13 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     .inspect_err(|_| {
         reports::archives(opts, &report_order, &lazy, &objects, &lto.named_inputs(), &mut extraction_rows)
     })?;
-    let Some((mut defs, variants, duplicate_warnings)) = resolved else {
+    let Some((mut defs, variants, duplicate_warnings, lazy_data)) = resolved else {
         return Ok(None);
     };
     bald_wasm_archive_lto::shared::resolve(&mut objects, &mut active, &mut defs)?;
     reports::archives(opts, &report_order, &lazy, &objects, &lto.named_inputs(), &mut extraction_rows);
     Ok(Some(Resolved {
+        lazy_data,
         lto_rounds: lto.rounds,
         stubs,
         active,

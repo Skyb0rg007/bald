@@ -14,6 +14,7 @@ use bald_wasm_wrap::wrap::{import_spelling, output_name};
 use hashbrown::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
 pub struct ImportsInputs<'ctx, 'a> {
+    pub lazy_data: HashSet<&'a str>,
     pub active: Vec<bool>,
     pub defs: Definitions<'a>,
     pub diagnostics: &'ctx bald_args_diagnostics::Diagnostics,
@@ -69,6 +70,7 @@ pub struct Imports<'a> {
 }
 pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let ImportsInputs {
+        lazy_data,
         active,
         defs,
         diagnostics,
@@ -406,7 +408,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             (1, name) if linker_names.contains(name) => {}
             // Dynamic weak data stays loader-supplied unless hidden.
             (1, _)
-                if (weak(s) && (!dynamic || (s.flags & 4 != 0 && shared.is_none())))
+                if (weak(s)
+                    && (!dynamic || (shared.is_none() && (s.flags & 4 != 0 || lazy_data.contains(s.name)))))
                     || (!dynamic
                         && (opts.ignore_undefined()
                             || warn_unresolved

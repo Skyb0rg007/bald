@@ -321,7 +321,34 @@ pub fn link<'link>(
     let unused_dylibs =
         (unused.iter()).filter(|_| opts.warn_unused_dylibs).map(|&index| dylibs[index].install_name.clone()).collect();
     bald_macho_dylib_plan::weaken_optional(&mut dylib_uses, dylib_imports(), &import_ordinal, &weak_imports);
-    bald_macho_dylib_plan::strip(&unused, opts.dead_strip_dylibs, &mut dylibs, &mut dylib_uses, &mut import_ordinal);
+    let removed_weak = bald_macho_dylib_plan::strip(
+        &unused,
+        opts.dead_strip_dylibs,
+        &mut dylibs,
+        &mut dylib_uses,
+        &mut import_ordinal,
+    );
+    // Preserve native overrides through a stripped public reexport. ld64.lld
+    // does not announce newly generated LTO definitions through this path.
+    let native_weak_overrides: FxHashSet<&[u8]> = removed_weak
+        .iter()
+        .filter_map(|name| names.find(name))
+        .filter(|name| match globals.get(name) {
+            Some(bald_macho_core::Def::Section { obj, .. }) => !objects[obj.index()].lto_generated,
+            Some(bald_macho_core::Def::Absolute { .. }) => objects.iter().any(|object| {
+                !object.lto_generated
+                    && object.symbols.iter().any(|symbol| {
+                        symbol.is_ext()
+                            && symbol.is_absolute()
+                            && !symbol.is_weak_def()
+                            && object.sym_name(symbol) == &names[*name]
+                    })
+            }),
+            _ => false,
+        })
+        .map(|name| &names[name])
+        .collect();
+    drop(removed_weak);
     let optional_dylibs = if opts.header.incremental {
         dylib_uses
             .iter()
@@ -570,6 +597,7 @@ pub fn link<'link>(
             },
             dynamic: FinishDynamic {
                 dylibs: &dylibs,
+                native_weak_overrides: &native_weak_overrides,
                 loader_weak_exports: opts.loader_weak_exports,
                 import_ordinal: &import_ordinal,
                 weak_imports: &weak_imports,

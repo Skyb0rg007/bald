@@ -45,6 +45,7 @@ pub struct FinishLink<'a> {
 
 pub struct FinishDynamic<'a> {
     pub dylibs: &'a [MachoDylib],
+    pub native_weak_overrides: &'a FxHashSet<&'a [u8]>,
     pub loader_weak_exports: &'a [Vec<u8>],
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: &'a FxHashSet<NameId>,
@@ -115,9 +116,13 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     let FinishInput { context, config, fixups, mut image } = input;
     let base = context.policies.emit.commands.header.base(config.mode);
 
-    let dylib_weak_exports: FxHashSet<&[u8]> = (context.dynamic.dylibs.iter())
+    let dylib_weak_exports: FxHashSet<&[u8]> = context
+        .dynamic
+        .dylibs
+        .iter()
         .flat_map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice))
         .chain(context.dynamic.loader_weak_exports.iter().map(Vec::as_slice))
+        .chain(context.dynamic.native_weak_overrides.iter().copied())
         .collect();
     let mut imported_weak_defs: FxHashSet<NameId> = context
         .dynamic
