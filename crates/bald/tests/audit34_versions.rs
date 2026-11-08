@@ -270,3 +270,112 @@ fn gnu_export_dynamic_keeps_a_versioned_override_matched_by_its_node_locals() {
     linked(&dir, "ld", &["-E", "m.o", "l.so", "--version-script=m.map", "-o", "m.exe"]);
     assert_eq!(dynsym_names(&dir.join("m.exe")), ["_start@@V1", "dat@V1"], "GNU ld 2.42 keeps dat@V1 under -E");
 }
+
+/// `llvm-readelf -V` version-definition names (empty when there is no
+/// `.gnu.version_d`).
+fn verdef_names(image: &Path) -> Vec<String> {
+    let out = Command::new("llvm-readelf").args(["-V", "-W"]).arg(image).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(defs) = text.split("Version definition section").nth(1) else {
+        return Vec::new();
+    };
+    let defs = defs.split("Version needs section").next().unwrap();
+    defs.lines().filter_map(|line| line.split("Name: ").nth(1)).map(|name| name.trim().to_string()).collect()
+}
+
+/// Severity: wrong-output (spurious `.gnu.version_d`, low), GNU mode.
+///
+/// Reference: GNU ld 2.42 creates version definitions in an executable
+/// only for versions some exported symbol (or a version script) uses: a
+/// `.symver q,qux@V2` definition that stays out of `.dynsym` (hidden, or not
+/// named by `--dynamic-list` / `--export-dynamic-symbol`) adds no verdef,
+/// and with no other version there is no `.gnu.version_d` at all. LLD 23
+/// agrees, as does bald's ld.lld mode.
+///
+/// Repro: `.globl _start, q, other; .hidden q; ... .symver q,qux@V2`,
+/// `ld -E m.o l.so`: GNU ld 2.42 has no `.gnu.version_d`; bald as `ld`
+/// writes one with `m.exe` (BASE) and `V2` (also with a non-hidden `q` and
+/// `--dynamic-list={ other; }` or `--export-dynamic-symbol=other`).
+///
+/// Offending code: `crates/bald-layout-dyn-scan/src/lib.rs`
+/// `remember_nonexported` (records non-exported `name@VER` versions into
+/// `explicit_ver`, which then drive verdef creation, for executables too).
+#[test]
+fn gnu_executable_unexported_versioned_definition_adds_no_verdef() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("unexported-verdef");
+    assemble(&dir, "l", ".text\n.globl ext\next:\n ret\n");
+    linked(&dir, "ld", &["-shared", "l.o", "-soname", "l.so", "-o", "l.so"]);
+    let source =
+        ".text\n.globl _start, q, other\n.hidden q\n_start:\n call ext@PLT\nq:\n ret\nother:\n ret\n.symver q,qux@V2\n";
+    assemble(&dir, "m", source);
+    linked(&dir, "ld", &["-E", "m.o", "l.so", "-o", "m.exe"]);
+    assert!(!dynsym_names(&dir.join("m.exe")).iter().any(|name| name.starts_with("qux")));
+    assert_eq!(verdef_names(&dir.join("m.exe")), Vec::<String>::new(), "GNU ld 2.42 writes no version definitions");
+}
+
+/// Severity: wrong-output (extra export), GNU mode.
+///
+/// Reference: GNU ld 2.42 hides a plain `foo` that the version script
+/// names under `V1` when a different `foo@V1` exists (it does not export
+/// `foo@@V1` beside `foo@V1`); bald does this for an object's plain `foo`,
+/// but not when plain `foo` comes from `--defsym foo=bar`.
+///
+/// Repro: `.globl bar, foo_v1; bar: nop; ret; foo_v1: nop; nop; ret;
+/// .symver foo_v1,foo@V1`, script `V1 { global: foo; bar; local: *; };`,
+/// `ld -shared --defsym=foo=bar`: GNU ld 2.42 `.dynsym` = `bar@@V1 foo@V1`;
+/// bald as `ld` adds `foo@@V1`.
+///
+/// Offending code: `crates/bald-resolve-symver/src/lib.rs` `fold_versions`,
+/// the `compat` loop: the "script lists foo by name under V, ld hides it"
+/// branch is skipped because the `--defsym` plain name is still
+/// `RANK_UNDEF` there (`explicit_names` are handled only in the default
+/// loop).
+#[test]
+fn gnu_defsym_plain_name_beside_a_nondefault_twin_is_hidden() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("gnu-defsym-twin");
+    assemble(
+        &dir,
+        "b",
+        ".text\n.globl bar, foo_v1\nbar:\n nop\n ret\nfoo_v1:\n nop\n nop\n ret\n.symver foo_v1,foo@V1\n",
+    );
+    std::fs::write(dir.join("v.map"), "V1 { global: foo; bar; local: *; };\n").unwrap();
+    linked(&dir, "ld", &["-shared", "b.o", "--version-script=v.map", "--defsym=foo=bar", "-o", "b.so"]);
+    assert_eq!(dynsym_names(&dir.join("b.so")), ["bar@@V1", "foo@V1"], "GNU ld 2.42 hides the defsym foo");
+}
+
+/// Severity: wrong-output (missing export), ld.lld mode. Same mechanism as
+/// `gnu_defsym_plain_name_beside_a_nondefault_twin_is_hidden`
+/// (A34-VERSIONS-07): the `--defsym` plain name beside `foo@V1`.
+///
+/// Reference: LLD 23 assigns `--defsym foo=...` after combining `foo@V1`
+/// with the script's `foo` (V1), so the defsym body is exported as
+/// `foo@@V1` beside `foo@V1`, both when an object also defines plain `foo`
+/// (`--defsym=foo=bar`) and for an absolute `--defsym=foo=0x1234`.
+///
+/// Repro: `.globl foo, bar, foo_v1; foo: ret; bar: nop; ret; foo_v1: ...;
+/// .symver foo_v1,foo@V1`, script `V1 { global: foo; bar; local: *; };`,
+/// `ld.lld -shared --defsym=foo=bar`: LLD 23 `.dynsym` = `bar@@V1 foo@@V1
+/// foo@V1`; bald as `ld.lld` = `bar@@V1 foo@V1`.
+///
+/// Offending code: `crates/bald-resolve-symver/src/lib.rs` `fold_versions`,
+/// the `compat` loop's ld.lld fold (`bound == version`) runs on the object's
+/// plain `foo` and the later defsym never gets its own `foo@@V1`.
+#[test]
+fn lld_defsym_plain_name_beside_a_nondefault_twin_is_exported() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("lld-defsym-twin");
+    let source = ".text\n.globl foo, bar, foo_v1\nfoo:\n ret\nbar:\n nop\n ret\nfoo_v1:\n nop\n nop\n ret\n.symver foo_v1,foo@V1\n";
+    assemble(&dir, "a", source);
+    std::fs::write(dir.join("v.map"), "V1 { global: foo; bar; local: *; };\n").unwrap();
+    linked(&dir, "ld.lld", &["-shared", "a.o", "--version-script=v.map", "--defsym=foo=bar", "-o", "a.so"]);
+    assert_eq!(dynsym_names(&dir.join("a.so")), ["bar@@V1", "foo@@V1", "foo@V1"], "LLD 23 exports the defsym");
+}
