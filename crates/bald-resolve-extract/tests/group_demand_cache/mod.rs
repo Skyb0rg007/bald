@@ -232,9 +232,10 @@ fn common_first_reads_match_the_original_scan_with_a_singleton_dso_group() {
             files.push(RawInput::Lto(&archive));
             let original = select_raw_recorded(&storage, &files, Roots::default(), None).unwrap().unwrap();
             let mut catalog = None;
-            let selected = select_raw_recorded_with_catalog(&storage, &files, Roots::default(), None, &mut catalog)
-                .unwrap()
-                .unwrap();
+            let selected =
+                select_raw_recorded_with_catalog(&storage, &files, Roots::default(), None, &mut catalog, None)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(selected.live, original.live);
             assert_eq!(selected.order, original.order);
             assert_eq!(selected.load_at, original.load_at);

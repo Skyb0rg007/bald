@@ -40,6 +40,7 @@ pub fn select_raw_recorded_with_catalog<'link>(
     roots: Roots<'_>,
     why: Option<&mut Vec<WhyExtract<'link>>>,
     catalog: &mut Option<DemandCatalog>,
+    globs: Option<(&[String], usize)>,
 ) -> Result<Option<Selection>> {
     *catalog = None;
     if files.iter().any(|file| matches!(file, RawInput::Lto(unit) if unit.syms.is_none())) {
@@ -47,7 +48,7 @@ pub fn select_raw_recorded_with_catalog<'link>(
     }
     let lto = LtoObjects { libcalls: roots.lto.libcalls, ..Default::default() };
     let roots = Roots { lto, ..roots };
-    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, Some(catalog), None, None)?))
+    Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, Some(catalog), None, globs)?))
 }
 pub fn select_live_raw_pipelined<'link>(
     storage: &'link bald_input_storage::LinkStorage,
@@ -70,7 +71,6 @@ pub fn select_live_pipelined<'link>(
 ) -> Result<Selection> {
     engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None, None)
 }
-
 /// LLD's explicit glob tail is drained after the original input/entry closure.
 pub fn select_live_pipelined_globs<'link, T: bald_resolve_extract_types::ExtractionInput<'link>>(
     storage: &'link bald_input_storage::LinkStorage,
