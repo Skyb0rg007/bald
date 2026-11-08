@@ -211,6 +211,7 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         source_layout: source.is_some() || order.original_sections.is_some(),
         commands: Vec::new(),
         positions: (order.original_sections.as_ref().is_some_and(positional_provides)
+            || scripts.iter().any(|script| script.sections.as_ref().is_some_and(positional_provides))
             || elf.linking.ld_lld
                 && (order.original_sections.as_ref().is_some_and(queries)
                     || scripts.iter().any(|script| {
