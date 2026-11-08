@@ -465,3 +465,94 @@ fn lld_plain_and_default_version_definitions_in_one_object_are_not_duplicates() 
     assert_eq!(found[1], found[0], "bald");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Link `-shared --version-script=v.map <inputs> -o <out>` with GNU ld 2.44
+/// and with bald's GNU personality; returns each outcome as `Err(stderr)`
+/// or the `.dynsym` versions defined for `prefix*`.
+fn gnu_shared_pair(dir: &Path, inputs: &[&str], prefix: &str) -> [Result<Vec<String>, String>; 2] {
+    [gnu_ld(), dir.join("bald/ld")].map(|linker| {
+        let out = format!("{}.so", linker.parent().unwrap().file_name().unwrap().to_string_lossy());
+        let output = Command::new(&linker)
+            .current_dir(dir)
+            .env("BALD_CACHE", "0")
+            .args(["-shared", "--version-script=v.map"])
+            .args(inputs)
+            .args(["-o", &out])
+            .output()
+            .unwrap();
+        if output.status.success() {
+            Ok(dynsym_versions(dir, &out, prefix))
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).into_owned())
+        }
+    })
+}
+
+/// Severity: rejection. Input: hand-written (`w.o`: weak plain `bar`;
+/// `v.o`: `bi` with `.symver bi, bar@@V2`; `s.o`: strong plain `bar`;
+/// `-shared` with `V1 { global: bar; local: *; }; V2 { } V1;`; round-34
+/// symbol-version fuzzer, gnu seed 38, reduced). Incomplete repair of F2134.
+///
+/// GNU ld's `_bfd_elf_add_default_symbol` does not tie `bar@@V2` to the
+/// plain `bar` when `bar` already has a regular definition that the version
+/// script versions differently (here `w.o`'s weak `bar`, V1). The two stay
+/// separate symbols, so `s.o`'s strong `bar` simply overrides the weak plain
+/// one: GNU ld 2.44 links and exports `bar@@V1` (s.o) and `bar@@V2` (v.o).
+/// bald keeps `bar@@V2` apart from the weak definition (F2134; `w.o v.o`
+/// alone links) but then merges the later strong plain `bar` into `bar@@V2`
+/// and refuses "duplicate symbol: bar@@V2 defined in both v.o and s.o".
+/// Offending: GNU default-version folding (crates/bald-resolve-symver /
+/// crates/bald-resolve-dso-types/src/versions.rs, F2134 repair).
+#[test]
+fn gnu_strong_plain_definition_after_a_split_default_version_overrides_the_weak_plain_one() {
+    if !gnu_ld().is_file() {
+        eprintln!("skipping: GNU ld 2.44 missing");
+        return;
+    }
+    let dir = scratch("split-symver");
+    assemble(&dir, "w", ".text\n.weak bar\n.type bar,@function\nbar: ret\n");
+    assemble(&dir, "v", ".text\n.globl bi\n.type bi,@function\nbi: nop\nnop\nret\n.symver bi, bar@@V2\n");
+    assemble(&dir, "s", ".text\n.globl bar\n.type bar,@function\nbar: nop\nret\n");
+    std::fs::write(dir.join("v.map"), "V1 { global: bar; local: *; };\nV2 { } V1;\n").unwrap();
+    let [reference, ours] = gnu_shared_pair(&dir, &["w.o", "v.o", "s.o"], "bar");
+    assert_eq!(reference, Ok(vec!["bar@@V1".to_owned(), "bar@@V2".to_owned()]), "GNU ld 2.44");
+    assert_eq!(ours, reference, "bald");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Severity: rejection (wrong archive extraction). Input: hand-written
+/// (`o0.o` calls `foo` and defines `foo_old` with `.symver foo_old,
+/// foo@V1`; `o1.a(o1.o)` defines `foo_new` with `.symver foo_new,
+/// foo@@V1`; `-shared` with `V1 { global: foo; local: *; };`; round-34
+/// symbol-version fuzzer, gnu seed 253, reduced).
+///
+/// For an armap entry `foo@@V1`, GNU ld's `elf_link_add_archive_symbols`
+/// looks up `foo@@V1`, then `foo@V1`, and only when neither exists the
+/// plain `foo`; the first entry found decides. `foo@V1` is already defined
+/// by `o0.o`, so the member is not extracted for the plain `foo` reference:
+/// GNU ld 2.44 links, exporting `foo@V1` and leaving `foo` undefined. bald
+/// matches the armap entry to the undefined plain `foo`, extracts `o1.o` and
+/// then refuses "duplicate symbol: foo@@V1 defined in both o1.a(o1.o) and
+/// o0.o" (the same objects given directly are a duplicate in both linkers).
+/// Offending: GNU archive lookup of default-version armap names
+/// (crates/bald-resolve-lazy-table / crates/bald-resolve-extract-members).
+#[test]
+fn gnu_default_version_archive_entry_stops_at_a_defined_nondefault_version() {
+    if !gnu_ld().is_file() {
+        eprintln!("skipping: GNU ld 2.44 missing");
+        return;
+    }
+    let dir = scratch("armap-symver");
+    assemble(
+        &dir,
+        "o0",
+        ".text\ncall foo@PLT\n.globl foo_old\n.type foo_old,@function\nfoo_old: ret\n.symver foo_old, foo@V1\n",
+    );
+    assemble(&dir, "o1", ".text\n.globl foo_new\n.type foo_new,@function\nfoo_new: ret\n.symver foo_new, foo@@V1\n");
+    run_ok(Command::new("ar").current_dir(&dir).args(["rc", "o1.a", "o1.o"]), "ar");
+    std::fs::write(dir.join("v.map"), "V1 { global: foo; local: *; };\n").unwrap();
+    let [reference, ours] = gnu_shared_pair(&dir, &["o0.o", "o1.a"], "foo");
+    assert_eq!(reference, Ok(vec!["foo@V1".to_owned()]), "GNU ld 2.44");
+    assert_eq!(ours, reference, "bald");
+    let _ = std::fs::remove_dir_all(&dir);
+}
