@@ -662,6 +662,13 @@ name = "bald-binary-write"
 version = "1.0.0"
 
 [[package]]
+name = "bald-bitcode-blob"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "bald-byte-search"
 version = "1.0.0"
 dependencies = [
@@ -2125,6 +2132,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-ar",
+ "bald-bitcode-blob",
  "bald-error",
 ]
 
@@ -2151,6 +2159,7 @@ name = "bald-llvm-lto-adapter"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic-library",
  "bald-execution",
  "bald-llvm-irsymtab",
  "bald-llvm-locate",
