@@ -1,4 +1,4 @@
-//! Borrow input views; expand archive catalogs only when order is observable.
+//! Borrow input views; expand archive catalogs only once ranks are planned.
 use crate::{Insertion, Insertions, Name, Part, kind, push_names};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym, RawInput};
@@ -10,8 +10,8 @@ pub(super) enum Source<'a> {
     Symbols(u32, &'a [LazySym<'a>], &'a [GsymMeta], bool),
 }
 
-pub fn capture<'a>(storage: &'a LinkStorage, raw: &[RawInput<'a>], alias_only: bool) -> Insertions<'a> {
-    let mut out = Insertions { alias_only, ..Default::default() };
+pub fn capture<'a>(storage: &'a LinkStorage, raw: &[RawInput<'a>]) -> Insertions<'a> {
+    let mut out = Insertions::default();
     let mut archives = FxHashSet::default();
     let mut previous_archive = None;
     for (position, input) in raw.iter().enumerate() {

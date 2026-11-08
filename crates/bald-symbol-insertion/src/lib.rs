@@ -2,7 +2,6 @@
 use bald_input_types::{FileRef, GlobalId, GsymMeta};
 use bald_symbol_insertion_names::{DEMANDED, Insertion, Insertions, LOADS, NAMES_PER_PART, Name, Part, kind};
 use rustc_hash::FxHashMap;
-pub mod aliases;
 mod epochs;
 /// An inserted name's input position and kind: what the replay reads.
 // Object names are inserted as a whole before resolving their undefineds.

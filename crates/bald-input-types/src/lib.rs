@@ -345,8 +345,6 @@ impl GsymMeta {
     /// First archive-summary row: some name in the member's string table
     /// holds `@`. Without it, no member definition is versioned.
     pub const MEMBER_NAMES_HOLD_AT: u32 = 1 << 16;
-    /// First native summary row: strictly increasing function sections rule out aliases.
-    pub const NO_FUNCTION_ALIASES: u32 = 1 << 17;
 }
 /// Shared width of the name-route partitions used by resolution and COMDAT.
 pub const NAME_SHARDS: usize = 16;
