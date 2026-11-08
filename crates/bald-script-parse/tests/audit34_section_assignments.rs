@@ -53,3 +53,27 @@ fn a_statement_never_assigns_a_symbol_named_equals() {
     let names = symbols(text, true).unwrap_or_default();
     assert!(!names.iter().any(|symbol| symbol == b"="), "{names:?}");
 }
+
+/// Severity: wrong-output (rejects a valid script).
+/// Rule: inside an output section description, the name in
+/// `HIDDEN(name = expr)` / `PROVIDE(...)` / `PROVIDE_HIDDEN(...)` is lexed
+/// like a statement-initial name: GNU ld's wildcard-state NAME takes `*`, `?`
+/// and `!` as name characters, so `HIDDEN(a*b = 2);`, `HIDDEN(a!b = 2);`
+/// and `HIDDEN(* = 2);` define `a*b`, `a!b` and `*` (GNU ld 2.42); LLD reads
+/// a lone `*`/`?` token as the name, so `HIDDEN(* = 2);` defines `*` (ld.lld 23).
+/// Repro: `SECTIONS { .text : { *(.text) HIDDEN(a*b = 2); } }` -> bald:
+/// "HIDDEN requires `=`"; `HIDDEN(* = 2)` -> "expected a GNU script name".
+/// Offender: the PROVIDE/HIDDEN wrapper name parse used in output-section
+/// bodies (`bald-script-parse-*`), which lexes the name in expression state.
+#[test]
+fn wrapper_names_inside_output_sections_take_wildcard_characters() {
+    for (lld, names) in [(false, &["a*b", "a?b", "a!b", "*", "?"][..]), (true, &["*", "?"][..])] {
+        for name in names {
+            for wrapper in ["HIDDEN", "PROVIDE_HIDDEN"] {
+                let text = format!("SECTIONS {{ .text : {{ *(.text) {wrapper}({name} = 2); }} }}");
+                let names = symbols(&text, lld).unwrap_or_else(|error| panic!("lld={lld}: {text}: {error}"));
+                assert!(names.iter().any(|symbol| symbol == name.as_bytes()), "lld={lld}: {text}: {names:?}");
+            }
+        }
+    }
+}
