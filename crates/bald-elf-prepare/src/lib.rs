@@ -326,6 +326,12 @@ pub fn prepare_link_expanded<'link>(
         &provides,
         lto_objects.metadata.as_ref().map_or(&[], |metadata| metadata.script_symbols.as_slice()),
     );
+    bald_elf_provide_facts::positional::retain_references(
+        &mut definitions,
+        &provides,
+        &ir_references,
+        lto_objects.metadata.as_ref().map_or(&[], |m| m.script_provided.as_slice()),
+    );
     if let Some(original) = original_positions {
         positions::remap(
             &original,

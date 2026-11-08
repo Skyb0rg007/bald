@@ -25,7 +25,6 @@ impl Claims {
 pub fn needed(raw: &[RawInput<'_>]) -> bool {
     facts(raw).0
 }
-
 pub(super) fn facts(raw: &[RawInput<'_>]) -> (bool, bool) {
     let mut mixed = false;
     let opaque = raw.iter().any(|unit| match unit {

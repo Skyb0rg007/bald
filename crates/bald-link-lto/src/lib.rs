@@ -866,6 +866,7 @@ pub fn run<'link: 'options, 'options>(
             count: generated_count + held,
             metadata: Some(Box::new(Metadata {
                 reads,
+                script_provided: selection.as_ref().and_then(|s| s.script_provided.clone()).unwrap_or_default(),
                 script_symbols: script_symbols(
                     &claimed,
                     options.symbols.extraction.expressions,

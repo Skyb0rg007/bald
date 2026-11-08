@@ -109,3 +109,26 @@ pub fn remap_readiness(facts: &mut [bald_script_early::Defined], ranks: &[u32], 
         fact.boundary = boundaries.get(fact.boundary).copied().unwrap_or(end);
     }
 }
+
+/// Preserve an opening-time accepted PROVIDE through the post-plugin scan.
+pub fn retain_references(
+    definitions: &mut [(Vec<u8>, usize, bool)],
+    providers: &[PositionalProvide],
+    referenced: &FxHashSet<AssignId>,
+    accepted: &[(Vec<u8>, usize)],
+) {
+    if referenced.is_empty() || accepted.is_empty() {
+        return;
+    }
+    let accepted: FxHashSet<_> = accepted.iter().map(|(name, at)| (name.as_slice(), *at)).collect();
+    let retained: FxHashSet<_> = providers
+        .iter()
+        .filter(|p| referenced.contains(&p.assignment) && accepted.contains(&(p.name.as_slice(), p.position)))
+        .map(|p| (p.name.as_slice(), p.position))
+        .collect();
+    for (name, position, provide) in definitions {
+        if retained.contains(&(name.as_slice(), *position)) {
+            *provide = false;
+        }
+    }
+}
