@@ -63,7 +63,8 @@ impl Case {
     /// Link with `gcc -B<linker>/` and run the program.
     fn run(&self, linker: &str, args: &[&str]) -> Result<String, String> {
         let exe = self.dir.join(format!("{linker}.out"));
-        let result = Command::new("gcc")
+        let result = Command::new("timeout")
+            .args(["15s", "gcc"])
             .arg(format!("-B{}/", self.dir.join(linker).display()))
             .args(args)
             .arg("-o")
@@ -461,4 +462,34 @@ fn gnu_provide_guarded_by_a_defined_assignment_links_without_hanging() {
     assert!(status.is_some(), "bald did not finish the link within 60 s (GNU ld 2.44 links at once)");
     let run = Command::new(case.dir.join("bald.out")).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout), "fast\n", "fast_mode is defined, so board_init is fast_init");
+}
+
+#[test]
+fn gnu_guarded_defaults_keep_command_order_and_only_selected_archive_branch() {
+    let Some(case) = Case::new() else { return };
+    case.write("caller.c", "extern void board_init(void); int main(void) { board_init(); return 0; }\n");
+    case.write("fast.c", "#include <stdio.h>\n__attribute__((constructor)) static void init(void){puts(\"ctor fast\");} void fast_init(void){puts(\"fast\");}\n");
+    case.write("slow.c", "#include <stdio.h>\n__attribute__((constructor)) static void init(void){puts(\"ctor generic\");} void generic_init(void){puts(\"generic\");}\n");
+    let provide = "PROVIDE(board_init = DEFINED(fast_mode) && !DEFINED(absent) ? fast_init : generic_init);";
+    for lto in [false, true] {
+        case.gcc(&["-O1", if lto { "-flto" } else { "-fno-lto" }, "-c", "caller.c"]);
+        case.gcc(&["-O1", "-fno-lto", "-c", "fast.c", "slow.c"]);
+        ok(Command::new("ar").args(["rcs", "fast.a", "fast.o"]).current_dir(&case.dir), "archive fast");
+        ok(Command::new("ar").args(["rcs", "slow.a", "slow.o"]).current_dir(&case.dir), "archive generic");
+        for (script, cli, expected) in [
+            (provide.to_owned(), vec!["-Wl,--defsym=fast_mode=1"], "ctor fast\nfast\n"),
+            (format!("fast_mode = 1; {provide}"), vec![], "ctor fast\nfast\n"),
+            (format!("fast_mode = 0; {provide}"), vec![], "ctor fast\nfast\n"),
+            (format!("{provide} fast_mode = 1;"), vec![], "ctor generic\ngeneric\n"),
+            (format!("PROVIDE(fast_mode = 1); {provide}"), vec![], "ctor generic\ngeneric\n"),
+            (provide.to_owned(), vec![], "ctor generic\ngeneric\n"),
+        ] {
+            case.write("choose.ld", &script);
+            let mut args = vec!["-flto", "-Wl,--gc-sections", "caller.o"];
+            args.extend(cli);
+            args.extend(["choose.ld", "-Wl,--start-group", "fast.a", "slow.a", "-Wl,--end-group"]);
+            assert_eq!(case.run("ref", &args).as_deref(), Ok(expected), "GNU {lto}: {script}");
+            assert_eq!(case.run("bald", &args).as_deref(), Ok(expected), "{lto}: {script}");
+        }
+    }
 }

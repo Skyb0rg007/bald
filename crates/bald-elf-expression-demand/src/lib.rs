@@ -1,4 +1,5 @@
 //! Build archive demands from expressions without activating unused PROVIDEs.
+mod guards;
 use bald_args_elf::LinkArgs;
 use bald_resolve_extract_types::expressions::{Plan, Provide, Read};
 use bald_script_expr::{Assign, Expr};
@@ -65,6 +66,8 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
     let has_provides = !lld && script.is_some_and(|s| s.symbol_assignments().any(|a| a.provide));
     let assigned: FxHashSet<&[u8]> =
         script.map(|s| s.symbols().into_iter().map(|(name, ..)| name).collect()).unwrap_or_default();
+    let queried = guards::queried(script);
+    let prior = std::cell::RefCell::new(FxHashSet::<Vec<u8>>::default());
     let read_expr = |expr: &Expr, position: usize, scan_position: usize| {
         let (position, scan_position) = if lld { (end, end) } else { (position, scan_position) };
         if !lld {
@@ -72,7 +75,12 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
             expr.conditional_refs(None, &mut names);
             return names
                 .into_iter()
-                .map(|(name, guard)| Read { name: name.into(), guard, position, scan_position })
+                .map(|(name, mut guard)| {
+                    if let Some(guard) = &mut guard {
+                        guards::freeze(guard, &prior.borrow());
+                    }
+                    Read { name: name.into(), guard, position, scan_position }
+                })
                 .collect();
         }
         let mut names = Vec::new();
@@ -107,6 +115,9 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
                 });
             }
             plan.reads.extend(reads);
+            if queried.contains(a.name.as_bytes()) {
+                prior.borrow_mut().insert(a.name.as_bytes().to_vec());
+            }
         }
     };
     if let Some(script) = script {

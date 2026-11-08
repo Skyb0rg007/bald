@@ -244,10 +244,10 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
             // no demand. Unresolved operands still allow the later RHS reads.
             if active[index]
                 && !plan.lld
-                && provide
-                    .reads
-                    .iter()
-                    .all(|read| defs.get(read.name.as_bytes()).is_some_and(|&position| position <= provide.position))
+                && provide.reads.iter().all(|read| {
+                    !read_enabled(read, &defs)
+                        || defs.get(read.name.as_bytes()).is_some_and(|&position| position <= provide.position)
+                })
             {
                 defs.entry(provide.name.as_bytes().to_vec()).or_insert(provide.position);
             }

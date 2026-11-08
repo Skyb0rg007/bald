@@ -32,3 +32,24 @@ fn phdr_and_guarded_roots_follow_frontend_phase_without_unused_provides() {
         assert_eq!(plan.provides[0].reads[0].name.as_bytes(), b"dormant");
     }
 }
+
+#[test]
+fn guarded_reads_freeze_only_preceding_unconditional_script_definitions() {
+    for (before, after, known) in [("flag = 0;", "", true), ("", "flag = 1;", false), ("PROVIDE(flag = 1);", "", false)]
+    {
+        let ControlFlow::Continue(mut args) =
+            parse_with_diagnostics_and_program(&Diagnostics::default(), ["a.o"].into_iter(), Some(OsStr::new("ld")))
+                .unwrap()
+        else {
+            panic!("informational parse")
+        };
+        let text = format!("{before} PROVIDE(chosen = DEFINED(flag) && !DEFINED(native) ? fast : slow); {after}");
+        args.elf.script.script_sections =
+            Some(Arc::new(bald_script_parse::parse_linking_for(&text, None, false, false).unwrap().sections.unwrap()));
+        let plan = bald_elf_expression_demand::plan(&LinkArgs { common: &args.common, elf: &args.elf }, &[0], 1);
+        let chosen = plan.provides.iter().find(|p| p.name.as_bytes() == b"chosen").unwrap();
+        let fast = chosen.reads.iter().find(|r| r.name.as_bytes() == b"fast").unwrap().guard.as_ref().unwrap();
+        assert_eq!(fast.predicate_value(&|_| false), known);
+        assert!(!fast.predicate_value(&|name| name == b"native"), "native facts stay dynamic");
+    }
+}
