@@ -57,7 +57,7 @@ pub fn catalog_inputs<'link, T: bald_resolve_extract_types::ExtractionInput<'lin
     patterns: &[String],
     inputs: &[T],
 ) -> Vec<bald_script_name::Name> {
-    expand(
+    let mut out = expand(
         lld,
         undefined,
         patterns,
@@ -67,7 +67,27 @@ pub fn catalog_inputs<'link, T: bald_resolve_extract_types::ExtractionInput<'lin
             | bald_resolve_extract_types::ExtractionView::Object(_)
             | bald_resolve_extract_types::ExtractionView::Dso(_) => None,
         }),
-    )
+    );
+    if lld && !patterns.is_empty() {
+        // LLD handles matching shared symbols as -u references too, not
+        // just as a reason to keep their provider. Register the demand
+        // before resolution so normal import/GC/version rules apply.
+        let patterns: Vec<_> = patterns.iter().map(|pattern| bald_symbol_pattern::Pattern::parse(pattern)).collect();
+        let mut seen: rustc_hash::FxHashSet<&[u8]> = out.iter().map(|name| name.as_bytes()).collect();
+        let mut extra = Vec::new();
+        for input in inputs {
+            if let bald_resolve_extract_types::ExtractionView::Dso(dso) = input.extraction_view() {
+                for &name in dso.defs.keys() {
+                    if patterns.iter().any(|pattern| pattern.matches(name)) && seen.insert(name) {
+                        extra.push(name.into());
+                    }
+                }
+            }
+        }
+        drop(seen);
+        out.extend(extra);
+    }
+    out
 }
 
 /// LLD walks matching symbols in global symbol-table insertion order. An

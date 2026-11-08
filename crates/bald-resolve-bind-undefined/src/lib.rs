@@ -35,9 +35,34 @@ pub fn classify<'link, const HEADER_START: bool>(
     candidates: &[GlobalId],
     inputs: Inputs<'_, 'link>,
 ) -> UndefinedClassification<'link> {
-    let dso_lookup = |name: &[u8], weak: bool| -> Option<Definition> {
+    let mut regular_strong: Option<FxHashSet<&[u8]>> = None;
+    let mut dso_lookup = |name: &[u8], weak: bool, forced: bool| -> Option<Definition> {
         for (index, dso) in inputs.dsos.iter().enumerate() {
             if let Some(definition) = dso.definition(name) {
+                // LLD's command-line roots mark shared symbols used without
+                // strengthening a weak provider's ELF binding. A real strong
+                // declaration still wins, even when forcing replaced its
+                // reference origin. Build this cold set only when needed.
+                let weak = weak
+                    || inputs.symbols.ld_lld
+                        && forced
+                        && definition.weak
+                        && !regular_strong
+                            .get_or_insert_with(|| {
+                                inputs
+                                    .files
+                                    .iter()
+                                    .flat_map(|file| {
+                                        file.symbols[file.first_global..]
+                                            .iter()
+                                            .filter(|symbol| {
+                                                symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK
+                                            })
+                                            .map(|symbol| file.sym_name(symbol))
+                                    })
+                                    .collect()
+                            })
+                            .contains(name);
                 return Some(Definition::Dynamic {
                     source: DynamicSource::provider(DsoId::from_usize_unchecked(index)),
                     sym_type: definition.import_type(),
@@ -160,7 +185,7 @@ pub fn classify<'link, const HEADER_START: bool>(
                 global.visibility = 3;
             }
         } else if (global.visibility == 0 || inputs.relocatable)
-            && let Some(dynamic) = dso_lookup(global.name, weak_ref)
+            && let Some(dynamic) = dso_lookup(global.name, weak_ref, global.strong_ref == Some(StrongReference::Forced))
         {
             if let Definition::Dynamic { sym_type, .. } = dynamic
                 && tls_mismatch(global.tls, sym_type == STT_TLS)

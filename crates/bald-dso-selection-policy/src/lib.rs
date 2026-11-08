@@ -64,32 +64,11 @@ pub fn selected_metadata(
     (DynamicSource::UNRESOLVED, sym_type, 0)
 }
 
-pub fn force_glob_providers(
-    dsos: &[SharedObject<'_>],
-    resolution: &Resolution<'_>,
-    globs: &[String],
-    identities: &[DsoId],
-    used: &mut FxHashSet<DsoId>,
-) -> anyhow::Result<()> {
-    if globs.is_empty() {
-        return Ok(());
-    }
-    let patterns = globs
-        .iter()
-        .map(|glob| bald_symbol_pattern::Pattern::parse_lld(glob).map_err(anyhow::Error::msg))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    let mut bound = FxHashSet::default();
-    for (index, dso) in dsos.iter().enumerate() {
-        for &name in dso.defs.keys() {
-            if patterns.iter().any(|pattern| pattern.matches(name))
-                && bound.insert(name)
-                && resolution.lookup(name).is_none_or(|id| {
-                    matches!(id.def, Definition::Dynamic { .. } | Definition::WeakUndef | Definition::DeferredUndef)
-                })
-            {
-                used.insert(identities[index]);
-            }
-        }
+/// Validate LLD patterns even when GC removes every matching import.
+/// Actual provider retention follows the regular forced-name demands.
+pub fn validate_undefined_globs(globs: &[String]) -> anyhow::Result<()> {
+    for glob in globs {
+        bald_symbol_pattern::Pattern::parse_lld(glob).map_err(anyhow::Error::msg)?;
     }
     Ok(())
 }
