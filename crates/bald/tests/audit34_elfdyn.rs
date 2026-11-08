@@ -156,3 +156,31 @@ fn lld_accepts_plain_foo_beside_a_different_default_version_body() {
     linked(&dir, "ld.lld", &["-shared", "p.o", "--version-script=p.map", "-o", "lld.so"]);
     assert_eq!(dynsym_names(&dir.join("lld.so")), ["f1", "foo@@V2"]);
 }
+
+/// Severity: rejection (valid input refused), ld.lld mode.
+///
+/// Reference: LLD 23 gives every symbol of an archive member named by
+/// `--exclude-libs` `VER_NDX_LOCAL` before it parses `name@VER` suffixes,
+/// so a `.symver` to a version no script defines is not an error there
+/// (it still is for a plain object, or a hidden symbol, as in bald). GNU
+/// ld 2.42 refuses both, which bald's GNU mode matches.
+///
+/// Repro: `.globl ver_alt; ver_alt: ret; .symver ver_alt,ver@@V1` in
+/// `libs.a`, `ld.lld -shared libs.a --exclude-libs=ALL -u ver_alt`:
+/// LLD 23 rc 0 (nothing exported); bald as `ld.lld`: "libs.a(s.o):
+/// version node not found for symbol ver@@V1".
+///
+/// Offending code: `crates/bald-layout-dyn-scan/src/lib.rs`
+/// (`remember_nonexported` records excluded members' versions, then the
+/// `shared` "version node not found" check refuses them).
+#[test]
+fn lld_exclude_libs_members_skip_the_undefined_version_check() {
+    if !have("llvm-mc") || !have("ar") {
+        return;
+    }
+    let dir = scratch("exclude-symver");
+    assemble(&dir, "x86_64-linux-gnu", "s", ".text\n.globl ver_alt\nver_alt:\n ret\n.symver ver_alt,ver@@V1\n");
+    let ar = Command::new("ar").current_dir(&dir).args(["rcs", "libs.a", "s.o"]).output().unwrap();
+    assert!(ar.status.success());
+    linked(&dir, "ld.lld", &["-shared", "libs.a", "--exclude-libs=ALL", "-u", "ver_alt", "-o", "lld.so"]);
+}
