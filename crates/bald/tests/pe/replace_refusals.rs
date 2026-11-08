@@ -4,8 +4,8 @@ use bald_pe_incr_model::Resolved;
 use bald_pe_incr_state::state::State;
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_ok, has, header_field, hex, pe_data_directory, read_at_rva, read_u32, readobj,
-    run, stderr, tools,
+    P, assert_exit_in_prefix, assert_ok, has, header_field, hex, pe_data_directory, pe_section_bytes, read_at_rva,
+    read_u32, readobj, run, stderr, tools,
 };
 use std::{
     fs,
@@ -268,10 +268,10 @@ fn members_left_unneeded_by_several_patches_link_in_full() {
     }
 }
 
-/// An entry of a table between `$a` and `$z` markers that outgrows its
-/// place cannot move to the reserve, past the end marker.
+/// Growing and shrinking a grouped table may reflow its complete registry,
+/// but every live entry must remain between its begin/end markers.
 #[test]
-fn grouped_table_entries_keep_their_place() {
+fn grouped_table_entries_stay_between_their_markers() {
     if !tools() {
         return;
     }
@@ -294,8 +294,32 @@ fn grouped_table_entries_keep_their_place() {
     };
     let a = entries(2);
     link(&t, &[&main, &a]);
-    entries(40);
-    assert_full(&link(&t, &[&main, &a]), "grown table entry", "must keep its place in its table");
+    for count in [40, 1, 12] {
+        entries(count);
+        assert_patched(&link(&t, &[&main, &a]), "reflowed table entries");
+        let bytes = fs::read(t.path("app.exe.bald-cache.pe-incr")).unwrap();
+        let state = State::decode(&bytes).unwrap();
+        let rva = |name: &[u8]| match state.resolve(name) {
+            Some(Resolved::Address(rva) | Resolved::Defined { rva, .. }) => rva,
+            value => panic!("missing {}: {value:?}", String::from_utf8_lossy(name)),
+        };
+        let (start, end) = (rva(b"reg_start"), rva(b"reg_end"));
+        assert!(end >= start + 4, "reversed registry markers");
+        let live = read_at_rva(&t.path("app.exe"), start + 4, (end - start - 4) as usize);
+        let values = |bytes: &[u8]| {
+            bytes.chunks_exact(4).map(|word| read_u32(word, 0)).filter(|&value| value != 0).collect::<Vec<_>>()
+        };
+        let expected: Vec<_> = (1..=count as u32).collect();
+        assert_eq!(values(&live), expected, "all entries remain between markers");
+        let fresh = scratch(&t, &[&main, &a], &[]);
+        for image in [t.path("app.exe"), fresh] {
+            // Incremental slots may contain zero padding; no retired or extra
+            // entry may survive outside the live table after a shrink.
+            assert_eq!(values(&pe_section_bytes(&image, b".rdata")), expected);
+            assert_exit_in_prefix(&image, &t.path("wine-grouped-table"), count as i32);
+        }
+        assert!(stderr(&link(&t, &[&main, &a])).contains("null-link"));
+    }
 }
 
 /// A re-placing state left from an earlier link (a full link that failed
