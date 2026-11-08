@@ -254,3 +254,34 @@ fn gnu_phdrs_at_keeps_header_extension_in_vaddr() {
         .collect();
     assert_eq!(fields, [0, 0, 0x10000, 0x79, 0x79], "offset, vaddr, paddr, filesz, memsz:\n{text}");
 }
+
+/// Severity: wrong-output.
+/// Rule: GNU ld gives a PT_LOAD that has FILEHDR but no PHDRS keyword and no
+/// sections a p_filesz/p_memsz running from the ELF header through the
+/// program header table that follows it (ehdr + e_phnum * e_phentsize):
+/// `PHDRS { p0 PT_LOAD FILEHDR; p1 PT_LOAD; }` with `.text` in `p1` gives
+/// p0 filesz 0xb0 on x86-64 (0x40 + 2 * 0x38), 0xe8 with a third PHDRS entry
+/// (GNU ld 2.42 and 2.44). LLD gives 0x40 (bald's LLD mode agrees).
+/// Repro: the script below -> GNU ld: `LOAD 0x0 0x0 0x0 0xb0 0xb0 R`; bald
+/// (GNU mode): filesz/memsz 0x40.
+/// Offender: `bald-layout-script-phdr/src/lib.rs` headers-only segment sizing
+/// (`headers_only`), which uses the ELF header size alone without PHDRS.
+#[test]
+fn gnu_filehdr_only_load_spans_the_program_headers() {
+    let case = Case::new();
+    case.write(
+        "filehdr.ld",
+        "PHDRS { p0 PT_LOAD FILEHDR; p1 PT_LOAD; }\nSECTIONS { . = 0x1000; .text : { *(.text) } :p1 }\n",
+    );
+    case.link("ld", &["-T", "filehdr.ld"]);
+    let out = Command::new("readelf").args(["-lW", "out"]).current_dir(&case.dir).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let load = text.lines().find(|line| line.trim_start().starts_with("LOAD")).unwrap_or_else(|| panic!("{text}"));
+    let fields: Vec<u64> = load
+        .split_whitespace()
+        .skip(1)
+        .take(5)
+        .map(|field| u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap())
+        .collect();
+    assert_eq!(fields, [0, 0, 0, 0xb0, 0xb0], "offset, vaddr, paddr, filesz, memsz:\n{text}");
+}
