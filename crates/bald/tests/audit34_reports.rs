@@ -293,9 +293,9 @@ fn lld_map_lists_eh_frame_contributions() {
 /// Repro: `ld --gc-sections --print-gc-sections -o a.out c.o` (and ld.lld)
 /// where `c.o` has an unreferenced `.comm unused, 400, 32`. bald drops the
 /// common from the output (`nm` shows no `unused`) but reports nothing.
-/// Offending function: `bald_elf_reports::collected_sections`
-/// (crates/bald-elf-reports/src/lib.rs) and its copy in
-/// crates/bald-gc-state/src/report.rs: they walk only input section
+/// Offending function: `bald_gc_state::report::collected_sections`
+/// (crates/bald-gc-state/src/report.rs; an unused copy lives in
+/// crates/bald-elf-reports/src/lib.rs): it walks only input section
 /// headers, and commons have none.
 #[test]
 fn print_gc_sections_reports_collected_commons() {
@@ -320,9 +320,10 @@ fn print_gc_sections_reports_collected_commons() {
 /// `.data` and `.bss` every assembler output carries.
 /// Repro: `ld --gc-sections --print-gc-sections -o a.out a.o`. bald also
 /// prints `removing unused section '.text'`/`'.data'`/`'.bss'`.
-/// Offending function: `bald_elf_reports::collected_sections`
-/// (crates/bald-elf-reports/src/lib.rs), which has no size test in the GNU
+/// Offending function: `bald_gc_state::report::collected_sections`
+/// (crates/bald-gc-state/src/report.rs), which had no size test in the GNU
 /// personality (LLD 23 does list empty sections, so this is GNU only).
+/// Status: fixed (unit test crates/bald-gc-state/tests/audit34.rs).
 #[test]
 fn gnu_print_gc_sections_skips_empty_sections() {
     if !tools() {

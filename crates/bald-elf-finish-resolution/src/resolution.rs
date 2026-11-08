@@ -571,7 +571,7 @@ pub fn run<'link>(
             Some(file) => Box::new(std::io::BufWriter::new(file)),
             None => Box::new(std::io::stdout().lock()),
         };
-        bald_gc_state::report::collected_sections(files, &before, &discarded, &mut writer)?;
+        bald_gc_state::report::collected_sections(files, &before, &discarded, !resolve.symbols.ld_lld, &mut writer)?;
         writer.flush()?;
     }
     if let Some(script) = resolve.script {
