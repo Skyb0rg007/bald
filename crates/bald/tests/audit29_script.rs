@@ -139,13 +139,32 @@ fn gnu_script_definition_over_a_versioned_library_definition_is_exported() {
     );
     case.gcc(&["-O1", "-c", "main.c"]);
     case.write("override.ld", "PROVIDE(hook = my_hook);\n");
-    let args = ["main.o", "override.ld", "-L.", "-lhost", "-Wl,-rpath,$ORIGIN"];
-    assert_eq!(case.run("ref", &args).as_deref(), Ok("mine\nmine\n"), "GNU ld 2.44");
-    assert!(case.exports("ref", "hook"), "GNU ld 2.44 exports hook");
-    let bald = case.run("bald", &args);
-    let exported = bald.is_ok() && case.exports("bald", "hook");
-    assert_eq!(bald.as_deref(), Ok("mine\nmine\n"), "libhost.so's own call to hook must reach my_hook");
-    assert!(exported, "the script's hook overrides libhost.so's hook@@HOST_1 and must be exported");
+    for declaration in ["", " __attribute__((weak))"] {
+        let main = std::fs::read_to_string(case.dir.join("main.c")).unwrap();
+        case.write(
+            "ref.c",
+            &main.replace("extern const char *hook(void);", &format!("extern const char *hook(void){declaration};")),
+        );
+        case.gcc(&["-O1", "-c", "ref.c"]);
+        for assignment in ["PROVIDE(hook = my_hook);", "hook = my_hook;"] {
+            case.write("override.ld", assignment);
+            let args = ["ref.o", "override.ld", "-L.", "-lhost", "-Wl,-rpath,$ORIGIN"];
+            assert_eq!(case.run("ref", &args).as_deref(), Ok("mine\nmine\n"), "GNU ld 2.44");
+            assert!(case.exports("ref", "hook"), "GNU ld 2.44 exports hook");
+            assert_eq!(case.run("bald", &args).as_deref(), Ok("mine\nmine\n"), "{declaration} {assignment}");
+            assert!(case.exports("bald", "hook"), "a regular declaration requires the override export");
+        }
+    }
+    // A DSO-only default-version nomination retains GNU's local assignment policy.
+    case.write("only.c", "#include <stdio.h>\nextern const char *call_hook(void);\nconst char *my_hook(void) { return \"mine\"; }\nint main(void) { puts(call_hook()); }\n");
+    case.gcc(&["-O1", "-c", "only.c"]);
+    for assignment in ["PROVIDE(hook = my_hook);", "hook = my_hook;"] {
+        case.write("override.ld", assignment);
+        let args = ["only.o", "override.ld", "-L.", "-lhost", "-Wl,-rpath,$ORIGIN"];
+        let reference = case.run("ref", &args);
+        assert_eq!(case.run("bald", &args), reference, "DSO only: {assignment}");
+        assert_eq!(case.exports("bald", "hook"), case.exports("ref", "hook"));
+    }
 }
 
 /// Severity: runtime. Input: real-script idiom (a board support package's

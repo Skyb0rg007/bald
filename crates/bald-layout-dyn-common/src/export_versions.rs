@@ -49,20 +49,6 @@ pub fn finish(
     (exports, library_exports): (&mut Vec<GlobalId>, usize),
     versions: &mut FxHashMap<GlobalId, (Vec<u8>, bool)>,
 ) {
-    if !resolution.original_script_defs.is_empty() {
-        let mut index = 0;
-        exports.retain(|id| {
-            let implicit = index >= library_exports;
-            index += 1;
-            let remove = implicit
-                && matches!(resolution.original_script_defs.get(id), Some(Definition::Dynamic { .. }))
-                && versioned_only(dsos, resolution.globals[id.index()].name);
-            if remove {
-                versions.remove(id);
-            }
-            !remove
-        });
-    }
     if let Some(script) = script {
         let provides: FxHashSet<_> =
             script.symbols().into_iter().filter_map(|(name, provide, _)| provide.then_some(name)).collect();
