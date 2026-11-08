@@ -90,6 +90,9 @@ pub fn dead_references<'a>(
     live: impl FnMut(usize) -> bool,
     name: impl Fn(usize) -> &'a [u8],
 ) -> Vec<String> {
+    if refs.is_empty() {
+        return Vec::new();
+    }
     let used: FxHashSet<_> = live_symbols(object, live).into_iter().map(name).collect();
     let mut dead: Vec<_> = refs.iter().filter(|name| !used.contains(name.as_bytes())).cloned().collect();
     dead.sort_unstable();

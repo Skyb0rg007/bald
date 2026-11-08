@@ -50,18 +50,43 @@ fn gnu_pe_pdb_guid_does_not_depend_on_the_directory_of_relative_objects() {
             .arg(&object));
         object
     };
-    let link = |linker: &Path, dir: &str| {
+    let archive = has("llvm-ar");
+    if archive {
+        std::fs::write(t.path("util.c"), "int util(void){return 17;}\n").unwrap();
+        let mut compiler = if has("x86_64-w64-mingw32-gcc") {
+            Command::new("x86_64-w64-mingw32-gcc")
+        } else {
+            let mut c = Command::new("clang");
+            c.arg("--target=x86_64-w64-windows-gnu");
+            c
+        };
+        run(compiler.arg("-c").arg(t.path("util.c")).arg("-o").arg(t.path("util.o")));
+        run(Command::new("llvm-ar").arg("rcs").arg(t.path("libutil.a")).arg(t.path("util.o")));
+    }
+    let link = |linker: &Path, dir: &str, with_archive: bool| {
         let dir = t.path(dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::copy(&object, dir.join("m.o")).unwrap();
-        run(Command::new(linker)
+        let mut command = Command::new(linker);
+        command
             .current_dir(&dir)
             .args(["-m", "i386pep", "--shared", "-o", "out.dll", "m.o", "--pdb=out.pdb", "--no-insert-timestamp"])
-            .env("BALD_CACHE", "0"));
+            .env("BALD_CACHE", "0");
+        if with_archive {
+            std::fs::copy(t.path("libutil.a"), dir.join("libutil.a")).unwrap();
+            command.args(["-L.", "-lutil", "-u", "util"]);
+        }
+        run(&mut command);
         std::fs::read(dir.join("out.dll")).unwrap()
     };
-    let reference = (link(&gnu_pe_ld(), "ref/one"), link(&gnu_pe_ld(), "ref/two/deeper"));
-    assert!(reference.0 == reference.1, "GNU ld 2.44's image now depends on the build directory");
-    let bald = (link(&bald_executable(), "bald/one"), link(&bald_executable(), "bald/two/deeper"));
-    assert!(bald.0 == bald.1, "bald's image (CodeView GUID) changes with the build directory");
+    for with_archive in [false, true].into_iter().filter(|&with_archive| !with_archive || archive) {
+        let reference =
+            (link(&gnu_pe_ld(), "ref/one", with_archive), link(&gnu_pe_ld(), "ref/two/deeper", with_archive));
+        assert!(reference.0 == reference.1, "GNU ld 2.44's image now depends on the build directory");
+        let bald = (
+            link(&bald_executable(), "bald/one", with_archive),
+            link(&bald_executable(), "bald/two/deeper", with_archive),
+        );
+        assert!(bald.0 == bald.1, "bald's image (CodeView GUID) changes with the build directory");
+    }
 }

@@ -243,6 +243,7 @@ pub fn apply<'a>(
                 }
                 s.name = wrapper;
             } else if !s.local()
+                && s.name.starts_with("__real_")
                 && let Some(&rank) = rename_ranks.get(s.name)
             {
                 if let Some(slot) = object.symbol_ranks.get_mut(si) {
