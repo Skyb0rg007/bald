@@ -212,6 +212,10 @@ fn gnu_got_referenced_eh_frame_hdr_marker_stays_out_of_the_riscv_and_s390x_dynam
     for triple in ["riscv64-linux-gnu", "s390x-linux-gnu"] {
         let gcc = format!("{triple}-gcc");
         if !available(&gcc) || !available("readelf") {
+            if tools(&["clang", "readelf"]) {
+                pic_eh_frame_hdr(triple);
+                ran = true;
+            }
             continue;
         }
         let tmp = tempfile::tempdir().expect("temp dir");
@@ -248,5 +252,53 @@ fn gnu_got_referenced_eh_frame_hdr_marker_stays_out_of_the_riscv_and_s390x_dynam
     }
     if !ran {
         eprintln!("skipping: no riscv64/s390x cross toolchain");
+    }
+}
+
+fn pic_eh_frame_hdr(triple: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::write(
+        dir.join("probe.c"),
+        "extern const unsigned char __GNU_EH_FRAME_HDR[]; const void *_start(void){return __GNU_EH_FRAME_HDR;}\n",
+    )
+    .unwrap();
+    run_ok(
+        Command::new("clang")
+            .args([
+                &format!("--target={triple}"),
+                "-fPIC",
+                "-ffreestanding",
+                "-fasynchronous-unwind-tables",
+                "-c",
+                "probe.c",
+                "-o",
+                "probe.o",
+            ])
+            .current_dir(dir),
+        "cross clang",
+    );
+    let variable = if triple.starts_with("riscv64") { "BALD_REFERENCE_RISCV64_LD" } else { "BALD_REFERENCE_S390X_LD" };
+    let reference =
+        std::env::var_os(variable).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(format!("{triple}-ld")));
+    let mut linkers = vec![bald_as(dir, "ld")];
+    if available(reference.to_str().unwrap()) {
+        linkers.push(reference);
+    }
+    for linker in linkers {
+        for export in [false, true] {
+            let output = dir.join("out");
+            let mut command = Command::new(&linker);
+            command.args(["--eh-frame-hdr", "-pie", "--dynamic-linker=/lib/ld.so"]);
+            if export {
+                command.arg("--export-dynamic");
+            }
+            run_ok(command.arg(dir.join("probe.o")).arg("-o").arg(&output).env("BALD_CACHE", "0"), "PIC header marker");
+            assert!(
+                !dynamic_symbol_names(&output).iter().any(|name| name == "__GNU_EH_FRAME_HDR"),
+                "{triple}: {}",
+                linker.display()
+            );
+        }
     }
 }

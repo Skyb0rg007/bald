@@ -190,7 +190,7 @@ pub fn eh_frame_hdr(
     } else if !matches!(definition, Definition::WeakUndef | Definition::DeferredUndef) {
         return Ok(());
     }
-    symbols.push((NAME, false, false));
+    symbols.push((NAME, false, true));
     Ok(())
 }
 
