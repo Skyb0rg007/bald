@@ -15,6 +15,7 @@ pub struct ResolveOptions<'a> {
     pub lto_undefined: &'a [bald_script_name::Name],
     pub lto_ir: Option<&'a bald_lto_abi::IrFacts>,
     pub lazy_definitions: &'a [&'a [u8]],
+    pub lazy_default_versions: &'a [&'a [u8]],
     pub shared: bool,
     pub pic: bool,
     pub relocatable: bool,
@@ -185,6 +186,7 @@ pub fn run<'link>(
             bald_resolve_run::ResolveInputs {
                 storage: input_context.storage(),
                 lazy_definitions: resolve.lazy_definitions,
+                lazy_default_versions: resolve.lazy_default_versions,
                 files,
                 discarded: &discarded,
                 dsos,

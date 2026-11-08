@@ -140,17 +140,21 @@ pub fn why_live(
     });
     let patterns: Vec<Pattern> = patterns.iter().map(|p| Pattern::parse(p)).collect();
     let mut out = Vec::new();
-    for global in &resolution.globals {
-        if !patterns.iter().any(|p| p.matches(global.name)) {
-            continue;
-        }
-        let Definition::Section(r) = global.def else {
-            continue;
-        };
-        let Some(shndx) = files[r.file.index()].sym_real_section(r.sym.index()) else {
-            continue;
-        };
-        let section = InputSectionId::new(r.file, shndx);
+    let globals = resolution.globals.iter().filter_map(|global| {
+        let Definition::Section(origin) = global.def else { return None };
+        Some((global.name, origin))
+    });
+    let locals = files.iter().enumerate().flat_map(|(fi, object)| {
+        object.symbols[..object.first_global].iter().enumerate().filter_map(move |(si, symbol)| {
+            let name = object.sym_name(symbol);
+            (!name.is_empty() && symbol.sym_type() != bald_elf_types::STT_SECTION)
+                .then_some((name, InputSymbolId::from_usize_unchecked(fi, si)))
+        })
+    });
+    for (name, origin) in globals.chain(locals) {
+        if !patterns.iter().any(|p| p.matches(name)) { continue; }
+        let Some(shndx) = files[origin.file.index()].sym_real_section(origin.sym.index()) else { continue };
+        let section = InputSectionId::new(origin.file, shndx);
         if !live(section) {
             continue;
         }
@@ -196,7 +200,7 @@ pub fn why_live(
         } else {
             "a root of the link"
         };
-        out.push(LiveChain { symbol: global.name.to_vec(), section, referrers: chain_referrers, root_reason });
+        out.push(LiveChain { symbol: name.to_vec(), section, referrers: chain_referrers, root_reason });
     }
     out.sort_by(|a, b| a.symbol.cmp(&b.symbol));
     Ok(out)

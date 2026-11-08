@@ -171,6 +171,9 @@ pub fn inject<'link>(
             }
         }
         for (name, value) in inputs.defsyms {
+            if name == "." {
+                continue;
+            }
             let name = arena.aligned_copy(name.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];

@@ -141,7 +141,7 @@ pub fn load_plugin<'link>(
         .file_name()
         .and_then(|file| file.to_str())
         .is_some_and(|file| file.contains("lto_plugin"));
-    let mut options = config.arguments.to_vec();
+    let mut options: Vec<_> = config.arguments.iter().filter(|s| !s.starts_with("bald-save-temps=")).cloned().collect();
     let mut resolution_file = None;
     let mut gcc_wrapper = None;
     if gcc {

@@ -164,16 +164,26 @@ impl EvaluationEffects {
 /// MEMORY expressions share the same evaluated header-read effects as commands.
 pub fn regions_and_effects(
     inputs: &bald_layout_script_state::ScriptLayoutInputs<'_>,
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    headers_size: u64,
 ) -> anyhow::Result<(EvaluationEffects, Vec<bald_script_symbol_types::snapshots::Region>)> {
     let effects = EvaluationEffects::default();
     let headers = &effects.headers_used;
     use bald_layout_script_state::ObjSym;
     let symbols = inputs.object_symbols;
-    let values = bald_script_memory::evaluate_defined_observed(
+    let values = bald_script_memory::evaluate_runtime(
         inputs.sections,
         inputs.page,
+        0,
+        headers_size,
         &|name| match symbols.get(name) {
             Some(ObjSym::Abs(v)) => Some(*v),
+            Some(
+                ObjSym::Sec { sec, off, .. }
+                | ObjSym::Common { sec, off, .. }
+                | ObjSym::Merged { sec, off, .. }
+                | ObjSym::Output(sec, off),
+            ) if inputs.sections.lld => Some(outsecs[*sec].addr.wrapping_add(*off)),
             _ => None,
         },
         &|name| symbols.get(name).is_some_and(|s| !matches!(s, ObjSym::Undefined(_))),

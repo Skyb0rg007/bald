@@ -17,6 +17,7 @@ struct MemoryEnv<'a> {
     sections: &'a Sections,
     constants: ConstEnv,
     headers_used: &'a Cell<bool>,
+    headers_size: u64,
     symbols: &'a dyn Fn(&[u8]) -> Option<u64>,
     definitions: &'a dyn Fn(&[u8]) -> bool,
     assignments: FxHashMap<&'a [u8], (usize, &'a Expr)>,
@@ -150,7 +151,10 @@ impl BaseEnv for MemoryEnv<'_> {
         self.headers_used.set(true);
     }
     fn headers_size(&self) -> u64 {
-        0
+        if !self.sections.lld {
+            self.implicit_align.set(true);
+        }
+        self.headers_size
     }
     fn dot(&self) -> u64 {
         self.implicit_align.set(true);
@@ -228,6 +232,19 @@ pub fn field_at(
     symbols: &dyn Fn(&[u8]) -> Option<u64>,
     definitions: &dyn Fn(&[u8]) -> bool,
 ) -> Result<Option<u64>> {
+    field_at_runtime(sections, page, cursor, 0, name, origin, symbols, definitions)
+}
+/// Read a field with header values from the active layout pass.
+pub fn field_at_runtime(
+    sections: &Sections,
+    page: u64,
+    cursor: u64,
+    headers_size: u64,
+    name: &[u8],
+    origin: bool,
+    symbols: &dyn Fn(&[u8]) -> Option<u64>,
+    definitions: &dyn Fn(&[u8]) -> bool,
+) -> Result<Option<u64>> {
     let name = sections.region_of(name);
     let Some(index) = sections.regions().iter().position(|region| region.name == name) else {
         return Ok(None);
@@ -236,7 +253,7 @@ pub fn field_at(
     if let Expr::Num(value) = if origin { &region.origin } else { &region.length } {
         return Ok(Some(*value));
     }
-    let values = evaluate_defined_at(sections, page, cursor, symbols, definitions)?;
+    let values = evaluate_runtime(sections, page, cursor, headers_size, symbols, definitions, &Cell::new(false))?;
     Ok(values.get(index).map(|&(start, length)| if origin { start } else { length }))
 }
 
@@ -248,7 +265,7 @@ pub fn evaluate_defined_at(
     symbols: &dyn Fn(&[u8]) -> Option<u64>,
     definitions: &dyn Fn(&[u8]) -> bool,
 ) -> Result<Vec<(u64, u64)>> {
-    evaluate_observed(sections, page, cursor, symbols, definitions, &Cell::new(false))
+    evaluate_observed(sections, page, cursor, 0, symbols, definitions, &Cell::new(false))
 }
 /// Evaluate MEMORY while retaining actually executed header-size reads.
 pub fn evaluate_defined_observed(
@@ -258,12 +275,25 @@ pub fn evaluate_defined_observed(
     definitions: &dyn Fn(&[u8]) -> bool,
     headers_used: &Cell<bool>,
 ) -> Result<Vec<(u64, u64)>> {
-    evaluate_observed(sections, page, 0, symbols, definitions, headers_used)
+    evaluate_observed(sections, page, 0, 0, symbols, definitions, headers_used)
+}
+/// Layout-time MEMORY evaluation with the current ELF header size.
+pub fn evaluate_runtime(
+    sections: &Sections,
+    page: u64,
+    cursor: u64,
+    headers_size: u64,
+    symbols: &dyn Fn(&[u8]) -> Option<u64>,
+    definitions: &dyn Fn(&[u8]) -> bool,
+    headers_used: &Cell<bool>,
+) -> Result<Vec<(u64, u64)>> {
+    evaluate_observed(sections, page, cursor, headers_size, symbols, definitions, headers_used)
 }
 fn evaluate_observed(
     sections: &Sections,
     page: u64,
     cursor: u64,
+    headers_size: u64,
     symbols: &dyn Fn(&[u8]) -> Option<u64>,
     definitions: &dyn Fn(&[u8]) -> bool,
     headers_used: &Cell<bool>,
@@ -307,6 +337,7 @@ fn evaluate_observed(
     let environment = MemoryEnv {
         sections,
         headers_used,
+        headers_size,
         constants: ConstEnv { lld: sections.lld, max_page_size: page, common_page_size: sections.common_page_size() },
         symbols,
         definitions,

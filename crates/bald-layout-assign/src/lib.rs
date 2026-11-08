@@ -375,11 +375,13 @@ pub fn assign_addresses<'link>(
         FxHashSet::default()
     };
     let keep_record = |index, global: &bald_resolve_types::Global<'link>| {
-        folded.is_none_or(|folded| {
-            !defined_in_folded(files, global, folded) || (!aliases.is_empty() && aliases.contains(&index))
-        })
+        !global.version_alias
+            && folded.is_none_or(|folded| {
+                !defined_in_folded(files, global, folded) || (!aliases.is_empty() && aliases.contains(&index))
+            })
     };
-    let versions = options.sections.lld && files.iter().any(|file| file.versioned_globals);
+    let lazy_versions = !resolution.lazy_default_versions.is_empty();
+    let versions = options.sections.lld && (lazy_versions || files.iter().any(|file| file.versioned_globals));
     // LLD lists a defined global under its name before any default version.
     // Check versioned inputs here instead of searching every name; quoted
     // synthetic assignments keep their literal spelling.
@@ -392,7 +394,7 @@ pub fn assign_addresses<'link>(
         } else {
             true
         };
-        if versions && from_versioned {
+        if versions && (from_versioned || lazy_versions && global.name.contains(&b'@')) {
             record.name = symtab_record_unless(record.symbol, record.name, false, true, || {
                 matches!(global.def, Definition::Absolute { .. } | Definition::LinkerDefined)
                     || defsym_aliases.binary_search(&GlobalId::from_usize_unchecked(index)).is_ok()

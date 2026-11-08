@@ -1,4 +1,5 @@
 //! Publish LLVMgold's assembly after its successful, process-ending callback.
+pub mod saved;
 use anyhow::{Context, Result};
 use bald_error::implementation::io_context as io_lit;
 use bald_error::implementation::{io_context_message, literal, message};

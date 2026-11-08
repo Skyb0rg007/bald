@@ -160,13 +160,18 @@ pub fn scan_prepare(
     let mut export_node = bald_version_script::ExportNodes::default();
     let mut explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)> = FxHashMap::default();
     if shared || export_dynamic || list_only_exports {
-        // Named nodes retain hidden uses; anonymous executable scripts do not.
         let nonexported_versions = std::sync::Mutex::new(Vec::new());
-        // Some(None) means classification already proved the name unversioned.
         let remember_nonexported = |index: usize, global: &Global, parsed: Option<Option<(&[u8], bool)>>| {
             let unversioned_input =
                 matches!(global.def, Definition::Section(origin) if !files[origin.file.index()].versioned_globals);
-            if !global.version_alias
+            let excluded = lld_exports
+                && matches!(global.def, Definition::Section(origin) if {
+                    let obj = &files[origin.file.index()];
+                    archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs, true)
+                        || has_excluded_lto && excluded_lto_symbols.contains(global.name)
+                });
+            if !excluded
+                && !global.version_alias
                 && !unversioned_input
                 && (shared || lld_exports || version_script.is_none_or(|s| s.has_named_version()))
                 && !matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
@@ -402,7 +407,6 @@ pub fn scan_prepare(
             }
         }
     }
-    // rtld initializes gp before IFUNCs and constructors from this export.
     if !shared
         && !pie
         && !lld_exports
@@ -414,7 +418,6 @@ pub fn scan_prepare(
         exports.push(id);
     }
     let library_exports = exports.len();
-    // Export DSO-referenced definitions, filtering GNU versions after selection.
     if !shared && !dsos.is_empty() {
         let mut seen: FxHashSet<GlobalId> = exports.iter().copied().collect();
         let mut consider = |gidx: GlobalId| {
@@ -426,8 +429,6 @@ pub fn scan_prepare(
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
-                    // After LTO the names recorded at claim time say what
-                    // --exclude-libs hides, as in the export scan above.
                     (lld_exports && resolution.is_defsym_alias(gidx)
                         || !archive_member_is_excluded(
                             obj.name,
@@ -451,7 +452,6 @@ pub fn scan_prepare(
                                 || !lld_exports && !shared && g.name == b"__executable_start"))
                 }
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
-                // DSO nominations give weak TLS a dynamic index too.
                 Definition::WeakUndef => {
                     gnu_weak_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 && g.visibility() == 0
                 }
@@ -460,8 +460,6 @@ pub fn scan_prepare(
             if !exported_vis {
                 return;
             }
-            // Version nodes separate exports from a library's own foo@V;
-            // local: retains the definition, as in LLD.
             if let Some(script) = version_script.filter(|_| {
                 !(lld_exports
                     && matches!(g.def, Definition::LinkerDefined)
@@ -479,7 +477,6 @@ pub fn scan_prepare(
             }
             exports.push(gidx);
         };
-        // Reuse GC/ICF name probes, or probe in parallel and admit in DSO order.
         let found: Vec<Option<GlobalId>> = if !resolution.dso_name_globals.is_empty() {
             resolution.dso_name_globals.clone()
         } else {
@@ -550,7 +547,6 @@ pub fn scan_prepare(
                 .find(|file| file.e_machine != 0)
                 .is_some_and(|file| matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64)),
     );
-    // MTE-tagged addresses must be fetched through loader-tagged GOT slots.
     if memtag {
         for (fi, file) in files.iter().enumerate().filter(|(_, file)| file.name_flags.memtag()) {
             bald_aarch64_memtag::for_each_symbol(file, |si| {
@@ -570,7 +566,6 @@ pub fn scan_prepare(
         dynamic_list,
     );
     let has_interposable = gflags.iter().any(|&f| f & bald_reloc_scan::GF_INTERPOSABLE != 0);
-    // Only absolute definitions need PC-relative checks; fold in vectorizable chunks.
     let has_absolute = gflags
         .chunks(256)
         .any(|chunk| chunk.iter().fold(false, |found, &f| found | bald_reloc_scan::absolute_global(f)));

@@ -101,13 +101,14 @@ fn data_writes_for(
     let regions = if sc.lld
         && let Some(cursor) = empty.memory_cursor
     {
-        let values = bald_script_memory::evaluate_defined_at(
+        let values = bald_script_memory::evaluate_runtime(
             sc,
             page,
             cursor,
+            headers_size,
             &|name| {
                 syms.values.get(name).copied().or_else(|| match objsyms.get(name) {
-                    Some(ObjSym::Abs(value)) => Some(*value),
+                    Some(symbol) => symbol.value(outsecs),
                     _ => None,
                 })
             },
@@ -115,6 +116,7 @@ fn data_writes_for(
                 syms.values.contains_key(name)
                     || objsyms.get(name).is_some_and(|symbol| !matches!(symbol, ObjSym::Undefined(_)))
             },
+            &std::cell::Cell::new(false),
         )?;
         sc.regions()
             .iter()

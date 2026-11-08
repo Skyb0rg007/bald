@@ -211,15 +211,14 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         commands: Vec::new(),
         positions: (order.original_sections.as_ref().is_some_and(positional_provides)
             || scripts.iter().any(|script| script.sections.as_ref().is_some_and(positional_provides))
-            || elf.linking.ld_lld
-                && (order.original_sections.as_ref().is_some_and(queries)
-                    || scripts.iter().any(|script| {
-                        script.sections.as_ref().is_some_and(queries)
-                            || script
-                                .assignments
-                                .iter()
-                                .any(|assign| assign.expr.any(&|expr| matches!(expr, Expr::Defined(_))))
-                    })))
+            || (order.original_sections.as_ref().is_some_and(queries)
+                || scripts.iter().any(|script| {
+                    script.sections.as_ref().is_some_and(queries)
+                        || script
+                            .assignments
+                            .iter()
+                            .any(|assign| assign.expr.any(&|expr| matches!(expr, Expr::Defined(_))))
+                })))
         .then(Vec::new),
         cli_defined: Default::default(),
         lld: elf.linking.ld_lld,

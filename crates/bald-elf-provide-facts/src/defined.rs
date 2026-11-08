@@ -48,7 +48,13 @@ pub fn record(
             })
             .collect()
     });
-    let definitions = if args.elf.linking.ld_lld { lld_definitions.as_slice() } else { definitions };
+    let definitions = if args.elf.linking.ld_lld
+        || sections.cli_defined.positions().is_some() && bald_script_early::needs_definitions(sections)
+    {
+        lld_definitions.as_slice()
+    } else {
+        definitions
+    };
     let mut facts = bald_script_early::observe_definitions(sections, definitions, &|_, _| false);
     if !args.elf.linking.ld_lld {
         let queried: rustc_hash::FxHashSet<_> =

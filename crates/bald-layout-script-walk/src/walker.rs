@@ -62,7 +62,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         bald_layout_script_early::check(inputs)?;
         let sections = inputs.layout.sections;
         let body = bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;
-        let (effects, regions) = bald_layout_script_body_index::data::regions_and_effects(&inputs.layout)?;
+        let (effects, regions) =
+            bald_layout_script_body_index::data::regions_and_effects(&inputs.layout, outsecs, inputs.headers_size)?;
         let (symbols, symbol_sections) = provide::initial(inputs, default_cursor.as_ref());
         Ok(Self {
             load_lmas: Lmas::for_pass(inputs, outsecs)?,

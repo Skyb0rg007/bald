@@ -10,7 +10,7 @@ use bald_resolve_queries::NameQueries;
 use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 const BLOOM_WORDS: usize = 1 << 13;
@@ -130,6 +130,7 @@ pub struct LazyMatch<'table> {
     pub member: MemberIndex,
 }
 pub struct LazyTable {
+    default_guards: FxHashMap<(usize, usize), NameOrdinal>,
     default_plain: FxHashMap<usize, NameOrdinal>,
     queries: Option<NameQueries>,
     slots: Slots<ProviderMetadata>,
@@ -234,6 +235,17 @@ impl LazyTable {
         self.slots.reset_states();
     }
 
+    /// GNU checks an armap default's explicit version before its plain alias.
+    #[inline]
+    pub fn default_blocked(&self, entry: EntryRef<'_>, member: usize) -> bool {
+        if self.default_guards.is_empty() {
+            return false;
+        }
+        self.default_guards
+            .get(&(entry.key(), member))
+            .is_some_and(|&ordinal| EntryRef { ordinal, marker: PhantomData }.definition_state(self).is_defined())
+    }
+
     /// The member a plain reference from input `referrer` extracts: the
     /// first provider GNU ld's scan reaches from there, so the one it would
     /// extract; failing that, as in lld, the first on the command line.
@@ -242,8 +254,11 @@ impl LazyTable {
         if !entry.multi() {
             return self.slots.metadata(entry.ordinal.index()).any_member;
         }
-        self.pick_among(entry, referrer, |provider| Some(provider.member))
-            .unwrap_or(self.slots.metadata(entry.ordinal.index()).any_member)
+        self.pick_among(entry, referrer, |provider| {
+            (!self.default_blocked(entry, provider.member.index())).then_some(provider.member)
+        })
+        .or_else(|| self.pick_among(entry, referrer, |provider| Some(provider.member)))
+        .unwrap_or(self.slots.metadata(entry.ordinal.index()).any_member)
     }
 
     /// The member whose real definition upgrades a common symbol in input
@@ -498,6 +513,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         })
         .collect();
     let mut table = LazyTable {
+        default_guards: FxHashMap::default(),
         default_plain: FxHashMap::default(),
         queries,
         slots,
@@ -507,6 +523,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         providers,
         order,
     };
+    let mut independent_names: FxHashMap<usize, FxHashSet<&[u8]>> = FxHashMap::default();
     for &(file_index, index, _) in &versioned {
         let ExtractionView::Summary { syms, .. } = files[file_index].extraction_view() else {
             continue;
@@ -519,7 +536,25 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         };
         if let (Some(version), Some(plain)) = (table.entry_by_name(keys, name), table.entry_by_name(keys, &name[..at]))
         {
-            table.default_plain.insert(version.key(), plain.ordinal);
+            let (version_key, plain_key, plain_ordinal) = (version.key(), plain.key(), plain.ordinal);
+            table.default_plain.insert(version_key, plain_ordinal);
+            if !table.order.is_lld() {
+                let mut single = name.to_vec();
+                single.remove(at);
+                let names = independent_names.entry(file_index).or_insert_with(|| {
+                    syms.iter()
+                        .filter_map(|symbol| match symbol {
+                            LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) => Some(*n),
+                            LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
+                        })
+                        .collect()
+                });
+                let independent = names.contains(&name[..at]);
+                if !independent && let Some(guard) = table.entry_by_name(keys, &single) {
+                    let ordinal = guard.ordinal;
+                    table.default_guards.insert((plain_key, file_index), ordinal);
+                }
+            }
         }
     }
     table
