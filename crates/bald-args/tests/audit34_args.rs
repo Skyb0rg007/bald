@@ -145,3 +145,18 @@ fn a34_args_07_force_exe_suffix_is_not_pe_only() {
     let args = parsed("ld", &["--force-exe-suffix", "a.o"]).unwrap();
     assert_eq!(args.pe.gnu_pe_option, None);
 }
+
+/// Severity: wrong-output (a valid lld-link command line is rejected).
+/// Reference: lld-link enters librarian mode only for a *first* `/lib`;
+/// anywhere else it warns "ignoring /lib since it's not the first argument"
+/// and links (LLD 23: `lld-link w.obj /lib /out:x.exe` exits 0).
+/// Repro: `lld-link` (bald) `w.obj /lib /out:x.exe` -> "lld-link /lib
+/// librarian mode is not supported".
+/// Offender: bald-args-pe-options/src/pe.rs handle(), the `"lib"` arm.
+#[test]
+fn a34_args_09_lld_link_ignores_a_later_lib_flag() {
+    for flag in ["/lib", "-lib", "/LIB"] {
+        let args = parsed("lld-link", &["w.obj", flag, "/out:x.exe"]).unwrap_or_else(|error| panic!("{flag}: {error}"));
+        assert_eq!(files(&args), ["w.obj"], "{flag}");
+    }
+}
