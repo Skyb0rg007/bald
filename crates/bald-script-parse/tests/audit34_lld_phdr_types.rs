@@ -23,16 +23,15 @@ fn script(kind: &str) -> String {
 /// shared by both personalities.
 #[test]
 fn lld_phdr_type_names_follow_lld() {
-    for kind in [
-        "PT_OPENBSD_MUTABLE",
-        "PT_OPENBSD_RANDOMIZE",
-        "PT_OPENBSD_SYSCALLS",
-        "PT_OPENBSD_WXNEEDED",
-        "PT_OPENBSD_BOOTDATA",
+    for (kind, value) in [
+        ("PT_OPENBSD_MUTABLE", 0x65a3_dbe5),
+        ("PT_OPENBSD_RANDOMIZE", 0x65a3_dbe6),
+        ("PT_OPENBSD_SYSCALLS", 0x65a3_dbe7),
+        ("PT_OPENBSD_WXNEEDED", 0x65a3_dbe8),
+        ("PT_OPENBSD_BOOTDATA", 0x65a4_1be6),
     ] {
-        if let Err(error) = parse_linking_for(&script(kind), None, false, true) {
-            panic!("ld.lld accepts {kind}: {error}");
-        }
+        let parsed = parse_linking_for(&script(kind), None, false, true).unwrap();
+        assert_eq!(parsed.sections.unwrap().phdrs()[0].p_type, value, "{kind}");
         assert!(parse_linking_for(&script(kind), None, false, false).is_err(), "GNU ld rejects {kind}");
     }
     assert!(
@@ -56,10 +55,9 @@ fn lld_phdr_type_names_follow_lld() {
 /// Offender: `bald-script-parse-policy/src/lib.rs` `phdr_type` numeric arm.
 #[test]
 fn lld_phdr_numeric_types_use_lld_integers() {
-    for kind in ["4h", "4H", "1K", "4294967297"] {
-        if let Err(error) = parse_linking_for(&script(kind), None, false, true) {
-            panic!("ld.lld accepts {kind}: {error}");
-        }
+    for (kind, value) in [("4h", 4), ("4H", 4), ("1K", 1024), ("1M", 1048576), ("4294967297", 1)] {
+        let parsed = parse_linking_for(&script(kind), None, false, true).unwrap();
+        assert_eq!(parsed.sections.unwrap().phdrs()[0].p_type, value, "{kind}");
     }
     assert!(parse_linking_for(&script("+4"), None, false, true).is_err(), "ld.lld rejects +4");
 }

@@ -78,12 +78,12 @@ pub fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
                 return Err("PHDRS: expected unquoted segment type".into());
             }
             let name = parser.word()?;
-            phdr_type(&name).ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?
+            phdr_type(&name, true).ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?
         } else {
             match parser.expr()? {
                 Expr::Sym(name) => std::str::from_utf8(name.as_bytes())
                     .ok()
-                    .and_then(|name| phdr_type(name).filter(|_| name.starts_with("PT_")))
+                    .and_then(|name| phdr_type(name, false))
                     .ok_or_else(|| format!("PHDRS: unknown segment type `{name}`"))?,
                 mut expression => {
                     phdr_constant(&mut expression, parser.st.pages)?;
