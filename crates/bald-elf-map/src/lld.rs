@@ -69,13 +69,12 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
         prefix(&mut out, width, output.addr, output.lma.get(), output.size, output.align);
         out.extend_from_slice(&output.name);
         out.push(b'\n');
-        if rows.get(row_index).is_none_or(|row| row.position != position) {
+        if rows.get(row_index).is_none_or(|row| row.position != position)
+            && !extras.iter().any(|extra| extra.output == section)
+        {
             prefix(&mut out, width, output.addr, output.lma.get(), output.size, output.align);
             out.extend_from_slice(b"        <internal>:(");
             out.extend_from_slice(&output.name);
-            if layout.placements[row.input.file().index()][section].out_sec == bald_layout_placement::EH_FRAME_SEC {
-                let _ = write!(out, "+0x{:x}", row.offset);
-            }
             out.extend_from_slice(b")\n");
         }
         while let Some(row) = rows.get(row_index).filter(|row| row.position == position) {
@@ -95,7 +94,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             }
             out.extend_from_slice(b")\n");
             while let Some(symbol) = symbols.get(symbol_index).filter(|symbol| symbol.row == row_index) {
-                prefix(&mut out, width, symbol.value, load + symbol.value.wrapping_sub(address), symbol.size, 1);
+                prefix(&mut out, width, symbol.value, load.wrapping_add(symbol.value.wrapping_sub(address)), symbol.size, 1);
                 out.extend_from_slice(b"                ");
                 out.extend_from_slice(symbol.name);
                 out.push(b'\n');
@@ -118,14 +117,13 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             out.push(b'\n');
         }
     }
-    if layout.script.is_some() {
-        for global in &resolution.globals {
-            if matches!(global.def, Definition::LinkerDefined | Definition::Absolute { .. }) {
-                prefix(&mut out, width, global.value.resolved_value(), global.value.resolved_value(), 0, 1);
-                out.extend_from_slice(b"                ");
-                out.extend_from_slice(global.name);
-                out.push(b'\n');
-            }
+    if let Some(script) = layout.script {
+        for assign in script.symbol_assignments() {
+            let Some(global) = resolution.lookup(assign.name.as_bytes()) else { continue };
+            prefix(&mut out, width, global.value.resolved_value(), global.value.resolved_value(), 0, 1);
+            out.extend_from_slice(b"                ");
+            out.extend_from_slice(global.name);
+            out.extend_from_slice(b" = .\n");
         }
     }
     out
@@ -149,7 +147,13 @@ fn symbols<'a>(
             let Some(&row) = row_of.get(&id) else { continue };
             let Some((output, offset, _)) = contribution(files, layout, id) else { continue };
             let value = layout.deletions.map_or(symbol.st_value, |deletions| deletions.remap(id, symbol.st_value));
-            let mut value = layout.outsecs[output].addr + offset + value;
+            let mut value = if layout.placements[file][section.index()].out_sec == bald_layout_placement::MERGE_SEC {
+                let full = layout.full.expect("merged contribution");
+                let map = &full.sections.merge[layout.placements[file][section.index()].merge_map().index()];
+                layout.outsecs[output].addr + map.map_offset(symbol.st_value).unwrap_or(offset)
+            } else {
+                layout.outsecs[output].addr + offset + value
+            };
             if symbol.sym_type() == STT_TLS {
                 value = value.wrapping_sub(layout.full.and_then(|full| full.synthetic.tls).map_or(0, |tls| tls.vaddr));
             }

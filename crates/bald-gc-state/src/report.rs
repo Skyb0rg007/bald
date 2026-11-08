@@ -5,6 +5,7 @@ pub fn collected_sections(
     files: &[FileRef<'_>],
     before: &[Option<Vec<bool>>],
     after: &[Option<Vec<bool>>],
+    lld: bool,
     writer: &mut dyn std::io::Write,
 ) -> Result<()> {
     for (file_index, object) in files.iter().enumerate() {
@@ -13,7 +14,7 @@ pub fn collected_sections(
         };
         let was = before[file_index].as_deref().unwrap_or(&[]);
         for (shndx, section) in object.sections.iter().enumerate() {
-            if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) {
+            if (lld || section.sh_size != 0) && now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) {
                 writeln!(
                     writer,
                     "bald: removing unused section '{}' in file '{}'",

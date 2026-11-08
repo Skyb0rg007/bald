@@ -309,7 +309,6 @@ impl BaseEnv for ConstEnv {
 }
 
 /// Extraction predicates can depend on constants and DEFINED, not addresses.
-#[expect(clippy::wildcard_enum_match_arm)]
 fn extraction_predicate(e: &Expr) -> bool {
     matches!(
         e,

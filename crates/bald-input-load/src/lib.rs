@@ -39,6 +39,7 @@ pub struct InputContext<'a> {
     record_dependencies: bool,
     archive_reports: Option<Box<bald_input_cache_notes::archives::Archives>>,
     report_names: bool,
+    trace_inputs: Option<Box<Mutex<Vec<(bald_input_origin::Source<'a>, bool)>>>>,
     /// Script search paths in source order, also used for DT_NEEDED entries.
     search_dirs: Mutex<Vec<(u32, usize, PathBuf)>>,
     native_sources: bald_input_cache_notes::native_paths::Registry,
@@ -90,6 +91,7 @@ impl<'a> InputContext<'a> {
             record_dependencies,
             archive_reports: None,
             report_names: false,
+            trace_inputs: None,
             search_dirs: Mutex::new(Vec::new()),
             native_sources: bald_input_cache_notes::native_paths::Registry::default(),
             verbose,
@@ -126,6 +128,33 @@ impl<'a> InputContext<'a> {
     }
     pub fn report_names(&self) -> bool {
         self.report_names
+    }
+    pub fn with_trace_inputs(mut self, enabled: bool) -> Self {
+        self.trace_inputs = enabled.then(Box::default);
+        self
+    }
+    pub fn record_trace_inputs(&self, units: &[bald_input_types::RawInput<'a>]) {
+        let Some(trace) = &self.trace_inputs else {
+            return;
+        };
+        let mut trace = trace.lock().unwrap();
+        for unit in units {
+            use bald_input_types::RawInput;
+            let source = match unit {
+                RawInput::Object(object) => object.origin.source(object.name),
+                RawInput::Dso(dso) => bald_input_origin::Source::from(self.storage.retain(dso.name.clone()).as_str()),
+                RawInput::Member(member) => bald_input_origin::Origin::default()
+                    .with_archive_name_len(member.archive_name_len)
+                    .source(member.name),
+                RawInput::Lto(unit) => {
+                    bald_input_origin::Origin::default().with_archive_name_len(unit.archive_name_len).source(unit.name)
+                }
+            };
+            trace.push((source, matches!(unit, RawInput::Dso(_))));
+        }
+    }
+    pub fn trace_inputs(&self) -> Vec<(bald_input_origin::Source<'a>, bool)> {
+        self.trace_inputs.as_ref().map_or_else(Vec::new, |trace| trace.lock().unwrap().clone())
     }
     pub fn with_archive_reports(mut self, enabled: bool) -> Self {
         self.archive_reports = enabled.then(Box::default);

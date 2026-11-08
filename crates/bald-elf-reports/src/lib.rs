@@ -48,6 +48,7 @@ pub struct ExtractionReports<'a> {
     pub map: bool,
     /// How many times `-t` was given.
     pub trace: u8,
+    pub trace_inputs: &'a [(Source<'a>, bool)],
     pub lld: bool,
     /// An entry root not also explicitly forced undefined.
     pub entry: Option<&'a [u8]>,
@@ -133,7 +134,25 @@ pub fn write_extraction_reports<'a>(
     use std::io::Write as _;
     if reports.trace != 0 {
         let mut out = std::io::stdout().lock();
-        out.write_all(&render_trace(reports.trace, reports.lld, live, units, name_of))?;
+        if reports.trace_inputs.is_empty() {
+            out.write_all(&render_trace(reports.trace, reports.lld, live, units, name_of))?;
+        } else {
+            let selected: rustc_hash::FxHashSet<_> = live
+                .iter()
+                .take(units)
+                .enumerate()
+                .filter(|(_, live)| **live)
+                .map(|(i, _)| name_of(input::FileId::from_usize_unchecked(i)).buffer_key())
+                .collect();
+            let opened: Vec<_> = reports
+                .trace_inputs
+                .iter()
+                .map(|(source, dso)| *dso || selected.contains(&source.buffer_key()))
+                .collect();
+            out.write_all(&render_trace(reports.trace, reports.lld, &opened, opened.len(), &|id| {
+                reports.trace_inputs[id.index()].0
+            }))?;
+        }
         out.flush()?;
     }
     if let Some(path) = reports.why_extract {
@@ -356,23 +375,8 @@ pub fn collected_sections(
     files: &[input::FileRef<'_>],
     before: &[Option<Vec<bool>>],
     after: &[Option<Vec<bool>>],
+    lld: bool,
     writer: &mut dyn std::io::Write,
 ) -> Result<()> {
-    for (file_index, object) in files.iter().enumerate() {
-        let Some(now) = &after[file_index] else {
-            continue;
-        };
-        let was = before[file_index].as_deref().unwrap_or(&[]);
-        for (shndx, section) in object.sections.iter().enumerate() {
-            if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) {
-                writeln!(
-                    writer,
-                    "bald: removing unused section '{}' in file '{}'",
-                    String::from_utf8_lossy(object.section_name(section)),
-                    object.name
-                )?;
-            }
-        }
-    }
-    Ok(())
+    bald_gc_state::report::collected_sections(files, before, after, lld, writer)
 }

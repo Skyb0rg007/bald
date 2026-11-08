@@ -133,17 +133,6 @@ fn layout_retained(
         |address: u64| (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length);
     for &(position, s) in &sections {
         let o = &outsecs[s];
-        if o.size == 0 {
-            // LLD opens a LOAD on a permission change even for an empty
-            // description, then removes its empty LOAD after grouping
-            // (not under -N, where every section is RWX).
-            if policy.rules.paging != Paging::OMagic
-                && policy.rules.lld.is_some_and(|lld| lld.breaks(lead_perm, o.perm_for(true)))
-            {
-                last = None;
-            }
-            continue;
-        }
         // TLS NOBITS occupies the thread block, not the process image. It
         // neither starts a LOAD nor changes the previous file-backed end.
         if is_tbss(o) {
@@ -248,6 +237,8 @@ fn layout_retained(
     if let Some((from, to)) = padding {
         relro.pad(from, to);
     }
+    // LLD removes a LOAD only after every kept section has joined it.
+    groups.retain(|group| group.iter().any(|&(_, s)| outsecs[s].size != 0));
     let declared = !policy.script.phdrs().is_empty();
     let mut group_physical = Vec::new();
     if declared {
@@ -488,6 +479,12 @@ fn layout_retained(
         }
         if policy.rules.lld.is_some_and(|s| !s.xosegment) && segment.flags == PF_X {
             segment.flags |= PF_R;
+        }
+        if policy.script.lld && policy.rules.separate_code && policy.rules.paging == Paging::Demand
+            && segment.flags & PF_X != 0
+        {
+            offset = bald_arithmetic::checked_align_up_pow2(offset, page)
+                .ok_or_else(|| bald_error::invalid_invocation("code file padding overflows"))?;
         }
         segments.push(segment);
     }

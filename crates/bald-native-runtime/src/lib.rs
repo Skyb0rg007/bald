@@ -569,6 +569,7 @@ fn run(
             }),
         )
         .with_lld(parsed.elf.linking.ld_lld)
+        .with_trace_inputs(parsed.common.trace != 0)
         .with_archive_reports(parsed.elf.linking.ld_lld && parsed.elf.diagnostics.print_archive_stats.is_some())
         .with_report_names(
             parsed.common.map_file.is_some()

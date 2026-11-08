@@ -61,12 +61,14 @@ fn contribution(
     if p.out_sec == bald_layout_placement::EH_FRAME_SEC {
         let mut start = u64::MAX;
         let mut end = 0;
-        for frag in full.synthetic.eh.frags.iter().filter(|frag| frag.section == id) {
+        let frags = &full.synthetic.eh.frags;
+        let first = frags.partition_point(|frag| frag.section < id);
+        for frag in frags[first..].iter().take_while(|frag| frag.section == id) {
             start = start.min(frag.out_off);
-            end = end.max(frag.out_off + u64::from(frag.len));
+            end = end.max(frag.out_off + full.synthetic.eh.output_len(frag));
         }
         if start != u64::MAX {
-            return Some((full.synthetic.eh_sec?, start, end - start));
+            return Some((full.synthetic.eh_sec?, full.synthetic.eh.base + start, end - start));
         }
     }
     None
@@ -104,6 +106,7 @@ fn extra_symbols<'a>(
     }
     let copies =
         layout.full.and_then(|full| full.dynamic.info.as_deref()).map(|info| &info.metadata.copies[..]).unwrap_or(&[]);
+    let copies: rustc_hash::FxHashSet<_> = copies.iter().map(|copy| copy.global.index()).collect();
     resolution
         .globals
         .iter()
@@ -113,9 +116,7 @@ fn extra_symbols<'a>(
                 Definition::Common { size, align } => {
                     (size, align, commons.get(&input::GlobalId::from_usize_unchecked(index)).copied())
                 }
-                Definition::Dynamic { size, .. } if copies.iter().any(|copy| copy.global.index() == index) => {
-                    (size, 1, None)
-                }
+                Definition::Dynamic { size, .. } if copies.contains(&index) => (size, 1, None),
                 _ => return None,
             };
             let value = global.value.resolved_value();

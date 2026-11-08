@@ -377,6 +377,7 @@ pub fn prepare_link_expanded<'link>(
         input_cache::veto_null(input_context.cache_recorder());
     }
     timer.phase("lto");
+    let trace_inputs = input_context.trace_inputs();
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
         reads: lto_objects.metadata.as_ref().and_then(|m| m.reads.as_deref()),
         history: history.as_deref(),
@@ -416,6 +417,7 @@ pub fn prepare_link_expanded<'link>(
             },
         },
         reports: ExtractionReports {
+            trace_inputs: &trace_inputs,
             why_extract: args.elf.diagnostics.why_extract.as_deref(),
             archive_stats: args.elf.diagnostics.print_archive_stats.as_deref(),
             archive_occurrences: input_context.archive_reports(),

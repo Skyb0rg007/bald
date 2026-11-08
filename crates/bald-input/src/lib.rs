@@ -325,6 +325,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
         anyhow::ensure!(formats.peek().is_none(), "script format event exceeds input list");
     }
     group_ends.assign(inputs, &mut scripts);
+    input_context.record_trace_inputs(&out);
     let dedup_bytes = if literal_bindings.is_some() { 0 } else { object_bytes };
     let removed =
         bald_input_expansion_group::deduplicate(input_context.lld(), &mut out, dedup_bytes, &mut ranks, &mut scripts);
