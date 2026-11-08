@@ -330,3 +330,35 @@ fn a34_args_21_bare_feature_reports_follow_each_reference() {
         assert!(parsed("ld.lld", &["-m", "aarch64linux", "-z", value, "s.o"]).is_err(), "ld.lld -z {value}");
     }
 }
+
+/// Severity: wrong-output (valid command lines rejected).
+/// Reference: binutils 2.44 ppc64elf.em compares `--power10-stubs=` values
+/// with strcasecmp (`--power10-stubs=YES` is `yes`); ld.lld 23 reads every
+/// value except `no` as yes (`ld.lld --power10-stubs=bogus a.o` links).
+/// Repro: bald rejects both with "unknown --power10-stubs value".
+/// Offender: bald-args-values/src/lib.rs power10_stubs(), exact lowercase
+/// values for both personalities.
+#[test]
+fn a34_args_22_power10_stubs_values_follow_each_reference() {
+    for (value, expected) in [("--power10-stubs=YES", Some(true)), ("--power10-stubs=No", Some(false))] {
+        let args = parsed("ld", &[value, "a.o"]).unwrap_or_else(|error| panic!("{value}: {error}"));
+        assert_eq!(args.elf.optimization.power10_stubs, expected, "{value}");
+    }
+    assert!(parsed("ld", &["--power10-stubs=bogus", "a.o"]).is_err());
+    let args = parsed("ld.lld", &["--power10-stubs=bogus", "a.o"]).unwrap();
+    assert_eq!(args.elf.optimization.power10_stubs, Some(true));
+}
+
+/// Severity: wrong-output (a valid ld.lld command line is rejected).
+/// Reference: ld.lld 23 getSortSection() takes an empty `--sort-section=`
+/// as the default policy (`ld.lld --sort-section= a.o` links), and the last
+/// `--sort-section` wins.
+/// Repro: the bald ld.lld personality fails "--sort-section: expected name
+/// or alignment, got `'".
+/// Offender: bald-args-parse-c/src/joined.rs, the `--sort-section` arm.
+#[test]
+fn a34_args_23_lld_empty_sort_section_is_the_default() {
+    let args = parsed("ld.lld", &["--sort-section=name", "--sort-section=", "a.o"]).unwrap();
+    assert_eq!(args.elf.layout.section_order, bald_args_elf::SectionOrder::Input);
+    assert!(parsed("ld", &["--sort-section=", "a.o"]).is_err());
+}

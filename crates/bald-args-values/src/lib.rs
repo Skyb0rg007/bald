@@ -820,14 +820,17 @@ pub fn print_text(request: PrintRequest) -> String {
 }
 
 /// GNU and LLD Power10 stub ISA choice; None outside this option family.
-pub fn power10_stubs(arg: &str) -> anyhow::Result<Option<Option<bool>>> {
+/// GNU's ppc64elf.em compares values with strcasecmp; ld.lld takes every
+/// value but `no` as yes.
+pub fn power10_stubs(arg: &str, lld: bool) -> anyhow::Result<Option<Option<bool>>> {
     let mode = match arg {
         "--power10-stubs" => Some(true),
         "--no-power10-stubs" => Some(false),
         _ => match arg.strip_prefix("--power10-stubs=") {
-            Some("yes") => Some(true),
-            Some("no") => Some(false),
-            Some("auto") => None,
+            Some(value) if value.eq_ignore_ascii_case("yes") && (!lld || value == "yes") => Some(true),
+            Some(value) if value.eq_ignore_ascii_case("no") && (!lld || value == "no") => Some(false),
+            Some(value) if value.eq_ignore_ascii_case("auto") && (!lld || value == "auto") => None,
+            Some(_) if lld => Some(true),
             Some(value) => return Err(msg(format!("unknown --power10-stubs value: {value}"))),
             None => return Ok(None),
         },
