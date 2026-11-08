@@ -90,3 +90,21 @@ BALD_EXPORT uint32_t bald_wasm_bitcode_comdats(const char *bytes, size_t size,
   }
   return 1;
 }
+
+// Rebuild missing or stale linker tables without materializing IR bodies.
+BALD_EXPORT uint32_t bald_lto_ir_tables(const char *bytes, size_t size,
+                                      void *context, Emit emit) {
+  auto contents = llvm::getBitcodeFileContents(
+      llvm::MemoryBufferRef(llvm::StringRef(bytes, size), ""));
+  if (!contents) { llvm::consumeError(contents.takeError()); return 0; }
+  auto file = llvm::irsymtab::readBitcode(*contents);
+  if (!file) { llvm::consumeError(file.takeError()); return 0; }
+  // Compatible tables borrow the input; rebuilt ones own their buffers.
+  llvm::StringRef symbols = file->Symtab.empty() ? contents->Symtab
+      : llvm::StringRef(file->Symtab.data(), file->Symtab.size());
+  llvm::StringRef strings = file->Symtab.empty() ? contents->StrtabForSymtab
+      : llvm::StringRef(file->Strtab.data(), file->Strtab.size());
+  emit(context, 1, symbols.data(), symbols.size(), 0);
+  emit(context, 2, strings.data(), strings.size(), 0);
+  return 1;
+}

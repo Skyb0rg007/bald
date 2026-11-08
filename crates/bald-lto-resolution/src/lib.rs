@@ -58,6 +58,16 @@ pub struct NativeSymbols<'a> {
 }
 
 impl<'a> NativeSymbols<'a> {
+    /// Names present in the regular/shared linker symbol table before codegen.
+    pub fn symbol_names(&self) -> impl Iterator<Item = &[u8]> {
+        self.references
+            .iter()
+            .chain(self.definitions.keys())
+            .chain(self.redefined.iter())
+            .chain(self.dynamic.iter())
+            .copied()
+    }
+
     /// GNU rescans only names still undefined after its original native inputs.
     /// Limit the barrier to existing IR undefined names, with no input rescan.
     pub fn settled_ir_references(&self, names: impl Iterator<Item = &'a [u8]>) -> Option<Box<IrFacts>> {

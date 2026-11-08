@@ -310,7 +310,7 @@ where
         if entry.upgrade_common && chosen.map_walk.skipped(key, entry.target()) {
             if order.grouped(entry.target())
                 && chosen.group_passes.active()
-                && entry.entry.definition_state(lazy) == Definition::Common
+                && entry.definition_state(lazy) == Definition::Common
             {
                 pending.push((visit.next_group_pass(), 0), entry.target(), position);
             }
@@ -442,7 +442,7 @@ where
         if chosen.strong_before(lazy.order(), entry.entry, lazy.order().read(entry.target())) {
             return none;
         }
-        if entry.entry.definition_state(lazy) != Definition::Common {
+        if entry.definition_state(lazy) != Definition::Common {
             // A member another upgrade took defines the name: GNU ld's scan
             // may reach this one's archive first.
             if entry.member.is_some_and(|m| !live[m.index()]) {
@@ -691,7 +691,7 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
         .flat_map_iter(|(entries, _)| {
             entries
                 .iter()
-                .filter(|entry| entry.entry.definition_state(lazy) != Definition::None)
+                .filter(|entry| entry.definition_state(lazy) != Definition::None)
                 .map(|entry| entry.entry.key())
         })
         .collect();

@@ -10,8 +10,6 @@ pub mod host;
 #[cfg(unix)]
 mod remote;
 pub mod skipped;
-#[cfg(unix)]
-mod wire;
 use anyhow::{Context, Result, bail, ensure};
 use bald_error::implementation::{integer_context as int_context, io_context as io_lit};
 use bald_lto::{InputFdPolicy, LtoPlugin};
@@ -105,6 +103,11 @@ impl<'link> Plan<'link> {
             list,
             inputs: Vec::new(),
         })
+    }
+
+    pub fn set_section_roots(&mut self, roots: &[String]) {
+        self.options.retain(|option| !option.starts_with("bald-lld-used-section="));
+        self.options.extend(roots.iter().map(|section| format!("bald-lld-used-section={section}")));
     }
 
     pub fn prepare_assembly(&mut self) -> Result<Option<PathBuf>> {

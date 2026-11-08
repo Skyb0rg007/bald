@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 pub const TLS: usize = 0;
 pub const CALLBACKS: usize = 1;
-const MAGIC: &[u8; 8] = b"BPEORDR5";
+const MAGIC: &[u8; 8] = b"BPEORDR6";
 
 pub fn group(name: &[u8]) -> Option<usize> {
     if name == b".tls" || name.starts_with(b".tls$") {
@@ -12,9 +12,23 @@ pub fn group(name: &[u8]) -> Option<usize> {
     } else if name.starts_with(b".CRT$X") {
         // Reflow the complete CRT table, including its begin/end sentinels.
         Some(CALLBACKS)
+    } else if name.contains(&b'$') {
+        Some(CALLBACKS)
     } else {
         None
     }
+}
+
+/// A complete table namespace, independent of its subsection suffix.
+pub fn namespace(name: &[u8]) -> &[u8] {
+    name.iter().rposition(|&b| b == b'$').map_or(name, |at| &name[..at])
+}
+pub fn tracked_group(name: &[u8], registries: &[Vec<u8>]) -> Option<usize> {
+    let id = group(name)?;
+    (id == TLS
+        || name.starts_with(b".CRT$X")
+        || registries.binary_search_by(|n| n.as_slice().cmp(namespace(name))).is_ok())
+    .then_some(id)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,6 +276,7 @@ pub struct Groups<'a> {
     pub proof: Proof<'a>,
     pub updates: std::collections::BTreeMap<u32, Owner>,
     pub extents: [Option<(u32, u64, u64)>; 2],
+    pub named_extents: std::collections::BTreeMap<Vec<u8>, (u32, u64, u64)>,
     pub active: u8,
     pub projected: Vec<Row>,
     pub previous: Vec<Row>,
@@ -273,6 +288,7 @@ impl<'a> Groups<'a> {
             proof,
             updates: std::collections::BTreeMap::new(),
             extents: [None; 2],
+            named_extents: Default::default(),
             active: 0,
             projected: Vec::new(),
             previous: Vec::new(),
@@ -301,6 +317,13 @@ impl<'a> Groups<'a> {
                 bytes.extend_from_slice(&capacity.to_le_bytes());
             }
         }
+        write_usize(bytes, self.named_extents.len());
+        for (name, &(output, start, capacity)) in &self.named_extents {
+            write_blob(bytes, name);
+            bytes.extend_from_slice(&output.to_le_bytes());
+            bytes.extend_from_slice(&start.to_le_bytes());
+            bytes.extend_from_slice(&capacity.to_le_bytes());
+        }
         write_usize(bytes, self.updates.len());
         for owner in self.updates.values() {
             bytes.extend_from_slice(&owner.id.to_le_bytes());
@@ -326,6 +349,20 @@ impl<'a> Groups<'a> {
                 }
                 *extent = Some((output, start, capacity));
             }
+        }
+        for _ in 0..c.count(21)? {
+            let name = c.blob()?.to_vec();
+            let output = u32::from_le_bytes(c.array()?);
+            let start = u64::from_le_bytes(c.array()?);
+            let capacity = u64::from_le_bytes(c.array()?);
+            if name.is_empty()
+                || capacity == 0
+                || start.checked_add(capacity).is_none()
+                || this.named_extents.last_key_value().is_some_and(|(old, _)| old >= &name)
+            {
+                return None;
+            }
+            this.named_extents.insert(name, (output, start, capacity));
         }
         for _ in 0..c.count(40)? {
             let id = u32::from_le_bytes(c.array()?);

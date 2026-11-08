@@ -1,6 +1,6 @@
 use bald_cache_codec::{write_blob, write_usize};
 use bald_pe_incr_ordered_state::{Groups, Owner, Row, encode_row, group};
-const MAGIC: &[u8; 8] = b"BPEORDR5";
+const MAGIC: &[u8; 8] = b"BPEORDR6";
 fn hash(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
 }
@@ -59,6 +59,13 @@ pub fn updates(groups: &Groups<'_>, bytes: &mut Vec<u8>) {
             bytes.extend_from_slice(&start.to_le_bytes());
             bytes.extend_from_slice(&capacity.to_le_bytes());
         }
+    }
+    write_usize(bytes, groups.named_extents.len());
+    for (name, &(output, start, capacity)) in &groups.named_extents {
+        write_blob(bytes, name);
+        bytes.extend_from_slice(&output.to_le_bytes());
+        bytes.extend_from_slice(&start.to_le_bytes());
+        bytes.extend_from_slice(&capacity.to_le_bytes());
     }
     write_usize(bytes, groups.updates.len());
     for owner in groups.updates.values() {

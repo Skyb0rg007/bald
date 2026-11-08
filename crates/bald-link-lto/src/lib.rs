@@ -1,4 +1,5 @@
 #![cfg_attr(windows, allow(dead_code))]
+mod sections;
 pub mod summaries;
 use anyhow::Result;
 use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
@@ -614,6 +615,9 @@ pub fn run<'link: 'options, 'options>(
     });
     let mut gcc_objects = FxHashSet::default();
     let count = plugins.len();
+    if options.symbols.extraction.ld_lld {
+        sections::apply(&mut plugins, &native, &claimed)?;
+    }
     let mut by_plugin: Vec<Vec<(usize, Vec<c_int>)>> = (0..count).map(|_| Vec::new()).collect();
     for (handle, values) in resolutions.values {
         by_plugin[handle % count].push((handle / count, values));

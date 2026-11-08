@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-session-wire = { path = "../bald-lto-session-wire" }
 bald-error = { path = "../bald-error" }
 anyhow.workspace = true
 tempfile.workspace = true

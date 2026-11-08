@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-bitcode-blob = { path = "../bald-bitcode-blob" }
 bald-error = { path = "../bald-error" }
 anyhow.workspace = true
 bald-ar = { path = "../bald-ar" }

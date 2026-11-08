@@ -224,7 +224,8 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             owner: names[index].3,
         }));
     let hot: Vec<bool> = inputs.objects.iter().map(|object| inputs.hot.contains(&object.name)).collect();
-    let (mut ranges, ordered) = bald_pe_incr_ordered_record::record(inputs.objects, p, &hot);
+    let registries = groups(inputs);
+    let (mut ranges, ordered) = bald_pe_incr_ordered_record::record(inputs.objects, p, &hot, &registries);
     let objects: Vec<_> = inputs
         .objects
         .par_iter()
@@ -367,7 +368,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         objects,
         pdata,
         merges,
-        groups: groups(inputs),
+        groups: registries,
         modules: inputs.objects.len(),
         spare_used: 0,
         stand_ins: Vec::new(),

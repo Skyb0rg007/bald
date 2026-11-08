@@ -1,10 +1,10 @@
 //! Claim and compile once in the same process, retaining generated files until consumed.
-use crate::wire::{
-    bytes, count, number, read_bytes, read_number, read_string, read_strings, read_wide, ready, response, strings, wide,
-};
 use anyhow::{Context, Result, bail, ensure};
 use bald_lto::{GeneratedInputs, InputFdPolicy, LtoPlugin};
 use bald_lto_abi::PluginSym;
+use bald_lto_session_wire::{
+    bytes, count, number, read_bytes, read_number, read_string, read_strings, read_wide, ready, response, strings, wide,
+};
 use std::{
     ffi::c_int,
     fs::File,
@@ -18,6 +18,7 @@ pub const WORKER: &str = "--bald-lto-session-worker";
 const CLAIM: usize = 1;
 const FINISH: usize = 2;
 const CLOSE: usize = 3;
+const SECTION_ROOTS: usize = 4;
 struct Channel {
     input: BufReader<File>,
     output: BufWriter<File>,
@@ -28,6 +29,7 @@ pub struct Remote {
     pub symbols: Vec<Vec<PluginSym>>,
     pub keys: Vec<Vec<(usize, Vec<u8>)>>,
     pub preserve: bool,
+    pub section_policy: bool,
     offers: usize,
     _session: Rc<MutexGuard<'static, ()>>,
 }
@@ -50,6 +52,7 @@ impl Remote {
             symbols: Vec::new(),
             keys: Vec::new(),
             preserve: false,
+            section_policy: false,
             offers: 0,
             _session: session,
         };
@@ -105,7 +108,15 @@ impl Remote {
         self.keys.resize_with(handle + 1, Vec::new);
         self.symbols[handle] = syms;
         self.keys[handle] = keys;
+        self.section_policy |= read_number(&mut io.input)? != 0;
         Ok(Some(handle))
+    }
+    pub fn set_section_roots(&mut self, roots: &[String]) -> Result<()> {
+        let io = self.channel.as_mut().context("isolated LTO session is closed")?;
+        number(&mut io.output, SECTION_ROOTS)?;
+        strings(&mut io.output, roots)?;
+        io.output.flush()?;
+        response(&mut io.input)
     }
     pub fn finish(&mut self, resolutions: Vec<(usize, Vec<c_int>)>) -> Result<GeneratedInputs> {
         let io = self.channel.as_mut().context("isolated LTO session is closed")?;
@@ -205,10 +216,15 @@ pub fn serve_file(channel: File) -> Result<()> {
                                 number(&mut replies, *index)?;
                                 bytes(&mut replies, key)?;
                             }
+                            number(&mut replies, usize::from(plugin.needs_section_policy()))?;
                         }
                     }
                     number(&mut output, 0)?;
                     output.write_all(&replies)?;
+                }
+                SECTION_ROOTS => {
+                    plugin.set_section_roots(&read_strings(&mut input)?);
+                    number(&mut output, 0)?;
                 }
                 FINISH => {
                     let resolutions = (0..count(&mut input)?)

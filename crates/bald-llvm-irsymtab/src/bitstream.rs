@@ -346,6 +346,7 @@ enum Probe {
     Record(u64),
     Block(u64),
     ObjcCategory,
+    CIdentifierSection,
 }
 fn block_text(width: usize, block: &[u8], inherited: &[Vec<Op>], wanted: Probe) -> Result<Option<Vec<u8>>> {
     let mut cursor = Cursor { bytes: block, bit: 0 };
@@ -375,9 +376,12 @@ fn block_text(width: usize, block: &[u8], inherited: &[Vec<Op>], wanted: Probe) 
                 parsed.0
             }
         };
-        if matches!(wanted, Probe::ObjcCategory) && code == 5 {
+        if matches!(wanted, Probe::ObjcCategory | Probe::CIdentifierSection) && code == 5 {
             let section = if values.is_empty() { blob } else { &values };
-            if section.starts_with(b"__DATA,__objc_catlist") || section.starts_with(b"__OBJC,__category") {
+            if matches!(wanted, Probe::CIdentifierSection) && crate::sections::identifier(section)
+                || matches!(wanted, Probe::ObjcCategory)
+                    && (section.starts_with(b"__DATA,__objc_catlist") || section.starts_with(b"__OBJC,__category"))
+            {
                 return Ok(Some(Vec::new()));
             }
         }
@@ -490,6 +494,11 @@ pub fn has_objc_category(bytes: &[u8]) -> Result<bool> {
     Ok(module_probe(bytes, Probe::ObjcCategory)?.is_some())
 }
 
+/// Explicit C-identifier section names in module headers; function bodies stay opaque.
+pub fn has_c_identifier_section(bytes: &[u8]) -> Result<bool> {
+    Ok(module_probe(bytes, Probe::CIdentifierSection)?.is_some())
+}
+
 /// A ThinLTO summary block, without reading function bodies or IR values.
 pub fn is_thin(bytes: &[u8]) -> Result<bool> {
     Ok(module_probe(bytes, Probe::Block(20))?.is_some())
@@ -524,4 +533,10 @@ fn module_probe(bytes: &[u8], wanted: Probe) -> Result<Option<Vec<u8>>> {
         }
     }
     Ok(None)
+}
+
+/// Replace serialized linker tables, retaining the original module and its strings.
+pub fn with_symbol_tables(data: &[u8], symbols: &[u8], strings: &[u8]) -> Result<Vec<u8>> {
+    let hidden = without_symbol_tables(data)?;
+    bald_bitcode_blob::append(unwrap(hidden.as_deref().unwrap_or(data))?, symbols, strings)
 }

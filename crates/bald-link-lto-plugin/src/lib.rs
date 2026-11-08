@@ -186,7 +186,11 @@ pub fn load_plugin<'link>(
         options.push("save-temps".to_owned()); // As ld.lld: LLVM's stages beside the output.
     }
     if config.lld && !gcc {
-        options.extend(["-function-sections".to_owned(), "-data-sections".to_owned()]);
+        options.extend([
+            "-function-sections".to_owned(),
+            "-data-sections".to_owned(),
+            "bald-lld-section-policy".to_owned(),
+        ]);
     }
     if config.lld
         && !gcc

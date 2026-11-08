@@ -68,11 +68,6 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             });
         }
         let mut seen = FxHashSet::default();
-        let live_symbols = link.dead_strip.then(|| {
-            bald_macho_incr_live::imports::live_symbols(object, |section| {
-                source.placements.get(AtomId::from_indices_unchecked(object_index, section)).is_some()
-            })
-        });
         let (mut refs, mut weak_refs) = bald_macho_incr_live::imports::references(
             object,
             |symbol_index| {
@@ -88,7 +83,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                 .then(|| name_string(link, name))
             },
             false,
-            live_symbols.as_ref(),
+            None,
         );
         let selector_refs = bald_macho_incr_refs::slots::selectors(
             objects,
