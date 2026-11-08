@@ -669,3 +669,50 @@ fn gnu_split_plain_definition_keeps_its_script_version_beside_a_nondefault_twin(
     assert_eq!(ours, reference, "bald");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Severity: rejection. Input: hand-written (`n1.o`: `x1` with `.symver x1,
+/// bar@V1`; `dd1.o`: `x2` with `.symver x2, bar@@V1`; `-shared` with
+/// `V1 { local: *; };`; round-34 symbol-version fuzzer, lld seed 5276,
+/// reduced). Over-reach of the F661 repair.
+///
+/// LLD combines a defined `bar@V1` with `bar@@V1` and reports a duplicate
+/// when both are strong (F661), but a `local:` pattern that matches the
+/// non-default `bar@V1` makes it local first, and a local `bar@V1` takes no
+/// part: LLD 23 (and 18) link and export `bar@@V1` (x2), in either input
+/// order. With `V1 { };`, `V1 { global: bar; };` or `V1 { global: *; };` LLD
+/// reports the duplicate, as bald does. bald also hides `bar@V1` under
+/// `local: *` (n1.o alone exports nothing) but still refuses "duplicate
+/// symbol: bar@@V1 defined in both dd1.o and n1.o".
+/// Offending: crates/bald-resolve-symver (the F661 `@V`/`@@V` combine runs
+/// before, or regardless of, version-script localization).
+#[test]
+fn lld_localized_nondefault_version_does_not_collide_with_the_default() {
+    let lld = reference_lld_path(Flavor::LdLld);
+    if !lld.is_file() {
+        eprintln!("skipping: the pinned ld.lld missing");
+        return;
+    }
+    let dir = scratch("local-nondefault");
+    assemble(&dir, "n1", ".text\n.globl x1\n.type x1,@function\nx1: ret\n.symver x1, bar@V1\n");
+    assemble(&dir, "dd1", ".text\n.globl x2\n.type x2,@function\nx2: nop\nret\n.symver x2, bar@@V1\n");
+    std::fs::write(dir.join("v.map"), "V1 { local: *; };\n").unwrap();
+    let bald = bald_lld(&dir);
+    let mut found = Vec::new();
+    for (linker, out) in [(lld.as_path(), "lld.so"), (bald.as_path(), "bald.so")] {
+        run_ok(
+            Command::new(linker).current_dir(&dir).args([
+                "-shared",
+                "--version-script=v.map",
+                "n1.o",
+                "dd1.o",
+                "-o",
+                out,
+            ]),
+            out,
+        );
+        found.push(dynsym_versions(&dir, out, "bar"));
+    }
+    assert_eq!(found[0], ["bar@@V1"], "LLD");
+    assert_eq!(found[1], found[0], "bald");
+    let _ = std::fs::remove_dir_all(&dir);
+}
