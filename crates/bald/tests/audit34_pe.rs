@@ -163,3 +163,57 @@ fn gnu_pe_builtin_layout_follows_the_default_script() {
     let names: Vec<String> = section_names(&image).into_iter().filter(|name| name != ".idata").collect();
     assert_eq!(names, [".text", ".data", ".rdata", ".bss", ".edata", ".CRT", ".tls", ".rsrc", ".reloc"]);
 }
+
+/// The COFF header's TimeDateStamp.
+fn time_date_stamp(image: &Path) -> u32 {
+    let bytes = std::fs::read(image).unwrap();
+    let pe = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
+    u32::from_le_bytes(bytes[pe + 8..pe + 12].try_into().unwrap())
+}
+
+/// Severity: wrong-output (reproducible-build stamp). LLD 23 stamps the
+/// image with `SOURCE_DATE_EPOCH` when it is set and neither `/TIMESTAMP` nor
+/// `/Brepro` is given: lld-link, and the `ld.lld` MinGW driver, whose default
+/// is `--insert-timestamp`. Bald's documented default stamp is 0 (where LLD
+/// uses the clock), but it also ignores an explicit `SOURCE_DATE_EPOCH`, so
+/// builds that pin the stamp get 0 instead. Repro: `SOURCE_DATE_EPOCH=
+/// 1700000000 lld-link a.obj /entry:mainCRTStartup` -> LLD 23 TimeDateStamp
+/// 0x6553F100 (2023-11-14), bald 0; `SOURCE_DATE_EPOCH=1700000000 ld.lld -m
+/// i386pep e.o` -> LLD 0x6553F100, bald 0 (bald honours it only with an
+/// explicit `--insert-timestamp`). Offending code: the stamp defaults in
+/// crates/bald-args-pe-options/src/lld.rs and the GNU/MinGW `now()` that
+/// only `--insert-timestamp` consults (crates/bald-args-pe-gnu/src/lib.rs).
+#[test]
+fn lld_personalities_stamp_source_date_epoch() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = x64(&t, "a", ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n");
+    let image = t.path("a.exe");
+    let output = bald_as_lld_link(t.dir.path())
+        .env("BALD_CACHE", "0")
+        .env("SOURCE_DATE_EPOCH", "1700000000")
+        .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", image.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(time_date_stamp(&image), 0x6553_f100, "lld-link: SOURCE_DATE_EPOCH");
+
+    let mingw = t.assemble("m", "x86_64-w64-windows-gnu", ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n");
+    let link = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).unwrap();
+    let image = t.path("m.exe");
+    let output = std::process::Command::new(&link)
+        .env("BALD_CACHE", "0")
+        .env("SOURCE_DATE_EPOCH", "1700000000")
+        .args(["--no-fork", "-m", "i386pep", "-o"])
+        .arg(&image)
+        .arg(&mingw)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(time_date_stamp(&image), 0x6553_f100, "ld.lld -m i386pep: SOURCE_DATE_EPOCH");
+}
