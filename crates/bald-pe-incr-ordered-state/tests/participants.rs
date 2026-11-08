@@ -8,7 +8,7 @@ fn owner(id: u32, groups: u8) -> Owner {
 fn reference(groups: &Groups<'_>, mask: u8, count: usize) -> Option<Vec<u32>> {
     let mut owners = BTreeMap::new();
     if !groups.proof.bytes().is_empty() {
-        let mut c = Cursor::new(groups.proof.bytes().strip_prefix(b"BPEORDR4")?);
+        let mut c = Cursor::new(groups.proof.bytes().strip_prefix(b"BPEORDR5")?);
         for row in c.blob()?.as_chunks::<72>().0 {
             let id = u32::from_le_bytes(row[..4].try_into().ok()?);
             if id as usize >= count || owners.last_key_value().is_some_and(|(&old, _)| old >= id) {
