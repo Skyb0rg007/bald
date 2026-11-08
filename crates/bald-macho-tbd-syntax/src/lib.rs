@@ -347,9 +347,24 @@ pub fn platform_name(platform: u32) -> &'static str {
 
 /// Older TAPI documents use a platform field, with historical aliases.
 pub fn matches_platform(requested: &str, candidate: &str) -> bool {
-    let requested = requested.strip_suffix("-simulator").unwrap_or(requested);
     requested == candidate
         || matches!((requested, candidate), ("macos", "macosx" | "zippered") | ("maccatalyst", "iosmac" | "zippered"))
+}
+
+/// Legacy device platforms describe simulator libraries only on Intel CPUs.
+pub fn matches_legacy_platform(requested: &str, candidate: &str) -> bool {
+    let Some((cpu, platform)) = requested.split_once('-') else { return true };
+    let candidate = if matches!(cpu, "i386" | "x86_64" | "x86_64h") {
+        match candidate {
+            "ios" => "ios-simulator",
+            "tvos" => "tvos-simulator",
+            "watchos" => "watchos-simulator",
+            other => other,
+        }
+    } else {
+        candidate
+    };
+    matches_platform(platform, candidate)
 }
 
 /// An Objective-C name from a stub's objc lists, without the underscore tbd

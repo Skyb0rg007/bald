@@ -483,12 +483,18 @@ pub fn fold_versions<'link>(
             continue;
         }
         let (base, version) = (&name[..at], &name[at + 1..]);
+        if lld_duplicates && explicit_names.contains(base) {
+            continue;
+        }
         let Some(index) = lookup_gidx(shards, name_hash_keys, base) else {
             continue;
         };
         let global = &mut globals[index.index()];
         // A foo that is only foo@@V's other spelling is not plain foo.
-        if global.rank == RANK_UNDEF || aliases.targets.contains_key(&index) || global.name != base {
+        if global.rank == RANK_UNDEF && !explicit_names.contains(base)
+            || aliases.targets.contains_key(&index)
+            || global.name != base
+        {
             continue;
         }
         let folds = if lld_duplicates {
@@ -500,7 +506,7 @@ pub fn fold_versions<'link>(
                 None => same_symbol(global.def, def),
             }
         } else {
-            same_symbol(global.def, def)
+            !explicit_names.contains(base) && same_symbol(global.def, def)
         };
         if folds {
             aliases.insert(index, canonical, globals, files);
@@ -535,17 +541,8 @@ pub fn fold_versions<'link>(
             };
             let assigned =
                 explicit_names.contains(base) || matches!(globals[target.index()].def, Definition::LinkerDefined);
-            // A regular unversioned definition (including a conditional
-            // script default) cannot answer a pinned GNU version request.
-            if !lld_duplicates
-                && !explicit_names.contains(base)
-                && matches!(
-                    globals[target.index()].def,
-                    Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
-                )
-            {
-                continue;
-            }
+            // A regular plain definition can override a DSO's default; the
+            // provider check below keeps non-default requests independent.
             // An unresolved plain spelling has not chosen a version. Folding
             // it here would let another library's default answer name@VER.
             if !assigned

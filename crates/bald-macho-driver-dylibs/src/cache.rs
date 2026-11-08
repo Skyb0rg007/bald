@@ -44,6 +44,7 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
         request.platform,
         request.min_os,
         u32::from(request.implicit_dylibs),
+        u32::from(request.app_extension_safe),
     ] {
         write_u64(&mut key, u64::from(value));
     }

@@ -46,6 +46,9 @@ pub fn evaluate(
             .map(|value| (value, bald_script_expr::eval::SymbolSection::Absolute))
             .map_err(Into::into);
     }
+    if dot && bald_layout_script_early::pending_dot(expression, &environment) {
+        return Ok((environment.dot, bald_script_expr::eval::SymbolSection::Absolute));
+    }
     bald_script_eval_reuse::eval_assignment(expression, &environment, section, reuse, dot)
         .or_else(|error| bald_layout_script_early::defer(expression, &environment, error))
         .map_err(|message| anyhow::anyhow!("linker script: {message}"))

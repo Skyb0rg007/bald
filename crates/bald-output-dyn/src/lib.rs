@@ -15,6 +15,7 @@ use bald_resolve_types::Resolution;
 #[derive(Clone, Copy)]
 pub struct DynamicLayout<'a, 'link> {
     pub compare_reused: bool,
+    pub thunk_targets: &'a [u64],
     pub cet: Option<&'a bald_relink_reuse::Session>,
     pub common_sec: Option<OutputSectionId>,
     pub eh_sec: Option<OutputSectionId>,
@@ -133,6 +134,8 @@ pub fn write_dynamic<'link>(
             mark_plt: layout.mark_plt,
             ppc64_power10_stubs: layout.ppc64_power10_stubs,
             canonical_plts: metadata.canonical_plts.iter().next().map(|_| &metadata.canonical_plts),
+            lld: metadata.lld,
+            thunk_targets: layout.thunk_targets,
         },
     )?;
     let relocation_layout = bald_output_dyn_records::context::RelocationLayout {

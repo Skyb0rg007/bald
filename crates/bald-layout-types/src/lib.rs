@@ -603,7 +603,7 @@ impl DynInfo {
     /// `.bss` or `.data.rel.ro` until symbol assignment rebases it). One
     /// query serves every consumer that substitutes it for the import:
     /// script reads and NOCROSSREFS ownership. LLD counts only storage that
-    /// replaced the import (COPY, canonical PLT); GNU ld any PLT entry. A
+    /// replaced the import (COPY, canonical PLT); GNU ld any executable PLT. A
     /// weak x86 executable import reached only by calls has no address.
     pub fn link_storage(
         &self,
@@ -615,7 +615,7 @@ impl DynInfo {
         let canonical = metadata.canonical_plts.contains(&gidx);
         if let Some(entry) = self.plt_entry(gidx) {
             let calls_only = weak && !metadata.shared && matches!(metadata.arch, Arch::X86_64 | Arch::X86);
-            return (canonical || !(calls_only || metadata.lld)).then_some(entry);
+            return (canonical || !(calls_only || metadata.lld || metadata.shared)).then_some(entry);
         }
         let copy = metadata.copies.iter().find(|copy| copy.global == gidx)?;
         let name: &[u8] = if copy.readonly { b".data.rel.ro" } else { b".bss" };

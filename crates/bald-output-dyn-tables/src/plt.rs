@@ -25,6 +25,8 @@ pub struct PltLayout<'a> {
     pub mark_plt: bool,
     pub ppc64_power10_stubs: bool,
     pub canonical_plts: Option<&'a GlobalSet>,
+    pub lld: bool,
+    pub thunk_targets: &'a [u64],
 }
 
 #[derive(Clone, Copy)]
@@ -114,7 +116,18 @@ fn write_payloads(out: &mut [u8], [plt, got_plt, rela_plt]: [&OutputSection; 3],
             // .got.plt[0] = &.dynamic (loader convention); [1], [2] filled.
             write64(out, got_plt.offset.get() as usize, dynamic_addr);
             let tables = [plt, got_plt, rela_plt];
-            write_plt_aarch64(out, symbols, tables, (sections.header_ibt, sections.ibt), sections.pac);
+            write_plt_aarch64(
+                out,
+                symbols,
+                tables,
+                (sections.header_ibt, sections.ibt),
+                sections.pac,
+                |id, address| {
+                    !layout.lld
+                        || layout.canonical_plts.is_some_and(|set| set.contains(&id))
+                        || layout.thunk_targets.binary_search(&address).is_ok()
+                },
+            );
         }
         Arch::X86_64 | Arch::X86 if sections.retpoline => {
             write_word(out, arch, got_plt.offset.get() as usize, dynamic_addr);

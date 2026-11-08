@@ -309,7 +309,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     bald_arm_purecode::merge(files, &placements, &mut outsecs.secs);
     if !relocatable {
         let (merge, plans) = (opts.arm_merge_exidx, &mut script_plans);
-        bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs, plans, merge);
+        bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs, plans, merge, opts.lld);
     }
     if !opts.lld && !scripted && !relocatable {
         ordering::sort_small_data(files, deletions, &mut outsecs, &mut placements);

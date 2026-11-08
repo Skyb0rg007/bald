@@ -31,6 +31,8 @@ const TAG_ABI_WMMX_ARGS: u64 = 29;
 const TAG_ABI_FP_16BIT_FORMAT: u64 = 38;
 const TAG_VIRTUALIZATION_USE: u64 = 68;
 const TAG_MPEXTENSION_USE: u64 = 42;
+const TAG_DIV_USE: u64 = 44;
+const TAG_DSP_EXTENSION: u64 = 46;
 const TAG_MPEXTENSION_USE_LEGACY: u64 = 70;
 const TAG_ABI_FP_NUMBER_MODEL: u64 = 23;
 const TAG_ABI_ALIGN_PRESERVED: u64 = 25;
@@ -146,14 +148,19 @@ fn parse(data: &[u8], big: bool, vendors: &mut object_attributes::Vendors) -> Re
 /// declarations: default-only attributes can leave `out` empty.
 fn merge_for(
     out: &mut BTreeMap<u64, Value>,
-    mut input: BTreeMap<u64, Value>,
+    input: &BTreeMap<u64, Value>,
     name: &str,
     first_input: bool,
     no_warn_mismatch: bool,
 ) -> Result<()> {
     // GNU ld never writes Tag_MPextension_use_legacy: its value moves to
     // Tag_MPextension_use, which must not say otherwise.
-    if let Some(legacy) = input.remove(&TAG_MPEXTENSION_USE_LEGACY).filter(|value| *value != Value::Int(0)) {
+    let mut input = std::borrow::Cow::Borrowed(input);
+    let legacy = input.get(&TAG_MPEXTENSION_USE_LEGACY).cloned();
+    if legacy.is_some() {
+        input.to_mut().remove(&TAG_MPEXTENSION_USE_LEGACY);
+    }
+    if let Some(legacy) = legacy.filter(|value| *value != Value::Int(0)) {
         if !matches!(input.get(&TAG_MPEXTENSION_USE), None | Some(Value::Int(0)))
             && input.get(&TAG_MPEXTENSION_USE) != Some(&legacy)
         {
@@ -161,7 +168,7 @@ fn merge_for(
                 "{name} has both the current and legacy Tag_MPextension_use attributes"
             )));
         }
-        input.insert(TAG_MPEXTENSION_USE, legacy);
+        input.to_mut().insert(TAG_MPEXTENSION_USE, legacy);
     }
     let first = out.is_empty();
     let declared_arch = |attrs: &BTreeMap<u64, Value>| {
@@ -241,6 +248,33 @@ fn merge_for(
     } else {
         0
     };
+    let div_accept = |arch, profile, value| match value {
+        0 => arch == 10 && matches!(profile, 0x52 | 0x4d) || arch >= 13,
+        1 => false,
+        _ => true,
+    };
+    let (old_div, new_div) = (int(out, TAG_DIV_USE), int(&input, TAG_DIV_USE));
+    let div = if first_input {
+        new_div
+    } else if new_div == old_div {
+        old_div
+    } else if new_div == 1 && !div_accept(arch, profile, old_div) {
+        1
+    } else if old_div == 1 && div_accept(theirs, int(&input, TAG_CPU_ARCH_PROFILE), new_div) || new_div == 2 {
+        new_div
+    } else {
+        old_div
+    };
+    let input_profile = int(&input, TAG_CPU_ARCH_PROFILE);
+    let dsp = if first_input {
+        int(&input, TAG_DSP_EXTENSION)
+    } else if theirs <= 3 || input_profile == 0x4d && theirs != 13 && int(&input, TAG_DSP_EXTENSION) == 0 {
+        int(out, TAG_DSP_EXTENSION)
+    } else if arch >= 4 && (matches!(profile, 0x41 | 0x52 | 0x53) || arch == 13) {
+        0
+    } else {
+        1
+    };
     // The CPU names follow the architecture: the input's (or none) when the
     // merge took its architecture, none when it took a third.
     if !first && arch != was {
@@ -260,15 +294,19 @@ fn merge_for(
         let theirs = int(&input, tag);
         (tag, if first_input { theirs } else { int(out, tag).min(theirs) })
     });
-    for (tag, value) in input {
-        match (tag, value) {
+    for (&tag, value) in input.as_ref() {
+        match (tag, value.clone()) {
             (TAG_NODEFAULTS, _) => {}
             (TAG_CPU_NAME | TAG_CPU_RAW_NAME, value) => {
                 if first {
                     out.insert(tag, value);
                 }
             }
-            (TAG_CPU_ARCH | TAG_CPU_ARCH_PROFILE | TAG_ABI_PCS_R9_USE | TAG_ABI_HARDFP_USE, _) => {}
+            (
+                TAG_CPU_ARCH | TAG_CPU_ARCH_PROFILE | TAG_ABI_PCS_R9_USE | TAG_ABI_HARDFP_USE | TAG_DIV_USE
+                | TAG_DSP_EXTENSION,
+                _,
+            ) => {}
             (TAG_ABI_OPTIMIZATION_GOALS | TAG_ABI_FP_OPTIMIZATION_GOALS, _) if !first_input => {}
             (TAG_ALSO_COMPATIBLE_WITH, _) if !first => {}
             (TAG_FP_ARCH, Value::Int(v)) => {
@@ -320,9 +358,13 @@ fn merge_for(
     } else if !first {
         out.remove(&TAG_ALSO_COMPATIBLE_WITH);
     }
-    for (tag, v) in
-        [(TAG_CPU_ARCH, if arch == 23 { 2 } else { arch }), (TAG_CPU_ARCH_PROFILE, profile), (TAG_ABI_PCS_R9_USE, r9)]
-    {
+    for (tag, v) in [
+        (TAG_CPU_ARCH, if arch == 23 { 2 } else { arch }),
+        (TAG_CPU_ARCH_PROFILE, profile),
+        (TAG_ABI_PCS_R9_USE, r9),
+        (TAG_DIV_USE, div),
+        (TAG_DSP_EXTENSION, dsp),
+    ] {
         if v == 0 {
             out.remove(&tag);
         } else {
@@ -357,32 +399,36 @@ pub fn merge_attributes_for(
     let mut file = BTreeMap::new();
     let mut vendors = BTreeMap::new();
     let big = inputs.first().is_some_and(|section| files[section.file().index()].big_endian);
-    // Objects built with the same flags carry the same bytes, and merging an
-    // input again right after itself changes nothing: skip the parse.
+    // Reuse decoded attributes for adjacent identical inputs, but still merge:
+    // GNU's first-input normalization makes the merge non-idempotent.
     let mut previous: Option<&[u8]> = None;
+    let mut cached = BTreeMap::new();
     for &section in inputs {
         let obj = files[section.file().index()];
         let bytes = obj.section_bytes(section.section().index())?;
-        if previous == Some(bytes) {
+        let first = previous.is_none();
+        let mut extra = BTreeMap::new();
+        let repeated = previous == Some(bytes);
+        if repeated && lld {
             continue;
         }
-        let first = previous.is_none();
+        if !repeated {
+            cached = match parse(bytes, big, &mut extra) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    warn(obj.name, &error);
+                    continue;
+                }
+            };
+        }
         previous = Some(bytes);
-        let mut extra = BTreeMap::new();
-        let parsed = match parse(bytes, big, &mut extra) {
-            Ok(parsed) => parsed,
-            Err(error) => {
-                warn(obj.name, &error);
-                continue;
-            }
-        };
         vendors.extend(extra);
         if lld {
-            merge_lld(&mut file, parsed, obj.name)?;
+            merge_lld(&mut file, std::mem::take(&mut cached), obj.name)?;
         } else {
             // GNU lang_check ignores failed ABI merges under --no-warn-mismatch.
             // Merge validates before mutating, preserving the earlier contract.
-            let result = merge_for(&mut file, parsed, obj.name, first, no_warn_mismatch);
+            let result = merge_for(&mut file, &cached, obj.name, first, no_warn_mismatch);
             if !no_warn_mismatch {
                 result?;
             }
@@ -554,7 +600,7 @@ pub fn merge_output(
 
 #[cfg(test)]
 fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str, first: bool) -> Result<()> {
-    merge_for(out, input, name, first, false)
+    merge_for(out, &input, name, first, false)
 }
 
 #[cfg(test)]
@@ -569,9 +615,9 @@ mod tests {
         for (first, fp_model) in [(0, 3), (1, 0)] {
             let mut out = BTreeMap::new();
             let initial = BTreeMap::from([(6, Value::Int(10)), (23, Value::Int(fp_model)), (28, Value::Int(first))]);
-            merge_for(&mut out, initial, "first.o", true, false).unwrap();
+            merge_for(&mut out, &initial, "first.o", true, false).unwrap();
             let input = BTreeMap::from([(6, Value::Int(10)), (23, Value::Int(3)), (28, Value::Int(1 - first))]);
-            merge_for(&mut out, input, "later.o", false, true).unwrap();
+            merge_for(&mut out, &input, "later.o", false, true).unwrap();
             assert_eq!(int(&out, TAG_ABI_VFP_ARGS), first);
         }
     }

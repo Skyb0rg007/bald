@@ -1,4 +1,4 @@
-use bald_macho_tbd_syntax::{matches_platform, matches_target, tbd_records, tbd_unquote};
+use bald_macho_tbd_syntax::{matches_legacy_platform, matches_platform, matches_target, tbd_records, tbd_unquote};
 
 #[test]
 fn qualified_targets_and_legacy_platforms() {
@@ -9,8 +9,13 @@ fn qualified_targets_and_legacy_platforms() {
     assert!(matches_platform("macos", "macosx"));
     assert!(matches_platform("macos", "zippered"));
     assert!(matches_platform("maccatalyst", "zippered"));
-    assert!(matches_platform("ios-simulator", "ios"));
+    assert!(!matches_platform("ios-simulator", "ios"));
     assert!(!matches_platform("macos", "ios"));
+    for platform in ["ios", "tvos", "watchos"] {
+        assert!(!matches_legacy_platform(&format!("arm64-{platform}-simulator"), platform));
+        assert!(matches_legacy_platform(&format!("x86_64-{platform}-simulator"), platform));
+        assert!(!matches_legacy_platform(&format!("x86_64-{platform}"), platform));
+    }
 }
 
 #[test]

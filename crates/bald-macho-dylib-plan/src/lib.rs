@@ -55,8 +55,7 @@ pub fn plan(
     }
     dylibs.truncate(kept_count);
 
-    // Every dylib's own exports first, then what each re-exports: a
-    // library loaded directly binds its own symbols.
+    // Search each library, including its re-exports, in load order.
     let mut import_ordinal = FxHashMap::default();
     let exports: Vec<Vec<Vec<u8>>> = (dylibs.iter_mut())
         .map(|dylib| {
@@ -74,26 +73,22 @@ pub fn plan(
     let weak_exports: Vec<FxHashSet<&[u8]>> =
         dylibs.iter().map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice).collect()).collect();
     let mut weak_choice: FxHashSet<NameId> = FxHashSet::default();
-    for reexported in [false, true] {
-        for (index, (dylib, exports)) in dylibs.iter().zip(&exports).enumerate() {
-            let own = dylib.own_exports.min(exports.len());
-            let range = if reexported { own..exports.len() } else { 0..own };
-            let ordinal = DylibOrdinal::from_load_command_index_unchecked(index);
-            let weak = &weak_exports[index];
-            for name in &exports[range] {
-                let id = names.intern_unchecked(name);
-                let is_weak = !weak.is_empty() && weak.contains(name.as_slice());
-                match import_ordinal.entry(id) {
-                    std::collections::hash_map::Entry::Vacant(slot) => {
-                        slot.insert(ordinal);
-                        if is_weak {
-                            weak_choice.insert(id);
-                        }
+    for (index, exports) in exports.iter().enumerate() {
+        let ordinal = DylibOrdinal::from_load_command_index_unchecked(index);
+        let weak = &weak_exports[index];
+        for name in exports {
+            let id = names.intern_unchecked(name);
+            let is_weak = !weak.is_empty() && weak.contains(name.as_slice());
+            match import_ordinal.entry(id) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(ordinal);
+                    if is_weak {
+                        weak_choice.insert(id);
                     }
-                    std::collections::hash_map::Entry::Occupied(mut slot) => {
-                        if !is_weak && weak_choice.remove(&id) {
-                            slot.insert(ordinal);
-                        }
+                }
+                std::collections::hash_map::Entry::Occupied(mut slot) => {
+                    if !is_weak && weak_choice.remove(&id) {
+                        slot.insert(ordinal);
                     }
                 }
             }

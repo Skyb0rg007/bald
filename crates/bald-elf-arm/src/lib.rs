@@ -261,46 +261,24 @@ pub fn icf_field(rtype: u32) -> (usize, u64) {
     (field.width(), keep as u64)
 }
 
-/// Merge the ELF header flags of every input: all must be EABI version 5,
-/// and none may disagree about the floating-point calling convention. The
-/// output says hard-float when any input does, soft when any input does,
-/// and neither when no input made a claim — as GNU ld writes it. A
-/// big-endian link's shared libraries are BE8 images; its objects are BE32
-/// until the link makes them BE8, which the caller then says.
+/// Merge ARM EABI headers. Versions 4 and 5 interoperate; the first input
+/// selects the output version and float bits. Attributes determine whether
+/// floating-point argument conventions are compatible.
 pub fn merge_eflags<'a>(inputs: impl IntoIterator<Item = (&'a str, u32)>, big_endian: bool) -> Result<u32> {
-    let mut float: Option<(&str, u32)> = None;
+    let mut first = None;
     for (name, flags) in inputs {
-        if flags & EF_ARM_EABIMASK != EF_ARM_EABI_VER5 {
+        if !matches!(flags & EF_ARM_EABIMASK, 0x0400_0000 | EF_ARM_EABI_VER5) {
             return Err(bald_error::unsupported(format!(
-                "{name}: ARM EABI version {} is not supported (only version 5)",
+                "{name}: ARM EABI version {} is not supported (only versions 4 and 5)",
                 flags >> 24
             )));
         }
         if flags & EF_ARM_BE8 != 0 && !big_endian {
             return Err(bald_error::unsupported(format!("{name}: big-endian (BE8) ARM is not supported")));
         }
-        let abi = flags & (EF_ARM_ABI_FLOAT_HARD | EF_ARM_ABI_FLOAT_SOFT);
-        if abi == 0 {
-            continue;
-        }
-        match float {
-            Some((first, seen)) if seen != abi => {
-                anyhow::bail!(
-                    "{name} uses the {} floating-point ABI, but {first} uses the {}; \
-                     VFP register arguments cannot be mixed with soft-float calls",
-                    float_name(abi),
-                    float_name(seen)
-                );
-            }
-            Some(_) => {}
-            None => float = Some((name, abi)),
-        }
+        first.get_or_insert(flags & (EF_ARM_EABIMASK | EF_ARM_ABI_FLOAT_HARD | EF_ARM_ABI_FLOAT_SOFT));
     }
-    Ok(EF_ARM_EABI_VER5 | float.map_or(0, |(_, abi)| abi))
-}
-
-fn float_name(abi: u32) -> &'static str {
-    if abi == EF_ARM_ABI_FLOAT_HARD { "hard-float" } else { "soft-float" }
+    Ok(first.unwrap_or(EF_ARM_EABI_VER5))
 }
 
 /// Equivalent field codec for static-base relative relocations.

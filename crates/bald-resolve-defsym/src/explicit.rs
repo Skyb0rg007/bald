@@ -170,6 +170,11 @@ pub fn inject<'link>(
                 );
             }
         }
+        // Version folding must classify synthetic plain names before their
+        // alias bodies are assigned in the later value pass.
+        for (name, _) in inputs.aliases {
+            intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name.as_bytes()));
+        }
         for (name, value) in inputs.defsyms {
             if name == "." {
                 continue;

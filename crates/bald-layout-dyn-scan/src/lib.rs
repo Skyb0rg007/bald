@@ -6,7 +6,10 @@ use bald_elf_types::{Arch, SHT_NOBITS, STT_OBJECT};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId};
-use bald_layout_dyn_common::{export_versions::exported_spelling, split_symver};
+use bald_layout_dyn_common::{
+    export_versions::{exported_spelling, lookup_export},
+    split_symver,
+};
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
 use bald_reloc_scan::{
@@ -173,7 +176,7 @@ pub fn scan_prepare(
             if !excluded
                 && !global.version_alias
                 && !unversioned_input
-                && (shared || lld_exports || version_script.is_none_or(|s| s.has_named_version()))
+                && (shared || lld_exports)
                 && !matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
                 && let Some((version, default)) = parsed.unwrap_or_else(|| split_symver(global.name).1)
             {
@@ -314,7 +317,7 @@ pub fn scan_prepare(
                         .iter()
                         .position(|node| node.name().is_some_and(|name| name == g.name))
                         .map(bald_version_script::ExportVersion::Node)
-                } else if !lld_exports && symver.is_some() && shared && export_dynamic {
+                } else if !lld_exports && symver.is_some() && export_dynamic {
                     Some(bald_version_script::ExportVersion::Base)
                 } else if !lld_exports && symver.is_some() && !shared {
                     vs.classify_full(g.name)
@@ -482,7 +485,7 @@ pub fn scan_prepare(
         } else {
             bald_dynamic::export_candidate_names(dsos, &needed.libraries)
                 .par_iter()
-                .map(|name| resolution.lookup_idx(name))
+                .map(|name| lookup_export(resolution, name, version_script, lld_exports))
                 .collect()
         };
         for gidx in found.iter().copied().flatten() {

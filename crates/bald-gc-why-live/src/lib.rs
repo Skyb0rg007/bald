@@ -138,6 +138,34 @@ pub fn why_live(
         | Definition::Dynamic { .. }
         | Definition::DiscardedCommon { .. } => None,
     });
+    let forced: FxHashSet<_> = resolution
+        .globals
+        .iter()
+        .filter_map(|global| {
+            if global.strong_ref != Some(bald_resolve_types::StrongReference::Forced) {
+                return None;
+            }
+            let Definition::Section(origin) = global.def else { return None };
+            files[origin.file.index()]
+                .sym_real_section(origin.sym.index())
+                .map(|section| InputSectionId::new(origin.file, section))
+        })
+        .collect();
+    let known_root = |section: InputSectionId| {
+        let object = files[section.file().index()];
+        let header = &object.sections[section.section().index()];
+        if Some(section) == entry_section {
+            Some("the entry point")
+        } else if forced.contains(&section) {
+            Some("an undefined command line flag")
+        } else if header.sh_flags & SHF_GNU_RETAIN != 0 {
+            Some("retained (SHF_GNU_RETAIN)")
+        } else if is_pinned_for(object.section_name(header), header, lld) {
+            Some("a section garbage collection never removes")
+        } else {
+            None
+        }
+    };
     let patterns: Vec<Pattern> = patterns.iter().map(|p| Pattern::parse(p)).collect();
     let mut out = Vec::new();
     let globals = resolution.globals.iter().filter_map(|global| {
@@ -173,6 +201,9 @@ pub fn why_live(
         let mut last = section;
         while let Some(at) = queue.pop_front() {
             last = at;
+            if known_root(at).is_some() {
+                break;
+            }
             let Some(list) = referrers.get(&at) else {
                 break;
             };
@@ -191,17 +222,7 @@ pub fn why_live(
             at = parent[&at];
         }
         chain_referrers.reverse();
-        let obj = &files[root.file().index()];
-        let shdr = &obj.sections[root.section().index()];
-        let root_reason = if Some(root) == entry_section {
-            "the entry point"
-        } else if shdr.sh_flags & SHF_GNU_RETAIN != 0 {
-            "retained (SHF_GNU_RETAIN)"
-        } else if is_pinned_for(obj.section_name(shdr), shdr, lld) {
-            "a section garbage collection never removes"
-        } else {
-            "a root of the link"
-        };
+        let root_reason = known_root(root).unwrap_or("a root of the link");
         out.push(LiveChain { symbol: name.to_vec(), section, referrers: chain_referrers, root_reason });
     }
     out.sort_by(|a, b| a.symbol.cmp(&b.symbol));

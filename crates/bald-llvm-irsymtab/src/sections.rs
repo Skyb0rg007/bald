@@ -14,7 +14,7 @@ pub fn has_c_identifier(symbols: &[u8], strings: &[u8]) -> Result<Option<bool>> 
     if !has_symbol_layout(symbols) {
         return Ok(None);
     }
-    for entry in entries(symbols)?.chunks_exact(24) {
+    for entry in entries(symbols)?.as_chunks::<24>().0.iter() {
         if identifier(range(entry, 16, strings, 1)?) {
             return Ok(Some(true));
         }
@@ -25,7 +25,7 @@ pub fn has_unreferenced(symbols: &[u8], strings: &[u8], mut used: impl FnMut(&[u
     if !has_symbol_layout(symbols) {
         return Ok(false);
     }
-    for entry in entries(symbols)?.chunks_exact(24) {
+    for entry in entries(symbols)?.as_chunks::<24>().0.iter() {
         let section = range(entry, 16, strings, 1)?;
         if identifier(section) && !used(section) {
             return Ok(true);
@@ -42,7 +42,7 @@ fn offsets(data: &[u8], mut used: impl FnMut(&[u8]) -> bool) -> Result<Vec<usize
     let base =
         (uncommon.as_ptr() as usize).checked_sub(data.as_ptr() as usize).context("invalid section metadata span")?;
     let mut offsets = Vec::new();
-    for (index, entry) in uncommon.chunks_exact(24).enumerate() {
+    for (index, entry) in uncommon.as_chunks::<24>().0.iter().enumerate() {
         let section = range(entry, 16, tables.strings, 1)?;
         if identifier(section) && !used(section) {
             offsets.push(base + index * 24 + 20);

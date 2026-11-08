@@ -282,6 +282,16 @@ _start:
         let first = image.word(offset + 32 + entry * 24);
         assert_ne!(first, BTI_C, "PLT entry {entry} of a PIE starts with `bti c`; LLD 23 starts it with `adrp`");
     }
+    // A non-PIE address reference makes one entry canonical; its landing
+    // pad must remain even though the other direct-call entry needs none.
+    let source =
+        std::fs::read_to_string(dir.path().join("m.s")).unwrap() + "\n.text\nadrp x0, ext1\nadd x0, x0, :lo12:ext1\n";
+    let addressed = assemble(dir.path(), "aarch64-linux-gnu", "addressed", &source, &[]);
+    link(dir.path(), "ld.lld", &[addressed.to_str().unwrap(), so.to_str().unwrap()], &out);
+    let image = Elf::read(&out);
+    let offset = image.section(".plt").unwrap().3;
+    let pads = (0..2).filter(|entry| image.word(offset + 32 + entry * 24) == BTI_C).count();
+    assert_eq!(pads, 1, "only the canonical entry has a landing pad");
 }
 
 /// Severity: wrong-output (extra section, symbol values changed), low.
@@ -425,6 +435,7 @@ p:
     let bl = image.word(text_offset + start - text);
     assert_eq!(bl >> 24, 0xeb, "first instruction of _start is `bl u`");
     let u = (start + 8).wrapping_add_signed(i64::from(((bl << 8) as i32) >> 6)) & 0xffff_ffff;
+    assert_eq!(u % 16, 0, "the first member must inherit the class maximum alignment");
     let unwind = image.unwind_for(u);
     assert!(
         unwind.is_some_and(|word| word & 0x8000_0000 != 0),

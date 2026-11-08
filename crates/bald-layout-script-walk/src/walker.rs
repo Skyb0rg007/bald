@@ -451,7 +451,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         {
             if let Some(e) = cmd.and_then(|c| script.commands()[c].output()).and_then(|o| o.subalign.as_ref()) {
                 let subalign = output_alignment(self.subalign(e, self.dot)?, inputs.lld)?;
-                let header = self.plan(section).map_or(1, |p| p.header_alignment(inputs.linker_made, subalign, true));
+                let header =
+                    self.plan(section).map_or(1, |p| p.header_alignment(inputs.linker_made, subalign, inputs.lld));
                 if !inputs.relocatable || inputs.lld {
                     align = header;
                 }
@@ -631,6 +632,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     page: inputs.layout.page,
                     empty: &self.empty,
                 };
+                if name.is_none() && bald_layout_script_early::pending_dot(expression, &environment) {
+                    return Some(dot);
+                }
                 let result = eval_assignment(
                     expression,
                     &environment,
@@ -831,10 +835,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(());
         }
         let tracked = allocated
-            && (!inputs.lld || size != 0 || output.is_some())
             && (inputs.lld || !is_tbss(outsec))
             && (size != 0
-                || inputs.lld && output.is_some()
+                || inputs.lld
                 || last.map_or(address != lma, |(last_vma, _)| address >= last_vma)
                 || (overlay_group.is_some() && !in_overlay));
         if tracked && (inputs.lld || lma_region.is_none()) {

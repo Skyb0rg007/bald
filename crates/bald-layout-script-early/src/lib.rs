@@ -137,3 +137,8 @@ fn pending(expression: &bald_script_expr::Expr, env: &bald_layout_script_state::
         _ => false,
     })
 }
+
+/// GNU sizing leaves a dot assignment untouched until forward symbols exist.
+pub fn pending_dot(expression: &bald_script_expr::Expr, env: &bald_layout_script_state::LayoutEnv<'_>) -> bool {
+    !env.sc.lld && env.previous.is_none() && pending(expression, env, 0)
+}

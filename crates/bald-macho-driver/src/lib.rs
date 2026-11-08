@@ -495,6 +495,7 @@ fn link_inner(
         executable: (!shared && !macho_args.bundle).then_some(output),
         runtime_paths: rpaths,
         flat_namespace: macho_args.flat_namespace,
+        app_extension_safe: macho_args.app_extension_safe,
         implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
         roots: &(undefined.iter().map(String::as_bytes))
             .chain(lto_strong_references.iter().map(Vec::as_slice))
@@ -695,7 +696,7 @@ fn link_inner(
     bald_macho_dependency_info::write(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
     bald_macho_driver_ld64::hide_archives(&mut objects, &hidden_archives);
-    let mut dylib_uses = bald_macho_driver_ld64::dylib_uses(
+    let dylib_uses = bald_macho_driver_ld64::dylib_uses(
         diagnostics,
         macho_args,
         OutputKind::from_flags(shared, macho_args.bundle),
@@ -703,9 +704,6 @@ fn link_inner(
         (dylib_paths.iter()).map(|(path, _, weak, _)| (path.as_path(), *weak)),
         (explicit_dylibs, &implicit_parents),
     )?;
-    for index in parsed_dylibs.redirected_inputs {
-        dylib_uses[index].autolinked = true;
-    }
     // Large links use every core; smaller macOS links favor performance cores.
     let wide_pool = (widen_pool && cfg!(target_os = "macos"))
         .then(|| {

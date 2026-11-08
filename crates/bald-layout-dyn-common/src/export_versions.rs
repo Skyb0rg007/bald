@@ -25,6 +25,31 @@ pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: Globa
     }
     gidx
 }
+/// LLD redirects a shared spelling through the matching declared output version.
+pub fn lookup_export(
+    resolution: &Resolution<'_>,
+    name: &[u8],
+    script: Option<&bald_version_script::VersionScript>,
+    lld: bool,
+) -> Option<GlobalId> {
+    resolution.lookup_idx(name).or_else(|| {
+        let script = script.filter(|_| lld)?;
+        let (base, version) = super::split_symver(name);
+        let (version, false) = version? else { return None };
+        if !script.nodes.iter().any(|node| node.name().is_some_and(|bound| &bound[..] == version)) {
+            return None;
+        }
+        let id = resolution.lookup_idx(base)?;
+        let global = &resolution.globals[id.index()];
+        let matches = match super::split_symver(global.name).1 {
+            Some((bound, true)) => bound == version,
+            None => matches!(script.classify(base), Some(bald_version_script::ExportVersion::Node(node))
+                if script.nodes[node].name().is_some_and(|bound| &bound[..] == version)),
+            Some((_, false)) => false,
+        };
+        matches.then_some(id)
+    })
+}
 /// DSO-only PROVIDE demand does not turn a versioned definition into a
 /// base-name override. Actual regular declarations and forced references do.
 fn versioned_only(dsos: &[&SharedObject<'_>], name: &[u8]) -> bool {

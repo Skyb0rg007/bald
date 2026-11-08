@@ -174,6 +174,7 @@ fn plan(
     };
     orphans.sort_by_cached_key(|&entry| {
         let ci = match entry {
+            Entry::Orphan(_) if lld => usize::MAX,
             Entry::Orphan(oi) => outsecs[oi].script_index().unwrap_or(usize::MAX),
             Entry::Empty(ci, _) => ci,
             Entry::Command(_) => unreachable!(),

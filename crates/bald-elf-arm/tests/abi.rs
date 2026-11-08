@@ -12,13 +12,13 @@ fn icf_compares_the_condition_of_a_plain_branch() {
 }
 
 #[test]
-fn eflags_merge_rejects_mixed_float_abis() {
+fn eflags_merge_leaves_float_compatibility_to_attributes() {
     let hard = EF_ARM_EABI_VER5 | EF_ARM_ABI_FLOAT_HARD;
     let soft = EF_ARM_EABI_VER5 | EF_ARM_ABI_FLOAT_SOFT;
     assert_eq!(merge_eflags([("a.o", hard), ("b.o", EF_ARM_EABI_VER5)], false).unwrap(), hard);
-    assert!(merge_eflags([("a.o", hard), ("b.o", soft)], false).is_err());
-    assert!(merge_eflags([("a.o", 0x0400_0000)], false).is_err());
+    assert_eq!(merge_eflags([("a.o", hard), ("b.o", soft)], false).unwrap(), hard);
+    assert_eq!(merge_eflags([("a.o", 0x0400_0000)], false).unwrap(), 0x0400_0000);
     let be8 = EF_ARM_EABI_VER5 | EF_ARM_BE8;
     assert!(merge_eflags([("libc.so", be8)], false).is_err());
-    assert_eq!(merge_eflags([("libc.so", be8), ("a.o", hard)], true).unwrap(), hard);
+    assert_eq!(merge_eflags([("libc.so", be8), ("a.o", hard)], true).unwrap(), EF_ARM_EABI_VER5);
 }

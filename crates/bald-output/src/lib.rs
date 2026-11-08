@@ -215,6 +215,18 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     let dyn_eh_side = || -> Result<bald_output_plt::RelAddends> {
         // SAFETY: this arm writes only synthetic dynamic and EH sections.
         let out = unsafe { content_view.as_mut_slice() };
+        let mut thunk_targets = Vec::new();
+        if layout.target.arch.is_aarch64()
+            && layout
+                .dynamic
+                .info
+                .as_ref()
+                .is_some_and(|d| d.metadata.lld && d.layout.plt.entries().is_some_and(|p| p.ibt))
+        {
+            thunk_targets.extend(layout.relocations.veneers.iter().map(|v| v.target));
+            thunk_targets.sort_unstable();
+            thunk_targets.dedup();
+        }
         let addends = write_dynamic(
             cache,
             out,
@@ -222,6 +234,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             resolution,
             DynamicLayout {
                 compare_reused,
+                thunk_targets: &thunk_targets,
                 cet: reuse
                     .filter(|_| image_edits.rewrite_endbr && layout.image.incremental)
                     .map(|reuse| reuse.session.as_ref()),

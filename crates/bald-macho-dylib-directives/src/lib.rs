@@ -38,8 +38,13 @@ fn for_target(text: &str, target: Target) -> Option<&str> {
 /// it names, returned as libraries of their own. Costs a prefix check per
 /// export when there are none.
 pub fn apply(dylib: &mut MachoDylib, target: Target) -> Vec<MachoDylib> {
+    apply_with_hidden(dylib, target).0
+}
+
+/// Also retain suppressed names for re-exports loaded after the directives.
+pub fn apply_with_hidden(dylib: &mut MachoDylib, target: Target) -> (Vec<MachoDylib>, FxHashSet<Vec<u8>>) {
     if !dylib.exports.iter().any(|name| name.starts_with(b"$ld$")) {
-        return Vec::new();
+        return (Vec::new(), FxHashSet::default());
     }
     let mut hidden: FxHashSet<Vec<u8>> = FxHashSet::default();
     let mut added: Vec<(usize, Vec<u8>)> = Vec::new();
@@ -115,7 +120,7 @@ pub fn apply(dylib: &mut MachoDylib, target: Target) -> Vec<MachoDylib> {
         inlined.exports = remap(&inlined.exports, &map);
         inlined.weak_exports = remap(&inlined.weak_exports, &weak_map);
     }
-    moved
+    (moved, hidden)
 }
 
 // VersionTuple accepts up to four decimal components, with unsigned wrapping.

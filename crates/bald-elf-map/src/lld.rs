@@ -1,4 +1,4 @@
-use crate::{MapLayout, contribution, extra_symbols, symbol_name, symtab_value};
+use crate::{MapLayout, canonical_ifunc, contribution, extra_symbols, symbol_name, thunks};
 use bald_elf_types::{STT_FILE, STT_SECTION, STT_TLS};
 use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_resolve_types::{Definition, Resolution};
@@ -63,7 +63,8 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
     }
     let mut symbols = symbols(files, resolution, layout, &row_of);
     symbols.sort_by_key(|symbol| (symbol.row, symbol.value));
-    let extras = extra_symbols(files, resolution, layout);
+    let extras = extra_symbols(files, resolution, layout, true);
+    let thunks = thunks(layout);
     let mut out = Vec::with_capacity(128 * (rows.len() + symbols.len() + layout.order.len() + 1));
     let _ = writeln!(out, "{:>width$} {:>width$} {:>8} {:>5} Out     In      Symbol", "VMA", "LMA", "Size", "Align");
     let mut row_index = 0;
@@ -75,6 +76,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
         out.push(b'\n');
         if rows.get(row_index).is_none_or(|row| row.position != position)
             && !extras.iter().any(|extra| extra.output == section)
+            && !thunks.iter().any(|(owner, _, _)| *owner == section)
         {
             prefix(&mut out, width, output.addr, output.lma.get(), output.size, output.align);
             out.extend_from_slice(b"        <internal>:(");
@@ -113,6 +115,10 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             }
             row_index += 1;
         }
+        for &(_, address, size) in thunks.iter().filter(|(owner, _, _)| *owner == section) {
+            prefix(&mut out, width, address, output.lma.get() + address - output.addr, size, 4);
+            out.extend_from_slice(b"        <internal>:(.text.thunk)\n");
+        }
         for extra in extras.iter().filter(|extra| extra.output == section) {
             prefix(&mut out, width, extra.value, extra.value, extra.size, extra.align);
             out.extend_from_slice(b"        ");
@@ -120,7 +126,9 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
                 out.extend_from_slice(&files[file].origin.source(files[file].name).display_bytes());
                 out.extend_from_slice(b":(COMMON)\n");
             } else {
-                out.extend_from_slice(b"<internal>:(.bss)\n");
+                out.extend_from_slice(b"<internal>:(");
+                out.extend_from_slice(&output.name);
+                out.extend_from_slice(b")\n");
             }
             prefix(&mut out, width, extra.value, extra.value, extra.size, 1);
             out.extend_from_slice(b"                ");
@@ -179,6 +187,9 @@ fn symbols<'a>(
     }
     for global in &resolution.globals {
         let Definition::Section(origin) = global.def else { continue };
+        if canonical_ifunc(files, layout, global) {
+            continue;
+        }
         let object = files[origin.file.index()];
         let Some(section) = object.sym_real_section(origin.sym.index()) else { continue };
         let id = InputSectionId::new(origin.file, section);
@@ -187,10 +198,12 @@ fn symbols<'a>(
         rows.push(SymbolRow {
             row,
             value: if symbol.sym_type() == STT_TLS {
-                symtab_value(files, layout, global)
+                global
+                    .value
+                    .resolved_value()
                     .wrapping_sub(layout.full.and_then(|full| full.synthetic.tls).map_or(0, |tls| tls.vaddr))
             } else {
-                symtab_value(files, layout, global)
+                global.value.resolved_value()
             },
             size: symbol_size(layout, id, symbol.st_value, symbol.st_size),
             name: global.name,

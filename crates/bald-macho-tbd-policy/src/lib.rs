@@ -73,7 +73,7 @@ impl<'a> Yaml<'a> {
         let Some((_, platform)) = self.arch.and_then(|arch| arch.split_once('-')) else {
             return true;
         };
-        matches_platform(platform, candidate)
+        bald_macho_tbd_syntax::matches_legacy_platform(self.arch.unwrap(), candidate)
             || exempt(self.install(index), platform, self.implicit || index > 0, candidate)
     }
 }

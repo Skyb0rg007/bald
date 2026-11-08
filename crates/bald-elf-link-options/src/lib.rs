@@ -1,3 +1,4 @@
+mod flags;
 use anyhow::Result;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
@@ -308,14 +309,20 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                     // Binary-blob objects make no ARM calling-convention claim.
                     bald_elf_arm::EF_ARM_EABI_VER5
                 } else if args.elf.linking.ld_lld {
-                    file.e_flags & !(bald_elf_arm::EF_ARM_ABI_FLOAT_HARD | bald_elf_arm::EF_ARM_ABI_FLOAT_SOFT)
+                    (file.e_flags
+                        & !(bald_elf_arm::EF_ARM_EABIMASK
+                            | bald_elf_arm::EF_ARM_ABI_FLOAT_HARD
+                            | bald_elf_arm::EF_ARM_ABI_FLOAT_SOFT))
+                        | bald_elf_arm::EF_ARM_EABI_VER5
                 } else {
                     file.e_flags
                 },
             )
         });
         let flags = bald_elf_arm::merge_eflags(
-            arm_flags.chain(dsos.iter().map(|dso| (&*dso.name, dso.e_flags))),
+            arm_flags.chain(dsos.iter().map(|dso| {
+                (&*dso.name, if args.elf.linking.ld_lld { bald_elf_arm::EF_ARM_EABI_VER5 } else { dso.e_flags })
+            })),
             arch.big_endian(),
         )?;
         let flags = if args.elf.linking.ld_lld {
@@ -326,7 +333,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         };
         let be8 = arch.big_endian() && !relocatable;
         flags | if be8 { bald_elf_arm::EF_ARM_BE8 } else { 0 }
-    } else if arch == Arch::Sparc64 {
+    } else if arch == Arch::Sparc64 && !args.elf.linking.ld_lld {
         // Regular objects only, as GNU ld merges them.
         bald_elf_sparc64::merge_eflags(object_flags).map_err(anyhow::Error::msg)?
     } else if arch.is_loongarch() {
@@ -350,23 +357,21 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags)).map_err(anyhow::Error::msg)?
         }
     } else if arch.is_ppc64() {
-        let expected = if arch == Arch::Ppc64V1 { 1 } else { 2 };
-        for (name, flags) in files
-            .iter()
-            .filter(|f| f.e_machine == arch.e_machine())
-            .map(|f| (f.name, f.e_flags))
-            .chain(dsos.iter().map(|d| (&*d.name, d.e_flags)))
-        {
-            let abi = flags & bald_elf_ppc64_abi::EF_PPC64_ABI;
-            if abi != 0 && abi != expected {
-                return Err(bald_error::unsupported(format!(
-                    "{name}: ppc64 ELFv{abi} ABI is incompatible with ELFv{expected}"
-                )));
-            }
-        }
-        expected
-    } else {
+        flags::ppc64(
+            files
+                .iter()
+                .filter(|f| f.e_machine == arch.e_machine())
+                .map(|f| (f.name, f.e_flags))
+                .chain(dsos.iter().map(|d| (&*d.name, d.e_flags))),
+            if arch == Arch::Ppc64V1 { 1 } else { 2 },
+            args.elf.linking.ld_lld,
+        )?
+    } else if arch == Arch::Ppc32 && !args.elf.linking.ld_lld {
+        flags::ppc32(object_flags)?
+    } else if !args.elf.linking.ld_lld && matches!(arch, Arch::Aarch64 | Arch::Aarch64Be) {
         object_flags.chain(dso_flags).next().unwrap_or(0)
+    } else {
+        0
     };
     let osabi = bald_elf_target_defaults::osabi(args, files, dsos, file_indices, dso_indices);
     let bare = !args.elf.linking.ld_lld

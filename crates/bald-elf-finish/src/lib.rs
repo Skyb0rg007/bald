@@ -8,6 +8,7 @@ use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
 use bald_elf_memory as memory;
 use bald_elf_post::post_process_debug;
 use bald_error::implementation::integer_context as int_context;
+use bald_layout_common_storage::requires_all_storage;
 use bald_layout_dyn_common::binding::BindingPolicy;
 use bald_output as output;
 use bald_output_policy::memory::PRODUCTION;
@@ -413,13 +414,11 @@ pub fn finish_link_expanded<'link>(
     let common_storage = (!args.elf.output_kind.is_relocatable() || args.elf.linking.force_common)
         && !args.elf.linking.no_define_common
         && resolution.has_common
-        && bald_layout_common_storage::requires_all_storage(
-            args.elf.script.script_sections.as_deref(),
-            &files,
-            &resolution,
-        );
-    let opts = if common_storage || edit_stabs {
+        && requires_all_storage(args.elf.script.script_sections.as_deref(), &files, &resolution);
+    let align_icf = args.elf.linking.ld_lld && post_resolution::icf_needs_alignment(&files, &icf_folds);
+    let opts = if common_storage || edit_stabs || align_icf {
         drop(opts);
+        post_resolution::align_icf_members(&mut files, &icf_folds, align_icf);
         let edited = edit_stabs && bald_elf_section_edits::stabs::discard(&mut files, &discarded, &resolution)?;
         let added = if common_storage {
             bald_layout_common_storage::materialize_all(
@@ -433,7 +432,7 @@ pub fn finish_link_expanded<'link>(
         } else {
             Vec::new()
         };
-        if edited || !added.is_empty() {
+        if edited || !added.is_empty() || align_icf {
             pre_core = None;
         }
         for owner in added {

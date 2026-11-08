@@ -226,16 +226,12 @@ pub fn rtype_name(rtype: u32) -> String {
 /// memory model (TSO is 0) and the union of the extension bits, which may
 /// not mix UltraSPARC and HAL code.
 pub fn merge_eflags(flags: impl IntoIterator<Item = u32>) -> Result<u32, &'static str> {
-    const EXT: u32 = EF_SPARC_SUN_US1 | EF_SPARC_HAL_R1 | EF_SPARC_SUN_US3;
     let mut model = None::<u32>;
     let mut ext = 0;
     for f in flags {
-        if f & !(EF_SPARCV9_MM | EXT) != 0 {
-            return Err("unknown SPARC ELF header flags");
-        }
         let mm = f & EF_SPARCV9_MM;
         model = Some(model.map_or(mm, |m| m.min(mm)));
-        ext |= f & EXT;
+        ext |= f & !EF_SPARCV9_MM;
     }
     if ext & EF_SPARC_HAL_R1 != 0 && ext & (EF_SPARC_SUN_US1 | EF_SPARC_SUN_US3) != 0 {
         return Err("cannot link UltraSPARC-specific code with HAL-specific code");
@@ -405,7 +401,7 @@ mod tests {
         assert_eq!(merge_eflags([2, 0x200 | 1]), Ok(0x201));
         assert_eq!(merge_eflags([]), Ok(0));
         assert!(merge_eflags([0x400, 0x200]).is_err());
-        assert!(merge_eflags([0x1000]).is_err());
+        assert_eq!(merge_eflags([0x1000]), Ok(0x1000));
     }
 
     #[test]

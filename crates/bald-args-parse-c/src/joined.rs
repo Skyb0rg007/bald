@@ -133,12 +133,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 "name" => bald_args_elf::SectionOrder::SortByName,
                 "alignment" => bald_args_elf::SectionOrder::SortByAlignment,
                 // ld.lld's getSortSection: empty is the default policy.
-                "" if state.common.lld => match state.elf_layout.section_order {
-                    bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment => {
+                "" if state.common.lld => {
+                    if matches!(
+                        state.elf_layout.section_order,
+                        bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment
+                    ) {
                         bald_args_elf::SectionOrder::Input
+                    } else {
+                        state.elf_layout.section_order.clone()
                     }
-                    ref order => order.clone(),
-                },
+                }
                 other => bail!("--sort-section: expected name or alignment, got `{other}'"),
             };
         }

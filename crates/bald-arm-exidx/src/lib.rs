@@ -87,6 +87,7 @@ fn uncovered(
     outsecs: &[OutputSection],
     order: &FxHashMap<InputSectionId, u64>,
     folded: Option<&FoldedSections>,
+    lld: bool,
 ) -> Vec<(usize, u64)> {
     files
         .par_iter()
@@ -99,7 +100,21 @@ fn uncovered(
                     && placements[index].out_sec.output_section().is_some()
                     && let Some(flag) = covered.get_mut(section.sh_link as usize)
                 {
-                    *flag = true;
+                    // GNU inserts coverage for an undescribed section prefix.
+                    // PREL31 addends are normalized by input parsing.
+                    *flag |= lld
+                        || obj
+                            .relas_for(index)
+                            .ok()
+                            .and_then(|rows| {
+                                rows.iter()
+                                    .find(|rela| rela.r_offset == 0 && rela.rtype() == bald_elf_arm::R_ARM_PREL31)
+                            })
+                            .is_none_or(|rela| {
+                                obj.symbols
+                                    .get(rela.sym() as usize)
+                                    .is_none_or(|symbol| symbol.st_value.wrapping_add_signed(rela.r_addend) & !1 == 0)
+                            });
                 }
             }
             placements
@@ -198,6 +213,7 @@ fn table_entries(
     placements: &[&mut [Placement]],
     outsecs: &[OutputSection],
     plans: &[ScriptSecPlan],
+    lld: bool,
 ) -> Option<(usize, Vec<(Entries, u64)>)> {
     let exidx = exidx_section(outsecs).filter(|_| arm(files))?;
     let order: FxHashMap<_, _> = plans
@@ -209,7 +225,7 @@ fn table_entries(
         })
         .collect();
     let mut tables: Vec<(Entries, u64)> = vec![(Vec::new(), 0); outsecs.len()];
-    tables[exidx].0 = uncovered(files, placements, outsecs, &order, None)
+    tables[exidx].0 = uncovered(files, placements, outsecs, &order, None, lld)
         .into_iter()
         .map(|(output, offset)| (output, offset, 0, Description::CantUnwind))
         .collect();
@@ -292,8 +308,9 @@ pub fn reserve(
     outsecs: &mut [OutputSection],
     plans: &mut [ScriptSecPlan],
     merge: bool,
+    lld: bool,
 ) {
-    let Some((exidx, tables)) = table_entries(files, placements, outsecs, plans) else {
+    let Some((exidx, tables)) = table_entries(files, placements, outsecs, plans, lld) else {
         return;
     };
     for (table, (mut entries, copied)) in tables.into_iter().enumerate() {
@@ -311,12 +328,12 @@ pub fn reserve(
 /// another, as for a group after code no input describes. A group can also
 /// keep an entry merging dropped, so the room is the walk's count with the
 /// groups less that without, under either merging, as [`reserve`] counts.
-pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: &[(OutputSectionId, u64)]) {
+pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: &[(OutputSectionId, u64)], lld: bool) {
     if groups.is_empty() {
         return;
     }
     let outsecs = &bin.outsecs.secs;
-    let Some((exidx, mut tables)) = table_entries(files, &bin.placements, outsecs, &[]) else {
+    let Some((exidx, mut tables)) = table_entries(files, &bin.placements, outsecs, &[], lld) else {
         return;
     };
     let (entries, copied) = std::mem::take(&mut tables[exidx]);
@@ -370,10 +387,10 @@ pub fn refine(
     {
         return false;
     }
-    let Some((_, mut tables)) = table_entries(files, placements, outsecs, &[]) else {
+    let Some((_, mut tables)) = table_entries(files, placements, outsecs, &[], true) else {
         return false;
     };
-    let distant: FxHashSet<_> = uncovered(files, placements, outsecs, &FxHashMap::default(), None)
+    let distant: FxHashSet<_> = uncovered(files, placements, outsecs, &FxHashMap::default(), None, true)
         .into_iter()
         .filter(|&(output, offset)| !in_prel31(outsecs[output].addr + offset, table))
         .collect();
@@ -414,6 +431,7 @@ fn prel31(word: u32, at: u64) -> u64 {
 /// [`reserve_thunks`] made room for, CANTUNWIND for `thunks` (their
 /// addresses) among them. Their words are data, big-endian (`big`) in an
 /// armeb image.
+#[expect(clippy::too_many_arguments)]
 pub fn finish(
     out: &mut [u8],
     (files, folded): (&[FileRef], &FoldedSections),
@@ -461,7 +479,7 @@ pub fn finish(
     }
     let table_address = lld.then_some(outsecs[exidx].addr);
     tables[exidx].extend(
-        uncovered(files, placements, outsecs, &FxHashMap::default(), (!folded.is_empty()).then_some(folded))
+        uncovered(files, placements, outsecs, &FxHashMap::default(), (!folded.is_empty()).then_some(folded), lld)
             .iter()
             .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false))
             .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false)))

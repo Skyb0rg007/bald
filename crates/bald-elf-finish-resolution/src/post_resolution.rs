@@ -299,3 +299,40 @@ fn section_label(files: &[FileRef<'_>], section: InputSectionId) -> String {
         String::from_utf8_lossy(object.section_name(&object.sections[section.section().index()]))
     )
 }
+
+/// Most folded classes already share alignment and need no replacement headers.
+pub fn icf_needs_alignment(files: &[FileRef<'_>], folds: &[SectionFold]) -> bool {
+    folds.iter().any(|fold| {
+        let a = fold.removed();
+        let b = fold.representative();
+        files[a.file().index()].sections[a.section().index()].sh_addralign
+            > files[b.file().index()].sections[b.section().index()].sh_addralign
+    })
+}
+
+/// Raise the retained first member's alignment without changing its identity.
+/// Only files with a stricter folded member receive copied section headers.
+pub fn align_icf_members<'link>(files: &mut [FileRef<'link>], folds: &[SectionFold], enabled: bool) {
+    if !enabled {
+        return;
+    }
+    let mut changes = rustc_hash::FxHashMap::default();
+    for fold in folds {
+        let removed = fold.removed();
+        let kept = fold.representative();
+        let align = files[removed.file().index()].sections[removed.section().index()].sh_addralign;
+        let section = &files[kept.file().index()].sections[kept.section().index()];
+        if align > section.sh_addralign {
+            let headers =
+                changes.entry(kept.file().index()).or_insert_with(|| files[kept.file().index()].sections.to_vec());
+            headers[kept.section().index()].sh_addralign = headers[kept.section().index()].sh_addralign.max(align);
+        }
+    }
+    for (index, headers) in changes {
+        let file = files[index];
+        let mut object = (*file).clone();
+        // SAFETY: replacement headers and original slices share link storage.
+        object.sections = unsafe { file.storage.retain_borrowed(headers) }.as_slice();
+        files[index] = unsafe { file.storage.retain_borrowed(object) };
+    }
+}

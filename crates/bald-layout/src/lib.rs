@@ -957,7 +957,7 @@ fn finish<'link>(
         stubs.patches.apply(inputs.files, &mut bin);
         let mut groups = stubs.islands.groups();
         groups.extend(stubs.patches.stub_starts(inputs.files, &bin.placements));
-        bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &groups);
+        bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &groups, assign.sections.lld);
         stubs.islands.apply(&mut bin);
         if let Some((hints, exact_count, header)) = stubs.unwind
             && !stubs.islands.unwind().is_empty()

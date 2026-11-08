@@ -318,6 +318,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                     let big = arch.big_endian();
                     bald_arm_attributes::output_eflags(opts.e_flags, &attributes.value, big)?
                 }
+                (Arch::Arm | Arch::ArmBe, None) if !opts.lld => opts.e_flags | bald_elf_arm::EF_ARM_ABI_FLOAT_SOFT,
                 _ => opts.e_flags,
             },
             osabi,

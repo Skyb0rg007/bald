@@ -153,6 +153,16 @@ pub fn compute(
     }
     // Millions of candidate records own small vectors; free them in parallel.
     rayon::spawn(move || candidates.into_par_iter().for_each(drop));
+    // LLD retains the first member's identity, including ARM unwind ownership.
+    // The finish phase raises that member's alignment to the class maximum.
+    if policy.binding.lld {
+        return Ok(classes
+            .par_iter()
+            .enumerate()
+            .filter(|&(i, &class)| i != class as usize)
+            .map(|(i, &class)| SectionFold::new(locations.order[i], locations.order[class as usize]))
+            .collect());
+    }
     // The representative must satisfy every member's alignment. Selecting
     // the most aligned input preserves that without changing input headers.
     let alignment = |i: usize| {

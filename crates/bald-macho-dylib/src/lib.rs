@@ -31,7 +31,7 @@ pub struct MachoDylib {
     /// Packed LC_ID_DYLIB versions; dyld requires at least this compatibility.
     pub compatibility_version: u32,
     pub current_version: u32,
-    /// Own exports precede re-exports and retain direct-library binding ownership.
+    /// Own exports precede re-exports, preserving their strength when merging.
     pub own_exports: usize,
     /// Later stub documents whose exports follow the root library's own.
     pub inlined: Vec<Inlined>,

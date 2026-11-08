@@ -631,6 +631,7 @@ fn secure_gateway_veneers<'link>(
     mut prepared: PreparedLink<'link>,
 ) -> Result<PreparedLink<'link>> {
     if args.elf.output_kind.is_relocatable()
+        || args.elf.linking.ld_lld && !args.elf.linking.cmse_implib
         || !bald_arm_cmse::append(input_context.storage(), args.elf.linking.in_implib.as_deref(), &mut prepared.files)?
     {
         return Ok(prepared);

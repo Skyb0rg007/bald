@@ -139,9 +139,9 @@ fn write_plt_i386_ibt(out: &mut [u8], symbols: PltSymbols<'_>, plt: &OutputSecti
 /// and branching. The slots get JUMP_SLOT relocations; in lazy mode they
 /// start pointing at PLT0 so the first call resolves through the loader.
 ///
-/// A BTI image (`pads`) starts PLT0 and every entry with `bti c`: entries
-/// `br x17` into PLT0, and an entry is an import's canonical address or a
-/// veneer's target. `-z pac-plt` (`pac`) authenticates the loaded address
+/// A BTI image starts PLT0 with `bti c`. Entry landing pads follow
+/// `entry_pad`: GNU pads every entry, while LLD pads canonical addresses
+/// and veneer targets. `-z pac-plt` (`pac`) authenticates the loaded address
 /// with `autia1716` before the branch. Either makes entries 24 bytes, laid
 /// out as GNU ld and lld do.
 pub fn write_plt_aarch64(
@@ -150,6 +150,7 @@ pub fn write_plt_aarch64(
     [plt, gp, rp]: [&OutputSection; 3],
     (header_pads, pads): (bool, bool),
     pac: bool,
+    entry_pad: impl Fn(GlobalId, u64) -> bool,
 ) {
     use bald_aarch64_encoding::{AUTIA1716, BTI_C, NOP};
     // ADRP immediate: page delta >>12, split immlo(30:29)/immhi(23:5).
@@ -184,10 +185,10 @@ pub fn write_plt_aarch64(
     ]);
     put(out, plt.offset.get() as usize, &plt0);
 
-    let lead = usize::from(pads);
     let entry_size = if pads || pac { 24 } else { 16 };
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
         let entry_addr = plt.addr + 32 + i as u64 * entry_size;
+        let lead = usize::from(pads && entry_pad(gidx, entry_addr));
         let slot_addr = gp.addr + (3 + i as u64) * 8;
         let e = (plt.offset + 32 + i as u64 * entry_size).get() as usize;
         let mut entry = [BTI_C, NOP, NOP, NOP, NOP, NOP];

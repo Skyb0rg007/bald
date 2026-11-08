@@ -102,14 +102,15 @@ fn extra_symbols<'a>(
     files: &[input::FileRef],
     resolution: &Resolution<'a>,
     layout: MapLayout<'_, '_>,
+    lld: bool,
 ) -> Vec<ExtraSymbol<'a>> {
     let mut commons = rustc_hash::FxHashMap::default();
     for (fi, file) in files.iter().enumerate() {
         for (si, symbol) in file.symbols.iter().enumerate().skip(file.first_global) {
-            if symbol.st_shndx == bald_elf_types::SHN_COMMON {
-                if let Some(&global) = resolution.file_globals[fi].get(si - file.first_global) {
-                    commons.entry(global).or_insert(fi);
-                }
+            if symbol.st_shndx == bald_elf_types::SHN_COMMON
+                && let Some(&global) = resolution.file_globals[fi].get(si - file.first_global)
+            {
+                commons.entry(global).or_insert(fi);
             }
         }
     }
@@ -126,7 +127,16 @@ fn extra_symbols<'a>(
                     (size, align, commons.get(&input::GlobalId::from_usize_unchecked(index)).copied())
                 }
                 Definition::Dynamic { size, .. } if copies.contains(&index) => (size, 1, None),
-                _ => return None,
+                Definition::Section(origin) if lld && canonical_ifunc(files, layout, global) => {
+                    (files[origin.file.index()].symbols[origin.sym.index()].st_size, 1, None)
+                }
+                Definition::Section(_)
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => return None,
             };
             let value = global.value.resolved_value();
             Some(ExtraSymbol { output: address_output(layout, value)?, value, size, align, file, name: global.name })
@@ -143,4 +153,31 @@ fn symbol_name<'n>(name: &'n [u8], demangle: bool, lld: bool) -> std::borrow::Co
         }
     }
     std::borrow::Cow::Borrowed(name)
+}
+
+fn canonical_ifunc(
+    files: &[input::FileRef],
+    layout: MapLayout<'_, '_>,
+    global: &bald_resolve_types::Global<'_>,
+) -> bool {
+    let Definition::Section(origin) = global.def else { return false };
+    files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC
+        && global.value.resolved_value() != symtab_value(files, layout, global)
+}
+
+fn thunks(layout: MapLayout<'_, '_>) -> Vec<(OutputSectionId, u64, u64)> {
+    let Some(full) = layout.full else { return Vec::new() };
+    let shape = bald_output_synthetic::VeneerLayout::of(full);
+    full.relocations
+        .veneers
+        .iter()
+        .filter_map(|veneer| {
+            let section = if veneer.section == u32::MAX {
+                address_output(layout, veneer.address)?
+            } else {
+                OutputSectionId::from_u32(veneer.section)
+            };
+            Some((section, veneer.address, shape.veneer_len(veneer)))
+        })
+        .collect()
 }

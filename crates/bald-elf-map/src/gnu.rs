@@ -1,5 +1,5 @@
 //! GNU ld's map rows, consumed by firmware memory and image-size tools.
-use crate::{MapLayout, contribution, extra_symbols, symbol_name, symtab_value};
+use crate::{MapLayout, contribution, extra_symbols, symbol_name, symtab_value, thunks};
 use bald_elf_types::{EM_ARM, STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileRef, InputSectionId};
 use bald_resolve_types::{Definition, Resolution};
@@ -65,7 +65,8 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
     for list in &mut symbols {
         list.sort_unstable();
     }
-    let extras = extra_symbols(files, resolution, layout);
+    let extras = extra_symbols(files, resolution, layout, false);
+    let thunks = thunks(layout);
     for &id in layout.order {
         let section = &layout.outsecs[id];
         let name = String::from_utf8_lossy(&section.name);
@@ -102,6 +103,9 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
                 "                {address:#0width$x}                {}",
                 String::from_utf8_lossy(&symbol_name(name, demangle, false))
             );
+        }
+        for &(_, address, size) in thunks.iter().filter(|(owner, _, _)| *owner == id) {
+            let _ = writeln!(out, " {:14} {address:#0width$x} {size:#10x} linker stubs", format!("{name}.stub"));
         }
         for extra in extras.iter().filter(|extra| extra.output == id) {
             let _ = writeln!(

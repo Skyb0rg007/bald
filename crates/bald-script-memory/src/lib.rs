@@ -235,6 +235,7 @@ pub fn field_at(
     field_at_runtime(sections, page, cursor, 0, name, origin, symbols, definitions)
 }
 /// Read a field with header values from the active layout pass.
+#[expect(clippy::too_many_arguments)]
 pub fn field_at_runtime(
     sections: &Sections,
     page: u64,

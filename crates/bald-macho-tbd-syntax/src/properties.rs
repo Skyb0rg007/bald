@@ -257,9 +257,9 @@ pub fn as_json_with_policy(
                     super::matches_target(arch, t.as_str().unwrap()) || relaxed(index, install, t.as_str().unwrap())
                 }))
                 && node.get("platform").is_none_or(|p| {
-                    arch.split_once('-').is_none_or(|(_, platform)| {
+                    arch.split_once('-').is_none_or(|_| {
                         p.scalar().is_ok_and(|p| {
-                            super::matches_platform(platform, p)
+                            super::matches_legacy_platform(arch, p)
                                 || relaxed(
                                     index,
                                     install,
