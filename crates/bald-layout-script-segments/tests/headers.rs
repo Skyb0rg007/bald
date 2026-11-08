@@ -193,6 +193,54 @@ fn declared_lld_offsets_follow_sections_and_shared_first_members() {
 }
 
 #[test]
+fn later_lld_nobits_offsets_ignore_virtual_alignment_padding() {
+    for segment in ["PT_LOAD", "PT_TLS", "PT_NULL"] {
+        let script = bald_script_parse::parse_linking_for(
+            &format!("PHDRS {{ a {segment}; }} SECTIONS {{ .one : {{ BYTE(1) }} :a .last : {{ BYTE(2) }} :a }}"),
+            None,
+            false,
+            true,
+        )
+        .unwrap()
+        .sections
+        .unwrap();
+        let mut outputs = [output(b".one", 0x1000, 3), output(b".last", 0x1010, 3)];
+        for (i, section) in outputs.iter_mut().enumerate() {
+            section.script_command = std::num::NonZeroU32::new(i as u32 + 1);
+        }
+        outputs[1].sh_type = 8;
+        outputs[1].align = 16;
+        outputs[1].size = 16;
+        let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+        layout(
+            &mut outputs,
+            &order,
+            120,
+            0x1000,
+            SegmentPolicy {
+                anchors: &[],
+                header_reserve: (0, 0),
+                physical: &[],
+                headerless: true,
+                page: 4096,
+                rules: SegmentRules {
+                    separate_code: false,
+                    lld: LldSegments::when(true, false, None),
+                    paging: Paging::Demand,
+                },
+                load_headers: false,
+                script: &script,
+                regions: &[],
+                assigned_regions: &[],
+                relro_padding: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(outputs[1].offset.get(), outputs[0].offset.get() + 4, "{segment}");
+    }
+}
+
+#[test]
 fn gnu_explicit_load_base_adjusts_initialized_sections_before_file_placement() {
     for physical in [0x900000, 0xa00000] {
         let script = bald_script_parse::parse_linking_for(

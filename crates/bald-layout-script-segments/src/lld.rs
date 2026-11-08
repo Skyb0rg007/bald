@@ -14,6 +14,12 @@ pub(super) fn offsets(
     policy: &SegmentPolicy<'_>,
 ) -> Result<u64> {
     let membership = load_members_with_anchors(policy.script, outputs, order, policy.anchors)?;
+    let tls_first = policy
+        .script
+        .phdrs()
+        .iter()
+        .position(|header| header.p_type == bald_elf_types::PT_TLS)
+        .and_then(|index| membership.members[index].first().copied());
     let mut off = headers;
     for &id in order {
         let i = id.index();
@@ -22,7 +28,12 @@ pub(super) fn offsets(
         }
         let owner = membership.owners[i];
         let first = owner.and_then(|g| membership.members[g].first().copied());
-        let pos = if let Some(first) = first {
+        let pos = if outputs[i].is_nobits() && first != Some(i) && tls_first != Some(i) {
+            // Only the first section of a LOAD/TLS needs an aligned offset.
+            // Later NOBITS sections consume no file padding, even when their
+            // virtual addresses are aligned further forward.
+            off
+        } else if let Some(first) = first {
             if first == i {
                 congruent(off, outputs[i].addr, policy.page.max(outputs[i].align))
             } else {
