@@ -310,3 +310,108 @@ fn llvm_substituted_pack_expansion_in_nested_lambda() {
         "void call<void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char)&, void applyA<void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char), C>(C&&, C*)::'lambda'(void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char)&)>(C&&, C&&)",
     )]);
 }
+
+// The rules below only change how malformed or unusual names fall out
+// (demangled vs left mangled, as LLD 23 does); found by mutating 265,591
+// real `_Z` names and comparing with wasm-ld 23.
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM treats a leading `v` as the whole (empty) parameter list,
+/// so `_Z1fvi` has trailing input and stays mangled.
+/// Repro: bald prints `f(void, int)`.
+/// Offending function: `bare_function_type` in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_void_parameter_list_must_end_there() {
+    for name in ["_Z1fvi", "_ZN1A1fEvi", "_Z1fIiEvvi"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM only starts a source name at a digit 1-9, so a
+/// zero-padded length (`_Z07Command`) is rejected.
+/// Repro: bald demangles `Command`, `f()`, `A::f()`.
+/// Offending function: `source_name` in LLVM mode (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_source_name_length_has_no_leading_zero() {
+    for name in ["_Z07Command", "_Z01fv", "_ZN1A01fEv"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM has no `TJ` (java Class) or `TF` (typeinfo fn) special
+/// names.
+/// Repro: bald prints libiberty's `java Class for A` / `typeinfo fn for A`.
+/// Offending function: `special_name` in crates/bald-itanium-demangle-expr/src/lib.rs.
+#[test]
+fn llvm_has_no_java_class_or_typeinfo_fn() {
+    for name in ["_ZTJ1A", "_ZTF1A"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: an LLVM discriminator is `_ <digit>` or `__ <number> _`; a
+/// lone `_` or `_` + digit after a non-local name is trailing input.
+/// Repro: bald accepts `_ZL1a_`, `_ZL1a_0`, `_ZZ1fvE1a_`.
+/// Offending function: `discriminator` / internal-linkage name parsing
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_rejects_stray_discriminators() {
+    for name in ["_ZL1a_", "_ZL1a_0", "_ZZ1fvE1a_"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM prints a nested name's cv-qualifiers only on functions;
+/// `_ZNK1A1bE` is `A::b`.
+/// Repro: bald prints `A::b const`.
+/// Offending function: nested-name qualifier handling in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_data_names_drop_nested_qualifiers() {
+    llvm_cases(&[("_ZNK1A1bE", "A::b"), ("_ZNK1AE", "A")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's unscoped and nested names take an optional `L` before
+/// any unqualified name, constructors and operators included.
+/// Repro: bald only accepts it before a source name and rejects these.
+/// Offending function: unqualified-name parsing in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_internal_linkage_prefix_before_any_unqualified_name() {
+    llvm_cases(&[("_ZN1ALC1Ev", "A::A()"), ("_ZLge", "operator>="), ("_ZLplii", "operator+(int, int)")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's operator table marks `dt`, `ds`, `st`, `sz`, `at`,
+/// `tr`, `tw` and the named casts unnameable: they cannot be an operator
+/// name, so `_ZN1AdtEv` stays mangled.
+/// Repro: bald prints `A::operator.()`, `A::operator sizeof()`, ...
+/// Offending function: `operator_name` in LLVM mode (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_unnameable_operators_are_not_names() {
+    for name in ["_Zdt", "_ZN1AdtEv", "_ZN1AdsEv", "_ZN1AstEv", "_ZN1AszEv", "_ZN1AtrEv", "_ZN1AscEv", "_ZN1AatEv"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: in LLVM's nested-name loop an `M` (data-member prefix) needs a
+/// preceding component and may come last, and an `F` friend needs a scope:
+/// `_ZN1A1bMEv` is `A::b()`, while `_ZNM1AD1Ev`, `_ZF1fv` and `_ZNF1A1fEv`
+/// stay mangled.
+/// Repro: bald does the opposite in each case.
+/// Offending function: nested-name parsing in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_member_prefix_and_friend_positions() {
+    llvm_cases(&[("_ZN1A1bMEv", "A::b()")]);
+    for name in ["_ZNM1AD1Ev", "_ZF1fv", "_ZNF1A1fEv"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
