@@ -280,8 +280,8 @@ fn claim_inputs<'link: 'names, 'names>(
             RawInput::Dso(dso) => {
                 if symbol_options.extraction.ld_lld || !dso.as_needed {
                     native.dynamic.extend(dso.defs.keys().copied());
+                    native.references.extend(dso_references(&dso));
                 }
-                native.references.extend(dso_references(&dso));
                 kept_positions.push(index);
                 kept.push(RawInput::Dso(dso));
             }
