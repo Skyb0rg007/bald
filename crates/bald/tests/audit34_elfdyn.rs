@@ -107,6 +107,7 @@ fn lld_keeps_plain_symver_twin_assigned_to_another_version() {
     std::fs::write(dir.join("k.map"), "V1 {}; V2 { global: foo; };\n").unwrap();
     linked(&dir, "ld.lld", &["-shared", "k.o", "--version-script=k.map", "-o", "lld.so"]);
     assert_eq!(dynsym_names(&dir.join("lld.so")), ["foo@@V2", "foo@V1"], "LLD 23 exports both spellings");
+    assert_eq!(dynsym_address(&dir.join("lld.so"), "foo@@V2"), dynsym_address(&dir.join("lld.so"), "foo@V1"));
     // GNU ld 2.42 folds plain foo into foo@V1; bald's GNU mode agrees.
     linked(&dir, "ld", &["-shared", "k.o", "--version-script=k.map", "-o", "gnu.so"]);
     assert!(!dynsym_names(&dir.join("gnu.so")).iter().any(|name| name == "foo@@V2"));
@@ -140,6 +141,7 @@ fn lld_merges_plain_foo_given_the_symver_version_into_it() {
     std::fs::write(dir.join("w.map"), "V1 { global: *; };\n").unwrap();
     linked(&dir, "ld.lld", &["-shared", "w.o", "--version-script=w.map", "-o", "lld.so"]);
     assert_eq!(dynsym_names(&dir.join("lld.so")), ["f1@@V1", "foo@V1"], "LLD 23 drops the plain foo@@V1");
+    assert_eq!(dynsym_address(&dir.join("lld.so"), "f1@@V1"), dynsym_address(&dir.join("lld.so"), "foo@V1"));
 }
 
 /// Severity: rejection (valid input refused), ld.lld mode.
