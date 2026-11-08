@@ -137,6 +137,17 @@ impl<'a> ExprParser for Parser<'a> {
             self.pos = save;
             return Ok(SecCommand::Input(self.input_item()?));
         }
+        // At statement start the name is a complete wildcard/filename token.
+        // Preserve the existing compound-operator path when it is not followed by '='.
+        if raw != b"=" && bald_script_parse_selectors::assignment_boundaries(self) && self.peek() == Some(b'=') {
+            if let Some(a) = self.assign_rest(raw.into(), false, false)? {
+                self.assignment_end()?;
+                return Ok(SecCommand::Assign(a));
+            }
+        }
+        if raw == b"=" {
+            return Err("an assignment requires a symbol name".into());
+        }
         self.pos = save;
         let named = self.optional_statement_name()?;
         if named.is_some() && !bald_script_parse_selectors::assignment_boundaries(self) {
@@ -529,7 +540,13 @@ impl<'a> ExprParser for Parser<'a> {
     }
     fn provide_call_for(&mut self, kind: &str, wild: bool) -> Result<Assign> {
         self.expect("(")?;
-        let name = if self.st.lld { self.symbol_name()? } else { self.script_name_bytes()? };
+        let name = if wild {
+            self.wild_slice()?.into()
+        } else if self.st.lld {
+            self.symbol_name()?
+        } else {
+            self.script_name_bytes()?
+        };
         self.skip_ws();
         if !self.src[self.pos..].starts_with(b"=") || self.src[self.pos..].starts_with(b"==") {
             return Err(format!("{kind} requires `=`").into());

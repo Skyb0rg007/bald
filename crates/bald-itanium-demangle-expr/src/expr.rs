@@ -36,6 +36,12 @@ fn expression_2(p: &mut Parser<'_>) -> R<Id> {
     let (c, next) = (p.peek(), p.peek_next());
     match (c, next) {
         (b'L', _) => expr_primary(p),
+        (b'r', b'q') if p.llvm => {
+            p.pos += 2;
+            bald_itanium_demangle_modern::requires_expression(p)
+        }
+        (b's', b'o') if p.llvm => subobject(p),
+        (b'd', b'n') if p.llvm => destructor(p),
         (b'T', _) => p.template_param(),
         (b's', b'r') => unresolved_name(p),
         (b's', b'p') => {
@@ -77,7 +83,12 @@ fn expression_2(p: &mut Parser<'_>) -> R<Id> {
         }
         (b'i' | b't', b'l') => {
             p.pos += 2;
-            let ty = if c == b't' { Some(p.ty()?) } else { None };
+            let ty = if c == b't' {
+                let ty = p.ty();
+                if p.llvm { Some(ty?) } else { ty }
+            } else {
+                None
+            };
             if p.peek() == 0 || p.peek_next() == 0 {
                 return None;
             }
@@ -126,6 +137,9 @@ fn llvm_unresolved_name(p: &mut Parser<'_>) -> R<Id> {
         if matches!(p.peek(), b'T' | b'S') {
             p.try_template_args = false;
         }
+        if !matches!(p.peek(), b'T' | b'S') && !(p.peek() == b'D' && matches!(p.peek_next(), b't' | b'T')) {
+            return None;
+        }
         let ty = p.ty();
         p.try_template_args = saved;
         scope = Some(ty?);
@@ -150,7 +164,7 @@ fn llvm_unresolved_name(p: &mut Parser<'_>) -> R<Id> {
     if p.peek() == b'o' && p.peek_next() == b'n' {
         p.pos += 2;
     }
-    let mut name = p.unqualified_name(None)?;
+    let mut name = unresolved_base(p)?;
     if p.peek() == b'I' {
         let args = p.template_args()?;
         name = p.add(Kind::Template, Some(name), Some(args));
@@ -163,7 +177,7 @@ fn operator_expression(p: &mut Parser<'_>) -> R<Id> {
     let op = p.operator_name()?;
     let node = *p.tree.node(op);
     let code = (node.kind == Kind::Operator).then(|| operator_info(node.num).0);
-    if code == Some("st") || (p.llvm && code == Some("at")) {
+    if code == Some("st") || (p.llvm && matches!(code, Some("at" | "ti"))) {
         let ty = p.ty()?;
         return Some(p.add(Kind::Unary, Some(op), Some(ty)));
     }
@@ -206,7 +220,7 @@ fn operator_expression(p: &mut Parser<'_>) -> R<Id> {
                 if (c == b'g' && next == b's') || (c == b's' && next == b'r') {
                     expression_1(p)?
                 } else {
-                    let mut name = p.unqualified_name(None)?;
+                    let mut name = unresolved_base(p)?;
                     if p.peek() == b'I' {
                         let args = p.template_args()?;
                         name = p.add(Kind::Template, Some(name), Some(args));
@@ -272,11 +286,17 @@ pub(crate) fn expr_primary(p: &mut Parser<'_>) -> R<Id> {
     if !p.check(b'L') {
         return None;
     }
+    if p.llvm && p.peek() == b'Z' {
+        return None;
+    }
     let ret = if matches!(p.peek(), b'_' | b'Z') {
         mangled_name(p, false)?
     } else {
         let ty = p.ty()?;
         let node = *p.tree.node(ty);
+        if p.llvm && node.kind == Kind::ArrayType && p.check(b'E') {
+            return Some(p.add(Kind::StringLiteral, Some(ty), None));
+        }
         if p.llvm && node.kind == Kind::Builtin && node.num == NULLPTR {
             p.check(b'0');
             if !p.check(b'E') {
@@ -315,4 +335,31 @@ pub(crate) fn expr_primary(p: &mut Parser<'_>) -> R<Id> {
         p.add(kind, Some(ty), Some(value))
     };
     p.check(b'E').then_some(ret)
+}
+
+fn unresolved_base(p: &mut Parser<'_>) -> R<Id> {
+    if p.llvm && p.peek() == b'd' && p.peek_next() == b'n' { destructor(p) } else { p.unqualified_name(None) }
+}
+fn destructor(p: &mut Parser<'_>) -> R<Id> {
+    p.pos += 2;
+    let ty = if p.peek().is_ascii_digit() { p.source_name()? } else { p.ty()? };
+    Some(p.add(Kind::Dtor, Some(ty), None))
+}
+fn subobject(p: &mut Parser<'_>) -> R<Id> {
+    p.pos += 2;
+    let ty = p.ty()?;
+    let value = expression_1(p)?;
+    let offset = if p.peek().is_ascii_digit() || p.peek() == b'n' { p.number()? } else { 0 };
+    while p.check(b'_') {
+        if p.peek().is_ascii_digit() {
+            p.number()?;
+        }
+    }
+    p.check(b'p');
+    if !p.check(b'E') {
+        return None;
+    }
+    let id = p.add(Kind::Subobject, Some(ty), Some(value));
+    p.tree.node_mut(id).num = offset;
+    Some(id)
 }

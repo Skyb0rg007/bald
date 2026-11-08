@@ -44,7 +44,7 @@ fn sections_commands_leave_semicolons_to_the_enclosing_grammar() {
 #[test]
 fn phdr_names_are_reference_keywords_or_numeric_values() {
     for lld in [false, true] {
-        for (name, valid) in [("PT_GNU_SFRAME", false), ("0x6474e554", true), ("PT_GNU_PROPERTY", true)] {
+        for (name, valid) in [("PT_GNU_SFRAME", false), ("0x6474e554", true), ("PT_GNU_PROPERTY", !lld)] {
             let source = format!("PHDRS {{ p {name}; }} SECTIONS {{ .text : {{ BYTE(1) }} :p }}");
             assert_eq!(parse_linking_for(&source, None, false, lld).is_ok(), valid);
         }

@@ -313,7 +313,17 @@ where
                 header.sh_type,
                 bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY | bald_elf_types::SHT_PREINIT_ARRAY
             );
-        if !partial_array && !bald_section_class::keeps_pin(object.section_name(header), header, lld, replacing) {
+        let name = object.section_name(header);
+        if relocatable
+            && !lld
+            && header.sh_flags & bald_section_class::SHF_GNU_RETAIN == 0
+            && [b".ctors".as_slice(), b".dtors"]
+                .iter()
+                .any(|prefix| name == *prefix || name.starts_with(prefix) && name.get(prefix.len()) == Some(&b'.'))
+        {
+            continue;
+        }
+        if !partial_array && !bald_section_class::keeps_pin(name, header, lld, replacing) {
             continue;
         }
         if live.mark(section) {

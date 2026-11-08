@@ -235,6 +235,7 @@ pub fn finish_link_expanded<'link>(
                 lto_undefined: &lto_undefined,
                 lto_ir: lto_ir.as_deref(),
                 lazy_definitions: &lazy_definitions,
+                lazy_default_versions: &lazy_default_versions,
                 synthetic: bald_layout_bin_names::SyntheticPolicy::new(
                     arch,
                     args.elf.output_kind.is_shared() || args.elf.output_kind.is_pie() || !dsos.is_empty(),
@@ -325,7 +326,7 @@ pub fn finish_link_expanded<'link>(
     bald_elf_partial_policy::validate(args, &resolution, &undefined, arch)?;
     resolution.lazy_definitions = lazy_definitions;
     resolution.lazy_default_versions = lazy_default_versions;
-    bald_symbol_insertion::aliases::prepare(&mut lld_symbol_names, &files, &resolution, input_context.storage());
+    lld_symbol_names.materialize(input_context.storage());
     let rank_plan = (args.elf.linking.ld_lld && !lld_symbol_names.parts.is_empty()).then(|| {
         bald_symbol_insertion::plan(
             &resolution,
@@ -810,6 +811,7 @@ pub fn finish_link_expanded<'link>(
                 &mut layout.sections.outsecs,
                 &layout.sections.order,
                 &mut layout.image.file_data_end,
+                bald_output_build::compressed_alignment(layout.target.lld, layout.target.arch.is_32bit()),
             )?;
             blobs
         };

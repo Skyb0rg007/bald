@@ -1,7 +1,7 @@
 //! Built-in segment, RELRO and explicit section address assignment.
 use anyhow::Result;
 use bald_args_elf::Magic;
-use bald_arithmetic::align_up_pow2 as align_up;
+use bald_arithmetic::{align_up_pow2 as align_up, checked_align_up_pow2 as checked_align_up};
 use bald_elf_types::{Arch, PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_insert_contract::{DATA_ORDER, DATA_START_ORDER, GOT_ORDER, default_order, inserted_position};
@@ -63,7 +63,6 @@ pub fn empty_starts_with_cursor(
     }
     inherited
 }
-
 /// An empty readonly description does not displace a later real readonly output.
 #[cold]
 pub fn empty_rodata_start_ignored(
@@ -316,10 +315,10 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             let flags = segments[seg_idx].flags;
             if address_first && visit > 0 && placed[seg_idx].is_none() {
                 let alignment = outsecs[order[segments[seg_idx].first]].align.max(1);
-                *vaddr = bald_arithmetic::checked_align_up_pow2(*vaddr, alignment).ok_or_else(|| {
+                *vaddr = checked_align_up(*vaddr, alignment).ok_or_else(|| {
                     bald_error::implementation::missing("section segment address alignment overflows")
                 })?;
-                *off = bald_arithmetic::checked_align_up_pow2(*off, alignment)
+                *off = checked_align_up(*off, alignment)
                     .ok_or_else(|| bald_error::implementation::missing("section segment file alignment overflows"))?;
             }
             if !headers_taken && headers_apart && placed[seg_idx].is_none() {
@@ -355,7 +354,8 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     || script_segment
                     || previous_inserted && prev_flags == flags)
             {
-                (*vaddr, *off) = user_placement::next_segment_start(separate, prev_flags, flags, *vaddr, *off, page);
+                (*vaddr, *off) = user_placement::next_segment_start(separate, prev_flags, flags, *vaddr, *off, page)
+                    .ok_or_else(|| bald_error::implementation::missing("LOAD segment address overflows"))?;
             }
             if !script_segment {
                 prev_flags = flags;
@@ -580,7 +580,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     // following JUMP_SLOT entries remain writable.
                     let end = vaddr
                         .checked_add(prefix)
-                        .and_then(|end| bald_arithmetic::checked_align_up_pow2(end, page))
+                        .and_then(|end| checked_align_up(end, page))
                         .ok_or_else(|| bald_error::implementation::missing("lazy GOT header address overflows"))?;
                     let start = end - prefix;
                     *off = off
@@ -593,12 +593,12 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     let start = if exact {
                         *vaddr
                     } else {
-                        bald_arithmetic::checked_align_up_pow2(*vaddr, section.align)
+                        checked_align_up(*vaddr, section.align)
                             .ok_or_else(|| bald_error::implementation::missing("GNU BSS start alignment overflow"))?
                     };
                     let end = start
                         .checked_add(bss_size)
-                        .and_then(|end| bald_arithmetic::checked_align_up_pow2(end, bss_word))
+                        .and_then(|end| checked_align_up(end, bss_word))
                         .ok_or_else(|| bald_error::implementation::missing("GNU BSS end alignment overflow"))?;
                     section.size = end - start;
                 }
@@ -638,10 +638,13 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 }
             }
             if prev_relro {
-                *vaddr = align_up(*vaddr, page);
+                *vaddr = checked_align_up(*vaddr, page)
+                    .ok_or_else(|| bald_error::implementation::missing("RELRO segment address overflows"))?;
             }
             seg.filesz = *off - seg_off;
-            seg.memsz = *vaddr - seg_vaddr;
+            seg.memsz = vaddr
+                .checked_sub(seg_vaddr)
+                .ok_or_else(|| bald_error::implementation::missing("LOAD segment address wraps"))?;
             if detached {
                 (*vaddr, prev_flags) = before;
                 previous_inserted = inserted_before;
@@ -776,15 +779,11 @@ fn named_low_segment(placed: &[Option<u64>], detached: &[bool], base: u64) -> Op
         .min()
         .filter(|&(addr, _)| placed[0].is_none_or(|first| first > addr))
 }
-/// Is `name` placed by `--section-start` and outside GNU ld's default
-/// script? Such an orphan gets a LOAD segment of its own, and what follows
-/// it continues from where the layout was.
+/// An explicitly placed orphan continues layout from its own LOAD segment.
 #[inline]
 pub fn orphan_placement(name: &[u8], section_start: &[(String, u64)]) -> bool {
     section_start.iter().any(|(n, _)| n.as_bytes() == name) && !bald_script_decls::default_script_section(name)
 }
-/// Move the segments laid out so far, and their sections, `delta` (a
-/// multiple of the page) lower.
 fn lower(
     outsecs: &mut [OutputSection],
     order: &[OutputSectionId],
@@ -820,7 +819,6 @@ pub fn in_ld_relro(section: &OutputSection, now: bool) -> bool {
             || now && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
             || section.name.as_ref() == b".got.plt" && !section.inputs.lazy_binding_slots())
 }
-
 fn lazy_header(section: &OutputSection, header: u64) -> u64 {
     if header != 0 && has_lazy_header(section) && section.size >= header && header.is_multiple_of(section.align.max(1))
     {
@@ -829,7 +827,6 @@ fn lazy_header(section: &OutputSection, header: u64) -> u64 {
         0
     }
 }
-
 fn has_lazy_header(section: &OutputSection) -> bool {
     section.name.as_ref() == b".got.plt" && section.script_index().is_none() && section.inputs.lazy_binding_slots()
 }
@@ -854,7 +851,9 @@ fn relro_base(
     let size = |section: &OutputSection| {
         if section.flags & SHF_TLS != 0 && section.is_nobits() { 0 } else { section.size }
     };
-    let end = relro.iter().fold(base, |end, section| align_up(end, section.align.max(1)) + size(section));
+    let end = relro.iter().fold(base, |end, section| {
+        checked_align_up(end, section.align.max(1)).unwrap_or(u64::MAX).saturating_add(size(section))
+    });
     let next = sections.get(relro.len()).map(|id| &outsecs[*id]);
     let prefix = next.map_or(0, |section| lazy_header(section, got_plt_header));
     if end == base && prefix == 0 {
@@ -863,15 +862,17 @@ fn relro_base(
     let desired = if prefix != 0 {
         let section = next.unwrap();
         let start = align_up(end, section.align.max(1));
-        let Some(end) = start.checked_add(prefix).and_then(|end| bald_arithmetic::checked_align_up_pow2(end, page))
-        else {
+        let Some(end) = start.checked_add(prefix).and_then(|end| checked_align_up(end, page)) else {
             return base;
         };
         (end - prefix) & !(section.align.max(1) - 1)
     } else {
-        align_up(end, page)
+        checked_align_up(end, page).unwrap_or(u64::MAX)
     };
-    relro.iter().rev().fold(desired, |desired, section| (desired - size(section)) & !(section.align.max(1) - 1))
+    relro
+        .iter()
+        .rev()
+        .fold(desired, |desired, section| (desired.saturating_sub(size(section))) & !(section.align.max(1) - 1))
 }
 pub fn insert_data_position(
     script: &bald_script_sections::Sections,
@@ -984,7 +985,6 @@ pub fn has_relro(
                 || !lld && has_lazy_header(section))
     })
 }
-
 pub fn has_insert_relro(
     script: &bald_script_sections::Sections,
     outsecs: &[OutputSection],

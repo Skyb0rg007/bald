@@ -31,12 +31,7 @@ pub fn parse<'a>(
         }
         text[start..parser.pos].to_owned()
     } else {
-        String::from_utf8(
-            parser
-                .optional_statement_name()?
-                .ok_or_else(|| literal("--defsym expects an assignment name"))?
-                .into_bytes(),
-        )?
+        String::from_utf8(parser.symbol_name()?.into_bytes())?
     };
     if !lld {
         skip_gnu_invalid(&mut parser, diagnostics);

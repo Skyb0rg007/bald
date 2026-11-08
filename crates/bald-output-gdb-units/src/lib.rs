@@ -394,7 +394,7 @@ fn read_rnglists(
             }
             DW_RLE_OFFSET_PAIR => {
                 let (s, e) = (r.uleb()?, r.uleb()?);
-                if e > s && !dead_address(base, addr_size) {
+                if e > s && base != 0 && !dead_address(base, addr_size) {
                     out.push((
                         base.checked_add(s).context("DWARF range-list start overflows u64")?,
                         base.checked_add(e).context("DWARF range-list end overflows u64")?,

@@ -3792,6 +3792,7 @@ dependencies = [
  "bald-input-ppc64-opd",
  "bald-input-storage",
  "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -4056,6 +4057,7 @@ dependencies = [
  "bald-input-ppc64-opd",
  "bald-input-storage",
  "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -16215,7 +16217,6 @@ name = "bald-symbol-insertion"
 version = "1.0.0"
 dependencies = [
  "bald-dynamic",
- "bald-elf-types",
  "bald-input-name",
  "bald-input-parse",
  "bald-input-storage",

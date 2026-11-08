@@ -37,7 +37,29 @@ impl<'a> TopParser for Parser<'a> {
             let save = self.pos;
             let raw_command = self.command_bytes()?;
             let command = std::str::from_utf8(raw_command).unwrap_or("");
-            if command != "ASSERT" {
+            if quoted
+                || !matches!(
+                    command,
+                    "ASSERT"
+                        | "ENTRY"
+                        | "EXTERN"
+                        | "GROUP"
+                        | "INCLUDE"
+                        | "INPUT"
+                        | "MEMORY"
+                        | "NOCROSSREFS"
+                        | "NOCROSSREFS_TO"
+                        | "OUTPUT"
+                        | "OUTPUT_ARCH"
+                        | "OUTPUT_FORMAT"
+                        | "PHDRS"
+                        | "REGION_ALIAS"
+                        | "SEARCH_DIR"
+                        | "SECTIONS"
+                        | "TARGET"
+                        | "VERSION"
+                )
+            {
                 let end = self.pos;
                 self.pos = save;
                 if let Some(a) = self.lld_assignment()? {
@@ -48,6 +70,7 @@ impl<'a> TopParser for Parser<'a> {
             }
             match if quoted { "" } else { command } {
                 "SECTIONS" => {
+                    self.script_name_is_quoted();
                     self.expect("{")?;
                     if acc.sections == SectionsSeen::None {
                         acc.sections = SectionsSeen::Inserting;
@@ -445,7 +468,7 @@ impl<'a> TopParser for Parser<'a> {
         // Between the name and the `:` come an optional address expression
         // and an optional `(TYPE)`.
         loop {
-            self.skip_ws();
+            self.script_name_is_quoted();
             if self.eat(":") {
                 header_colon(self)?;
                 break;
@@ -521,7 +544,7 @@ impl<'a> TopParser for Parser<'a> {
         // Header clauses have a fixed order, not last-value-wins semantics.
         let mut header = bald_script_clause_policy::Sequence::default();
         loop {
-            self.skip_ws();
+            self.script_name_is_quoted();
             if self.eat("{") {
                 break;
             }

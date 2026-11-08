@@ -241,6 +241,7 @@ pub fn apply_compressed_sections(
     outsecs: &mut [OutputSection],
     order: &[OutputSectionId],
     file_data_end: &mut u64,
+    alignment: u64,
 ) -> Result<()> {
     if blobs.is_empty() {
         return Ok(());
@@ -251,6 +252,7 @@ pub fn apply_compressed_sections(
             .get_mut(blob.section.index())
             .internal_context("internal error: compressed blob references missing output section")?;
         osec.flags |= SHF_COMPRESSED;
+        osec.align = alignment;
         osec.size = u64::try_from(blob.bytes.len()).expect("buffer length fits u64");
     }
     // Phase 3: re-flow the non-alloc file-offset suffix, mirroring the layout
@@ -792,4 +794,9 @@ pub fn record_folded_comdats(
     if !sections.is_empty() {
         cache.record_opaque(object.cache_record, sections);
     }
+}
+
+/// GNU aligns compressed sections for their ELF compression header; LLD uses one.
+pub fn compressed_alignment(lld: bool, elf32: bool) -> u64 {
+    if lld { 1 } else if elf32 { 4 } else { 8 }
 }

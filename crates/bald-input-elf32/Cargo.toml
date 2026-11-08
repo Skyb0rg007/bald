@@ -12,6 +12,7 @@ bald-input-ppc64-opd = { path = "../bald-input-ppc64-opd" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-elf-i386 = { path = "../bald-elf-i386" }
 anyhow.workspace = true
+rustc-hash.workspace = true
 bald-error = { path = "../bald-error" }
 bald-binary-read = { path = "../bald-binary-read" }
 bytemuck.workspace = true

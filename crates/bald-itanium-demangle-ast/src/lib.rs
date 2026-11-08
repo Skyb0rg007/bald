@@ -9,6 +9,12 @@ pub type Id = u32;
 /// and `right`, as libiberty's do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    RequiresExpr,
+    ExprRequirement,
+    TypeRequirement,
+    NestedRequirement,
+    StringLiteral,
+    Subobject,
     SyntheticParam,
     SyntheticParamPack,
     ParameterPack,

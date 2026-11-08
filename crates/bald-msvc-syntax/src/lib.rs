@@ -165,7 +165,7 @@ impl Arena {
                 if lead[0] != 0 {
                     let no_space = lead[0] == b'['
                         || (out.as_bytes().last().is_some_and(|b| !b.is_ascii_alphanumeric() && *b != b'>')
-                            && matches!(lead[0], b'*' | b'&'));
+                            && (matches!(name, Decl::Text(_)) || matches!(lead[0], b'*' | b'&')));
                     if !no_space {
                         out.push(' ');
                     }
@@ -430,6 +430,14 @@ include!(concat!(env!("OUT_DIR"), "/operators.rs"));
 /// Microsoft encodes an operator with zero, one, or two underscore prefixes.
 /// Integer spans preserve constant-time lookup without per-name loader fixups.
 pub fn operator(code: &str) -> Option<&'static str> {
+    if code == "_A" {
+        return None;
+    }
+    if matches!(code, "_Q" | "_R" | "_W" | "_X" | "_Y" | "_Z")
+        || matches!(code.as_bytes(), [b'_', b'_', b'0'..=b'9' | b'N'..=b'Z'])
+    {
+        return Some("");
+    }
     let (base, byte) = match code.as_bytes() {
         [byte] => (0, *byte),
         [b'_', byte] => (36, *byte),
@@ -454,6 +462,12 @@ mod tests;
 /// Read Microsoft hexadecimal magnitude notation, accepting the full signed range.
 #[inline]
 pub fn encoded_number(input: &str, pos: &mut usize) -> Option<i64> {
+    let (negative, n) = encoded_magnitude(input, pos)?;
+    if negative { (n <= (1 << 63)).then_some((n as i64).wrapping_neg()) } else { i64::try_from(n).ok() }
+}
+
+/// LLVM's magnitude parser wraps long hexadecimal spellings and preserves sign.
+pub fn encoded_magnitude(input: &str, pos: &mut usize) -> Option<(bool, u64)> {
     let bytes = input.as_bytes();
     let negative = bytes.get(*pos) == Some(&b'?');
     *pos += usize::from(negative);
@@ -476,10 +490,10 @@ pub fn encoded_number(input: &str, pos: &mut usize) -> Option<i64> {
             if !(b'A'..=b'P').contains(&b) {
                 return None;
             }
-            n = n.checked_mul(16)?.checked_add(u64::from(b - b'A'))?;
+            n = n.wrapping_mul(16).wrapping_add(u64::from(b - b'A'));
         }
     }
-    if negative { (n <= (1 << 63)).then_some((n as i64).wrapping_neg()) } else { i64::try_from(n).ok() }
+    Some((negative, n))
 }
 /// Decode an encoded literal while keeping the parser's scratch allocation reusable.
 pub fn encoded_literal(input: &str, pos: &mut usize, bytes: &mut Vec<u8>, arena: &mut Arena) -> Option<Name> {

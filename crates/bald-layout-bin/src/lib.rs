@@ -434,6 +434,17 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             } else {
                 plan.items.push(ScriptItem::Commons { align, size });
             }
+        } else if opts.lld && !opts.symbol_order.is_empty() && opts.script.is_none() {
+            bald_layout_common_storage::allocate_ordered(
+                &commons,
+                (&mut outsecs.secs[bss], bss),
+                &mut placements,
+                &mut common_offsets,
+                files,
+                resolution,
+                opts.symbol_order,
+                deletions,
+            );
         } else {
             bald_layout_common_storage::allocate_block(
                 &commons,

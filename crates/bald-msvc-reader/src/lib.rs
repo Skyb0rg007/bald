@@ -284,8 +284,10 @@ impl Reader<'_, '_> {
             self.ty()?;
         }
         if self.eat(if auto { b"0" } else { b"$0" }) {
-            let n = self.number()?;
-            return Some(self.numeric(n));
+            let (negative, n) = bald_msvc_syntax::encoded_magnitude(self.input, &mut self.pos)?;
+            let start = self.state.arena.text.len();
+            write!(self.state.arena.text, "{}{n}", if negative { "-" } else { "" }).ok()?;
+            return self.state.arena.finish(start);
         }
         let value_start = self.pos;
         let marker = if auto { true } else { self.eat(b"$") };
@@ -477,7 +479,11 @@ impl Reader<'_, '_> {
                     _ => "*",
                 };
                 self.error = false;
+                let extension_start = self.pos;
                 let (restrict, unaligned) = self.extensions();
+                if self.peek() == b'6' && self.pos != extension_start {
+                    return None;
+                }
                 let mut member = EMPTY;
                 let inner = if self.eat(b"6") {
                     self.function(Suffix::default())?
@@ -607,7 +613,13 @@ impl Reader<'_, '_> {
         }
         let mut rtti = EMPTY;
         let mut rtti_kind = 0;
-        if self.eat(b"?_R") {
+        if self
+            .input
+            .as_bytes()
+            .get(self.pos..self.pos + 4)
+            .is_some_and(|s| s.starts_with(b"?_R") && s[3].is_ascii_digit())
+            && self.eat(b"?_R")
+        {
             rtti_kind = self.take()?;
             rtti = match rtti_kind {
                 b'1' => {
@@ -696,6 +708,9 @@ impl Reader<'_, '_> {
         }
         let extern_c = self.eat(b"$$J0");
         let mut k = self.take()?;
+        if self.text(identifier) == "`vcall'" && k != b'$' {
+            return None;
+        }
         if k == b'8' && rtti_kind != 0 {
             return Some(name);
         }
@@ -726,6 +741,9 @@ impl Reader<'_, '_> {
             return Some(n);
         }
         if (b'0'..=b'4').contains(&k) {
+            if conversion {
+                return None;
+            }
             let result = self.variable(k, name);
             self.unqualified = identifier;
             return result;
@@ -830,6 +848,12 @@ impl Reader<'_, '_> {
         if matches!(node.kind, Kind::Pointer { .. }) {
             self.extensions();
         }
+        if matches!(node.kind, Kind::Pointer { inner, member, .. } if !member.is_empty() && matches!(self.state.arena.nodes[inner].kind, Kind::Function { .. }))
+            && !(b'Q'..=b'T').contains(&self.peek())
+        {
+            return None;
+        }
+        let function_pointer = matches!(node.kind, Kind::Pointer { inner, .. } if matches!(self.state.arena.nodes[inner].kind, Kind::Function { .. }));
         let cv = if matches!(node.kind, Kind::Pointer { .. }) && (b'Q'..=b'T').contains(&self.peek()) {
             let cv = self.take()? - b'Q';
             self.qname(false)?;
@@ -837,7 +861,7 @@ impl Reader<'_, '_> {
         } else {
             self.cv()?
         };
-        if cv != 0 {
+        if cv != 0 && !function_pointer {
             t = match node.kind {
                 Kind::Pointer { inner, op, member, restrict, unaligned } => {
                     let inner = self.state.arena.qualify(inner, cv);
@@ -853,6 +877,11 @@ impl Reader<'_, '_> {
             _ => "",
         };
         let rendered = self.render(t, name)?;
+        let rendered = if function_pointer && cv != 0 {
+            self.concat(&[rendered, Name::Static(bald_msvc_syntax::cv_text(cv))])?
+        } else {
+            rendered
+        };
         if prefix.is_empty() {
             return Some(rendered);
         }

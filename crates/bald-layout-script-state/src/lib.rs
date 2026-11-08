@@ -305,12 +305,15 @@ impl BaseEnv for LayoutEnv<'_> {
                 || !self.sc.lld
                     && (self.syms.contains_key(name)
                         || self.body.contains_key(name)
-                        || self.objsyms.contains_key(name));
+                        || self
+                            .objsyms
+                            .get(name)
+                            .is_some_and(|symbol| !matches!(symbol, ObjSym::Bound(_) | ObjSym::Undefined(_))));
         }
         self.sc.cli_defined.contains(self.sc.lld, name)
             || self.body.contains_key(name)
             || self.syms.contains_key(name)
-            || self.objsyms.contains_key(name)
+            || self.objsyms.get(name).is_some_and(|symbol| !matches!(symbol, ObjSym::Bound(_) | ObjSym::Undefined(_)))
     }
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
         self.symbol_provenance(name).0

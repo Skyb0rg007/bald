@@ -135,8 +135,11 @@ fn layout_retained(
         let o = &outsecs[s];
         if o.size == 0 {
             // LLD opens a LOAD on a permission change even for an empty
-            // description, then removes its empty LOAD after grouping.
-            if policy.rules.lld.is_some_and(|lld| lld.breaks(lead_perm, o.perm_for(true))) {
+            // description, then removes its empty LOAD after grouping
+            // (not under -N, where every section is RWX).
+            if policy.rules.paging != Paging::OMagic
+                && policy.rules.lld.is_some_and(|lld| lld.breaks(lead_perm, o.perm_for(true)))
+            {
                 last = None;
             }
             continue;
@@ -419,7 +422,9 @@ fn layout_retained(
         {
             segment.paddr = physical;
         }
-        let mut lma_end = u128::from(segment.paddr);
+        // A physical AT base includes the mapped header prefix. Keep that
+        // prefix before adjusting the first section's load address.
+        let mut lma_end = u128::from(segment.paddr) + u128::from(o.addr - segment.vaddr);
         // A declared LOAD holds the zeros of a NOBITS section ahead of a
         // loaded one in the file, where ld puts the section too.
         let last_loaded = (group.iter()).rposition(|&(_, s)| !outsecs[s].is_nobits());
