@@ -291,3 +291,30 @@ fn gnu_partial_gc_collects_unreferenced_ctors_and_dtors() {
         .collect();
     assert_eq!(kept, ["kj"], "GNU ld -r --gc-sections keeps only kj:\n{symbols}");
 }
+
+/// Severity: wrong-output (low).
+/// Rule: `__start_SEC`/`__stop_SEC` are linker-defined only in a final
+/// link; in `-r` they stay undefined, so a reference to one is not an edge
+/// to `SEC` and `--gc-sections` collects an otherwise unreferenced `SEC`.
+/// GNU ld 2.42 and ld.lld 23 both drop `foo` (and its symbol `kf`) from
+/// `ld -r -e _start --gc-sections` when `_start` only takes `__start_foo`.
+/// bald's GNU personality keeps `foo` (its ld.lld personality drops it).
+/// Repro: `_start: lea __start_foo(%rip),%rax` plus `.section foo,"aw"`
+/// `kf: .quad 1` -> `nm` of the partial: GNU ld/LLD no `kf`; bald `kf`.
+/// Offender: the GNU start/stop GC edges (`crates/bald-gc-start-stop`,
+/// `StartStop`), which treat the undefined markers of a partial link as
+/// the linker's own.
+#[test]
+fn gnu_partial_gc_does_not_keep_start_stop_sections() {
+    let case = Case::new();
+    case.assemble(
+        "ss",
+        ".globl _start\n_start: lea __start_foo(%rip),%rax\n ret\n.section foo,\"aw\"\n.globl kf\nkf: .quad 1\n",
+    );
+    for linker in ["ld", "ld.lld"] {
+        case.link(linker, &["-r", "-e", "_start", "--gc-sections", "ss.o"]);
+        let out = Command::new("nm").arg("out").current_dir(&case.dir).output().unwrap();
+        let symbols = String::from_utf8(out.stdout).unwrap();
+        assert!(!symbols.lines().any(|line| line.ends_with(" kf")), "{linker}: `foo` must be collected:\n{symbols}");
+    }
+}
