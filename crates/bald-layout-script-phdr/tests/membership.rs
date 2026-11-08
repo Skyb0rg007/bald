@@ -672,3 +672,26 @@ fn filehdr_only_empty_load_spans_the_table_only_in_gnu_mode() {
         assert_eq!(headers[0].p_memsz, expected);
     }
 }
+
+#[test]
+fn lld_empty_input_members_do_not_keep_an_empty_load() {
+    let sections = script("text PT_LOAD;", ":text", true);
+    let mut empty = output(4096);
+    empty.size = 0;
+    let (headers, _) = declared_phdrs(&DeclaredPhdrInputs {
+        anchors: &[],
+        sections: &sections,
+        output_sections: &[empty],
+        order: &ORDER,
+        load_segments: &[],
+        symbols: ScriptSymbols { values: &Default::default(), sections: &Default::default() },
+        object_symbols: &Default::default(),
+        headers_size: 120,
+        page_size: 4096,
+        arch: bald_elf_types::Arch::X86_64,
+        lld: true,
+        relro: None,
+    })
+    .unwrap();
+    assert!(headers.is_empty());
+}

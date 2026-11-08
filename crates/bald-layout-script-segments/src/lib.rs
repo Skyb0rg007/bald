@@ -419,7 +419,9 @@ fn layout_retained(
         {
             segment.paddr = physical;
         }
-        let mut lma_end = u128::from(segment.paddr);
+        // A physical AT base includes the mapped header prefix. Keep that
+        // prefix before adjusting the first section's load address.
+        let mut lma_end = u128::from(segment.paddr) + u128::from(o.addr - segment.vaddr);
         // A declared LOAD holds the zeros of a NOBITS section ahead of a
         // loaded one in the file, where ld puts the section too.
         let last_loaded = (group.iter()).rposition(|&(_, s)| !outsecs[s].is_nobits());

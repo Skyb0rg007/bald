@@ -6,7 +6,7 @@ use bald_script_sections::{Command, Sections};
 
 /// The output sections each `PHDRS` declaration holds, by index, in
 /// section order: those assigned to it (`:name`, or the previous section's
-/// assignment), less the empty ones, which ld strips.
+/// assignment). GNU strips empty members; LLD retains empty input sections.
 pub fn phdr_members(sc: &Sections, outsecs: &[OutputSection], order: &[OutputSectionId]) -> Result<Vec<Vec<usize>>> {
     phdr_members_with_anchors(sc, outsecs, order, &[])
 }
@@ -18,7 +18,7 @@ pub fn phdr_members_with_anchors(
     order: &[OutputSectionId],
     anchors: &[i64],
 ) -> Result<Vec<Vec<usize>>> {
-    collect(sc, outsecs, order, anchors, |_, _| {})
+    collect(sc, outsecs, order, anchors, true, |_, _| {})
 }
 
 /// Complete header membership and the separate LLD placement owner.
@@ -35,7 +35,7 @@ pub fn load_members_with_anchors(
     anchors: &[i64],
 ) -> Result<LoadMembership> {
     let mut owners = vec![None; outsecs.len()];
-    let members = collect(sc, outsecs, order, anchors, |section, assigned| {
+    let members = collect(sc, outsecs, order, anchors, false, |section, assigned| {
         owners[section] = assigned
             .iter()
             .rev()
@@ -51,6 +51,7 @@ fn collect(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     anchors: &[i64],
+    include_empty: bool,
     mut selected: impl FnMut(usize, &[usize]),
 ) -> Result<Vec<Vec<usize>>> {
     let decls = sc.phdrs();
@@ -163,10 +164,9 @@ fn collect(
                 }
             }
         }
-        // A section with nothing in it is no section to ld (it strips the
-        // empty orphans `as` leaves, and the linker's own unused tables)
-        // and widens no segment.
-        if output.size == 0 || unassigned_noload {
+        // Empty inputs contribute LLD header flags, but never open file-placement
+        // groups. GNU strips them, along with unused linker-generated tables.
+        if output.size == 0 && !(include_empty && sc.lld && output.inputs.any()) || unassigned_noload {
             continue;
         }
         selected(si, &current);
