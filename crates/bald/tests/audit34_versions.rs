@@ -416,3 +416,39 @@ fn gnu_versioned_reference_follows_a_plain_override_of_the_library_default() {
     linked(&dir, "ld", &["m.o", "l.so", "-o", "m.exe"]);
     assert_eq!(dynsym_names(&dir.join("m.exe")), ["foo"], "GNU ld 2.42 binds foo@V1 to the executable's foo");
 }
+
+/// Severity: accepts-invalid (exports a symbol at a PLT stub), GNU mode.
+///
+/// Reference: GNU ld 2.42 refuses `--defsym bar=baz` in `-shared` when
+/// `baz` is defined only by a shared library ("unresolvable symbol `baz'
+/// referenced in expression"); LLD 23 refuses it too ("symbol not found:
+/// baz"), and bald refuses it in both modes unless the output happens to
+/// call `baz` through its PLT. Then bald's GNU mode takes the
+/// (non-canonical, preemptible-call) PLT stub as `baz`'s link-time
+/// address and exports `bar` there, even typed `OBJECT` when `baz` is a
+/// library data object, so a consumer reading `bar` reads code bytes.
+/// (In an executable the PLT entry is canonical and GNU accepts, as bald
+/// does.)
+///
+/// Repro: `l.so` defines data `baz`; `c.o`: `f: call baz@PLT; ret`;
+/// `ld -shared c.o l.so --defsym=bar=baz`: GNU ld rc 1; bald as `ld` rc 0,
+/// `.dynsym` `bar OBJECT` at the `.plt` entry for `baz`.
+///
+/// Offending code: GNU-mode `--defsym` alias evaluation of a
+/// `Definition::Dynamic` target (the "has no link-time address" check is
+/// bypassed once the target has a PLT slot, also in `-shared`).
+#[test]
+fn gnu_shared_defsym_to_a_library_symbol_is_refused_even_with_a_plt_slot() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("defsym-dso-plt");
+    assemble(&dir, "l", ".data\n.globl baz\n.type baz,@object\n.size baz,8\nbaz:\n .quad 7\n");
+    linked(&dir, "ld", &["-shared", "l.o", "-soname", "l.so", "-o", "l.so"]);
+    assemble(&dir, "b", ".text\n.globl f\nf:\n movq baz@GOTPCREL(%rip), %rax\n ret\n");
+    // Without a PLT slot bald already refuses, as GNU ld does.
+    assert!(!link(&dir, "ld", &["-shared", "b.o", "l.so", "--defsym=bar=baz", "-o", "b.so"]).status.success());
+    assemble(&dir, "c", ".text\n.globl f\nf:\n call baz@PLT\n ret\n");
+    let out = link(&dir, "ld", &["-shared", "c.o", "l.so", "--defsym=bar=baz", "-o", "c.so"]);
+    assert!(!out.status.success(), "GNU ld 2.42: unresolvable symbol `baz' referenced in expression");
+}
