@@ -16,7 +16,7 @@ sparc64; m68k only at -O0 (clang's m68k backend miscompiles above -O0).
 
 | ID | Title | Severity | Location | Test | Status |
 |----|-------|----------|----------|------|--------|
-| A34-XARCH-01 | Input sections after a range-extension thunk group lose their `sh_addralign` (shifted by the raw stub bytes); POWER10 `pli` then straddles a 64-byte line and traps; same on ARM veneers | wrong-output (medium) | `bald-layout-veneer/src/lib.rs` `Islands::apply` (+ `bald-veneer-calls` `group_bytes`) | `crates/bald/tests/audit34_xarch.rs::ppc64_sections_after_long_branch_stubs_keep_their_alignment`, `::arm_sections_after_veneers_keep_their_alignment` | failing |
+| A34-XARCH-01 | Input sections after a range-extension thunk group lose their `sh_addralign` (shifted by the raw stub bytes); POWER10 `pli` then straddles a 64-byte line and traps; same on ARM veneers | wrong-output (medium) | `bald-layout-veneer/src/lib.rs` `Islands::apply` (+ `bald-veneer-calls` `group_bytes`) | `crates/bald/tests/audit34_xarch.rs::ppc64_sections_after_long_branch_stubs_keep_their_alignment`, `::arm_sections_after_veneers_keep_their_alignment` | fixed |
 
 ## Coverage that came back clean
 

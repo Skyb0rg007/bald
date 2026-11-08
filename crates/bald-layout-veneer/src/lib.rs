@@ -35,15 +35,22 @@ fn route_group(plan: &Plan, planned: u32, call: &Call) -> anyhow::Result<usize> 
 #[derive(Clone)]
 struct IslandSection {
     output: OutputSectionId,
+    alignment: u64,
     positions: Vec<u64>,
     counts: Vec<usize>,
     phase: u64,
     anchors: Vec<Option<(usize, usize, u64)>>,
 }
 impl IslandSection {
+    fn bytes(&self, position: u64, count: usize, stride: u64) -> u64 {
+        // Every input's alignment divides its output's alignment. Padding
+        // each insertion to that alignment preserves all following inputs
+        // while keeping address, route and size calculations identical.
+        group_bytes(position | self.phase, count, stride).next_multiple_of(self.alignment)
+    }
     fn spans(&self, stride: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let groups = self.positions.iter().zip(&self.counts);
-        groups.map(move |(&at, &count)| (at, group_bytes(at | self.phase, count, stride)))
+        groups.map(move |(&at, &count)| (at, self.bytes(at, count, stride)))
     }
 }
 #[derive(Clone, Default)]
@@ -168,7 +175,7 @@ impl Islands {
             // Input placement already includes shifts surviving script replay.
             // A zero-delta island precedes that input, so undo its own bytes.
             let before = if delta == 0 {
-                group_bytes(section.positions[island.group] | section.phase, section.counts[island.group], self.stride)
+                section.bytes(section.positions[island.group], section.counts[island.group], self.stride)
             } else {
                 0
             };
@@ -352,6 +359,7 @@ fn plan_spaced(
     for output in outputs {
         let osec = &layout.outsecs[output];
         let mut section = IslandSection {
+            alignment: osec.align.max(1),
             phase: (osec.addr & 3) | (u64::from(layout.arm.is_some() && osec.align < 4) * 2),
             output,
             positions: Vec::new(),
@@ -465,7 +473,7 @@ fn plan_spaced(
                 } else {
                     pads.shift(output, group_position, false).saturating_sub(pads.shift(output, first_offset, true))
                 };
-                let bytes = group_bytes(group_position | section.phase, count, stride) + pads_between;
+                let bytes = section.bytes(group_position, count, stride) + pads_between;
                 if bytes <= margin {
                     break (needed_calls, count, keys);
                 }
