@@ -405,6 +405,12 @@ pub fn load<'link>(
         };
         rewrite
     });
+    let mut late_wrapping = if pe_args.lld_link || request.ld_lld {
+        wrapping.map(|rewrite| bald_pe_driver_extract::wrapping::Stage::new(rewrite, wrap, i386))
+    } else {
+        None
+    };
+    let wrapping = if late_wrapping.is_some() { None } else { wrapping };
     let rewrite_member = if pe_args.fat_lto_objects || !pe_args.discard_sections.is_empty() {
         let storage = input_context.storage();
         let discard_sections = pe_args.discard_sections.clone();
@@ -714,6 +720,14 @@ pub fn load<'link>(
             input_context.cache_recorder(),
         )?
         else {
+            if late_wrapping.as_mut().is_some_and(|stage| stage.activate(&objects, &mut extraction_cache)) {
+                continue;
+            }
+            let original_objects = if let Some(stage) = &mut late_wrapping {
+                Some(stage.rewrite(&mut objects, |data| lto.is_summary(data) || lto.is_generated(data))?)
+            } else {
+                None
+            };
             if (pe_args.lld_link || request.ld_lld)
                 && import_wrap.apply(
                     input_context,
@@ -813,7 +827,9 @@ pub fn load<'link>(
                         datas.push(object);
                     }
                 }
-                extraction_cache.reset_after_lto(&objects, &imports, |data| !lto.is_summary(data));
+                extraction_cache.reset_after_lto(original_objects.as_deref().unwrap_or(&objects), &imports, |data| {
+                    !lto.is_summary(data)
+                });
                 eager_entry_definitions = None;
                 timer.phase("pe-lto");
                 continue;
@@ -834,6 +850,7 @@ pub fn load<'link>(
         paths.push(path);
         datas.push(data);
     };
+    drop(late_wrapping);
     let mut imports = imports;
     if !direct_dll_paths.is_empty() {
         for import in &mut imports {

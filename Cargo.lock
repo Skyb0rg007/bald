@@ -11768,6 +11768,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-error",
  "bald-input-file-name",
  "bald-input-load",
  "bald-pe-driver-directives",
