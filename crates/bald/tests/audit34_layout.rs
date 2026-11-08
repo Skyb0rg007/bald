@@ -254,3 +254,40 @@ fn lld_symbol_ordering_ranks_commons_with_other_bss_sections() {
     let (bb2, cm2) = (symbol(&case, "bb2"), symbol(&case, "cm2"));
     assert!(bb2 < cm2, "ordering file lists bb2 first: bb2 {bb2:#x}, cm2 {cm2:#x}");
 }
+
+/// Severity: wrong-output (low).
+/// Rule: in a GNU `-r --gc-sections` link the roots come from the
+/// relocatable script (`ld -r --verbose`), which KEEPs only `.init`,
+/// `.fini`, `.eh_frame`, `.jcr` and `.gnu.attributes`, plus sections BFD
+/// types as notes or init/fini/preinit arrays. `.ctors`, `.ctors.N`,
+/// `.dtors` and `.dtors.N` are ordinary PROGBITS there and are collected when
+/// nothing references them: GNU ld 2.42 drops them and the functions they
+/// point at. bald applies its final-link KEEP list (where the default
+/// script does `KEEP (*(.ctors))`) to partial links too and keeps all four.
+/// Repro: `ld -r -e _start --gc-sections c.o` where c.o has `.ctors`,
+/// `.ctors.65000`, `.dtors`, `.dtors.9` entries pointing at k1..k4 ->
+/// GNU ld: no k1..k4 (and no .ctors/.dtors sections); bald keeps them.
+/// Offender: `crates/bald-section-class/src/lib.rs` `is_pinned` /
+/// `is_pinned_for` (the `.ctors`/`.dtors` arms take no account of `-r`).
+#[test]
+fn gnu_partial_gc_collects_unreferenced_ctors_and_dtors() {
+    let case = Case::new();
+    let mut source = String::from(".globl _start\n_start: ret\n");
+    for (i, name) in [".ctors", ".ctors.65000", ".dtors", ".dtors.9"].iter().enumerate() {
+        source.push_str(&format!(
+            ".section .text.k{i},\"ax\"\n.globl k{i}\nk{i}: ret\n.section {name},\"aw\"\n.quad k{i}\n"
+        ));
+    }
+    // `.jcr` stays: the relocatable script KEEPs it.
+    source.push_str(".section .text.kj,\"ax\"\n.globl kj\nkj: ret\n.section .jcr,\"aw\"\n.quad kj\n");
+    case.assemble("c", &source);
+    case.link("ld", &["-r", "-e", "_start", "--gc-sections", "c.o"]);
+    let out = Command::new("nm").arg("out").current_dir(&case.dir).output().unwrap();
+    let symbols = String::from_utf8(out.stdout).unwrap();
+    let kept: Vec<&str> = symbols
+        .lines()
+        .filter_map(|line| line.split_whitespace().last())
+        .filter(|name| name.starts_with('k'))
+        .collect();
+    assert_eq!(kept, ["kj"], "GNU ld -r --gc-sections keeps only kj:\n{symbols}");
+}
