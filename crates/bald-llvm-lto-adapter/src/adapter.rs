@@ -121,6 +121,24 @@ pub struct Options {
     pub dwo_dir: Option<PathBuf>,
 }
 impl Options {
+    /// Optional metadata extension; older helpers can still compile ordinary IR.
+    pub fn tables_helper(&self, library: &Path, runtime: &Runtime) -> Result<PathBuf> {
+        let path = self.helper(library, runtime)?;
+        let helper = bald_dynamic_library::library::DynamicLibrary::open(&path)?;
+        // SAFETY: lookup only, in this live validated helper.
+        if !unsafe { helper.symbol(c"bald_lto_ir_tables".as_ptr()) }.is_null() {
+            return Ok(path);
+        }
+        ensure!(
+            self.helper.is_none() && std::env::var_os("BALD_LTO_ADAPTER").is_none(),
+            "selected LTO helper lacks section metadata support; rebuild it"
+        );
+        if self.build_missing {
+            return crate::build::helper(library, runtime)?.map_err(anyhow::Error::msg);
+        }
+        anyhow::bail!("LTO helper lacks section metadata support; rebuild it")
+    }
+
     /// Explicit paths are strict. Automatic discovery keeps searching past an
     /// adapter that does not load with this libLTO, so multiple LLVM
     /// installations (and builds of one release) can coexist.

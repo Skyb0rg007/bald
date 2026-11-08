@@ -53,6 +53,7 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-lib",
  "bald-link-api",
+ "bald-llvm-irsymtab",
  "bald-llvm-lto",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
@@ -967,6 +968,13 @@ dependencies = [
 [[package]]
 name = "bald-binary-write"
 version = "1.0.0"
+
+[[package]]
+name = "bald-bitcode-blob"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+]
 
 [[package]]
 name = "bald-branch-chain"
@@ -7077,6 +7085,7 @@ dependencies = [
  "bald-resolve-extract-demand",
  "bald-resolve-extract-globs",
  "bald-resolve-extract-types",
+ "bald-resolve-types",
  "bald-script-name",
  "bald-script-sections",
  "bald-version-script",
@@ -7217,6 +7226,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-ar",
+ "bald-bitcode-blob",
  "bald-error",
  "bald-test-support-bitcode",
  "tempfile",
@@ -7253,6 +7263,7 @@ name = "bald-llvm-lto-adapter"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic-library",
  "bald-execution",
  "bald-llvm-irsymtab",
  "bald-llvm-locate",
@@ -7383,6 +7394,7 @@ dependencies = [
  "bald-lld-lto-options",
  "bald-lto-abi",
  "bald-lto-input-fd",
+ "bald-lto-section-metadata",
  "bald-memory-advice",
  "libc",
  "tempfile",
@@ -7487,6 +7499,7 @@ dependencies = [
  "bald-lto-abi",
  "bald-lto-assembly",
  "bald-lto-process",
+ "bald-lto-session-wire",
  "tempfile",
 ]
 
@@ -7558,6 +7571,26 @@ name = "bald-lto-runtime-symbols"
 version = "1.0.0"
 dependencies = [
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-lto-section-metadata"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic-library",
+ "bald-llvm-irsymtab",
+ "bald-llvm-lto-adapter",
+ "bald-llvm-lto-core",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-lto-session-wire"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-lto-abi",
 ]
 
 [[package]]

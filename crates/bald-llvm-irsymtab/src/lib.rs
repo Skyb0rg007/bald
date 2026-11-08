@@ -172,3 +172,5 @@ fn read_symbols<'a>(table: &[u8], strings: &'a [u8], n: usize) -> Result<Option<
     }
     Ok(Some(out))
 }
+
+pub mod sections;

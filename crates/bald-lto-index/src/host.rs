@@ -72,6 +72,23 @@ impl<'a> Host<'a> {
             Kind::Isolated(plugin) => &plugin.keys[handle],
         }
     }
+    pub fn needs_section_policy(&self) -> bool {
+        match &self.0 {
+            Kind::Local(plugin) => plugin.needs_section_policy(),
+            #[cfg(unix)]
+            Kind::Isolated(plugin) => plugin.section_policy,
+        }
+    }
+    pub fn set_section_roots(&mut self, roots: &[String]) -> Result<()> {
+        match &mut self.0 {
+            Kind::Local(plugin) => {
+                plugin.set_section_roots(roots);
+                Ok(())
+            }
+            #[cfg(unix)]
+            Kind::Isolated(plugin) => plugin.set_section_roots(roots),
+        }
+    }
     pub fn finish(&mut self, resolutions: Vec<(usize, Vec<c_int>)>) -> Result<GeneratedInputs> {
         match &mut self.0 {
             Kind::Local(plugin) => plugin.finish(resolutions),

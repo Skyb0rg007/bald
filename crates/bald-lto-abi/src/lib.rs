@@ -130,3 +130,5 @@ impl IrFacts {
     pub const EMPTY: Self =
         Self { definitions: Vec::new(), weak_undefined: Vec::new(), shared_definitions: Vec::new() };
 }
+
+pub mod plugin;

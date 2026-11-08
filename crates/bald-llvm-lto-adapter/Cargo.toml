@@ -8,6 +8,7 @@ version = "1.0.0"
 edition = "2021"
 
 [dependencies]
+bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-lto-profile = { path = "../bald-lto-profile" }
 bald-execution = { path = "../bald-execution" }
 bald-lto-built = { path = "../bald-lto-built" }

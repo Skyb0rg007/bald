@@ -52,36 +52,7 @@ const LDPT_GET_SYMBOLS_V2: c_int = 25;
 const LDPT_GET_SYMBOLS_V3: c_int = 28;
 const LDPT_GET_WRAP_SYMBOLS: c_int = 32;
 
-#[repr(C)]
-struct LdPluginInputFile {
-    name: *const c_char,
-    fd: c_int,
-    offset: i64,
-    filesize: i64,
-    handle: *mut c_void,
-}
-
-#[repr(C)]
-struct LdPluginSymbol {
-    name: *mut c_char,
-    version: *mut c_char,
-    // Little-endian layout of the old `int def` field.
-    def: u8,
-    symbol_type: u8,
-    section_kind: u8,
-    unused: u8,
-    visibility: c_int,
-    size: u64,
-    comdat_key: *mut c_char,
-    resolution: c_int,
-}
-
-#[repr(C)]
-struct LdPluginTv {
-    tag: c_int,
-    // The union is pointer-sized; c_int values live in the low bytes.
-    value: usize,
-}
+use bald_lto_abi::plugin::{LdPluginInputFile, LdPluginSymbol, LdPluginTv};
 
 // --- linker-side state -------------------------------------------------------
 
@@ -503,6 +474,7 @@ pub struct LtoPlugin<'link> {
     /// Staging descriptors retained for plugins that reread claimed inputs.
     _fds: Vec<OwnedFd>,
     input_fd_policy: InputFdPolicy,
+    section_policy: Option<Box<bald_lto_section_metadata::Policy>>,
     onload_complete: bool,
     cleanup_on_drop: bool,
     /// Claimed input views are stored as ABI pointers in `claims`; this ties
@@ -581,6 +553,7 @@ impl<'link> LtoPlugin<'link> {
             _strings: Vec::new(),
             _fds: Vec::new(),
             input_fd_policy,
+            section_policy: bald_lto_section_metadata::Policy::from_options(path, options),
             onload_complete: false,
             cleanup_on_drop: true,
             _input_lifetime: std::marker::PhantomData,
@@ -612,7 +585,9 @@ impl<'link> LtoPlugin<'link> {
         push_val(&mut tv, LDPT_GNU_LD_VERSION, 23900);
         push_val(&mut tv, LDPT_LINKER_OUTPUT, output_type);
         push_str(&mut tv, &mut plugin._strings, LDPT_OUTPUT_NAME, output_name)?;
-        for opt in options.as_ref() {
+        for opt in options.as_ref().iter().filter(|s| {
+            s.as_str() != bald_lto_section_metadata::ENABLE && !s.starts_with(bald_lto_section_metadata::ROOT)
+        }) {
             push_str(&mut tv, &mut plugin._strings, LDPT_OPTION, opt)?;
         }
         for name in wrap {
@@ -683,6 +658,7 @@ impl<'link> LtoPlugin<'link> {
         // Normal inputs already have exact standalone backing files. Reuse
         // them instead of copying every IR object into a memfd; the fallback
         // still supports non-file callers of this crate.
+        let data = if let Some(policy) = &mut self.section_policy { policy.prepare(data)? } else { data };
         let file_size = i64::try_from(data.len())
             .map_err(|_| anyhow::anyhow!("{name}: LTO input is too large for the plugin ABI"))?;
         let fd = claim_fd(name, data)?;
@@ -749,6 +725,15 @@ impl<'link> LtoPlugin<'link> {
         &self.claims.comdat_keys[handle]
     }
 
+    pub fn needs_section_policy(&self) -> bool {
+        self.section_policy.as_ref().is_some_and(|p| p.needed)
+    }
+    pub fn set_section_roots(&mut self, roots: &[String]) {
+        if let Some(policy) = &mut self.section_policy {
+            policy.set_roots(roots);
+        }
+    }
+
     /// Provide per-symbol resolutions and run the compilation. Returns the
     /// generated object files and any pass-through libraries.
     pub fn finish(&mut self, resolutions: Vec<(usize, Vec<c_int>)>) -> Result<GeneratedInputs> {
@@ -760,6 +745,36 @@ impl<'link> LtoPlugin<'link> {
                 bail!("invalid LTO resolution handle {handle}");
             };
             *slot = resolution;
+        }
+        let mut replacements = Vec::new();
+        if let Some(policy) = &mut self.section_policy {
+            for (handle, (view, &size)) in self.claims.views.iter_mut().zip(&self.claims.input_sizes).enumerate() {
+                if by_handle[handle].is_empty() {
+                    continue;
+                }
+                // SAFETY: claim retained this immutable view for the plugin lifetime.
+                let original = unsafe { std::slice::from_raw_parts(*view, usize::try_from(size)?) };
+                let patched = policy.codegen(original)?;
+                if patched.len() == original.len() {
+                    *view = patched.as_ptr();
+                } else {
+                    replacements.push((handle, patched.as_ptr(), patched.len()));
+                }
+            }
+        }
+        for (old, data, len) in replacements {
+            let name = bald_input_file_name::encode(self.claims.input_names[old].as_bytes()).into_owned();
+            // SAFETY: the policy retains immutable Arc buffers through plugin
+            // cleanup. Claim may move the Arc vector, never these allocations.
+            let data = unsafe { std::slice::from_raw_parts(data, len) };
+            let handle =
+                self.claim(&name, data)?.ok_or_else(|| anyhow::anyhow!("LLVM declined rebuilt section metadata"))?;
+            anyhow::ensure!(
+                self.claims.syms[handle].len() == by_handle[old].len(),
+                "rebuilt section metadata changed symbol count"
+            );
+            by_handle.resize_with(self.claims.syms.len(), Vec::new);
+            by_handle[handle] = std::mem::take(&mut by_handle[old]);
         }
         self.claims.resolutions = by_handle;
         let all_read = self
