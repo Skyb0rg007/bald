@@ -59,5 +59,8 @@ pub fn merge(names: &[u8], strings: &[u8], endian: Endian) -> Result<Vec<u8>> {
         position = end;
         count += 1;
     }
+    // A name whose only entries were skipped type-unit entries must not be
+    // written with an empty entry list.
+    index.names.retain(|name| !name.entries.is_empty());
     write::index(index, endian)
 }
