@@ -248,6 +248,15 @@ pub(crate) fn local_symbols<'data>(
         // A local absolute symbol keeps its value, in no section, as lld
         // lists it.
         if symbol.is_absolute() {
+            if symbol.is_ext()
+                && !input.globals.contains_key(
+                    &input
+                        .object_names
+                        .get(InputSymbolId::new(object_id, SymbolId::from_usize_unchecked(symbol_index))),
+                )
+            {
+                continue;
+            }
             let n_type = if symbol.is_ext() { N_ABS | N_PEXT } else { N_ABS };
             events.push(symbol_named(input, object_id, symbol_index, n_type, 0, symbol.n_value));
             continue;
@@ -315,6 +324,11 @@ pub(crate) fn defined_symbols<'data>(
             continue;
         }
         let (output_section, address, kind) = if symbol.is_absolute() {
+            if !input.globals.contains_key(
+                &input.object_names.get(InputSymbolId::new(object_id, SymbolId::from_usize_unchecked(symbol_index))),
+            ) {
+                continue;
+            }
             (0, symbol.n_value, N_ABS)
         } else {
             let section_id = object.sym_sect[symbol_index];
