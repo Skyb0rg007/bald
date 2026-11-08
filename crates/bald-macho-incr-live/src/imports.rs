@@ -87,14 +87,25 @@ pub fn retain_live(
 pub fn dead_references<'a>(
     object: &MachoObject,
     refs: &[String],
-    live: impl FnMut(usize) -> bool,
+    mut live: impl FnMut(usize) -> bool,
     name: impl Fn(usize) -> &'a [u8],
 ) -> Vec<String> {
     if refs.is_empty() {
         return Vec::new();
     }
-    let used: FxHashSet<_> = live_symbols(object, live).into_iter().map(name).collect();
-    let mut dead: Vec<_> = refs.iter().filter(|name| !used.contains(name.as_bytes())).cloned().collect();
+    let mut unused: FxHashSet<&[u8]> = refs.iter().map(|name| name.as_bytes()).collect();
+    for (index, section) in object.sections.iter().enumerate() {
+        if !live(index) {
+            continue;
+        }
+        for relocation in section.relocs.iter().filter(|relocation| relocation.is_extern()) {
+            unused.remove(name(relocation.symbolnum() as usize));
+            if unused.is_empty() {
+                return Vec::new();
+            }
+        }
+    }
+    let mut dead: Vec<_> = unused.into_iter().map(|name| String::from_utf8_lossy(name).into_owned()).collect();
     dead.sort_unstable();
     dead.dedup();
     dead

@@ -166,7 +166,7 @@ pub fn apply<'a>(
         wrapped.push((name, original, wrapper, target));
     }
     let mut renames = hashbrown::HashMap::new();
-    let mut rename_ranks = hashbrown::HashMap::new();
+    let mut actions = hashbrown::HashMap::new();
     let mut targets = Vec::new();
     for (name, original, wrapper, target) in wrapped {
         let target = if let Some(target) = target {
@@ -201,7 +201,7 @@ pub fn apply<'a>(
         ensure!(objects[target.0].symbols[target.1].kind == 0, "wrapper is not a function: {wrapper}");
         let real = storage.retain(format!("__real_{name}")).as_str();
         let original_rank = objects[original.0].symbol_ranks.get(original.1).copied().unwrap_or(usize::MAX);
-        rename_ranks.insert(real, original_rank);
+        actions.entry(real).or_insert((None, original_rank));
         let wrapper = storage.retain(wrapper).as_str();
         let mut alias = objects[original.0].symbols[original.1].clone();
         alias.name = real;
@@ -212,7 +212,10 @@ pub fn apply<'a>(
             objects[original.0].symbol_ranks.resize(alias_ref.1, usize::MAX);
             objects[original.0].symbol_ranks.push(rank);
         }
-        rename_ranks.insert(name.as_str(), objects[target.0].symbol_ranks.get(target.1).copied().unwrap_or(usize::MAX));
+        actions.insert(
+            name.as_str(),
+            (Some(wrapper), objects[target.0].symbol_ranks.get(target.1).copied().unwrap_or(usize::MAX)),
+        );
         renames.insert(name.as_str(), wrapper);
         defs.insert(real, alias_ref);
         defs.insert(storage.retain(name.clone()), target);
@@ -233,19 +236,14 @@ pub fn apply<'a>(
         object.import_constraints.retain(|&si| !renames.contains_key(object.symbols[si].name));
         for (si, s) in object.symbols.iter_mut().enumerate() {
             if !s.local()
-                && let Some(&wrapper) = renames.get(s.name)
+                && let Some(&(wrapper, rank)) = actions.get(s.name)
             {
-                if s.undefined() {
-                    object.redirected_imports.push(si);
+                if let Some(wrapper) = wrapper {
+                    if s.undefined() {
+                        object.redirected_imports.push(si);
+                    }
+                    s.name = wrapper;
                 }
-                if let Some(rank) = object.symbol_ranks.get_mut(si) {
-                    *rank = rename_ranks[s.name];
-                }
-                s.name = wrapper;
-            } else if !s.local()
-                && s.name.starts_with("__real_")
-                && let Some(&rank) = rename_ranks.get(s.name)
-            {
                 if let Some(slot) = object.symbol_ranks.get_mut(si) {
                     *slot = rank;
                 }

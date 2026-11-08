@@ -385,6 +385,7 @@ pub struct StateView<'a> {
     pub object_bytes: u64,
     pub has_weak_import_refs: bool,
     pub has_weak_dylib_exports: bool,
+    has_dead_import_refs: bool,
     bytes: &'a [u8],
     tables: [(&'a [u8], usize); TABLES],
     names: &'a str,
@@ -447,17 +448,21 @@ impl<'a> StateView<'a> {
         let at = usize::try_from(u64_at(bytes, 48 + TABLES * 16)).ok()?;
         let len = usize::try_from(u64_at(bytes, 56 + TABLES * 16)).ok()?;
         let names = std::str::from_utf8(bytes.get(at..at.checked_add(len)?)?).ok()?;
-        let view = (at + len == bytes.len()).then_some(Self {
+        let mut view = (at + len == bytes.len()).then_some(Self {
             bytes,
             uuid,
             strings_used: u64_at(bytes, 24),
             object_bytes: u64_at(bytes, 32),
             has_weak_import_refs: u64_at(bytes, 40) & 1 != 0,
             has_weak_dylib_exports: u64_at(bytes, 40) & 2 != 0,
+            has_dead_import_refs: false,
             tables,
             names,
         })?;
-        view.valid().then_some(view)
+        let mut has_dead = false;
+        let valid = view.valid(&mut has_dead);
+        view.has_dead_import_refs = has_dead;
+        valid.then_some(view)
     }
 
     /// Preserve every layout table after a proven byte-only edit, replacing
@@ -472,7 +477,7 @@ impl<'a> StateView<'a> {
 
     /// Every object's runs lie within their tables, and every index and
     /// section number they hold names an entry: the accessors index freely.
-    fn valid(&self) -> bool {
+    fn valid(&self, has_dead: &mut bool) -> bool {
         let count = |table: usize| self.tables[table].1;
         let within =
             |(start, len): (usize, usize), table: usize| start.checked_add(len).is_some_and(|end| end <= count(table));
@@ -494,7 +499,11 @@ impl<'a> StateView<'a> {
             && (0..count(5)).all(|atom| (u32_at(self.record(5, ATOM, atom), 32) as usize) < count(0))
             && (0..count(6)).all(|at| (u32_at(self.record(6, REF, at), 0) as usize) < count(1))
             && (0..count(7)).all(|at| (u32_at(self.record(7, DEF, at), 0) as usize) < count(1))
-            && (0..count(8)).all(|at| (u32_at(self.record(8, IMPORT_REF, at), 0) as usize) < count(2))
+            && (0..count(8)).all(|at| {
+                let entry = self.record(8, IMPORT_REF, at);
+                *has_dead |= u32_at(entry, 4) & 2 != 0;
+                (u32_at(entry, 0) as usize) < count(2)
+            })
             && (0..count(9)).all(|at| ((u32_at(self.record(9, WEAK_COPY, at), 0) & !HIDDEN_COPY) as usize) < count(1))
     }
 
@@ -625,7 +634,9 @@ impl<'a> StateView<'a> {
 
     /// Import declarations with no retained relocation in this object.
     pub fn dead_import_refs(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
-        self.import_declarations(index).filter_map(|(index, _, live)| (!live).then_some(index))
+        self.import_declarations(index)
+            .take(if self.has_dead_import_refs { usize::MAX } else { 0 })
+            .filter_map(|(index, _, live)| (!live).then_some(index))
     }
 
     /// Each import declaration, with its object-specific weak flag.
