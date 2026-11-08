@@ -329,7 +329,7 @@ impl GsymMeta {
     pub const NON_DATA_DEFINITION: u32 = 8;
     /// Addressless SPARC reservation; not an archive extraction demand.
     pub const REGISTER_REFERENCE: u32 = 16;
-    /// GNU's plugin-backed archive check accepts any claimed IR definition
+    /// GNU's GCC-plugin archive check accepts any claimed IR definition
     /// when deciding whether a member can replace a COMMON.
     pub const PLUGIN_IR_DEFINITION: u32 = 64;
     /// Pre-codegen references follow GNU scan order, before lenient native fallback.

@@ -422,7 +422,9 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                             LazySym::StrongDef(_) => true,
                         }
                     };
-                    // Weak IR definitions do not upgrade native COMMONs either.
+                    // GCC accepts every plugin definition for a COMMON upgrade;
+                    // native and LLVM weak/common providers remain lazy.
+                    let real = real || !order.is_lld() && meta.flags & GsymMeta::PLUGIN_IR_DEFINITION != 0;
                     let real = real && (order.is_lld() || meta.flags & GsymMeta::NON_DATA_DEFINITION == 0);
                     if meta.flags & GsymMeta::DEFAULT_VERSION != 0 {
                         versioned.push((file_index, index, real));
@@ -733,7 +735,7 @@ mod tests {
                     table.state_and_members(name_hash(name), name_confirm(keys.keys(), name), name.len()).unwrap();
                 assert_eq!(state, Definition::None);
                 assert_eq!(any.index(), 0);
-                assert_eq!(real.unwrap().index(), 1);
+                assert_eq!(real.unwrap().index(), usize::from(name != b"x"));
                 // Each input is an archive of its own.
                 assert!(!table.entry_by_name(keys.keys(), name).unwrap().dup());
             }
