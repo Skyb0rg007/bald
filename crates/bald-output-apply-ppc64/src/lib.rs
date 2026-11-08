@@ -210,7 +210,7 @@ impl Section<'_, '_> {
         } else {
             self.layout.got.dtpoff_offset(target, addend)?
         };
-        Ok((self.layout.got_addr + offset) as i64)
+        Ok(self.layout.got_addr.wrapping_add(offset) as i64)
     }
     fn tld_slot(&self) -> Result<i64> {
         Ok((self.layout.got_addr + self.layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64)

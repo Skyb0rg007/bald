@@ -232,3 +232,36 @@ fn i386_negative_gotie_addend_does_not_overflow() {
     assert!(!stderr.contains("panicked"), "bald panicked: {stderr}");
     assert!(result.status.success(), "GNU ld and LLD 23 link it: {stderr}");
 }
+
+/// Severity: crash (overflow panic in builds with overflow checks), low.
+/// Same root cause as `i386_negative_gotie_addend_does_not_overflow`
+/// (A34-RELOC-05), in `bald-output-apply-ppc64` `Section::tls_offset_slot`:
+/// ld.lld mode wraps the DTPREL slot offset by the addend, then adds it to
+/// `got_addr` with a checked `+`.
+///
+/// Repro: `printf '.globl _start\n_start: addis 3, 2,
+/// (tsym-0x100)@got@dtprel@ha\n ld 3, (tsym-0x100)@got@dtprel@l(3)\n
+/// blr\n.section .tbss,"awT",@nobits\n.globl tsym\ntsym: .zero 4\n' |
+/// llvm-mc -triple powerpc64le -filetype=obj -o pd.o; ld.lld -shared pd.o`
+/// → LLD 23 links; bald (debug build) panics "attempt to add with overflow"
+/// at `crates/bald-output-apply-ppc64/src/lib.rs:213`.
+#[test]
+fn ppc64_negative_got_dtprel_addend_does_not_overflow() {
+    if !have("llvm-mc") {
+        eprintln!("skip: llvm-mc unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let obj = assemble(
+        dir.path(),
+        "powerpc64le",
+        "pd",
+        ".globl _start\n_start: addis 3, 2, (tsym-0x100)@got@dtprel@ha\n ld 3, (tsym-0x100)@got@dtprel@l(3)\n blr\n\
+         .section .tbss,\"awT\",@nobits\n.globl tsym\ntsym: .zero 4\n",
+    );
+    let out = dir.path().join("pd.so");
+    let result = link(dir.path(), "ld.lld", &["-shared"], &obj, &out);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!stderr.contains("panicked"), "bald panicked: {stderr}");
+    assert!(result.status.success(), "LLD 23 links it: {stderr}");
+}
