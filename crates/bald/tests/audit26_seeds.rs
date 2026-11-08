@@ -178,6 +178,12 @@ fn gnu_undefined_root_beside_ir_reference_drops_an_unversioned_library_for_a_lat
         ("N\n".to_owned(), Vec::new()),
         "the later IR n.o settles the -u root: libL.so is not needed"
     );
+    // A native definition contributes regular flags at its original read;
+    // the same root must still retain the library in this case.
+    case.compile(&[], "n.c", "const char *f(void) { return \"N\"; }\n");
+    case.link("bald", "native.out", &args);
+    assert_eq!(case.run("native.out"), "ctor L\nN\n");
+    assert_eq!(case.needed("native.out"), ["libL.so"]);
 }
 
 /// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
