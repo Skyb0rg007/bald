@@ -291,3 +291,42 @@ fn a34_args_19_gnu_rejects_relocatable_without_section_headers() {
         }
     }
 }
+
+/// Severity: wrong-output (an invalid option is accepted with a warning).
+/// Reference: binutils 2.44 aarch64elf.em aarch64_parse_gcs_option()
+/// claims every `-z gcs…` keyword and fails "unrecognized value" unless it
+/// is `gcs=always|never|implicit`; ld.lld 23 fails "unknown -z gcs= value"
+/// for `-z gcs=bogus` and a bare `-z gcs`.
+/// Repro: `bald -m aarch64linux -z gcs=bogus s.o` warns "-z gcs=bogus
+/// ignored" and links.
+/// Offender: bald-args-values/src/lib.rs handle_z(), whose exact gcs= arms
+/// leave the rest to the unknown-keyword warning.
+#[test]
+fn a34_args_20_bad_gcs_values_are_errors() {
+    for program in ["ld", "ld.lld"] {
+        for value in ["gcs=bogus", "gcs", "gcs="] {
+            assert!(parsed(program, &["-m", "aarch64linux", "-z", value, "s.o"]).is_err(), "{program} -z {value}");
+        }
+    }
+}
+
+/// Severity: wrong-output (an invalid option is accepted).
+/// Reference: binutils 2.44 aarch64elf.em accepts a bare `-z bti-report`
+/// and `-z gcs-report` (as `=warning`) but not a bare `-z
+/// gcs-report-dynamic` (allow_empty_value is false: "unrecognized value");
+/// ld.lld 23 accepts none of the three bare ("unknown -z bti-report=
+/// value").
+/// Repro: `bald -m aarch64linux -z gcs-report-dynamic s.o` and
+/// `ld.lld`(bald) `-z bti-report s.o` link.
+/// Offender: bald-args-values/src/lib.rs feature_report(), which takes an
+/// empty value as `=warning` for every report and both personalities.
+#[test]
+fn a34_args_21_bare_feature_reports_follow_each_reference() {
+    assert!(parsed("ld", &["-m", "aarch64linux", "-z", "gcs-report-dynamic", "s.o"]).is_err());
+    for value in ["bti-report", "gcs-report"] {
+        assert!(parsed("ld", &["-m", "aarch64linux", "-z", value, "s.o"]).is_ok(), "ld -z {value}");
+    }
+    for value in ["bti-report", "gcs-report", "gcs-report-dynamic"] {
+        assert!(parsed("ld.lld", &["-m", "aarch64linux", "-z", value, "s.o"]).is_err(), "ld.lld -z {value}");
+    }
+}

@@ -256,14 +256,19 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         "gcs=always" => z.flags.cet.gcs = Some(true),
         "gcs=never" => z.flags.cet.gcs = Some(false),
         "gcs=implicit" => z.flags.cet.gcs = None,
+        // GNU's aarch64_parse_gcs_option claims every `gcs…` keyword;
+        // ld.lld refuses any other `gcs=` value, or none.
+        s if s == "gcs" || s.starts_with("gcs=") || !lld && s.starts_with("gcs") && !s.starts_with("gcs-report") => {
+            return Err(msg(format!("unrecognized value '-z {s}'")));
+        }
         s if s.starts_with("bti-report") => {
-            z.flags.cet.bti_report = Some(feature_report(s, &s["bti-report".len()..])?);
+            z.flags.cet.bti_report = Some(feature_report(s, &s["bti-report".len()..], !lld)?);
         }
         s if s.starts_with("gcs-report-dynamic") => {
-            z.flags.cet.gcs_report_dynamic = Some(feature_report(s, &s["gcs-report-dynamic".len()..])?);
+            z.flags.cet.gcs_report_dynamic = Some(feature_report(s, &s["gcs-report-dynamic".len()..], false)?);
         }
         s if s.starts_with("gcs-report") => {
-            z.flags.cet.gcs_report = Some(feature_report(s, &s["gcs-report".len()..])?);
+            z.flags.cet.gcs_report = Some(feature_report(s, &s["gcs-report".len()..], !lld)?);
         }
         "rewrite-endbr" => z.flags.cet.rewrite_endbr = true,
         "lam-u48" => {
@@ -272,15 +277,15 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         }
         "lam-u57" => z.flags.cet.lam_u57 = true,
         s if s.starts_with("lam-report=") => {
-            let report = feature_report(s, &s["lam-report".len()..])?;
+            let report = feature_report(s, &s["lam-report".len()..], false)?;
             z.flags.cet.lam_u48_report = report;
             z.flags.cet.lam_u57_report = report;
         }
         s if s.starts_with("lam-u48-report=") => {
-            z.flags.cet.lam_u48_report = feature_report(s, &s["lam-u48-report".len()..])?;
+            z.flags.cet.lam_u48_report = feature_report(s, &s["lam-u48-report".len()..], false)?;
         }
         s if s.starts_with("lam-u57-report=") => {
-            z.flags.cet.lam_u57_report = feature_report(s, &s["lam-u57-report".len()..])?;
+            z.flags.cet.lam_u57_report = feature_report(s, &s["lam-u57-report".len()..], false)?;
         }
         // The property promises no copy relocation, so it implies
         // -z nocopyreloc, as in GNU ld.
@@ -388,10 +393,13 @@ pub fn lld_ignores_z(kw: &str) -> bool {
 }
 /// The `=none|warning|error` of `-z bti-report`, `-z gcs-report` or `-z
 /// gcs-report-dynamic`; GNU ld reads the bare option as `=warning`.
-fn feature_report(option: &str, value: &str) -> Result<bald_args_elf::CetReport> {
+/// GNU's aarch64 reports take an empty value as `=warning` where
+/// `allow_empty`; gcs-report-dynamic and every ld.lld report need one.
+fn feature_report(option: &str, value: &str, allow_empty: bool) -> Result<bald_args_elf::CetReport> {
     use bald_args_elf::CetReport;
     Ok(match value {
-        "" | "=warning" => CetReport::Warning,
+        "" if allow_empty => CetReport::Warning,
+        "=warning" => CetReport::Warning,
         "=none" => CetReport::None,
         "=error" => CetReport::Error,
         _ => return Err(msg(format!("unknown -z option: {option}"))),
