@@ -19,6 +19,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--no-ctf-variables" | "--ctf-variables"
         | "--no-print-map-locals"
         | "--no-print-map-discarded" => {}
+        // lexsup.c's OPTION_IGNORE entries with a required argument: getopt
+        // consumes a separate value, which is not an input.
+        "-flto-partition" | "--flto-partition" | "--fuse-ld" => {
+            next(arg)?;
+        }
         s if s.starts_with("--max-cache-size=")
             || s.starts_with("-flto")
             || s.starts_with("-fuse-ld=")

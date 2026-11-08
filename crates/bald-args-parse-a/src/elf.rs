@@ -166,7 +166,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         }
         "--warn-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Warn,
         "--error-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Fail,
-        "--noinhibit-exec" => {
+        "--noinhibit-exec" | "--noinhibit_exec" if arg == "--noinhibit-exec" || !state.common.lld => {
             state.elf_link.undef_action = UndefAction::ReportOnly;
             state.elf_link.noinhibit_exec = true;
         }
@@ -211,6 +211,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         "--warn-common" => state.diagnostics.warn_common = true,
         "--no-warn-common" => state.diagnostics.warn_common = false,
         "--sort-common" | "--sort-common=descending" => {
+            state.elf_link.sort_common = bald_args_elf::SortCommon::Descending;
+        }
+        // GNU ld's lexsup.c alias, which takes no value.
+        "--sort_common" if !state.common.lld => {
             state.elf_link.sort_common = bald_args_elf::SortCommon::Descending;
         }
         "--sort-common=ascending" => state.elf_link.sort_common = bald_args_elf::SortCommon::Ascending,

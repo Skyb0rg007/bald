@@ -7,7 +7,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     pe: &mut PeArgs,
 ) -> Result<bool> {
     let handled = handle_option(arg, argv, lld, pe)?;
-    if handled && pe.gnu_pe_option.is_none() && !arg.starts_with("--lto-") && !arg.starts_with("--out-implib") {
+    // GNU ld's ELF emulations also take lexsup.c's generic --force-exe-suffix.
+    if handled
+        && pe.gnu_pe_option.is_none()
+        && !arg.starts_with("--lto-")
+        && !arg.starts_with("--out-implib")
+        && arg != "--force-exe-suffix"
+    {
         pe.gnu_pe_option = Some(arg.split('=').next().unwrap_or(arg).to_owned());
     }
     Ok(handled)

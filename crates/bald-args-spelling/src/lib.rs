@@ -627,7 +627,9 @@ pub fn gnu_abbreviation_iter<'a>(
         if full == name {
             return Ok(None);
         }
-        if matches.any(|(_, other)| other != identity) {
+        // GNU's first pass is getopt_long_only, where glibc calls any second
+        // partial match ambiguous, even one naming the same option.
+        if matches.any(|(other_full, other)| if second { other != identity } else { other_full != full }) {
             return Err(format!("option `{arg}` is ambiguous"));
         }
         Ok(Some(full))
