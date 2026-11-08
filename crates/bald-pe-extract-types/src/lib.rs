@@ -122,6 +122,8 @@ pub struct ExtractionCache<'a> {
     /// Validated identical native COFF bytes; distinct files retain their identities.
     pub same_bytes: rustc_hash::FxHashMap<usize, usize>,
     pub eager_imports: Vec<coff_archive::ShortImport>,
+    /// LLD optional roots run after export and alternate-name closure.
+    pub optional_roots: Vec<Vec<u8>>,
     /// Committed before codegen: later generated definitions cannot unload them.
     pub retained_native_members: Vec<((usize, u64), ParsedCoff<'a>)>,
     pub names: ArchiveNames<'a>,
@@ -154,6 +156,7 @@ impl<'a> ExtractionCache<'a> {
             gnu_member_events: std::mem::take(&mut self.gnu_member_events),
             same_bytes: self.same_bytes.clone(),
             eager_imports: self.eager_imports.clone(),
+            optional_roots: self.optional_roots.clone(),
             retained_native_members: std::mem::take(&mut self.retained_native_members),
             rewrite_member: self.rewrite_member,
             ..Self::default()

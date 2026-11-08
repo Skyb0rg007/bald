@@ -61,46 +61,51 @@ fn ppc64_emit_relocs_records_follow_the_tls_rewrite() {
     let bdir = bald_as_ld(&t);
     std::fs::write(t.path("x.c"), "extern __thread int t1;\nint main(void) { return t1 == 7 ? 0 : 1; }\n").unwrap();
     std::fs::write(t.path("y.c"), "__thread int t1 = 7;\n").unwrap();
-    for stem in ["x", "y"] {
+    for model in ["global-dynamic", "initial-exec"] {
+        for stem in ["x", "y"] {
+            ok(
+                Command::new(gcc)
+                    .args(["-O2", "-fPIC", "-c"])
+                    .arg(format!("-ftls-model={model}"))
+                    .arg(t.path(&format!("{stem}.c")))
+                    .arg("-o")
+                    .arg(t.path(&format!("{stem}.o"))),
+                "compile",
+            );
+        }
+        let exe = t.path("e");
         ok(
             Command::new(gcc)
-                .args(["-O2", "-fPIC", "-ftls-model=global-dynamic", "-c"])
-                .arg(t.path(&format!("{stem}.c")))
+                .env("BALD_CACHE", "0")
+                .arg(format!("-B{}", bdir.display()))
+                .args(["-pie", "-Wl,--emit-relocs"])
+                .arg(t.path("x.o"))
+                .arg(t.path("y.o"))
                 .arg("-o")
-                .arg(t.path(&format!("{stem}.o"))),
-            "compile",
+                .arg(&exe),
+            "bald link",
+        );
+        let run = Command::new(qemu).arg("-L").arg("/usr/powerpc64le-linux-gnu").arg(&exe).status().unwrap();
+        assert!(run.success(), "the relaxed program itself must run");
+        let records = text_records(&exe);
+        let stale: Vec<_> = records
+            .iter()
+            .filter(|(kind, symbol)| {
+                kind.starts_with("R_PPC64_GOT_TLSGD16")
+                    || kind.starts_with("R_PPC64_GOT_TPREL16")
+                    || kind == "R_PPC64_TLS"
+                    || kind == "R_PPC64_TLSGD"
+                    || kind == "R_PPC64_REL24" && symbol.starts_with("__tls_get_addr")
+            })
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "records of the rewritten GD sequence must describe the local-exec code, as GNU ld's do \
+         (TPREL16_HA/LO and NONE); stale: {stale:?}\nall: {records:?}"
+        );
+        assert!(
+            records.iter().any(|(kind, symbol)| kind == "R_PPC64_TPREL16_LO" && symbol.starts_with("t1")),
+            "the local-exec low part keeps a TPREL16_LO record for t1: {records:?}"
         );
     }
-    let exe = t.path("e");
-    ok(
-        Command::new(gcc)
-            .env("BALD_CACHE", "0")
-            .arg(format!("-B{}", bdir.display()))
-            .args(["-pie", "-Wl,--emit-relocs"])
-            .arg(t.path("x.o"))
-            .arg(t.path("y.o"))
-            .arg("-o")
-            .arg(&exe),
-        "bald link",
-    );
-    let run = Command::new(qemu).arg("-L").arg("/usr/powerpc64le-linux-gnu").arg(&exe).status().unwrap();
-    assert!(run.success(), "the relaxed program itself must run");
-    let records = text_records(&exe);
-    let stale: Vec<_> = records
-        .iter()
-        .filter(|(kind, symbol)| {
-            kind.starts_with("R_PPC64_GOT_TLSGD16")
-                || kind == "R_PPC64_TLSGD"
-                || kind == "R_PPC64_REL24" && symbol.starts_with("__tls_get_addr")
-        })
-        .collect();
-    assert!(
-        stale.is_empty(),
-        "records of the rewritten GD sequence must describe the local-exec code, as GNU ld's do \
-         (TPREL16_HA/LO and NONE); stale: {stale:?}\nall: {records:?}"
-    );
-    assert!(
-        records.iter().any(|(kind, symbol)| kind == "R_PPC64_TPREL16_LO" && symbol.starts_with("t1")),
-        "the local-exec low part keeps a TPREL16_LO record for t1: {records:?}"
-    );
 }

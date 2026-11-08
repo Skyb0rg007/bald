@@ -33,6 +33,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         gnu_member_events,
         gnu_export_slots,
         eager_imports,
+        optional_roots,
         retained_native_members,
         object_slots,
         definers: ar_index,
@@ -112,6 +113,8 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     // alternate targets. A pulled target can bring in more directives, and
     // aliases can chain, so alternate roots themselves form an outer fixpoint.
     let mut alternate_roots = export_roots::Ordered::default();
+    let mut pending_optional =
+        (!optional_roots.is_empty()).then(|| optional_roots.iter().map(|name| names.intern(name)).collect::<Vec<_>>());
     let mut export_scanned = 0;
     let mut decorated_roots = export_roots::Ordered::default();
     // The archive index is untrusted metadata: a corrupt index can claim that
@@ -460,7 +463,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         if !exports.gnu {
             alternate_names.sort_unstable_by(|a, b| a.0.cmp(b.0));
         }
-        if alternate_names.is_empty() && (exports.gnu || export_roots.is_empty()) {
+        if pending_optional.is_none() && alternate_names.is_empty() && (exports.gnu || export_roots.is_empty()) {
             break;
         }
 
@@ -514,7 +517,13 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             }
         }
         if !added {
-            break;
+            if let Some(optional) = pending_optional.take() {
+                for id in optional {
+                    alternate_roots.insert(id);
+                }
+            } else {
+                break;
+            }
         }
         // The old full restart supplies these claims as eager definitions.
         // Apply them before deciding whether continuation is safe: COFF weak
