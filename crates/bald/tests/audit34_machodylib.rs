@@ -406,3 +406,43 @@ fn flat_namespace_missing_binary_dependency_is_an_error() {
         "ld64.lld 23 rejects a -flat_namespace link whose dylib dependency is missing; bald linked"
     );
 }
+
+/// Severity: missing-diagnostic. Input: hand-written text stubs.
+///
+/// ld64.lld 23 (`DylibFile::checkAppExtensionSafety`, run for every
+/// `DylibFile`, re-exported ones included) warns "using
+/// '-application_extension' with unsafe dylib" for each loaded library
+/// that is not marked app-extension safe, as ld64 does. `libw.tbd` is safe
+/// but re-exports `/opt/libsub.dylib`, whose stub has `flags: [
+/// not_app_extension_safe ]`: ld64.lld warns about libsub, bald says
+/// nothing (the extension's code could then call an API it may not use).
+/// `crates/bald-macho-driver-dylibs/src/lib.rs`, `parse_inner` (a folded
+/// re-export's `app_extension_unsafe` is not carried into its umbrella)
+/// with `crates/bald-macho-driver-ld64/src/lib.rs` `warn_dylibs`.
+#[test]
+fn application_extension_warns_about_unsafe_reexported_library() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = Md::new();
+    let root = sdk(&t);
+    let umbrella = write(&t, "libw.tbd", &(document("/opt/libw.dylib", &["/opt/libsub.dylib"], &["_w"]) + "...\n"));
+    let unsafe_stub = document("/opt/libsub.dylib", &[], &["_sub"]).replace(
+        "targets: [ arm64-macos ]\ninstall-name",
+        "targets: [ arm64-macos ]\nflags: [ not_app_extension_safe ]\ninstall-name",
+    );
+    write(&t, "sdk/opt/libsub.tbd", &(unsafe_stub + "...\n"));
+    let main = caller(&t, "main", &["_w", "_sub"]);
+    let args = ["-application_extension", main.to_str().unwrap(), umbrella.to_str().unwrap()];
+    let ((_, reference_output), (_, our_output)) = link_both(&t, &root, &args);
+    assert_success(&reference_output, "ld64.lld");
+    let reference_error = String::from_utf8_lossy(&reference_output.stderr);
+    assert!(reference_error.contains("unsafe dylib") && reference_error.contains("libsub"), "{reference_error}");
+    assert_success(&our_output, "bald");
+    let our_error = String::from_utf8_lossy(&our_output.stderr);
+    assert!(
+        our_error.contains("unsafe dylib") && our_error.contains("libsub"),
+        "ld64.lld 23 warns about the unsafe re-exported libsub.dylib; bald printed: {our_error:?}"
+    );
+}

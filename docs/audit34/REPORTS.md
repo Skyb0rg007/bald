@@ -1,9 +1,12 @@
 # Audit 34 (round 2) — link maps and other textual reports
 
 Checked against GNU ld 2.42 and LLD 23 (`target/reference-lld`), and
-against the binary bald wrote (`nm`, `readelf`). Every test in
-`crates/bald/tests/audit34_reports.rs` passes when its `ld`/`ld.lld` symlinks point at those
-reference linkers instead of bald.
+against the binary bald wrote (`nm`, `readelf`). The x86-64 tests in
+`crates/bald/tests/audit34_reports.rs` pass when their `ld`/`ld.lld` symlinks
+point at those reference linkers instead of bald; the aarch64 thunk and
+Mach-O cases were checked by hand against `aarch64-linux-gnu-ld` and
+`ld64.lld` 23. Fixed entries were verified with the crate-level unit tests
+named in the table (the end-to-end tests pass once `bald` is rebuilt).
 
 | ID | Title | Severity | Location | Test | Status |
 |----|-------|----------|----------|------|--------|

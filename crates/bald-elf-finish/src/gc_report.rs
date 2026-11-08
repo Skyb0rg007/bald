@@ -33,6 +33,5 @@ pub fn merge_sections(
             )?;
         }
     }
-    writer.flush()?;
-    Ok(())
+    writer.flush().map_err(Into::into)
 }
