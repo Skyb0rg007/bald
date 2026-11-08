@@ -415,6 +415,11 @@ fn match_class(pat: &[u8], c: u8) -> ClassMatch {
             && let Some(end) = pat[i + 2..].windows(2).position(|w| w == b":]")
         {
             let class = &pat[i + 2..i + 2 + end];
+            if !class.iter().all(u8::is_ascii_lowercase) {
+                matched |= c == b'[';
+                i += 1;
+                continue;
+            }
             matched |= match class {
                 b"alnum" => c.is_ascii_alphanumeric(),
                 b"alpha" => c.is_ascii_alphabetic(),
@@ -428,7 +433,8 @@ fn match_class(pat: &[u8], c: u8) -> ClassMatch {
                 b"space" => c.is_ascii_whitespace() || c == 0x0b,
                 b"upper" => c.is_ascii_uppercase(),
                 b"xdigit" => c.is_ascii_hexdigit(),
-                _ => return ClassMatch::Malformed,
+                _ if matched => false,
+                _ => return ClassMatch::Set(false, pat.len()),
             };
             i += end + 4;
             continue;
@@ -469,6 +475,11 @@ pub fn character_class_len(pattern: &[u8]) -> Option<usize> {
 }
 
 fn class_byte(pat: &[u8]) -> Option<(u8, usize)> {
+    if pat.starts_with(b"[.") || pat.starts_with(b"[=") {
+        let marker = pat[1];
+        let end = pat[2..].windows(2).position(|pair| pair == [marker, b']'])?;
+        return (end == 1).then(|| (pat[2], end + 4));
+    }
     if pat.first() == Some(&b'\\') { Some((*pat.get(1)?, 2)) } else { Some((*pat.first()?, 1)) }
 }
 
