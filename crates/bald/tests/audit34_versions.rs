@@ -379,3 +379,40 @@ fn lld_defsym_plain_name_beside_a_nondefault_twin_is_exported() {
     linked(&dir, "ld.lld", &["-shared", "a.o", "--version-script=v.map", "--defsym=foo=bar", "-o", "a.so"]);
     assert_eq!(dynsym_names(&dir.join("a.so")), ["bar@@V1", "foo@@V1", "foo@V1"], "LLD 23 exports the defsym");
 }
+
+/// Severity: wrong-output (reference bound to the wrong definition), GNU
+/// mode.
+///
+/// Reference: GNU ld 2.42 enters a shared library's *default* version
+/// `foo@@V1` under plain `foo` (with `foo@V1` an alias of it). When the
+/// output's own plain `foo` overrides that library definition, a
+/// `foo@V1` reference follows the override and binds to the output's
+/// `foo`: an executable calls its own `foo` directly and imports nothing,
+/// a `-shared` output uses `JUMP_SLOT foo`. (With only a *non-default*
+/// `foo@V1` in the library, GNU does import `foo@V1`, as bald does.) bald
+/// imports `foo@V1` from the library, so the call runs the library's body.
+///
+/// Repro: `l.so` exports `foo@@V1` (`V1 { global: foo; };`); `m.o`:
+/// `_start: call foo@PLT; foo: ret; call q@PLT; .symver q,foo@V1`;
+/// `ld m.o l.so`: GNU ld 2.42 `.dynsym` = `foo`, the second call targets
+/// `foo` itself; bald as `ld` also imports `foo@V1` (`JUMP_SLOT foo@V1`).
+///
+/// Offending code: `crates/bald-resolve-symver/src/lib.rs` `fold_versions`,
+/// the final versioned-reference loop ("A regular unversioned definition
+/// ... cannot answer a pinned GNU version request" `continue`s without
+/// checking whether the plain definition overrode the library's default
+/// `foo@@V1`).
+#[test]
+fn gnu_versioned_reference_follows_a_plain_override_of_the_library_default() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("override-default-ref");
+    assemble(&dir, "l", ".text\n.globl foo\nfoo:\n ret\n");
+    std::fs::write(dir.join("l.map"), "V1 { global: foo; }; V2 {};\n").unwrap();
+    linked(&dir, "ld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
+    let source = ".text\n.globl _start\n_start:\n call foo@PLT\n.globl foo\nfoo:\n ret\n.globl q\n.symver q,foo@V1\n call q@PLT\n";
+    assemble(&dir, "m", source);
+    linked(&dir, "ld", &["m.o", "l.so", "-o", "m.exe"]);
+    assert_eq!(dynsym_names(&dir.join("m.exe")), ["foo"], "GNU ld 2.42 binds foo@V1 to the executable's foo");
+}
