@@ -171,3 +171,4 @@ mips64-unknown-linux-android
 mips64el-unknown-linux-android
 sparcv9-unknown-linux-android
 hexagon-unknown-linux-android
+armv7-unknown-linux-ohos

@@ -33,6 +33,11 @@ own SafeStack and libc ABI rather than the generic GNU/Linux profile.
 Compiler architecture aliases and OS/API version suffixes select these
 canonical profiles without adding per-symbol pointers or dynamic relocations.
 
+OpenHarmony ARM has one further appended profile, `armv7-unknown-linux-ohos`.
+Its 473 names were measured with the same pinned LLD 23 and all 2,729 candidates.
+It uses AEABI helpers but excludes GNU/Linux's three `sincos` names and Android's
+`__safestack_pointer_address`; no earlier profile's membership bits change.
+
 Regenerate, with an LLVM C library installed for this development step:
 
 ```

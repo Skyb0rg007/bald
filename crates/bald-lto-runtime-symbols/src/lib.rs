@@ -40,14 +40,14 @@ fn profile(triple: &[u8]) -> Option<usize> {
     } else {
         None
     };
-    let android = os == "linux"
-        && triple
-            .split('-')
-            .skip_while(|part| !part.starts_with("linux"))
-            .skip(1)
-            .any(|part| part.starts_with("android"));
+    let mobile = triple
+        .split('-')
+        .skip_while(|part| !part.starts_with("linux"))
+        .skip(1)
+        .find(|part| part.starts_with("android") || part.starts_with("ohos"));
     let suffix = match (os, env) {
-        ("linux", _) if android => "linux-android".into(),
+        ("linux", _) if mobile.is_some_and(|env| env.starts_with("android")) => "linux-android".into(),
+        ("linux", _) if arch == "armv7" && mobile.is_some_and(|env| env.starts_with("ohos")) => "linux-ohos".into(),
         ("linux", Some(env)) | ("none", Some(env)) => format!("{os}-{env}"),
         ("linux", _) if triple.contains("musl") => "linux-musl".into(),
         ("linux" | "solaris", _) => format!("{os}-gnu"),
@@ -171,6 +171,38 @@ mod tests {
         assert_eq!(profile(b"armv7-android-linux-gnueabi"), profile(b"armv7-unknown-linux-gnueabi"));
         assert_ne!(profile(b"x86_64-unknown-notopenbsd7.5"), profile(b"x86_64-unknown-openbsd"));
     }
+    #[test]
+    fn openharmony_arm_aliases_use_the_measured_aeabi_membership() {
+        for alias in [
+            "arm-linux-ohos",
+            "armv7-unknown-linux-ohos",
+            "thumbv7-unknown-linux-ohos6.0",
+            "armebv7-unknown-linux-ohos",
+        ] {
+            assert_eq!(profile(alias.as_bytes()), profile(b"armv7-unknown-linux-ohos"));
+            for name in ["__aeabi_idiv", "__aeabi_dadd", "__aeabi_uread4", "memcpy"] {
+                assert!(contains(alias.as_bytes(), name), "{alias}/{name}");
+            }
+            for name in ["__divsi3", "__adddf3", "sincos", "sincosf", "sincosl", "__safestack_pointer_address"] {
+                assert!(!contains(alias.as_bytes(), name), "{alias}/{name}");
+            }
+            let compiler = ["__divsi3", "__adddf3", "sincos", "__safestack_pointer_address", "__future_runtime"]
+                .map(str::to_owned)
+                .to_vec();
+            let expected =
+                runtime_names(alias.as_bytes(), Some(compiler.iter().map(|name| name.as_bytes().to_vec()).collect()));
+            assert!(expected.contains(b"__future_runtime".as_slice()));
+            assert_eq!(
+                runtime_names_ordered(alias.as_bytes(), compiler)
+                    .into_iter()
+                    .map(String::into_bytes)
+                    .collect::<rustc_hash::FxHashSet<_>>(),
+                expected
+            );
+        }
+        assert_eq!(profile(b"armv7-ohos-linux-gnueabi"), profile(b"armv7-unknown-linux-gnueabi"));
+    }
+
     #[test]
     fn ordered_names_keep_membership_and_first_compiler_occurrence() {
         for triple in [
