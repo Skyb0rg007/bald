@@ -58,7 +58,8 @@ pub fn llvm_signed(text: &str, radix: u32) -> Option<i64> {
 /// GNU's exact pre-C23 unsigned reader, used by options that check endptr.
 pub fn gnu_unsigned(text: &str) -> Option<u64> {
     match strtoul(text) {
-        (value, "") => value,
+        // strtoul converts an empty string to 0 with nothing left over.
+        (value, "") => Some(value.unwrap_or(0)),
         _ => None,
     }
 }

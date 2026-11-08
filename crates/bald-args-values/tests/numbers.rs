@@ -21,7 +21,7 @@ fn z_values_read_a_leading_zero_as_octal() {
     assert_eq!(z(&["max-page-size=0200000"]).max_page_size, Some(0x1_0000));
     assert_eq!(z(&["common-page-size=010000"]).flags.common_page_size, Some(0x1000));
     let diagnostics = Diagnostics::default();
-    for bad in ["stack-size=0x10junk", "stack-size=", "max-page-size=-4096"] {
+    for bad in ["stack-size=0x10junk", "stack-size=+", "max-page-size=-4096"] {
         assert!(handle_z(&diagnostics, bad, &mut ZOptions::default(), false).is_err(), "{bad}");
     }
 }

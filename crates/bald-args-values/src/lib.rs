@@ -213,11 +213,27 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         "cet-report=none" => z.flags.cet.report = bald_args_elf::CetReport::None,
         "cet-report=warning" => z.flags.cet.report = bald_args_elf::CetReport::Warning,
         "cet-report=error" => z.flags.cet.report = bald_args_elf::CetReport::Error,
+        // Fatal in GNU ld's cet.sh and in ld.lld alike.
+        s if s.starts_with("cet-report=") => {
+            return Err(msg(format!("invalid option for -z cet-report=: {}", &s["cet-report=".len()..])));
+        }
         // The last level given is the one GNU ld marks.
         "x86-64-baseline" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_BASELINE,
         "x86-64-v2" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_V2,
         "x86-64-v3" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_V3,
         "x86-64-v4" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_V4,
+        // GNU's x86-64-level.sh: strtoul (…, 10) of the rest, which must be
+        // 2, 3 or 4 with nothing after it.
+        s if !lld && s.starts_with("x86-64-v") => {
+            let text = s["x86-64-v".len()..].trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+            let digits = text.strip_prefix('+').unwrap_or(text);
+            z.flags.cet.isa_level = match digits.trim_start_matches('0') {
+                "2" if digits.bytes().all(|b| b.is_ascii_digit()) => bald_elf_types::GNU_PROPERTY_X86_ISA_1_V2,
+                "3" if digits.bytes().all(|b| b.is_ascii_digit()) => bald_elf_types::GNU_PROPERTY_X86_ISA_1_V3,
+                "4" if digits.bytes().all(|b| b.is_ascii_digit()) => bald_elf_types::GNU_PROPERTY_X86_ISA_1_V4,
+                _ => return Err(msg(format!("invalid x86-64 ISA level: {s}"))),
+            };
+        }
         "force-bti" => z.flags.cet.force_bti = true,
         "pac-plt" => z.flags.cet.pac_plt = true,
         s if s == "pauth-report" || s.starts_with("pauth-report=") => {
