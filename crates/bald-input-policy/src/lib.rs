@@ -14,6 +14,8 @@ pub struct ParsePolicy {
     pub archive_symbols: OnceLock<Mutex<std::collections::HashMap<String, (usize, usize)>>>,
     pub gc_names: AtomicBool,
     pub dependent_libraries: AtomicBool,
+    /// Some input defines a global `STT_GNU_IFUNC` symbol.
+    pub ifunc_definitions: AtomicBool,
     pub lld: AtomicBool,
     pub relocatable_lto: AtomicBool,
     pub native_names: OnceLock<Mutex<Vec<bald_input_origin::native::Registration>>>,

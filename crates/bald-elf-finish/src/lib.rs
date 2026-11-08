@@ -325,7 +325,7 @@ pub fn finish_link_expanded<'link>(
     bald_elf_partial_policy::validate(args, &resolution, &undefined, arch)?;
     resolution.lazy_definitions = lazy_definitions;
     resolution.lazy_default_versions = lazy_default_versions;
-    let rank_plan = args.elf.linking.ld_lld.then(|| {
+    let rank_plan = (args.elf.linking.ld_lld && !lld_symbol_names.parts.is_empty()).then(|| {
         bald_symbol_insertion::plan(
             &resolution,
             (Some(&files[..]), &args.elf.dynamic.wrap),

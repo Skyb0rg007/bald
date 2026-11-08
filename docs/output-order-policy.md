@@ -58,8 +58,8 @@ across runs and between 16 and 4 threads, as is bald's today.
 
 - **Determinism tests:** every converted order gets a test that links the same
   inputs at 1, 4 and the default thread count and compares bytes.
-- **Order-insensitive differential comparison** replaces byte comparison with LLD
-  23 wherever a converted order applies. It canonicalises both outputs, then
+- **Order-insensitive differential comparison** (`bald-elf-equiv`, step 1)
+  replaces byte comparison with LLD 23 wherever a converted order applies. It canonicalises both outputs, then
   compares sections, contents after relocation, symbols with their values,
   bindings and versions, dynamic tags and relocations as multisets, with the
   runtime-visible orders of requirement 2 compared exactly. Building this tool
@@ -80,6 +80,20 @@ Each step lands separately, with its determinism test and a measurement.
 4. Archive extraction order: an order-independent formulation of the documented
    extraction rules, so members can be claimed in parallel. This is the most
    delicate step, because extraction is partly semantics (requirement 1).
+
+## Adopted rules
+
+- **Symbol-table insertion order (step 2, 2026-11-08).** In the `ld.lld`
+  personality, lld's insertion ranks are computed only when an input defines
+  a global ifunc, or when a link has LTO inputs, whose bitcode hides symbol
+  types. IRELATIVE order follows those ranks, and a resolver that calls
+  another ifunc depends on it (`audit13_symrank.rs`: the wrong order prints
+  wrong results or crashes). Every other link orders `.dynsym`, PLT and
+  import slots by input order, as the GNU personality always has.
+  `output_order_policy.rs` checks that the output is identical at every
+  thread count; `bald-elf-equiv` finds the README release links equivalent
+  to the previous output. Chrome debug -5.3%, Chrome release -4.7%,
+  ClickHouse release -6.2%.
 
 ## Notes for regression work
 

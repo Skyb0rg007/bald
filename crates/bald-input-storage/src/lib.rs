@@ -73,6 +73,24 @@ impl LinkStorage {
     pub fn has_dependent_libraries(&self) -> bool {
         self.parse.dependent_libraries.load(Ordering::Relaxed)
     }
+    /// Record that an input defines a global ifunc.
+    pub fn note_ifunc_definition(&self) {
+        if !self.has_ifunc_definitions() {
+            self.parse.ifunc_definitions.store(true, Ordering::Relaxed);
+        }
+    }
+    /// Notes whether these globals define an ifunc, whose IRELATIVE order
+    /// needs lld's insertion ranks (docs/output-order-policy.md).
+    pub fn note_ifunc_definitions(&self, globals: &[bald_elf_abi::Sym]) {
+        let ifunc = |sym: &bald_elf_abi::Sym| sym.st_info & 0xf == bald_elf_types::STT_GNU_IFUNC && sym.st_shndx != 0;
+        if !self.has_ifunc_definitions() && globals.iter().any(ifunc) {
+            self.parse.ifunc_definitions.store(true, Ordering::Relaxed);
+        }
+    }
+    /// Whether any input parsed or scanned so far defines a global ifunc.
+    pub fn has_ifunc_definitions(&self) -> bool {
+        self.parse.ifunc_definitions.load(Ordering::Relaxed)
+    }
 }
 impl std::ops::Deref for LinkStorage {
     type Target = StorageOwner;

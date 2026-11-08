@@ -13,6 +13,8 @@ bald-input-policy = { path = "../bald-input-policy" }
 bald-input-origin = { path = "../bald-input-origin" }
 bald-arena-counter = { path = "../bald-arena-counter" }
 bald-arena-core = { path = "../bald-arena-core" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
 anyhow.workspace = true
 bytemuck.workspace = true
 rayon.workspace = true

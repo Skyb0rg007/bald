@@ -2,15 +2,30 @@
 mod dlang;
 
 /// GNU strips target-label prefixes, then tries Rust before Itanium.
+/// Like `bfd_demangle`, a `@VERSION` suffix is cut off and put back.
 pub fn gnu(name: &[u8]) -> Option<String> {
+    if let Some(at) = name.iter().position(|&b| b == b'@') {
+        let mut text = gnu_unversioned(&name[..at])?;
+        text.push_str(&String::from_utf8_lossy(&name[at..]));
+        return Some(text);
+    }
+    gnu_unversioned(name)
+}
+
+fn gnu_unversioned(name: &[u8]) -> Option<String> {
     if name.starts_with(b"_Z") && !legacy_rust(name) {
         return bald_itanium_demangle::demangle(name);
     }
     let prefix = name.iter().take_while(|&&b| matches!(b, b'.' | b'$')).count();
     let input = &name[prefix..];
-    let legacy = legacy_rust(input);
-    let result = if input.starts_with(b"_R") || legacy { rust(input) } else { None }
-        .or_else(|| bald_itanium_demangle::demangle(input))?;
+    let result = if input.starts_with(b"_R") {
+        rust(&input[..input.iter().position(|&b| b == b'.').unwrap_or(input.len())])
+    } else if legacy_rust(input) {
+        rust(&input[..legacy_rust_end(input)])
+    } else {
+        None
+    }
+    .or_else(|| bald_itanium_demangle::demangle(input))?;
     Some(prefixed(&name[..prefix], result))
 }
 
@@ -37,12 +52,38 @@ pub fn llvm_into(name: &[u8], msvc: &mut bald_msvc_demangle::Demangler, out: &mu
     }
 }
 
+/// Where libiberty's legacy Rust symbol ends: at the last `E` that ends the
+/// name or is followed by a `.suffix`.
+fn legacy_rust_end(input: &[u8]) -> usize {
+    let mut len = input.len();
+    let mut dot_suffix = true;
+    while len > 0 && !(dot_suffix && input[len - 1] == b'E') {
+        dot_suffix = input[len - 1] == b'.';
+        len -= 1;
+    }
+    len
+}
+
+/// libiberty's legacy Rust test: `_ZN...17h<16 lowercase hex digits>E`, the
+/// hash using at least five distinct digits.
 #[inline]
 fn legacy_rust(input: &[u8]) -> bool {
-    input.starts_with(b"_ZN")
-        && input.len() >= 20
-        && input[input.len() - 20..].starts_with(b"17h")
-        && input[input.len() - 17..input.len() - 1].iter().all(u8::is_ascii_hexdigit)
+    if !input.starts_with(b"_ZN") {
+        return false;
+    }
+    let end = legacy_rust_end(input);
+    if end < 24 || !input[end - 20..].starts_with(b"17h") {
+        return false;
+    }
+    let mut seen = 0u16;
+    for &b in &input[end - 17..end - 1] {
+        match b {
+            b'0'..=b'9' => seen |= 1 << (b - b'0'),
+            b'a'..=b'f' => seen |= 1 << (b - b'a' + 10),
+            _ => return false,
+        }
+    }
+    seen.count_ones() >= 5
 }
 
 fn rust(name: &[u8]) -> Option<String> {
@@ -59,7 +100,10 @@ fn non_microsoft(mut name: &[u8], leading_dot: bool) -> Option<String> {
         name = &name[1..];
     }
     let result = if name.starts_with(b"_R") {
-        rust(name)
+        // LLVM demangles up to the first dot and parenthesizes the rest.
+        let dot = name.iter().position(|&b| b == b'.').unwrap_or(name.len());
+        let text = rust(&name[..dot])?;
+        if dot == name.len() { Some(text) } else { Some(format!("{text} ({})", String::from_utf8_lossy(&name[dot..]))) }
     } else if name.starts_with(b"_D") {
         dlang::demangle(name)
     } else {

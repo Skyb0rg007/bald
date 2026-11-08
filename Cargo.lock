@@ -4501,6 +4501,8 @@ dependencies = [
  "bald-arena-core",
  "bald-arena-counter",
  "bald-byte-search",
+ "bald-elf-abi",
+ "bald-elf-types",
  "bald-input-origin",
  "bald-input-policy",
  "bald-rayon",

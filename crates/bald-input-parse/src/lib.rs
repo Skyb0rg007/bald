@@ -405,6 +405,7 @@ fn global_symbol_metadata<'link>(
         return &[];
     }
     let nglobals = symbols.symbols.len() - symbols.first_global;
+    storage.note_ifunc_definitions(&symbols.symbols[symbols.first_global..]);
     if let Some(tables) = lookup.tables {
         return tables.globals;
     }
