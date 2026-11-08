@@ -135,7 +135,14 @@ pub(super) fn bin<'link, const COMMON: bool>(
             if script_place == Some(bald_script_sections::Place::Discard) {
                 continue;
             }
+            let ordered = script_place
+                .is_none()
+                .then(|| {
+                    bald_layout_input_placement::ordering_fragment_name(opts.fragment, obj, in_name, shdr.sh_flags)
+                })
+                .flatten();
             if !relocatable
+                && ordered.is_none()
                 && naming.merge_sections
                 && (script_place, naming.replacing_script) == (None, false)
                 && shdr.sh_flags & SHF_MERGE != 0
@@ -158,7 +165,9 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 has_eh_frame = true;
                 continue;
             }
-            let mut name = if !relocatable {
+            let mut name = if let Some(name) = ordered {
+                name
+            } else if !relocatable {
                 scripted_orphan_name(obj, in_name, shdr, naming)
             } else if !opts.relocatable_merge_sections {
                 in_name
@@ -168,7 +177,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 orphan_output_name(obj.name, in_name, false, opts.mode.lld())
             };
             if !relocatable && !opts.mode.lld() && script.is_none() && name == b".text" {
-                let group = bald_layout_bin_classify::gnu_text::group(in_name);
+                let group = bald_layout_default_names::text_group(in_name);
                 if group < 5 {
                     gnu_text_groups |= 1u8 << group;
                 }

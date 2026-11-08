@@ -3,6 +3,7 @@ pub struct BinOptions<'a> {
     pub debug: bald_layout_bin_names::DebugOutput,
     pub notes: bald_layout_bin_names::NotePolicy,
     pub mode: bald_layout_default_names::LinkMode,
+    pub fragment: Option<&'a bald_script_sections::Sections>,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub unique: Option<&'a bald_symbol_pattern::Pattern>,
     pub orphan_policy: bald_layout_orphan_diagnostics::CorePolicy,
@@ -13,7 +14,7 @@ pub struct BinOptions<'a> {
     pub keep_text_section_prefix: bool,
 }
 #[cfg(target_pointer_width = "64")]
-const _: [(); 32] = [(); std::mem::size_of::<BinOptions<'static>>()];
+const _: [(); 40] = [(); std::mem::size_of::<BinOptions<'static>>()];
 impl BinOptions<'_> {
     #[inline]
     pub fn naming(self) -> bald_layout_bin_names::OrphanNaming {

@@ -62,7 +62,7 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             self.files,
             self.discarded,
             self.options.debug,
-            self.options.script,
+            (self.options.script, self.options.fragment),
             self.options.naming(),
             false,
         )?;

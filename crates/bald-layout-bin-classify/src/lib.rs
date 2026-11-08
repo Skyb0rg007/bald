@@ -265,7 +265,7 @@ pub fn classify_all<'link>(
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     strip_debug: DebugOutput,
-    script: Option<&bald_script_sections::Sections>,
+    (script, fragment): (Option<&bald_script_sections::Sections>, Option<&bald_script_sections::Sections>),
     naming: OrphanNaming,
     force: bool,
 ) -> Result<Option<PreClass<'link>>> {
@@ -275,7 +275,7 @@ pub fn classify_all<'link>(
     }
     let per_file = par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
         let discarded = discarded[fi].as_deref();
-        prepass_file(storage, obj, discarded, strip_debug, script, naming)
+        prepass_file(storage, obj, discarded, strip_debug, (script, fragment), naming)
     }))?;
     Ok(Some(PreClass { per_file, naming }))
 }
@@ -287,13 +287,13 @@ fn prepass_file<'link>(
     obj: &ObjectFile<'link>,
     comdat_mask: Option<&[bool]>,
     strip_debug: DebugOutput,
-    script: Option<&bald_script_sections::Sections>,
+    (script, fragment): (Option<&bald_script_sections::Sections>, Option<&bald_script_sections::Sections>),
     naming: OrphanNaming,
 ) -> Result<PreFile<'link>> {
     if obj.common_storage.is_some() {
-        prepass_file_impl::<true>(storage, obj, comdat_mask, strip_debug, script, naming)
+        prepass_file_impl::<true>(storage, obj, comdat_mask, strip_debug, (script, fragment), naming)
     } else {
-        prepass_file_impl::<false>(storage, obj, comdat_mask, strip_debug, script, naming)
+        prepass_file_impl::<false>(storage, obj, comdat_mask, strip_debug, (script, fragment), naming)
     }
 }
 
@@ -302,7 +302,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
     obj: &ObjectFile<'link>,
     comdat_mask: Option<&[bool]>,
     strip_debug: DebugOutput,
-    script: Option<&bald_script_sections::Sections>,
+    (script, fragment): (Option<&bald_script_sections::Sections>, Option<&bald_script_sections::Sections>),
     naming: OrphanNaming,
 ) -> Result<PreFile<'link>> {
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
@@ -432,7 +432,11 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         if placed == Some(Place::Discard) {
             continue;
         }
-        let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
+        let ordered = placed
+            .is_none()
+            .then(|| bald_layout_input_placement::ordering_fragment_name(fragment, obj, in_name, shdr.sh_flags))
+            .flatten();
+        let claimed = ordered.is_some() || matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         // Under a replacing script, an orphan keeps its own name, which the
         // merge pipeline's built-in names would not: it is placed whole, as
         // the sections the script names are.
@@ -453,6 +457,9 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             let (oname, rank) = match placed {
                 Some(bald_script_sections::Place::Into { name, rank, .. }) => {
                     (retain_script_name(storage, &mut script_names, name), ContribRank::named(rank)?)
+                }
+                _ if ordered.is_some() => {
+                    (retain_script_name(storage, &mut script_names, ordered.unwrap()), ContribRank::ORPHAN)
                 }
                 _ => (
                     scripted_orphan_name(obj, in_name, shdr, naming),
@@ -531,7 +538,7 @@ pub fn pack_file<'link>(
     storage: &'link LinkStorage,
     file: FileId,
     obj: &ObjectFile<'link>,
-    script: Option<&bald_script_sections::Sections>,
+    (script, fragment): (Option<&bald_script_sections::Sections>, Option<&bald_script_sections::Sections>),
     pre: PreFile<'link>,
     comdat_mask: Option<&[bool]>,
     deletions: &Deletions,
@@ -604,6 +611,30 @@ pub fn pack_file<'link>(
                         Some(bald_script_sections::Place::Into { name, rank, .. }) => {
                             (storage.with_arena(|arena| arena.aligned_copy(name)), ContribRank::named(rank)?)
                         }
+                        _ if bald_layout_input_placement::ordering_fragment_name(
+                            fragment,
+                            obj,
+                            in_name,
+                            obj.sections[shndx].sh_flags,
+                        )
+                        .is_some() =>
+                        {
+                            (
+                                storage
+                                    .retain(
+                                        bald_layout_input_placement::ordering_fragment_name(
+                                            fragment,
+                                            obj,
+                                            in_name,
+                                            obj.sections[shndx].sh_flags,
+                                        )
+                                        .unwrap()
+                                        .to_vec(),
+                                    )
+                                    .as_slice(),
+                                ContribRank::ORPHAN,
+                            )
+                        }
                         _ => (
                             scripted_orphan_name(obj, in_name, &obj.sections[shndx], naming),
                             gnu_text::rank(script.is_none(), naming.lld, in_name)?,
@@ -669,11 +700,21 @@ pub fn classify_file<'link>(
     strip_debug: DebugOutput,
     deletions: &Deletions,
     incremental: bool,
-    script: Option<&bald_script_sections::Sections>,
+    (script, fragment): (Option<&bald_script_sections::Sections>, Option<&bald_script_sections::Sections>),
     naming: OrphanNaming,
 ) -> Result<&'link mut FileBin<'link>> {
     if obj.common_storage.is_some() {
-        classify_file_impl::<true>(storage, file, obj, comdat_mask, strip_debug, deletions, incremental, script, naming)
+        classify_file_impl::<true>(
+            storage,
+            file,
+            obj,
+            comdat_mask,
+            strip_debug,
+            deletions,
+            incremental,
+            (script, fragment),
+            naming,
+        )
     } else {
         classify_file_impl::<false>(
             storage,
@@ -683,7 +724,7 @@ pub fn classify_file<'link>(
             strip_debug,
             deletions,
             incremental,
-            script,
+            (script, fragment),
             naming,
         )
     }
@@ -698,7 +739,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
     strip_debug: DebugOutput,
     deletions: &Deletions,
     incremental: bool,
-    script: Option<&bald_script_sections::Sections>,
+    (script, fragment): (Option<&bald_script_sections::Sections>, Option<&bald_script_sections::Sections>),
     naming: OrphanNaming,
 ) -> Result<&'link mut FileBin<'link>> {
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
@@ -756,7 +797,11 @@ fn classify_file_impl<'link, const COMMON: bool>(
         if placed == Some(Place::Discard) {
             continue;
         }
-        let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
+        let ordered = placed
+            .is_none()
+            .then(|| bald_layout_input_placement::ordering_fragment_name(fragment, obj, in_name, shdr.sh_flags))
+            .flatten();
+        let claimed = ordered.is_some() || matches!(placed, Some(bald_script_sections::Place::Into { .. }));
         if !claimed
             && naming.merge_sections
             && !naming.replacing_script
@@ -788,6 +833,9 @@ fn classify_file_impl<'link, const COMMON: bool>(
         let (name, rank) = match placed {
             Some(bald_script_sections::Place::Into { name, rank, .. }) => {
                 (retain_script_name(storage, &mut script_names, name), ContribRank::named(rank)?)
+            }
+            _ if ordered.is_some() => {
+                (retain_script_name(storage, &mut script_names, ordered.unwrap()), ContribRank::ORPHAN)
             }
             _ => (
                 scripted_orphan_name(obj, in_name, shdr, naming),

@@ -1,4 +1,5 @@
-use bald_layout_bin_classify::gnu_text::{group, rank};
+use bald_layout_bin_classify::gnu_text::rank;
+use bald_layout_default_names::text_group as group;
 
 #[test]
 fn implicit_text_groups_respect_name_boundaries_and_personality() {

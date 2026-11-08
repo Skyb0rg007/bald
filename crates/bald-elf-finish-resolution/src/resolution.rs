@@ -311,7 +311,7 @@ pub fn run<'link>(
                 files,
                 &discarded,
                 pre_layout.strip_debug,
-                pre_layout.script,
+                (pre_layout.script, bin_options.fragment),
                 bald_layout_bin_names::OrphanNaming::of(
                     pre_layout.keep_text_section_prefix,
                     pre_layout.script,

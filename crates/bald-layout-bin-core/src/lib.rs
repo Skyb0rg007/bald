@@ -1,3 +1,4 @@
+mod gnu_text;
 mod parallel;
 mod serial;
 use anyhow::Result;

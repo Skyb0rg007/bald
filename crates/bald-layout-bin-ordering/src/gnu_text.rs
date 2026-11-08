@@ -5,7 +5,7 @@ use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::OutSecs;
 
 pub(crate) fn group(name: &[u8]) -> u8 {
-    bald_layout_bin_classify::gnu_text::group(name)
+    bald_layout_default_names::text_group(name)
 }
 pub fn sort(
     files: &[FileRef<'_>],

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-default-names = { path = "../bald-layout-default-names" }
 bald-section-hints = { path = "../bald-section-hints" }
 bald-input-policy = { path = "../bald-input-policy" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

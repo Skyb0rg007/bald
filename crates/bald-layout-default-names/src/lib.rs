@@ -459,3 +459,28 @@ pub fn emulation_named(name: &[u8], machine: u16) -> bool {
                     .iter()
                     .any(|p| name.starts_with(p)))
 }
+
+#[inline]
+pub fn text_group(name: &[u8]) -> u8 {
+    if name.len() < 9 {
+        return 5;
+    }
+    if name[1] != b't' || (!matches!(name[6], b'u' | b'e' | b's' | b'h') && name[name.len() - 1] != b'y') {
+        return 5;
+    }
+    special_text_group(name)
+}
+#[cold]
+fn special_text_group(name: &[u8]) -> u8 {
+    if name[name.len() - 1] == b'y' && name.ends_with(b"_unlikely") && name.starts_with(b".text.") {
+        return 0;
+    }
+    match name[6] {
+        b'u' if name == b".text.unlikely" || name.starts_with(b".text.unlikely.") => 0,
+        b'e' if name == b".text.exit" || name.starts_with(b".text.exit.") => 1,
+        b's' if name == b".text.startup" || name.starts_with(b".text.startup.") => 2,
+        b's' if name.starts_with(b".text.sorted.") => 4,
+        b'h' if name == b".text.hot" || name.starts_with(b".text.hot.") => 3,
+        _ => 5,
+    }
+}

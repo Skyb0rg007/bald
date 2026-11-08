@@ -60,3 +60,16 @@ pub fn place<'a, const COMMON: bool>(
     }
     Ok(own)
 }
+
+#[inline]
+pub fn ordering_fragment_name<'a>(
+    fragment: Option<&'a Sections>,
+    object: &ObjectFile<'_>,
+    name: &[u8],
+    flags: u64,
+) -> Option<&'a [u8]> {
+    match fragment?.place(object.origin.source(object.name), name, flags)? {
+        Place::Into { name, .. } => Some(name),
+        Place::Discard => None,
+    }
+}

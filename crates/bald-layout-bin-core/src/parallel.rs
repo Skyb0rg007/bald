@@ -51,7 +51,7 @@ pub(super) fn bin<'link>(
                 storage,
                 FileId::from_usize_unchecked(fi),
                 obj,
-                script,
+                (script, opts.fragment),
                 pf,
                 discarded[fi].as_deref(),
                 deletions,
@@ -67,7 +67,7 @@ pub(super) fn bin<'link>(
                 strip_debug,
                 deletions,
                 opts.incremental,
-                script,
+                (script, opts.fragment),
                 opts.naming(),
             )
         }))?,
@@ -195,14 +195,14 @@ pub(super) fn bin<'link>(
         }
     };
     let gnu_text_groups = if !opts.mode.lld() && script.is_none() {
-        bald_layout_bin_classify::gnu_text::mask(&file_bins)
+        crate::gnu_text::mask(&file_bins)
     } else if !opts.mode.lld() && bald_layout_bin_classify::gnu_text::assignment_layout(script) {
         bald_layout_bin_classify::gnu_text::DEFERRED
     } else {
         0
     };
     if gnu_text_groups & !bald_layout_bin_classify::gnu_text::DEFERRED != 0 {
-        bald_layout_bin_classify::gnu_text::place(&file_bins, &mut chunk_places, &mut outsecs.secs)?;
+        crate::gnu_text::place(&file_bins, &mut chunk_places, &mut outsecs.secs)?;
     }
     let placements = files
         .par_iter()

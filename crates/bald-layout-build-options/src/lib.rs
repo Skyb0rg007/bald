@@ -57,6 +57,7 @@ where
             },
         ),
         script: opts.script.sections,
+        fragment: (!opts.image.relocatable).then_some(opts.symbols.section_ordering_script).flatten(),
         unique: opts.sections.unique.as_ref(),
         orphan_policy: bald_layout_orphan_diagnostics::CorePolicy::new(
             opts.sections.unique_orphans,
