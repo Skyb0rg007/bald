@@ -101,7 +101,11 @@ fn decode_uleb(bytes: &[u8], at: &mut usize) -> Option<u64> {
     loop {
         let byte = *bytes.get(*at)?;
         *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
+        let payload = u64::from(byte & 0x7f);
+        if shift > 63 || (shift == 63 && payload > 1) {
+            return None;
+        }
+        value |= payload << shift;
         if byte & 0x80 == 0 {
             return Some(value);
         }
@@ -679,4 +683,30 @@ pub fn write_string(overlay: &mut Overlay<'_, '_>, at: u64, bytes: &[u8]) -> Res
         return Err("a rename changes a debug map path's length".into());
     }
     overlay.write(at, bytes).ok_or_else(|| "a debug-map path cannot be written".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_uleb;
+
+    /// Severity: crash (debug) / wrong-output (release).
+    /// Reference: a ULEB128 holds at most 64 payload bits; LLVM's
+    /// `decodeULEB128` and bald's shared `bald_binary_read::leb128` reject
+    /// longer or wider encodings. `decode_uleb` (crates/bald-macho-incr-linkedit/
+    /// src/linkedit.rs), which reads the previous output's LC_FUNCTION_STARTS,
+    /// keeps shifting: an eleventh byte shifts by 70 ("attempt to shift left
+    /// with overflow" in debug builds, a silently wrapped value in release),
+    /// and tenth-byte payload bits past bit 63 are dropped.
+    #[test]
+    fn function_start_uleb_rejects_encodings_wider_than_u64() {
+        let mut long = [0x80u8; 11];
+        long[10] = 0;
+        assert_eq!(decode_uleb(&long, &mut 0), None);
+        let mut wide = [0xffu8; 10];
+        wide[9] = 0x02;
+        assert_eq!(decode_uleb(&wide, &mut 0), None);
+        let mut max = [0xffu8; 10];
+        max[9] = 0x01;
+        assert_eq!(decode_uleb(&max, &mut 0), Some(u64::MAX));
+    }
 }
