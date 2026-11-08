@@ -1924,6 +1924,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-equiv"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-icf-relocations",
+ "bald-rayon",
+ "bytemuck",
+ "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-error-policy"
 version = "1.0.0"
 dependencies = [
@@ -7157,6 +7171,7 @@ dependencies = [
  "bald-resolve-extract-demand",
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
+ "bald-resolve-types",
  "bald-script-name",
  "rustc-hash",
  "tempfile",
@@ -14419,6 +14434,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-reloc-ifunc-address"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-reloc-records"
 version = "1.0.0"
 dependencies = [
@@ -14478,6 +14500,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-reloc-ifunc-address",
  "bald-resolve-types",
  "bald-x86-got-relax",
  "rustc-hash",
@@ -14817,6 +14840,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-demand-preparation"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-input-name",
+ "bald-pool-topology",
+ "bald-rayon",
+ "bald-resolve-types",
+]
+
+[[package]]
 name = "bald-resolve-demand-state"
 version = "1.0.0"
 dependencies = [
@@ -14926,8 +14960,8 @@ dependencies = [
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
- "bald-pool-topology",
  "bald-rayon",
+ "bald-resolve-demand-preparation",
  "bald-resolve-demand-state",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",

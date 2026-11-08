@@ -77,6 +77,7 @@ pub fn script_keep_roots(files: &[FileRef], sc: &bald_script_sections::Sections)
                         && obj.name_flags.gc_metadata()
                         && obj.sec_class[si].named()
                         && obj.name_flags.gc_metadata_section(obj.section_name(shdr), shdr.sh_type))
+                    && !(sc.lld && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0)
                     && keeps_section(obj, shdr))
                 .then_some(InputSectionId::from_usize_unchecked(fi, si))
             })
@@ -559,7 +560,7 @@ pub fn precompute<'link>(
                         let eh = name == b".eh_frame" || name.starts_with(b".eh_frame.");
                         (is_pinned(name, shdr), eh, name == b".sframe")
                     });
-                    if pinned_name {
+                    if pinned_name || obj.name_flags.binary_root() && class.alloc() {
                         pinned.push(si as u32);
                     }
                     // Like `.eh_frame`, `.sframe` describes functions without

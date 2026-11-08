@@ -480,6 +480,7 @@ pub fn write_symbols<'link>(
             st_other |= 0x80;
         }
         if matches!(layout.arch, Arch::Ppc64 | Arch::Ppc64Be)
+            && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx))
             && let Definition::Section(r) = g.def
         {
             st_other |= files[r.file.index()].symbols[r.sym.index()].st_other & 0xe0;

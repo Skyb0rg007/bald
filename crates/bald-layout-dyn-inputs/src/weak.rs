@@ -11,20 +11,21 @@ pub fn direct_zero(
     kinds: &bald_layout_dyn_select::ImportFlags,
     flags: &mut [u8],
     pie: bool,
-    settle_data: bool,
+    dynamic_weak: bool,
 ) {
     imports.retain(|id| {
         let refs = kinds[id];
         if flags[id.index()] & GF_UNDEFINED_WEAK != 0
             && (if pie {
                 (refs.0 & bald_layout_dyn_select::RefFlags::WEAK_CODE_ZERO != 0)
-                    || (settle_data && !refs.direct() && !refs.got() && !refs.plt_call() && !refs.tls())
+                    || (!refs.direct() && !refs.got() && !refs.plt_call() && !refs.tls())
             } else {
                 refs.direct() || refs.0 & bald_layout_dyn_select::RefFlags::WEAK_CODE_ZERO != 0
             })
         {
             flags[id.index()] = GF_UNDEFINED_WEAK;
-            false
+            // Explicit publication does not make a data-only pointer dynamic.
+            pie && dynamic_weak
         } else {
             true
         }

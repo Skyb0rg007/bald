@@ -307,6 +307,10 @@ pub fn retain_shared(
     let live = selection.as_ref().map(|s| s.live.clone()).unwrap_or_else(|| vec![true; raw.len()]);
     let mut scan = selection.as_mut().and_then(|s| s.catalog.take()).and_then(|c| c.fresh_scan(raw));
     let keys = storage.name_hash().keys();
+    if !roots.wrap.is_empty() {
+        let renames = bald_resolve_types::wrap_rename::build_wrap_rename(storage, roots.wrap);
+        bald_resolve_extract_demand::DemandScan::with_renames(&mut scan, keys, &renames);
+    }
     bald_lto_rescan::omit_root_ir_references(keys, raw, roots, &libraries, &live, &mut scan);
     bald_resolve_extract_worklist::held::rooted_ir_libraries((keys, raw, None), roots, &libraries, &live, &mut scan);
     let versioned = libraries.iter().any(|&i| matches!(&raw[i], RawInput::Dso(dso) if dso.has_version_definitions));

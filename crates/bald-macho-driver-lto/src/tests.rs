@@ -40,7 +40,7 @@ fn forced_category_precedes_lazy_members_only_in_its_archive() {
             select_lto_members::<true, _>(
                 &symbols,
                 &[((0, 0), 0), ((category_archive, 1), 1)],
-                &[false, true],
+                &[0, 1],
                 &providers,
                 &mut live,
             ),

@@ -1,3 +1,4 @@
+pub mod lto;
 use anyhow::Result;
 use bald_input_archive as archive;
 use bald_input_load::InputContext;
@@ -278,7 +279,7 @@ pub fn load_archive<'link>(
             }
         }
     }))?;
-    let (forced, members) = if whole_archive || objc_load {
+    let (mut forced, members) = if whole_archive || objc_load {
         let mut forced = Vec::new();
         let mut members = Vec::new();
         for member in parsed {
@@ -293,6 +294,9 @@ pub fn load_archive<'link>(
     } else {
         (Vec::new(), parsed)
     };
+    if objc_load && !whole_archive {
+        forced.sort_by_key(|object| !has_objc_class(object));
+    }
     if !bitcode.is_empty() {
         return Ok(LoadedInput::ArchiveBitcode { source_order, forced, members, bitcode, whole: whole_archive });
     }
@@ -308,11 +312,14 @@ pub fn load_archive<'link>(
 /// -ObjC extracts class and category definitions, and Swift code (any
 /// `__TEXT,__swift*` section), as ld64 and lld do. Selector strings, image
 /// info and CFStrings alone do not define either and must remain lazy.
-fn has_objc_definitions(object: &macho_input::MachoObject<'_>) -> bool {
+fn has_objc_class(object: &macho_input::MachoObject<'_>) -> bool {
     object
         .symbols
         .iter()
         .any(|symbol| symbol.is_defined_sect() && object.sym_name(symbol).starts_with(b"_OBJC_CLASS_$_"))
+}
+fn has_objc_definitions(object: &macho_input::MachoObject<'_>) -> bool {
+    has_objc_class(object)
         || object.sections.iter().any(|section| {
             matches!(section.sectname.as_str(), "__objc_classlist" | "__objc_catlist")
                 || (section.segname == "__TEXT" && section.sectname.starts_with("__swift"))

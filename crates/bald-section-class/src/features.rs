@@ -405,6 +405,15 @@ impl NameFlags {
     pub fn new(gnu: bool) -> Self {
         Self(u8::from(gnu))
     }
+    /// GNU GC exempts direct non-ELF inputs; this provenance is not emitted
+    /// into an ELF partial link's section flags.
+    pub fn with_binary_root(mut self, root: bool) -> Self {
+        self.0 |= u8::from(root) << 1;
+        self
+    }
+    pub fn binary_root(self) -> bool {
+        self.0 & 2 != 0
+    }
     pub fn with_gcc_ir(mut self, present: bool) -> Self {
         self.0 |= u8::from(present) << 7;
         self
