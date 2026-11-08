@@ -6473,6 +6473,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
+ "bald-script-empty-policy",
  "bald-script-relro-types",
  "bald-script-sections",
 ]
@@ -7462,9 +7463,12 @@ version = "1.0.0"
 dependencies = [
  "bald-args-diagnostics",
  "bald-elf-reports",
+ "bald-elf-types",
  "bald-input-origin",
  "bald-input-storage",
  "bald-input-types",
+ "bald-lto-abi",
+ "bald-lto-resolution",
  "bald-resolve-extract-types",
  "bald-resolve-scan-order",
  "rustc-hash",

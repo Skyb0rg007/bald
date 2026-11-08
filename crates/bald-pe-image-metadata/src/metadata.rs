@@ -26,6 +26,7 @@ pub fn write_exports(
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
     image_base: u64,
+    export_timestamp: Option<u32>,
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<[u64; 2]> {
     let (Some(section_index), Some(plan)) = (prepared.edata_idx, &prepared.edata_plan) else {
@@ -94,6 +95,9 @@ pub fn write_exports(
         .map_err(|e| int_context(e, "PE export file offset exceeds usize"))?;
     let end = at.checked_add(bytes.len()).context("PE export output range overflows usize")?;
     file.get_mut(at..end).context("PE export output range exceeds the image")?.copy_from_slice(&bytes);
+    if let Some(timestamp) = export_timestamp {
+        file[at + 4..at + 8].copy_from_slice(&timestamp.to_le_bytes());
+    }
     Ok([section.rva + prepared.edata_offset, plan.size])
 }
 

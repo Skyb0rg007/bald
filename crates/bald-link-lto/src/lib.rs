@@ -7,12 +7,13 @@ use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
 use bald_link_lto_generated::{LibraryOptions, integrate_generated};
-use bald_link_lto_plugin::generated::{Metadata, Objects, version_definitions as claimed_versions};
+use bald_link_lto_plugin::generated::{Metadata, Objects};
 use bald_link_lto_plugin::runtime::ArchiveSelection;
 use bald_link_lto_plugin::{BackendShape, PluginOptions, PluginSetup, Plugins, finish_plugin, load_plugins};
 use bald_lto::GeneratedInputs;
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
 use bald_lto_comdat::Selection;
+use bald_lto_extraction_history::versions::version_definitions as claimed_versions;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references};
 use bald_lto_symbols::references::{dso_references, script_symbols};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -372,7 +373,7 @@ pub fn run<'link: 'options, 'options>(
         plugin_wrap.sort_unstable();
         plugin_wrap.dedup();
     }
-    let (opaque, mixed) = summaries::facts(&raw);
+    let (opaque, mixed) = bald_lto_symbols::opaque_inputs(&raw);
     if mixed
         && !opaque
         && !options.symbols.extraction.ld_lld
@@ -726,6 +727,7 @@ pub fn run<'link: 'options, 'options>(
     )?;
     if library_rescan.is_some() {
         lto_undefined.extend(bald_lto_rescan::weak_member_references(&out, native.rescan_weak.as_deref()));
+
     }
     drop(temporary_directory);
     Ok(RunOutput {
@@ -743,7 +745,7 @@ pub fn run<'link: 'options, 'options>(
                 script_symbols: script_symbols(
                     &claimed,
                     options.symbols.extraction.expressions,
-                    (selection.as_ref().and_then(|s| s.script_positions.as_deref()), &native.redefined),
+                    selection.as_ref().and_then(|s| s.script_positions.as_deref()),
                 ),
                 ir,
                 library_rescan: library_rescan.map(|at| at + held),

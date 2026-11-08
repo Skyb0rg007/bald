@@ -322,6 +322,45 @@ pub fn adjusted(
         restore_simple_command_definitions(&mut elf);
         wrap_args = Some(elf);
     }
+    if !lto_definitions.is_empty()
+        && let Some(script) = &args.elf.script.script_sections
+    {
+        let overridden: FxHashSet<_> = if args.elf.linking.ld_lld {
+            FxHashSet::default()
+        } else {
+            args.elf
+                .dynamic
+                .defsyms
+                .iter()
+                .map(|(n, _)| n.as_bytes())
+                .chain(args.elf.dynamic.defsym_aliases.iter().map(|(n, _)| n.as_bytes()))
+                .chain(script.effective_assignments().filter(|a| !a.provide).map(|a| a.name.as_bytes()))
+                .collect()
+        };
+        let definitions: FxHashSet<_> = lto_definitions
+            .iter()
+            .copied()
+            .filter(|name| args.elf.linking.ld_lld || overridden.contains(name))
+            .collect();
+        if script.effective_assignments().any(|a| a.provide && definitions.contains(a.name.as_bytes())) {
+            let elf = wrap_args.get_or_insert_with(|| args.elf.clone());
+            let script = std::sync::Arc::make_mut(elf.script.script_sections.as_mut().unwrap());
+            script.edit_commands(|commands| {
+                commands.retain(|command| {
+                    !matches!(command, bald_script_sections::Command::Assign(a)
+                    if a.provide && definitions.contains(a.name.as_bytes()))
+                });
+                for command in commands {
+                    if let bald_script_sections::Command::Output(output) = command {
+                        output.body.retain(|command| {
+                            !matches!(command, bald_script_sections::SecCommand::Assign(a)
+                            if a.provide && definitions.contains(a.name.as_bytes()))
+                        });
+                    }
+                }
+            });
+        }
+    }
     if !args.elf.linking.ld_lld
         && early_defined
             .is_some_and(|facts| facts.iter().any(|f| f.kind == bald_script_early::FactKind::Provide && f.value))
@@ -346,30 +385,6 @@ pub fn adjusted(
                             }
                         }
                         bald_script_sections::Command::Discard(_) | bald_script_sections::Command::Assert(..) => {}
-                    }
-                }
-            });
-        }
-    }
-    if args.elf.linking.ld_lld
-        && !lto_definitions.is_empty()
-        && let Some(script) = &args.elf.script.script_sections
-    {
-        let definitions: FxHashSet<_> = lto_definitions.iter().copied().collect();
-        if script.effective_assignments().any(|a| a.provide && definitions.contains(a.name.as_bytes())) {
-            let elf = wrap_args.get_or_insert_with(|| args.elf.clone());
-            let script = std::sync::Arc::make_mut(elf.script.script_sections.as_mut().unwrap());
-            script.edit_commands(|commands| {
-                commands.retain(|command| {
-                    !matches!(command, bald_script_sections::Command::Assign(a)
-                    if a.provide && definitions.contains(a.name.as_bytes()))
-                });
-                for command in commands {
-                    if let bald_script_sections::Command::Output(output) = command {
-                        output.body.retain(|command| {
-                            !matches!(command, bald_script_sections::SecCommand::Assign(a)
-                            if a.provide && definitions.contains(a.name.as_bytes()))
-                        });
                     }
                 }
             });
