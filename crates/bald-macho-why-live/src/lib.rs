@@ -13,43 +13,53 @@ pub fn report(objects: &[MachoObject], live: &LiveSections, wanted: &[String]) -
     // A chain cannot be longer than there are atoms; the bound guards
     // against a cycle in a malformed parent table.
     let atoms: usize = objects.iter().map(|object| object.sections.len()).sum();
-    for name in wanted {
-        let Some(mut atom) = definition(objects, live, name.as_bytes()) else {
-            continue;
-        };
-        let mut depth = 0;
-        loop {
-            let object = &objects[atom.object().index()];
-            let label = atom_name(object, atom).unwrap_or(name.as_bytes());
-            text.push_str(&format!(
-                "{:indent$}{} from {}\n",
-                "",
-                String::from_utf8_lossy(label),
-                display_path(&object.name),
-                indent = depth * 2
-            ));
-            depth += 1;
-            match live.parent(atom) {
-                Some(parent) if depth <= atoms => atom = parent,
-                _ => break,
+    // Each `-why_live` value is a glob, as in LLD's `SymbolPatterns`; every
+    // live symbol it matches is reported once, in pattern then input order.
+    let mut reported = std::collections::HashSet::new();
+    for pattern in wanted {
+        for (mut atom, name) in definitions(objects, live, pattern.as_bytes()) {
+            if !reported.insert(name) {
+                continue;
+            }
+            let mut depth = 0;
+            loop {
+                let object = &objects[atom.object().index()];
+                let label = atom_name(object, atom).unwrap_or(name);
+                text.push_str(&format!(
+                    "{:indent$}{} from {}\n",
+                    "",
+                    String::from_utf8_lossy(label),
+                    display_path(&object.name),
+                    indent = depth * 2
+                ));
+                depth += 1;
+                match live.parent(atom) {
+                    Some(parent) if depth <= atoms => atom = parent,
+                    _ => break,
+                }
             }
         }
     }
     text
 }
 
-/// The live atom an external symbol `name` is defined in.
-fn definition(objects: &[MachoObject], live: &LiveSections, name: &[u8]) -> Option<AtomId> {
-    objects.iter().enumerate().find_map(|(object_index, object)| {
-        (object.symbols.iter().enumerate()).find_map(|(index, symbol)| {
+/// The live atoms of the external symbols `pattern` matches, with their names.
+fn definitions<'a>(objects: &'a [MachoObject], live: &LiveSections, pattern: &[u8]) -> Vec<(AtomId, &'a [u8])> {
+    let mut found = Vec::new();
+    for (object_index, object) in objects.iter().enumerate() {
+        for (index, symbol) in object.symbols.iter().enumerate() {
             let defined = !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect();
-            if !defined || object.sym_name(symbol) != name {
-                return None;
+            let name = object.sym_name(symbol);
+            if !defined || !(name == pattern || bald_symbol_pattern::matches_glob_bytes(pattern, name)) {
+                continue;
             }
             let atom = AtomId::from_indices_unchecked(object_index, object.sym_sect[index].index());
-            live.get(atom).unwrap_or(false).then_some(atom)
-        })
-    })
+            if live.get(atom).unwrap_or(false) {
+                found.push((atom, name));
+            }
+        }
+    }
+    found
 }
 
 /// The name an atom is known by: its first external symbol, else its first

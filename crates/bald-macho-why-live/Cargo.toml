@@ -11,6 +11,10 @@ edition.workspace = true
 bald-macho-live-state = { path = "../bald-macho-live-state" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -9435,6 +9435,8 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-live-state",
+ "bald-symbol-pattern",
+ "tempfile",
 ]
 
 [[package]]
