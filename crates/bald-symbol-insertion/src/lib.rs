@@ -2,6 +2,7 @@
 use bald_input_types::{FileRef, GlobalId, GsymMeta};
 use bald_symbol_insertion_names::{DEMANDED, Insertion, Insertions, LOADS, NAMES_PER_PART, Name, Part, kind};
 use rustc_hash::FxHashMap;
+pub mod aliases;
 mod epochs;
 /// An inserted name's input position and kind: what the replay reads.
 // Object names are inserted as a whole before resolving their undefineds.
@@ -52,7 +53,7 @@ pub fn plan<'m, 'a>(
     roots: impl Iterator<Item = &'a [u8]>,
 ) -> RankPlan<'m, 'a> {
     use rayon::prelude::*;
-    let Insertions { names, parts } = insertions;
+    let Insertions { names, parts, .. } = insertions;
     let globals = resolution.globals.len();
     let id = |name: &[u8]| resolution.lookup_idx(name).map_or(NONE, |id| id.index() as u32);
     // Parse-time hashes, when a name has them, spare rehashing millions of

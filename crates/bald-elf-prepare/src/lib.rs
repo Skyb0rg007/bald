@@ -74,14 +74,16 @@ pub fn prepare_link_expanded<'link>(
     bald_elf_provide_facts::positional::explicit(args, input_positions, raw.len(), &mut provides);
     let mut expression_plan = bald_elf_expression_demand::plan(args, input_positions, raw.len());
     let (extract_only, entry_root) = extraction_roots(args);
-    // lld's insertion ranks order IRELATIVE, which an ifunc resolver can
-    // observe; other tables only follow them cosmetically, so a link that
-    // defines no ifunc keeps input order and skips the ranking
-    // (docs/output-order-policy.md). Bitcode hides symbol types: keep it.
     let ranks_observable = input_context.storage().has_ifunc_definitions()
         || raw.iter().any(|input| matches!(input, bald_input_types::RawInput::Lto(_)));
-    let lld_symbol_names = if linking.ld_lld && ranks_observable {
-        bald_symbol_insertion_names::names(input_context.storage(), &raw)
+    let archive_aliases = linking.ld_lld
+        && !args.common.strip_all
+        && raw.iter().any(|input| {
+            matches!(input, bald_input_types::RawInput::Member(member)
+            if member.meta.first().is_none_or(|row| row.flags & bald_input_types::GsymMeta::NO_FUNCTION_ALIASES == 0))
+        });
+    let mut lld_symbol_names = if linking.ld_lld && (ranks_observable || archive_aliases) {
+        bald_symbol_insertion_names::deferred::capture(input_context.storage(), &raw, !ranks_observable)
     } else {
         Default::default()
     };
@@ -327,6 +329,7 @@ pub fn prepare_link_expanded<'link>(
         lto_objects.version_definitions().iter().copied().filter(|name| provide_names.contains(name)).collect()
     };
     if let Some(metadata) = &lto_objects.metadata {
+        lld_symbol_names.complete(&metadata.insertion_symbols);
         lto_definitions.extend(
             metadata
                 .script_symbols

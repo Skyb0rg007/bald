@@ -8,8 +8,11 @@ use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUND
 use rustc_hash::FxHashMap;
 type Claim = (usize, usize, Vec<PluginSym>, String);
 #[derive(Default)]
-pub(super) struct Claims(FxHashMap<usize, Claim>);
-impl Claims {
+pub(super) struct Claims<'a>(
+    FxHashMap<usize, Claim>,
+    pub Vec<(&'a str, &'a [LazySym<'a>], &'a [bald_input_types::GsymMeta])>,
+);
+impl Claims<'_> {
     pub(super) fn take<'link>(
         &mut self,
         unit: &LtoUnit<'link>,
@@ -34,7 +37,7 @@ pub(super) fn claim<'link>(
     verbose: bool,
     lld: bool,
     index_options: &[String],
-) -> Result<Box<Claims>> {
+) -> Result<Box<Claims<'link>>> {
     let mut claims = Box::<Claims>::default();
     let mut names: FxHashMap<std::borrow::Cow<'_, str>, usize> = FxHashMap::default();
     let index_options = (lld && bald_lto_index::skipped::enabled(index_options))
@@ -83,6 +86,11 @@ pub(super) fn claim<'link>(
             } else {
                 (unit.syms, unit.meta)
             };
+            if unit.syms.is_none()
+                && let Some(syms) = syms
+            {
+                claims.1.push((unit.name, syms, meta));
+            }
             // Every occurrence needs its own cache identity, including repeated
             // paths. Borrowed rows belong to storage; teardown only drops metadata.
             let replacement = storage.with_arena(|arena| unsafe {

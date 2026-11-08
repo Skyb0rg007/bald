@@ -25,7 +25,7 @@ pub fn finish_link_expanded<'link>(
     prepared: PreparedLink<'link>,
 ) -> Result<()> {
     let PreparedLink {
-        lld_symbol_names,
+        mut lld_symbol_names,
         lld_member_names,
         lto_undefined,
         lto_ir,
@@ -325,6 +325,7 @@ pub fn finish_link_expanded<'link>(
     bald_elf_partial_policy::validate(args, &resolution, &undefined, arch)?;
     resolution.lazy_definitions = lazy_definitions;
     resolution.lazy_default_versions = lazy_default_versions;
+    bald_symbol_insertion::aliases::prepare(&mut lld_symbol_names, &files, &resolution, input_context.storage());
     let rank_plan = (args.elf.linking.ld_lld && !lld_symbol_names.parts.is_empty()).then(|| {
         bald_symbol_insertion::plan(
             &resolution,
@@ -936,8 +937,7 @@ pub fn finish_link_expanded<'link>(
     }
     Ok(())
 }
-/// Write the selected native-only inputs using the same partial-link backend.
-/// The caller owns a temporary output path and has removed scripts and reports.
+/// Partial-link selected native inputs to a caller-owned path without scripts or reports.
 fn native_object_only<'link>(
     input: &bald_input_load::InputContext<'link>,
     args: &LinkArgs<'_, '_>,

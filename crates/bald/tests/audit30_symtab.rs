@@ -136,6 +136,25 @@ fn lld_archive_members_keep_lazy_insertion_order_for_alias_symbolization() {
     assert_eq!(results[0].0, names, "LLD 23 behaviour changed");
     assert_eq!(results[0].1, "_IO_pub", "LLD 23 behaviour changed");
     assert_eq!(results[1], results[0], "(.symtab alias order, llvm-symbolizer name): bald vs LLD 23");
+    for extra in [
+        vec!["main.o", "-Wl,--start-group", "lib.a", "-Wl,--end-group"],
+        vec!["main.o", "-Wl,--start-lib", "m1.o", "m2.o", "-Wl,--end-lib"],
+        vec!["main.o", "-Wl,--start-lib", "m2.o", "m1.o", "-Wl,--end-lib"],
+    ] {
+        let results = link_and_symbolize(dir, &extra, &names);
+        assert_eq!(results[1], results[0], "{extra:?}");
+    }
+    for threads in ["-Wl,--threads=1", "-Wl,--threads=4", "-Wl,--threads=8"] {
+        let results = link_and_symbolize(dir, &["main.o", "lib.a", threads], &names);
+        assert_eq!(results[1], results[0]);
+        let bytes = std::fs::read(dir.join("bald")).unwrap();
+        let baseline = dir.join("deterministic");
+        if baseline.exists() {
+            assert_eq!(bytes, std::fs::read(&baseline).unwrap());
+        } else {
+            std::fs::write(baseline, bytes).unwrap();
+        }
+    }
 }
 
 /// Severity: wrong-output. Input: compiler-generated (clang -O1 -flto=thin C
@@ -182,6 +201,25 @@ fn lld_thin_lto_symtab_keeps_bitcode_insertion_order_for_alias_symbolization() {
     assert_eq!(results[0].0, ["api", "alias_z", "impl", "alias_a"], "LLD 23 behaviour changed");
     assert_eq!(results[0].1, "alias_a", "LLD 23 behaviour changed");
     assert_eq!(results[1], results[0], "(.symtab alias order, llvm-symbolizer name): bald vs LLD 23");
+    let reversed = link_and_symbolize(dir, &["-shared", "lb.o", "la.o"], &names);
+    assert_eq!(reversed[1], reversed[0]);
+    for name in ["la", "lb"] {
+        let path = dir.join(format!("{name}.o"));
+        let bytes = std::fs::read(&path).unwrap();
+        let stripped =
+            bald_llvm_irsymtab::bitstream::without_symbol_tables(&bytes).unwrap().expect("serialized tables");
+        std::fs::write(path, stripped).unwrap();
+    }
+    let mut previous = None;
+    for threads in ["-Wl,--threads=1", "-Wl,--threads=4", "-Wl,--threads=8"] {
+        let results = link_and_symbolize(dir, &["-shared", "la.o", "lb.o", threads], &names);
+        assert_eq!(results[1], results[0]);
+        let bytes = std::fs::read(dir.join("bald")).unwrap();
+        if let Some(previous) = &previous {
+            assert_eq!(&bytes, previous);
+        }
+        previous = Some(bytes);
+    }
 }
 
 fn dynamic_symbol_names(file: &Path) -> Vec<String> {

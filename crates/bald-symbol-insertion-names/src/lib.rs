@@ -1,5 +1,6 @@
 //! The names lld inserts into its symbol table, collected at parse time
 //! before extraction and wrapping rewrite file maps.
+pub mod deferred;
 use bald_dynamic::DsoRefKind;
 use bald_input_types::{FileRef, GsymMeta, LazySym, RawInput};
 use rustc_hash::FxHashSet;
@@ -48,6 +49,8 @@ pub type Name<'a> = (u32, &'a [u8], Insertion, Option<&'a GsymMeta>);
 pub struct Insertions<'a> {
     pub names: Vec<Name<'a>>,
     pub parts: Vec<Part<'a>>,
+    pub alias_only: bool,
+    deferred: Vec<deferred::Source<'a>>,
 }
 
 #[derive(Clone)]
@@ -89,7 +92,7 @@ impl<'a> Insertions<'a> {
     pub fn from_names(names: Vec<Name<'a>>) -> Self {
         let mut parts = Vec::new();
         push_names(&mut parts, 0..names.len(), 0);
-        Self { names, parts }
+        Self { names, parts, ..Default::default() }
     }
 }
 
@@ -145,7 +148,7 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
                 RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
             })
             .collect();
-        return Insertions { names: Vec::new(), parts };
+        return Insertions { names: Vec::new(), parts, ..Default::default() };
     }
     // Count each other input's names first, then write them straight into
     // its own slice of the result, in parallel. Indexed archives, few and
@@ -255,5 +258,5 @@ pub fn names<'a>(storage: &'a bald_input_storage::LinkStorage, raw: &[RawInput<'
     // SAFETY: every slot partitions `out`'s first `total` elements and was
     // fully written, as each assertion above checked.
     unsafe { out.set_len(total) };
-    Insertions { names: out, parts }
+    Insertions { names: out, parts, ..Default::default() }
 }

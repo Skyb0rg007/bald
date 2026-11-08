@@ -470,6 +470,8 @@ fn scan_member_impl<'link>(
                 )
             }
         });
+        let mut previous_function_section = None;
+        let mut no_aliases = true;
         for (gi, symbol) in symtab.globals().enumerate() {
             let st_name = symbol.name_offset();
             if st_name as usize >= strtab.len() {
@@ -516,6 +518,10 @@ fn scan_member_impl<'link>(
                 index if index >= SHN_LORESERVE => usize::MAX,
                 index => usize::from(index),
             };
+            if !undefined && st_info & 15 == bald_elf_types::STT_FUNC {
+                no_aliases &= previous_function_section.is_none_or(|previous| previous < section);
+                previous_function_section = Some(section);
+            }
             if binding == STB_WEAK
                 && !undefined
                 && view.section(section).is_some_and(|section| section.flags() & SHF_GROUP != 0)
@@ -550,6 +556,12 @@ fn scan_member_impl<'link>(
                 };
                 row.flags |= default_version_flag(true, name);
             }
+        }
+        if no_aliases
+            && !lto
+            && let Some(first) = globals.first_mut()
+        {
+            first.flags |= GsymMeta::NO_FUNCTION_ALIASES;
         }
         if plain
             && !lto

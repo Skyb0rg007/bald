@@ -34,6 +34,8 @@ across runs and between 16 and 4 threads, as is bald's today.
      as `audit13_symrank.rs` shows, so the order needs a documented rule even
      where it no longer comes from LLD's insertion ranks;
    - symbol interposition and lookup order;
+   - same-address, same-sized function alias order in `.symtab`, which chooses
+     the name llvm-symbolizer prints in crash and sanitizer reports;
    - section placement order within output sections. It sets code locality, and
      `--symbol-ordering-file`, `--call-graph-ordering-file`, linker scripts and
      `SHF_LINK_ORDER` refine it.
@@ -85,11 +87,16 @@ Each step lands separately, with its determinism test and a measurement.
 
 - **Symbol-table insertion order (step 2, 2026-11-08).** In the `ld.lld`
   personality, lld's insertion ranks are computed only when an input defines
-  a global ifunc, or when a link has LTO inputs, whose bitcode hides symbol
+  a global ifunc, when archive function aliases need lazy insertion order for
+  symbolization, or when a link has LTO inputs, whose bitcode hides symbol
   types. IRELATIVE order follows those ranks, and a resolver that calls
   another ifunc depends on it (`audit13_symrank.rs`: the wrong order prints
   wrong results or crashes). Every other link orders `.dynsym`, PLT and
-  import slots by input order, as the GNU personality always has.
+  import slots by input order, as the GNU personality always has. Native
+  summaries certify distinct function sections during their existing scan;
+  archive catalogs stay borrowed until a selected alias group requires replay.
+  LTO retains original bitcode symbols, including undefined references, across
+  code generation and summary reconstruction.
   `output_order_policy.rs` checks that the output is identical at every
   thread count; `bald-elf-equiv` finds the README release links equivalent
   to the previous output. Chrome debug -5.3%, Chrome release -4.7%,

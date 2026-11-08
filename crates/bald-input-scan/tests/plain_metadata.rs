@@ -62,7 +62,10 @@ fn plain_certificate_is_an_independent_first_row_bit() {
     let storage = LinkStorage::new();
     let scan = scan_member_retained(&storage, "plain.o", &bytes).unwrap();
     assert!(matches!(scan.symbols, [LazySym::StrongDef(b"f")]));
-    assert_eq!(scan.metadata[0].flags, GsymMeta::NON_DATA_DEFINITION | GsymMeta::PLAIN_NATIVE_MEMBER);
+    assert_eq!(
+        scan.metadata[0].flags,
+        GsymMeta::NON_DATA_DEFINITION | GsymMeta::PLAIN_NATIVE_MEMBER | GsymMeta::NO_FUNCTION_ALIASES
+    );
     assert_eq!(size_of::<GsymMeta>(), 24);
     let semantic = GsymMeta::DEFAULT_VERSION
         | GsymMeta::LOCAL_REFERENCE
@@ -89,6 +92,7 @@ fn only_the_first_of_multiple_global_rows_carries_the_certificate() {
     assert_eq!(scan.metadata.len(), 2);
     assert_ne!(scan.metadata[0].flags & GsymMeta::PLAIN_NATIVE_MEMBER, 0);
     assert_eq!(scan.metadata[1].flags, GsymMeta::NON_DATA_DEFINITION);
+    assert_eq!(scan.metadata[0].flags & GsymMeta::NO_FUNCTION_ALIASES, 0, "same-section aliases need inspection");
 }
 
 #[test]
@@ -200,7 +204,7 @@ fn inspect(bytes: &[u8], check: impl FnOnce(&bald_input_cache_format::Loaded<'_>
 
 #[test]
 fn marked_and_older_unmarked_rows_round_trip_and_all_bits_are_sealed() {
-    for flag in [0, 64, GsymMeta::PLAIN_NATIVE_MEMBER] {
+    for flag in [0, 64, GsymMeta::PLAIN_NATIVE_MEMBER, GsymMeta::NO_FUNCTION_ALIASES] {
         let row = GsymMeta { len: 1, flags: flag | GsymMeta::NON_DATA_DEFINITION, h: 7, c: 11 };
         let (bytes, at) = cache_image(row);
         inspect(&bytes, |loaded| {

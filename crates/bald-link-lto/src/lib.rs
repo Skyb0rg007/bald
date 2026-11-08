@@ -58,6 +58,8 @@ struct ClaimedInputs<'link, 'names> {
     kept: Vec<RawInput<'link>>,
     kept_positions: Vec<usize>,
     claimed: Vec<ClaimedFile<'link>>,
+    insertion_symbols:
+        Vec<(&'link str, &'link [bald_input_types::LazySym<'link>], &'link [bald_input_types::GsymMeta])>,
     claimed_member: bool,
     excluded_symbols: ExcludedLtoSymbols,
     claimed_bytes: usize,
@@ -76,9 +78,10 @@ fn claim_inputs<'link: 'names, 'names>(
     plugins: &mut [PluginSetup<'link>],
     symbol_options: SymbolOptions<'names>,
     lto_count: usize,
-    mut reconstructed: Option<Box<summaries::Claims>>,
+    mut reconstructed: Option<Box<summaries::Claims<'link>>>,
     index_options: &[String],
 ) -> Result<ClaimedInputs<'link, 'names>> {
+    let insertion_symbols = reconstructed.as_mut().map(|claims| std::mem::take(&mut claims.1)).unwrap_or_default();
     let mut temporary_directory = None;
     let mut extract = |name: &str, data: &[u8], index: usize| -> Result<String> {
         if bald_input_file_name::path(name).is_file() {
@@ -312,6 +315,7 @@ fn claim_inputs<'link: 'names, 'names>(
         kept,
         kept_positions,
         claimed,
+        insertion_symbols,
         claimed_member,
         excluded_symbols,
         claimed_bytes,
@@ -484,6 +488,7 @@ pub fn run<'link: 'options, 'options>(
         mut kept,
         kept_positions,
         claimed,
+        insertion_symbols,
         claimed_member,
         mut excluded_symbols,
         claimed_bytes,
@@ -746,6 +751,7 @@ pub fn run<'link: 'options, 'options>(
             count: generated_count + held,
             metadata: Some(Box::new(Metadata {
                 reads,
+                insertion_symbols,
                 script_provided: selection.as_ref().and_then(|s| s.script_provided.clone()),
                 script_symbols: script_symbols(
                     &claimed,
