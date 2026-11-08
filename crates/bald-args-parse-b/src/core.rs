@@ -67,7 +67,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--verbose" => state.elf_link.verbose = true,
         // GNU ld's lexsup.c alias of --verbose, in every emulation.
         "--dll-verbose" if !state.common.lld => state.elf_link.verbose = true,
-        s if s.starts_with("--verbose=") => state.elf_link.verbose = true,
+        s if s.starts_with("--verbose=") => {
+            // lexsup.c: strtoul of the level, refusing anything left over.
+            let level = &s["--verbose=".len()..];
+            if !state.common.lld && bald_args_spelling::numbers::gnu_unsigned(level).is_none() {
+                bail!("invalid number `{level}'");
+            }
+            state.elf_link.verbose = true;
+        }
         "--gc-keep-exported" => state.elf_link.gc_keep_exported = true,
         "--ignore-unresolved-symbol" => state.elf_link.ignore_unresolved.push(next(arg)?.to_string()),
         s if s.starts_with("--ignore-unresolved-symbol=") => {

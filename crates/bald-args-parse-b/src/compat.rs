@@ -24,8 +24,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-flto-partition" | "--flto-partition" | "--fuse-ld" => {
             next(arg)?;
         }
-        s if s.starts_with("--max-cache-size=")
-            || s.starts_with("-flto")
+        s if s.starts_with("-flto")
             || s.starts_with("-fuse-ld=")
             => {}
         "--ctf-share-types" => ctf_sharing(next(arg)?)?,
@@ -53,10 +52,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // An a.out architecture name, a SunOS assertion, a small-data
         // threshold: values with nothing to act on here, consumed so the
         // flag does not eat an input file.
-        "-A" | "--architecture" | "-assert" | "-G" | "--gpsize" => {
+        "-A" | "--architecture" | "-assert" => {
             next(arg)?;
         }
-        s if (s.starts_with("-A") || s.starts_with("-G")) && s.len() > 2 => {}
+        // lexsup.c reads -G with strtoul and refuses anything left over.
+        "-G" | "--gpsize" => gpsize(next(arg)?)?,
+        s if s.starts_with("--gpsize=") => gpsize(&s["--gpsize=".len()..])?,
+        s if s.starts_with("-G") && s.len() > 2 => gpsize(&s[2..])?,
+        s if s.starts_with("-A") && s.len() > 2 => {}
         // GNU ld's default search path, which replaces an earlier one.
         "-Y" => input.default_dirlist = Some(next(arg)?.to_string()),
         s if s.starts_with("-Y") && s.len() > 2 => input.default_dirlist = Some(s[2..].to_string()),
@@ -92,6 +95,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 fn ctf_sharing(method: &str) -> Result<()> {
     if method != "share-unconflicted" {
         bail!("--ctf-share-types={method} is not implemented: supported method is share-unconflicted");
+    }
+    Ok(())
+}
+fn gpsize(value: &str) -> Result<()> {
+    if bald_args_spelling::numbers::gnu_unsigned(value).is_none() {
+        bail!("invalid number `{value}'");
     }
     Ok(())
 }

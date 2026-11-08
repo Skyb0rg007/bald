@@ -51,10 +51,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 return Err(literal("--hash-size needs a numeric argument"));
             }
         }
-        "--max-cache-size" => {
-            next(arg)?;
-        }
-        s if s.starts_with("--max-cache-size=") => {}
+        "--max-cache-size" => max_cache_size(next(arg)?)?,
+        s if s.starts_with("--max-cache-size=") => max_cache_size(&s["--max-cache-size=".len()..])?,
         "--remap-inputs-file" => {
             let path = next(arg)?;
             bald_args_script_files::read_positioned_remap_file(
@@ -111,4 +109,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         _ => return Ok(false),
     }
     Ok(true)
+}
+/// GNU ld only checks the size: strtoul must consume all of it.
+fn max_cache_size(value: &str) -> Result<()> {
+    if bald_args_spelling::numbers::gnu_unsigned(value).is_none() {
+        return Err(message(format!("invalid cache memory size: {value}")));
+    }
+    Ok(())
 }

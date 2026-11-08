@@ -215,3 +215,31 @@ fn a34_args_15_empty_gnu_z_numbers_are_strtoul_zero() {
     }
     assert!(parsed("ld.lld", &["-z", "max-page-size=", "a.o"]).is_err());
 }
+
+/// Severity: wrong-output (an invalid command line is accepted).
+/// Reference: GNU ld's lexsup.c (binutils 2.44) reads `-G`/`--gpsize`,
+/// `--verbose=N` and `--max-cache-size` with strtoul(…, &end, 0) and fails
+/// ("invalid number", "invalid cache memory size") when anything is left
+/// over: `ld -G8x a.o`, `ld --gpsize=x a.o`, `ld --verbose=x a.o` and
+/// `ld --max-cache-size=10k a.o` all fail (GNU ld 2.42).
+/// Repro: bald links each of them, ignoring the value.
+/// Offender: bald-args-parse-b/src/compat.rs (`-G`), core.rs
+/// (`--verbose=`) and layout.rs (`--max-cache-size`) consume the value
+/// without the strtoul check.
+#[test]
+fn a34_args_16_ignored_numeric_values_are_still_validated() {
+    for argv in [
+        &["-G8x", "a.o"][..],
+        &["-G=8", "a.o"],
+        &["--gpsize=x", "a.o"],
+        &["--gpsize", "x", "a.o"],
+        &["--verbose=x", "a.o"],
+        &["--max-cache-size=10k", "a.o"],
+        &["--max-cache-size", "x", "a.o"],
+    ] {
+        assert!(parsed("ld", argv).is_err(), "{argv:?}");
+    }
+    for argv in [&["-G8", "a.o"][..], &["--gpsize=0x10", "a.o"], &["--max-cache-size=100", "a.o"]] {
+        assert!(parsed("ld", argv).is_ok(), "{argv:?}");
+    }
+}
