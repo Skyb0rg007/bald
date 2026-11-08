@@ -3,7 +3,7 @@
 //! comparison of image structure and bytes.
 #![cfg(target_os = "linux")]
 
-use bald_test_support_pe::pe::{P, bald_as_lld_link, readobj, tools};
+use bald_test_support_pe::pe::{P, bald, bald_as_lld_link, readobj, tools};
 use std::path::{Path, PathBuf};
 
 /// Assemble `source` for `x86_64-pc-windows-msvc` into `<name>.obj`.
@@ -123,4 +123,43 @@ fn lld_link_discardable_custom_sections_go_last() {
     );
     let image = link(&t, "a.exe", &[&object], &[]);
     assert_eq!(section_names(&image), [".text", ".data", ".zz", ".rsrc", ".disc"]);
+}
+
+/// Severity: wrong-output (image layout, `.CRT` protection). Without `-T`,
+/// GNU ld 2.41/2.42 lays a MinGW image out by its built-in i386pep/i386pe
+/// script: `.text .data .rdata .pdata .xdata .bss .edata .idata .CRT .tls
+/// .rsrc .reloc`, with `.CRT` (the `.CRT$XC*`/`$XI*`/`$XL*` initializer and
+/// TLS-callback tables) its own writable section (0xC0000040). Bald's GNU
+/// personality uses LLD's MinGW model instead: `.rdata` and `.edata` before
+/// `.data`, `.tls` before `.bss`, and `.CRT` merged into the read-only
+/// `.rdata`. Repro: one object with `.text`, `.data`, `.rdata`, `.CRT$XCU`,
+/// `.tls`, `.edata`, `.bss`, `.rsrc`; `x86_64-w64-mingw32-ld -m i386pep`
+/// (2.41.90): `.text .data .rdata .bss .edata .idata .CRT .tls .rsrc
+/// .reloc`; bald `-m i386pep`: `.text .rdata .edata .data .tls .bss .rsrc
+/// .reloc` (i386pe the same). Offending code: the GNU personality shares
+/// lld-link's `output_order_with_text`
+/// (crates/bald-pe-write-prepare/src/synthetics.rs) and canonical `.CRT` ->
+/// `.rdata` placement (`bald_pe_write_plan::canonical`, used by
+/// crates/bald-pe-section-discovery/src/lib.rs `discover`).
+#[test]
+fn gnu_pe_builtin_layout_follows_the_default_script() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.assemble(
+        "g",
+        "x86_64-w64-windows-gnu",
+        ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.long 1\n.section .rdata,\"dr\"\n.long 2\n\
+         .section .CRT$XCU,\"dw\"\n.quad mainCRTStartup\n.section .tls,\"dw\"\n.long 5\n.section .edata,\"dr\"\n\
+         .long 0\n.bss\n.long 0\n.section .rsrc,\"dr\"\n.long 0\n",
+    );
+    let image = t.path("g.exe");
+    let output =
+        bald("mainCRTStartup", &image).env("BALD_CACHE", "0").args(["-m", "i386pep"]).arg(&object).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    // GNU ld also emits an (empty) `.idata`; only the relative order of the
+    // sections both linkers create is checked here.
+    let names: Vec<String> = section_names(&image).into_iter().filter(|name| name != ".idata").collect();
+    assert_eq!(names, [".text", ".data", ".rdata", ".bss", ".edata", ".CRT", ".tls", ".rsrc", ".reloc"]);
 }
