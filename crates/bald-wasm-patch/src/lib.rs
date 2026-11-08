@@ -446,14 +446,7 @@ impl Patcher<'_, '_> {
     ) -> Result<Vec<u8>> {
         let chunk = &self.objects[oi].data[di];
         let mut bytes = chunk.bytes.to_vec();
-        self.apply(
-            oi,
-            chunk,
-            Some(di),
-            None,
-            code_offsets,
-            Destination { bytes: &mut bytes, offsets: Some(offsets) },
-        )?;
+        self.apply(oi, chunk, Some(di), None, code_offsets, Destination { bytes: &mut bytes, offsets: Some(offsets) })?;
         Ok(bytes)
     }
 }
