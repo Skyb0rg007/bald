@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from reference_lld import reference_lld
 from script_support import require_gnu_ld
+from clang_features import clang_for
 
 
 class Audit(unittest.TestCase):
@@ -38,11 +39,14 @@ class Audit(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         return result.stdout
 
-    def obj(self, name, source, target='x86_64-linux-gnu', flags=()):
+    def obj(self, name, source, target='x86_64-linux-gnu', flags=(), compiler=None):
         path = self.root / (name + '.s')
         path.write_text(source)
         output = path.with_suffix('.o')
-        self.checked(['clang', f'--target={target}', '-c', *flags, path, '-o', output])
+        if compiler is None:
+            compiler = (clang_for(22, 'CREL assembly') if any('--crel' in flag for flag in flags)
+                        else os.environ.get('CLANG', 'clang'))
+        self.checked([compiler, f'--target={target}', '-c', *flags, path, '-o', output])
         return output
 
     def link(self, flavor, objects, flags=(), output='out', warm=False, reference=False):
