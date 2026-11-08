@@ -467,7 +467,6 @@ pub fn fold_versions<'link>(
                 && matches!(
                     globals[target.index()].def,
                     Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
-                        | Definition::LinkerDefined
                 )
             {
                 continue;
@@ -502,7 +501,7 @@ pub fn fold_versions<'link>(
                     )
                 })
                 .unwrap_or(false);
-            if default || assigned {
+            if default || explicit_names.contains(base) || lld_duplicates && assigned {
                 let source = GlobalId::from_usize_unchecked(source);
                 if let Some(reference) = globals[source.index()].strong_ref {
                     if !lld_duplicates && let StrongReference::File(file) = reference {
