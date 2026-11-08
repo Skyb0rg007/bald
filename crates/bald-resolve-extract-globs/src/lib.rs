@@ -108,19 +108,7 @@ pub fn expand_inputs_at_read<'link, T: bald_resolve_extract_types::ExtractionInp
             arrivals[member].1 = ordinal;
         }
     }
-    let (mut previous_archive, mut archive_start) = (None, 0);
     for (input_index, input) in inputs.iter().enumerate() {
-        let archive = match input.extraction_view() {
-            ExtractionView::Summary { name, lazy: true, .. } => name
-                .get(..input.archive_name_len() as usize)
-                .filter(|name| !name.is_empty())
-                .map(|name| (name, input.rank())),
-            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => None,
-        };
-        if archive.is_none() || archive != previous_archive {
-            archive_start = input_index;
-        }
-        previous_archive = archive;
         let mut visit = |name: &[u8], key| {
             if let Some(rank) = ranks.get_mut(name) {
                 *rank = (*rank).min(key);
@@ -136,7 +124,7 @@ pub fn expand_inputs_at_read<'link, T: bald_resolve_extract_types::ExtractionInp
                 for (symbol_index, symbol) in syms.iter().enumerate() {
                     match symbol {
                         LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
-                            visit(name, (archive_start, 0, input_index, symbol_index))
+                            visit(name, (input_index, 0, input_index, symbol_index))
                         }
                         LazySym::StrongUndef(name) | LazySym::WeakUndef(name) if !lazy => {
                             visit(name, (input_index, 0, 0, symbol_index))
