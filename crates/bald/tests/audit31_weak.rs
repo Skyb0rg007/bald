@@ -89,6 +89,15 @@ fn gnu_pie_dynamic_undefined_weak_still_settles_data_only_references_to_zero() {
                 .args(["-pie", "main.o", "-Wl,-z,dynamic-undefined-weak", "-o", output]),
             output,
         );
+        let symbols =
+            run_ok(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(dir.join(output)), "readelf dynsym");
+        let symbols = String::from_utf8_lossy(&symbols.stdout);
+        for name in ["hook", "wv"] {
+            assert!(
+                symbols.lines().any(|line| line.split_whitespace().last() == Some(name)),
+                "-z dynamic-undefined-weak still publishes {name}: {output}\n{symbols}"
+            );
+        }
         let run =
             Command::new(dir.join(output)).env("LD_PRELOAD", dir.join("libpre.so")).output().expect("run program");
         assert!(run.status.success(), "{output} does not run: {run:?}");

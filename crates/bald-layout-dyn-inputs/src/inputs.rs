@@ -361,7 +361,7 @@ pub fn collect(
             &import_flags,
             &mut global_flags,
             scan_options.pie,
-            scan_options.prepare.dynamic_undefined_weak != Some(true),
+            scan_options.prepare.dynamic_undefined_weak == Some(true),
         );
     }
     if scan_options.arch == bald_elf_types::Arch::Ppc32 && !scan_options.prepare.lld_exports {
