@@ -678,15 +678,8 @@ pub fn run<'link: 'options, 'options>(
         generated,
         (options.plugin.kind, report_names.as_ref().map(|names| (options.plugin.output, names))),
         options.libraries,
-        (options.symbols.wrap, &strong, &gcc_objects),
+        (options.symbols.wrap, &strong, &gcc_objects, native_preempted.as_ref()),
     )?;
-    if let Some(names) = &native_preempted {
-        bald_link_lto_generated::preemption::suppress(
-            storage,
-            &mut out[generated_at..generated_at + generated_count],
-            names,
-        )?;
-    }
     let (start, restored) = bald_link_lto_generated::pending_fat::restore(
         storage,
         &mut out,

@@ -1,9 +1,5 @@
 //! GNU keeps native definitions settled before the plugin adds backend objects.
-use anyhow::Result;
 use bald_elf_types::STB_WEAK;
-use bald_input_parse::{object_only::preserve_native_payload, parse_object};
-use bald_input_storage::LinkStorage;
-use bald_input_types::RawInput;
 use bald_lto_abi::LDPR_PREEMPTED_REG;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, Resolutions};
 use rustc_hash::FxHashSet;
@@ -28,25 +24,9 @@ pub fn native_names<'a>(
 
 /// Only generated weak copies can incorrectly override a settled native body
 /// by being placed earlier. Keep other symbols and the backend's section order.
-pub fn suppress<'link>(
-    storage: &'link LinkStorage,
-    generated: &mut [RawInput<'link>],
-    names: &FxHashSet<&[u8]>,
-) -> Result<()> {
+pub fn rewrite(data: &[u8], names: &FxHashSet<&[u8]>) -> Option<Vec<u8>> {
     if names.is_empty() {
-        return Ok(());
+        return None;
     }
-    for unit in generated {
-        let RawInput::Object(original) = unit else { continue };
-        let Some(bytes) = bald_lto_wrap::suppress_definitions(original.data, |name, binding| {
-            binding == STB_WEAK && names.contains(name)
-        }) else {
-            continue;
-        };
-        let object = parse_object(storage, original.name, storage.retain(bytes).as_slice())?;
-        preserve_native_payload(object, original);
-        object.origin = original.origin;
-        *unit = RawInput::Object(object);
-    }
-    Ok(())
+    bald_lto_wrap::suppress_definitions(data, |name, binding| binding == STB_WEAK && names.contains(name))
 }

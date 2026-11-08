@@ -27,7 +27,12 @@ pub fn integrate_generated<'link>(
     generated: GeneratedInputs,
     (output_kind, report): (OutputKind, Option<(&std::path::Path, &ReportNames)>),
     library_options: LibraryOptions<'_>,
-    (redirect_wrap, strong, gcc_objects): (&[String], &FxHashSet<&[u8]>, &FxHashSet<PathBuf>),
+    (redirect_wrap, strong, gcc_objects, native_preempted): (
+        &[String],
+        &FxHashSet<&[u8]>,
+        &FxHashSet<PathBuf>,
+        Option<&FxHashSet<&[u8]>>,
+    ),
 ) -> Result<Vec<RawInput<'link>>> {
     let GeneratedInputs { objects, libraries, library_paths: extra_paths } = generated;
     let storage = input_context.storage();
@@ -42,6 +47,12 @@ pub fn integrate_generated<'link>(
         if !strong.is_empty()
             && let Some(rewritten) = strengthen_references(data, |name| strong.contains(name))
         {
+            data = storage.retain(rewritten).as_slice();
+        }
+        if let Some(names) = native_preempted
+            && let Some(rewritten) = preemption::rewrite(data, names)
+        {
+            // Apply policy to bytes before the one generated-object parse.
             data = storage.retain(rewritten).as_slice();
         }
         let name = storage.retain(bald_input_file_name::of_path(path).into_owned()).as_str();
