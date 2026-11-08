@@ -51,6 +51,10 @@ fn output_section_type_values_follow_the_reference_tables() {
                 panic!("lld={lld}: {kind} must be accepted: {error}");
             }
         }
+        for (kind, want) in [("-1", u32::MAX), ("0x100000001", 1)] {
+            let parsed = parse_linking_for(&script(kind), None, false, lld).unwrap();
+            assert_eq!(parsed.sections.unwrap().output(b".X").unwrap().sh_type, Some(want));
+        }
     }
     assert!(parse_linking_for(&script("SHT_STRTAB"), None, false, false).is_ok(), "GNU ld accepts SHT_STRTAB");
     assert!(parse_linking_for(&script("SHT_STRTAB"), None, false, true).is_err(), "ld.lld rejects SHT_STRTAB");

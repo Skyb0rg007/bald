@@ -474,7 +474,7 @@ impl<'a> TopParser for Parser<'a> {
                     self.expect("=")?;
                     let type_start = self.pos;
                     let name = self.ident().unwrap_or_default();
-                    let value = if let Some(value) = bald_script_parse_policy::section_type(&name) {
+                    let value = if let Some(value) = bald_script_parse_policy::section_type(&name, self.st.lld) {
                         value
                     } else {
                         self.pos = type_start;

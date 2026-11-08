@@ -45,27 +45,16 @@ pub fn phdr_type(name: &str) -> Option<u32> {
     })
 }
 
-/// ELF section types accepted by the GNU output-section TYPE attribute.
-pub fn section_type(name: &str) -> Option<u32> {
+/// ELF section types accepted by the selected output-section TYPE grammar.
+pub fn section_type(name: &str, lld: bool) -> Option<u32> {
     Some(match name {
-        "SHT_NULL" => 0,
         "SHT_PROGBITS" => 1,
-        "SHT_SYMTAB" => 2,
-        "SHT_STRTAB" => 3,
-        "SHT_RELA" => 4,
-        "SHT_HASH" => 5,
-        "SHT_DYNAMIC" => 6,
+        "SHT_STRTAB" if !lld => 3,
         "SHT_NOTE" => 7,
         "SHT_NOBITS" => 8,
-        "SHT_REL" => 9,
-        "SHT_SHLIB" => 10,
-        "SHT_DYNSYM" => 11,
         "SHT_INIT_ARRAY" => 14,
         "SHT_FINI_ARRAY" => 15,
         "SHT_PREINIT_ARRAY" => 16,
-        "SHT_GROUP" => 17,
-        "SHT_SYMTAB_SHNDX" => 18,
-        "SHT_RELR" => 19,
         _ => return None,
     })
 }
