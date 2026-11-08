@@ -65,6 +65,19 @@ fn dynsym_names(image: &Path) -> Vec<String> {
     names
 }
 
+fn dynsym_address(image: &Path, name: &str) -> u64 {
+    let out = Command::new("llvm-readelf").args(["--dyn-syms", "-W"]).arg(image).output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .find_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            (fields.len() >= 8 && fields[7] == name).then(|| u64::from_str_radix(fields[1], 16).unwrap())
+        })
+        .unwrap_or_else(|| panic!("missing {name}"))
+}
+
 /// Severity: wrong-output (missing export), ld.lld mode.
 ///
 /// Reference: LLD 23 keeps a plain definition `foo` and its
@@ -155,6 +168,7 @@ fn lld_accepts_plain_foo_beside_a_different_default_version_body() {
     std::fs::write(dir.join("p.map"), "V1 {}; V2 {} V1;\n").unwrap();
     linked(&dir, "ld.lld", &["-shared", "p.o", "--version-script=p.map", "-o", "lld.so"]);
     assert_eq!(dynsym_names(&dir.join("lld.so")), ["f1", "foo@@V2"]);
+    assert_eq!(dynsym_address(&dir.join("lld.so"), "foo@@V2") + 1, dynsym_address(&dir.join("lld.so"), "f1"));
 }
 
 /// Severity: rejection (valid input refused), ld.lld mode.

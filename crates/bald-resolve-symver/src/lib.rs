@@ -354,7 +354,13 @@ pub fn fold_versions<'link>(
                             [canonical, index],
                             globals,
                             files,
-                            allow_multiple_definitions,
+                            // A plain definition assigned to V collides
+                            // with foo@@V. Other plain versions resolve
+                            // under the default's lookup key without that check.
+                            allow_multiple_definitions || !version_script.is_some_and(|script| {
+                                matches!(script.classify(alias), Some(bald_version_script::ExportVersion::Node(node))
+                                        if script.nodes[node].name().is_some_and(|bound| &bound[..] == &name[at + 2..]))
+                            }),
                             (lld_duplicates, duplicate_warnings),
                             errors,
                         );
