@@ -136,7 +136,13 @@ pub fn rooted_ir_libraries<'link, T: ExtractionInput<'link>>(
             ExtractionView::Dso(_) => {}
         }
     }
-    candidates.retain(|(name, _)| undefined.contains(name));
+    candidates.retain(|(name, _)| {
+        undefined.contains(name)
+            && !files.iter().any(|file| {
+                matches!(file.extraction_view(),
+            ExtractionView::Dso(dso) if !dso.as_needed && dso.definition(name).is_some())
+            })
+    });
     if candidates.is_empty() {
         return;
     }
@@ -151,7 +157,7 @@ pub fn rooted_ir_libraries<'link, T: ExtractionInput<'link>>(
     }
 }
 
-/// A command root beside IR demand does not bind to a DSO retained only by IR.
+/// Command roots bind only when another demand independently retains the library.
 /// Native first-read keepers still make that DSO an ordinary binding provider.
 pub fn command_ir_roots<'link, T: ExtractionInput<'link>>(
     (keys, files, seeds, live): (&NameHashKeys, &[T], &[bald_resolve_extract_seeds::FileSeed<'link, '_>], &[bool]),
@@ -186,6 +192,7 @@ pub fn command_ir_roots<'link, T: ExtractionInput<'link>>(
     {
         return;
     }
+    let mut root_names = FxHashSet::default();
     let providers: Vec<_> = files
         .iter()
         .enumerate()
@@ -194,9 +201,12 @@ pub fn command_ir_roots<'link, T: ExtractionInput<'link>>(
             let names: FxHashSet<_> = dso
                 .defs
                 .keys()
-                .filter_map(|name| lazy.entry_by_name(keys, name))
-                .map(|entry| entry.key())
-                .filter(|key| roots.contains(key))
+                .filter_map(|name| {
+                    lazy.entry_by_name(keys, name).filter(|entry| roots.contains(&entry.key())).map(|entry| {
+                        root_names.insert(*name);
+                        entry.key()
+                    })
+                })
                 .collect();
             (!names.is_empty()).then_some((input, dso.as_needed, names))
         })
@@ -208,7 +218,9 @@ pub fn command_ir_roots<'link, T: ExtractionInput<'link>>(
     let mut native_scan = scan.clone();
     bald_resolve_extract_demand::first_read_libraries(keys, files, &libraries, live, &mut native_scan);
     if let Some(scan) = &mut native_scan {
-        scan.omit_ir_references();
+        for name in root_names {
+            scan.omit_ir_reference(keys, name);
+        }
     }
     let kept = bald_resolve_extract_demand::first_read_libraries(keys, files, &libraries, live, &mut native_scan);
     for root in queue {

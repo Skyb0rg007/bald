@@ -51,8 +51,7 @@ pub fn first_read_libraries<'link, T: ExtractionInput<'link>>(
     demand.evaluate(libraries, Some(cache));
     libraries.iter().map(|library| demand.known.get(library).copied().unwrap_or(false)).collect()
 }
-/// Reuse prior first-read proofs in a live input set without COMMON symbols.
-/// Publish them only on explicit queries; hidden, current and future inputs are ignored.
+/// Reuse prior first-read proofs in a live input set without COMMON symbols. Publish them only on explicit queries; hidden, current and future inputs are ignored.
 pub fn at_read_with_kept<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,
     files: &[T],
@@ -158,9 +157,13 @@ impl DemandCatalog {
     }
 }
 impl DemandScan {
-    /// Query native binding guarantees without discarding original IR definitions.
-    pub fn omit_ir_references(&mut self) {
-        Arc::make_mut(&mut self.seen).plugin_reference.clear();
+    /// Query independent demand without discarding definitions or unrelated IR references.
+    pub fn omit_ir_reference(&mut self, keys: &NameHashKeys, name: &[u8]) {
+        if let Some(slot) = self.interest.names.find(name_confirm(keys, name), name.len())
+            && let Some(at) = Arc::make_mut(&mut self.seen).plugin_reference.get_mut(slot)
+        {
+            *at = usize::MAX;
+        }
     }
     pub fn root_ir_reference(&mut self, keys: &NameHashKeys, name: &[u8], library: usize) {
         if let Some(slot) = self.interest.names.find(name_confirm(keys, name), name.len()) {
