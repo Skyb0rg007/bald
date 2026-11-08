@@ -44,3 +44,22 @@ fn lld_phdr_type_names_follow_lld() {
         "GNU ld accepts PT_GNU_PROPERTY"
     );
 }
+
+/// Severity: wrong-output (same root cause as above: `phdr_type` is not
+/// LLD's `readPhdrType`).
+/// Rule: LLD reads a numeric segment type with its script `parseInt`
+/// (`0x` hex, `h`/`H` hex suffix, `K`/`M` multipliers, decimal; no sign) and
+/// truncates it to 32 bits. ld.lld 23 links `PHDRS { p 4h; }` (PT_NOTE),
+/// `p 1K` (type 0x400) and `p 4294967297` (PT_LOAD), and rejects `p +4`.
+/// Repro: bald as ld.lld rejects the first three ("unknown segment type")
+/// and accepts `+4` (Rust's `from_str_radix` takes a leading `+`).
+/// Offender: `bald-script-parse-policy/src/lib.rs` `phdr_type` numeric arm.
+#[test]
+fn lld_phdr_numeric_types_use_lld_integers() {
+    for kind in ["4h", "4H", "1K", "4294967297"] {
+        if let Err(error) = parse_linking_for(&script(kind), None, false, true) {
+            panic!("ld.lld accepts {kind}: {error}");
+        }
+    }
+    assert!(parse_linking_for(&script("+4"), None, false, true).is_err(), "ld.lld rejects +4");
+}
