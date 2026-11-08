@@ -200,7 +200,9 @@ class RemainingX(unittest.TestCase):
             if version == 1:
                 self.assertIn('patch-link:', linked.stderr)
             elif version == 2:
-                self.assertIn('must keep its place in its table', linked.stderr)
+                self.assertIn('ordered group spans output sections', linked.stderr)
+                self.assertIn('incremental patch declined:', linked.stderr)
+                self.assertNotIn('patch-link:', linked.stderr)
             self.assertIn('null-link:', self.run_tool(arguments).stderr)
             result = json.loads(self.run_tool(['uv', 'run', '--managed-python', '--script', emulator,
                                                self.root / 'out', '--json']).stdout)
