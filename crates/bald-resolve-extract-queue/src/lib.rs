@@ -109,11 +109,22 @@ impl<'table> QueueEntry<'table> {
         self.member.unwrap_or(self.fallback).index()
     }
 
+    /// LLD common upgrades follow the regular COMMON even when a DSO
+    /// supplies the name; ordinary references still see shared definitions.
+    #[inline]
+    pub fn definition_state(&self, lazy: &LazyTable) -> Definition {
+        if self.local || self.upgrade_common && lazy.order().is_lld() {
+            self.entry.regular_state(lazy)
+        } else {
+            self.entry.definition_state(lazy)
+        }
+    }
+
     /// Whether a reference read after its provider's archive needs nothing
     /// more: a definition raised since settles it.
     #[inline]
     pub fn settled(&self, lazy: &LazyTable) -> bool {
-        let state = if self.local { self.entry.regular_state(lazy) } else { self.entry.definition_state(lazy) };
+        let state = self.definition_state(lazy);
         self.blocked || ((self.after_provider || self.expression) && state.is_defined())
     }
 }

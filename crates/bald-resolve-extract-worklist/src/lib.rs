@@ -6,13 +6,11 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::FileId;
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::{Chosen, DrainOrder};
-use bald_resolve_extract_queue::ReadDefinition;
-use bald_resolve_extract_queue::{Cause, QueueEntry};
+use bald_resolve_extract_queue::{Cause, QueueEntry, ReadDefinition};
 use bald_resolve_extract_seeds::FileSeed;
 use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::WhyReferrer;
-use bald_resolve_lazy_table::Definition;
-use bald_resolve_lazy_table::LazyTable;
+use bald_resolve_lazy_table::{Definition, LazyTable};
 use bald_resolve_types::{name_confirm, name_hash};
 use rayon::prelude::*;
 
@@ -304,7 +302,7 @@ pub fn keeps_seed(lazy: &LazyTable, entry: &QueueEntry<'_>) -> bool {
     if entry.local {
         return entry.entry.regular_state(lazy) == Definition::None;
     }
-    let state = entry.entry.definition_state(lazy);
+    let state = entry.definition_state(lazy);
     if entry.upgrade_common { state != Definition::Real } else { state == Definition::None }
 }
 
