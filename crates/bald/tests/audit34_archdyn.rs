@@ -362,3 +362,75 @@ fn gnu_mode_ppc32_provides_sda2_base() {
     assert!(out.status.success(), "GNU ld 2.42 provides _SDA2_BASE_: {}", String::from_utf8_lossy(&out.stderr));
     assert!(static_symbol(&dir.join("a.out"), "_SDA2_BASE_").is_some());
 }
+
+/// Severity: wrong-output (crash at run time).
+///
+/// In an ELFv1 ppc64 non-PIE dynamic executable, a data word naming a local
+/// IFUNC (`int (*p)(int) = ifunc;`) needs `R_PPC64_IRELATIVE`: the loader
+/// stores the resolver's result (a function-descriptor pointer) in the
+/// 8-byte word. GNU ld 2.42 writes exactly that. bald writes
+/// `R_PPC64_JMP_IREL`, the descriptor-slot relocation, against the word, so
+/// glibc copies a 24-byte descriptor over it and the 16 bytes after it
+/// (here the next data / `.opd` entries): the program from the repro
+/// segfaults under qemu-ppc64 with glibc 2.39 while GNU's runs. bald's PIE
+/// path already picks `R_PPC64_IRELATIVE` for ELFv1 data words; the
+/// non-PIE `abs64_sites` path uses `r_irelative(arch)` (JMP_IREL).
+/// Repro: `int (*m_ifn_p)(int) = m_ifn;` with `m_ifn` an IFUNC,
+/// `clang --target=powerpc64-linux-gnu -fno-pie`, linked against any DSO.
+/// Offending code: `bald-output-dyn-relocs/src/lib.rs` (non-PIE ELFv1
+/// IFUNC word records, `r_irelative(layout.arch)`).
+#[test]
+fn ppc64_elfv1_non_pie_ifunc_data_word_uses_irelative() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("v1-ifunc-word");
+    let triple = "powerpc64-linux-gnu";
+    assemble(&dir, triple, "lib", ".section .opd,\"aw\"\n.globl g\ng: .quad 0, 0, 0\n");
+    assemble(
+        &dir,
+        triple,
+        "main",
+        "\t.text
+.Lm_a:
+\tblr
+.Lresolve:
+\taddis 3, 2, .LC0@toc@ha
+\tld 3, .LC0@toc@l(3)
+\tblr
+.Lstart:
+\tblr
+\t.section .opd,\"aw\",@progbits
+\t.p2align 3
+m_a:
+\t.quad .Lm_a, .TOC.@tocbase, 0
+m_resolve:
+\t.quad .Lresolve, .TOC.@tocbase, 0
+\t.globl _start
+_start:
+\t.quad .Lstart, .TOC.@tocbase, 0
+\t.section .toc,\"aw\",@progbits
+.LC0:
+\t.tc m_a[TC], m_a
+\t.globl m_ifn
+\t.type m_ifn,@gnu_indirect_function
+\t.set m_ifn, m_resolve
+\t.data
+\t.p2align 3
+\t.globl m_ifn_p
+m_ifn_p:
+\t.quad m_ifn
+",
+    );
+    linked(&dir, "ld", &["-shared", "-soname", "libg.so", "lib.o", "-o", "libg.so"]);
+    linked(&dir, "ld", &["main.o", "libg.so", "-o", "a.out"]);
+    let image = dir.join("a.out");
+    let word = static_symbol(&image, "m_ifn_p").expect("m_ifn_p");
+    let word = u64::from_str_radix(&word[1], 16).unwrap();
+    let at_word: Vec<String> = readelf(&["-r", "-W"], &image)
+        .lines()
+        .filter(|line| line.split_whitespace().next().and_then(|a| u64::from_str_radix(a, 16).ok()) == Some(word))
+        .map(|line| line.split_whitespace().nth(2).unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(at_word, ["R_PPC64_IRELATIVE"], "GNU ld 2.42 relocates the 8-byte word with IRELATIVE");
+}
