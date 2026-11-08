@@ -586,3 +586,36 @@ fn lld_memory_regions_do_not_spend_space_on_an_empty_got() {
     case.write("exact.ld", &script.replace("@SIZE@", "108"));
     case.ok("ld.lld", &["-T", "exact.ld", "-o", "b.out", "t.o"]);
 }
+
+/// Severity: wrong-output (GNU `--print-memory-usage`, MEMORY overflow and
+/// a stray output section).
+/// Reference: GNU ld 2.42 creates no `.got.plt` content for a static link
+/// whose only TLS access is local-exec (`tv@tpoff`): the x86-64 backend's
+/// three reserved `.got.plt` words exist only when a PLT or GOT does. With
+/// `.text`, `.tdata` and `.data` in a 4 KiB `RAM`, GNU prints `RAM: 20 B`.
+/// Repro: `ld -T g.ld -o a.out t.o --print-memory-usage` (script below).
+/// bald adds a 24-byte orphan `.got.plt` (and `_GLOBAL_OFFSET_TABLE_`) and
+/// prints `RAM: 48 B`, so a region GNU fills exactly overflows.
+/// Offending code: GNU-personality synthesis of `.got.plt` for TLS-only
+/// static links (the GOT/PLT reservation, not the report itself).
+#[test]
+fn gnu_tls_only_static_link_spends_no_memory_on_got_plt() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    case.assemble(
+        "t",
+        ".globl _start\n_start: mov %fs:0, %rax\nmov tv@tpoff(%rax), %eax\nret\n\
+         .section .tdata,\"awT\",@progbits\n.globl tv\ntv: .long 1\n",
+    );
+    case.write(
+        "g.ld",
+        "MEMORY { RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 4K }\n\
+         SECTIONS { .text : { *(.text*) } > RAM\n.tdata : { *(.tdata*) } > RAM\n.data : { *(.data*) } > RAM\n\
+         /DISCARD/ : { *(.note*) *(.comment) } }\n",
+    );
+    let usage = case.ok("ld", &["-T", "g.ld", "-o", "a.out", "t.o", "--print-memory-usage"]);
+    let ram = usage.lines().find(|line| line.trim_start().starts_with("RAM:")).unwrap_or_default();
+    assert!(ram.contains(" 20 B"), "RAM usage should be 20 B as in GNU ld:\n{usage}");
+}
