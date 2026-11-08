@@ -32,11 +32,17 @@ pub(super) fn remap<'a>(
 ) {
     let indices: FxHashMap<_, _> = identities(inputs).enumerate().map(|(i, identity)| (identity, i)).collect();
     let mut boundaries = vec![inputs.len(); original.len() + 1];
+    let mut preceding = 0;
+    for (index, key) in original.iter().enumerate() {
+        if let Some(&at) = indices.get(key) {
+            preceding = preceding.max(at + 1);
+        }
+        boundaries[index] = preceding;
+    }
     for (index, key) in original.iter().enumerate().rev() {
-        boundaries[index] = indices
-            .get(key)
-            .copied()
-            .unwrap_or_else(|| if key.0 == 2 && generated.1 != 0 { generated.0 } else { boundaries[index + 1] });
+        boundaries[index] = indices.get(key).copied().unwrap_or_else(|| {
+            if key.0 == 2 && generated.1 != 0 { generated.0.max(boundaries[index]) } else { boundaries[index + 1] }
+        });
     }
     for position in positions {
         *position = boundaries.get(*position).copied().unwrap_or(inputs.len());

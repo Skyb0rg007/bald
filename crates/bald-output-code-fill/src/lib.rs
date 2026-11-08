@@ -54,17 +54,11 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     // which is the expensive half. Files are walked in parallel and find the
     // gaps between their own contributions; only the cursor over each file's
     // per-section extent is serial.
-    let per_file: Vec<FileFill> = layout
-        .placements
-        .par_iter()
-        .enumerate()
-        .map(|(fi, file)| {
-            // At most one contribution per section; sizing up front avoids
-            // the growth copies.
+    // Each file's executable contributions, in its section order.
+    let contributions =
+        |fi: usize, file: &[bald_layout_placement::Placement], each: &mut dyn FnMut(OutputSectionId, u64, u64)| {
             let listed = layout.placement_candidates.get(fi).copied().flatten();
             debug_assert!(bald_layout_placement::candidates_cover(file, listed));
-            let mut fill =
-                FileFill { found: Vec::with_capacity(listed.map_or(file.len(), <[u32]>::len)), ..FileFill::default() };
             for shndx in bald_layout_placement::Candidates::new(listed, file.len()) {
                 let p = &file[shndx];
                 let Some(section) = p.out_sec.output_section() else {
@@ -75,9 +69,21 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
                 }
                 let size = size_of(fi, shndx);
                 if size > 0 {
-                    fill.add(section, p.offset, size);
+                    each(section, p.offset, size);
                 }
             }
+        };
+    // Only `--incremental` slots read every contribution afterwards; the
+    // rare out-of-order section walks its files again. Keeping all of them
+    // cost ~360 MiB of fresh pages on a Chrome debug link.
+    let keep_found = layout.image.incremental && matches!(layout.arch, Arch::X86_64 | Arch::X86);
+    let per_file: Vec<FileFill> = layout
+        .placements
+        .par_iter()
+        .enumerate()
+        .map(|(fi, file)| {
+            let mut fill = FileFill::default();
+            contributions(fi, file, &mut |section, offset, size| fill.add(section, offset, size, keep_found));
             fill
         })
         .collect();
@@ -113,27 +119,19 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
         fills.retain(|&(sec, _, _)| !jumbled[sec.index()]);
         // Keyed by file position: sections occupy disjoint file ranges, so
         // each section's pieces stay together, in offset order.
-        let mut pieces: Vec<(FileOffset, u64, OutputSectionId)> = if rayon::current_num_threads() == 1 {
-            let mut pieces = Vec::with_capacity(per_file.iter().map(|file| file.found.len()).sum());
-            for file in &per_file {
-                for &(section, offset, size) in &file.found {
-                    if jumbled[section.index()] {
-                        pieces.push((layout.outsecs[section].offset + offset, size, section));
-                    }
+        let jumbled_pieces = |fi: usize, file: &[bald_layout_placement::Placement]| {
+            let mut pieces = Vec::new();
+            contributions(fi, file, &mut |sec, off, size| {
+                if jumbled[sec.index()] {
+                    pieces.push((layout.outsecs[sec].offset + off, size, sec));
                 }
-            }
+            });
             pieces
+        };
+        let mut pieces: Vec<(FileOffset, u64, OutputSectionId)> = if rayon::current_num_threads() == 1 {
+            (layout.placements.iter().enumerate()).flat_map(|(fi, file)| jumbled_pieces(fi, file)).collect()
         } else {
-            let pieces = per_file
-                .par_iter()
-                .map(|file| {
-                    file.found
-                        .iter()
-                        .filter(|&&(sec, _, _)| jumbled[sec.index()])
-                        .map(|&(sec, off, size)| (layout.outsecs[sec].offset + off, size, sec))
-                        .collect()
-                })
-                .collect();
+            let pieces = layout.placements.par_iter().enumerate().map(|(fi, file)| jumbled_pieces(fi, file)).collect();
             bald_parallel_write::par_flatten(pieces)
         };
         bald_bucket_sort::sort_by_position(&mut pieces, |&(at, _, _)| at.get());
@@ -420,8 +418,10 @@ struct FileFill {
 }
 
 impl FileFill {
-    fn add(&mut self, section: OutputSectionId, offset: u64, size: u64) {
-        self.found.push((section, offset, size));
+    fn add(&mut self, section: OutputSectionId, offset: u64, size: u64, keep: bool) {
+        if keep {
+            self.found.push((section, offset, size));
+        }
         // A file contributes to very few executable output sections.
         match self.extents.iter_mut().find(|extent| extent.0 == section) {
             Some((_, _, at, jumbled)) => {

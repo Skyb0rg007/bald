@@ -295,7 +295,6 @@ impl BaseEnv for LayoutEnv<'_> {
                     self.objsyms.get(name),
                     Some(ObjSym::Abs(_) | ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Merged { .. })
                 )
-                && self.defined_at.is_some_and(|(id, facts)| bald_script_early::provided_at(facts, id))
             {
                 return false;
             }
