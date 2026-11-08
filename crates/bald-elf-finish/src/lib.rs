@@ -810,6 +810,7 @@ pub fn finish_link_expanded<'link>(
                 &mut layout.sections.outsecs,
                 &layout.sections.order,
                 &mut layout.image.file_data_end,
+                bald_output_build::compressed_alignment(layout.target.lld, layout.target.arch.is_32bit()),
             )?;
             blobs
         };

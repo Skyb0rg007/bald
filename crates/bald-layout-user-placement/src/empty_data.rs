@@ -60,7 +60,7 @@ impl Cursor {
         // Use the same permission transition as a real data section. NMAGIC
         // also preserves dot's offset when it advances to the data page.
         let separate = if self.magic == Magic::NMagic { SeparateCode::Off } else { self.separate };
-        super::next_segment_start(separate, previous_flags, PF_R | PF_W, address, 0, page).0
+        super::next_segment_start(separate, previous_flags, PF_R | PF_W, address, 0, page).map_or(u64::MAX, |v| v.0)
     }
 }
 

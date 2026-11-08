@@ -92,15 +92,18 @@ pub fn next_segment_start(
     vaddr: u64,
     off: u64,
     page: u64,
-) -> (u64, u64) {
+) -> Option<(u64, u64)> {
     if pads_between(separate, prev_flags, flags) {
-        return (align_up(vaddr, page), align_up(off, page));
+        return Some((
+            bald_arithmetic::checked_align_up_pow2(vaddr, page)?,
+            bald_arithmetic::checked_align_up_pow2(off, page)?,
+        ));
     }
     // The file page is shared: both segments map it. In memory the next one
     // moves up a page, keeping its offset within the page, so the two never
     // share a virtual page and each keeps its own protection.
-    let vaddr = if !vaddr.is_multiple_of(page) { vaddr + page } else { vaddr };
-    (vaddr, align_with_skew(off, page, vaddr))
+    let vaddr = if !vaddr.is_multiple_of(page) { vaddr.checked_add(page)? } else { vaddr };
+    Some((vaddr, off.checked_add(vaddr.wrapping_sub(off) & (page - 1))?))
 }
 
 /// The smallest file offset at or after `off` that is congruent to `vaddr`

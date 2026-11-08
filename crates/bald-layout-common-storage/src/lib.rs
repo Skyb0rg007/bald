@@ -382,3 +382,71 @@ pub fn requires_all_storage(script: Option<&Sections>, files: &[FileRef<'_>], re
     files.iter().any(|file| file.section_features.has_large_common())
         || script.is_some_and(|script| requires_storage(script, files, resolution))
 }
+
+/// Explicit LLD symbol ranks interleave synthetic common chunks with BSS inputs.
+/// This runs only when an ordering file and commons are both present.
+pub fn allocate_ordered(
+    commons: &[(GlobalId, u64, u64)],
+    output: (&mut bald_layout_merge_types::OutputSection, bald_layout_merge_types::OutputSectionId),
+    placements: &mut [&mut [bald_layout_placement::Placement]],
+    offsets: &mut Vec<(GlobalId, u64)>,
+    files: &[FileRef<'_>],
+    resolution: &Resolution<'_>,
+    wanted: &[Vec<u8>],
+    deletions: &bald_layout_placement::Deletions,
+) {
+    use bald_arithmetic::align_up_pow2 as align_up;
+    use bald_input_types::InputSectionId;
+    let (output, out) = output;
+    let ranks: FxHashMap<&[u8], usize> =
+        wanted.iter().enumerate().rev().map(|(i, name)| (name.as_slice(), i)).collect();
+    let mut input_ranks: FxHashMap<InputSectionId, usize> = FxHashMap::default();
+    for (fi, file) in files.iter().enumerate() {
+        for (si, symbol) in file.symbols.iter().enumerate() {
+            if let Some(&rank) = ranks.get(file.sym_name(symbol))
+                && let Some(section) = file.sym_real_section(si)
+            {
+                input_ranks
+                    .entry(InputSectionId::from_usize_unchecked(fi, section.index()))
+                    .and_modify(|old| *old = (*old).min(rank))
+                    .or_insert(rank);
+            }
+        }
+    }
+    let mut chunks = Vec::new();
+    for (ci, &(global, size, align)) in commons.iter().enumerate() {
+        let rank = ranks.get(resolution.globals[global.index()].name).copied().unwrap_or(usize::MAX);
+        chunks.push((rank, 0, ci as u64, None, Some(global), size, align));
+    }
+    for (fi, table) in placements.iter().enumerate() {
+        for (si, p) in table.iter().enumerate() {
+            if p.out_sec.output_section() != Some(out) {
+                continue;
+            }
+            let id = InputSectionId::from_usize_unchecked(fi, si);
+            let (size, align) = files[fi].section_geometry(si);
+            chunks.push((
+                input_ranks.get(&id).copied().unwrap_or(usize::MAX),
+                1,
+                p.offset,
+                Some(id),
+                None,
+                size - deletions.total(id),
+                align,
+            ));
+        }
+    }
+    chunks.sort_by_key(|&(rank, kind, old, id, _, _, _)| (rank, kind, old, id));
+    output.size = 0;
+    for (_, _, _, section, common, size, align) in chunks {
+        output.align = output.align.max(align);
+        output.size = align_up(output.size, align);
+        if let Some(id) = section {
+            placements[id.file().index()][id.section().index()].offset = output.size;
+        }
+        if let Some(global) = common {
+            offsets.push((global, output.size));
+        }
+        output.size += size;
+    }
+}
