@@ -23,21 +23,8 @@ impl Claims {
     }
 }
 pub fn needed(raw: &[RawInput<'_>]) -> bool {
-    facts(raw).0
+    bald_lto_symbols::opaque_inputs(raw).0
 }
-
-pub(super) fn facts(raw: &[RawInput<'_>]) -> (bool, bool) {
-    let mut mixed = false;
-    let opaque = raw.iter().any(|unit| match unit {
-        RawInput::Lto(unit) => {
-            mixed |= unit.has_object_only;
-            unit.syms.is_none() && is_bitcode(unit.data)
-        }
-        RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => false,
-    });
-    (opaque, mixed)
-}
-
 #[cold]
 #[inline(never)]
 pub(super) fn claim<'link>(

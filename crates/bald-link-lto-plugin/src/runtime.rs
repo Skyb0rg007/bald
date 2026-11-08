@@ -269,8 +269,7 @@ pub struct ArchiveSelection {
     /// Opening-time GNU script definitions preempt later claimed IR.
     pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
 }
-/// Preserve first-read GNU DSO demand, then reconsider dropped libraries for
-/// strong references of kept libraries at the post-plugin rescan boundary.
+/// Preserve first-read DSO demand before reconsidering dropped libraries on the plugin rescan.
 pub fn retain_shared(
     storage: &bald_input_storage::LinkStorage,
     raw: &mut [RawInput<'_>],
@@ -296,6 +295,7 @@ pub fn retain_shared(
     let live = selection.as_ref().map(|s| s.live.clone()).unwrap_or_else(|| vec![true; raw.len()]);
     let mut scan = selection.as_mut().and_then(|s| s.catalog.take()).and_then(|c| c.fresh_scan(raw));
     let keys = storage.name_hash().keys();
+    bald_lto_rescan::omit_root_ir_references(keys, raw, roots, &libraries, &live, &mut scan);
     bald_resolve_extract_worklist::held::rooted_ir_libraries((keys, raw, None), roots, &libraries, &live, &mut scan);
     let versioned = libraries.iter().any(|&i| matches!(&raw[i], RawInput::Dso(dso) if dso.has_version_definitions));
     // A group with no additional input facts shares its initial retention

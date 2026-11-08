@@ -20,11 +20,19 @@ pub(super) fn positions(
     arch: bald_elf_types::Arch,
 ) -> Vec<Option<(i64, u32)>> {
     let mut positions = vec![None; outsecs.len()];
+    let retention = lld.then(bald_script_empty_policy::Retention::default);
     let mut command = -1;
     let mut ordinal = 0;
     for entry in plan(sc, outsecs, fed, by_command, lld, arch) {
         match entry {
             Entry::Command(ci) => {
+                if lld
+                    && matches!(&sc.commands()[ci], Command::Output(o)
+                    if !retention.as_ref().unwrap().keeps(sc, ci) && o.body.iter().all(|c| matches!(c, SecCommand::Input(_)))
+                    && by_command[ci].is_none_or(|oi| !fed[oi] && !outsecs[oi].backend_metadata.produced() && !outsecs[oi].inputs.any()))
+                {
+                    continue;
+                }
                 command = ci as i64;
                 ordinal = 0;
             }

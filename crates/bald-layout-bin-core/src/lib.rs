@@ -121,8 +121,7 @@ pub fn bin_core<'link>(
             serial::bin::<false>(storage, files, discarded, opts, deletions)?
         };
         if let Some(MergePreparation::Deduplicated(ps, _)) = prescanned {
-            anyhow::ensure!(core.merge_inputs == ps.merge_inputs, "merge inputs changed after ICF");
-            core.prescanned = Some(ps.dedup);
+            core.prescanned = Some(ps.reconcile(storage, cache, files, &core.merge_inputs, opts.naming())?);
         }
         Ok(core)
     }?;

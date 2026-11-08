@@ -183,9 +183,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     // Its remaining inputs still use default-layout symbol/profile ordering.
     let ordering_scripted = opts.script.is_some_and(|script| script.owns_addresses())
         && !(opts.lld && script_plans.is_empty() && opts.script.is_some_and(|script| script.insert().is_some()));
-    let folded = bald_layout_bin_order::folded_sections(
-        if opts.lld && (!opts.symbol_order.is_empty() || opts.call_graph_profile_sort.enabled()) { folds } else { &[] },
-    );
+    let order_folds = opts.lld
+        && !folds.is_empty()
+        && (!opts.symbol_order.is_empty()
+            || opts.call_graph_profile_sort.enabled()
+                && (!opts.call_graph_order.is_empty()
+                    || files.iter().any(|file| file.section_features.has_cg_profile())));
+    let folded = bald_layout_bin_order::folded_sections(if order_folds { folds } else { &[] });
     let symbol_order = |outsecs: &mut _, placements: &mut [_], script_plans: &mut [_]| {
         ordering::apply_symbol_order(
             diagnostics,

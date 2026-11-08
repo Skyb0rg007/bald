@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn gnu_ld() -> PathBuf {
-    PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld")
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
 }
 
 fn ok(command: &mut Command, what: &str) -> Output {

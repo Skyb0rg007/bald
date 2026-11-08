@@ -49,7 +49,9 @@ pub fn record(objects: &[CoffObject<'_>], prepared: &Prepared<'_>, hot: &[bool])
                     u64::from(header.size_of_raw_data)
                 };
                 let fixed = fixed_position(name);
-                if (fixed || name == b".tls")
+                // Spare null entries have no source file to reload during reflow.
+                if object.name != "<incremental>"
+                    && (fixed || name == b".tls")
                     && let Some(id) = group(name)
                 {
                     present |= 1 << id;

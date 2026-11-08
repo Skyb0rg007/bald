@@ -49,6 +49,8 @@ pub struct NativeSymbols<'a> {
     pub dynamic: FxHashSet<&'a [u8]>,
     pub references: FxHashSet<&'a [u8]>,
     pub weak_references: Option<Box<FxHashSet<&'a [u8]>>>,
+    /// GNU weak references from members already extracted before codegen.
+    pub rescan_weak: Option<Box<FxHashMap<&'a [u8], (&'a str, u32)>>>,
     /// Names the linker defines over any input's definition (GNU ld and ld.lld's
     /// `--defsym` and script assignments): they preempt IR.
     pub redefined: FxHashSet<&'a [u8]>,
@@ -137,7 +139,17 @@ impl<'a> NativeSymbols<'a> {
                 self.absolute.insert(name);
             }
             let summary = if symbol.is_undef() {
-                if symbol.binding() == STB_WEAK { LazySym::WeakUndef(name) } else { LazySym::StrongUndef(name) }
+                if symbol.binding() == STB_WEAK {
+                    if !self.lld && object.origin.extraction_order() != 0 {
+                        self.rescan_weak
+                            .get_or_insert_with(Default::default)
+                            .entry(name)
+                            .or_insert((object.name, object.origin.rank()));
+                    }
+                    LazySym::WeakUndef(name)
+                } else {
+                    LazySym::StrongUndef(name)
+                }
             } else if symbol.is_common() {
                 LazySym::Common(name)
             } else if symbol.binding() == STB_WEAK {
@@ -278,7 +290,7 @@ fn settle(
             }
             let current = &claimed[current_claim].symbols[current_index];
             let current_rank = ir_rank(current).unwrap_or(0);
-            if rank > current_rank {
+            if rank > current_rank || rank == RANK_COMMON && current_rank == RANK_COMMON && symbol.size > current.size {
                 best.insert(&symbol.name, (claim, index));
             } else if rank == RANK_STRONG && current_rank == RANK_STRONG && !options.allow_multiple_definitions {
                 bald_args_diagnostics::report_duplicate(
@@ -292,7 +304,10 @@ fn settle(
                     ),
                     options.lld,
                 );
-            } else if rank == current_rank && first(claim, current_claim) {
+            } else if rank == current_rank
+                && (rank != RANK_COMMON || symbol.size == current.size)
+                && first(claim, current_claim)
+            {
                 best.insert(&symbol.name, (claim, index));
             }
         }
@@ -549,13 +564,14 @@ fn resolve_one(
                     || (options.lld
                         && exportable
                         && (native.dynamic.contains(name)
-                            || options.dynamic_list.is_some_and(|list| list.matches(name, false))))
+                            || options.dynamic_list.is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
                 {
                     LDPR_PREVAILING_DEF
                 } else if exportable
                     && (native.dynamic.contains(name)
                         || options.exports_all
-                        || (!options.lld && options.dynamic_list.is_some_and(|list| list.matches(name, false))))
+                        || (!options.lld
+                            && options.dynamic_list.is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
                 {
                     LDPR_PREVAILING_DEF_IRONLY_EXP
                 } else {

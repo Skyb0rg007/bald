@@ -123,3 +123,15 @@ fn retained_catalog<'link>(
     // SAFETY: every symbol name refers to this link's retained input bytes.
     (unsafe { storage.retain_borrowed(symbols) }.as_slice(), storage.retain(metadata).as_slice())
 }
+
+pub fn opaque_inputs(raw: &[RawInput<'_>]) -> (bool, bool) {
+    let mut mixed = false;
+    let opaque = raw.iter().any(|unit| match unit {
+        RawInput::Lto(unit) => {
+            mixed |= unit.has_object_only;
+            unit.syms.is_none() && bald_input_scan::is_bitcode(unit.data)
+        }
+        RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => false,
+    });
+    (opaque, mixed)
+}

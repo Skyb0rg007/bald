@@ -1,5 +1,4 @@
-//! Link preparation after input expansion: the LTO plugin run and archive
-//! extraction.
+//! LTO and archive preparation after input expansion.
 
 pub mod capacity;
 mod early;
@@ -102,8 +101,7 @@ pub fn prepare_link_expanded<'link>(
         None,
     )?;
     let mut raw = copy_needed(input_context, args, raw, &expression_plan)?;
-    // What GNU ld loads for the shared libraries' DT_NEEDED, before the
-    // plugin runs: their references keep IR definitions exported.
+    // Load DT_NEEDED before codegen: its references keep IR definitions exported.
     let (mut line, mut has_original_ir) = (Vec::new(), false);
     for unit in &raw {
         match unit {
@@ -117,8 +115,7 @@ pub fn prepare_link_expanded<'link>(
     if !needed.line.is_empty() {
         bald_elf_extraction_dependencies::annotate(&mut raw, &needed);
     }
-    // Archive IR is selected before the plugin runs, so it needs every root
-    // the ordinary extraction below starts from.
+    // Pre-plugin archive selection needs every root of the final native scan.
     if args.elf.linking.fat_lto_objects {
         bald_link_lto_plugin::fat::extract(input_context.storage(), &mut raw)?;
         has_original_ir = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
@@ -318,11 +315,20 @@ pub fn prepare_link_expanded<'link>(
         }
     };
     trace.emit();
-    let lto_definitions = if provide_names.is_empty() {
+    let mut lto_definitions: Vec<&[u8]> = if provide_names.is_empty() {
         Vec::new()
     } else {
         lto_objects.version_definitions().iter().copied().filter(|name| provide_names.contains(name)).collect()
     };
+    if let Some(metadata) = &lto_objects.metadata {
+        lto_definitions.extend(
+            metadata
+                .script_symbols
+                .iter()
+                .filter(|(_, _, reference)| !reference)
+                .map(|(name, _, _)| input_context.storage().retain(name.clone()).as_slice()),
+        );
+    }
     let ir_references = bald_elf_provide_facts::positional::ir_references(
         &provides,
         lto_objects.metadata.as_ref().map_or(&[], |metadata| metadata.script_symbols.as_slice()),
@@ -360,8 +366,7 @@ pub fn prepare_link_expanded<'link>(
         );
     }
     if lto.is_some() {
-        // An external plugin transformed inputs; don't claim its output can
-        // be reproduced by a stat sweep.
+        // External plugin output cannot be reproduced by a stat sweep.
         input_cache::veto_null(input_context.cache_recorder());
     }
     timer.phase("lto");

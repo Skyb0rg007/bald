@@ -110,6 +110,7 @@ fn pe_new_initializer_runs_in_its_objects_place_after_a_patch() {
     std::thread::sleep(std::time::Duration::from_millis(1100));
     std::fs::copy(dir.join("v2.o"), dir.join("u1.o")).unwrap();
     let log = link("out.exe", "cache");
+    assert!(log.contains("patch-link"), "initializer edit should retain incremental patching: {log}");
     link("scratch/out.exe", "0");
     assert_eq!(wine_exit(dir, "scratch/out.exe"), Some(15), "fresh link");
     let reference = reference_lld_path(Flavor::LldLink);

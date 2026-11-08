@@ -1,3 +1,4 @@
+mod order;
 mod registers;
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
@@ -610,6 +611,7 @@ pub fn assign_addresses<'link>(
         folded,
         lazy_locals: options.lazy_local_values,
     };
+    let global_order = if options.sections.lld && prep.emit_symtab { order::indices(resolution) } else { Vec::new() };
     let ((global_syms, mut global_origins, local_globals), per_file) = rayon::join(
         || {
             if !prep.emit_symtab {
@@ -617,7 +619,7 @@ pub fn assign_addresses<'link>(
             }
             match &global_records {
                 GlobalRecords::General(records) => compact_global_records(
-                    records,
+                    &order::records(records, &global_order),
                     prep.record_origins,
                     |record| is_local_record(&record.symbol, record.name),
                     |record, is_local| {
@@ -633,7 +635,7 @@ pub fn assign_addresses<'link>(
                     },
                 ),
                 GlobalRecords::Fast(records) => compact_global_records(
-                    records,
+                    &order::records(records, &global_order),
                     false,
                     |record| is_local_record(&record.symbol, record.name),
                     |r, local| (symtab_record(r.symbol, r.name, local, false), None),
@@ -708,6 +710,7 @@ pub fn assign_addresses<'link>(
         local_chunks: &local_chunks,
         local_idxs: &local_idxs,
         global_present: &global_present,
+        global_order: &global_order,
         placements: &layout.sections.placements,
         icf_folded: &icf_folded,
         merge: &layout.sections.merge,

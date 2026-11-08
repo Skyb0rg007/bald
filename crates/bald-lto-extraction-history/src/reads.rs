@@ -18,6 +18,13 @@ impl<'link> ReadOrder<'link> {
     pub fn with_capacity(count: usize) -> Self {
         Self { reads: (0..count).map(|_| None).collect() }
     }
+    /// A fat IR member declined before claiming still delimits its archive.
+    /// Insert gaps in reverse order so the compacted coordinates remain valid.
+    pub fn insert_unclaimed(&mut self, unit: &bald_input_types::LtoUnit<'link>, index: usize) {
+        let source =
+            Origin::default().with_archive_name_len(unit.archive_name_len).with_rank(unit.rank).source(unit.name);
+        self.reads.insert(index, Some(Read { source, live: false, order: 0 }));
+    }
     pub fn record(
         &mut self,
         storage: &'link LinkStorage,

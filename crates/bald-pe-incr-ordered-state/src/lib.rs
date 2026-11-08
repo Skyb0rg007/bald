@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 pub const TLS: usize = 0;
 pub const CALLBACKS: usize = 1;
-const MAGIC: &[u8; 8] = b"BPEORDR4";
+const MAGIC: &[u8; 8] = b"BPEORDR5";
 
 pub fn group(name: &[u8]) -> Option<usize> {
     if name == b".tls" || name.starts_with(b".tls$") {
         Some(TLS)
-    } else if name.starts_with(b".CRT$XL") {
+    } else if name.starts_with(b".CRT$X") {
+        // Reflow the complete CRT table, including its begin/end sentinels.
         Some(CALLBACKS)
     } else {
         None

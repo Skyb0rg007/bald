@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-rescan = { path = "../bald-lto-rescan" }
 bald-lto-extraction-history = { path = "../bald-lto-extraction-history" }
 bald-resolve-extract-worklist = { path = "../bald-resolve-extract-worklist" }
 bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
