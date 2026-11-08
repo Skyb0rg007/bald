@@ -592,7 +592,11 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                         out.ifunc_targets.push(t);
                         if alloc
                             && (bald_reloc_scan::canonical_ifunc_address(cx.obj.e_machine, rela.rtype())
-                                && (cx.obj.e_machine != bald_elf_types::EM_ARM || cx.common.lld)
+                                && match cx.obj.e_machine {
+                                    bald_elf_types::EM_ARM => cx.common.lld,
+                                    bald_elf_types::EM_PPC64 => cx.common.lld && cx.obj.e_flags & 3 == 2,
+                                    _ => true,
+                                }
                                 // LLD's ELFv2 PC-relative GOT loads publish
                                 // the stub, including the matching data word.
                                 || cx.common.lld && cx.obj.e_machine == bald_elf_types::EM_PPC64

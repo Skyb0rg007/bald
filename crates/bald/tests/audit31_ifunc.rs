@@ -163,6 +163,9 @@ fn assert_exported_word_ifunc_is_canonical(target: &Target, dir: &Path, bin: &Pa
         .expect("run readelf");
     let symbols = String::from_utf8_lossy(&out.stdout);
     let row = symbols.lines().find(|line| line.split_whitespace().last() == Some("f")).unwrap_or("");
+    if target.triple == PPC64LE.triple {
+        assert!(!row.contains("localentry"), "a canonical .iplt address has no resolver local entry: {row}");
+    }
     assert!(
         row.contains(" FUNC "),
         "{} -pie -rdynamic: LLD 23 makes an IFUNC named by a PIC data word canonical and exports it as \

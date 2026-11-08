@@ -10,6 +10,11 @@ pub fn is_direct(machine: u16, kind: u32) -> bool {
         // Calls and GOT loads alone retain the resolver's IFUNC identity.
         return matches!(kind, 2..=5 | 8 | 9 | 11 | 24 | 38 | 42..=50 | 53 | 54 | 57..=66 | 84..=89 | 132..=135);
     }
+    if machine == bald_elf_types::EM_PPC64 {
+        // Absolute and TOC/PC-relative addresses; branch and ordinary GOT
+        // relocations alone do not make an ELFv2 IFUNC canonical.
+        return matches!(kind, 1..=9 | 26 | 38..=42 | 44 | 47..=50 | 56 | 57 | 63 | 64 | 110 | 111 | 132 | 249..=252);
+    }
     if machine == bald_elf_types::EM_386 {
         return matches!(
             kind,

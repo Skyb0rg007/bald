@@ -171,6 +171,17 @@ impl<'a, 'link> Calls<'a, 'link> {
         self.global(file, obj, sym).map_or(0, |g| self.global_flags[g.index()])
     }
 
+    // Canonicalization clears GF_IFUNC for pointer relocations. Calls still
+    // need the TOC/notoc twin of the proven address stub, never the resolver's
+    // original local-entry offset.
+    fn address_stub(&self, value: u64) -> bool {
+        self.v1.is_none()
+            && self.iplt.is_some_and(|(base, count)| {
+                let offset = value.wrapping_sub(base);
+                offset.is_multiple_of(16) && offset / 16 < count
+            })
+    }
+
     /// Plan the call `rela` makes to `sym`, whose value plus addend is
     /// `value`. `None` means the callee's local-entry field is reserved.
     pub fn plan(&self, file: usize, obj: &ObjectFile, rela: &Rela, sym: usize, value: u64) -> Option<CallPlan> {
@@ -186,7 +197,8 @@ impl<'a, 'link> Calls<'a, 'link> {
                 Some((stub, stub.wrapping_add(plt_notoc_shift(plt.map.len() as u64))))
             })
             .flatten();
-        let ifunc = if sym >= obj.first_global { flags & GF_IFUNC != 0 } else { symbol.sym_type() == STT_GNU_IFUNC };
+        let ifunc = (if sym >= obj.first_global { flags & GF_IFUNC != 0 } else { symbol.sym_type() == STT_GNU_IFUNC })
+            || self.address_stub(value.wrapping_sub(rela.r_addend as u64));
         // An IFUNC's value is its `.iplt` address stub — or in ELFv1 its
         // `.igot` descriptor slot, whose call stub is at the same index.
         let stubs = plt.or_else(|| {
@@ -225,7 +237,8 @@ impl<'a, 'link> Calls<'a, 'link> {
         let symbol = &obj.symbols[sym];
         let flags = self.flags(file, obj, sym);
         let global = sym >= obj.first_global;
-        let ifunc = if global { flags & GF_IFUNC != 0 } else { symbol.sym_type() == STT_GNU_IFUNC };
+        let ifunc = (if global { flags & GF_IFUNC != 0 } else { symbol.sym_type() == STT_GNU_IFUNC })
+            || self.address_stub(value.wrapping_sub(rela.r_addend as u64));
         if flags & GF_INTERPOSABLE == 0 && !ifunc {
             let other = if symbol.sym_type() == STT_SECTION
                 || global
