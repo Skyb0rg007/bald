@@ -203,3 +203,94 @@ fn lld_undefined_glob_imports_a_matching_shared_library_symbol() {
     assert!(found[1], "bald imports qq_fn");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Files `linker` leaves in a fresh directory after `-shared a.o b.o -o o`
+/// plus `extra`, other than the inputs and `o`; `a.o`/`b.o` are written
+/// from `sources` with `clang -flto=<mode>`.
+fn lto_side_files(linker: &Path, dir: &Path, mode: &str, extra: &[&str]) -> Vec<String> {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    for (stem, source) in
+        [("a", "int b(void);\nint a(void) { return b() + 1; }\n"), ("b", "int b(void) { return 2; }\n")]
+    {
+        clang(dir, stem, source, &[&format!("-flto={mode}"), "-c"], &format!("{stem}.o"));
+    }
+    run_ok(Command::new(linker).current_dir(dir).args(["-shared", "a.o", "b.o", "-o", "o"]).args(extra), "link");
+    let mut files: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| !matches!(name.as_str(), "a.o" | "b.o" | "o" | "a.c" | "b.c" | "ld.lld"))
+        .collect();
+    files.sort();
+    files
+}
+
+/// Severity: wrong-output (low: side outputs). Input: hand-written
+/// (`ld.lld --save-temps=resolution` / `--save-temps=prelink` on two full-LTO
+/// bitcode files).
+///
+/// LLD's `--save-temps=<stage>` saves only the named stages (LLVM's
+/// `Config::addSaveTemps(path, ..., SaveTempsArgs)`; `prelink` is LLD's own
+/// native `o.lto.o`): LLD 23 leaves only `o.resolution.txt` for
+/// `resolution`, only `o.0.4.opt.bc` for `opt` and only `o.lto.o` for
+/// `prelink`. bald validates the stage name and then sets the plain
+/// `save_temps` flag, so every stage (`o.0.0.preopt.bc` ... `o.lto.o`,
+/// `o.resolution.txt`) is written for any selector.
+/// Offending: crates/bald-args-parse-b/src/layout.rs (`--save-temps=` arm
+/// drops `stage`).
+#[test]
+fn lld_save_temps_stage_selector_limits_the_saved_stages() {
+    let lld = reference_lld_path(Flavor::LdLld);
+    if !clang_available() || !lld.is_file() {
+        eprintln!("skipping: clang or the pinned ld.lld missing");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("bald-audit34-lto-stages-{}", std::process::id()));
+    let bald_dir = root.join("bald");
+    std::fs::create_dir_all(&bald_dir).unwrap();
+    let bald = bald_lld(&bald_dir);
+    for (stage, expected) in [("resolution", "o.resolution.txt"), ("opt", "o.0.4.opt.bc"), ("prelink", "o.lto.o")] {
+        let flag = format!("--save-temps={stage}");
+        let reference = lto_side_files(&lld, &root.join("ref"), "full", &[&flag]);
+        assert_eq!(reference, [expected], "LLD {flag}");
+        let ours = lto_side_files(&bald, &root.join("out"), "full", &[&flag]);
+        let ours: Vec<_> = ours.into_iter().filter(|name| !name.contains("bald-cache")).collect();
+        assert_eq!(ours, reference, "bald {flag}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Severity: wrong-output (low: stray side outputs). Input: hand-written
+/// (`ld.lld --save-temps` on two ThinLTO bitcode files, and on full LTO with
+/// `--lto-partitions=2`).
+///
+/// LLD 23 (and 18) save the full-LTO partitions as `o.lto.o` and
+/// `o.lto.1.o` and nothing per ThinLTO task. bald, which forwards
+/// `save-temps` to the LLVM gold plugin, additionally leaves the plugin's
+/// own task objects `o.lto.o1`, `o.lto.o2` (names LLD never writes) beside
+/// the output.
+/// Offending: crates/bald-link-lto-plugin/src/lib.rs (`save-temps` pushed
+/// for the ld.lld personality) / crates/bald-llvm-lto-adapter.
+#[test]
+fn lld_save_temps_writes_no_gold_named_task_objects() {
+    let lld = reference_lld_path(Flavor::LdLld);
+    if !clang_available() || !lld.is_file() {
+        eprintln!("skipping: clang or the pinned ld.lld missing");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("bald-audit34-lto-tasks-{}", std::process::id()));
+    let bald_dir = root.join("bald");
+    std::fs::create_dir_all(&bald_dir).unwrap();
+    let bald = bald_lld(&bald_dir);
+    for (mode, extra) in [("thin", &["--save-temps"][..]), ("full", &["--save-temps", "--lto-partitions=2"][..])] {
+        let reference = lto_side_files(&lld, &root.join("ref"), mode, extra);
+        assert!(
+            !reference.iter().any(|name| name.starts_with("o.lto.o") && name != "o.lto.o"),
+            "LLD {mode}: {reference:?}"
+        );
+        let ours = lto_side_files(&bald, &root.join("out"), mode, extra);
+        let stray: Vec<_> = ours.iter().filter(|name| name.starts_with("o.lto.o") && *name != "o.lto.o").collect();
+        assert!(stray.is_empty(), "bald {mode} {extra:?} leaves {stray:?} (LLD: {reference:?})");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
