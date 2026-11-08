@@ -266,13 +266,21 @@ fn gnu_later_weak_reference_does_not_activate_a_provide_over_an_object_definitio
     );
     case.gcc(&["-O1", "-c", "main.c", "uart.c", "stats.c"]);
     case.write("vectors.ld", "PROVIDE(uart_isr = default_isr);\nirq_handler = uart_isr;\n");
-    let args = ["main.o", "vectors.ld", "uart.o", "stats.o"];
-    assert_eq!(case.run("ref", &args).as_deref(), Ok("uart\n"), "GNU ld 2.44");
-    assert_eq!(
-        case.run("bald", &args).as_deref(),
-        Ok("uart\n"),
-        "nothing referenced uart_isr before the PROVIDE; uart.o defines it and irq_handler binds there"
-    );
+    for lto in [false, true] {
+        case.gcc(&["-O1", if lto { "-flto" } else { "-fno-lto" }, "-c", "stats.c"]);
+        for inputs in [
+            vec!["main.o", "vectors.ld", "uart.o", "stats.o"],
+            vec!["main.o", "vectors.ld", "stats.o", "uart.o"],
+            vec!["main.o", "stats.o", "vectors.ld", "uart.o"],
+            vec!["main.o", "vectors.ld", "uart.o"],
+        ] {
+            let mut args = vec!["-flto"];
+            args.extend(inputs);
+            let reference = case.run("ref", &args);
+            assert!(reference.is_ok(), "{reference:?}");
+            assert_eq!(case.run("bald", &args), reference, "{lto}: {args:?}");
+        }
+    }
 }
 
 /// Severity: runtime. Input: real-script idiom (the override-or-default

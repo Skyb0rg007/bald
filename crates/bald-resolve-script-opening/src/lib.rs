@@ -581,14 +581,14 @@ pub fn weak_reads<'link, T: ExtractionInput<'link>>(files: &[T], reads: &[Read])
         return Vec::new();
     }
     let wanted: FxHashSet<_> = reads.iter().map(|read| read.name.as_bytes()).collect();
-    let mut weak = FxHashSet::default();
-    for file in files {
+    let mut weak = FxHashMap::default();
+    for (index, file) in files.iter().enumerate() {
         match file.extraction_view() {
             ExtractionView::Object(object) => {
                 for symbol in &object.symbols[object.first_global..] {
                     let name = object.sym_name(symbol);
                     if symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK && wanted.contains(name) {
-                        weak.insert(name);
+                        weak.entry(name).or_insert(index);
                     }
                 }
             }
@@ -597,22 +597,23 @@ pub fn weak_reads<'link, T: ExtractionInput<'link>>(files: &[T], reads: &[Read])
                     if let LazySym::WeakUndef(name) = symbol
                         && wanted.contains(name)
                     {
-                        weak.insert(*name);
+                        weak.entry(*name).or_insert(index);
                     }
                 }
             }
             ExtractionView::Dso(dso) => {
                 for reference in &dso.refs {
                     if matches!(reference.kind, bald_dynamic::DsoRefKind::Weak) && wanted.contains(reference.name) {
-                        weak.insert(reference.name);
+                        weak.entry(reference.name).or_insert(index);
                     }
                 }
             }
         }
     }
+    // Only preceding weak declarations affect a script read; groups still track rescans.
     reads
         .iter()
-        .filter(|read| read.scan_position != read.position || weak.contains(read.name.as_bytes()))
+        .filter(|r| r.scan_position != r.position || weak.get(r.name.as_bytes()).is_some_and(|&at| at < r.position))
         .cloned()
         .collect()
 }
