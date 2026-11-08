@@ -432,6 +432,86 @@ fn read_only_nobits_orphan_follows_bss() {
     assert!(rbss > bss, ".rbss {rbss:#x} .bss {bss:#x}");
 }
 
+/// Severity: wrong-output (low).
+///
+/// GNU ld's script lists `.preinit_array`, `.init_array`, `.fini_array`,
+/// then `.ctors`, `.dtors`, `.jcr`. The `.ctors`/`.dtors` that stay
+/// output sections (crtbegin/crtend's, which `EXCLUDE_FILE` keeps out of
+/// the arrays) therefore follow `.fini_array`. bald ranks `.fini_array`,
+/// `.ctors`, `.dtors` and `.jcr` equally (33, `section_rank` in
+/// `crates/bald-layout-script-order/src/rank.rs`), so with crtbegin.o
+/// first it lays out `.init_array .ctors .dtors .fini_array`.
+#[test]
+fn crtbegin_ctors_and_dtors_follow_fini_array() {
+    let case = Case::new();
+    let begin = case.asm(
+        "x86_64-linux-gnu",
+        "crtbegin",
+        ".section .ctors,\"aw\",@progbits\n.quad -1\n.section .dtors,\"aw\",@progbits\n.quad -1\n",
+    );
+    let main = case.asm(
+        "x86_64-linux-gnu",
+        "m",
+        ".text\n.globl _start\n_start: nop\n.section .init_array,\"aw\",@init_array\n.quad 1\n\
+         .section .fini_array,\"aw\",@fini_array\n.quad 2\n",
+    );
+    case.ld(&[&begin, &main, "-o", "out"]);
+    let fini = case.section("out", ".fini_array").addr;
+    let ctors = case.section("out", ".ctors").addr;
+    let dtors = case.section("out", ".dtors").addr;
+    assert!(fini < ctors && ctors < dtors, ".fini_array {fini:#x} .ctors {ctors:#x} .dtors {dtors:#x}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// With no `.preinit_array`/`.init_array`/`.fini_array`/`.tdata` input,
+/// GNU ld still evaluates `__init_array_start = .` (and the other bounds)
+/// where those statements stand: at the `DATA_SEGMENT_ALIGN` result,
+/// before the next section's own alignment (AArch64 below: `.rodata` ends
+/// at 0x4000b5, so 0x4100b5, while the 16-aligned `.data` starts at
+/// 0x4100c0). bald's `array_fallback` (`init_array_bounds` in
+/// `crates/bald-layout-assign-values/src/lib.rs`) gives the next
+/// section's start instead. Same layout, different symbol values.
+#[test]
+fn empty_init_array_bounds_sit_at_the_data_segment_dot() {
+    let case = Case::new();
+    let obj = case.asm(
+        "aarch64-linux-gnu",
+        "a",
+        ".text\n.globl _start\n_start: nop\n.section .rodata,\"a\",@progbits\n.byte 1\n\
+         .data\n.p2align 4\n.quad __init_array_start, __init_array_end\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let rodata = case.section("out", ".rodata");
+    let dot = rodata.addr + rodata.size + 0x10000;
+    assert!(case.section("out", ".data").addr > dot, "layout changed");
+    assert_eq!(case.symbol("out", "__init_array_start"), Some(dot));
+    assert_eq!(case.symbol("out", "__init_array_end"), Some(dot));
+}
+
+/// Severity: wrong-output (low).
+///
+/// GNU ld's ARM script defines `__exidx_start`/`__exidx_end` inside the
+/// `.ARM.exidx` statement, so without unwind tables both are the address
+/// where it would stand (here right after `.rodata`), relative to the
+/// image. bald's `bounds` (`crates/bald-layout-assign-values/src/lib.rs`)
+/// returns absolute 0 for a missing section; the same holds for
+/// `__rel[a]_iplt_start`/`_end` without IRELATIVE records.
+#[test]
+fn arm_exidx_bounds_without_unwind_tables_are_not_zero() {
+    let case = Case::new();
+    let obj = case.asm(
+        "armv7-linux-gnueabihf",
+        "a",
+        ".text\n.globl _start\n_start: bx lr\n.section .rodata,\"a\",%progbits\n.byte 1\n\
+         .data\n.long __exidx_start, __exidx_end\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let rodata = case.section("out", ".rodata");
+    assert_eq!(case.symbol("out", "__exidx_start"), Some(rodata.addr + rodata.size));
+    assert_eq!(case.symbol("out", "__exidx_end"), Some(rodata.addr + rodata.size));
+}
+
 #[test]
 fn harness_sanity() {
     let case = Case::new();
