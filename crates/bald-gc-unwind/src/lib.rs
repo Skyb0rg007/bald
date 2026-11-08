@@ -1,5 +1,5 @@
 //! Conditional unwind dependencies and GNU global FDE roots.
-use bald_elf_types::{SHF_GROUP, SHF_LINK_ORDER};
+use bald_elf_types::{SHF_EXECINSTR, SHF_GROUP, SHF_LINK_ORDER};
 use bald_gc_pre::GcPre;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};
 use bald_parallel_write::prefetch_read;
@@ -57,7 +57,7 @@ where
             if !GNU {
                 group_roots.extend(out.lsdas[start..].iter().copied().filter(|section| {
                     files[section.file().index()].sections[section.section().index()].sh_flags
-                        & (SHF_GROUP | SHF_LINK_ORDER)
+                        & (SHF_EXECINSTR | SHF_GROUP | SHF_LINK_ORDER)
                         == 0
                 }));
             }
