@@ -479,3 +479,40 @@ fn framework_search_ignores_versions_current_without_top_level_entry() {
     assert_success(&our_output, "bald");
     assert_eq!(loaded(&ours), expected, "-framework Foo resolves to A/Foo.framework/Foo.tbd");
 }
+
+/// Severity: wrong-output (binds an import to a different library).
+/// Input: hand-written text stubs.
+///
+/// ld64.lld 23 loads a public library a dylib re-exports (and adds its
+/// symbols) while loading that dylib, so the implicit library takes the
+/// re-exporter's place in symbol resolution: the first library in
+/// command-line order that exports a name, itself or through a re-export,
+/// supplies it (ld64's `searchLibraries` with `containsOrReExports` agrees).
+/// `libfoo.tbd` re-exports `/usr/lib/libbar.dylib` (`_bar`); a later
+/// `libB.tbd` also exports `_bar`. ld64.lld binds `_bar` to libbar; bald
+/// ranks every implicitly linked library after all inputs and binds it to
+/// libB (and drops libbar's load command).
+/// `crates/bald-macho-driver-dylibs/src/lib.rs`, `parse_inner` (implicit
+/// libraries appended after the inputs, whose order
+/// `bald_macho_dylib_plan::plan` uses as resolution precedence).
+#[test]
+fn implicit_reexport_resolves_before_later_explicit_library() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = Md::new();
+    let root = sdk(&t);
+    let foo =
+        write(&t, "libfoo.tbd", &(document("/opt/libfoo.dylib", &["/usr/lib/libbar.dylib"], &["_foo"]) + "...\n"));
+    write(&t, "sdk/usr/lib/libbar.tbd", &(document("/usr/lib/libbar.dylib", &[], &["_bar"]) + "...\n"));
+    let b = write(&t, "libB.tbd", &(document("/opt/libB.dylib", &[], &["_bar"]) + "...\n"));
+    let main = caller(&t, "main", &["_foo", "_bar"]);
+    let args = [main.to_str().unwrap(), foo.to_str().unwrap(), b.to_str().unwrap()];
+    let ((reference, reference_output), (ours, our_output)) = link_both(&t, &root, &args);
+    assert_success(&reference_output, "ld64.lld");
+    let expected = pairs(&[("libbar", "_bar"), ("libfoo", "_foo")]);
+    assert_eq!(binds(&reference), expected, "reference binds");
+    assert_success(&our_output, "bald");
+    assert_eq!(binds(&ours), expected, "`_bar` comes from libbar, re-exported by the earlier libfoo");
+}
