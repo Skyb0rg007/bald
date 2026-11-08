@@ -298,3 +298,90 @@ fn lld_empty_orphans_reset_the_inherited_load_offset() {
     assert_eq!(symbol(&case, "l2"), 0x80008);
     assert!(case.loads().iter().any(|load| load[1] == 0x80008 && load[2] == 0x80008), "{:x?}", case.loads());
 }
+
+/// Severity: rejects-valid (ld.lld mode).
+/// Rule (ld.lld 23, `LinkerScript::processSectionCommands`): an
+/// `ONLY_IF_RO`/`ONLY_IF_RW` description whose inputs do not qualify is
+/// handled "as if it wasn't present": its command list is cleared, so `.`
+/// assignments in its body are never evaluated and the inputs become
+/// orphans. Repro: `ld.lld -T t.ld a.o` with `SECTIONS { . = 0x1000; .text :
+/// { *(.text) } .x : ONLY_IF_RO { *(.b) . = ALIGN(0x20); } .c : { *(.c) } }`
+/// and a writable `.b`: LLD links (`.b` becomes an orphan); bald fails
+/// "linker script: invalid assignment to location counter" (GNU ld's
+/// behaviour, which bald's GNU mode correctly reproduces). Also `. += 0x10;`
+/// and `ONLY_IF_RW` with a read-only input.
+/// Offender: crates/bald-layout-script-walk/src/walker.rs `handle_command`
+/// (ld.lld mode walks the rejected body unless `constraints_after_gc()`)
+/// and crates/bald-script-rejected/src/lib.rs `walk` (bails on any `.`
+/// assignment).
+#[test]
+fn lld_dropped_only_if_descriptions_ignore_their_dot_assignments() {
+    for script in [
+        "SECTIONS { . = 0x1000; .text : { *(.text) } .x : ONLY_IF_RO { *(.b) . = ALIGN(0x20); } .c : { *(.c) } }\n",
+        "SECTIONS { . = 0x1000; .text : { *(.text) } .x : ONLY_IF_RW { *(.c) . += 0x10; } .c : { *(.c) } }\n",
+    ] {
+        let case = Case::new(BASE, script);
+        case.link("ld.lld", &[]);
+        assert_eq!(case.section_address(".c"), 0x1002, "{script}");
+    }
+}
+
+/// Severity: accepts-invalid (GNU mode, low).
+/// Rule (GNU ld 2.42, ldexp.c `fold_name`): an `ONLY_IF_RO`/`ONLY_IF_RW`
+/// description dropped because its inputs do not qualify gets constraint
+/// -1 and is no longer found by name, so `SIZEOF`, `ADDR`, `LOADADDR` and
+/// `ALIGNOF` of it fail "undefined section `.o1' referenced in expression",
+/// exactly as for a name the script never declared. Repro: `ld -T t.ld a.o`
+/// with `SECTIONS { . = 0x1000; .text : { *(.text) } .o1 : ONLY_IF_RW {
+/// *(.c) } v = SIZEOF(.o1); }` and a read-only `.c`: GNU refuses; bald
+/// links with `v` = 0 (ADDR gives a section-relative 0).
+/// Offender: GNU-mode section-name lookup for script expressions
+/// (bald-script-expr / bald-layout-script-state section environment), which
+/// still resolves dropped descriptions.
+#[test]
+fn gnu_dropped_only_if_sections_are_undefined_in_expressions() {
+    for function in ["SIZEOF", "ADDR", "LOADADDR", "ALIGNOF"] {
+        let case = Case::new(
+            BASE,
+            &format!(
+                "SECTIONS {{ . = 0x1000; .text : {{ *(.text) }} .o1 : ONLY_IF_RW {{ *(.c) }} v = {function}(.o1); }}\n"
+            ),
+        );
+        let out = Command::new(case.dir.join("ld"))
+            .args(["--no-fork", "a.o", "-T", "t.ld", "-o", "out"])
+            .current_dir(&case.dir)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{function}(.o1) of a dropped description must be refused");
+    }
+}
+
+/// Severity: wrong-output (GNU mode, low).
+/// Rule (GNU ld 2.42, ldlang.c `lang_leave_output_section_statement`): a
+/// description with neither `AT` nor `AT>` whose VMA region equals the
+/// previous description's inherits that one's LMA region *when the script
+/// is parsed*, before `ONLY_IF_RO`/`ONLY_IF_RW` constraints are checked, so
+/// it also inherits from a description that is later dropped. Repro (`ld -T
+/// t.ld a.o`): `MEMORY { rom (rx) : ORIGIN = 0x10000, LENGTH = 0x10000 ram
+/// (rw) : ORIGIN = 0x80000, LENGTH = 0x10000 } SECTIONS { .text : { *(.text)
+/// *(.a) } > rom .o2 : ONLY_IF_RW { *(.c) } > ram AT> rom .o3 : { *(.b) } >
+/// ram .bss : { *(.bss) } > ram l3 = LOADADDR(.o3); }` with a read-only `.c`
+/// (so `.o2` is dropped): GNU gives `l3` = 0x10003 (in rom, p_paddr too);
+/// bald gives 0x80000. ld.lld mode matches LLD (0x80000).
+/// Offender: GNU LMA-region inheritance in the script walk
+/// (crates/bald-layout-script-walk / bald-layout-script-regions) consults
+/// only kept descriptions.
+#[test]
+fn gnu_lma_region_is_inherited_from_a_dropped_only_if_description() {
+    let case = Case::new(
+        BASE,
+        "MEMORY { rom (rx) : ORIGIN = 0x10000, LENGTH = 0x10000  ram (rw) : ORIGIN = 0x80000, LENGTH = 0x10000 }\n\
+         SECTIONS { .text : { *(.text) *(.a) } > rom .o2 : ONLY_IF_RW { *(.c) } > ram AT> rom \
+         .o3 : { *(.b) } > ram .bss : { *(.bss) } > ram l3 = LOADADDR(.o3); }\n",
+    );
+    case.link("ld.lld", &[]);
+    assert_eq!(symbol(&case, "l3"), 0x80000, "ld.lld control");
+    case.link("ld", &[]);
+    assert_eq!(symbol(&case, "l3"), 0x10003);
+}
