@@ -451,3 +451,174 @@ fn macho_map_attributes_commons_to_their_object() {
     let row = map.lines().find(|line| line.ends_with(" _cv")).unwrap_or_else(|| panic!("_cv missing:\n{map}"));
     assert!(row.contains("[  1]"), "_cv attributed to {row:?}, not mc.o:\n{map}");
 }
+
+/// Severity: wrong-output (`--why-live` states a wrong reason).
+/// Reference: LLD 23 records why each section became live during the mark,
+/// so a root is reported as one: with `_start` calling `a` and `a` calling
+/// `_start`, `--why-live=_start` prints `live symbol: wl.o:(_start) (entry
+/// point)`; likewise a `-u uu` symbol in a cycle is `(undefined command
+/// line flag)`.
+/// Repro: `ld.lld --gc-sections --why-live=_start -o a.out wl.o` with that
+/// cycle. bald prints `live symbol: _start ... >>> referenced by
+/// wl.o:(.text.a) >>> which is a root of the link`: `.text.a` is no root,
+/// and the entry point is not named.
+/// Offending function: `bald_gc_why_live::why_live`
+/// (crates/bald-gc-why-live/src/lib.rs): the chain walks referrers
+/// breadth-first and calls wherever the walk stops "a root" without
+/// checking the actual roots, so a cycle through a root ends at a non-root.
+#[test]
+fn lld_why_live_names_a_root_inside_a_reference_cycle() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    case.assemble(
+        "wl",
+        ".section .text._start,\"ax\"\n.globl _start\n_start: call a\nret\n\
+         .section .text.a,\"ax\"\n.globl a\na: call _start\nret\n",
+    );
+    let report = case.ok("ld.lld", &["--gc-sections", "--why-live=_start", "-o", "a.out", "wl.o"]);
+    assert!(report.contains("entry point"), "the entry point is not named as the root:\n{report}");
+    assert!(!report.contains("referenced by"), "a root is reported as kept by a reference:\n{report}");
+}
+
+/// Severity: wrong-output (`-Map` omits linker-generated code, both
+/// personalities).
+/// Reference: a range-extension thunk occupies bytes of its output section
+/// and both maps give it a row: GNU ld 2.42 (aarch64)
+/// ` .text.a.stub  0x10008  0x18 linker stubs`, LLD 23
+/// `10008 10008 10 8  <internal>:(.text.thunk)`.
+/// Repro: aarch64 `_start: bl far` with `far` placed 512 MiB away by
+/// `SECTIONS { .text.a 0x10000 : { *(.text.a) } .text.far 0x20000000 :
+/// { *(.text.far) } }`. bald writes the thunk (`nm`:
+/// `__AArch64ADRPThunk_0x20000000` / `__0x20000000_veneer` at 0x10008) and
+/// sizes `.text.a` 0x18, but neither map has a row for the 0x10 bytes after
+/// `th.o:(.text.a)`.
+/// Offending code: `bald_elf_map::{gnu, lld}::render`
+/// (crates/bald-elf-map/src): rows come only from input-section placements;
+/// thunks are not among them.
+#[test]
+fn maps_list_range_extension_thunks() {
+    if !have("aarch64-linux-gnu-as") {
+        eprintln!("skipping: no aarch64-linux-gnu-as");
+        return;
+    }
+    let case = Case::new();
+    case.write("th.s", ".section .text.a,\"ax\"\n.globl _start\n_start: bl far\nret\n.section .text.far,\"ax\"\n.globl far\nfar: ret\n");
+    let out =
+        Command::new("aarch64-linux-gnu-as").args(["th.s", "-o", "th.o"]).current_dir(&case.dir).output().unwrap();
+    assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
+    case.write("th.ld", "SECTIONS { .text.a 0x10000 : { *(.text.a) } .text.far 0x20000000 : { *(.text.far) } }\n");
+    case.ok("ld", &["-T", "th.ld", "-o", "g.out", "th.o", "-Map", "g.map"]);
+    let gnu = case.read("g.map");
+    assert!(gnu.contains("linker stubs"), "GNU map has no stub row:\n{gnu}");
+    case.ok("ld.lld", &["-T", "th.ld", "-o", "l.out", "th.o", "-Map", "l.map"]);
+    let lld = case.read("l.map");
+    assert!(lld.contains("thunk"), "ld.lld map has no thunk row:\n{lld}");
+}
+
+/// Severity: wrong-output (ld.lld `-Map` symbol value).
+/// Reference: in a non-PIC executable LLD 23 makes an IFUNC's canonical
+/// address its `.iplt` entry; `.symtab` says so and the map lists the
+/// symbol there (`201190 ... <internal>:(.iplt)` then `201190 ... ifn`).
+/// Repro: `ld.lld -o a.out if.o -Map a.map` where `_start` calls and takes
+/// the address of the IFUNC `ifn`. bald's `.symtab` gives `ifn` its `.iplt`
+/// address (0x201020) but the map lists it under `.text` at the resolver
+/// (0x201000).
+/// Offending function: `bald_elf_map::symtab_value`
+/// (crates/bald-elf-map/src/lib.rs), which applies GNU's rule (GNU's
+/// `.symtab` keeps the resolver) to the LLD personality too.
+#[test]
+fn lld_map_lists_an_ifunc_at_its_symtab_value() {
+    if !tools() || !have("nm") {
+        return;
+    }
+    let case = Case::new();
+    case.assemble(
+        "if",
+        ".text\n.globl ifn\n.type ifn,@gnu_indirect_function\nifn: lea impl(%rip),%rax\nret\nimpl: ret\n\
+         .globl _start\n_start: call ifn\nlea ifn(%rip), %rax\nret\n",
+    );
+    case.ok("ld.lld", &["-o", "a.out", "if.o", "-Map", "a.map"]);
+    let nm = Command::new("nm").arg(case.path("a.out")).output().unwrap();
+    let nm = String::from_utf8_lossy(&nm.stdout);
+    let value = nm.lines().find(|line| line.ends_with(" ifn")).and_then(|line| line.split_whitespace().next()).unwrap();
+    let value = u64::from_str_radix(value, 16).unwrap();
+    let map = case.read("a.map");
+    let row = lld_row(&map, "ifn").unwrap_or_else(|| panic!("ifn missing:\n{map}"));
+    assert_eq!(u64::from_str_radix(row[0], 16).unwrap(), value, "map and .symtab disagree on ifn:\n{map}");
+}
+
+/// Severity: wrong-output / rejection (ld.lld `--print-memory-usage` and
+/// MEMORY overflow checking).
+/// Reference: LLD 23 removes empty synthetic sections before assigning
+/// addresses, so they spend no MEMORY region: with a static TLS access
+/// (`tv@tpoff`) and the orphan `.tdata`/`.tbss` after a 100-byte NOLOAD
+/// `.ccm`, `CCM` ends at 0x1000006c and LLD prints `CCM: 108 B`; a region of
+/// exactly 108 bytes links.
+/// Repro: `ld.lld -T m.ld -o a.out t.o --print-memory-usage` (script below).
+/// bald writes the same layout (no `.got` in the output) but prints
+/// `CCM: 112 B`, and with `LENGTH = 108` fails: "section `.got' will not
+/// fit in region `CCM' ... overflowed by 4 bytes".
+/// Offending code: the MEMORY region cursor
+/// (crates/bald-layout-script-regions/src/lib.rs `RegionChecks::place` /
+/// `assigned`), which advances for an empty `.got` that the output later
+/// drops (its 8-byte alignment pads the cursor from 0x6c to 0x70).
+#[test]
+fn lld_memory_regions_do_not_spend_space_on_an_empty_got() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    case.assemble(
+        "t",
+        ".globl _start\n_start: mov %fs:0, %rax\nmov tv@tpoff(%rax), %eax\nret\n\
+         .section .tdata,\"awT\",@progbits\n.globl tv\ntv: .long 1\n.section .tbss,\"awT\",@nobits\n.zero 4\n",
+    );
+    let script = "MEMORY { FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 64K\n\
+                  RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 20K\n\
+                  CCM (rw) : ORIGIN = 0x10000000, LENGTH = @SIZE@ }\n\
+                  SECTIONS { .text : { *(.text*) } > FLASH\n\
+                  .data : { *(.data*) } > RAM AT > FLASH\n\
+                  .bss : { *(.bss*) *(COMMON) } > RAM\n\
+                  .ccm (NOLOAD) : { . += 100; } > CCM }\n";
+    case.write("big.ld", &script.replace("@SIZE@", "1M"));
+    let usage = case.ok("ld.lld", &["-T", "big.ld", "-o", "a.out", "t.o", "--print-memory-usage"]);
+    let ccm = usage.lines().find(|line| line.trim_start().starts_with("CCM:")).unwrap_or_default();
+    assert!(ccm.contains(" 108 B"), "CCM usage should be 108 B:\n{usage}");
+    case.write("exact.ld", &script.replace("@SIZE@", "108"));
+    case.ok("ld.lld", &["-T", "exact.ld", "-o", "b.out", "t.o"]);
+}
+
+/// Severity: wrong-output (GNU `--print-memory-usage`, MEMORY overflow and
+/// a stray output section).
+/// Reference: GNU ld 2.42 creates no `.got.plt` content for a static link
+/// whose only TLS access is local-exec (`tv@tpoff`): the x86-64 backend's
+/// three reserved `.got.plt` words exist only when a PLT or GOT does. With
+/// `.text`, `.tdata` and `.data` in a 4 KiB `RAM`, GNU prints `RAM: 20 B`.
+/// Repro: `ld -T g.ld -o a.out t.o --print-memory-usage` (script below).
+/// bald adds a 24-byte orphan `.got.plt` (and `_GLOBAL_OFFSET_TABLE_`) and
+/// prints `RAM: 48 B`, so a region GNU fills exactly overflows.
+/// Offending code: GNU-personality synthesis of `.got.plt` for TLS-only
+/// static links (the GOT/PLT reservation, not the report itself).
+#[test]
+fn gnu_tls_only_static_link_spends_no_memory_on_got_plt() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    case.assemble(
+        "t",
+        ".globl _start\n_start: mov %fs:0, %rax\nmov tv@tpoff(%rax), %eax\nret\n\
+         .section .tdata,\"awT\",@progbits\n.globl tv\ntv: .long 1\n",
+    );
+    case.write(
+        "g.ld",
+        "MEMORY { RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 4K }\n\
+         SECTIONS { .text : { *(.text*) } > RAM\n.tdata : { *(.tdata*) } > RAM\n.data : { *(.data*) } > RAM\n\
+         /DISCARD/ : { *(.note*) *(.comment) } }\n",
+    );
+    let usage = case.ok("ld", &["-T", "g.ld", "-o", "a.out", "t.o", "--print-memory-usage"]);
+    let ram = usage.lines().find(|line| line.trim_start().starts_with("RAM:")).unwrap_or_default();
+    assert!(ram.contains(" 20 B"), "RAM usage should be 20 B as in GNU ld:\n{usage}");
+}

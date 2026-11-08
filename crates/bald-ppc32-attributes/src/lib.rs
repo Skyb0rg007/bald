@@ -47,14 +47,17 @@ fn vector(out: u64, input: u64, name: &str) -> Result<u64> {
 }
 
 fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str) -> Result<()> {
-    let fp = field(int(out, TAG_FP), int(&input, TAG_FP), 3, "floating-point", name)?;
-    let fp = field(fp, int(&input, TAG_FP), 0xc, "long double", name)?;
-    let vector = vector(int(out, TAG_VECTOR), int(&input, TAG_VECTOR), name)?;
-    let struct_return =
-        field(int(out, TAG_STRUCT_RETURN), int(&input, TAG_STRUCT_RETURN), u64::MAX, "small-struct return", name)?;
-    for (tag, value) in input {
-        out.entry(tag).or_insert(value);
-    }
+    // GNU ld reads only these fields of the three tags it knows (struct
+    // return 3 is unknown and ignored) and passes nothing else on.
+    let input_fp = int(&input, TAG_FP) & 0xf;
+    let input_struct_return = match int(&input, TAG_STRUCT_RETURN) & 3 {
+        3 => 0,
+        value => value,
+    };
+    let fp = field(int(out, TAG_FP), input_fp, 3, "floating-point", name)?;
+    let fp = field(fp, input_fp, 0xc, "long double", name)?;
+    let vector = vector(int(out, TAG_VECTOR), int(&input, TAG_VECTOR) & 3, name)?;
+    let struct_return = field(int(out, TAG_STRUCT_RETURN), input_struct_return, u64::MAX, "small-struct return", name)?;
     for (tag, value) in [(TAG_FP, fp), (TAG_VECTOR, vector), (TAG_STRUCT_RETURN, struct_return)] {
         if value != 0 {
             out.insert(tag, Value::Int(value));

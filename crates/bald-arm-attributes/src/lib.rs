@@ -26,6 +26,12 @@ const TAG_ABI_PCS_RW_DATA: u64 = 15;
 const TAG_ABI_PCS_RO_DATA: u64 = 16;
 const ORDER_021: [u64; 3] = [17, 20, 24];
 const TAG_ABI_PCS_WCHAR_T: u64 = 18;
+const TAG_PCS_CONFIG: u64 = 13;
+const TAG_ABI_WMMX_ARGS: u64 = 29;
+const TAG_ABI_FP_16BIT_FORMAT: u64 = 38;
+const TAG_VIRTUALIZATION_USE: u64 = 68;
+const TAG_MPEXTENSION_USE: u64 = 42;
+const TAG_MPEXTENSION_USE_LEGACY: u64 = 70;
 const TAG_ABI_FP_NUMBER_MODEL: u64 = 23;
 const TAG_ABI_ALIGN_PRESERVED: u64 = 25;
 const TAG_ABI_ENUM_SIZE: u64 = 26;
@@ -140,11 +146,23 @@ fn parse(data: &[u8], big: bool, vendors: &mut object_attributes::Vendors) -> Re
 /// declarations: default-only attributes can leave `out` empty.
 fn merge_for(
     out: &mut BTreeMap<u64, Value>,
-    input: BTreeMap<u64, Value>,
+    mut input: BTreeMap<u64, Value>,
     name: &str,
     first_input: bool,
     no_warn_mismatch: bool,
 ) -> Result<()> {
+    // GNU ld never writes Tag_MPextension_use_legacy: its value moves to
+    // Tag_MPextension_use, which must not say otherwise.
+    if let Some(legacy) = input.remove(&TAG_MPEXTENSION_USE_LEGACY).filter(|value| *value != Value::Int(0)) {
+        if !matches!(input.get(&TAG_MPEXTENSION_USE), None | Some(Value::Int(0)))
+            && input.get(&TAG_MPEXTENSION_USE) != Some(&legacy)
+        {
+            return Err(bald_error::implementation::message(format!(
+                "{name} has both the current and legacy Tag_MPextension_use attributes"
+            )));
+        }
+        input.insert(TAG_MPEXTENSION_USE, legacy);
+    }
     let first = out.is_empty();
     let declared_arch = |attrs: &BTreeMap<u64, Value>| {
         let arch = int(attrs, TAG_CPU_ARCH);
@@ -170,6 +188,22 @@ fn merge_for(
         return Err(bald_error::implementation::message(format!("{name}: conflicting use of R9")));
     }
     let r9 = if first_input || r9_out == 3 { r9_in } else { r9_out };
+    if !first_input {
+        if int(&input, TAG_ABI_PCS_RW_DATA) == 2 && !matches!(r9, 1 | 3) {
+            return Err(bald_error::implementation::message(format!(
+                "{name}: SB relative addressing conflicts with use of R9"
+            )));
+        }
+        if int(out, TAG_ABI_WMMX_ARGS) != int(&input, TAG_ABI_WMMX_ARGS) {
+            return Err(bald_error::implementation::message(format!(
+                "{name}: iWMMXt register argument conventions differ from earlier inputs"
+            )));
+        }
+        let (a, b) = (int(out, TAG_ABI_FP_16BIT_FORMAT), int(&input, TAG_ABI_FP_16BIT_FORMAT));
+        if a != 0 && b != 0 && a != b {
+            return Err(bald_error::implementation::message(format!("fp16 format mismatch between {name} and output")));
+        }
+    }
     let profile = int(&input, TAG_CPU_ARCH_PROFILE);
     let profile = if first { profile } else { merge_profile(int(out, TAG_CPU_ARCH_PROFILE), profile, name)? };
     // Tag_ABI_VFP_args: a mismatch matters only when both sides pass
@@ -240,10 +274,22 @@ fn merge_for(
             (TAG_FP_ARCH, Value::Int(v)) => {
                 out.insert(tag, Value::Int(merge_fp_arch(int(out, tag), v)));
             }
-            (TAG_ABI_PCS_WCHAR_T | TAG_ABI_ENUM_SIZE, value) => {
+            (TAG_ABI_PCS_WCHAR_T | TAG_PCS_CONFIG, value) => {
                 if int(out, tag) == 0 {
                     out.insert(tag, value);
                 }
+            }
+            // Unused (0) and forced-wide (3) enums go with anything.
+            (TAG_ABI_ENUM_SIZE, Value::Int(v)) => {
+                if v != 0 && matches!(int(out, tag), 0 | 3) {
+                    out.insert(tag, Value::Int(v));
+                }
+            }
+            // Two bits: TrustZone and the virtualization extensions.
+            (TAG_VIRTUALIZATION_USE, Value::Int(v)) => {
+                let was = int(out, tag);
+                let merged = if was == 0 || v == 0 || was == v || v > 3 || was > 3 { was.max(v) } else { 3 };
+                out.insert(tag, Value::Int(merged));
             }
             (tag, Value::Int(v)) if ORDER_021.contains(&tag) => {
                 let rank = |v| {

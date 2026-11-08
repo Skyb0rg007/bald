@@ -17,5 +17,10 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-riscv-isa-implications = { path = "../bald-riscv-isa-implications" }
 
+[dev-dependencies]
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-storage = { path = "../bald-input-storage" }
+tempfile.workspace = true
+
 [lints]
 workspace = true
