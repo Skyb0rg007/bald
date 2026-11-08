@@ -135,8 +135,11 @@ fn layout_retained(
         let o = &outsecs[s];
         if o.size == 0 {
             // LLD opens a LOAD on a permission change even for an empty
-            // description, then removes its empty LOAD after grouping.
-            if policy.rules.lld.is_some_and(|lld| lld.breaks(lead_perm, o.perm_for(true))) {
+            // description, then removes its empty LOAD after grouping
+            // (not under -N, where every section is RWX).
+            if policy.rules.paging != Paging::OMagic
+                && policy.rules.lld.is_some_and(|lld| lld.breaks(lead_perm, o.perm_for(true)))
+            {
                 last = None;
             }
             continue;

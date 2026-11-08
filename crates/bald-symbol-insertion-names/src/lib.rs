@@ -49,7 +49,6 @@ pub type Name<'a> = (u32, &'a [u8], Insertion, Option<&'a GsymMeta>);
 pub struct Insertions<'a> {
     pub names: Vec<Name<'a>>,
     pub parts: Vec<Part<'a>>,
-    pub alias_only: bool,
     deferred: Vec<deferred::Source<'a>>,
 }
 
