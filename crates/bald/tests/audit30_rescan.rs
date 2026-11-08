@@ -352,6 +352,25 @@ fn gnu_group_extracts_an_ir_member_for_a_weak_reference_to_a_shared_definition()
     }
     case.link("bald", "bald.out", &args);
     assert_eq!(case.run("bald.out"), "ctor h\nctor g\nA:h\n", "the group supplies the IR h.o for the weak hook");
+    for (tag, libraries) in [("later-member", ["-lA", "-lH", "-lL"]), ("earlier-shared", ["-lL", "-lH", "-lA"])] {
+        let args =
+            ["-flto", "m.o", "-L.", "-Wl,--start-group", libraries[0], libraries[1], libraries[2], "-Wl,--end-group"];
+        let reference = format!("{tag}-ref.out");
+        let actual = format!("{tag}-bald.out");
+        if case.reference() {
+            case.link("ref", &reference, &args);
+            assert_eq!(case.run(&reference), "ctor g\nL:h\n", "GNU ld 2.44: {tag}");
+        }
+        case.link("bald", &actual, &args);
+        assert_eq!(case.run(&actual), "ctor g\nL:h\n", "a passed weak hook does not claim IR: {tag}");
+    }
+    let ungrouped = ["-flto", "m.o", "-L.", "-lH", "-lA", "-lL"];
+    if case.reference() {
+        case.link("ref", "ungrouped-ref.out", &ungrouped);
+        assert_eq!(case.run("ungrouped-ref.out"), "ctor g\nL:h\n");
+    }
+    case.link("bald", "ungrouped-bald.out", &ungrouped);
+    assert_eq!(case.run("ungrouped-bald.out"), "ctor g\nL:h\n", "ungrouped IR stays lazy");
 }
 
 /// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
