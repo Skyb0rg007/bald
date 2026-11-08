@@ -467,7 +467,9 @@ fn lld_priority(name: &[u8]) -> i64 {
     let Some(dot) = name.iter().rposition(|&b| b == b'.') else {
         return 65536;
     };
-    let Some(value) = std::str::from_utf8(&name[dot + 1..]).ok().and_then(|s| s.parse::<i32>().ok()) else {
+    let Some(value) =
+        std::str::from_utf8(&name[dot + 1..]).ok().filter(|s| !s.starts_with('+')).and_then(|s| s.parse::<i32>().ok())
+    else {
         return 65536;
     };
     if dot == 6 && (name.starts_with(b".ctors") || name.starts_with(b".dtors")) {
