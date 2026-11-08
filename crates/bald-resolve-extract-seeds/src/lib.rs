@@ -333,9 +333,6 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
         for (symbol, meta) in syms.iter().zip(meta) {
             let name = match *symbol {
                 LazySym::StrongDef(name) => name,
-                LazySym::Def(name) if !lazy.order().is_lld() && meta.flags & GsymMeta::PLUGIN_IR_DEFINITION != 0 => {
-                    name
-                }
                 LazySym::StrongUndef(_) | LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::Common(_) => continue,
             };
             for &index in wanted.get(&meta.c).into_iter().flatten() {

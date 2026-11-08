@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn gnu_ld() -> PathBuf {
-    PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld")
+    std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
 }
 
 /// A scratch directory with `bald/ld` (bald's GNU personality) and `ref/ld`
@@ -111,6 +113,34 @@ fn gnu_gcc_ir_member_with_weak_definition_of_a_common_is_not_loaded() {
         assert_eq!(ref_code, Some(7), "GNU ld 2.44 ({main}): {}", String::from_utf8_lossy(&reference.stderr));
         let (bald, bald_code) = gcc_link_run(&dir, "bald", &args);
         assert_eq!(bald_code, Some(7), "bald ({main}): {}", String::from_utf8_lossy(&bald.stderr));
+    }
+    // A real initialized data definition still upgrades COMMON and brings
+    // the whole member in. Its strong s0 must replace the native weak one.
+    assert!(cc(&dir, "data", &["-flto"], "int s3 = 4; int s0 = 1;\n"));
+    archive(&dir, "ld.a", &["data.o"]);
+    let args = ["-O1", "-flto", "weak.o", "ld.a"];
+    for linker in ["ref", "bald"] {
+        let (output, code) = gcc_link_run(&dir, linker, &args);
+        assert_eq!(code, Some(5), "{linker}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    // A strong undefined reference extracts a weak-data member normally.
+    assert!(cc(
+        &dir,
+        "needed",
+        &["-flto"],
+        "__attribute__((weak)) int s3 = 4; int s0 = 1; int need(void) { return 3; }\n"
+    ));
+    assert!(cc(
+        &dir,
+        "caller",
+        &["-fcommon"],
+        "int s3; __attribute__((weak)) int s0 = 7; int need(void); int main(void) { return s3 + s0 + need(); }\n"
+    ));
+    archive(&dir, "ln.a", &["needed.o"]);
+    let args = ["-O1", "-flto", "caller.o", "ln.a"];
+    for linker in ["ref", "bald"] {
+        let (output, code) = gcc_link_run(&dir, linker, &args);
+        assert_eq!(code, Some(4), "{linker}: {}", String::from_utf8_lossy(&output.stderr));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
