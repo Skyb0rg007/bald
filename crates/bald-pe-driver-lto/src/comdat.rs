@@ -103,7 +103,12 @@ impl Selection {
                 roles[inverse[i]]
                     .iter()
                     .zip(&kept[inverse[i]])
-                    .map(|(role, keep)| role.is_some().then_some(*keep))
+                    .map(|(role, keep)| match role {
+                        // A kept native associate must still follow its parent
+                        // during GC; recording `true` would make it independent.
+                        Some(Comdat::Associative { .. }) if *keep => None,
+                        _ => role.is_some().then_some(*keep),
+                    })
                     .collect(),
             );
         }
