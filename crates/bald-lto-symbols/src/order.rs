@@ -110,9 +110,16 @@ pub fn suppress_native_groups<'link>(
         if generated.contains(&index) {
             continue;
         }
-        let (name, bytes) = match unit {
-            RawInput::Object(object) => (object.name, object.data),
-            RawInput::Member(member) => (member.name, member.data),
+        let (name, bytes, versioned) = match unit {
+            RawInput::Object(object) => (object.name, object.data, object.versioned_globals),
+            RawInput::Member(member) => (
+                member.name,
+                member.data,
+                member
+                    .meta
+                    .first()
+                    .is_some_and(|row| row.flags & bald_input_types::GsymMeta::MEMBER_NAMES_HOLD_AT != 0),
+            ),
             RawInput::Lto(_) | RawInput::Dso(_) => continue,
         };
         // Unselected members can be needed by new backend calls. Their
@@ -122,12 +129,22 @@ pub fn suppress_native_groups<'link>(
         let Some(bytes) = bald_lto_wrap::suppress_definitions_and_groups(
             bytes,
             |name, binding| {
-                prevailing.get(name).is_some_and(|&kind| {
-                    !late
-                        || binding == 2
-                        || binding == 10 && kind == bald_lto_abi::LDPK_WEAKDEF
-                        || allow_multiple && kind == bald_lto_abi::LDPK_DEF
-                })
+                // A native default version competes with the plain IR name.
+                // Non-default versions remain independent definitions.
+                prevailing
+                    .get(name)
+                    .or_else(|| {
+                        versioned
+                            .then(|| name.windows(2).position(|pair| pair == b"@@"))
+                            .flatten()
+                            .and_then(|at| prevailing.get(&name[..at]))
+                    })
+                    .is_some_and(|&kind| {
+                        !late
+                            || binding == 2
+                            || binding == 10 && kind == bald_lto_abi::LDPK_WEAKDEF
+                            || allow_multiple && kind == bald_lto_abi::LDPK_DEF
+                    })
             },
             groups.filter(|_| late).map(|groups| |name: &[u8]| groups.ir_signature(storage.name_hash().keys(), name)),
         ) else {

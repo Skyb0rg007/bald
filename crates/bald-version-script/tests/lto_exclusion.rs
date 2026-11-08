@@ -16,6 +16,10 @@ fn lld_matching_exports_override_exclusion_but_gnu_and_local_patterns_do_not() {
         let script = VersionScript::parse_with("V1 { global: other; local: api; };", lld).unwrap();
         assert!(!script.overrides_archive_exclusion(b"api"));
         assert!(!script.overrides_archive_exclusion(b"unmatched"));
+        for text in ["{ global: api; };", "{ global: api*; };", "{ global: *; };"] {
+            let script = VersionScript::parse_with(text, lld).unwrap();
+            assert!(!script.overrides_archive_exclusion(b"api"), "anonymous export: {text}");
+        }
     }
 }
 
