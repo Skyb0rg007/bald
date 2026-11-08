@@ -71,10 +71,26 @@ fn compact_manifest_has_no_patch_tables_and_reuses_the_existing_null_verifier() 
     let f = fixture(|_| {}, None);
     assert!(f.published);
     let bytes = std::fs::read(f.dir.path().join("cache.null")).unwrap();
-    assert!(bytes.len() < 16384);
     let header = bald_input_cache_format::CacheHeader::decode(&bytes).unwrap();
     assert_eq!(header.entry_count, 0);
     assert_eq!(header.rename_args_hash, 0);
+    assert_eq!(header.notes_offset, bald_input_cache_format::CacheHeader::data_offset(0).unwrap());
+    assert_eq!(header.notes_offset + header.notes_len, bytes.len());
+    let mut notes =
+        bald_input_cache_notes::DecodedCacheNotes::decode(&bytes[header.notes_offset..], header.notes_offset).unwrap();
+    assert_eq!((notes.counts.notes, notes.counts.misses, notes.counts.direct_inputs), (129, 2, 0));
+    let mut path_bytes = 0;
+    for _ in 0..notes.counts.notes {
+        path_bytes += notes.cursor.next_note().unwrap().path.len();
+    }
+    for _ in 0..notes.counts.misses + notes.counts.direct_inputs {
+        path_bytes += notes.cursor.next_path().unwrap().path.len();
+    }
+    assert!(notes.cursor.is_finished(), "compact record contains data beyond its input manifest");
+    // Absolute input paths grow with TMPDIR; they are required proof data,
+    // not patch tables. Keep the bound on fixed metadata and alignment slack.
+    let fixed_bytes = bytes.len().checked_sub(path_bytes).unwrap();
+    assert!(fixed_bytes < 16384, "{fixed_bytes} bytes of fixed metadata and padding");
     match proof(&f, f.arguments).unwrap() {
         FastVerdict::Null(plan) => assert_eq!(plan.warnings, ["replay this warning"]),
         FastVerdict::Patch(_) | FastVerdict::Full(_) => panic!("expected null proof"),
