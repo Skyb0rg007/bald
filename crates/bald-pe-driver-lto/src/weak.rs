@@ -21,7 +21,12 @@ impl Selection {
             }
         }
     }
-    pub fn select(&mut self, native: &[&CoffObject<'_>], weak: &[FxHashSet<Vec<u8>>]) -> Result<Vec<(usize, Vec<u8>)>> {
+    pub fn select(
+        &mut self,
+        native: &[&CoffObject<'_>],
+        weak: &[FxHashSet<Vec<u8>>],
+        ir_strong: &FxHashSet<Vec<u8>>,
+    ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.losers.clear();
         let names: FxHashSet<_> = weak.iter().flat_map(|names| names.iter().map(Vec::as_slice)).collect();
         let mut strong = FxHashSet::default();
@@ -51,7 +56,7 @@ impl Selection {
             .flat_map(|(module, names)| {
                 names
                     .iter()
-                    .filter(|name| strong.contains(name.as_slice()))
+                    .filter(|name| strong.contains(name.as_slice()) || ir_strong.contains(name.as_slice()))
                     .map(move |name| (module, [b"\0".as_slice(), name].concat()))
             })
             .collect())

@@ -13355,6 +13355,7 @@ dependencies = [
  "bald-llvm-lto-types",
  "bald-lto-profile",
  "bald-sha256",
+ "rustc-hash",
 ]
 
 [[package]]

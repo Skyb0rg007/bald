@@ -29,10 +29,10 @@ impl Selection {
         native: &[&CoffObject<'_>],
         probes: &[Probe<'_>],
         positions: (&[usize], &[usize]),
-        weak: &[rustc_hash::FxHashSet<Vec<u8>>],
+        weak: (&[rustc_hash::FxHashSet<Vec<u8>>], &rustc_hash::FxHashSet<Vec<u8>>),
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.directives.clear();
-        let mut rejected = self.weak.select(native, weak)?;
+        let mut rejected = self.weak.select(native, weak.0, weak.1)?;
         // Reparse original views: prior extraction rounds may carry decisions
         // that must be reconsidered when another archive member is selected.
         let mut objects = native
@@ -46,7 +46,7 @@ impl Selection {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for probe in probes {
             let mut object = CoffObject::parse(format!("<lto-selection:{}>", probe.module), probe.bytes)?;
-            // Native strong winners reject IR weak definitions before COMDAT
+            // Strong native or IR winners reject IR weak definitions before COMDAT
             // selection. Localize their private fallback leaders so they do
             // not collide under NODUPLICATES before codegen rejects them.
             let targets = object
