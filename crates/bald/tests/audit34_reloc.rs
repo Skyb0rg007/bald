@@ -193,3 +193,42 @@ fn x86_64_local_exec_offset_of_undefined_weak_tls_is_zero_with_a_shared_library(
     let disp = i32::from_le_bytes(text[5..9].try_into().unwrap());
     assert_eq!(disp, 0, "LLD 23 resolves an undefined weak TLS symbol's TP offset to 0");
 }
+
+/// Severity: crash (overflow panic in builds with overflow checks), low.
+///
+/// Reference: GNU ld 2.42 (`-m elf_i386`) and LLD 23 link an i386
+/// initial-exec load whose `@gotntpoff` carries a negative addend
+/// (`R_386_TLS_GOTIE` with implicit addend -4): the field is the slot's
+/// GOT offset plus the addend.
+///
+/// Repro: `printf '.globl _start\n_start: movl tsym@gotntpoff-4(%%ebx),
+/// %%eax\n ret\n.section .tbss,"awT",@nobits\n.globl tsym\ntsym: .zero 4\n' |
+/// llvm-mc -triple i386 -filetype=obj -o ie.o; ld.lld -shared ie.o` → bald
+/// (debug build) panics "attempt to add with overflow" at
+/// `crates/bald-output-apply-i386/src/site.rs:87`; the same at line 51 for
+/// a negative `@tlsgd` addend, and `bald-output-apply-x86-64/src/tls.rs`
+/// `tls_entry` has the same shape.
+///
+/// Offending code: `tls_offset` (bald-got-types) deliberately returns the slot
+/// offset `wrapping_add_signed(addend)`, but the callers add it to `got_addr`
+/// with a checked `+`, so a slot offset smaller than `-addend` overflows.
+#[test]
+fn i386_negative_gotie_addend_does_not_overflow() {
+    if !have("llvm-mc") {
+        eprintln!("skip: llvm-mc unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let obj = assemble(
+        dir.path(),
+        "i386",
+        "ie",
+        ".globl _start\n_start: movl tsym@gotntpoff-4(%ebx), %eax\n ret\n\
+         .section .tbss,\"awT\",@nobits\n.globl tsym\ntsym: .zero 4\n",
+    );
+    let out = dir.path().join("ie.so");
+    let result = link(dir.path(), "ld.lld", &["-shared"], &obj, &out);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!stderr.contains("panicked"), "bald panicked: {stderr}");
+    assert!(result.status.success(), "GNU ld and LLD 23 link it: {stderr}");
+}
