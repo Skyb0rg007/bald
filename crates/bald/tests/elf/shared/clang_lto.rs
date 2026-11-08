@@ -243,7 +243,7 @@ fn lld_style_lto_options_drive_the_llvm_plugin_bald_finds_itself() {
 }
 
 #[test]
-fn library_calls_lto_adds_bind_to_shared_libraries_like_ir_references_do_not() {
+fn library_calls_lto_adds_follow_driver_policy_while_ir_references_extract() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
@@ -252,12 +252,11 @@ fn library_calls_lto_adds_bind_to_shared_libraries_like_ir_references_do_not() {
         eprintln!("skipping: clang + LLVMgold.so not available");
         return;
     }
-    // Codegen turns the loop into a memset call. Like GNU ld and lld, that
-    // new reference binds to libc.so, read before the plugin's objects,
-    // not to an earlier archive's memset. The IR's own reference to greet
-    // still extracts the archive member ahead of the library defining it.
+    // Codegen turns the loop into a memset call. GNU ld 2.44 with LLVMgold
+    // 18/19 extracts the earlier archive; LLD 23 binds to libc instead. In
+    // either personality, the IR's own greet reference extracts its archive
+    // member ahead of the shared library defining it.
     let t = TestDir::new();
-    let bdir = bald_as_ld(&t);
     let main = compile_with(
         &t,
         "clang",
@@ -286,19 +285,21 @@ fn library_calls_lto_adds_bind_to_shared_libraries_like_ir_references_do_not() {
         "shared greet",
     );
     let exe = t.path("libcall.out");
-    output_ok(
-        with_bald("clang", &t)
-            .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
-            .args(["-O2", "-flto", "-o"])
-            .arg(&exe)
-            .arg(&main)
-            .arg(t.path("libmem.a"))
-            .arg(t.path("libgreet.a"))
-            .arg(t.path("libgreet.so")),
-        "clang LTO link",
-    );
-    let res = Command::new(&exe).env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&res.stdout), "done 0 2\n");
+    for lld in [false, true] {
+        output_ok(
+            personality_driver(&t, "clang", lld)
+                .args(["-O2", "-flto", "-o"])
+                .arg(&exe)
+                .arg(&main)
+                .arg(t.path("libmem.a"))
+                .arg(t.path("libgreet.a"))
+                .arg(t.path("libgreet.so")),
+            "clang LTO link",
+        );
+        let res = Command::new(&exe).env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap();
+        assert!(res.status.success(), "{res:?}");
+        assert_eq!(String::from_utf8_lossy(&res.stdout), if lld { "done 0 2\n" } else { "MYMEMSET\ndone 0 2\n" });
+    }
 }
 
 #[test]

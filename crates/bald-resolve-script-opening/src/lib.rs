@@ -260,7 +260,7 @@ impl State {
                 index
             };
             let mut note = |name: &[u8], reference, weak| {
-                let name = rename(name).unwrap_or(name);
+                let name = if reference { rename(name).unwrap_or(name) } else { name };
                 if let Some(key) = lazy
                     .entry_by_name(keys, name)
                     .map(|entry| Key::Table(entry.key()))

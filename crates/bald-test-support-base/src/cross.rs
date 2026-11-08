@@ -334,6 +334,12 @@ pub const DSO_MODES: &[(&str, &[&str])] = &[
 
 /// Resolve a cross sysroot under an optional extracted-toolchain prefix.
 pub fn sysroot_path(original: &str) -> PathBuf {
-    std::env::var_os("BALD_TEST_SYSROOT_PREFIX")
-        .map_or_else(|| PathBuf::from(original), |prefix| Path::new(&prefix).join(original.trim_start_matches('/')))
+    std::env::var_os("BALD_TEST_SYSROOT_PREFIX").map_or_else(
+        || PathBuf::from(original),
+        |prefix| {
+            let path = Path::new(original);
+            let prefix = Path::new(&prefix);
+            if path.starts_with(prefix) { path.to_path_buf() } else { prefix.join(original.trim_start_matches('/')) }
+        },
+    )
 }

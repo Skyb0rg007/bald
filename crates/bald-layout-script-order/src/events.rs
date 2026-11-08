@@ -110,7 +110,9 @@ pub fn events(
     // Commands run where the sections around them say: an orphan anchored
     // between the image's first `. =` and a second one (see `order_keys`)
     // comes between them, as in ld.
-    for group in prefix.into_iter().chain(leading) {
+    // LLD partial links retain statement order after INSERT groups. Final
+    // links replay top-level assignments separately below; GNU starts them first.
+    for group in prefix.into_iter().chain(leading.filter(|_| !sections.lld || !relocatable)) {
         run_to(&mut events, &mut cursors, group, usize::MAX);
     }
     for (position, &section) in order.iter().enumerate() {

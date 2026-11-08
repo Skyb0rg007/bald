@@ -95,7 +95,7 @@ pub fn select<'link>(
     else {
         return Ok(None);
     };
-    if !roots.ld_lld
+    let common_rescan = !roots.ld_lld
         && raw.iter().zip(&selection.live).any(|(unit, live)| {
             *live
                 && matches!(unit, RawInput::Lto(input)
@@ -106,17 +106,26 @@ pub fn select<'link>(
                                 meta.flags & bald_input_types::GsymMeta::PLUGIN_IR_SOURCE != 0
                             }))
                 }))
-        })
+        });
+    let mut weak =
+        if roots.ld_lld { Vec::new() } else { bald_lto_rescan::groups::weak_ir_references(raw, &selection.live) };
+    if (common_rescan || !weak.is_empty())
         && let Some((first, member)) =
             raw.iter().zip(&selection.live).enumerate().find_map(|(i, (unit, live))| match unit {
                 RawInput::Lto(unit) if *live => Some((i, unit.archive_name_len != 0)),
                 RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
             })
     {
-        // COMMON in claimed IR must see the same archive upgrades before
-        // codegen chooses its prevailing definition, as in the plugin rescan.
-        bald_input_rank::rescan_after_plugin(raw, first, member);
+        // COMMON upgrades and shared-defined weak hooks in explicit groups
+        // must choose their IR providers before codegen runs.
+        if common_rescan {
+            bald_input_rank::rescan_after_plugin(raw, first, member);
+        }
         loop {
+            let undefined: Vec<_> =
+                roots.undefined.iter().cloned().chain(weak.iter().copied().map(Name::from)).collect();
+            let forced: Vec<_> = roots.forced.iter().cloned().chain(weak.iter().copied().map(Name::from)).collect();
+            let roots = Roots { undefined: &undefined, forced: &forced, ..roots };
             // Already claimed IR is eager during GNU's rescan. In particular,
             // its COMMON must not choose its own lazy archive row as an
             // upgrade and stop before an earlier archive's strong definition.
@@ -186,6 +195,9 @@ pub fn select<'link>(
             if same {
                 break;
             }
+            weak.extend(bald_lto_rescan::groups::weak_ir_references(raw, &selection.live));
+            weak.sort_unstable();
+            weak.dedup();
         }
     }
     if !roots.ld_lld || !raw.iter().zip(&selection.live).any(|(unit, live)| *live && matches!(unit, RawInput::Lto(_))) {
