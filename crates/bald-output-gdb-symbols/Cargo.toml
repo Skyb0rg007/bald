@@ -11,6 +11,7 @@ edition.workspace = true
 bald-error = { path = "../bald-error" }
 bald-output-gdb-cu-vector = { path = "../bald-output-gdb-cu-vector" }
 bald-binary-read = { path = "../bald-binary-read" }
+bald-input-name = { path = "../bald-input-name" }
 bald-output-gdb-hash = { path = "../bald-output-gdb-hash" }
 bald-dwarf-read = { path = "../bald-dwarf-read" }
 bald-parallel-write = { path = "../bald-parallel-write" }

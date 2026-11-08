@@ -2,12 +2,12 @@
 pub mod table;
 pub mod units;
 use anyhow::{Result, bail};
+use bald_input_name::NameHashKeys;
 use bald_output_gdb_cu_vector::CuVector;
 use bald_parallel_write::{in_ordinal_order, prefetch_read};
 use hashbrown::HashTable;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHasher};
-use std::hash::Hasher;
+use rustc_hash::FxHashMap;
 use units::Units;
 /// One relocated GNU pubnames/pubtypes entry.
 #[derive(Clone, Copy)]
@@ -18,12 +18,12 @@ pub struct Pub<'a> {
 }
 const SHARDS: usize = 256;
 type Symbol<'a> = (usize, &'a [u8], CuVector);
-/// One occurrence with its name hash, CU-vector value, and position among
-/// its batch's occurrences.
+/// One occurrence with its name's keyed identity hash, CU-vector value, and
+/// position among its batch's occurrences.
 #[derive(Clone, Copy)]
 struct Entry<'a> {
     name: &'a [u8],
-    hash: u32,
+    hash: u64,
     value: u32,
     local: u32,
     /// The partition its full hash selects (set when batching).
@@ -35,7 +35,7 @@ struct Entry<'a> {
 #[derive(Clone, Copy)]
 struct GroupedEntry<'a> {
     name: &'a [u8],
-    hash: u32,
+    hash: u64,
     local: u32,
 }
 
@@ -45,16 +45,13 @@ impl<'a> From<Entry<'a>> for GroupedEntry<'a> {
     }
 }
 
-/// The low half feeds shard-local tables; `shard_of` takes the top byte.
-fn name_hash(name: &[u8]) -> u64 {
-    let mut hash = FxHasher::default();
-    hash.write(name);
-    hash.finish()
-}
-
-fn table_hash(hash: u32) -> u64 {
-    // hashbrown indexes by low bits and fingerprints the top seven.
-    (u64::from(hash) << 32) | u64::from(hash)
+/// A name's identity: the keyed universal hash symbol resolution also
+/// trusts, with the length. Comparing it instead of the bytes spares a
+/// cold reread of the first occurrence's name for every grouped name.
+/// The low bits feed shard-local tables; the shard takes the top byte.
+#[inline(always)]
+fn same(hash: u64, name: &[u8], other_hash: u64, other: &[u8]) -> bool {
+    hash == other_hash && name.len() == other.len()
 }
 
 /// Resolve and hash the occurrences of `range`, calling `emit` in encounter
@@ -65,6 +62,7 @@ fn entries<'a, U: Units<'a> + ?Sized>(
     range: std::ops::Range<usize>,
     cus: &FxHashMap<u64, u32>,
     types: &FxHashMap<u64, u32>,
+    keys: &NameHashKeys,
     mut emit: impl FnMut(u64, Entry<'a>),
 ) -> Result<u32> {
     let mut cached: Option<(u64, Option<u32>)> = None;
@@ -84,12 +82,12 @@ fn entries<'a, U: Units<'a> + ?Sized>(
                 return;
             };
             failed |= cu > 0x00ff_ffff;
-            let hash = name_hash(entry.name);
+            let hash = bald_input_name::name_confirm(keys, entry.name);
             emit(
                 hash,
                 Entry {
                     name: entry.name,
-                    hash: hash as u32,
+                    hash,
                     value: (u32::from(entry.flags) << 24) | (cu & 0x00ff_ffff),
                     local,
                     shard: 0,
@@ -108,7 +106,7 @@ fn entries<'a, U: Units<'a> + ?Sized>(
 /// `expected` estimates the distinct names; tables grow past it as needed.
 struct Grouper<'a> {
     symbols: Vec<Symbol<'a>>,
-    by_name: HashTable<(u32, u32)>,
+    by_name: HashTable<(u64, u32)>,
 }
 
 impl<'a> Grouper<'a> {
@@ -124,9 +122,9 @@ impl<'a> Grouper<'a> {
     fn add(&mut self, base: usize, entry: GroupedEntry<'a>, values: &[u32]) {
         let symbols = &mut self.symbols;
         let slot = match self.by_name.entry(
-            table_hash(entry.hash),
-            |&(hash, slot)| hash == entry.hash && symbols[slot as usize].1 == entry.name,
-            |&(hash, _)| table_hash(hash),
+            entry.hash,
+            |&(hash, slot)| same(hash, symbols[slot as usize].1, entry.hash, entry.name),
+            |&(hash, _)| hash,
         ) {
             hashbrown::hash_table::Entry::Occupied(occupied) => occupied.get().1 as usize,
             hashbrown::hash_table::Entry::Vacant(vacant) => {
@@ -166,12 +164,12 @@ impl<'a> Batch<'a> {
             .map(|entry| {
                 *table
                     .entry(
-                        table_hash(entry.hash),
+                        entry.hash,
                         |&id| {
                             let first = &entries[id as usize];
-                            first.hash == entry.hash && first.name == entry.name
+                            same(first.hash, first.name, entry.hash, entry.name)
                         },
-                        |&id| table_hash(entries[id as usize].hash),
+                        |&id| entries[id as usize].hash,
                     )
                     .or_insert_with(|| {
                         entries.push(*entry);
@@ -265,11 +263,14 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
     // Distinct names are a fraction of each batch's names (Chrome debug:
     // 2.2M of 10M).
     const EXPECTED_SHARE: usize = 4;
+    // Fresh per build: identity needs no agreement with any other table.
+    let context = bald_input_name::NameHashContext::default();
+    let keys = context.keys();
     let count = units.count();
     let weight: usize = (0..count).map(|unit| units.weight(unit)).sum();
     if weight < 32768 {
         let mut grouper = Grouper::new(weight);
-        entries(units, 0..count, cus, types, |_, entry| {
+        entries(units, 0..count, cus, types, keys, |_, entry| {
             grouper.add(0, entry.into(), &[entry.value]);
         })?;
         return Ok(grouper.symbols.into_iter().map(|(_, n, v)| (n, v)).collect());
@@ -305,7 +306,7 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
                 // Sized from the weight estimate: growing these tables copied
                 // them repeatedly (1% of a libmergedlo debug link).
                 let mut occurrences = Vec::with_capacity(*weight + *weight / 4);
-                let count = entries(units, range.clone(), cus, types, |hash, mut entry| {
+                let count = entries(units, range.clone(), cus, types, keys, |hash, mut entry| {
                     // Keep partition bits apart from the table's hash bits.
                     entry.shard = ((hash >> 56) as usize % SHARDS) as u8;
                     occurrences.push(entry);

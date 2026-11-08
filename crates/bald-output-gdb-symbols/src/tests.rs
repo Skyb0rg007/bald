@@ -5,35 +5,26 @@ fn serial<'a>(
     cus: &FxHashMap<u64, u32>,
     types: &FxHashMap<u64, u32>,
 ) -> Vec<(&'a [u8], CuVector)> {
+    let context = bald_input_name::NameHashContext::default();
     let mut grouper = Grouper::new(0);
-    entries(units, 0..units.len(), cus, types, |_, entry| grouper.add(0, entry.into(), &[entry.value])).unwrap();
+    entries(units, 0..units.len(), cus, types, context.keys(), |_, entry: Entry<'a>| {
+        grouper.add(0, entry.into(), &[entry.value]);
+    })
+    .unwrap();
     grouper.symbols.into_iter().map(|(_, n, v)| (n, v)).collect()
 }
 
 #[test]
-fn colliding_hashes_still_compare_complete_names() {
-    let pubs: Vec<_> =
-        [b"one".as_slice(), b"two", b"one"].into_iter().map(|name| Pub { name, flags: 0x10, unit_offset: 0 }).collect();
-    let all: Vec<_> = pubs
-        .iter()
-        .enumerate()
-        .map(|(ordinal, entry)| Entry {
-            local: ordinal as u32,
-            hash: 0,
-            name: entry.name,
-            value: 0x1000_0007,
-            shard: 0,
-        })
-        .collect();
-    let mut grouper = Grouper::new(0);
-    for entry in &all {
-        grouper.add(0, (*entry).into(), &[entry.value]);
-    }
-    let symbols = grouper.symbols;
-    assert_eq!(symbols.len(), 2);
-    assert_eq!(symbols[0].1, b"one");
-    assert_eq!(symbols[1].1, b"two");
-    assert_eq!(symbols[0].2.as_slice(), &[0x1000_0007]);
+fn same_length_names_keep_their_own_keyed_identities() {
+    // Grouping compares the keyed identity hash and the length, as symbol
+    // resolution does; equal-length names must still stay apart.
+    let names: [&[u8]; 4] = [b"one", b"two", b"one", b"owe"];
+    let units = vec![names.iter().map(|&name| Pub { name, flags: 0x10, unit_offset: 0 }).collect::<Vec<_>>()];
+    let cus = [(0, 7)].into_iter().collect();
+    let symbols = serial(&units, &cus, &FxHashMap::default());
+    let grouped: Vec<&[u8]> = symbols.iter().map(|(name, _)| *name).collect();
+    assert_eq!(grouped, [b"one".as_slice(), b"two", b"owe"]);
+    assert_eq!(symbols[0].1.as_slice(), &[0x1000_0007]);
 }
 
 #[test]
@@ -75,7 +66,7 @@ fn oversized_unit_index_is_rejected() {
 #[test]
 fn reused_batches_clear_old_names_values_and_offsets() {
     let entry =
-        |name: &'static [u8], value, local| Entry { name, value, local, hash: u32::from(name[0]), shard: name[0] };
+        |name: &'static [u8], value, local| Entry { name, value, local, hash: u64::from(name[0]), shard: name[0] };
     let mut batch = Batch::empty();
     batch.refill(vec![entry(b"a", 1, 0), entry(b"b", 3, 1), entry(b"a", 2, 2)]);
     let pointers = (batch.entries.as_ptr(), batch.starts.as_ptr(), batch.values.as_ptr());

@@ -10595,6 +10595,7 @@ dependencies = [
  "bald-binary-read",
  "bald-dwarf-read",
  "bald-error",
+ "bald-input-name",
  "bald-output-gdb-cu-vector",
  "bald-output-gdb-hash",
  "bald-parallel-write",
