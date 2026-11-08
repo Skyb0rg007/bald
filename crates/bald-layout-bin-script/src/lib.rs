@@ -764,11 +764,14 @@ pub fn order_profile_inputs(
             let ScriptOrderGroup::Unsorted(range) = group else {
                 continue;
             };
-            for run in plan.items[range.clone()]
-                .split_mut(|item| !matches!(item, ScriptItem::Input { section, .. } if movable(*section)))
-            {
+            for run in plan.items[range.clone()].split_mut(|item| match item {
+                ScriptItem::Input { section, .. } => !movable(*section),
+                ScriptItem::Synthetic { .. } => false,
+                _ => true,
+            }) {
                 run.sort_by_key(|item| match item {
                     ScriptItem::Input { section, .. } => ranks.get(section).copied().unwrap_or(usize::MAX),
+                    ScriptItem::Synthetic { .. } => usize::MAX,
                     _ => unreachable!("non-input items split ordering runs"),
                 });
             }
