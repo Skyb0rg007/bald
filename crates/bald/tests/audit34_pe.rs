@@ -162,6 +162,9 @@ fn gnu_pe_builtin_layout_follows_the_default_script() {
     // sections both linkers create is checked here.
     let names: Vec<String> = section_names(&image).into_iter().filter(|name| name != ".idata").collect();
     assert_eq!(names, [".text", ".data", ".rdata", ".bss", ".edata", ".CRT", ".tls", ".rsrc", ".reloc"]);
+    let sections = readobj(&["--sections"], &image);
+    let crt = sections.split("Section {").find(|section| section.contains("Name: .CRT ")).unwrap();
+    assert!(crt.contains("IMAGE_SCN_MEM_WRITE"), "GNU .CRT must remain writable: {crt}");
 }
 
 /// The COFF header's TimeDateStamp.

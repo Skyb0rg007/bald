@@ -296,6 +296,31 @@ pub fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
     output_order_with_text(outsecs, None)
 }
 
+/// GNU's built-in PE script orders the standard output sections explicitly.
+/// Reorder the existing list so merged or empty sections remain excluded.
+pub fn order_gnu_sections(outsecs: &[OutSec], order: &mut [OutputSectionId]) {
+    order.sort_by_key(|&index| {
+        let name = outsecs[index.index()].name.as_slice();
+        let rank = match name {
+            b".text" => 0,
+            b".data" => 1,
+            b".rdata" | b".eh_frame" | b".cvinfo" | b".buildid" => 2,
+            b".pdata" => 3,
+            b".xdata" => 4,
+            b".bss" => 5,
+            b".edata" => 6,
+            b".idata" => 7,
+            b".CRT" => 8,
+            b".tls" => 9,
+            b".rsrc" => 10,
+            b".reloc" => 11,
+            name if name.starts_with(b".debug_") => 12,
+            _ => 4,
+        };
+        (rank, dwarf_rank(name), index)
+    });
+}
+
 pub fn output_order_with_text(outsecs: &[OutSec], text: Option<OutputSectionId>) -> Vec<OutputSectionId> {
     // A rename preserves the original textSec position. An actual merge
     // leaves a shadow `.text` output and instead uses the destination order.

@@ -190,14 +190,19 @@ fn link_output<'a>(
     {
         bald_pe_incr_reserve::reserve(objects, &mut prepared, slotted, &opts.incremental_reserve_scales);
     }
-    // GNU 2.44 puts these tables after the pseudo-relocation range in .rdata.
+    // Keep constructor tables after the pseudo-relocation range in .rdata.
     // Late merges preserve reserved list sentinels and their symbol coordinates.
-    if opts.gnu_ld && opts.script_sections.as_ref().is_none_or(|script| !script.inserts.is_empty()) {
-        for name in [b".ctors".as_slice(), b".dtors", b".CRT"] {
+    let gnu_default_layout =
+        opts.gnu_ld && opts.script_sections.as_ref().is_none_or(|script| !script.inserts.is_empty());
+    if gnu_default_layout {
+        for name in [b".ctors".as_slice(), b".dtors"] {
             prepared.deferred_merges.push((name, b".rdata"));
         }
     }
     bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
+    if gnu_default_layout {
+        bald_pe_write_prepare::synthetics::order_gnu_sections(&prepared.outsecs, &mut prepared.order);
+    }
     let scripted_reloc = bald_pe_script_synthetic::reloc_needed(opts);
     if scripted_reloc {
         bald_pe_script_synthetic::reserve_reloc(&mut prepared, reloc_size);
@@ -207,7 +212,7 @@ fn link_output<'a>(
         for section in &mut prepared.outsecs {
             let (set, clear) = match section.name.as_slice() {
                 b".text" => (0x60000020, if opts.writable_text || pseudo_relocs.loader() { 0 } else { 0x80000000 }),
-                b".data" => (0xc0000040, 0),
+                b".data" | b".CRT" => (0xc0000040, 0),
                 b".bss" => (0xc0000080, 0),
                 b".tls" => (0xc0000040, 0),
                 b".idata" | b".rdata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => (0x40000040, 0x80000000),
