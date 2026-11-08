@@ -235,7 +235,6 @@ pub fn finish_link_expanded<'link>(
                 lto_undefined: &lto_undefined,
                 lto_ir: lto_ir.as_deref(),
                 lazy_definitions: &lazy_definitions,
-                lazy_default_versions: &lazy_default_versions,
                 synthetic: bald_layout_bin_names::SyntheticPolicy::new(
                     arch,
                     args.elf.output_kind.is_shared() || args.elf.output_kind.is_pie() || !dsos.is_empty(),
