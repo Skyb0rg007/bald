@@ -727,7 +727,6 @@ pub fn run<'link: 'options, 'options>(
     )?;
     if library_rescan.is_some() {
         lto_undefined.extend(bald_lto_rescan::weak_member_references(&out, native.rescan_weak.as_deref()));
-
     }
     drop(temporary_directory);
     Ok(RunOutput {
