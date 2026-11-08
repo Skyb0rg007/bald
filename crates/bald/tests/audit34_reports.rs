@@ -513,3 +513,35 @@ fn maps_list_range_extension_thunks() {
     let lld = case.read("l.map");
     assert!(lld.contains("thunk"), "ld.lld map has no thunk row:\n{lld}");
 }
+
+/// Severity: wrong-output (ld.lld `-Map` symbol value).
+/// Reference: in a non-PIC executable LLD 23 makes an IFUNC's canonical
+/// address its `.iplt` entry; `.symtab` says so and the map lists the
+/// symbol there (`201190 ... <internal>:(.iplt)` then `201190 ... ifn`).
+/// Repro: `ld.lld -o a.out if.o -Map a.map` where `_start` calls and takes
+/// the address of the IFUNC `ifn`. bald's `.symtab` gives `ifn` its `.iplt`
+/// address (0x201020) but the map lists it under `.text` at the resolver
+/// (0x201000).
+/// Offending function: `bald_elf_map::symtab_value`
+/// (crates/bald-elf-map/src/lib.rs), which applies GNU's rule (GNU's
+/// `.symtab` keeps the resolver) to the LLD personality too.
+#[test]
+fn lld_map_lists_an_ifunc_at_its_symtab_value() {
+    if !tools() || !have("nm") {
+        return;
+    }
+    let case = Case::new();
+    case.assemble(
+        "if",
+        ".text\n.globl ifn\n.type ifn,@gnu_indirect_function\nifn: lea impl(%rip),%rax\nret\nimpl: ret\n\
+         .globl _start\n_start: call ifn\nlea ifn(%rip), %rax\nret\n",
+    );
+    case.ok("ld.lld", &["-o", "a.out", "if.o", "-Map", "a.map"]);
+    let nm = Command::new("nm").arg(case.path("a.out")).output().unwrap();
+    let nm = String::from_utf8_lossy(&nm.stdout);
+    let value = nm.lines().find(|line| line.ends_with(" ifn")).and_then(|line| line.split_whitespace().next()).unwrap();
+    let value = u64::from_str_radix(value, 16).unwrap();
+    let map = case.read("a.map");
+    let row = lld_row(&map, "ifn").unwrap_or_else(|| panic!("ifn missing:\n{map}"));
+    assert_eq!(u64::from_str_radix(row[0], 16).unwrap(), value, "map and .symtab disagree on ifn:\n{map}");
+}
