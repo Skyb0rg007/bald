@@ -124,6 +124,19 @@ impl<'a> ExprParser for Parser<'a> {
             }
             _ => {}
         }
+        // GNU's output-section lexer recognizes these before assignment
+        // names. Quoting switches back to a name; LLD tries assignments first.
+        if !self.st.lld
+            && self.src[self.pos - 1] != b'"'
+            && (bald_script_parse_policy::is_sort_keyword(w)
+                || matches!(w, "EXCLUDE_FILE" | "INPUT_SECTION_FLAGS" | "AT"))
+        {
+            if self.peek() != Some(b'(') {
+                return Err(format!("expected `(` after {w}").into());
+            }
+            self.pos = save;
+            return Ok(SecCommand::Input(self.input_item()?));
+        }
         self.pos = save;
         let named = self.optional_statement_name()?;
         if named.is_some() && !bald_script_parse_selectors::assignment_boundaries(self) {
