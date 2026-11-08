@@ -289,9 +289,48 @@ fn apply_relocations_loop<
     let mut i = 0;
     let mut aarch64_plt = (usize::MAX, None);
     let mut decoded = std::mem::MaybeUninit::uninit();
+    // Most relocations of an x86-64 debug link are absolute 64-bit words in
+    // debug sections against ordinary symbols (Chrome debug: 90M of 122M).
+    // Where none of the general path's special cases can apply to the job,
+    // such a word is just S + A: write it without walking that path. Any
+    // symbol whose flags or zero value could take another branch still
+    // falls through to it.
+    let direct_debug_words = MERGE_FIRST
+        && !X86
+        && layout.arch == Arch::X86_64
+        && unallocated
+        && !weak_calls
+        && section_deletions.is_none()
+        && jump_flip.is_none()
+        && layout.deletions.is_empty()
+        && layout.icf_folded.is_empty();
+    const SPECIAL: u8 = bald_input_types::symbol_flags::MERGE
+        | bald_input_types::symbol_flags::DISCARDED
+        | bald_input_types::symbol_flags::TLS
+        | bald_input_types::symbol_flags::DEFERRED
+        | bald_input_types::symbol_flags::UNBOUND_IMPORT
+        | bald_input_types::symbol_flags::RECOVER_DISCARDED;
     while i < relas.len() {
         let mut rela = relas.at_with_scratch(i, &mut decoded);
         i += 1;
+        if direct_debug_words && rela.rtype() == R_X86_64_64 {
+            let (off, sym_idx) = (rela.r_offset as usize, rela.sym() as usize);
+            if off.checked_add(8).is_some_and(|end| end <= dst.len())
+                && let Some(&flags) = symbol_flags.get(sym_idx)
+                && flags & SPECIAL == 0
+                && !merge_state.cached_symbol(sym_idx)
+            {
+                let value = values[sym_idx].resolved_value();
+                if value != 0 {
+                    debug_assert!(debug_tombstones.as_ref().is_none_or(|debug| debug
+                        .value(obj, layout, resolution, job, sym_idx)
+                        .is_none()));
+                    // SAFETY: the field was bounds-checked just above.
+                    unsafe { write64_at_off(dst, off, ((value as i64) + rela.r_addend) as u64) };
+                    continue;
+                }
+            }
+        }
         if section_deletions.is_some_and(|d| d.erased(rela.r_offset)) {
             continue;
         }
