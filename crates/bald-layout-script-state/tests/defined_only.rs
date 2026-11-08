@@ -72,6 +72,9 @@ fn dso_definition_has_presence_without_numeric_value() {
     let env = LayoutEnv { assignment: Some(b"provider"), defined_at: Some((id, &facts)), ..env };
     assert!(!env.defined(b"provider"), "a PROVIDE cannot see its own dynamic placeholder");
     assert!(env.defined(b"absolute"), "ordinary definitions stay visible");
+    let previous = FxHashMap::from_iter([(b"provider".to_vec(), 23)]);
+    let env = LayoutEnv { syms: &previous, ..env };
+    assert!(env.defined(b"provider"), "an earlier assignment has already replaced the placeholder");
 }
 
 #[test]

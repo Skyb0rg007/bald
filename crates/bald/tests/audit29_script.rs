@@ -203,13 +203,27 @@ fn gnu_self_defined_assignment_sees_an_earlier_active_provide() {
     case.gcc(&["-O1", "-c", "main.c"]);
     case.write("board.ld", "PROVIDE(board_init = soc_init);\n");
     case.write("app.ld", "board_init = DEFINED(board_init) ? board_init : generic_init;\n");
-    let args = ["main.o", "board.ld", "app.ld"];
-    assert_eq!(case.run("ref", &args).as_deref(), Ok("soc\n"), "GNU ld 2.44");
-    assert_eq!(
-        case.run("bald", &args).as_deref(),
-        Ok("soc\n"),
-        "the PROVIDE defined board_init before the assignment, so DEFINED(board_init) is true"
-    );
+    for lto in [false, true] {
+        case.gcc(&["-O1", if lto { "-flto" } else { "-fno-lto" }, "-c", "main.c"]);
+        case.write(
+            "combined.ld",
+            "PROVIDE(board_init = soc_init);\nboard_init = DEFINED(board_init) ? board_init : generic_init;\n",
+        );
+        case.write(
+            "insert.ld",
+            "SECTIONS { board_init = DEFINED(board_init) ? board_init : generic_init; } INSERT AFTER .text;\n",
+        );
+        for scripts in [vec!["board.ld", "app.ld"], vec!["combined.ld"], vec!["board.ld", "-Wl,-T,insert.ld"]] {
+            let mut args = vec!["-flto", "main.o"];
+            args.extend(scripts);
+            assert_eq!(case.run("ref", &args).as_deref(), Ok("soc\n"), "GNU ld 2.44: {args:?}");
+            assert_eq!(case.run("bald", &args).as_deref(), Ok("soc\n"), "{lto}: {args:?}");
+        }
+        // The same self-assignment still takes its fallback without an earlier default.
+        let args = ["-flto", "main.o", "app.ld"];
+        assert_eq!(case.run("ref", &args).as_deref(), Ok("generic\n"));
+        assert_eq!(case.run("bald", &args).as_deref(), Ok("generic\n"));
+    }
 }
 
 /// Severity: runtime. Input: real-script idiom (an implicit script after
