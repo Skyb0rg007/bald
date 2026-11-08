@@ -67,9 +67,14 @@ fn records<const N: usize, const WIDTH: usize, const BIG: bool>(bytes: &mut [u8]
     debug_assert!(remainder.is_empty());
     if !records.is_sorted_by_key(&key) {
         // Each key reads the symbol table: compute it once per record, and
-        // sort in parallel. The sort is stable, as GNU ordering requires.
+        // sort in parallel. The index breaks ties, so the order is stable,
+        // as GNU ordering requires. Gathering into a copy keeps the
+        // permutation parallel; applying it in place walks cycles serially.
         use rayon::prelude::*;
-        records.par_sort_by_cached_key(key);
+        let mut keyed: Vec<_> = records.par_iter().enumerate().map(|(index, record)| (key(record), index)).collect();
+        keyed.par_sort_unstable();
+        let sorted: Vec<[u8; N]> = keyed.par_iter().map(|&(_, index)| records[index]).collect();
+        records.par_iter_mut().zip(sorted).for_each(|(record, sorted)| *record = sorted);
     }
 }
 
