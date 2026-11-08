@@ -312,44 +312,48 @@ pub fn merge_roots_from_pre_if(
 /// Resolve chains iteratively: every section is visited at most once.
 pub fn sweep_link_order(files: &[FileRef<'_>], discarded: &mut [Option<Vec<bool>>]) {
     use bald_elf_types::SHF_LINK_ORDER;
-    for (fi, obj) in files.iter().enumerate().filter(|(_, obj)| obj.may_have_link_order) {
-        let mut state = vec![LinkOrder::Unvisited; obj.sections.len()];
-        let mut path = Vec::new();
-        for start in 0..obj.sections.len() {
-            if state[start] != LinkOrder::Unvisited || obj.sections[start].sh_flags & SHF_LINK_ORDER == 0 {
-                continue;
+    use rayon::prelude::*;
+    // Each file's chains stay within that file, and touch only its own mask.
+    files.par_iter().zip(discarded.par_iter_mut()).filter(|(obj, _)| obj.may_have_link_order).for_each(
+        |(obj, discarded)| {
+            let mut state = vec![LinkOrder::Unvisited; obj.sections.len()];
+            let mut path = Vec::new();
+            for start in 0..obj.sections.len() {
+                if state[start] != LinkOrder::Unvisited || obj.sections[start].sh_flags & SHF_LINK_ORDER == 0 {
+                    continue;
+                }
+                let mut at = start;
+                let dead = loop {
+                    if discarded.as_ref().is_some_and(|mask| mask[at]) {
+                        break true;
+                    }
+                    match state[at] {
+                        LinkOrder::Dead => break true,
+                        // A chain back onto its own path is a cycle that reached no
+                        // discarded owner, so it stays live.
+                        LinkOrder::Live | LinkOrder::OnPath => break false,
+                        LinkOrder::Unvisited => {}
+                    }
+                    if obj.sections[at].sh_flags & SHF_LINK_ORDER == 0 {
+                        break false;
+                    }
+                    state[at] = LinkOrder::OnPath;
+                    path.push(at);
+                    let next = obj.sections[at].sh_link as usize;
+                    if next == 0 || next >= obj.sections.len() {
+                        break false;
+                    }
+                    at = next;
+                };
+                for at in path.drain(..) {
+                    state[at] = if dead { LinkOrder::Dead } else { LinkOrder::Live };
+                    if dead {
+                        discarded.get_or_insert_with(|| vec![false; obj.sections.len()])[at] = true;
+                    }
+                }
             }
-            let mut at = start;
-            let dead = loop {
-                if discarded[fi].as_ref().is_some_and(|mask| mask[at]) {
-                    break true;
-                }
-                match state[at] {
-                    LinkOrder::Dead => break true,
-                    // A chain back onto its own path is a cycle that reached no
-                    // discarded owner, so it stays live.
-                    LinkOrder::Live | LinkOrder::OnPath => break false,
-                    LinkOrder::Unvisited => {}
-                }
-                if obj.sections[at].sh_flags & SHF_LINK_ORDER == 0 {
-                    break false;
-                }
-                state[at] = LinkOrder::OnPath;
-                path.push(at);
-                let next = obj.sections[at].sh_link as usize;
-                if next == 0 || next >= obj.sections.len() {
-                    break false;
-                }
-                at = next;
-            };
-            for at in path.drain(..) {
-                state[at] = if dead { LinkOrder::Dead } else { LinkOrder::Live };
-                if dead {
-                    discarded[fi].get_or_insert_with(|| vec![false; obj.sections.len()])[at] = true;
-                }
-            }
-        }
-    }
+        },
+    );
 }
 
 /// Where a section stands in `sweep_link_order`'s chain walk.
