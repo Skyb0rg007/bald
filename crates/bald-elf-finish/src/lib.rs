@@ -751,7 +751,7 @@ pub fn finish_link_expanded<'link>(
                     error: args.elf.diagnostics.error_rwx_segments,
                     output: &args.common.output_name,
                 },
-                shared_objects: SharedObjectOptions::from_args(args.elf, opts.dynamic.interp, weak_ir, lto.is_some()),
+                shared_objects: SharedObjectOptions::from_args(args.elf, opts.dynamic.interp, weak_ir),
                 no_cross_refs: &args.elf.linking.no_cross_refs,
                 map: bald_elf_diagnostics::MapOptions {
                     lld: args.elf.linking.ld_lld,
