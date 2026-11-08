@@ -154,3 +154,31 @@ fn defined_is_false_for_unassigned_reserved_symbols() {
         }
     }
 }
+
+/// Severity: wrong-output.
+/// Rule: LLD computes a PHDRS segment's `p_flags` (when the PHDRS entry has
+/// no FLAGS) as PF_R plus the flags of every output section assigned to it,
+/// including empty ones it keeps: an assembler object's empty `.data`/`.bss`
+/// (SHF_WRITE) placed in a segment, explicitly or as orphans inheriting the
+/// previous section's `:phdr`, make that segment RW (ld.lld 18 and 23).
+/// Repro: `a.o` from `as` (empty `.data`, `.bss`) with
+/// `PHDRS { t PT_LOAD FILEHDR PHDRS; d PT_LOAD; } SECTIONS { . = SIZEOF_HEADERS;
+/// .text : { *(.text) } :t .d : { BYTE(1) } :d }` -> ld.lld's second LOAD is
+/// `RW`; bald as ld.lld writes `R`.
+/// Offender: `bald-layout-script-phdr/src/lib.rs` segment construction, whose
+/// per-segment section list drops empty output sections before merging flags.
+#[test]
+fn lld_phdrs_flags_include_empty_sections() {
+    let case = Case::new();
+    case.write(
+        "phdrs.ld",
+        "PHDRS { t PT_LOAD FILEHDR PHDRS; d PT_LOAD; }\n\
+         SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } :t .d : { BYTE(1) } :d }\n",
+    );
+    case.link("ld.lld", &["-T", "phdrs.ld"]);
+    let out = Command::new("readelf").args(["-lW", "out"]).current_dir(&case.dir).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let loads: Vec<&str> = text.lines().filter(|line| line.trim_start().starts_with("LOAD")).collect();
+    assert_eq!(loads.len(), 2, "{text}");
+    assert!(loads[1].contains(" RW "), "second LOAD must be RW like ld.lld:\n{text}");
+}
