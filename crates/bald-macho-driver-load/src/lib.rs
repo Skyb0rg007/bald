@@ -74,6 +74,7 @@ pub fn load<'link>(
             .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
             .map(|name| name.as_bytes()),
     );
+    let native_only = state.bitcode.is_empty() && state.bitcode_members.is_empty();
     run_lto(
         input_context,
         &mut state,
@@ -124,9 +125,9 @@ pub fn load<'link>(
                 ))
         },
     )?;
-    // LTO already resolves the joint native/IR closure with original input
-    // positions. Only native-only links need the cached native extractor.
-    if state.input_order.is_none() {
+    // LTO owns the joint native/IR closure. Native-only links use the cached
+    // native extractor, retaining read positions for interleaved inputs.
+    if native_only {
         let preceding = if state.archive_members.len() > explicit_members && !state.dylibs.is_empty() {
             // Auto-linked archives are registered after all command-line
             // libraries, including dylibs that follow the requesting object.
@@ -154,7 +155,7 @@ pub fn load<'link>(
             request.why_load,
             request.options.demangle,
             &roots,
-            (!first_exporters.is_empty()).then_some(&shadowed),
+            ((!first_exporters.is_empty()).then_some(&shadowed), state.input_order.as_deref()),
         )?;
     }
     phase("extract");
@@ -468,11 +469,25 @@ fn load_resolved_input<'link>(
 }
 
 fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedState<'link> {
+    // Keep the existing fast path when eager objects precede all lazy archives.
+    // Interleaved inputs need read-time selection, not a union of eager symbols.
+    let mut lazy_seen = false;
+    let interleaved = loaded.iter().any(|input| {
+        let eager = match input {
+            LoadedInput::Object(_) => true,
+            LoadedInput::WholeArchive(objects) | LoadedInput::ObjcArchive(objects, _) => !objects.is_empty(),
+            _ => false,
+        };
+        let needed = lazy_seen && eager;
+        lazy_seen |= matches!(input, LoadedInput::Archive(members) | LoadedInput::ObjcArchive(_, members) if !members.is_empty());
+        needed
+    });
     let mut state = LoadedState {
-        input_order: loaded
-            .iter()
-            .any(|input| matches!(input, LoadedInput::Bitcode(..) | LoadedInput::ArchiveBitcode { .. }))
-            .then(Default::default),
+        input_order: (interleaved
+            || loaded
+                .iter()
+                .any(|input| matches!(input, LoadedInput::Bitcode(..) | LoadedInput::ArchiveBitcode { .. })))
+        .then(Default::default),
         objects: Vec::with_capacity(loaded.len()),
         ..LoadedState::default()
     };

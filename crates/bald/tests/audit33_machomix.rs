@@ -28,9 +28,9 @@ fn sdk(t: &Md) -> PathBuf {
     root
 }
 
-fn link(program: &Path, arch: &str, root: &Path, out: &Path, inputs: &[&str]) -> Output {
+fn link(program: &Path, arch: &str, root: &Path, out: &Path, inputs: &[&str], cache: bool) -> Output {
     Command::new(program)
-        .env("BALD_CACHE", "0")
+        .env("BALD_CACHE", if cache { root.join("link-cache") } else { PathBuf::from("0") })
         .args(["-arch", arch, "-platform_version", "macos", "11.0", "13.0", "-syslibroot"])
         .arg(root)
         .arg("-lSystem")
@@ -117,25 +117,34 @@ fn lazily_loaded_archive_member_precedes_later_inputs() {
         let b = format!("b_{arch}.o");
         let libb = format!("libb_{arch}.a");
         let dir = t.path("");
-        for (tag, inputs) in [
-            ("object", vec![main.as_str(), liba.as_str(), b.as_str()]),
-            ("force_load", vec![main.as_str(), liba.as_str(), "-force_load", libb.as_str()]),
+        for (tag, inputs, a_first, pick) in [
+            ("object", vec![main.as_str(), liba.as_str(), b.as_str()], true, 1),
+            ("force_load", vec![main.as_str(), liba.as_str(), "-force_load", libb.as_str()], true, 1),
+            ("archive_before_requester", vec![liba.as_str(), main.as_str(), b.as_str()], true, 1),
+            ("eager_definition_before_requester", vec![liba.as_str(), b.as_str(), main.as_str()], true, 2),
+            ("archive_last", vec![main.as_str(), b.as_str(), liba.as_str()], false, 2),
         ] {
             let inputs: Vec<String> = (inputs.iter())
                 .map(|i| if i.starts_with('-') { i.to_string() } else { dir.join(i).display().to_string() })
                 .collect();
             let inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
             let reference = t.path(&format!("ref_{tag}_{arch}"));
-            let out = link(&reference_lld_path(Flavor::Ld64Lld), arch, &root, &reference, &inputs);
+            let out = link(&reference_lld_path(Flavor::Ld64Lld), arch, &root, &reference, &inputs, false);
             assert_success(&out, "reference ld64.lld");
             let expected = observe(&reference);
-            assert_eq!(expected, (vec!["_ctor_a".to_string(), "_ctor_b".to_string()], 1), "{arch} {tag}: reference");
-            let ours = t.path(&format!("bald_{tag}_{arch}"));
-            let out = link(&bald_executable(), arch, &root, &ours, &inputs);
-            assert_success(&out, "bald");
-            let got = observe(&ours);
-            if got != expected {
-                failures.push(format!("{arch} {tag}: initializers {:?}, pick = {}", got.0, got.1));
+            let order = if a_first { ["_ctor_a", "_ctor_b"] } else { ["_ctor_b", "_ctor_a"] };
+            assert_eq!(expected, (order.map(str::to_owned).to_vec(), pick), "{arch} {tag}: reference");
+            // Different output paths prevent a whole-link cache hit from
+            // hiding mistakes in the retained archive-selection plan.
+            for (attempt, cache) in [false, true, true].into_iter().enumerate() {
+                let ours = t.path(&format!("bald_{tag}_{arch}_{attempt}"));
+                let out = link(&bald_executable(), arch, &root, &ours, &inputs, cache);
+                assert_success(&out, "bald");
+                let got = observe(&ours);
+                if got != expected {
+                    failures
+                        .push(format!("{arch} {tag} attempt {attempt}: initializers {:?}, pick = {}", got.0, got.1));
+                }
             }
         }
     }

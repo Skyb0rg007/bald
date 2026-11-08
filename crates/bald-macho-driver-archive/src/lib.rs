@@ -9,6 +9,7 @@ use bald_macho_names::diagnostic_symbol;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+mod ordered;
 mod selection;
 pub mod visibility;
 
@@ -26,7 +27,7 @@ pub fn extract_archive_members<'link>(
         why_load,
         demangle,
         link_roots,
-        None,
+        (None, None),
     )
 }
 
@@ -41,11 +42,26 @@ pub fn extract_archive_members_cached<'link>(
     why_load: bool,
     demangle: bool,
     link_roots: &[&[u8]],
-    shadowed: Option<&Shadowed<'_>>,
+    (shadowed, order): (Option<&Shadowed<'_>>, Option<&FxHashMap<usize, (usize, usize)>>),
 ) -> Result<Vec<ArchiveMember<'link>>> {
     if members.is_empty() {
         return Ok(members);
     }
+    let eager = objects.len();
+    let read_order = order.map(|order| {
+        let mut nodes: Vec<_> = objects
+            .iter()
+            .map(|object| object.data)
+            .chain(members.iter().map(|member| match member {
+                ArchiveMember::Parsed(object) => object.data,
+                ArchiveMember::Lazy { data, .. } => *data,
+            }))
+            .enumerate()
+            .map(|(index, data)| (order.get(&(data.as_ptr() as usize)).copied().unwrap_or((usize::MAX, index)), index))
+            .collect();
+        nodes.sort_unstable();
+        nodes.into_iter().map(|(_, index)| index).collect::<Vec<_>>()
+    });
     let load_order = {
         // Every name below is a view into an input mapping retained for the
         // link, so selection allocates no owned byte vector per name.
@@ -119,10 +135,11 @@ pub fn extract_archive_members_cached<'link>(
                 )
             })
             .collect();
-        let roots: Vec<usize> = (link_roots.iter())
-            .filter_map(|&root| demand_id(&ArchiveName::new(root)))
-            .chain(object_ids.iter().flat_map(|(_, undefined)| undefined.iter().copied()))
-            .collect();
+        let mut roots: Vec<usize> =
+            (link_roots.iter()).filter_map(|&root| demand_id(&ArchiveName::new(root))).collect();
+        if read_order.is_none() {
+            roots.extend(object_ids.iter().flat_map(|(_, undefined)| undefined.iter().copied()));
+        }
         // A name whose first definer comes after a dylib exporting it is
         // the dylib's: no member is loaded for it.
         if let Some(shadowed) = shadowed {
@@ -134,7 +151,8 @@ pub fn extract_archive_members_cached<'link>(
         }
         let session = bald_relink_reuse::Session::open_derived(cache, "macho-archives");
         let mut key = bald_relink_reuse::Key::default();
-        key.bytes(b"macho-archive-closure-v4");
+        key.bytes(b"macho-archive-closure-v5");
+        key.bytes(&serde_json::to_vec(&read_order).unwrap());
         key.word(names.len() as u64);
         for name in &names {
             key.bytes(name.bytes);
@@ -151,9 +169,10 @@ pub fn extract_archive_members_cached<'link>(
         let retained = session.as_deref().and_then(|session| {
             let bytes = session.probe_plan("archive-closure", key)?;
             let (pulled, causes): Retained = serde_json::from_slice(&bytes).ok()?;
-            if pulled.iter().any(|&id| id >= members.len())
-                || causes.len() != pulled.len()
-                || causes.iter().any(|&(member, reason)| !pulled.contains(&member) || reason >= names.len())
+            let offset = if read_order.is_some() { eager } else { 0 };
+            if pulled.iter().any(|&id| id >= members.len() + offset)
+                || causes.len() != pulled.iter().filter(|&&id| id >= offset).count()
+                || causes.iter().any(|&(member, reason)| !pulled.contains(&(member + offset)) || reason >= names.len())
             {
                 return None;
             }
@@ -164,18 +183,26 @@ pub fn extract_archive_members_cached<'link>(
             retained
         } else {
             let mut causes = Vec::new();
-            let pulled = selection::extract(
-                names.len(),
-                object_ids.iter().flat_map(|(defined, _)| defined.iter().copied()),
-                roots,
-                &definers,
-                |member, id| {
-                    causes.push((member, id));
-                    member_ids[member]
-                        .take()
-                        .ok_or_else(|| anyhow::anyhow!("archive member {} extracted twice", members[member].name()))
-                },
-            )?;
+            let pulled = if let Some(order) = &read_order {
+                ordered::extract(
+                    ordered::Inputs { objects: &object_ids, members: &member_ids, order, definers: &definers },
+                    &roots,
+                    |member, id| causes.push((member, id)),
+                )?
+            } else {
+                selection::extract(
+                    names.len(),
+                    object_ids.iter().flat_map(|(defined, _)| defined.iter().copied()),
+                    roots,
+                    &definers,
+                    |member, id| {
+                        causes.push((member, id));
+                        member_ids[member]
+                            .take()
+                            .ok_or_else(|| anyhow::anyhow!("archive member {} extracted twice", members[member].name()))
+                    },
+                )?
+            };
             if let Some(session) = &session
                 && let Ok(bytes) = serde_json::to_vec(&(&pulled, &causes))
             {
@@ -197,11 +224,32 @@ pub fn extract_archive_members_cached<'link>(
         }
         pulled
     };
-    // The resolver records fetch order, including recursive loads. Materialize
-    // in parallel without changing that order (constructor arrays depend on it).
+    // Preserve definition-read order through parallel materialization. Original
+    // file ordinals separately control section placement for interleaved inputs.
     let mut members: Vec<_> = members.into_iter().map(Some).collect();
-    let selected: Vec<_> = load_order.into_iter().map(|i| members[i].take().expect("selected member once")).collect();
-    let remaining = members.into_iter().flatten().collect();
+    let take = |i: usize| members[i].take().expect("selected member once");
+    let selected: Vec<_> = if read_order.is_some() {
+        load_order.iter().filter_map(|&i| i.checked_sub(eager)).map(take).collect()
+    } else {
+        // Preserve the exact iterator length and single allocation of the
+        // ordinary archive-suffix path.
+        load_order.iter().copied().map(take).collect()
+    };
+    let remaining: Vec<_> = members.into_iter().flatten().collect();
+    if read_order.is_some() {
+        let mut ordinals = vec![0; eager + selected.len() + remaining.len()];
+        for (rank, &node) in read_order.as_ref().unwrap().iter().enumerate() {
+            ordinals[node] = u32::try_from(rank + 1)?;
+        }
+        let mut original: Vec<_> = std::mem::take(objects).into_iter().map(Some).collect();
+        let mut selected = par_collect_ok(selected.into_par_iter().map(ArchiveMember::materialize))?.into_iter();
+        objects.extend(load_order.into_iter().map(|node| {
+            let mut object = if node < eager { original[node].take().unwrap() } else { selected.next().unwrap() };
+            object.layout_order = ordinals[node];
+            object
+        }));
+        return Ok(remaining);
+    }
     if selected.iter().all(|member| matches!(member, ArchiveMember::Parsed(_))) {
         for member in selected {
             objects.push(member.materialize()?);

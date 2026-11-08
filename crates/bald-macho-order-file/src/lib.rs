@@ -6,7 +6,21 @@ use bald_symbol_pattern::bytes::BytePattern;
 use rustc_hash::FxHashMap;
 
 pub fn order(order_file: Option<&[BytePattern]>, objects: &[MachoObject]) -> (Vec<AtomId>, usize) {
+    let files = objects.iter().any(|object| object.layout_order != 0).then(|| {
+        let mut files: Vec<_> = (0..objects.len()).collect();
+        files.sort_by_key(|&index| (objects[index].layout_order, index));
+        files
+    });
     let default = || {
+        if let Some(files) = &files {
+            return files
+                .iter()
+                .flat_map(|&object| {
+                    (0..objects[object].sections.len())
+                        .map(move |section| AtomId::from_indices_unchecked(object, section))
+                })
+                .collect();
+        }
         objects
             .iter()
             .enumerate()
@@ -41,7 +55,9 @@ pub fn order(order_file: Option<&[BytePattern]>, objects: &[MachoObject]) -> (Ve
     }
     let mut ranked = Vec::new();
     let mut rest = Vec::new();
-    for (object_index, object) in objects.iter().enumerate() {
+    let reordered = files.is_some();
+    for object_index in files.unwrap_or_else(|| (0..objects.len()).collect()) {
+        let object = &objects[object_index];
         // LLVM uses an object basename, or archive-basename(member-basename).
         // Paths written into a qualifier deliberately do not match that key.
         let object_key = if qualified.is_empty() {
@@ -95,7 +111,11 @@ pub fn order(order_file: Option<&[BytePattern]>, objects: &[MachoObject]) -> (Ve
             }
         }
     }
-    ranked.sort_unstable();
+    if reordered {
+        ranked.sort_unstable_by_key(|&(rank, atom)| (rank, objects[atom.object().index()].layout_order, atom));
+    } else {
+        ranked.sort_unstable();
+    }
     let prefix = ranked.len();
     (ranked.into_iter().map(|(_, atom)| atom).chain(rest).collect(), prefix)
 }

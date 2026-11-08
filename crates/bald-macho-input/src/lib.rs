@@ -118,6 +118,9 @@ pub struct MachoObject<'link> {
     /// starts an independently-relocatable subsection, which is what makes
     /// splitting `__text` into per-function atoms legal.
     pub flags: u32,
+    /// Original file ordinal for section placement when lazy read order differs.
+    /// Zero uses the ordinary object-vector order.
+    pub layout_order: u32,
     /// Apple platform, or zero for objects without a version command. This
     /// uses existing byte padding rather than widening per-object state.
     pub platform: u8,
@@ -661,6 +664,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         cputype: hdr.cputype,
         cpusubtype: hdr.cpusubtype,
         flags: hdr.flags,
+        layout_order: 0,
         platform,
         linker_options,
         optimization_hints,
