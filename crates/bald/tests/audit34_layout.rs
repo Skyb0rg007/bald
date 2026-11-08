@@ -216,3 +216,41 @@ fn gnu_partial_link_survives_a_mid_section_eh_frame_terminator() {
         assert!(out.status.success(), "{linker} -r: {:?}\n{stderr}", out.status);
     }
 }
+
+/// `nm` value of `name` in `out`.
+fn symbol(case: &Case, name: &str) -> u64 {
+    let out = Command::new("nm").arg("out").current_dir(&case.dir).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    text.lines()
+        .find_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.len() == 3 && fields[2] == name).then(|| u64::from_str_radix(fields[0], 16).unwrap())
+        })
+        .unwrap_or_else(|| panic!("no {name}:\n{text}"))
+}
+
+/// Severity: wrong-output (low).
+/// Rule: ld.lld gives every COMMON symbol its own input section of `.bss`,
+/// and `--symbol-ordering-file` ranks those sections together with the
+/// ordinary `.bss` inputs: listing `bb2` (in `.bss.b2`) before the common
+/// `cm2` puts `bb2` first (ld.lld 23: `bb2` 0x2011a8, `cm2` 0x2011b0).
+/// bald as ld.lld lays all commons out as one block ahead of the other
+/// `.bss` inputs and applies the ordering file only within that block, so
+/// `cm2` still precedes `bb2`, against the file's order.
+/// Repro: `ld.lld --symbol-ordering-file=o.txt so.o` with o.txt =
+/// `bb2\ncm2` and so.o defining `bb2` in `.bss.b2` and `.comm cm2,8,8`.
+/// Offender: `crates/bald-layout-bin-order/src/lib.rs` `sort_commons` and
+/// the common block in `crates/bald-layout-bin/src/lib.rs`
+/// (`allocate_block`), which keep commons apart from the ranked inputs.
+#[test]
+fn lld_symbol_ordering_ranks_commons_with_other_bss_sections() {
+    let case = Case::new();
+    case.assemble(
+        "so",
+        ".globl _start\n_start: ret\n.section .bss.b2,\"aw\",@nobits\n.globl bb2\nbb2: .zero 8\n.comm cm2,8,8\n",
+    );
+    std::fs::write(case.dir.join("o.txt"), "bb2\ncm2\n").unwrap();
+    case.link("ld.lld", &["so.o", "--symbol-ordering-file=o.txt"]);
+    let (bb2, cm2) = (symbol(&case, "bb2"), symbol(&case, "cm2"));
+    assert!(bb2 < cm2, "ordering file lists bb2 first: bb2 {bb2:#x}, cm2 {cm2:#x}");
+}
