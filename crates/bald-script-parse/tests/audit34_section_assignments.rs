@@ -77,3 +77,34 @@ fn wrapper_names_inside_output_sections_take_wildcard_characters() {
         }
     }
 }
+
+/// Severity: accepts-invalid.
+/// Rule: in an output section description GNU ld's wildcard lexer state
+/// returns `SORT`, `SORT_BY_NAME`, `SORT_BY_ALIGNMENT`, `SORT_NONE`,
+/// `SORT_BY_INIT_PRIORITY`, `REVERSE`, `EXCLUDE_FILE`, `INPUT_SECTION_FLAGS`
+/// and `AT` as keyword tokens, never as a NAME, so `SORT = 2;` there is a
+/// syntax error (GNU ld 2.42 and 2.44). LLD reads it as an assignment to the
+/// symbol `SORT` (bald's LLD mode agrees).
+/// Repro: `SECTIONS { .text : { *(.text) SORT = 2; } }` -> GNU ld: "syntax
+/// error"; bald defines the symbol `SORT`.
+/// Offender: GNU output-section-body assignment detection in
+/// `bald-script-parse-*`, whose keyword exclusion list lacks these words.
+#[test]
+fn gnu_wildcard_keywords_are_not_assignment_names() {
+    for name in [
+        "SORT",
+        "SORT_BY_NAME",
+        "SORT_BY_ALIGNMENT",
+        "SORT_NONE",
+        "SORT_BY_INIT_PRIORITY",
+        "REVERSE",
+        "EXCLUDE_FILE",
+        "INPUT_SECTION_FLAGS",
+        "AT",
+    ] {
+        let text = format!("SECTIONS {{ .text : {{ *(.text) {name} = 2; }} }}");
+        assert!(symbols(&text, false).is_err(), "GNU ld: {text} is a syntax error");
+        let names = symbols(&text, true).unwrap_or_else(|error| panic!("lld: {text}: {error}"));
+        assert!(names.iter().any(|symbol| symbol == name.as_bytes()), "lld: {text}: {names:?}");
+    }
+}
