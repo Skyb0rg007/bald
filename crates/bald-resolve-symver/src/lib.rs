@@ -460,6 +460,18 @@ pub fn fold_versions<'link>(
             };
             let assigned =
                 explicit_names.contains(base) || matches!(globals[target.index()].def, Definition::LinkerDefined);
+            // A regular unversioned definition (including a conditional
+            // script default) cannot answer a pinned GNU version request.
+            if !lld_duplicates
+                && !explicit_names.contains(base)
+                && matches!(
+                    globals[target.index()].def,
+                    Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
+                        | Definition::LinkerDefined
+                )
+            {
+                continue;
+            }
             // An unresolved plain spelling has not chosen a version. Folding
             // it here would let another library's default answer name@VER.
             if !assigned
