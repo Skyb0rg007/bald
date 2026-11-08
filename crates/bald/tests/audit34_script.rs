@@ -182,3 +182,40 @@ fn lld_phdrs_flags_include_empty_sections() {
     assert_eq!(loads.len(), 2, "{text}");
     assert!(loads[1].contains(" RW "), "second LOAD must be RW like ld.lld:\n{text}");
 }
+
+/// Severity: wrong-output.
+/// Rule: MEMORY `ORIGIN`/`LENGTH` expressions see what the reference linker
+/// knows when it evaluates them. LLD evaluates them lazily during address
+/// assignment: `SIZEOF_HEADERS` is the real header size and an object's
+/// symbol has its final value (ld.lld 23: `ORIGIN = 0x8000 + SIZEOF_HEADERS`
+/// -> 0x8158 here, `ORIGIN = _start` -> 0x1000). GNU ld evaluates them before
+/// layout, where `SIZEOF_HEADERS` is not yet valid: it warns "invalid origin
+/// / invalid length for memory region" and uses ORIGIN 0 and LENGTH ~0
+/// (GNU ld 2.42/2.44).
+/// Repro: `MEMORY { rom : ORIGIN = 0x1000, LENGTH = 4K ram : ORIGIN = 0x8000 +
+/// SIZEOF_HEADERS, LENGTH = 0x1000 - SIZEOF_HEADERS }` -> bald reads
+/// SIZEOF_HEADERS as 0 in both personalities (ORIGIN(ram) 0x8000, LENGTH
+/// 0x1000), and as ld.lld rejects `ORIGIN = _start` ("undefined symbol").
+/// Offender: `bald-script-memory/src/lib.rs` region evaluation (`MemoryEnv`),
+/// which runs with a constant environment before headers and object symbols
+/// are known.
+#[test]
+fn memory_expressions_see_headers_and_symbols_as_the_reference_does() {
+    let case = Case::new();
+    let script = |ram: &str| {
+        format!(
+            "MEMORY {{ rom : ORIGIN = 0x1000, LENGTH = 4K ram : {ram} }}\n\
+             SECTIONS {{ .text : {{ *(.text) }} >rom }}\n\
+             a = ORIGIN(ram); b = LENGTH(ram); h = SIZEOF_HEADERS;\n"
+        )
+    };
+    case.write("headers.ld", &script("ORIGIN = 0x8000 + SIZEOF_HEADERS, LENGTH = 0x1000 - SIZEOF_HEADERS"));
+    let symbols = case.link("ld", &["-T", "headers.ld"]);
+    assert_eq!((value(&symbols, "a"), value(&symbols, "b")), (Some(0), Some(u64::MAX)), "GNU defaults:\n{symbols}");
+    let symbols = case.link("ld.lld", &["-T", "headers.ld"]);
+    let headers = value(&symbols, "h").unwrap();
+    assert_eq!(value(&symbols, "a"), Some(0x8000 + headers), "LLD header size:\n{symbols}");
+    case.write("symbol.ld", &script("ORIGIN = _start, LENGTH = 1K"));
+    let symbols = case.link("ld.lld", &["-T", "symbol.ld"]);
+    assert_eq!(value(&symbols, "a"), Some(0x1000), "LLD object symbol:\n{symbols}");
+}
