@@ -168,3 +168,25 @@ fn gnu_rust_v0_base62_numbers_wrap() {
     assert_eq!(gnu(b"_RNvCszzzzzzzzzzzz_3std4args").as_deref(), Some("std::args"));
     assert_eq!(llvm(b"_RNvNtCsgHYydB3hU8Ec_3std3env4args"), None);
 }
+
+#[test]
+fn gnu_rust_wrapping_preserves_identifiers_backrefs_and_disambiguators() {
+    for (symbol, expected) in [
+        ("_RINvCszzzzzzzzzzzz_3std4argsC3fooBq_E", "std::args::<foo, foo>"),
+        ("_RNvCszzzzzzzzzzzz_19szzzzzzzzzzzz_thing4args", "szzzzzzzzzzzz_thing::args"),
+        ("_RNCNvCslYGhA16ahye_3std4argsslYGhA16ahye_0", "std::args::{closure#0}"),
+        ("_RNCNvCslYGhA16ahyf_3std4argsslYGhA16ahyf_0", "std::args::{closure#1}"),
+        ("_RNCNvCslYGhA16ahyg_3std4argsslYGhA16ahyg_0", "std::args::{closure#2}"),
+        ("_RNCNvCslYGhA16ahyh_3std4argsslYGhA16ahyh_0", "std::args::{closure#3}"),
+    ] {
+        assert_eq!(bald_demangle::gnu(symbol.as_bytes()).as_deref(), Some(expected), "{symbol}");
+        assert_eq!(bald_demangle::llvm(symbol.as_bytes()), None, "{symbol}");
+    }
+    for symbol in [
+        "_RNvCszzzzzzzzzzzz_3std4argsE",
+        "_RINvCszzzzzzzzzzzz_3std4argsBzzzzzzzzzzzz_E",
+        "_RNvCszzzzzzzzzzzz_300std4args",
+    ] {
+        assert_eq!(bald_demangle::gnu(symbol.as_bytes()), None, "{symbol}");
+    }
+}

@@ -156,6 +156,13 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         place_state
     };
     let thumb_target = !plt_entry && branch::target_is_thumb(s as u64, place_state);
+    let zero_tls = layout.lld
+        && undef_weak
+        && layout.weak_tls(
+            obj,
+            resolution,
+            InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym_idx)),
+        );
     bald_output_apply_arm::apply::<BE>(
         dst,
         bald_output_apply_arm::ApplyInput {
@@ -165,18 +172,8 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             symbol: s,
             addend,
             place,
-            thread_pointer: if layout.lld
-                && undef_weak
-                && layout.weak_tls(
-                    obj,
-                    resolution,
-                    InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym_idx)),
-                ) {
-                0
-            } else {
-                thread_pointer
-            },
-            tls_block: layout.tls_vaddr as i64,
+            thread_pointer: if zero_tls { 0 } else { thread_pointer },
+            tls_block: if zero_tls { 0 } else { layout.tls_vaddr as i64 },
             got: layout.got_base as i64,
             got_slot,
             tls_desc,

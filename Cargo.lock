@@ -15926,6 +15926,7 @@ dependencies = [
 name = "bald-script-parse-policy"
 version = "1.0.0"
 dependencies = [
+ "bald-script-number",
  "bald-script-operators",
 ]
 

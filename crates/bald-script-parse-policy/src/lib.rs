@@ -19,9 +19,8 @@ pub fn section_flag(name: &str) -> Option<u64> {
     })
 }
 
-/// The segment types PHDRS can name, plus the `N` and `0xN` numeric forms
-/// the gABI leaves open.
-pub fn phdr_type(name: &str) -> Option<u32> {
+/// Segment types in the selected linker's PHDRS grammar.
+pub fn phdr_type(name: &str, lld: bool) -> Option<u32> {
     Some(match name {
         "PT_NULL" => 0,
         "PT_LOAD" => 1,
@@ -34,14 +33,20 @@ pub fn phdr_type(name: &str) -> Option<u32> {
         "PT_GNU_EH_FRAME" => 0x6474_e550,
         "PT_GNU_STACK" => 0x6474_e551,
         "PT_GNU_RELRO" => 0x6474_e552,
-        "PT_GNU_PROPERTY" => 0x6474_e553,
-        n => {
-            let (text, radix) = match n.strip_prefix("0x").or_else(|| n.strip_prefix("0X")) {
-                Some(hex) => (hex, 16),
-                None => (n, 10),
-            };
-            u32::from_str_radix(text, radix).ok()?
+        "PT_GNU_PROPERTY" if !lld => 0x6474_e553,
+        "PT_OPENBSD_MUTABLE" if lld => 0x65a3_dbe5,
+        "PT_OPENBSD_RANDOMIZE" if lld => 0x65a3_dbe6,
+        "PT_OPENBSD_SYSCALLS" if lld => 0x65a3_dbe7,
+        "PT_OPENBSD_WXNEEDED" if lld => 0x65a3_dbe8,
+        "PT_OPENBSD_BOOTDATA" if lld => 0x65a4_1be6,
+        n if lld && n.as_bytes().first().is_some_and(u8::is_ascii_digit) => {
+            let (value, len) = bald_script_number::scan_for(n.as_bytes(), true).ok()??;
+            if len != n.len() {
+                return None;
+            }
+            value as u32
         }
+        _ => return None,
     })
 }
 

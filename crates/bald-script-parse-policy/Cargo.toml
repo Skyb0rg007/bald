@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-number = { path = "../bald-script-number" }
 bald-script-operators = { path = "../bald-script-operators" }
 
 [lints]

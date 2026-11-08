@@ -177,21 +177,64 @@ fn x86_64_local_exec_offset_of_undefined_weak_tls_is_zero_with_a_shared_library(
     let lib = dir.path().join("libdl.so");
     let result = link(dir.path(), "ld.lld", &["-shared"], &lib_obj, &lib);
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    let obj = assemble(
-        dir.path(),
-        "x86_64",
-        "tw",
-        ".globl _start\n_start: movq %fs:tw@tpoff, %rax\n.weak tw\n\
-         .section .tbss,\"awT\",@nobits\n.zero 0x100\n",
-    );
-    let out = dir.path().join("tw");
-    let result = link(dir.path(), "ld.lld", &[lib.to_str().unwrap()], &obj, &out);
+    for defined in [false, true] {
+        let definition = if defined { "tw:" } else { "" };
+        let obj = assemble(
+            dir.path(),
+            "x86_64",
+            "tw",
+            &format!(
+                ".globl _start\n_start: movq %fs:tw@tpoff, %rax\n.weak tw\n\
+                 .section .tbss,\"awT\",@nobits\n{definition}\n.zero 0x100\n"
+            ),
+        );
+        for shared_library in [false, true] {
+            let args = if shared_library { vec![lib.to_str().unwrap()] } else { vec![] };
+            let out = dir.path().join("tw");
+            let result = link(dir.path(), "ld.lld", &args, &obj, &out);
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+            let text = section(&out, ".text");
+            // movq %fs:disp32, %rax = 64 48 8b 04 25 <disp32>
+            assert_eq!(&text[..5], &[0x64, 0x48, 0x8b, 0x04, 0x25]);
+            let disp = i32::from_le_bytes(text[5..9].try_into().unwrap());
+            let expected = if defined { -256 } else { 0 };
+            assert_eq!(disp, expected, "defined={defined}, shared_library={shared_library}");
+        }
+    }
+}
+
+#[test]
+fn arm_undefined_weak_tls_offsets_are_zero_with_and_without_a_shared_library() {
+    if !have("llvm-mc") || !have("llvm-objcopy") {
+        eprintln!("skip: llvm-mc or llvm-objcopy unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let lib_obj = assemble(dir.path(), "armv7", "dl", ".globl dfunc\ndfunc: .long 0\n");
+    let lib = dir.path().join("libdl.so");
+    let result = link(dir.path(), "ld.lld", &["-shared"], &lib_obj, &lib);
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    let text = section(&out, ".text");
-    // movq %fs:disp32, %rax = 64 48 8b 04 25 <disp32>
-    assert_eq!(&text[..5], &[0x64, 0x48, 0x8b, 0x04, 0x25]);
-    let disp = i32::from_le_bytes(text[5..9].try_into().unwrap());
-    assert_eq!(disp, 0, "LLD 23 resolves an undefined weak TLS symbol's TP offset to 0");
+    for defined in [false, true] {
+        let definition = if defined { "tw:" } else { "" };
+        let obj = assemble(
+            dir.path(),
+            "armv7",
+            "tw",
+            &format!(
+                ".globl _start\n_start:\n.reloc .,R_ARM_TLS_LE32,tw\n.long 0\n\
+                 .reloc .,R_ARM_TLS_LDO32,tw\n.long 0\n.weak tw\n\
+                 .section .tbss,\"awT\",%nobits\n{definition}\n.zero 256\n"
+            ),
+        );
+        for shared_library in [false, true] {
+            let args = if shared_library { vec![lib.to_str().unwrap()] } else { vec![] };
+            let out = dir.path().join("tw");
+            let result = link(dir.path(), "ld.lld", &args, &obj, &out);
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+            let expected = if defined { [8, 0, 0, 0, 0, 0, 0, 0] } else { [0; 8] };
+            assert_eq!(section(&out, ".text"), expected, "defined={defined}, shared_library={shared_library}");
+        }
+    }
 }
 
 /// Severity: crash (overflow panic in builds with overflow checks), low.

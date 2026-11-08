@@ -1,5 +1,6 @@
 //! Frontend symbol identities: GNU's bfd_demangle and LLVM's demangle dispatch.
 mod dlang;
+mod rust_wrap;
 
 /// GNU strips target-label prefixes, then tries Rust before Itanium.
 /// Like `bfd_demangle`, a `@VERSION` suffix is cut off and put back.
@@ -19,7 +20,8 @@ fn gnu_unversioned(name: &[u8]) -> Option<String> {
     let prefix = name.iter().take_while(|&&b| matches!(b, b'.' | b'$')).count();
     let input = &name[prefix..];
     let result = if input.starts_with(b"_R") {
-        rust(&input[..input.iter().position(|&b| b == b'.').unwrap_or(input.len())])
+        let input = &input[..input.iter().position(|&b| b == b'.').unwrap_or(input.len())];
+        rust(input).or_else(|| rust(&rust_wrap::normalize(input)?))
     } else if legacy_rust(input) {
         rust(&input[..legacy_rust_end(input)])
     } else {

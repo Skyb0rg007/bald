@@ -391,8 +391,11 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             return false;
         };
         let global = resolution.file_globals[symbol.file.index()][index];
-        self.global_flags[global.index()] & (bald_reloc_scan::GF_UNDEFINED_WEAK | bald_reloc_scan::GF_INTERPOSABLE)
-            == bald_reloc_scan::GF_UNDEFINED_WEAK
+        let flags = self.global_flags[global.index()];
+        flags & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
+            // LLD's local TLS expressions give an undefined weak symbol
+            // offset zero even when a DSO makes it loader-bindable.
+            && (self.lld || flags & bald_reloc_scan::GF_INTERPOSABLE == 0)
             && resolution.globals[global.index()].is_unbound_weak()
     }
 
