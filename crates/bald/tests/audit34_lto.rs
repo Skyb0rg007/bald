@@ -358,3 +358,110 @@ fn plain_reference_to_a_default_version_definition_is_one_symtab_global() {
     assert_eq!(ours, gnu_names, "bald GNU personality");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The `.dynsym` names (with versions) of `file` defining `prefix*`.
+fn dynsym_versions(dir: &Path, file: &str, prefix: &str) -> Vec<String> {
+    let out = run_ok(Command::new("readelf").current_dir(dir).args(["--dyn-syms", "-W", file]), "readelf --dyn-syms");
+    let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            (fields.len() >= 8 && fields[6] != "UND" && fields[7].starts_with(prefix)).then(|| fields[7].to_owned())
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// Severity: wrong-output (exported symbol version). Input: hand-written
+/// (`p.o` defines plain `foo`; `x.a(x.o)` defines `foo_1` with
+/// `.symver foo_1, foo@@V1` and is never extracted; `-shared` with
+/// `V1 { }; V2 { global: *; } V1;`; round-34 symbol-version fuzzer, lld
+/// seeds 0, 56 and 120, reduced).
+///
+/// LLD's `SymbolTable::insert` keys `foo@@V1` under its stem `foo` and, when
+/// the stem is already present (or arrives later), renames the one `foo`
+/// symbol to `foo@@V1` (`sym->setName(name)`); it does so for every symbol
+/// table entry, including the lazy ones of an archive member that is never
+/// extracted. The plain definition from `p.o` then carries the `@@V1`
+/// suffix and `parseSymbolVersion` gives it version V1 ahead of the version
+/// script: LLD 23 (and 18) export `foo@@V1`, in either input order. The same
+/// rename lets an undefined `foo@V1` resolve to a plain `foo` (seed 56).
+/// bald's ld.lld personality ignores the unextracted member's spelling and
+/// exports `foo@@V2` from the version script.
+/// Offending: crates/bald-resolve-symver (plain/default-version folding
+/// considers only loaded definitions).
+#[test]
+fn lld_lazy_default_version_spelling_versions_the_plain_definition() {
+    let lld = reference_lld_path(Flavor::LdLld);
+    if !lld.is_file() {
+        eprintln!("skipping: the pinned ld.lld missing");
+        return;
+    }
+    let dir = scratch("lazy-symver");
+    assemble(&dir, "p", ".text\n.globl foo\n.type foo,@function\nfoo: ret\n");
+    assemble(&dir, "x", ".text\n.globl foo_1\n.type foo_1,@function\nfoo_1: ret\n.symver foo_1, foo@@V1\n");
+    run_ok(Command::new("ar").current_dir(&dir).args(["rc", "x.a", "x.o"]), "ar");
+    std::fs::write(dir.join("v.map"), "V1 { };\nV2 { global: *; } V1;\n").unwrap();
+    let bald = bald_lld(&dir);
+    for inputs in [["p.o", "x.a"], ["x.a", "p.o"]] {
+        let mut found = Vec::new();
+        for (linker, out) in [(lld.as_path(), "lld.so"), (bald.as_path(), "bald.so")] {
+            run_ok(
+                Command::new(linker)
+                    .current_dir(&dir)
+                    .args(["-shared", "--version-script=v.map"])
+                    .args(inputs)
+                    .args(["-o", out]),
+                out,
+            );
+            found.push(dynsym_versions(&dir, out, "foo"));
+        }
+        assert_eq!(found[0], ["foo@@V1"], "LLD {inputs:?}");
+        assert_eq!(found[1], found[0], "bald {inputs:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Severity: rejection. Input: hand-written (one object defining a plain
+/// `bar` and `bi` with `.symver bi, bar@@V2`; `-shared` with
+/// `V1 { global: *; }; V2 { } V1;`; round-34 symbol-version fuzzer, lld
+/// seed 115, reduced).
+///
+/// In LLD both definitions land on the one symbol `bar`, and LLD reports a
+/// duplicate only when the prevailing definition comes from another file
+/// (`ObjFile::postParse` skips symbols whose `file == this`): LLD 23 (and
+/// 18) link, the first definition (plain `bar`) prevails and is exported as
+/// `bar@@V2`. With the two definitions in separate objects LLD reports the
+/// duplicate, and so does bald. bald's ld.lld personality also refuses the
+/// single-object case: "duplicate symbol: bar@@V2 defined in both d2.o and
+/// d2.o".
+/// Offending: crates/bald-resolve-symver (default-version merge reports any
+/// strong pair, without LLD's same-file exemption).
+#[test]
+fn lld_plain_and_default_version_definitions_in_one_object_are_not_duplicates() {
+    let lld = reference_lld_path(Flavor::LdLld);
+    if !lld.is_file() {
+        eprintln!("skipping: the pinned ld.lld missing");
+        return;
+    }
+    let dir = scratch("same-file-symver");
+    assemble(
+        &dir,
+        "d2",
+        ".text\n.globl bar\n.type bar,@function\nbar: ret\n.globl bi\n.type bi,@function\nbi: nop\nret\n.symver bi, bar@@V2\n",
+    );
+    std::fs::write(dir.join("v.map"), "V1 { global: *; };\nV2 { } V1;\n").unwrap();
+    let bald = bald_lld(&dir);
+    let mut found = Vec::new();
+    for (linker, out) in [(lld.as_path(), "lld.so"), (bald.as_path(), "bald.so")] {
+        run_ok(
+            Command::new(linker).current_dir(&dir).args(["-shared", "--version-script=v.map", "d2.o", "-o", out]),
+            out,
+        );
+        found.push(dynsym_versions(&dir, out, "bar"));
+    }
+    assert_eq!(found[0], ["bar@@V2"], "LLD");
+    assert_eq!(found[1], found[0], "bald");
+    let _ = std::fs::remove_dir_all(&dir);
+}
