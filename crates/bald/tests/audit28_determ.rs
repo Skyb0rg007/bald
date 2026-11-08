@@ -12,7 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const GNU_PE_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
-const MINGW_GCC_LIB: &str = "/usr/lib/gcc/x86_64-w64-mingw32/13-win32";
+fn mingw_gcc_lib() -> PathBuf {
+    std::env::var_os("BALD_MINGW_GCC_LIB")
+        .map_or_else(|| PathBuf::from("/usr/lib/gcc/x86_64-w64-mingw32/13-win32"), PathBuf::from)
+}
+fn gnu_pe_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_PE_LD), PathBuf::from)
+}
 
 fn have(tool: &str) -> bool {
     let found = Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success());
@@ -119,12 +125,12 @@ fn pdb_bytes(path: &Path) -> Vec<u8> {
 /// (`lld_options::pdb_environment`).
 #[test]
 fn gnu_pe_pdb_does_not_record_the_gcc_resolution_temp_file() {
-    if !have("x86_64-w64-mingw32-gcc") || !Path::new(GNU_PE_LD).exists() {
+    if !have("x86_64-w64-mingw32-gcc") || !gnu_pe_ld().exists() {
         eprintln!("skipping: MinGW gcc or {GNU_PE_LD} unavailable");
         return;
     }
-    let plugin = Path::new(MINGW_GCC_LIB).join("liblto_plugin.so");
-    let wrapper = Path::new(MINGW_GCC_LIB).join("lto-wrapper");
+    let plugin = mingw_gcc_lib().join("liblto_plugin.so");
+    let wrapper = mingw_gcc_lib().join("lto-wrapper");
     if !plugin.exists() || !wrapper.exists() {
         eprintln!("skipping: MinGW LTO plugin unavailable");
         return;
@@ -149,7 +155,7 @@ fn gnu_pe_pdb_does_not_record_the_gcc_resolution_temp_file() {
         );
         pdb_bytes(&pdb)
     };
-    let reference = (link(Path::new(GNU_PE_LD), "ccAAAAAA.res"), link(Path::new(GNU_PE_LD), "ccBBBBBB.res"));
+    let reference = (link(&gnu_pe_ld(), "ccAAAAAA.res"), link(&gnu_pe_ld(), "ccBBBBBB.res"));
     assert!(reference.0 == reference.1, "GNU ld 2.44's PDB is no longer reproducible");
     let bald = (link(&bald_executable(), "ccAAAAAA.res"), link(&bald_executable(), "ccBBBBBB.res"));
     assert!(bald.0 == bald.1, "bald's PDB changes with gcc's temporary -fresolution file name");
@@ -171,7 +177,7 @@ fn gnu_pe_pdb_does_not_record_the_gcc_resolution_temp_file() {
 /// line>`/`<defsym>` object leads the inputs).
 #[test]
 fn gnu_pe_pdb_guid_does_not_depend_on_the_working_directory_with_a_defsym() {
-    if !have("x86_64-w64-mingw32-gcc") || !Path::new(GNU_PE_LD).exists() {
+    if !have("x86_64-w64-mingw32-gcc") || !gnu_pe_ld().exists() {
         eprintln!("skipping: MinGW gcc or {GNU_PE_LD} unavailable");
         return;
     }
@@ -191,7 +197,7 @@ fn gnu_pe_pdb_guid_does_not_depend_on_the_working_directory_with_a_defsym() {
         );
         std::fs::read(dir.join("out.exe")).unwrap()
     };
-    let reference = (link(Path::new(GNU_PE_LD), "ref/one"), link(Path::new(GNU_PE_LD), "ref/two/deeper"));
+    let reference = (link(&gnu_pe_ld(), "ref/one"), link(&gnu_pe_ld(), "ref/two/deeper"));
     assert!(reference.0 == reference.1, "GNU ld 2.44's image now depends on the working directory");
     let bald = (link(&bald_executable(), "bald/one"), link(&bald_executable(), "bald/two/deeper"));
     assert!(bald.0 == bald.1, "bald's image (CodeView GUID) changes with the working directory");
