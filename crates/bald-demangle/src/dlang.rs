@@ -1,5 +1,4 @@
-//! LLVM's deliberately limited D grammar (identifiers, backreferences and int).
-//! Other D types remain mangled, as llvm::dlangDemangle requires.
+//! LLVM's D identifier, backreference and scalar-type grammar.
 pub(super) fn demangle(input: &[u8]) -> Option<String> {
     if input == b"_Dmain" {
         return Some("D main".into());
@@ -22,7 +21,7 @@ pub(super) fn demangle(input: &[u8]) -> Option<String> {
     if p.peek() == b'Z' {
         p.at += 1;
     } else {
-        p.ty(input.len())?;
+        output.insert_str(0, p.ty(input.len())?);
     }
     (p.at == input.len() && !output.is_empty()).then_some(output)
 }
@@ -113,11 +112,37 @@ impl Parser<'_> {
         self.at += len;
         Some(())
     }
-    fn ty(&mut self, last: usize) -> Option<()> {
-        if self.peek() == b'i' {
-            self.at += 1;
-            return Some(());
-        }
+    fn ty(&mut self, last: usize) -> Option<&'static str> {
+        let scalar = match self.peek() {
+            b'a' => "char ",
+            b'b' => "bool ",
+            b'c' => "creal ",
+            b'd' => "double ",
+            b'e' => "real ",
+            b'f' => "float ",
+            b'g' => "byte ",
+            b'h' => "ubyte ",
+            b'i' => "int ",
+            b'j' => "ireal ",
+            b'k' => "uint ",
+            b'l' => "long ",
+            b'm' => "ulong ",
+            b'n' => "",
+            b'o' => "ifloat ",
+            b'p' => "idouble ",
+            b'q' => "cfloat ",
+            b'r' => "cdouble ",
+            b's' => "short ",
+            b't' => "ushort ",
+            b'u' => "wchar ",
+            b'v' => "void ",
+            b'w' => "dchar ",
+            _ => return self.ty_backref(last),
+        };
+        self.at += 1;
+        Some(scalar)
+    }
+    fn ty_backref(&mut self, last: usize) -> Option<&'static str> {
         if self.at >= last {
             return None;
         }
@@ -125,8 +150,8 @@ impl Parser<'_> {
         let target = self.backref()?;
         let end = self.at;
         self.at = target;
-        self.ty(origin)?;
+        let ty = self.ty(origin)?;
         self.at = end;
-        Some(())
+        Some(ty)
     }
 }

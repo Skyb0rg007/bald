@@ -11,13 +11,13 @@ fn frontend_dispatch_preserves_languages_and_prefixes() {
         ("__alloc_token_12__Znwm", "operator new(unsigned long) (.alloc_token)"),
         ("__alloc_token__Znwm", "operator new(unsigned long) (.alloc_token)"),
         ("_Dmain", "D main"),
-        ("_D3foo3bari", "foo.bar"),
+        ("_D3foo3bari", "int foo.bar"),
         ("_D3foo6__vtblZ", "vtable for foo"),
         ("?bar@foo@@YAXXZ", "void __cdecl foo::bar(void)"),
     ] {
         assert_eq!(llvm(name.as_bytes()).as_deref(), Some(expected), "{name}");
     }
-    for name in ["f", "St", "____Z3foov", "___Z3foov_block_invoke_", "__alloc_token_x__Znwm", "_D3foo3barv"] {
+    for name in ["f", "St", "____Z3foov", "___Z3foov_block_invoke_", "__alloc_token_x__Znwm", "_D3foo3barx"] {
         assert_eq!(llvm(name.as_bytes()), None, "{name}");
     }
     for (name, expected) in [
