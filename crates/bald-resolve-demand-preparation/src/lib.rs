@@ -1,8 +1,9 @@
+//! Resource-bounded hashing of shared-library demand catalogs.
 use bald_dynamic::SharedObject;
 use bald_input_name::NameHashKeys;
 use bald_resolve_types::name_confirm;
 use rayon::prelude::*;
-pub(super) fn selected(total: usize, largest: usize) -> bool {
+pub fn selected(total: usize, largest: usize) -> bool {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         if largest < 32_768 || total > 1 << 20 || rayon::current_thread_index().is_none() {
@@ -49,7 +50,7 @@ fn class(
 // Keep parallel machinery off the ordinary small-library path. Both collects
 // are indexed: serial insertion sees precisely the original library/key order.
 #[inline(never)]
-pub(super) fn hashes(keys: &NameHashKeys, libraries: &[&SharedObject<'_>]) -> Vec<Vec<(u64, usize)>> {
+pub fn hashes(keys: &NameHashKeys, libraries: &[&SharedObject<'_>]) -> Vec<Vec<(u64, usize)>> {
     libraries
         .par_iter()
         .map(|dso| {

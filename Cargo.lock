@@ -7157,6 +7157,7 @@ dependencies = [
  "bald-resolve-extract-demand",
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
+ "bald-resolve-types",
  "bald-script-name",
  "rustc-hash",
  "tempfile",
@@ -14825,6 +14826,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-demand-preparation"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-input-name",
+ "bald-pool-topology",
+ "bald-rayon",
+ "bald-resolve-types",
+]
+
+[[package]]
 name = "bald-resolve-demand-state"
 version = "1.0.0"
 dependencies = [
@@ -14934,8 +14946,8 @@ dependencies = [
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
- "bald-pool-topology",
  "bald-rayon",
+ "bald-resolve-demand-preparation",
  "bald-resolve-demand-state",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
