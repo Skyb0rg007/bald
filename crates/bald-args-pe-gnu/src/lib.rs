@@ -115,6 +115,11 @@ pub fn header_switch(arg: &str, pe: &mut PeArgs) -> bool {
     true
 }
 
+/// LLD uses a strict unsigned decimal epoch when the environment supplies it.
+pub fn source_date_epoch() -> Option<u32> {
+    std::env::var("SOURCE_DATE_EPOCH").ok()?.parse().ok()
+}
+
 /// The time to stamp: `SOURCE_DATE_EPOCH` as GNU ld reads it (strtoll,
 /// so a non-numeric value is 0), else now.
 fn now() -> u32 {

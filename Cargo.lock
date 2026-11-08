@@ -2393,6 +2393,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
+ "bald-layout-types",
  "bald-resolve-types",
  "bald-script-sections",
  "rustc-hash",
@@ -7094,6 +7095,7 @@ dependencies = [
  "bald-llvm-irsymtab",
  "bald-lto",
  "bald-lto-abi",
+ "bald-lto-assembly",
  "bald-lto-comdat",
  "bald-lto-extraction-history",
  "bald-lto-index",
@@ -12322,6 +12324,7 @@ dependencies = [
  "bald-pe-incr-ordered-state",
  "bald-pe-incr-pseudo-state",
  "bald-pe-incr-refs",
+ "bald-pe-names",
  "bald-pe-range-thunks",
  "bald-pe-relocation-routing",
  "bald-pe-resolve-target",
@@ -13388,6 +13391,7 @@ dependencies = [
 name = "bald-pe-names"
 version = "1.0.0"
 dependencies = [
+ "bald-demangle",
  "bald-name-table",
  "bald-rayon",
  "hashbrown 0.15.5",
@@ -13809,6 +13813,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-image-layout",
+ "bald-pe-names",
  "bald-pe-resolve-target",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -15422,6 +15427,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
+ "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
  "bald-resolve-types",

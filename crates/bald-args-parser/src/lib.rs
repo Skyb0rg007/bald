@@ -33,6 +33,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.macho.ld64_syntax = driver == Driver::Macho;
     state.pe.lld_link = driver == Driver::Coff;
     state.pe.lld_mingw = driver == Driver::Mingw;
+    if matches!(driver, Driver::Coff | Driver::Mingw) {
+        state.pe.timestamp = bald_args_pe_gnu::source_date_epoch().unwrap_or(0);
+    }
     let mut empty_input = false;
     let mut mingw_build_id = pe_lld::BuildId::default();
     let mut short_options = Vec::new();
@@ -186,7 +189,11 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             && let Some(expanded) = (if pe_gnu {
                 bald_args_spelling::gnu_abbreviation_iter(original_arg, bald_args_pe_gnu::long_options())
             } else {
-                bald_args_spelling::gnu_abbreviation(original_arg)
+                bald_args_spelling::gnu_abbreviation_target(
+                    original_arg,
+                    std::iter::empty(),
+                    state.optimization.emulation.is_some_and(|arch| arch.is_riscv()),
+                )
             })
             .map_err(anyhow::Error::msg)?
         {
@@ -288,8 +295,12 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
                 && !pe_gnu
                 && !state.macho.ld64_syntax
                 && error.to_string().starts_with("unknown flag:")
-                && let Some(expanded) =
-                    bald_args_spelling::gnu_abbreviation(original_arg).map_err(anyhow::Error::msg)?
+                && let Some(expanded) = bald_args_spelling::gnu_abbreviation_target(
+                    original_arg,
+                    std::iter::empty(),
+                    state.optimization.emulation.is_some_and(|arch| arch.is_riscv()),
+                )
+                .map_err(anyhow::Error::msg)?
             {
                 argv.retry_expanded(expanded);
                 continue;

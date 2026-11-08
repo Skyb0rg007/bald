@@ -29,6 +29,8 @@ pub struct Prepared<'a> {
     pub warnings: Vec<String>,
     pub runtime_pseudo_reloc: Option<(OutputSectionId, u64, u64)>,
     pub comdats: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
+    pub gnu_ld: bool,
+    pub demangle: bool,
     pub file_align: u64,
     pub sect_align: u64,
     pub arm64: bool,
@@ -135,6 +137,7 @@ pub struct PrepareOptions<'a> {
     pub one_hop_alternates: bool,
     /// GNU ld's PE personality, rather than either LLD frontend.
     pub gnu_ld: bool,
+    pub demangle: bool,
     pub mingw_driver: bool,
     pub safe_seh: bool,
     /// Duplicate weak definitions: error, or warning under `/FORCE:MULTIPLE`.
@@ -405,6 +408,8 @@ pub fn prepare_timed<'a>(
         warnings,
         runtime_pseudo_reloc: None,
         comdats,
+        gnu_ld: opts.gnu_ld,
+        demangle: opts.demangle,
         file_align,
         sect_align,
         arm64,

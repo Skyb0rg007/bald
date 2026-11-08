@@ -48,8 +48,11 @@ pub fn report<'a>(
     }
     let scan = (force, lld_link);
     for (name, object) in unresolved(objects, prepared, symbols, (imports, library_imports), scan) {
-        let message =
-            format!("undefined symbol `{}` referenced by {}", String::from_utf8_lossy(name), objects[object].name);
+        let message = format!(
+            "undefined symbol `{}` referenced by {}",
+            bald_pe_names::diagnostic_symbol(name, prepared.i386, gnu && prepared.demangle),
+            objects[object].name
+        );
         if !force {
             bail!("{message}");
         }
@@ -81,7 +84,10 @@ pub fn report<'a>(
         let mut missing: Vec<_> = missing.into_iter().collect();
         missing.sort_unstable();
         for name in missing {
-            warnings.push(format!("undefined symbol `{}` referenced by <root>", String::from_utf8_lossy(name)));
+            warnings.push(format!(
+                "undefined symbol `{}` referenced by <root>",
+                bald_pe_names::diagnostic_symbol(name, prepared.i386, gnu && prepared.demangle)
+            ));
             symbols.absolutes.insert(name, 0);
         }
     }

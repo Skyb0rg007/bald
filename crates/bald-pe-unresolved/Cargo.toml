@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-names = { path = "../bald-pe-names" }
 bald-pe-resolve-target = { path = "../bald-pe-resolve-target" }
 bstr.workspace = true
 anyhow.workspace = true
