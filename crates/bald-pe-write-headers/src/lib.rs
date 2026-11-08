@@ -250,7 +250,8 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
                 None
             }
         } else if os.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
-            Some(&mut size_uninit)
+            // LLD's writeHeader never sets SizeOfUninitializedData.
+            opts.gnu_ld.then_some(&mut size_uninit)
         } else if opts.gnu_ld
             && (os.name.starts_with(b".debug") || os.name.starts_with(b".zdebug") || os.name.starts_with(b".stab"))
         {
