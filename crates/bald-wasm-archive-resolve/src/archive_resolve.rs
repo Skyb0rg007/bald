@@ -206,7 +206,15 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         if native.reference(id)? {
                             referenced.push(id);
                         }
-                    } else if !s.undefined() && !s.local() && s.kind != 3 && !o.discarded(s) {
+                    } else if !s.undefined() && !s.local() && s.kind != 3 {
+                        // Parse-order replay can make a currently discarded
+                        // COMDAT prevail. Retain its definition in the replay
+                        // catalog without letting it satisfy today's demands.
+                        if o.discarded(s) {
+                            let id = names.intern_input(s.name);
+                            file_ids.push(load_order::Symbol::new(id, si, true).with_weak(s.weak()));
+                            continue;
+                        }
                         let id = if let Some(provider_ids) = &mut provider_ids {
                             let id = provider_ids.next().expect("validated provider definition");
                             file_ids.push(load_order::Symbol::new(id, si, true).with_weak(s.weak()));
