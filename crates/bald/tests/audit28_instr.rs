@@ -113,3 +113,40 @@ fn lld_symtab_globals_keep_insertion_order_for_alias_symbolization() {
     assert_eq!(results[0].1, "alias_a", "LLD 23 behaviour changed");
     assert_eq!(results[1], results[0], "(.symtab alias order, llvm-symbolizer name): bald vs LLD 23");
 }
+
+#[test]
+fn lld_emitted_relocations_follow_global_insertion_order() {
+    if !tools(&["clang", "readelf"]) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("refs.s"),
+        ".text\n.globl _start,z,a\n_start: ret\nz: ret\na: ret\n.data\n.quad z\n.quad a\n",
+    )
+    .unwrap();
+    run_ok(Command::new("clang").current_dir(dir.path()).args(["-c", "refs.s", "-o", "refs.o"]), "assemble");
+    let mut results = Vec::new();
+    for (linker, out) in [(reference_lld_path(Flavor::LdLld), "ref"), (bald_as(dir.path(), "ld.lld"), "bald")] {
+        run_ok(
+            Command::new(linker).current_dir(dir.path()).env("BALD_CACHE", "0").args([
+                "--emit-relocs",
+                "refs.o",
+                "-o",
+                out,
+            ]),
+            "link",
+        );
+        let dump = run_ok(Command::new("readelf").current_dir(dir.path()).args(["-rW", out]), "read relocations");
+        let names: Vec<_> = String::from_utf8_lossy(&dump.stdout)
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<_> = line.split_whitespace().collect();
+                (fields.get(2) == Some(&"R_X86_64_64")).then(|| fields[4].to_owned())
+            })
+            .collect();
+        results.push(names);
+    }
+    assert_eq!(results[0], ["z", "a"]);
+    assert_eq!(results[1], results[0]);
+}

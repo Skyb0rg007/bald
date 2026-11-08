@@ -142,7 +142,20 @@ pub fn pdb_environment(
                 .any(|control| arg.strip_prefix(control).is_some_and(|rest| rest.is_empty() || rest.starts_with('=')))
     };
     let command = bald_response::Arguments::load()
-        .map(|arguments| bald_pe_write_types::pdb_command_line(arguments.iter(), option))
+        .map(|arguments| {
+            let mut plugin_value = false;
+            let args = arguments.iter().filter(|arg| {
+                if std::mem::take(&mut plugin_value) {
+                    return false;
+                }
+                if matches!(*arg, "-plugin" | "--plugin" | "-plugin-opt" | "--plugin-opt") {
+                    plugin_value = true;
+                    return false;
+                }
+                !["-plugin=", "--plugin=", "-plugin-opt=", "--plugin-opt="].iter().any(|prefix| arg.starts_with(prefix))
+            });
+            bald_pe_write_types::pdb_command_line(args, option)
+        })
         .unwrap_or_default();
     [
         base.clone(),
