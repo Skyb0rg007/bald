@@ -291,6 +291,10 @@ impl BaseEnv for LayoutEnv<'_> {
             // as an earlier definition while evaluating DEFINED(self).
             if !value
                 && self.assignment == Some(name)
+                && !matches!(
+                    self.objsyms.get(name),
+                    Some(ObjSym::Abs(_) | ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Merged { .. })
+                )
                 && self.defined_at.is_some_and(|(id, facts)| bald_script_early::provided_at(facts, id))
             {
                 return false;
