@@ -588,7 +588,7 @@ fn native_binding_query_keeps_ir_definitions_without_ir_reference_flags() {
         "original IR f retains the library independently of native archive binding"
     );
     let mut native_scan = scan.clone();
-    native_scan.as_mut().unwrap().omit_ir_references();
+    native_scan.as_mut().unwrap().omit_ir_reference(keys, b"f");
     assert_eq!(
         bald_resolve_extract_demand::first_read_libraries(keys, &files, &[2], &[true; 3], &mut native_scan),
         [false],

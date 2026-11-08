@@ -330,11 +330,13 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
     let export_rank = |(name, kind, _): &(String, u8, u32)| {
         if *kind == 2 { (0, 0, 0) } else { export_ranks.get(name).copied().unwrap_or_else(|| order.rank(name)) }
     };
-    if wrapper_ids.is_empty() {
+    if wrapper_ids.is_empty() && synthetic_wrapper_ids.is_empty() {
         export_rows.sort_by_key(export_rank);
     } else {
         export_rows.sort_by_key(|row| {
-            let wrapped = row.1 == 0 && wrapper_ids.values().any(|id| *id == row.2);
+            let wrapped = row.1 == 0
+                && (wrapper_ids.values().any(|id| *id == row.2)
+                    || synthetic_wrapper_ids.values().any(|id| *id == row.2));
             (wrapped, export_rank(row))
         });
     }
