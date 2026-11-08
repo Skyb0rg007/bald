@@ -1,0 +1,312 @@
+//! Audit 34 regressions. GNU spellings come from libstdc++'s
+//! `__cxa_demangle` (libiberty, as GNU ld uses it); LLVM spellings from the
+//! pinned LLD 23's wasm-ld name section (`llvm::demangle`), the same oracle
+//! as `tests/llvm.rs`. Each test is one mis-demangling rule.
+use bald_itanium_demangle::{demangle, demangle_llvm};
+
+fn llvm_cases(cases: &[(&str, &str)]) {
+    for &(name, expected) in cases {
+        assert_eq!(demangle_llvm(name.as_bytes()).as_deref(), Some(expected), "{name}");
+    }
+}
+
+/// Severity: wrong-output (GNU `extern "C++"` matching, diagnostics).
+/// Reference: libiberty's `d_ctor_dtor_name` calls `cplus_demangle_type`
+/// for an inheriting constructor's (`CI1`/`CI2`) base and ignores a failure,
+/// so `_ZN1ACI1Ev` is `A::A()`.
+/// Repro: bald rejects the name; a real Clang symbol is
+/// `_ZTIZN4llvm20AArch64LegalizerInfoCI1ERKNS_16AArch64SubtargetEE3$_1`.
+/// Offending function: the `C`/`CI` constructor name parser in
+/// crates/bald-itanium-demangle-parse/src/lib.rs.
+#[test]
+fn gnu_inheriting_constructor_base_type_is_optional() {
+    for (name, expected) in [
+        ("_ZN1ACI1Ev", "A::A()"),
+        ("_ZN1ACI1EPi", "A::A(int*)"),
+        (
+            "_ZTIZN4llvm20AArch64LegalizerInfoCI1ERKNS_16AArch64SubtargetEE3$_1",
+            "typeinfo for llvm::AArch64LegalizerInfo::AArch64LegalizerInfo(llvm::AArch64Subtarget const&)::$_1",
+        ),
+    ] {
+        assert_eq!(demangle(name.as_bytes()).as_deref(), Some(expected), "{name}");
+    }
+}
+
+/// Severity: wrong-output (LLD diagnostics, wasm name section).
+/// Reference: LLVM names a constructor or destructor after the base name of
+/// the component just before it, so one in an unnamed type or a closure is
+/// `'unnamed'::()` / `'lambda'()::~()`, and one after an operator name
+/// repeats it. ICU 74 exports `_ZN6icu_746number4impl10MicroPropsUt_D1Ev`,
+/// which LLD 23 spells `icu_74::number::impl::MicroProps::'unnamed'::~()`.
+/// Repro: bald reuses the last source name (`'unnamed'::~MicroProps()`,
+/// `f()::'lambda'()::f()`).
+/// Offending function: constructor/destructor naming in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs, -print/src/lib.rs).
+#[test]
+fn llvm_ctor_dtor_names_follow_the_preceding_component() {
+    llvm_cases(&[
+        ("_ZN6icu_746number4impl10MicroPropsUt_D1Ev", "icu_74::number::impl::MicroProps::'unnamed'::~()"),
+        ("_ZN1AUt_C1Ev", "A::'unnamed'::()"),
+        ("_ZN1AUt0_D2Ev", "A::'unnamed0'::~()"),
+        ("_ZN1A1BUt_C2ERKS1_", "A::B::'unnamed'::(A::B::'unnamed' const&)"),
+        ("_ZZ1fvENUlvE_C1Ev", "f()::'lambda'()::()"),
+        ("_ZZ1fvENUlvE_D1Ev", "f()::'lambda'()::~()"),
+        ("_ZN1AntC1Ev", "A::operator!::operator!()"),
+        ("_ZN1AplD1Ev", "A::operator+::~operator+()"),
+    ]);
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM prints a qualifier applied to a substituted template
+/// argument even when the argument already carries it:
+/// `_ZN4llvm22containsIrreducibleCFG...RKT1_` (T1 = `llvm::LoopInfo const`)
+/// ends `llvm::LoopInfo const const&` in LLD 23.
+/// Repro: bald collapses the qualifiers (`int const&`, and reorders
+/// `int volatile const&`).
+/// Offending function: qualifier printing in LLVM mode
+/// (crates/bald-itanium-demangle-print/src/lib.rs).
+#[test]
+fn llvm_qualifiers_on_qualified_template_args_repeat() {
+    llvm_cases(&[
+        ("_Z1fIKiEvRKT_", "void f<int const>(int const const&)"),
+        ("_Z1fIKiEvPKT_", "void f<int const>(int const const*)"),
+        ("_Z1fIKiEvKT_", "void f<int const>(int const const)"),
+        ("_Z1fIViEvRVT_", "void f<int volatile>(int volatile volatile&)"),
+        ("_Z1fIVKiEvRKT_", "void f<int const volatile>(int const volatile const&)"),
+        ("_ZN1AIKiE1fERKT_", "A<int const>::f(int const const&)"),
+    ]);
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM spells a member-like friend (`F` in a nested name, as
+/// GCC mangles hidden friends such as libstdc++'s ranges iterators'
+/// `operator==`) as `A::friend operator+(...)`.
+/// Repro: bald uses libiberty's `A::operator+[friend](...)` in LLVM mode.
+/// Offending function: friend-name printing in LLVM mode
+/// (crates/bald-itanium-demangle-print/src/lib.rs).
+#[test]
+fn llvm_member_like_friends_print_friend_prefix() {
+    llvm_cases(&[
+        ("_ZN1AF1fEv", "A::friend f()"),
+        ("_ZN1AF1BC1Ev", "A::friend B::B()"),
+        ("_ZN1AFplERKS_S1_", "A::friend operator+(A const&, A const&)"),
+        ("_ZN1A1BFeqERKS0_S2_", "A::B::friend operator==(A::B const&, A::B const&)"),
+    ]);
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM prints an `L_Z <encoding> E` callee with its whole
+/// encoding, so the call reads `g(int)()`; libLLVM's
+/// `unique_function<...>::unique_function<...>` constructors contain
+/// `clL_ZSt7declvalI...EDTcl9__declvalI...ELi0EEEvEE` that LLD 23 spells
+/// `decltype(__declval<...>(0)) std::declval<...>()()`.
+/// Repro: bald prints only the callee's name and drops the call's
+/// parentheses' original signature (`g()`).
+/// Offending function: `binary` (`cl` with a `TypedName` callee) in
+/// crates/bald-itanium-demangle/src/llvm_expr.rs.
+#[test]
+fn llvm_external_name_callees_keep_their_encoding() {
+    llvm_cases(&[
+        ("_Z1hIiEvDTclL_Z1giEEE", "void h<int>(decltype(g(int)()))"),
+        ("_Z1hIiEvDTclL_Z1gvEEE", "void h<int>(decltype(g()()))"),
+        ("_Z1hIiEvDTclL_Z1gIiEPiT_EEE", "void h<int>(decltype(int* g<int>(int)()))"),
+        ("_Z1hIiEvDTclL_Z1gIiEPivELi1EEE", "void h<int>(decltype(int* g<int>()(1)))"),
+        ("_Z1hIiEvDTclL_ZSt1gIiEDTcl1kIiELi0EEEvEEE", "void h<int>(decltype(decltype(k<int>(0)) std::g<int>()()))"),
+    ]);
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM prints a braced initializer of a narrow character array
+/// as a string literal (escaping `\0`, `\n`, `\\`, `"`, and other
+/// unprintables as octal): GCC's `template<Str s>` with `"hi"` mangles
+/// `_ZTAXtl3StrILm3EEtlA3_cLc104ELc105EEEE`, which LLD 23 spells
+/// `template parameter object for Str<3ul>{"hi"}`.
+/// Repro: bald prints `Str<3ul>{char [3]{(char)104, (char)105}}`.
+/// Offending function: braced-initializer printing in
+/// crates/bald-itanium-demangle/src/llvm_expr.rs.
+#[test]
+fn llvm_char_array_initializers_print_as_string_literals() {
+    llvm_cases(&[
+        ("_ZTAXtl3StrILm3EEtlA3_cLc104ELc105EEEE", "template parameter object for Str<3ul>{\"hi\"}"),
+        ("_Z1fIXtlA3_cLc104ELc105EEEEvv", "void f<\"hi\">()"),
+        ("_Z1fIXtlA3_cLc104ELc105ELc0EEEEvv", "void f<\"hi\\0\">()"),
+        ("_Z1fIXtlA2_cLc1ELc2EEEEvv", "void f<\"\\1\\2\">()"),
+        ("_Z1fIXtlA3_cEEEvv", "void f<\"\">()"),
+        ("_Z1fIXtlA3_cLc92ELc10EEEEvv", "void f<\"\\\\\\n\">()"),
+        ("_Z1fIXtlA3_cLc39ELc34EEEEvv", "void f<\"'\\\"\">()"),
+    ]);
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM 23 spells a literal operator with a space,
+/// `operator"" _s(char const*, unsigned long)`.
+/// Repro: bald prints `operator""_s(...)` (the LLVM 18 / libiberty form).
+/// Offending function: `li` operator-name printing in LLVM mode
+/// (crates/bald-itanium-demangle-print/src/lib.rs).
+#[test]
+fn llvm_literal_operators_have_a_space() {
+    llvm_cases(&[
+        ("_Zli2_sPKcm", "operator\"\" _s(char const*, unsigned long)"),
+        ("_Zli3_lde", "operator\"\" _ld(long double)"),
+        ("_Zli1xy", "operator\"\" x(unsigned long long)"),
+    ]);
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM prints a pack expansion whose pattern holds no
+/// parameter pack as `X...` without parentheses (`ParameterPackExpansion`
+/// with `CurrentPackMax` unset); this includes requires-clauses, where
+/// `sizeof...(T)` prints as `sizeof...(T...)`.
+/// Repro: bald uses libiberty's `(int)...`.
+/// Offending function: pack-expansion printing in LLVM mode
+/// (crates/bald-itanium-demangle-print/src/lib.rs).
+#[test]
+fn llvm_expansions_of_non_packs_have_no_parentheses() {
+    llvm_cases(&[
+        ("_Z1fIiEvDpT_", "void f<int>(int...)"),
+        ("_Z1fIiEvDpPT_", "void f<int>(int*...)"),
+        ("_Z1fIJiEEvDpRDpT_", "void f<int>(int&...)"),
+        ("_Z1fIiEv1AIJDpT_EE", "void f<int>(A<int...>)"),
+        ("_Z1fIiEvDTcvDpT_fp_E", "void f<int>(decltype((int...)(fp)))"),
+        (
+            "_Z4packIJiEEvPSt5tupleIJDpT_EEQgtsZT_Li0E",
+            "void pack<int>(std::tuple<int>*) requires (sizeof...(T...) > 0)",
+        ),
+    ]);
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM 23 parenthesizes every `>` and `>>` binary expression,
+/// outside template arguments too: `decltype((1 > 2))`, `int [(1 > 2)]`,
+/// `noexcept((1 > 2))`, `((1 > 2)) + 3`.
+/// Repro: bald only protects them directly inside template arguments.
+/// Offending function: `binary` (`protect`) in
+/// crates/bald-itanium-demangle/src/llvm_expr.rs.
+#[test]
+fn llvm_greater_than_is_always_parenthesized() {
+    llvm_cases(&[
+        ("_Z1fIiEDTgtLi1ELi2EEv", "decltype((1 > 2)) f<int>()"),
+        ("_Z1fIiEvDTrsLi1ELi2EE", "void f<int>(decltype((1 >> 2)))"),
+        ("_Z1fIiEvDTplgtLi1ELi2ELi3EE", "void f<int>(decltype(((1 > 2)) + 3))"),
+        ("_Z1fIiEvDTcl1ggtLi1ELi2EEE", "void f<int>(decltype(g((1 > 2))))"),
+        ("_Z1fIiEvAgtLi1ELi2E_i", "void f<int>(int [(1 > 2)])"),
+        ("_Z1fIiEvPDOgtLi1ELi2EEFvvE", "void f<int>(void (*)() noexcept((1 > 2)))"),
+        ("_Z1fIiEvDTqugtLi1ELi2ELi3ELi4EE", "void f<int>(decltype((1 > 2) ? 3 : 4))"),
+    ]);
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM gives prefix `pp_`/`mm_` the operator table's postfix
+/// precedence, so `-++fp` and `---fp` need no parentheses while a postfix
+/// operand of a prefix one does: `--(fp++)`.
+/// Repro: bald prints `-(++fp)`, `-(--fp)` and `--fp++`.
+/// Offending function: `precedence` / `unary` in
+/// crates/bald-itanium-demangle/src/llvm_expr.rs.
+#[test]
+fn llvm_prefix_increment_has_postfix_precedence() {
+    llvm_cases(&[
+        ("_Z1fIiEvDTngmm_fp_E", "void f<int>(decltype(---fp))"),
+        ("_Z1fIiEvDTngpp_fp_E", "void f<int>(decltype(-++fp))"),
+        ("_Z1fIiEvDTadpp_fp_E", "void f<int>(decltype(&++fp))"),
+        ("_Z1fIiEvDTdepp_fp_E", "void f<int>(decltype(*++fp))"),
+        ("_Z1fIiEvDTmm_ppfp_E", "void f<int>(decltype(--(fp++)))"),
+    ]);
+}
+
+/// Severity: wrong-output (names stay mangled).
+/// Reference: LLVM demangles `te <expression>` and `ti <type>` as
+/// `typeid (x)`; GCC emits `_Z3tidIiEDTcmtefp_Li0EET_` for
+/// `decltype(typeid(t), 0)`.
+/// Repro: bald's LLVM mode rejects both.
+/// Offending function: `expression` in crates/bald-itanium-demangle-expr/src/expr.rs.
+#[test]
+fn llvm_typeid_expressions() {
+    llvm_cases(&[
+        ("_Z3tidIiEDTcmtefp_Li0EET_", "decltype(typeid (fp), 0) tid<int>(int)"),
+        ("_Z1fIiEvDTtefp_E", "void f<int>(decltype(typeid (fp)))"),
+        ("_Z1fIiEvDTtiT_E", "void f<int>(decltype(typeid (int)))"),
+    ]);
+}
+
+/// Severity: wrong-output (names stay mangled).
+/// Reference: LLVM demangles `rq <requirement>+ E` requires-expressions
+/// (`X` expression, `T` type, `Q` nested requirements, `N` noexcept, `R`
+/// return-type constraints). GCC 13's libstdc++ emits them for
+/// `__normal_iterator`'s `operator==`.
+/// Repro: bald's LLVM mode rejects every such name.
+/// Offending function: requires-expression parsing in
+/// crates/bald-itanium-demangle-expr / -modern (no `rq` production).
+#[test]
+fn llvm_requires_expressions() {
+    llvm_cases(&[
+        (
+            "_ZN9__gnu_cxxeqIPiSt6vectorIiSaIiEEEEbRKNS_17__normal_iteratorIT_T0_EESA_QrqXeqcldtfp_4baseEcldtfp0_4baseERSt14convertible_toIbEE",
+            "bool __gnu_cxx::operator==<int*, std::vector<int, std::allocator<int>>>(__gnu_cxx::__normal_iterator<int*, std::vector<int, std::allocator<int>>> const&, __gnu_cxx::__normal_iterator<int*, std::vector<int, std::allocator<int>>> const&) requires requires { {fp.base() == fp0.base()} -> std::convertible_to<bool>; }",
+        ),
+        ("_Z1fIiEivQrqTNT_10value_typeEE", "int f<int>() requires requires { typename T::value_type; }"),
+        ("_Z1fIiEivQrqQgtstT_Li1EE", "int f<int>() requires requires { requires (sizeof (T) > 1); }"),
+        ("_Z1fIiEivQrqXtlT_ENE", "int f<int>() requires requires { {T{}} noexcept; }"),
+    ]);
+}
+
+/// Severity: wrong-output (names stay mangled).
+/// Reference: LLVM accepts a `dn <destructor-name>` as an unresolved base
+/// name: `fp.~A()`, `int::~int`.
+/// Repro: bald's LLVM mode rejects them.
+/// Offending function: unresolved-name parsing (`dn`) in
+/// crates/bald-itanium-demangle-expr/src/expr.rs.
+#[test]
+fn llvm_destructor_names_in_expressions() {
+    llvm_cases(&[
+        ("_Z1fIiEvDTcldtfp_dn1AEE", "void f<int>(decltype(fp.~A()))"),
+        ("_Z1fIiEvDTcldtfp_dnT_EE", "void f<int>(decltype(fp.~int()))"),
+        ("_Z1fIiEvDTsrT_dnT_E", "void f<int>(decltype(int::~int))"),
+    ]);
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM's `L <array type> E` string literal prints as
+/// `"<char [2]>"`; LLVM rejects the old `LZ...E` external name without its
+/// underscore, so that symbol stays mangled.
+/// Repro: bald rejects the first and demangles the second.
+/// Offending function: `expr_primary` in crates/bald-itanium-demangle-expr/src/expr.rs.
+#[test]
+fn llvm_expr_primary_string_literals_and_bare_z() {
+    llvm_cases(&[
+        ("_Z1fIiEvDTLA2_cEE", "void f<int>(decltype(\"<char [2]>\"))"),
+        ("_Z1fIiEvDTLA2_wEE", "void f<int>(decltype(\"<wchar_t [2]>\"))"),
+    ]);
+    assert_eq!(demangle_llvm(b"_Z1fIiEvDTLZ1aEE"), None);
+}
+
+/// Severity: wrong-output (names stay mangled).
+/// Reference: LLVM demangles `so <type> <expr> [<offset>] <union-selector>*
+/// [p] E` subobject expressions (C++20 class NTTPs pointing into objects)
+/// as `a.<A at offset 8>`.
+/// Repro: bald's LLVM mode rejects them.
+/// Offending function: `expression` in crates/bald-itanium-demangle-expr/src/expr.rs.
+#[test]
+fn llvm_subobject_expressions() {
+    llvm_cases(&[
+        ("_Z1fIiEvDTso1AL_Z1aEEE", "void f<int>(decltype(a.<A at offset 0>))"),
+        ("_Z1fIiEvDTso1AL_Z1aE8EE", "void f<int>(decltype(a.<A at offset 8>))"),
+        ("_Z1fIiEvDTsoPiL_Z1aE8_1_2_pEE", "void f<int>(decltype(a.<int* at offset 8>))"),
+    ]);
+}
+
+/// Severity: wrong-output.
+/// Reference: a substitution keeps the node LLVM built when it parsed it, so
+/// a closure of `wrap<C, int, char>(T*, void (T::*)(A...))` referenced again
+/// from inside another template's lambda signature still prints
+/// `void (C::*)(int, char)`. Reduced from libLLVM's ORC
+/// `WrapperFunctionAsyncHandlerHelper<...>::callAsync` symbols (36 differ).
+/// Repro: bald prints only the pack's last element, `void (C::*)((char)...)`.
+/// Offending function: pack resolution of substitutions in LLVM mode
+/// (bald-itanium-context / crates/bald-itanium-demangle-print/src/lib.rs).
+#[test]
+fn llvm_substituted_pack_expansion_in_nested_lambda() {
+    llvm_cases(&[(
+        "_Z4callIRZ4wrapI1CJicEEvPT_MS2_FvDpT0_EEUlicE_Z6applyAIS8_S1_EvOS2_PT0_EUlS9_E_EvSB_OSC_",
+        "void call<void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char)&, void applyA<void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char), C>(C&&, C*)::'lambda'(void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char)&)>(C&&, C&&)",
+    )]);
+}
