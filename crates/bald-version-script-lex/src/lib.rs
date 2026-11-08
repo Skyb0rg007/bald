@@ -182,6 +182,18 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                 if IMPLICIT && b[i].is_ascii_digit() {
                     return Err("invalid byte in assumed GNU version script");
                 }
+                // GNU's V_IDENTIFIER starts with neither a digit (skipped as
+                // an invalid character) nor `::` (two `:` tokens).
+                if !lld && !tag && b[i].is_ascii_digit() {
+                    eprintln!("warning: ignoring invalid character in version script: {}", char::from(b[i]));
+                    i += 1;
+                    continue;
+                }
+                if !lld && !tag && b[i..].starts_with(b"::") {
+                    toks.extend([Tok::Colon, Tok::Colon]);
+                    i += 2;
+                    continue;
+                }
                 // V_TAG admits '$' only as its first character. Patterns
                 // inside a node continue through the ordinary fast path.
                 if tag || IMPLICIT && !IMPLICIT_SPECIAL[b[i] as usize] {
