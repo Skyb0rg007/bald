@@ -326,6 +326,26 @@ fn gnu_post_plugin_rescan_extracts_a_member_for_a_weak_reference_to_a_shared_def
     }
     case.link("bald", "direct.out", &direct);
     assert_eq!(case.run("direct.out"), "ctor g\nL:h\n", "a command-line weak reference remains optional");
+    if case.reference() {
+        // Inputs in a group share one scan rank; their actual read positions
+        // must still distinguish a later DSO from an already bound provider.
+        for (tag, libraries) in [("forward", ["-lA", "-lL"]), ("backward", ["-lL", "-lA"])] {
+            let grouped = [
+                "-flto",
+                "m.o",
+                "-L.",
+                "-Wl,--no-as-needed,--start-group",
+                libraries[0],
+                libraries[1],
+                "-Wl,--end-group",
+            ];
+            let reference = format!("{tag}-ref.out");
+            let bald = format!("{tag}-bald.out");
+            case.link("ref", &reference, &grouped);
+            case.link("bald", &bald, &grouped);
+            assert_eq!(case.run(&bald), case.run(&reference), "{tag} grouped weak reference");
+        }
+    }
 }
 
 /// Severity: runtime. Input: compiler-generated (a `gcc -flto` program

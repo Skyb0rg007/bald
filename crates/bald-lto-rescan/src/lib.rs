@@ -7,16 +7,25 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// for a strong reference. Plain command-line weak references remain optional.
 pub fn weak_member_references<'link>(
     inputs: &[RawInput<'link>],
-    native_weak: Option<&FxHashMap<&'link [u8], u32>>,
+    native_weak: Option<&FxHashMap<&'link [u8], (&str, u32)>>,
 ) -> Vec<&'link [u8]> {
     let Some(native_weak) = native_weak else { return Vec::new() };
     // Reuse the mandatory pre-codegen native scan. Ordinary LTO links with
     // no extracted weak referrer need no additional input or symbol walk.
+    let positions: FxHashMap<_, _> = inputs
+        .iter()
+        .enumerate()
+        .filter_map(
+            |(index, input)| {
+                if let RawInput::Object(object) = input { Some((object.name, index)) } else { None }
+            },
+        )
+        .collect();
     let mut weak = FxHashMap::default();
-    for input in inputs {
+    for (index, input) in inputs.iter().enumerate() {
         if let RawInput::Dso(dso) = input {
-            for (&name, &rank) in native_weak {
-                if dso.rank > rank && dso.definition(name).is_some() {
+            for (&name, &(file, rank)) in native_weak {
+                if positions.get(file).is_some_and(|&at| at < index) && dso.definition(name).is_some() {
                     weak.insert(name, rank);
                 }
             }

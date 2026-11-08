@@ -50,7 +50,7 @@ pub struct NativeSymbols<'a> {
     pub references: FxHashSet<&'a [u8]>,
     pub weak_references: Option<Box<FxHashSet<&'a [u8]>>>,
     /// GNU weak references from members already extracted before codegen.
-    pub rescan_weak: Option<Box<FxHashMap<&'a [u8], u32>>>,
+    pub rescan_weak: Option<Box<FxHashMap<&'a [u8], (&'a str, u32)>>>,
     /// Names the linker defines over any input's definition (GNU ld and ld.lld's
     /// `--defsym` and script assignments): they preempt IR.
     pub redefined: FxHashSet<&'a [u8]>,
@@ -144,7 +144,7 @@ impl<'a> NativeSymbols<'a> {
                         self.rescan_weak
                             .get_or_insert_with(Default::default)
                             .entry(name)
-                            .or_insert(object.origin.rank());
+                            .or_insert((object.name, object.origin.rank()));
                     }
                     LazySym::WeakUndef(name)
                 } else {
