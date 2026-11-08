@@ -1,4 +1,5 @@
 //! Retained-relocation table construction for final ELF layouts.
+mod ppc64_tls;
 pub mod script_fields;
 mod tls_calls;
 
@@ -188,6 +189,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     bald_layout_placement::legacy::Array::for_section(obj, shndx, &outsecs[output_section].name)?;
                 let relas = obj.relas_for(shndx)?;
                 let mut relative_fields = None;
+                let mut ppc64_tls = ppc64_tls::Records::default();
                 for (relocation_index, rela) in relas.iter().enumerate() {
                     if sec_dels.is_some_and(|sd| !sd.emits_record(rela.r_offset)) {
                         continue;
@@ -305,6 +307,25 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             } else {
                                 bald_elf_types::R_AARCH64_TLSLE_MOVW_TPREL_G0_NC
                             };
+                        }
+                    }
+                    if obj.e_machine == bald_elf_types::EM_PPC64 && !lld && !shared {
+                        let bound = si.checked_sub(obj.first_global).is_some_and(|at| {
+                            global_flags[resolution.file_globals[fi][at].index()] & bald_reloc_scan::GF_INTERPOSABLE
+                                != 0
+                        });
+                        if let Some(rewritten) = ppc64_tls.rewrite(obj, &relas, rela, bound, obj.section_bytes(shndx)?)
+                        {
+                            rtype = rewritten.kind;
+                            r_offset = r_offset.wrapping_add(rewritten.offset.wrapping_sub(rela.r_offset));
+                            if rewritten.consumed {
+                                buckets[slot].push(Rela {
+                                    r_offset: sec_addr + p.offset + r_offset,
+                                    r_info: 0,
+                                    r_addend: 0,
+                                });
+                                continue;
+                            }
                         }
                     }
                     let mut addend = rela.r_addend;
