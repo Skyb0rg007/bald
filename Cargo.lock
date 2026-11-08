@@ -7130,6 +7130,7 @@ dependencies = [
  "bald-link-lto-plugin",
  "bald-llvm-irsymtab",
  "bald-lto",
+ "bald-lto-abi",
  "bald-lto-index",
  "bald-lto-resolution",
  "bald-lto-wrap",

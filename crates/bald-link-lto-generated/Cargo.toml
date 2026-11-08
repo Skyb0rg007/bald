@@ -8,6 +8,7 @@ license-file.workspace = true
 description.workspace = true
 [dependencies]
 bald-lto-resolution = { path = "../bald-lto-resolution" }
+bald-lto-abi = { path = "../bald-lto-abi" }
 bald-lto-index = { path = "../bald-lto-index" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-types = { path = "../bald-elf-types" }

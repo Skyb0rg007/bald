@@ -601,6 +601,8 @@ pub fn run<'link: 'options, 'options>(
     }
     let prevailing =
         options.symbols.extraction.ld_lld.then(|| bald_lto_symbols::order::prevailing(&claimed, &resolutions));
+    let native_preempted = (!options.symbols.extraction.ld_lld)
+        .then(|| bald_link_lto_generated::preemption::native_names(&claimed, &resolutions, &native));
     let mut generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
@@ -678,6 +680,13 @@ pub fn run<'link: 'options, 'options>(
         options.libraries,
         (options.symbols.wrap, &strong, &gcc_objects),
     )?;
+    if let Some(names) = &native_preempted {
+        bald_link_lto_generated::preemption::suppress(
+            storage,
+            &mut out[generated_at..generated_at + generated_count],
+            names,
+        )?;
+    }
     let (start, restored) = bald_link_lto_generated::pending_fat::restore(
         storage,
         &mut out,
