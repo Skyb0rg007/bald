@@ -143,3 +143,53 @@ fn loongarch_tls_gd_low_half_allocates_no_address_slot() {
         "a GD access needs only its tls_index (LLD 23 writes no dynamic relocation here):\n{relocations}"
     );
 }
+
+/// Severity: wrong-output, low (ld.lld personality).
+///
+/// Reference: LLD 23 `InputSectionBase::getRelocTargetVA`, `R_TPREL`: "A weak
+/// undefined TLS symbol resolves to the base of the TLS block, i.e. gets a
+/// value of zero" — `if (sym.isTls() && sym.isUndefWeak()) return 0`, whether
+/// or not the symbol is preemptible. bald applies that only to an unbound weak
+/// that is not interposable (`RelocationLayout::weak_tls` requires
+/// `GF_INTERPOSABLE` clear); as soon as the executable links any shared
+/// library the weak reference is loader-bindable and the local-exec field gets
+/// `0 - TP`.
+///
+/// Repro: `printf '.globl _start\n_start: movq %%fs:tw@tpoff, %%rax\n.weak
+/// tw\n.section .tbss,"awT",@nobits\n.zero 0x100\n' | llvm-mc -triple x86_64
+/// -filetype=obj -o tw.o; ld.lld tw.o dl.so` (dl.so: any shared library) →
+/// LLD 23 `movq %fs:0x0, %rax`; bald as `ld.lld` `movq %fs:-0x202100, %rax`.
+/// Without the library both write 0. The same divergence shows on i386
+/// (`%gs:SYM@ntpoff`), RISC-V (`%tprel_hi`/`%tprel_lo`) and ARM
+/// (`R_ARM_TLS_LE32`, and `R_ARM_TLS_LDO32` gets `0 - block start`).
+///
+/// Offending code: `bald-output-apply-types/src/lib.rs`
+/// `RelocationLayout::tls_symbol` / `weak_tls` (the interposable exclusion),
+/// and the per-target callers in `bald-output-apply-i386`/`-arm`.
+#[test]
+fn x86_64_local_exec_offset_of_undefined_weak_tls_is_zero_with_a_shared_library() {
+    if !have("llvm-mc") || !have("llvm-objcopy") {
+        eprintln!("skip: llvm-mc or llvm-objcopy unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let lib_obj = assemble(dir.path(), "x86_64", "dl", ".globl dfunc\ndfunc: ret\n");
+    let lib = dir.path().join("libdl.so");
+    let result = link(dir.path(), "ld.lld", &["-shared"], &lib_obj, &lib);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let obj = assemble(
+        dir.path(),
+        "x86_64",
+        "tw",
+        ".globl _start\n_start: movq %fs:tw@tpoff, %rax\n.weak tw\n\
+         .section .tbss,\"awT\",@nobits\n.zero 0x100\n",
+    );
+    let out = dir.path().join("tw");
+    let result = link(dir.path(), "ld.lld", &[lib.to_str().unwrap()], &obj, &out);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let text = section(&out, ".text");
+    // movq %fs:disp32, %rax = 64 48 8b 04 25 <disp32>
+    assert_eq!(&text[..5], &[0x64, 0x48, 0x8b, 0x04, 0x25]);
+    let disp = i32::from_le_bytes(text[5..9].try_into().unwrap());
+    assert_eq!(disp, 0, "LLD 23 resolves an undefined weak TLS symbol's TP offset to 0");
+}
