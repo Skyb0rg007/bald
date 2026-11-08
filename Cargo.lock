@@ -2608,6 +2608,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
+ "bald-resolve-load-order",
  "bald-resolve-types",
  "bald-script-early",
  "bald-script-expr",
@@ -13250,6 +13251,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-input-load",
+ "bald-llvm-irsymtab",
  "bald-llvm-lto-adapter",
  "bald-llvm-lto-types",
  "bald-lto-profile",
