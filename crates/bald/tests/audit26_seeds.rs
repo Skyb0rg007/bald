@@ -327,6 +327,12 @@ fn gnu_post_plugin_rescan_extracts_a_member_for_a_weak_reference_to_a_shared_def
     case.link("bald", "direct.out", &direct);
     assert_eq!(case.run("direct.out"), "ctor g\nL:h\n", "a command-line weak reference remains optional");
     if case.reference() {
+        case.ar("libG.a", &["g.o"]);
+        case.ar("libH.a", &["h.o"]);
+        let separate = ["-flto", "m.o", "-L.", "-Wl,--no-as-needed", "-lG", "-lH", "-lL"];
+        case.link("ref", "separate-ref.out", &separate);
+        case.link("bald", "separate.out", &separate);
+        assert_eq!(case.run("separate.out"), case.run("separate-ref.out"), "a separate later archive");
         // Inputs in a group share one scan rank; their actual read positions
         // must still distinguish a later DSO from an already bound provider.
         for (tag, libraries) in [("forward", ["-lA", "-lL"]), ("backward", ["-lL", "-lA"])] {
