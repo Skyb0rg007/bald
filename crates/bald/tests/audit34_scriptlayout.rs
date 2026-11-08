@@ -385,3 +385,27 @@ fn gnu_lma_region_is_inherited_from_a_dropped_only_if_description() {
     case.link("ld", &[]);
     assert_eq!(symbol(&case, "l3"), 0x10003);
 }
+
+/// Severity: wrong-output (GNU mode, low).
+/// Rule (GNU ld 2.42, `ldelf_place_orphan` / `lang_output_section_find_by_flags`):
+/// a read-only data orphan is placed by the flags its candidate output
+/// sections have from their inputs when orphans are placed; a `(READONLY)`
+/// output section type does not make a section of writable inputs a
+/// read-only-data anchor there. Repro (`ld -T t.ld a.o`): `SECTIONS { . =
+/// 0x1000; .text : { *(.text) } .o1 (READONLY) : { *(.w) } .o2 : { *(.x) } }`
+/// with `.w` "aw" (8 bytes), `.x` "ax" and orphans `.r`, `.r2` ("a"): GNU
+/// places the orphans after `.o2` (`.o2` 0x1009, `.r` 0x100a); bald places
+/// them after `.o1` (`.r` 0x1009, `.o2` 0x100b).
+/// Offender: GNU orphan anchoring (crates/bald-layout-script-flags/src/orphans.rs
+/// / bald-layout-script-orphans) uses the READONLY-adjusted output flags.
+#[test]
+fn gnu_readonly_type_does_not_anchor_read_only_orphans() {
+    let case = Case::new(
+        ".text\n.globl _start\n_start: nop\n.section .w,\"aw\"\n.quad 1\n.section .x,\"ax\"\n.byte 0x90\n\
+         .section .r,\"a\"\n.byte 0x11\n.section .r2,\"a\"\n.byte 0x12\n",
+        "SECTIONS { . = 0x1000; .text : { *(.text) } .o1 (READONLY) : { *(.w) } .o2 : { *(.x) } }\n",
+    );
+    case.link("ld", &[]);
+    assert_eq!(case.section_address(".o2"), 0x1009, "{}", case.readelf("-SW"));
+    assert_eq!(case.section_address(".r"), 0x100a);
+}
