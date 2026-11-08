@@ -7529,6 +7529,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-dynamic",
+ "bald-elf-types",
  "bald-input-parse",
  "bald-input-scan",
  "bald-input-storage",

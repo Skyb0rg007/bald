@@ -853,6 +853,9 @@ pub fn run<'link: 'options, 'options>(
         &lto_undefined,
         native.weak_references.as_deref(),
     )?;
+    if library_rescan.is_some() {
+        lto_undefined.extend(bald_lto_symbols::rescan::weak_member_references(&out));
+    }
     drop(temporary_directory);
     Ok(RunOutput {
         history,
