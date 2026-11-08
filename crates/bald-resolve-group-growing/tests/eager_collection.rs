@@ -14,8 +14,12 @@ struct Input<'a> {
     source: Source<'a>,
     rank: u32,
     grouped: bool,
+    retained: bool,
 }
 impl<'a> ExtractionInput<'a> for Input<'a> {
+    fn group_input_kept(&self) -> bool {
+        self.retained
+    }
     fn extraction_view(&self) -> ExtractionView<'_, 'a> {
         match self.source {
             Source::Summary(syms, meta, lazy) => {
@@ -101,14 +105,19 @@ fn serial_and_parallel_collectors_preserve_complete_grouped_wrapped_events() {
     };
     let serial = ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     let parallel = ThreadPoolBuilder::new().num_threads(2).build().unwrap();
-    for cached in [false, true] {
+    for (cached, retained) in [(false, false), (false, true), (true, false), (true, true)] {
         for length in 0..=metadata.len() {
             let files = [
-                Input { source: Source::Summary(&symbols, &metadata[..length], false), rank: 8, grouped: false },
-                Input { source: Source::Summary(&symbols, &[], false), rank: 2, grouped: true },
-                Input { source: Source::Dso(&dso), rank: 4, grouped: true },
-                Input { source: Source::Summary(&symbols, &metadata, true), rank: 2, grouped: true },
-                Input { source: Source::Summary(&[], &[], false), rank: 6, grouped: false },
+                Input {
+                    source: Source::Summary(&symbols, &metadata[..length], false),
+                    rank: 8,
+                    grouped: false,
+                    retained: false,
+                },
+                Input { source: Source::Summary(&symbols, &[], false), rank: 2, grouped: true, retained: false },
+                Input { source: Source::Dso(&dso), rank: 4, grouped: true, retained },
+                Input { source: Source::Summary(&symbols, &metadata, true), rank: 2, grouped: true, retained: false },
+                Input { source: Source::Summary(&[], &[], false), rank: 6, grouped: false, retained: false },
             ];
             let order = ScanOrder::new(&files);
             let collect = || {
@@ -119,7 +128,7 @@ fn serial_and_parallel_collectors_preserve_complete_grouped_wrapped_events() {
             };
             let first = serial.install(collect);
             assert_eq!(first, parallel.install(collect), "keys={cached}, cached prefix={length}");
-            assert_eq!(first.len(), 15, "lazy members and empty inputs must add no eager events");
+            assert_eq!(first.len(), if retained { 15 } else { 12 }, "only retained DSOs add eager events");
             let expected_summary = [
                 (b"__wrap_hook".as_slice(), Event::StrongReference),
                 (b"__wrap_soft".as_slice(), Event::WeakReference),
@@ -138,14 +147,12 @@ fn serial_and_parallel_collectors_preserve_complete_grouped_wrapped_events() {
             }
             let actual_dso: Vec<_> =
                 first.iter().filter(|row| row.0 == order.read(2)).map(|row| (row.1.as_slice(), row.3)).collect();
-            assert_eq!(
-                actual_dso,
-                [
-                    (b"__wrap_hook".as_slice(), Event::StrongReference),
-                    (b"__wrap_soft".as_slice(), Event::WeakReference),
-                    (b"provider".as_slice(), Event::StrongDefinition)
-                ]
-            );
+            let expected_dso = [
+                (b"__wrap_hook".as_slice(), Event::StrongReference),
+                (b"__wrap_soft".as_slice(), Event::WeakReference),
+                (b"provider".as_slice(), Event::StrongDefinition),
+            ];
+            assert_eq!(actual_dso, if retained { &expected_dso[..] } else { &[] });
             assert!(first.windows(2).all(|rows| rows[0].0 <= rows[1].0));
             for (_, name, confirm, _) in &first {
                 assert_eq!(*confirm, if cached { name_confirm(keys, name) } else { 0 });
