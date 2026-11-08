@@ -288,8 +288,11 @@ impl BaseEnv for LayoutEnv<'_> {
             self.defined_at.and_then(|(id, facts)| bald_script_early::observed_defined(facts, id, name))
         {
             // A folded PROVIDE must not see its own resolution placeholder
-            // as an earlier definition while evaluating DEFINED(self).
+            // as an earlier definition while evaluating DEFINED(self). Values
+            // already written this pass belong to earlier assignments.
             if !value
+                && !self.syms.contains_key(name)
+                && !self.body.contains_key(name)
                 && self.assignment == Some(name)
                 && !matches!(
                     self.objsyms.get(name),
