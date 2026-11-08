@@ -560,7 +560,7 @@ pub fn precompute<'link>(
                         let eh = name == b".eh_frame" || name.starts_with(b".eh_frame.");
                         (is_pinned(name, shdr), eh, name == b".sframe")
                     });
-                    if pinned_name {
+                    if pinned_name || obj.name_flags.binary_root() && class.alloc() {
                         pinned.push(si as u32);
                     }
                     // Like `.eh_frame`, `.sframe` describes functions without

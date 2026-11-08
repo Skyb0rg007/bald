@@ -25,7 +25,8 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
 }
 
 fn reference_gnu_ld() -> Option<PathBuf> {
-    let path = PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld");
+    let path = std::env::var_os("BALD_REFERENCE_GNU_LD")
+        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from);
     path.exists().then_some(path)
 }
 
