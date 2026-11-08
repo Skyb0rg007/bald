@@ -130,6 +130,12 @@ fn unary(p: &mut Printer<'_, '_>, id: Id) {
         enclosed(p, Some(value));
         return;
     }
+    if op_code == "li" {
+        // LLVM 23 separates a literal operator's suffix with a space.
+        p.s("operator\"\" ");
+        p.comp(Some(value));
+        return;
+    }
     op(p, operator);
     if matches!(op_code, "dl" | "da" | "tw") {
         p.c(b' ');
@@ -156,11 +162,7 @@ fn binary(p: &mut Printer<'_, '_>, id: Id) {
         return;
     }
     if op_code == "cl" {
-        if let Some(callee) = left.filter(|&l| p.kind(l) == Kind::TypedName) {
-            p.comp(p.left(callee));
-        } else {
-            p.comp(left);
-        }
+        p.comp(left);
         enclosed(p, right);
         return;
     }
