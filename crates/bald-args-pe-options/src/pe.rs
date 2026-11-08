@@ -1,5 +1,5 @@
 //! MSVC/LLD-link spellings. Recognize known switches without stealing Unix paths.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_pe_values::{boolean, number, version_pair};
 use bald_args_state::ParseState;
@@ -54,8 +54,10 @@ pub fn handle(
         Ok(())
     };
     match key.to_ascii_lowercase().as_str() {
-        "lib" if program_is_lld_link => {
-            bail!("lld-link /lib librarian mode is not supported; use llvm-lib");
+        // Only a first `/lib` selects librarian mode, which the argument
+        // loader refuses; lld-link warns about and ignores any later one.
+        "lib" if program_is_lld_link && value.is_none() => {
+            diagnostics.warn(format_args!("ignoring /lib since it's not the first argument"));
         }
         "out" => {
             state.common.output = value.ok_or_else(|| msg(format!("{arg} requires a value")))?.into();

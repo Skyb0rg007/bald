@@ -163,11 +163,21 @@ fn numbers_take_their_readers_base_prefixes() {
 
 #[test]
 fn trailing_comments_are_ignored_after_every_directive() {
-    let parsed = parse_module_definition("comments.def", b"LIBRARY api ; module\nVERSION 2.3 ; version\nSTACKSIZE 4096,512 ; stack\nEXPORTS answer @1 ; export\nSECTIONS .data READ WRITE ; section\n", true).unwrap();
+    // lld-link's lexer: `;` starts a comment anywhere. GNU ld's def_lex
+    // takes `;` as a comment only at a line's first token (see
+    // audit34_gnu_lexer.rs), so this is lld-link's contract only.
+    let parsed = parse_module_definition(
+        "comments.def",
+        b"LIBRARY api ; module\nVERSION 2.3 ; version\nSTACKSIZE 4096,512 ; stack\nEXPORTS answer @1 ; export\n",
+        false,
+    )
+    .unwrap();
     assert_eq!(parsed.name.as_ref().map(|s| s.to_string()).as_deref(), Some("api"));
     assert_eq!(parsed.image_version, Some((2, 3)));
     assert_eq!(parsed.stack, Some((4096, Some(512))));
     assert_eq!(common::specs(&parsed.exports), ["answer,@1"]);
+    let parsed =
+        parse_module_definition("comments.def", b"; module\nSECTIONS .data READ WRITE\n  ; section\n", true).unwrap();
     assert_eq!(parsed.directives, ["/section:.data,RW"]);
 }
 

@@ -19,7 +19,8 @@ pub fn diagnostic_symbol(name: &[u8], demangle: bool) -> Cow<'_, str> {
         return raw;
     }
     let abi_name = name.strip_prefix(b"_").unwrap_or(name);
-    cpp_demangle::Symbol::new(abi_name).ok().and_then(|symbol| symbol.demangle().ok()).map(Cow::Owned).unwrap_or(raw)
+    // ld64.lld spells names with `llvm::demangle`.
+    bald_demangle::llvm(abi_name).map(Cow::Owned).unwrap_or(raw)
 }
 
 /// Identity of one symbol name within a Mach-O link.

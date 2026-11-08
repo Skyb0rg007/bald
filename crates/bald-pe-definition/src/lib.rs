@@ -75,6 +75,15 @@ impl Token<'_> {
 const fn separator(byte: u8, gnu: bool) -> bool {
     if gnu { byte.is_ascii_whitespace() || byte == 0x0b } else { matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0b) }
 }
+/// GNU def_lex's identifier bytes (`.` is joined by the dotted pass).
+const fn gnu_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'$' | b':' | b'-' | b'_' | b'?' | b'/' | b'@' | b'<' | b'>' | b'.')
+}
+/// Bytes that start no GNU token; def_lex skips them.
+const fn gnu_skipped(byte: u8) -> bool {
+    byte.is_ascii() && !gnu_word_byte(byte) && !matches!(byte, b'=' | b',' | b';' | b'"' | b'\'' | b'\n')
+        || matches!(byte, b'/' | b'<' | b'>')
+}
 const WORD_END: [[bool; 256]; 2] = {
     let mut table = [[false; 256]; 2];
     let mut frontend = 0;
@@ -82,7 +91,7 @@ const WORD_END: [[bool; 256]; 2] = {
         let mut byte = 0;
         while byte < 256 {
             table[frontend][byte] = separator(byte as u8, frontend == 1)
-                || frontend == 1 && byte >= 128
+                || frontend == 1 && (byte >= 128 || !gnu_word_byte(byte as u8))
                 || matches!(byte as u8, b'=' | b',' | b';');
             byte += 1;
         }
@@ -101,11 +110,14 @@ fn lex_line<'a>(source: &str, mut line_number: usize, line: &'a [u8], gnu: bool)
             at += 1;
             break;
         }
-        if separator(bytes[at], gnu) || bytes[at] == 0x0c || gnu && !bytes[at].is_ascii() {
+        if separator(bytes[at], gnu) || bytes[at] == 0x0c || gnu && (!bytes[at].is_ascii() || gnu_skipped(bytes[at])) {
             at += 1;
             continue;
         }
         match bytes[at] {
+            // GNU's def_lex starts a comment only at a line's first token;
+            // anywhere else `;` is a byte it skips.
+            b';' if gnu && !tokens.is_empty() => at += 1,
             b';' => {
                 at = line[at..].find_byte(b'\n').map_or(bytes.len(), |n| {
                     line_number += 1;
@@ -198,7 +210,15 @@ fn image_version(source: &str, line: usize, tokens: &[Token], gnu: bool) -> Resu
     let version = version.to_str().with_context(|| format!("{source}:{line}: invalid VERSION"))?;
     let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
     let parse = |part: &str| {
-        let value = if gnu { part.parse::<u16>().ok() } else { bald_args_spelling::numbers::decimal_version(part) };
+        // GNU: a DIGITS token (`[0-9][0-9a-fA-Fx]*`) read by strtoul(s, 0, 0).
+        let value = if gnu {
+            part.starts_with(|c: char| c.is_ascii_digit())
+                .then(|| gnu_number(part.as_bytes()))
+                .flatten()
+                .map(|v| v as u16)
+        } else {
+            bald_args_spelling::numbers::decimal_version(part)
+        };
         value.with_context(|| format!("{source}:{line}: invalid VERSION `{version}`"))
     };
     Ok((parse(major)?, parse(minor)?))

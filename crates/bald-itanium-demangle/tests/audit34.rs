@@ -310,3 +310,298 @@ fn llvm_substituted_pack_expansion_in_nested_lambda() {
         "void call<void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char)&, void applyA<void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char), C>(C&&, C*)::'lambda'(void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char)&)>(C&&, C&&)",
     )]);
 }
+
+// The rules below only change how malformed or unusual names fall out
+// (demangled vs left mangled, as LLD 23 does); found by mutating 265,591
+// real `_Z` names and comparing with wasm-ld 23.
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM treats a leading `v` as the whole (empty) parameter list,
+/// so `_Z1fvi` has trailing input and stays mangled.
+/// Repro: bald prints `f(void, int)`.
+/// Offending function: `bare_function_type` in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_void_parameter_list_must_end_there() {
+    for name in ["_Z1fvi", "_ZN1A1fEvi", "_Z1fIiEvvi"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM only starts a source name at a digit 1-9, so a
+/// zero-padded length (`_Z07Command`) is rejected.
+/// Repro: bald demangles `Command`, `f()`, `A::f()`.
+/// Offending function: `source_name` in LLVM mode (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_source_name_length_has_no_leading_zero() {
+    for name in ["_Z07Command", "_Z01fv", "_ZN1A01fEv"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM has no `TJ` (java Class) or `TF` (typeinfo fn) special
+/// names.
+/// Repro: bald prints libiberty's `java Class for A` / `typeinfo fn for A`.
+/// Offending function: `special_name` in crates/bald-itanium-demangle-expr/src/lib.rs.
+#[test]
+fn llvm_has_no_java_class_or_typeinfo_fn() {
+    for name in ["_ZTJ1A", "_ZTF1A"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: an LLVM discriminator is `_ <digit>` or `__ <number> _`; a
+/// lone `_` or `_` + digit after a non-local name is trailing input.
+/// Repro: bald accepts `_ZL1a_`, `_ZL1a_0`, `_ZZ1fvE1a_`.
+/// Offending function: `discriminator` / internal-linkage name parsing
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_rejects_stray_discriminators() {
+    for name in ["_ZL1a_", "_ZL1a_0", "_ZZ1fvE1a_"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM prints a nested name's cv-qualifiers only on functions;
+/// `_ZNK1A1bE` is `A::b`.
+/// Repro: bald prints `A::b const`.
+/// Offending function: nested-name qualifier handling in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_data_names_drop_nested_qualifiers() {
+    llvm_cases(&[("_ZNK1A1bE", "A::b"), ("_ZNK1AE", "A")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's unscoped and nested names take an optional `L` before
+/// any unqualified name, constructors and operators included.
+/// Repro: bald only accepts it before a source name and rejects these.
+/// Offending function: unqualified-name parsing in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_internal_linkage_prefix_before_any_unqualified_name() {
+    llvm_cases(&[("_ZN1ALC1Ev", "A::A()"), ("_ZLge", "operator>="), ("_ZLplii", "operator+(int, int)")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's operator table marks `dt`, `ds`, `st`, `sz`, `at`,
+/// `tr`, `tw` and the named casts unnameable: they cannot be an operator
+/// name, so `_ZN1AdtEv` stays mangled.
+/// Repro: bald prints `A::operator.()`, `A::operator sizeof()`, ...
+/// Offending function: `operator_name` in LLVM mode (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_unnameable_operators_are_not_names() {
+    for name in ["_Zdt", "_ZN1AdtEv", "_ZN1AdsEv", "_ZN1AstEv", "_ZN1AszEv", "_ZN1AtrEv", "_ZN1AscEv", "_ZN1AatEv"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: in LLVM's nested-name loop an `M` (data-member prefix) needs a
+/// preceding component and may come last, and an `F` friend needs a scope:
+/// `_ZN1A1bMEv` is `A::b()`, while `_ZNM1AD1Ev`, `_ZF1fv` and `_ZNF1A1fEv`
+/// stay mangled.
+/// Repro: bald does the opposite in each case.
+/// Offending function: nested-name parsing in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_member_prefix_and_friend_positions() {
+    llvm_cases(&[("_ZN1A1bMEv", "A::b()")]);
+    for name in ["_ZNM1AD1Ev", "_ZF1fv", "_ZNF1A1fEv"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (GNU, malformed input).
+/// Reference: libiberty's `tl` (braced initializer) and `sr` productions
+/// ignore a `cplus_demangle_type` failure and go on untyped:
+/// `_Z1fIiEvDTtlFELi1EEE` is `void f<int>(decltype ({1}))` and
+/// `_Z1fIiEDTsrFE1xEv` is `decltype (x) f<int>()`.
+/// Repro: bald rejects both.
+/// Offending function: `tl` / `sr` parsing in crates/bald-itanium-demangle-expr/src/expr.rs.
+#[test]
+fn gnu_initializer_and_scope_types_are_optional() {
+    for (name, expected) in [
+        ("_Z1fIiEvDTtlFELi1EEE", "void f<int>(decltype ({1}))"),
+        ("_Z1fIiEvDTtlTEE", "void f<int>(decltype ({}))"),
+        ("_Z1fIiEDTsrFE1xEv", "decltype (x) f<int>()"),
+        ("_Z1fIiEDTclsrF3stdE7declvalIT_EEEv", "decltype ((declval<int>)()) f<int>()"),
+    ] {
+        assert_eq!(demangle(name.as_bytes()).as_deref(), Some(expected), "{name}");
+    }
+}
+
+/// Severity: wrong-output.
+/// Reference: LLVM wraps a template argument that carries an explicit
+/// template-parameter declaration (`Tp Tn m J...E`, `Tp Ty J...E`) in a
+/// `TemplateParamQualifiedArg`, so a later expansion of that parameter finds
+/// no pack and prints `X...`. GCC's libstdc++ `std::pair` piecewise
+/// constructor ends `std::_Index_tuple<0ul>, std::_Index_tuple<...>)` in LLD 23.
+/// Repro: bald expands the pack (`std::_Index_tuple<>`, `A<int, char>`).
+/// Offending function: template-argument binding for `Tp` declarations in
+/// LLVM mode (crates/bald-itanium-demangle-parse/src/lib.rs, -print).
+#[test]
+fn llvm_declared_pack_arguments_do_not_expand() {
+    llvm_cases(&[
+        ("_Z1fITpTyJicEEvDpT_", "void f<int, char>(int, char...)"),
+        ("_Z1fITpTyJicEEv1AIJDpT_EE", "void f<int, char>(A<int, char...>)"),
+        ("_Z1fITpTyJEEv1AIJDpT_EE", "void f<>(A<...>)"),
+        ("_Z1fITpTniJLi1ELi2EEEv1AIJXspT_EEE", "void f<1, 2>(A<1, 2...>)"),
+        ("_Z1fITpTyJicEEvDTsZT_E", "void f<int, char>(decltype(sizeof...(int, char...)))"),
+        (
+            "_ZNSt4pairIKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt6vectorISt10shared_ptrISt7variantIJiS5_EEESaISB_EEEC2IJOS5_EJLm0EEJETpTnmJEEERSt5tupleIJDpT_EERSH_IJDpT1_EESt12_Index_tupleIJXspT0_EEESQ_IJXspT2_EEE",
+            "std::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const, std::vector<std::shared_ptr<std::variant<int, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>>, std::allocator<std::shared_ptr<std::variant<int, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>>>>>>::pair<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>&&, 0ul>(std::tuple<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>&&>&, std::tuple<>&, std::_Index_tuple<0ul>, std::_Index_tuple<...>)",
+        ),
+    ]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's `sr <unresolved-type>` only takes a template
+/// parameter, decltype or substitution (or a simple id); a pointer or
+/// function type such as `srPi1x` leaves the name mangled.
+/// Repro: bald prints `decltype(int*::x) f<int>()`.
+/// Offending function: unresolved-name parsing in LLVM mode
+/// (crates/bald-itanium-demangle-expr/src/expr.rs).
+#[test]
+fn llvm_scope_resolution_types_are_restricted() {
+    for name in ["_Z1fIiEDTsrPi1xEv", "_Z1fIiEDTsrFvvE1xEv"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: in LLVM a standard substitution (`Ss`, `Sa`) is only a name
+/// when template arguments follow, so `_ZSs` and `_ZSsv` stay mangled
+/// (`_ZSaIiE` is `std::allocator<int>`).
+/// Repro: bald prints `std::string`, `std::string()`.
+/// Offending function: unscoped-template-name parsing in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_bare_substitution_is_not_a_name() {
+    for name in ["_ZSs", "_ZSa", "_ZSsv"] {
+        assert_eq!(demangle_llvm(name.as_bytes()), None, "{name}");
+    }
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's `parseFunctionType` reads parameters until `E`, so
+/// `F <return> E` is a function of no parameters: `_Z1fPFiE` is
+/// `f(int (*)())`.
+/// Repro: bald requires at least one parameter type and rejects it.
+/// Offending function: function-type parsing in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_function_types_may_omit_parameters() {
+    llvm_cases(&[("_Z1fPFiE", "f(int (*)())"), ("_Z1fFvE", "f(void ())"), ("_Z1fF1aE", "f(a ())")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's operator table has `cp` (an unresolved call) as
+/// `operator()`, so `_ZN1AcpEv` is `A::operator()()`.
+/// Repro: bald rejects `cp` as an operator name.
+/// Offending function: `operator_name` (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_cp_is_the_call_operator() {
+    llvm_cases(&[("_ZN1AcpEv", "A::operator()()"), ("_Zcpli", "operator()(long, int)")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: `J` (an argument pack) is no type to LLVM, so `_Z1fJiv`
+/// stays mangled.
+/// Repro: bald prints `int f()`.
+/// Offending function: type parsing in LLVM mode (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_argument_pack_is_not_a_parameter_type() {
+    assert_eq!(demangle_llvm(b"_Z1fJiv"), None);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's `parseExpr` only honours `gs` on `new`/`delete` and
+/// unresolved names; on any other expression it is dropped:
+/// `_Z1fIiEvDTgsplLi1ELi2EE` is `void f<int>(decltype(1 + 2))`.
+/// Repro: bald prints `::1 + 2`, `::static_cast<int*>(fp)`, `::-fp`.
+/// Offending function: `unary` (`gs`) in crates/bald-itanium-demangle/src/llvm_expr.rs.
+#[test]
+fn llvm_global_scope_prefix_only_on_new_delete_and_names() {
+    llvm_cases(&[
+        ("_Z1fIiEvDTgsplLi1ELi2EE", "void f<int>(decltype(1 + 2))"),
+        ("_Z1fIiEvDTgsscPifp_E", "void f<int>(decltype(static_cast<int*>(fp)))"),
+        ("_Z1fIiEvDTgsngfp_E", "void f<int>(decltype(-fp))"),
+        ("_Z1fIiEvDTgsclfp_EE", "void f<int>(decltype(fp()))"),
+    ]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's `parseFunctionType` skips every `v` among a function
+/// type's parameters: `_Z1fPFiviE` is `f(int (*)(int))`.
+/// Repro: bald prints `int (*)(void, int)`.
+/// Offending function: function-type parsing in LLVM mode
+/// (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_function_types_skip_void_parameters() {
+    llvm_cases(&[("_Z1fPFiviE", "f(int (*)(int))"), ("_Z1fPFvvvE", "f(void (*)())")]);
+}
+
+/// Severity: wrong-output (malformed input). Same root cause as
+/// `llvm_qualifiers_on_qualified_template_args_repeat` (A34-DEMANGLE-09).
+/// Reference: LLVM prints each mangled qualifier, `_Z1fKKi` is
+/// `f(int const const)`.
+/// Repro: bald merges them (`f(int const)`).
+/// Offending function: qualifier printing in LLVM mode
+/// (crates/bald-itanium-demangle-print/src/lib.rs).
+#[test]
+fn llvm_repeated_qualifiers_repeat() {
+    llvm_cases(&[("_Z1fKKi", "f(int const const)"), ("_Z1fPrri", "f(int restrict restrict*)")]);
+}
+
+/// Severity: wrong-output (names stay mangled).
+/// Reference: LLVM demangles the C++20 constrained placeholders
+/// `Dk <type-constraint>` (`C auto`) and `DK <type-constraint>`
+/// (`C decltype(auto)`).
+/// Repro: bald's LLVM mode rejects them.
+/// Offending function: builtin/`D` type parsing in
+/// crates/bald-itanium-demangle-parse/src/lib.rs.
+#[test]
+fn llvm_constrained_placeholders() {
+    llvm_cases(&[
+        ("_ZN1A1fEDk1C", "A::f(C auto)"),
+        ("_Z1fIiEDK1Cv", "C decltype(auto) f<int>()"),
+        ("_Z1fIiEDkNSt8integralEv", "std::integral auto f<int>()"),
+    ]);
+}
+
+/// Severity: wrong-output (names stay mangled).
+/// Reference: LLVM demangles the elaborated type specifiers `Ts`, `Tu`,
+/// `Te` as `struct A`, `union A`, `enum A`.
+/// Repro: bald's LLVM mode rejects them.
+/// Offending function: type parsing (`T` prefix) in
+/// crates/bald-itanium-demangle-parse/src/lib.rs.
+#[test]
+fn llvm_elaborated_type_specifiers() {
+    llvm_cases(&[("_Z1fTs1A", "f(struct A)"), ("_Z1fTu1A", "f(union A)"), ("_Z1fTe1A", "f(enum A)")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM's `parseDiscriminator` also takes bare decimal digits
+/// after a local entity (an old GCC extension), so `_ZZ1fvE1a12` is
+/// `f()::a` and `_ZZ1fvEs0` is `f()::string literal`.
+/// Repro: bald rejects them.
+/// Offending function: `discriminator` (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_bare_digit_discriminators() {
+    llvm_cases(&[("_ZZ1fvE1a0", "f()::a"), ("_ZZ1fvE1a12", "f()::a"), ("_ZZ1fvEs0", "f()::string literal")]);
+}
+
+/// Severity: wrong-output (malformed input).
+/// Reference: LLVM accepts a vector type with no dimension, `Dv_f`, as
+/// `float vector[]`.
+/// Repro: bald rejects it.
+/// Offending function: vector-type parsing (crates/bald-itanium-demangle-parse/src/lib.rs).
+#[test]
+fn llvm_vector_without_dimension() {
+    llvm_cases(&[("_Z2evDv_f", "ev(float vector[])"), ("_Z1fDv_i", "f(int vector[])")]);
+}

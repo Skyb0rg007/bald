@@ -145,3 +145,73 @@ fn a34_args_07_force_exe_suffix_is_not_pe_only() {
     let args = parsed("ld", &["--force-exe-suffix", "a.o"]).unwrap();
     assert_eq!(args.pe.gnu_pe_option, None);
 }
+
+/// Severity: wrong-output (a valid lld-link command line is rejected).
+/// Reference: lld-link enters librarian mode only for a *first* `/lib`;
+/// anywhere else it warns "ignoring /lib since it's not the first argument"
+/// and links (LLD 23: `lld-link w.obj /lib /out:x.exe` exits 0).
+/// Repro: `lld-link` (bald) `w.obj /lib /out:x.exe` -> "lld-link /lib
+/// librarian mode is not supported".
+/// Offender: bald-args-pe-options/src/pe.rs handle(), the `"lib"` arm.
+#[test]
+fn a34_args_09_lld_link_ignores_a_later_lib_flag() {
+    for flag in ["/lib", "-lib", "/LIB"] {
+        let args = parsed("lld-link", &["w.obj", flag, "/out:x.exe"]).unwrap_or_else(|error| panic!("{flag}: {error}"));
+        assert_eq!(files(&args), ["w.obj"], "{flag}");
+    }
+}
+
+/// Severity: wrong-output (an invalid option is accepted with a warning).
+/// Reference: GNU ld's x86 emulations (ld/emulparams/cet.sh, binutils 2.44)
+/// fail with "invalid option for -z cet-report=: VALUE" for anything but
+/// none/warning/error, and ld.lld 23 fails "unknown -z cet-report= value"
+/// (`ld -m elf_x86_64 -z cet-report=warn a.o`, GNU ld 2.42 and LLD 23).
+/// Repro: `bald -z cet-report=warn a.o` warns "-z cet-report=warn ignored"
+/// and links without the requested report.
+/// Offender: bald-args-values/src/lib.rs handle_z(), whose unknown-keyword
+/// fallback catches the bad cet-report value.
+#[test]
+fn a34_args_13_invalid_cet_report_value_is_an_error() {
+    for program in ["ld", "ld.lld"] {
+        for value in ["cet-report=warn", "cet-report=bogus", "cet-report="] {
+            assert!(parsed(program, &["-m", "elf_x86_64", "-z", value, "a.o"]).is_err(), "{program} -z {value}");
+        }
+    }
+}
+
+/// Severity: wrong-output (wrong ISA-level property, or a bad level accepted).
+/// Reference: GNU ld's ld/emulparams/x86-64-level.sh (binutils 2.44) reads
+/// the level after `x86-64-v` with strtoul(…, 10) and fails "invalid x86-64
+/// ISA level" unless it is 2, 3 or 4 with nothing after it: `-z
+/// x86-64-v02` and `-z x86-64-v+3` mark levels 2 and 3, and `-z x86-64-v5`
+/// is fatal (`ld -m elf_x86_64 -z x86-64-v5 a.o`, GNU ld 2.42).
+/// Repro: bald warns "-z x86-64-v5 ignored" (and ignores v02/v+3).
+/// Offender: bald-args-values/src/lib.rs handle_z(), exact `x86-64-v2/3/4`
+/// arms.
+#[test]
+fn a34_args_14_x86_64_isa_level_follows_strtoul() {
+    for (value, level) in [("x86-64-v02", 2), ("x86-64-v+3", 3), ("x86-64-v004", 4)] {
+        let args = parsed("ld", &["-m", "elf_x86_64", "-z", value, "a.o"])
+            .unwrap_or_else(|error| panic!("-z {value}: {error}"));
+        assert_eq!(args.elf.linking.z_flags.cet.isa_level, 1 << (level - 1), "-z {value}");
+    }
+    for value in ["x86-64-v5", "x86-64-v1", "x86-64-v", "x86-64-v3x"] {
+        assert!(parsed("ld", &["-m", "elf_x86_64", "-z", value, "a.o"]).is_err(), "-z {value}");
+    }
+}
+
+/// Severity: wrong-output (a command line GNU ld accepts is rejected).
+/// Reference: GNU ld's elf.em (binutils 2.44) reads `-z max-page-size=`,
+/// `-z common-page-size=` and `-z stack-size=` with strtoul(…, &end, 0) and
+/// fails only if `*end` is not NUL; an empty value converts to 0 (the
+/// default), so `ld -z max-page-size= a.o` links (GNU ld 2.42).
+/// Repro: `bald -z max-page-size= a.o` -> "-z max-page-size=: bad value".
+/// Offender: bald-args-spelling/src/numbers.rs gnu_unsigned(), which
+/// rejects the empty string strtoul accepts with an empty remainder.
+#[test]
+fn a34_args_15_empty_gnu_z_numbers_are_strtoul_zero() {
+    for value in ["max-page-size=", "common-page-size=", "stack-size="] {
+        assert!(parsed("ld", &["-z", value, "a.o"]).is_ok(), "-z {value}");
+    }
+    assert!(parsed("ld.lld", &["-z", "max-page-size=", "a.o"]).is_err());
+}

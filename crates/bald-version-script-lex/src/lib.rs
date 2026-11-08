@@ -98,11 +98,12 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
             byte if !lld
                 && depth == 0
                 && (!tag_byte(byte) || byte.is_ascii_digit())
-                && !matches!(byte, b'{' | b'}' | b';' | b'#')
+                && !matches!(byte, b'{' | b'}' | b';' | b'#' | b',')
+                && byte != b':'
                 && !(byte == b'/' && b.get(i + 1) == Some(&b'*'))
                 && !byte.is_ascii_whitespace() =>
             {
-                if IMPLICIT && byte != b':' {
+                if IMPLICIT {
                     return Err("invalid byte in assumed GNU version script");
                 }
                 i += 1;
@@ -128,7 +129,10 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                 }
                 i += 2;
             }
-            byte if !lld && implicit::WORD[byte as usize] == 0 && !matches!(byte, b'{' | b'}' | b';' | b':' | b'"') => {
+            byte if !lld
+                && implicit::WORD[byte as usize] == 0
+                && !matches!(byte, b'{' | b'}' | b';' | b':' | b',' | b'"') =>
+            {
                 if IMPLICIT {
                     return Err("invalid byte in assumed GNU version script");
                 }
@@ -177,6 +181,18 @@ fn tokenize_inner<const IMPLICIT: bool>(b: &[u8], lld: bool) -> Result<Vec<Tok>,
                 let tag = !lld && depth == 0;
                 if IMPLICIT && b[i].is_ascii_digit() {
                     return Err("invalid byte in assumed GNU version script");
+                }
+                // GNU's V_IDENTIFIER starts with neither a digit (skipped as
+                // an invalid character) nor `::` (two `:` tokens).
+                if !lld && !tag && b[i].is_ascii_digit() {
+                    eprintln!("warning: ignoring invalid character in version script: {}", char::from(b[i]));
+                    i += 1;
+                    continue;
+                }
+                if !lld && !tag && b[i..].starts_with(b"::") {
+                    toks.extend([Tok::Colon, Tok::Colon]);
+                    i += 2;
+                    continue;
                 }
                 // V_TAG admits '$' only as its first character. Patterns
                 // inside a node continue through the ordinary fast path.

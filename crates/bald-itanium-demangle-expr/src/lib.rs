@@ -221,11 +221,13 @@ fn special_name(p: &mut Parser<'_>) -> R<Id> {
             let t = p.ty();
             unary(p, Kind::TypeinfoName, t)
         }
-        (b'T', b'F') => {
+        // LLVM has no `TF` special name.
+        (b'T', b'F') if !p.llvm => {
             let t = p.ty();
             unary(p, Kind::TypeinfoFn, t)
         }
-        (b'T', b'J') => {
+        // LLVM has no `TJ` special name.
+        (b'T', b'J') if !p.llvm => {
             let t = p.ty();
             unary(p, Kind::JavaClass, t)
         }
