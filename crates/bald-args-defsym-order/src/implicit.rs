@@ -444,9 +444,11 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
         let empty = insert.start == insert.end;
         if !synthetic
             && ordered.source_layout
-            && let Some(&(start, _)) = ordered.boundaries.get(insert.start)
+            && let Some(&(start, previous_end)) = ordered.boundaries.get(insert.start)
         {
-            insert.start = start;
+            // GNU carries intervening CLI/implicit assignments with the next
+            // INSERT slice; its source command starts after those new events.
+            insert.start = if ordered.lld { start } else { previous_end };
         }
         if insert.section.is_empty() {
             insert.end = ordered.commands.len();

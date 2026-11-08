@@ -379,13 +379,27 @@ fn gnu_assignment_between_two_insert_scripts_is_kept() {
     case.gcc(&["-O1", "-c", "main.c"]);
     case.write("hooks.ld", "SECTIONS\n{\n  .init_hooks : { KEEP(*(.init_hooks)) }\n}\nINSERT AFTER .text;\n");
     case.write("cfg.ld", "SECTIONS\n{\n  .cfg : { KEEP(*(.cfg)) }\n}\nINSERT BEFORE .data;\n");
-    let args = ["-no-pie", "main.o", "-Wl,-T,hooks.ld", "-Wl,--defsym=__stack_size=0x4000", "-Wl,-T,cfg.ld"];
-    assert_eq!(case.run("ref", &args).as_deref(), Ok("0x4000\n"), "GNU ld 2.44");
-    assert_eq!(
-        case.run("bald", &args).as_deref(),
-        Ok("0x4000\n"),
-        "the --defsym between the INSERT scripts must survive the replay"
-    );
+    case.write("value.ld", "__stack_size = 0x4000;\n");
+    case.write("default.ld", "__stack_size = DEFINED(__stack_size) ? __stack_size : 0x4000;\n");
+    case.write("extra.ld", "SECTIONS { .extra : { *(.extra) } } INSERT AFTER .text;\n");
+    case.write("payload.s", ".section .init_hooks,\"a\"\n.long 1\n.section .cfg,\"a\"\n.long 2\n");
+    case.gcc(&["-c", "payload.s", "-o", "payload.o"]);
+    for lto in [false, true] {
+        case.gcc(&["-O1", if lto { "-flto" } else { "-fno-lto" }, "-c", "main.c"]);
+        for assignment in
+            ["-Wl,--defsym=__stack_size=0x4000", "-Wl,--defsym=__stack_size=0x2000+0x2000", "value.ld", "default.ld"]
+        {
+            for middle in [false, true] {
+                let mut args = vec!["-flto", "-no-pie", "main.o", "payload.o", "-Wl,-T,hooks.ld", assignment];
+                if middle {
+                    args.push("-Wl,-T,extra.ld");
+                }
+                args.push("-Wl,-T,cfg.ld");
+                assert_eq!(case.run("ref", &args).as_deref(), Ok("0x4000\n"), "GNU ld 2.44: {args:?}");
+                assert_eq!(case.run("bald", &args).as_deref(), Ok("0x4000\n"), "{lto}: {args:?}");
+            }
+        }
+    }
 }
 
 /// Severity: crash. Input: real-script idiom (a configuration flag set by
