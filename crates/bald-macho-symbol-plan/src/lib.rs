@@ -145,6 +145,7 @@ fn defined_symbols(
             (object.symbols.iter().enumerate())
                 .filter(|(index, symbol)| {
                     !symbol.is_stab()
+                        && !object.is_lto_weak_loser(*index)
                         && symbol.is_ext()
                         && (symbol.is_defined_sect() || symbol.is_absolute())
                         && (!special || !symbol.is_defined_sect() || !ignored_label(object, *index))

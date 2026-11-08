@@ -2,7 +2,7 @@
 use anyhow::Result;
 use bald_llvm_lto::Session;
 use bald_macho_load_types::LoadedState;
-use bald_macho_types::{N_EXT, N_UNDF, N_WEAK_DEF, N_WEAK_REF};
+use bald_macho_types::N_WEAK_REF;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 type NameSet = FxHashSet<Vec<u8>>;
@@ -84,14 +84,7 @@ pub fn select(state: &mut LoadedState<'_>, session: &Session, record_hidden: boo
                 weak_external && weak.get(object.sym_name(&symbol)).is_some_and(|&ir| ir < position)
             })
             .collect();
-        for index in losers {
-            let reference = if strong.contains(object.sym_name(&object.symbols[index])) { 0 } else { N_WEAK_REF };
-            let symbol = &mut object.symbols[index];
-            symbol.n_type = N_UNDF | N_EXT;
-            symbol.n_sect = 0;
-            symbol.n_value = 0;
-            symbol.n_desc = (symbol.n_desc & !(N_WEAK_DEF | N_WEAK_REF)) | reference;
-        }
+        object.lto_weak_losers = (!losers.is_empty()).then(|| Box::new(losers));
     }
     // Input definitions never used a same-named dylib export, even when LTO
     // removes their bodies and callers. Keep only true pre-codegen imports.

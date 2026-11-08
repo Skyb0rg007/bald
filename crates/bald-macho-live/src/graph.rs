@@ -93,7 +93,11 @@ pub fn definitions(objects: &[MachoObject], object_names: &ObjectNames, names: &
     let mut definitions = Definitions { targets: vec![None; names.len()] };
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
+            if symbol.is_stab()
+                || !symbol.is_ext()
+                || !symbol.is_defined_sect()
+                || object.is_lto_weak_loser(symbol_index)
+            {
                 continue;
             }
             let section = object.sym_sect[symbol_index];

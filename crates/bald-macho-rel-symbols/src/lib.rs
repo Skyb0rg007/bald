@@ -113,6 +113,10 @@ pub fn merge<'a>(objects: &[MachoObject<'a>], demangle: bool, max_default_align:
     let mut demoted: Vec<InputSymbolId> = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sym) in obj.symbols.iter().enumerate() {
+            if obj.is_lto_weak_loser(si) {
+                demoted.push(InputSymbolId::from_indices_unchecked(oi, si));
+                continue;
+            }
             if sym.is_stab() || !sym.is_ext() {
                 continue;
             }

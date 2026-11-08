@@ -17,7 +17,11 @@ fn chosen_definitions(
     let mut chosen: Vec<Option<(AtomId, bool)>> = vec![None; name_count];
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
+            if symbol.is_stab()
+                || !symbol.is_ext()
+                || !symbol.is_defined_sect()
+                || object.is_lto_weak_loser(symbol_index)
+            {
                 continue;
             }
             let name = object_names.get(InputSymbolId::new(
@@ -117,7 +121,7 @@ fn coalesced_row(
                 .flatten()
                 .is_some_and(|(chosen, _)| chosen != AtomId::from_indices_unchecked(object_index, atom))
         };
-        let label = !symbol.is_ext() && object.sym_name(symbol).starts_with(b"l");
+        let label = !symbol.is_ext() && object.sym_name(symbol).starts_with(b"l") && !object.is_lto_weak_anchor(index);
         if unchosen || !label {
             slot.note(unchosen);
         }

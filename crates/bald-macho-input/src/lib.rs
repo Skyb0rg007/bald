@@ -123,6 +123,10 @@ pub struct MachoObject<'link> {
     pub platform: u8,
     /// Computed during symbol validation; occupies existing per-object padding.
     pub has_weak_definitions: bool,
+    /// Generated in this link, rather than an original native definition.
+    pub lto_generated: bool,
+    /// Native weak copies preempted by earlier IR; retain their atoms for local references.
+    pub lto_weak_losers: Option<Box<Vec<usize>>>,
     pub sections: Vec<MachoSection>,
     pub symbols: Vec<Nlist64>,
     /// Allows ordinary links to skip the object-alias scan entirely.
@@ -155,6 +159,22 @@ pub struct MachoObject<'link> {
 }
 
 impl<'link> MachoObject<'link> {
+    #[inline]
+    pub fn is_lto_weak_loser(&self, symbol: usize) -> bool {
+        self.lto_weak_losers.as_ref().is_some_and(|rows| rows.binary_search(&symbol).is_ok())
+    }
+
+    /// A source-local label preceding a preempted weak name owns the same atom independently.
+    pub fn is_lto_weak_anchor(&self, index: usize) -> bool {
+        self.lto_weak_losers.as_ref().is_some_and(|rows| {
+            rows.iter().any(|&loser| {
+                index < loser
+                    && self.sym_sect[index] == self.sym_sect[loser]
+                    && self.symbols[index].n_value == self.symbols[loser].n_value
+            })
+        })
+    }
+
     /// Every symbol's name and `sym_name_hashed` hash, in symbol order,
     /// borrowed from the input rather than the object so they outlive a
     /// later mutable borrow of it.
@@ -653,6 +673,8 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         symbols,
         has_indirect_symbols,
         has_weak_definitions,
+        lto_generated: false,
+        lto_weak_losers: None,
         sym_name_lens,
         sym_name_hashes,
         strtab_off,

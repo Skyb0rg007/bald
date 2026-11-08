@@ -37,8 +37,8 @@ pub fn macho_archive_symbols<'a>(
     o: &'a macho_input::MachoObject<'_>,
 ) -> bald_archive_providers::Symbols<ArchiveName<'a>> {
     let mut symbols = bald_archive_providers::Symbols::default();
-    for s in &o.symbols {
-        if s.is_stab() || !s.is_ext() {
+    for (index, s) in o.symbols.iter().enumerate() {
+        if s.is_stab() || !s.is_ext() || o.is_lto_weak_loser(index) {
             continue;
         }
         if s.is_defined_sect() || s.is_common() || s.is_absolute() || s.n_type_field() == bald_macho_types::N_INDR {

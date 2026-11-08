@@ -61,7 +61,11 @@ pub(crate) fn collect(
                     let losing = symbol.is_ext()
                         && symbol.is_weak_def()
                         && definitions.get(name.index()).is_some_and(|selected| !selected.contains(&atom));
-                    if losing || symbol.is_ext() || !object.sym_name(symbol).starts_with(b"l") {
+                    if losing
+                        || symbol.is_ext()
+                        || !object.sym_name(symbol).starts_with(b"l")
+                        || object.is_lto_weak_anchor(symbol_index)
+                    {
                         owner.note(losing);
                     }
                 }

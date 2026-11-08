@@ -153,8 +153,12 @@ pub fn run_lto<'link>(
         let objects = {
             let mut native = std::collections::BTreeSet::new();
             for object in &state.objects {
-                for symbol in &object.symbols {
-                    if !symbol.is_stab() && symbol.is_ext() && (!symbol.is_undef() || symbol.is_common()) {
+                for (index, symbol) in object.symbols.iter().enumerate() {
+                    if !object.is_lto_weak_loser(index)
+                        && !symbol.is_stab()
+                        && symbol.is_ext()
+                        && (!symbol.is_undef() || symbol.is_common())
+                    {
                         native.insert(std::str::from_utf8(object.sym_name(symbol))?.to_owned());
                     }
                 }
@@ -173,7 +177,7 @@ pub fn run_lto<'link>(
                     }
                     if (request.options.flat_namespace || matches!(flags & 0x700, 0x200 | 0x300))
                         && !matches!(flags & 0x3800, 0x800 | 0x1000)
-                        && visible_names.contains(name.as_slice())
+                        && (flags & 0x700 == 0x300 || visible_names.contains(name.as_slice()))
                     {
                         interposable.push(std::str::from_utf8(name)?.to_owned());
                     }
@@ -219,6 +223,7 @@ pub fn run_lto<'link>(
                 state.lto_objects.push((path, generated));
             }
             let mut object = macho_input::parse_bytes(name, generated).map_err(bald_error::Error::into_anyhow)?;
+            object.lto_generated = true;
             for index in 0..object.symbols.len() {
                 let symbol = &object.symbols[index];
                 if symbol.is_ext()
@@ -279,12 +284,12 @@ fn select_bitcode_archive_members<'link>(
     let mut names = NameTable::default();
     let mut live = bald_archive_providers::SymbolState::from_definitions(FxHashSet::default());
     for object in &state.objects {
-        for symbol in &object.symbols {
+        for (index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_ext() {
                 continue;
             }
             let name = intern_lto_name(&mut names, object.sym_name(symbol))?;
-            if !symbol.is_undef() || symbol.is_common() {
+            if (!symbol.is_undef() || symbol.is_common()) && !object.is_lto_weak_loser(index) {
                 live.define(name);
             } else {
                 live.reference(name);
@@ -542,8 +547,8 @@ fn lto_preserve_set(
     let mut names = NameTable::default();
     let mut preserve = Vec::new();
     for object in &state.objects {
-        for symbol in &object.symbols {
-            if !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() {
+        for (index, symbol) in object.symbols.iter().enumerate() {
+            if !symbol.is_stab() && symbol.is_ext() && (symbol.is_undef() || object.is_lto_weak_loser(index)) {
                 preserve.push(intern_lto_name(&mut names, object.sym_name(symbol))?);
             }
         }
