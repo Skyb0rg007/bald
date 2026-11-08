@@ -13,7 +13,7 @@ pub fn bin_options<'a, 'opts>(opts: &'a Options<'opts>) -> bald_layout_bin_types
 where
     'opts: 'a,
 {
-    bald_layout_bin_types::options::BinOptions {
+    let mut bin = bald_layout_bin_types::options::BinOptions {
         debug: bald_layout_bin_names::DebugOutput::new(
             opts.sections.strip_debug,
             opts.sections.omit_gnu_pubnames,
@@ -68,7 +68,42 @@ where
         zero_to_bss: opts.sections.zero_to_bss,
         relocatable_merge_sections: opts.sections.relocatable_merge_sections,
         keep_text_section_prefix: opts.image.control.keep_text_section_prefix,
+    };
+    if let Some(fragment) = bin.fragment {
+        let naming = bin.naming();
+        // Prove once for the link, never once per file or input section.
+        // EM_NONE objects and both CRT/non-CRT name policies must agree too.
+        let same = !naming.replacing_script
+            && fragment.commands().iter().all(|command| {
+                command.output().is_some_and(|output| {
+                    output.body.iter().all(|command| {
+                        command.input().is_none_or(|spec| {
+                            !spec.common
+                                && spec.sections.iter().all(|pattern| {
+                                    match pattern.exact_name() {
+                                        Some(name) => [0, opts.target.arch.e_machine()].into_iter().all(|machine| {
+                                            ["module.o", "crtbegin.o"].into_iter().all(|file| {
+                                                bald_layout_bin_names::default_orphan_name(file, machine, name, naming)
+                                                    == output.name.as_bytes()
+                                            })
+                                        }),
+                                        // Every glob with this literal prefix stays in the text family.
+                                        None => {
+                                            !naming.keep_text_prefix
+                                                && output.name.as_bytes() == b".text"
+                                                && pattern.expression_bytes().starts_with(b".text.")
+                                        }
+                                    }
+                                })
+                        })
+                    })
+                })
+            });
+        if same {
+            bin.fragment = None;
+        }
     }
+    bin
 }
 
 pub fn bin_finish_options<'opts>(opts: &'opts Options<'opts>) -> bald_layout_bin::BinFinishOptions<'opts> {

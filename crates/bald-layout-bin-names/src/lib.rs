@@ -193,13 +193,7 @@ pub fn scripted_orphan_name<'link>(
     naming: OrphanNaming,
 ) -> &'link [u8] {
     if !naming.replacing_script {
-        if (name.get(1) == Some(&b's') || name.starts_with(b".gnu.linkonce."))
-            && let Some(small) =
-                bald_layout_default_names::small_name(name, object.e_machine, naming.shared, naming.lld)
-        {
-            return small;
-        }
-        return orphan_output_name(object.name, name, naming.keep_text_prefix, naming.lld);
+        return default_orphan_name(object.name, object.e_machine, name, naming);
     }
     match shdr.sh_type {
         bald_elf_types::SHT_RELA if shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0 => b".rela.dyn",
@@ -207,6 +201,21 @@ pub fn scripted_orphan_name<'link>(
         _ if name.starts_with(b".ARM.exidx") => b".ARM.exidx",
         _ => name,
     }
+}
+/// Built-in destination without consulting script claims or section headers.
+#[inline(always)]
+pub fn default_orphan_name<'name>(
+    object_name: &str,
+    machine: u16,
+    name: &'name [u8],
+    naming: OrphanNaming,
+) -> &'name [u8] {
+    if (name.get(1) == Some(&b's') || name.starts_with(b".gnu.linkonce."))
+        && let Some(small) = bald_layout_default_names::small_name(name, machine, naming.shared, naming.lld)
+    {
+        return small;
+    }
+    orphan_output_name(object_name, name, naming.keep_text_prefix, naming.lld)
 }
 /// Map an input section name to its output section name (mold-style binning).
 #[inline(always)]

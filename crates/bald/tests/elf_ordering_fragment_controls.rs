@@ -70,3 +70,40 @@ fn mergeable_fragment_input_is_routed_before_packing_and_gc_keeps_its_live_refer
     assert!(headers.contains(" .rodata "));
     assert!(!headers.contains(" hotstrings ") && !headers.contains(" .tdata "));
 }
+
+#[test]
+fn a_sole_destination_still_routes_orphans_and_inputs_of_a_replacing_script() {
+    let t = TestDir::new();
+    assemble(
+        &t,
+        "entry",
+        ".section .text.hot.entry,\"ax\"\n.globl _start\n_start: ret\n.section fastpath,\"ax\"\n.globl hot\nhot: ret\n",
+    );
+    std::fs::write(t.path("order"), ".text : { *(.text.hot.entry) *(fastpath) }\n").unwrap();
+    std::fs::write(t.path("base"), "SECTIONS { . = 0x10000; .text : { } }\n").unwrap();
+    let ld = t.path("ld");
+    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    for (args, patterns, captures_orphan) in [
+        (vec![], "*(.text.hot.entry) *(fastpath)", true),
+        (vec!["-T", "base"], "*(.text.hot.entry)", false),
+        (vec!["-z", "keep-text-section-prefix"], "*(.text.hot.entry)", false),
+        (vec![], "*(.text.hot.*)", false),
+        (vec!["-z", "keep-text-section-prefix"], "*(.text.hot.*)", false),
+    ] {
+        std::fs::write(t.path("order"), format!(".text : {{ {patterns} }}\n")).unwrap();
+        output_ok(
+            Command::new(&ld).current_dir(t.dir.path()).env("BALD_CACHE", "0").args(&args).args([
+                "entry.o",
+                "--section-ordering-file=order",
+                "-o",
+                "out",
+            ]),
+            "single destination link",
+        );
+        let headers = output_ok(Command::new("readelf").current_dir(t.dir.path()).args(["-SW", "out"]), "headers");
+        let headers = String::from_utf8_lossy(&headers.stdout);
+        assert!(headers.contains(" .text "), "{args:?}");
+        assert!(!headers.contains(" .text.hot.entry ") && !headers.contains(" .text.hot "), "{args:?}");
+        assert_eq!(headers.contains(" fastpath "), !captures_orphan, "{args:?}");
+    }
+}
