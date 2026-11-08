@@ -217,3 +217,32 @@ fn lld_personalities_stamp_source_date_epoch() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(time_date_stamp(&image), 0x6553_f100, "ld.lld -m i386pep: SOURCE_DATE_EPOCH");
 }
+
+/// Severity: wrong-output (header size, every file offset). LLD's
+/// `Writer::finalizeAddresses` sizes the header area as `sizeof(coff_section)
+/// * outputSections.size()` *before* `removeEmptySections`: `.reloc` always
+/// counts (`removeUnusedSections` never drops it), and so does any output
+/// section that still holds a zero-size chunk, such as the empty `.data`
+/// every clang/llvm-mc object carries. Repro: `l1.obj` (`.text` calling
+/// `*__imp_foo` for a local `foo`, plus the assembler's empty `.data` and
+/// `.bss`) -> LLD 23 and 18: sections `.text .rdata .reloc` but
+/// `SizeOfHeaders` 1024 (four headers counted: 0x78 + 0x108 + 4 * 40 >
+/// 512), so `.text` starts at file offset 0x400; bald 512 and 0x200 (its
+/// estimate counts the emitted sections plus one). Offending code:
+/// `nsec_hint` in crates/bald-pe-image-layout/src/layout.rs.
+#[test]
+fn lld_link_header_size_counts_sections_removed_as_empty() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = x64(
+        &t,
+        "l1",
+        ".text\n.globl mainCRTStartup, foo\nmainCRTStartup: call *__imp_foo(%rip)\nret\nfoo: ret\n.data\n.bss\n",
+    );
+    let image = link(&t, "l1.exe", &[&object], &[]);
+    assert_eq!(section_names(&image), [".text", ".rdata", ".reloc"]);
+    let headers = readobj(&["--file-headers"], &image);
+    assert!(headers.contains("SizeOfHeaders: 1024"), "LLD counts the empty .data's header too:\n{headers}");
+}
