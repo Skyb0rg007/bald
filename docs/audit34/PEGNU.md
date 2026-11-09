@@ -31,3 +31,28 @@ binutils `as`/`dlltool`; skipped otherwise).
 | A34-PEGNU-21 | GNU mode sorts `.xdata$*` by name; GNU `KEEP(*(.xdata*))` keeps input order | wrong-output | GNU `$` grouping (bald-pe-section-discovery `discover` / bald-pe-section-order `order`) | gnu_pe_xdata_keeps_input_order | failing |
 | A34-PEGNU-22 | Auto-import images lack GNU's `_ertr` reference: an RVA of `_pei386_runtime_relocator` (8/4 bytes) opening `.rdata` before the pseudo-relocation list | wrong-output | crates/bald-pe-image-relocations/src/pseudo_reloc.rs `reserve` | gnu_pe_auto_import_references_the_runtime_relocator | failing |
 | A34-PEGNU-23 | LLD-personality SizeOfHeaders over-estimated (ld.lld MinGW and lld-link: 15/14 output sections, LLD 0x400, bald 0x600; all file offsets shift); distinct from the fixed under-count A34-PE-08 | wrong-output | crates/bald-pe-image-layout/src/layout.rs `section_count`/`nsec_hint` | ld_lld_mingw_header_size_counts_lld_sections | failing |
+
+## Checked and matching GNU ld 2.42
+
+Image headers (image base exe/dll and 32/64-bit, `--enable-auto-image-base[=N]`
+hashing, dynamicbase/high-entropy-va/nxcompat/large-address-aware defaults and
+switches, `--subsystem X:M.N`, OS/image/subsystem versions, file/section
+alignment, heap/stack), `-e` defaults by subsystem and `--dll`, i386 entry
+decoration and stdcall fixup (`--enable/--disable-stdcall-fixup`, fastcall),
+`--kill-at`/`--add-stdcall-alias` export tables, `.drectve -export:` with
+`DATA`/`PRIVATE`/aliases, `.def` ordinals/NONAME/forwarders, `--exclude-symbols`,
+`--exclude-libs`, `--exclude-all-symbols`, `--exclude-modules-for-implib`,
+C++ `--export-all-symbols` lists (shared and static libstdc++), v2 pseudo-
+relocation list entries (x86-64 and i686), `--disable-auto-import` /
+`--disable-runtime-pseudo-reloc` diagnostics, script symbols (`__data_start__`,
+`___crt_x*`, `___tls_*`, `__image_base__`, `__dll_characteristics__`, ...),
+direct DLL linking, dlltool `-y` delay libraries, and wine runs of C, TLS
+callbacks, constructor priorities and C++ exceptions on both targets.
+
+Not filed: GNU's import hints are ordinals (bald writes the name-table index
+the spec asks for); GNU's merged `.rsrc` keeps the inputs' total size; with
+section alignment below a page GNU lets file offsets fall behind RVAs after
+`.bss` (bald keeps them equal, as Windows requires); v1 pseudo-relocations are
+documented as unsupported. One ld.lld MinGW input-order difference (crtend.o's
+sections after every archive member in LLD 23, right after the main object in
+bald, for a full mingw-w64 CRT link) did not reduce to a small case.
