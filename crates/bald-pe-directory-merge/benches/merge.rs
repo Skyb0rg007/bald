@@ -17,6 +17,8 @@ fn fixture(count: usize, shape: &str) -> Prepared<'static> {
         edata_offset: 0,
         script_reloc: None,
         comdats: Default::default(),
+        gnu_ld: false,
+        demangle: false,
         file_align: Default::default(),
         sect_align: Default::default(),
         arm64: Default::default(),
