@@ -464,3 +464,39 @@ fn a34_aarch64_11_gnu_ttext_at_the_image_base_with_a_build_id_links() {
     );
     assert_eq!(symbol(&dir.join("a"), "_start"), 0x40_0000);
 }
+
+/// Severity: wrong-output (low; debug information).
+///
+/// A34-AARCH64-12. ld.lld mode: an `R_AARCH64_TLS_DTPREL64` in a
+/// non-allocated section (`.debug_info`) against a thread-local imported
+/// from a shared library writes `0 - <TLS segment address>`
+/// (`0xffffffffffde0000` for a non-PIE whose `PT_TLS` is at 0x220000).
+/// LLD 23 writes 0: the variable's offset in another module's block is not
+/// known at link time. (GNU ld 2.44 refuses `R_AARCH64_TLS_DTPREL64` in
+/// `.debug_info` altogether, "dangerous relocation: unsupported
+/// relocation"; GNU mode writes the same value.) Repro: the code below,
+/// `ld.lld d.o lib.so`. Offending code:
+/// `crates/bald-output-apply-aarch64-site/src/lib.rs` (the
+/// `R_AARCH64_TLS_DTPREL64` arm subtracts `tls_vaddr` from an unbound
+/// `S = 0`).
+#[test]
+fn a34_aarch64_12_lld_debug_dtprel_of_an_imported_thread_local_is_zero() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("debug-dtprel");
+    let lib = assemble(&dir, "lib", TLS_LIB);
+    linked(&dir, "ld.lld", &["-shared", &lib, "-o", "lib.so"]);
+    let obj = assemble(
+        &dir,
+        "d",
+        ".text\n.globl _start\n_start:\n ret\n.type ev,%tls_object\n.section .debug_info,\"\",%progbits\n.reloc ., R_AARCH64_TLS_DTPREL64, ev\n.xword 0\n.section .tbss,\"awT\",%nobits\nv: .space 8\n",
+    );
+    let image = linked(&dir, "ld.lld", &[&obj, "lib.so", "-o", "a"]);
+    let dump = tool("llvm-objdump", &["-s", "-j", ".debug_info"], &image);
+    let line = dump.lines().last().unwrap_or_default();
+    assert!(
+        line.trim_start().starts_with("0000 00000000 00000000"),
+        "LLD 23 writes 0 for an imported thread-local's DTPREL64 in debug info: {dump}"
+    );
+}
