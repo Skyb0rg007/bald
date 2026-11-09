@@ -237,7 +237,9 @@ pub fn collect(
             })
             .collect()
     };
+    let mut narrow_got = false;
     for ((file, mut scan), filtered) in per_file_got.into_iter().enumerate().zip(filtered) {
+        narrow_got |= scan.narrow_got;
         got.no_relaxable_addresses &= !scan.relaxable_got;
         filtered?;
         if scan.has_auth_data {
@@ -305,7 +307,7 @@ pub fn collect(
             }
         }
     }
-    if scan_options.arch == bald_elf_types::Arch::M68k && per_file_got.iter().any(|scan| scan.narrow_got) {
+    if scan_options.arch == bald_elf_types::Arch::M68k && narrow_got {
         bald_reloc_scan_m68k::arrange_got(files, resolution, &mut got, |file, section| {
             placements[file][section]
                 .out_sec
