@@ -158,7 +158,10 @@ impl Drift {
         match (self.segment_of(from), self.segment_of(target)) {
             (Some(a), Some(b)) if a == b => Some(self.segment_align(a) - 1),
             (Some(_), Some(_)) => Some(self.across - 1),
-            _ => None,
+            // Empty outputs can leave an allocated section outside the
+            // segment index. In an unpinned layout it still follows the
+            // same alignment boundaries, so the global bound is safe.
+            _ => Some(self.across - 1),
         }
     }
 }
@@ -265,6 +268,8 @@ mod tests {
         // Nothing is there: an absolute address does not move with code.
         assert_eq!(drift.margin(&outsecs, 0, 0x2000), None);
         assert_eq!(drift.margin(&outsecs, 0, 0x3100), None);
+        let incomplete = Drift::new(&outsecs, &order, &segments[..1], 0x1000, false);
+        assert_eq!(incomplete.margin(&outsecs, 0, 0x3010), Some(0xfff));
         let pinned = Drift::new(&outsecs, &order, &segments, 0x1000, true);
         assert_eq!(pinned.margin(&outsecs, 0, 0x1100), Some(PINNED_SLACK - 1));
         assert_eq!(pinned.margin(&outsecs, 0, 0x1810), None);

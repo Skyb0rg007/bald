@@ -452,6 +452,7 @@ fn link_inner(
             reuse.as_deref(),
         )?;
         write_file(output, &image, output_transaction, OutputMode::Regular)?;
+        bald_macho_dependency_info::write(macho_args, &paths, output, output_transaction)?;
         if let Some(reuse) = reuse {
             reuse.save();
             if stats {
@@ -654,7 +655,10 @@ fn link_inner(
             umbrella: (macho_args.umbrella.clone()).filter(|_| shared && !macho_args.bundle),
             no_uuid: macho_args.no_uuid,
             no_function_starts: macho_args.no_function_starts,
-            no_code_signature: macho_args.no_adhoc_codesign,
+            no_code_signature: macho_args.no_adhoc_codesign.unwrap_or(
+                target_cputype != bald_macho_types::CPU_TYPE_ARM64
+                    || !matches!(macho_args.platform_version.0, 1 | 7 | 8 | 9 | 12),
+            ),
             pagezero_size,
             image_base: ld64.image_base,
             source_version: macho_args.source_version,

@@ -39,8 +39,6 @@ pub fn apply(files: &[FileRef], lines: &[Vec<u8>], plans: &mut [ScriptSecPlan]) 
     }
     let ranks = Ranks::new(lines);
     for plan in plans {
-        // Assignments, data and location-counter commands are barriers. Moving
-        // an input across one would change the script's observable semantics.
         let mut start = 0;
         while start < plan.items.len() {
             if !matches!(plan.items[start], ScriptItem::Input { .. }) {
@@ -61,7 +59,6 @@ pub fn apply(files: &[FileRef], lines: &[Vec<u8>], plans: &mut [ScriptSecPlan]) 
     }
 }
 
-/// Indexed GNU input matching; the parser already indexes exact names and globs.
 struct FragmentRanks<'a> {
     script: &'a bald_script_sections::Sections,
     specs: FxHashMap<bald_script_sections::InputSpecId, &'a bald_script_sections::InputSpec>,
@@ -98,7 +95,6 @@ impl<'a> FragmentRanks<'a> {
     }
 }
 
-/// GNU ordering fragments prepend their input statements to the named output.
 pub fn fragment(
     files: &[FileRef],
     script: &bald_script_sections::Sections,
@@ -136,7 +132,6 @@ pub fn fragment(
     Ok(())
 }
 
-/// Apply the same prepend order to scripted outputs before their bodies replay.
 pub fn fragment_plans(
     files: &[FileRef],
     script: &bald_script_sections::Sections,

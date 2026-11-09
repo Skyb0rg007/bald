@@ -461,9 +461,12 @@ fn a34_gnuopts_17_shared_gd_relaxes_to_ie_when_ie_is_used() {
         "ie",
         ".globl g\ng: movq tv@gottpoff(%rip), %rax\n movq tv2@gottpoff(%rip), %rax\n ret\n.section .tdata,\"awT\",@progbits\n.globl tv, tv2\ntv: .long 1\ntv2: .long 2\n",
     );
-    linked(&dir, &["-shared", "gd.o", "ie.o", "libtga.so", "-o", "out"]);
-    let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("out"));
-    assert!(!relocs.contains("DTPMOD64") && !relocs.contains("TLSDESC"), "{relocs}");
+    for objects in [["gd.o", "ie.o"], ["ie.o", "gd.o"]] {
+        linked(&dir, &["-shared", objects[0], objects[1], "libtga.so", "-o", "out"]);
+        let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("out"));
+        assert!(!relocs.contains("DTPMOD64") && !relocs.contains("TLSDESC"), "{relocs}");
+        assert!(!relocs.contains("__tls_get_addr"), "{relocs}");
+    }
 }
 
 /// Severity: wrong-output (fragment symbols missing; sort ignored).

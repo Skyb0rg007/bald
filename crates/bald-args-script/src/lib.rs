@@ -47,6 +47,16 @@ pub fn r_is_just_symbols(root: Option<&Path>, path: &str, aux_hash: &mut u64) ->
     *aux_hash = aux_hash.rotate_left(13) ^ fnv1a(path.as_bytes()) ^ u64::from(file);
     file
 }
+/// Archive operands to GNU -R participate in ordinary archive extraction.
+#[cold]
+pub fn r_is_archive(root: Option<&Path>, path: &str, aux_hash: &mut u64) -> bool {
+    use std::io::Read as _;
+    let mut magic = [0; 8];
+    let archive = std::fs::File::open(chroot(root, path)).and_then(|mut file| file.read_exact(&mut magic)).is_ok()
+        && matches!(&magic, b"!<arch>\n" | b"!<thin>\n");
+    *aux_hash = aux_hash.rotate_left(13) ^ u64::from(archive);
+    archive
+}
 /// Implement LLD's retained-symbol list as a version script localizing other names.
 pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
     bald_args_script_files::retain_symbols_version_script(names)

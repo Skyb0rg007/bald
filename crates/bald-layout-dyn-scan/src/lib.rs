@@ -657,12 +657,13 @@ pub fn scan_pre(
             no_reloc_overflow: opts.x86_no_reloc_overflow,
             relax: opts.x86_relax,
             far_got: opts.x86_far_got,
+            initial_exec: None,
             keep_slots: !opts.x86_relax || !pic || opts.x86_far_got.is_some(),
         },
         arm: opts.arm,
     };
     let noload = opts.prepare.script.filter(|script| bald_layout_script_flags::has_noload(script));
-    let per_file_got: Vec<ScanResult> = par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
+    let mut per_file_got: Vec<ScanResult> = par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
         let mut result = scan_file(&scan_context, FileId::from_usize_unchecked(file_idx), obj, {
             let (addr, len) = placements[file_idx];
             unsafe { std::slice::from_raw_parts(addr as *const Placement, len) }
@@ -687,6 +688,9 @@ pub fn scan_pre(
         }
         Ok(result)
     }))?;
+    if opts.arch == Arch::X86_64 && opts.prepare.shared && !opts.prepare.lld_exports {
+        bald_reloc_scan_x86_64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
+    }
     if has_ifuncs && opts.prepare.shared && !opts.prepare.lld_exports {
         let local = ifunc_binding::local_ifuncs(files, resolution, opts.prepare, &preemptible, &per_file_got);
         if !local.is_empty() {

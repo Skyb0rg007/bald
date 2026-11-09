@@ -163,7 +163,7 @@ pub fn sort_lld(
         let section = &sections[id];
         let mut key = key_for(section, true, machine);
         if wax && section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR) == SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR {
-            key.0 = 27;
+            key.0 = 27 * 4;
         }
         key
     };
@@ -174,7 +174,7 @@ pub fn sort_lld(
             let section = &sections[id];
             let key = key(id);
             if section.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR) == SHF_ALLOC | SHF_WRITE && relro(section) {
-                (30, section.is_nobits(), key)
+                (30 * 4, section.is_nobits(), key)
             } else {
                 (key.0, false, key)
             }

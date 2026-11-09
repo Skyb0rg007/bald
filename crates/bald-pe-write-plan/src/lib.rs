@@ -613,9 +613,9 @@ mod guid_hash_tests {
     }
 }
 
-/// Symbols named by `/INCLUDE:` directives. They are link roots even without
+/// Symbols named by `/INCLUDE:` and LLD `/ENTRY:` directives. They are link roots even without
 /// relocations and must remain diagnosed if no object or import defines them.
-pub fn collect_forced_symbols<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<&'a [u8]>> {
+pub fn collect_forced_symbols<'a>(objects: &'a [CoffObject<'a>], gnu: bool) -> Result<Vec<&'a [u8]>> {
     let mut out = Vec::new();
     let mut seen: FxHashSet<&[u8]> = FxHashSet::default();
     for object in objects {
@@ -625,6 +625,26 @@ pub fn collect_forced_symbols<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<&
             }
             if seen.insert(name) {
                 out.push(name);
+            }
+        }
+        if !gnu {
+            for name in object.directive_values(b"entry") {
+                if name.is_empty() {
+                    bail!("{}: /ENTRY directive has an empty symbol", object.name);
+                }
+                let name =
+                    if object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 && !name.starts_with(b"?") {
+                        objects
+                            .iter()
+                            .flat_map(|object| object.symbols.iter().map(move |symbol| object.symbol_name(symbol)))
+                            .find(|symbol| symbol.strip_prefix(b"_") == Some(name))
+                            .unwrap_or(name)
+                    } else {
+                        name
+                    };
+                if seen.insert(name) {
+                    out.push(name);
+                }
             }
         }
     }

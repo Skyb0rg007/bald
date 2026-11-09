@@ -70,7 +70,6 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         arg,
         argv,
         elf::State {
-            input_position: state.input.inputs.len(),
             common: &mut *state.common,
             lib_dirs: &state.input.lib_dirs,
             diagnostics: &mut *state.diagnostics,

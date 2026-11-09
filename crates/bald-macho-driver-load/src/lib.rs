@@ -168,6 +168,21 @@ pub fn load<'link>(
         if request.options.platform_variant.is_none_or(|variant| u32::from(object.platform) != variant.0) {
             object.validate_platform(request.options.platform_version.0)?;
         }
+        let target = request
+            .options
+            .platform_variant
+            .filter(|variant| u32::from(object.platform) == variant.0)
+            .unwrap_or(request.options.platform_version);
+        let minimum = object.minimum_os(target.0)?;
+        if minimum > target.1 {
+            let version = |value: u32| format!("{}.{}.{}", value >> 16, value >> 8 & 255, value & 255);
+            diagnostics.warn(format_args!(
+                "{} has version {}, which is newer than target minimum of {}",
+                object.name,
+                version(minimum),
+                version(target.1)
+            ));
+        }
         bald_macho_eh_prune::validate_personalities(object)?;
     }
     // -arch_errors_fatal: what ld64 would skip is an error instead.

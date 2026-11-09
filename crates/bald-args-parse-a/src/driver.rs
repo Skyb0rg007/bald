@@ -42,6 +42,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.entry_explicit = true;
             state.common.thumb_entry = true;
         }
+        "-R" | "--just-symbols" => {
+            let rpath = state.common.lld && arg == "-R";
+            just_symbols_or_rpath(next(arg)?.to_string(), rpath, &mut state);
+        }
+        value if value.starts_with("--just-symbols=") => {
+            just_symbols_or_rpath(value["--just-symbols=".len()..].to_string(), false, &mut state);
+        }
         "-L" | "--library-path" => state.input.lib_dirs.push(PathBuf::from(next("-L")?)),
         "-F" => {
             let value = next("-F")?;
@@ -280,4 +287,19 @@ fn set_threads(common: &mut CommonState, value: &str) -> Result<()> {
         && bald_args_spelling::numbers::llvm_unsigned(value, 10).and_then(|n| u32::try_from(n).ok()).is_none())
     .then(|| value.to_owned());
     Ok(())
+}
+
+#[cold]
+fn just_symbols_or_rpath(value: String, rpath: bool, state: &mut State<'_, '_>) {
+    let root = state.common.chroot.as_deref();
+    if rpath || !state.common.lld && !bald_args_script::r_is_just_symbols(root, &value, &mut state.common.aux_hash) {
+        state.common.rpath.push(value);
+    } else if !state.common.lld && bald_args_script::r_is_archive(root, &value, &mut state.common.aux_hash) {
+        let mut input = state.input.input(InputKind::File(value.into()), true);
+        input.binary = false;
+        state.input.inputs.push(input);
+    } else {
+        state.elf_link.just_symbols.push(value);
+        state.elf_link.just_symbol_positions.push(state.input.inputs.len());
+    }
 }

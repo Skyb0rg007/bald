@@ -8,6 +8,18 @@ use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 use bald_output_apply_x86_64_errors::{internal_reloc_err, reloc_err};
 use bald_reloc::got_target;
 use bald_reloc_scan::{GdForm, LdForm, tlsdesc_relaxable, tlsgd_form, tlsld_form};
+#[inline(always)]
+fn shared_initial_exec(input: ApplyInput<'_, '_>) -> bool {
+    if !input.layout.shared || input.layout.lld {
+        return false;
+    }
+    let target = got_target(
+        input.obj,
+        input.resolution,
+        InputSymbolId::new(input.job.section.file(), SymbolId::from_u32(input.rela.sym())),
+    );
+    target.is_ok_and(|target| input.layout.got.get(&GotEntry::TpOff(target)).is_some())
+}
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     TpOffset32,
@@ -141,7 +153,8 @@ fn apply_got_tp_offset<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_
 #[inline(always)]
 fn apply_general_dynamic<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     let ApplyInput { obj, layout, src, rela, off, rtype, sym_idx, addend, place, .. } = input;
-    if layout.shared {
+    let initial_exec = shared_initial_exec(input);
+    if layout.shared && !initial_exec {
         let slot = got_entry(input, GotEntry::TlsIndex)?;
         put_i32::<INSPECT>(dst, input, slot.wrapping_add(addend).wrapping_sub(place), "GOT out of range")?;
         return Ok(false);
@@ -149,7 +162,7 @@ fn apply_general_dynamic<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<
     let Some(form) = tlsgd_form(src, rela.r_offset) else {
         return Err(internal_reloc_err(obj, rtype, sym_idx, "internal error: unrelaxable TLSGD at apply time"));
     };
-    match (form, imported(input)) {
+    match (form, imported(input) || initial_exec) {
         (GdForm::Small, true) => {
             const IE: [u8; 12] = [0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x03, 0x05];
             dst[off - 4..off + 8].copy_from_slice(&IE);
@@ -244,7 +257,8 @@ fn apply_local_dynamic<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_
 #[inline(always)]
 fn apply_descriptor<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let ApplyInput { obj, layout, src, rela, off, rtype, sym_idx, addend, place, .. } = input;
-    if layout.shared {
+    let initial_exec = shared_initial_exec(input);
+    if layout.shared && !initial_exec {
         let slot = got_entry(input, GotEntry::TlsDesc)?;
         return put_i32::<INSPECT>(dst, input, slot.wrapping_add(addend).wrapping_sub(place), "GOT out of range");
     }
@@ -252,7 +266,7 @@ fn apply_descriptor<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '
     if !tlsdesc_relaxable(src, rela.r_offset, apx) {
         return Err(internal_reloc_err(obj, rtype, sym_idx, "internal error: unrelaxable TLSDESC at apply time"));
     }
-    if imported(input) {
+    if imported(input) || initial_exec {
         dst[off - 2] = 0x8b;
         let slot =
             tls_entry(input, GotEntry::TpOff, if layout.lld { addend.wrapping_add(4) } else { 0 }, Addend::Address)?;
@@ -274,7 +288,7 @@ fn apply_descriptor<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '
 }
 #[inline(always)]
 fn apply_descriptor_call(dst: &mut [u8], input: ApplyInput<'_, '_>) {
-    if !input.layout.shared {
+    if !input.layout.shared || shared_initial_exec(input) {
         dst[input.off] = 0x66;
         dst[input.off + 1] = 0x90;
     }

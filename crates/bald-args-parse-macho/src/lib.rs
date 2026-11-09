@@ -319,8 +319,8 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
                 _ => bail!("-thread_count: expected a positive count, got {value}"),
             }
         }
-        "-adhoc_codesign" => state.macho.no_adhoc_codesign = false,
-        "-no_adhoc_codesign" => state.macho.no_adhoc_codesign = true,
+        "-adhoc_codesign" => state.macho.no_adhoc_codesign = Some(false),
+        "-no_adhoc_codesign" => state.macho.no_adhoc_codesign = Some(true),
         "-pagezero_size" => state.macho.pagezero_size = Some(hex_size(arg, next(arg)?)?),
         // A.B.C.D.E, packed 24.10.10.10.10 bits as LC_SOURCE_VERSION holds it.
         "-source_version" => {

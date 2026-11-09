@@ -124,6 +124,8 @@ pub struct MachoObject<'link> {
     /// Apple platform, or zero for objects without a version command. This
     /// uses existing byte padding rather than widening per-object state.
     pub platform: u8,
+    /// Cached from the version command while it is parsed.
+    minimum_os: u32,
     /// Computed during symbol validation; occupies existing per-object padding.
     pub has_weak_definitions: bool,
     /// Generated in this link, rather than an original native definition.
@@ -204,6 +206,20 @@ impl<'link> MachoObject<'link> {
             return Ok(());
         }
         bail!("{}: object platform {found} differs from target platform {expected}", self.name)
+    }
+
+    /// Ordinary objects use their cached version; zippered objects may name another target.
+    pub fn minimum_os(&self, expected: u32) -> Result<u32> {
+        if u32::from(self.platform) == expected {
+            return Ok(self.minimum_os);
+        }
+        let header: MachHeader64 = read_at(self.data, 0, "Mach-O header")?;
+        for (_, command, bytes) in command_iter(self.data, &header)? {
+            if command.cmd == bald_macho_types::LC_BUILD_VERSION && read_at::<u32>(bytes, 8, "platform")? == expected {
+                return read_at(bytes, 12, "minimum deployment version");
+            }
+        }
+        Ok(0)
     }
 
     /// An explicit target can link only dylibs or synthetic sections.
@@ -368,6 +384,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     let mut strtab_len = 0usize;
     let mut has_symtab = false;
     let mut platform = 0;
+    let mut minimum_os = 0;
 
     let commands = command_iter(data, &hdr)?;
     for (off, lc, command) in commands {
@@ -377,9 +394,11 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                 let version: bald_macho_types::BuildVersionCommand = read_at(command, 0, "LC_BUILD_VERSION")?;
                 platform =
                     u8::try_from(version.platform).map_err(|e| int_context(e, "unrecognized Mach-O platform"))?;
+                minimum_os = version.minos;
             }
             0x24 | 0x25 | 0x2f | 0x30 => {
                 let _: u32 = read_at(command, 12, "LC_VERSION_MIN SDK")?;
+                minimum_os = read_at(command, 8, "LC_VERSION_MIN version")?;
                 let simulator = hdr.cputype == bald_macho_types::CPU_TYPE_X86_64;
                 platform = match (lc.cmd, simulator) {
                     (0x24, _) => 1,
@@ -666,6 +685,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         flags: hdr.flags,
         layout_order: 0,
         platform,
+        minimum_os,
         linker_options,
         optimization_hints,
         data_in_code,

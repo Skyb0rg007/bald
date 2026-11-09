@@ -1,4 +1,4 @@
-//! Delayed imports and resolver thunks for x64, ARM64 and i386 PE images.
+//! Independent owned import writer, updated to LLVM 23 DLL.cpp delay-load contracts (audit34 14–16).
 mod arm64;
 use super::{Needed, group};
 use anyhow::{Context, Result, ensure};
@@ -47,13 +47,25 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
     let mut load_thunks = FxHashMap::default();
     let mut dlls = Vec::new();
     for (i, (name, imports)) in groups.into_iter().enumerate() {
+        writable_size = (writable_size + 7) & !7;
         let module = writable_size;
-        writable_size += word;
+        writable_size += 8;
         let iat = writable_size;
-        writable_size += (imports.len() as u64 + 1) * word;
+        writable_size += imports.len() as u64 * word + 8;
         let int = size;
-        size += (imports.len() as u64 + 1) * word;
-        text_size = (text_size + 15) & !15;
+        size += imports.len() as u64 * word + 8;
+        let mut entries = Vec::new();
+        for (j, needed) in imports.into_iter().enumerate() {
+            slots.insert(needed.symbol.clone(), iat + j as u64 * word);
+            let name_off = size;
+            if !needed.by_ordinal {
+                size += (needed.name.len() as u64 + 3 + 1) & !1;
+            }
+            let thunk = text_size;
+            load_thunks.insert(needed.symbol.clone(), thunk);
+            text_size += if i386 { 10 } else { 12 };
+            entries.push(Import { needed, name_off, thunk });
+        }
         let resolver = text_size;
         text_size += if arm64 {
             arm64::resolver()
@@ -64,19 +76,6 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
         }
         .0
         .len() as u64;
-        let mut entries = Vec::new();
-        for (j, needed) in imports.into_iter().enumerate() {
-            slots.insert(needed.symbol.clone(), iat + j as u64 * word);
-            let name_off = size;
-            if !needed.by_ordinal {
-                size += (needed.name.len() as u64 + 3 + 1) & !1;
-            }
-            text_size = (text_size + 15) & !15;
-            let thunk = text_size;
-            load_thunks.insert(needed.symbol.clone(), thunk);
-            text_size += 12;
-            entries.push(Import { needed, name_off, thunk });
-        }
         let name_off = size;
         size += name.len() as u64 + 1;
         size = (size + 7) & !7;
@@ -116,7 +115,7 @@ impl Plan {
             for import in &dll.imports {
                 chunks.text.push((import.thunk, thunk));
             }
-            if !self.i386 {
+            if !self.i386 && !self.arm64 {
                 chunks.pdata.push((i as u64 * record, record));
             }
         }
@@ -136,13 +135,7 @@ impl Plan {
     }
 
     pub fn unwind_size(&self) -> u64 {
-        if self.i386 {
-            0
-        } else if self.arm64 {
-            arm64::UNWIND.len() as u64
-        } else {
-            8
-        }
+        if self.i386 || self.arm64 { 0 } else { 8 }
     }
 }
 
@@ -212,13 +205,13 @@ pub fn write(
             rel32(&mut text, start + desc_patch, text_rva, data_rva + dll.descriptor)?;
             rel32(&mut text, start + helper_patch, text_rva, helper_rva)?;
         }
-        if !plan.i386 {
+        if !plan.i386 && !plan.arm64 {
             pdata.extend_from_slice(&u32::try_from(text_rva + dll.resolver)?.to_le_bytes());
         }
         if !plan.arm64 && !plan.i386 {
             pdata.extend_from_slice(&u32::try_from(text_rva + dll.resolver + resolver.len() as u64)?.to_le_bytes());
         }
-        if !plan.i386 {
+        if !plan.i386 && !plan.arm64 {
             pdata.extend_from_slice(&u32::try_from(xdata_rva)?.to_le_bytes());
         }
         for (i, import) in dll.imports.iter().enumerate() {
@@ -253,14 +246,7 @@ pub fn write(
             }
         }
     }
-    // The seven-byte prologue allocates 136 bytes: two ALLOC_LARGE slots.
-    let xdata = if plan.arm64 {
-        arm64::UNWIND.to_vec()
-    } else if plan.i386 {
-        Vec::new()
-    } else {
-        vec![1, 7, 2, 0, 7, 1, 17, 0]
-    };
+    let xdata = if plan.arm64 || plan.i386 { Vec::new() } else { vec![1, 0x18, 1, 0, 0x18, 0xc2, 0, 0] };
     Ok(Output { data, writable, text, pdata, xdata, base_relocations })
 }
 fn put32(bytes: &mut [u8], at: usize, value: u64) -> Result<()> {
@@ -274,30 +260,19 @@ fn rel32(bytes: &mut [u8], at: usize, rva: u64, target: u64) -> Result<()> {
     Ok(())
 }
 fn resolver_code() -> (Vec<u8>, usize, usize) {
-    let mut code = vec![0x48, 0x81, 0xec, 0x88, 0, 0, 0]; // sub rsp,136 (shadow space, GPRs, XMMs, alignment)
-    const ARGUMENTS: [(u8, u8, u8); 4] =
-        [(0x48, 0x4c, 0x20), (0x48, 0x54, 0x28), (0x4c, 0x44, 0x30), (0x4c, 0x4c, 0x38)];
-    for (rex, modrm, off) in ARGUMENTS {
-        code.extend_from_slice(&[rex, 0x89, modrm, 0x24, off]);
-    }
-    for i in 0..4 {
-        code.extend_from_slice(&[0x66, 0x0f, 0x7f, 0x44 + i * 8, 0x24, 0x40 + i * 16]);
-    }
-    code.extend_from_slice(&[0x48, 0x89, 0xc2]); // mov rdx,rax (IAT slot)
-    code.extend_from_slice(&[0x48, 0x8d, 0x0d]);
-    let desc = code.len();
-    code.extend_from_slice(&[0; 4]); // lea rcx,descriptor
-    code.push(0xe8);
-    let helper = code.len();
-    code.extend_from_slice(&[0; 4]);
-    for i in 0..4 {
-        code.extend_from_slice(&[0x66, 0x0f, 0x6f, 0x44 + i * 8, 0x24, 0x40 + i * 16]);
-    }
-    for (rex, modrm, off) in ARGUMENTS {
-        code.extend_from_slice(&[rex, 0x8b, modrm, 0x24, off]);
-    }
-    code.extend_from_slice(&[0x48, 0x81, 0xc4, 0x88, 0, 0, 0, 0xff, 0xe0]); // add rsp,136; jmp rax
-    (code, desc, helper)
+    (
+        vec![
+            0x48, 0x89, 0x4C, 0x24, 0x08, 0x48, 0x89, 0x54, 0x24, 0x10, 0x4C, 0x89, 0x44, 0x24, 0x18, 0x4C, 0x89, 0x4C,
+            0x24, 0x20, 0x48, 0x83, 0xEC, 0x68, 0x66, 0x0F, 0x7F, 0x44, 0x24, 0x20, 0x66, 0x0F, 0x7F, 0x4C, 0x24, 0x30,
+            0x66, 0x0F, 0x7F, 0x54, 0x24, 0x40, 0x66, 0x0F, 0x7F, 0x5C, 0x24, 0x50, 0x48, 0x8B, 0xD0, 0x48, 0x8D, 0x0D,
+            0, 0, 0, 0, 0xE8, 0, 0, 0, 0, 0x66, 0x0F, 0x6F, 0x44, 0x24, 0x20, 0x66, 0x0F, 0x6F, 0x4C, 0x24, 0x30, 0x66,
+            0x0F, 0x6F, 0x54, 0x24, 0x40, 0x66, 0x0F, 0x6F, 0x5C, 0x24, 0x50, 0x48, 0x8B, 0x4C, 0x24, 0x70, 0x48, 0x8B,
+            0x54, 0x24, 0x78, 0x4C, 0x8B, 0x84, 0x24, 0x80, 0, 0, 0, 0x4C, 0x8B, 0x8C, 0x24, 0x88, 0, 0, 0, 0x48, 0x83,
+            0xC4, 0x68, 0xFF, 0xE0,
+        ],
+        54,
+        59,
+    )
 }
 
 /// lld-link's x86 `__tailMerge_<dll>`: keep the fastcall registers across

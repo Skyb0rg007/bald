@@ -33,7 +33,7 @@ pub fn plan<'a>(
     roots: &[&[u8]],
 ) -> Result<ImportPlan<'a>> {
     let available = imports.iter().map(|import| (import.name.as_slice(), import)).collect();
-    let forced_symbols = collect_forced_symbols(objects)?;
+    let forced_symbols = collect_forced_symbols(objects, gnu_ld)?;
     let mut forced_imports = FxHashSet::default();
     let mut needed = Vec::new();
     let mut needed_seen = FxHashSet::default();

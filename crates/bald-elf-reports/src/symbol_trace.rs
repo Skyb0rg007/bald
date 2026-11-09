@@ -86,7 +86,8 @@ fn visit<'link, T: ExtractionInput<'link>>(
             }
             _ => {}
         }
-        output(format_args!("bald: {file}: {what} {}", String::from_utf8_lossy(name)));
+        let prefix = if lld { "" } else { "bald: " };
+        output(format_args!("{prefix}{file}: {what} {}", String::from_utf8_lossy(name)));
     };
     for (index, unit) in units.iter().enumerate() {
         match unit.extraction_view() {
@@ -108,6 +109,9 @@ fn visit<'link, T: ExtractionInput<'link>>(
                         LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => (*name, false),
                     };
                     if live[index] {
+                        if lld && defined {
+                            emit(name, symbol, "lazy definition of");
+                        }
                         if is_ir && defined && names.contains(symbol) {
                             ir_defined.insert(symbol);
                         }
@@ -136,8 +140,20 @@ fn visit<'link, T: ExtractionInput<'link>>(
             if ir_defined.remove(name.as_bytes())
                 || (lazy.remove(name.as_bytes()) && !resolved.contains(name.as_bytes()))
             {
-                output(format_args!("bald: <internal>: reference to {name}"));
+                output(format_args!("<internal>: reference to {name}"));
             }
+        }
+    }
+}
+
+/// Trace explicit command-line demand without making it an extraction root.
+pub fn command_line<'a>(requested: &[String], forced: impl Iterator<Item = &'a [u8]>, lld: bool) {
+    if !lld || requested.is_empty() {
+        return;
+    }
+    for name in forced {
+        if requested.iter().any(|trace| trace.as_bytes() == name) {
+            eprintln!("<internal>: reference to {}", String::from_utf8_lossy(name));
         }
     }
 }

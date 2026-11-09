@@ -200,7 +200,7 @@ pub fn tls_only_empty_got(
     live: impl Fn(usize, usize) -> bool,
 ) -> anyhow::Result<bool> {
     use bald_elf_types::{R_X86_64_GOTOFF64, R_X86_64_GOTPC32, R_X86_64_GOTPC64, R_X86_64_PLTOFF64};
-    if target != (Arch::X86_64, true)
+    if !matches!(target, (Arch::X86_64 | Arch::X86, true))
         || !got.entries.is_empty()
         || !got.no_relaxable_addresses
         || resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none()

@@ -541,6 +541,14 @@ pub fn fold_versions<'link>(
             };
             let assigned =
                 explicit_names.contains(base) || matches!(globals[target.index()].def, Definition::LinkerDefined);
+            if !lld_duplicates
+                && !assigned
+                && version_script.is_some_and(|script| {
+                    matches!(script.classify(base), Some(bald_version_script::ExportVersion::Node(_)))
+                })
+            {
+                continue;
+            }
             // A regular plain definition can override a DSO's default; the
             // provider check below keeps non-default requests independent.
             // An unresolved plain spelling has not chosen a version. Folding

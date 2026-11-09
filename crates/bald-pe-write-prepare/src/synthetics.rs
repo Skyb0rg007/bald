@@ -70,11 +70,11 @@ pub(super) fn plan(
             sections,
             b".text",
             IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE,
-            16,
+            if imports.delay.arm64 { 4 } else { 1 },
             imports.delay.text_size,
         );
         // x86 has no table-based unwinding: its resolvers need no records.
-        let ((pdata, pdata_off), (xdata, xdata_off)) = if imports.delay.i386 {
+        let ((pdata, pdata_off), (xdata, xdata_off)) = if imports.delay.i386 || imports.delay.arm64 {
             ((data, 0), (data, 0))
         } else {
             (
@@ -83,7 +83,7 @@ pub(super) fn plan(
                     b".pdata",
                     IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
                     4,
-                    imports.delay.dlls.len() as u64 * if imports.delay.arm64 { 8 } else { 12 },
+                    imports.delay.dlls.len() as u64 * 12,
                 ),
                 reserve(sections, b".xdata", IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ, 4, 8),
             )
