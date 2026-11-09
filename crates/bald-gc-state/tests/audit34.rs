@@ -47,8 +47,12 @@ fn gnu_report_skips_empty_collected_sections() {
         String::from_utf8(out).unwrap()
     };
     assert_eq!(report(true), "bald: removing unused section '.text.dead' in file 'a.o'\n");
-    let lld = report(false);
-    for name in ["'.text'", "'.data'", "'.bss'", "'.text.dead'"] {
-        assert!(lld.contains(name), "LLD names every collected section:\n{lld}");
-    }
+    assert_eq!(
+        report(false),
+        "removing unused section a.o:(.text)\n\
+         removing unused section a.o:(.data)\n\
+         removing unused section a.o:(.bss)\n\
+         removing unused section a.o:(.text.dead)\n",
+        "LLD names every collected section, including empty sections"
+    );
 }
