@@ -147,8 +147,13 @@ impl<'a> ExprParser for Parser<'a> {
             self.assignment_end()?;
             return Ok(SecCommand::Assign(a));
         }
-        if raw == b"=" {
-            return Err("an assignment requires a symbol name".into());
+        if raw == b"=" && self.src[self.pos - 1] != b'"' {
+            if !self.st.lld {
+                return Err("an assignment requires a symbol name".into());
+            }
+            // LLD treats a bare '=' as a filename selector, not an assignment.
+            self.pos = save;
+            return Ok(SecCommand::Input(self.input_item()?));
         }
         self.pos = save;
         let named = self.optional_statement_name()?;

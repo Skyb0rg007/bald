@@ -41,17 +41,26 @@ fn filename_character_names_followed_by_equals_are_assignments() {
 /// Severity: wrong-output (accepts-invalid in GNU mode).
 /// Rule: a statement cannot start with `=`. GNU ld 2.42 rejects
 /// `SECTIONS { .text : { *(.text) = 2; } }` with "syntax error"; ld.lld 23
-/// accepts it but defines nothing. Neither ever defines a symbol named `=`.
+/// accepts it as filename selectors and defines nothing. Neither defines a
+/// symbol named `=` from that unquoted statement; a quoted `"="` may name
+/// a real assignment.
 /// Repro: the script above links with bald in both personalities and the
 /// output's symbol table has `0000000000000002 T =` (GNU mode) / `A =` (LLD).
 /// Offender: the output-section body statement parser
 /// (`bald-script-parse-*`), which accepts `=` as an assignment name.
 #[test]
 fn a_statement_never_assigns_a_symbol_named_equals() {
-    let text = "SECTIONS { .text : { *(.text) = 2; } }";
-    assert!(symbols(text, false).is_err(), "GNU ld rejects `= 2;` with a syntax error");
-    let names = symbols(text, true).unwrap_or_default();
-    assert!(!names.iter().any(|symbol| symbol == b"="), "{names:?}");
+    for statement in ["= 2;", "= 0x100;", "= symbol;", "= 1/0;", "=;", "= (.text)"] {
+        let text = format!("SECTIONS {{ .text : {{ *(.text) {statement} }} }}");
+        assert!(symbols(&text, false).is_err(), "GNU ld rejects {statement:?}");
+        let names = symbols(&text, true).expect("LLD reads the tokens as filename selectors");
+        assert!(!names.iter().any(|symbol| symbol == b"="), "{statement:?}: {names:?}");
+    }
+    // Quoting the name makes this an actual assignment in both personalities.
+    for lld in [false, true] {
+        let names = symbols("SECTIONS { .text : { *(.text) \"=\" = 2; } }", lld).unwrap();
+        assert!(names.iter().any(|symbol| symbol == b"="), "lld={lld}: {names:?}");
+    }
 }
 
 /// Severity: wrong-output (rejects a valid script).
