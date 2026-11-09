@@ -207,7 +207,6 @@ pub(super) fn configure_dynamic_sections(
             gnu_flags_1: opts.gnu_flags_1,
             relacount,
             address_dependent: plan.counts.address_dependent,
-            ifunc_in_rela_dyn: plan.ifunc.in_rela_dyn,
             android_reloc_count: if opts.android_packed_relocs { dynamic_reloc_count } else { 0 },
             interp_sec: interp,
             interp_phdr: interp.or_else(|| {
