@@ -1,5 +1,5 @@
 #!/bin/sh
-# Y28-5 (CORRECTNESS-BACKLOG.md), found by the prototype grid.
+# Y28-5 (ff79dcc5d:CORRECTNESS-BACKLOG.md), found by the prototype grid.
 # ld.lld mode, -z notext: movabs $dso_pd (R_X86_64_64 in .text) against a
 # library's protected object. LLD writes a dynamic R_X86_64_64 (text
 # relocation); bald-as-ld.lld still makes a COPY and refuses.

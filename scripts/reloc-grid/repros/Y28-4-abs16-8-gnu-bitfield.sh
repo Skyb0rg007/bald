@@ -1,5 +1,5 @@
 #!/bin/sh
-# Y28-4 (CORRECTNESS-BACKLOG.md), found by the prototype grid.
+# Y28-4 (ff79dcc5d:CORRECTNESS-BACKLOG.md), found by the prototype grid.
 # R_X86_64_16 with S+A = -32769: GNU ld accepts (bitfield: -0x10000..0xffff),
 # bald-as-ld refuses with lld's range (-0x8000..0xffff). Same for R_X86_64_8.
 ARCH=x86_64

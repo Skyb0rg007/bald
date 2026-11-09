@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-//! Round-3 backlog sweep: rules from recently repaired CORRECTNESS-BACKLOG
+//! Round-3 backlog sweep: rules from recently repaired ff79dcc5d:CORRECTNESS-BACKLOG.md
 //! entries (F1700–F2050), probed on the instances their repros did not cover.
 
 use bald_test_support_base::bald_executable;

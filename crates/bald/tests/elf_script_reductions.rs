@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-//! Differential checks for script reductions (CORRECTNESS-BACKLOG D2):
+//! Differential checks for script reductions (ff79dcc5d:CORRECTNESS-BACKLOG.md D2):
 //! repeated options, sort composition and OVERLAY group effects must keep
 //! each frontend's meaning until they are lowered. Every case links with the
 //! reference (GNU ld 2.44 or the pinned LLD) and with Bald in the same
