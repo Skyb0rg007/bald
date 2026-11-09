@@ -180,8 +180,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut placements,
         incremental,
     )?;
-    // An INSERT-only script may contribute no sections and therefore no plans.
-    // Its remaining inputs still use default-layout symbol/profile ordering.
+    let early_shuffle = ordering::shuffle_before_ordering(
+        diagnostics,
+        files,
+        (opts.lld, relocatable, scripted, incremental),
+        opts.section_order,
+        deletions,
+        (&mut outsecs, &mut placements, &mut script_plans),
+    );
     let ordering_scripted = opts.script.is_some_and(|script| script.owns_addresses())
         && !(opts.lld && script_plans.is_empty() && opts.script.is_some_and(|script| script.insert().is_some()));
     let order_folds = opts.lld
@@ -251,26 +257,28 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     if symbol_order_after_graph && !opts.balanced_order.enabled() && !combine_prefix {
         symbol_order(&mut outsecs, &mut placements, &mut script_plans)?;
     }
-    ordering::apply_section_order(
-        diagnostics,
-        files,
-        relocatable,
-        (opts.lld
-            && matches!(
-                opts.section_order,
-                bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment
-            ))
-            || scripted
-                && (!matches!(
+    if !early_shuffle {
+        ordering::apply_section_order(
+            diagnostics,
+            files,
+            relocatable,
+            (opts.lld
+                && matches!(
                     opts.section_order,
                     bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment
-                ) || opts.script.is_some_and(|sc| sc.insert().is_none() && sc.only_assignments().is_none())),
-        opts.section_order,
-        deletions,
-        &mut outsecs,
-        &mut placements,
-        incremental,
-    );
+                ))
+                || scripted
+                    && (!matches!(
+                        opts.section_order,
+                        bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment
+                    ) || opts.script.is_some_and(|sc| sc.insert().is_none() && sc.only_assignments().is_none())),
+            opts.section_order,
+            deletions,
+            &mut outsecs,
+            &mut placements,
+            incremental,
+        );
+    }
     if opts.balanced_order.enabled() && !relocatable {
         let mut order = bald_balanced_order::order(bald_balanced_order::Input {
             files,
@@ -580,7 +588,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     };
     let sframe =
         bald_layout_bin_sframe::merge(diagnostics, files, &mut placements, &mut outsecs, opts.sframe_relocation)?;
-    // /DISCARD/ takes synthetic notes too; warn if it discards the build ID.
     let discarded = |name: &[u8]| {
         opts.script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)
     };
@@ -599,17 +606,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         };
         let osec = &mut outsecs.secs[s];
         osec.set_metadata_alignment(4);
-        // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
-        // descriptor uses its exact size, including an odd-length literal ID.
         osec.size += 16 + bid.len() as u64;
         Some(MetadataSection::new(s, bid.clone()))
     } else {
         None
     };
-    // Package metadata: verbatim JSON for crash handlers reading core dumps.
     let package = opts
         .package_metadata
-        .filter(|_| !discarded(b".note.package"))
+        .filter(|_| !(opts.lld && relocatable) && !discarded(b".note.package"))
         .map(|json| -> Result<_> {
             let json = bald_args_package_metadata::descriptor(json, opts.lld)?;
             let s = if opts.lld {
@@ -619,20 +623,16 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             };
             let osec = &mut outsecs.secs[s];
             osec.set_metadata_alignment(4);
-            // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
             osec.size = 16 + align_up(json.len() as u64 + 1, 4);
             Ok(MetadataSection::new(s, json))
         })
         .transpose()?;
-    // Android's four-byte memory-tagging mode and heap/stack policy.
-    // LLD 23 writes this note only into AArch64 images.
     let memtag =
         opts.memtag.note_bits(opts.aarch64 && !relocatable).filter(|_| !discarded(b".note.android.memtag")).map(
             |bits| {
                 let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
                 let osec = &mut outsecs.secs[s];
                 osec.set_metadata_alignment(4);
-                // namesz/descsz/type + "Android\0" + the four-byte descriptor.
                 osec.size = 12 + 8 + 4;
                 MetadataSection::new(s, bits)
             },
@@ -663,8 +663,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     if metadata.build_id.is_some()
         && let Some(script) = opts.script
     {
-        // Generated notes now have their payloads. Their position in the
-        // description participates in first-input ELF type selection.
         bald_layout_script_input_order::merge_types(
             &script_plans,
             files,

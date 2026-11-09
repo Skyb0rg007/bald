@@ -1,5 +1,3 @@
-//! The per-file relocation scan's dispatch to each target's scanner: the
-//! one place that needs every architecture's scan crate.
 use anyhow::Result;
 use bald_elf_types::Arch;
 use bald_input_types::{FileId, ObjectFile};

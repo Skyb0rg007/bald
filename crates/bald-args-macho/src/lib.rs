@@ -144,7 +144,7 @@ pub struct MachoArgs {
     /// exports its imports may bind to.
     pub bundle_loader: Option<PathBuf>,
     /// `-no_adhoc_codesign`: leave the output unsigned.
-    pub no_adhoc_codesign: bool,
+    pub no_adhoc_codesign: Option<bool>,
     /// `-all_load`: every archive loaded in full.
     pub all_load: bool,
     /// `-why_live`: symbols to report the reference chains of.
@@ -302,7 +302,7 @@ impl Default for MachoArgs {
             upward_inputs: Vec::new(),
             hidden_inputs: Vec::new(),
             bundle_loader: None,
-            no_adhoc_codesign: false,
+            no_adhoc_codesign: None,
             all_load: false,
             why_live: Vec::new(),
             no_compact_unwind: false,

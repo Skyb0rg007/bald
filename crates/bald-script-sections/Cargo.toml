@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-gnu-default-order = { path = "../bald-gnu-default-order" }
+bald-layout-default-names = { path = "../bald-layout-default-names" }
 bald-script-clause-policy = { path = "../bald-script-clause-policy" }
 rustc-hash.workspace = true
 bald-script-class-state = { path = "../bald-script-class-state" }

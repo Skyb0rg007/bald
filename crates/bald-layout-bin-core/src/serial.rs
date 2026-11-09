@@ -163,6 +163,9 @@ fn bin_impl<'link, const COMMON: bool, const ROUTING: bool>(
             if (!relocatable || opts.mode.lld() && !group_member[shndx])
                 && ordered.is_none()
                 && naming.merge_sections
+                && !(opts.mode.lld()
+                    && (opts.orphan_policy.unique()
+                        || opts.unique.as_ref().is_some_and(|pattern| pattern.matches(in_name))))
                 && (script_place, naming.replacing_script) == (None, false)
                 && shdr.sh_flags & SHF_MERGE != 0
                 && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())

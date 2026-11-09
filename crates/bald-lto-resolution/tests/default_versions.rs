@@ -21,6 +21,7 @@ fn options() -> ResolutionOptions<'static> {
 fn file(handle: usize, name: &str, kind: u8) -> ClaimedFile<'_> {
     ClaimedFile {
         handle,
+        probed: false,
         plugin: 0,
         name: "IR",
         position: Place::at(handle),

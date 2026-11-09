@@ -96,7 +96,12 @@ pub fn configure_plt_relocations(
     let plt = outsecs.get_payload_sec(code_name, plt_flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[plt];
     section.flags |= plt_flags;
-    let payload_alignment = if protection.arm_got { 4 } else { 16 };
+    let payload_alignment =
+        if protection.arm_got || !metadata.lld && (matches!(arch, Arch::S390x | Arch::M68k) || arch.is_sh4()) {
+            4
+        } else {
+            16
+        };
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
     // is also an import's canonical address, is the ARM code after it.
     let stub = if arch.is_arm() && !protection.arm_thumb { 4 } else { 0 };

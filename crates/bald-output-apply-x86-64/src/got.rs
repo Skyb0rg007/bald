@@ -116,19 +116,19 @@ pub(crate) fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '
                         dst[off - 2] = 0x8d;
                         let v = sap(s, a, p);
                         let absolute = !pic && global.map_or_else(|| symbol.is_abs(), absolute_global);
-                        if check_i32(v).is_err() || absolute {
+                        if check_i32(v).is_err() || absolute || !layout.lld && !pic {
                             break 'relaxed !rewrite_out_of_reach(
                                 dst,
                                 off,
                                 rtype,
                                 use_kind,
-                                (pic, absolute),
+                                (pic, absolute || !layout.lld),
                                 (s, a, p),
                             );
                         }
                         unsafe { write32_at_off(dst, off, v as u32) };
                     }
-                    GotUse::RelaxAluToImmediate => {
+                    GotUse::RelaxAluToImmediate | GotUse::RelaxAlu32ToImmediate => {
                         let absolute = global.map_or_else(|| symbol.is_abs(), absolute_global);
                         if gotpcrel_reach(use_kind, pic, absolute, (s, a, p), 0) != GotReach::Immediate {
                             break 'relaxed true;

@@ -22,16 +22,10 @@ pub fn sort_init_priority(
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
 ) {
-    // Constructor/destructor priority (GNU ld's SORT_BY_INIT_PRIORITY). Input sections `.init_array.<N>` / `.fini_array.<N>` must be laid out by their
-    // numeric suffix ascending, with the unsuffixed `.init_array`/`.fini_array` (default priority) last, so a constructor(101) in a later object still
-    // runs before a constructor(200) in an earlier one. Classification recorded the few contributors. Not in a relocatable link: there the
-    // priority sections keep their own names for the final link to sort, and this pass assigns the section size from what was recorded.
     let targets: Vec<OutputSectionId> = (0..outsecs.secs.len())
         .map(OutputSectionId::from_usize_unchecked)
         .filter(|&section| {
             let n = &outsecs.secs[section].name;
-            // Under a script, `KEEP(*(SORT_BY_NAME(.init_array.*)))` — or its absence — is the answer; this implicit sort would fight it and
-            // would resize the section from a contributor list the script's own routing never filled.
             !relocatable
                 && !scripted
                 && !script_plans.iter().any(|plan| plan.out_sec == section)
@@ -40,7 +34,6 @@ pub fn sort_init_priority(
         })
         .collect();
     if !targets.is_empty() {
-        // There is at most one `.init_array` and one `.fini_array` output section (get_sec interns by name).
         let mut per_target: Vec<Vec<(InputSectionId, InitPriority)>> = vec![Vec::new(); targets.len()];
         for &section in priority_inputs {
             let Some(os) = placements[section.file().index()][section.section().index()].out_sec.output_section()
@@ -57,7 +50,6 @@ pub fn sort_init_priority(
         }
         for (t, &output_section) in targets.iter().enumerate() {
             let mut contribs = std::mem::take(&mut per_target[t]);
-            // LLD keeps input order at equal priorities; GNU breaks ties by name, including old .ctors/.dtors folded into modern arrays.
             if lld {
                 contribs.sort_by_key(|&(section, prio)| (prio, section));
                 if matches!(outsecs.secs[output_section].name.as_ref(), b".ctors" | b".dtors") {
@@ -71,7 +63,6 @@ pub fn sort_init_priority(
                         boundaries |= *rank != 1;
                     }
                     if boundaries {
-                        // Stable grouping preserves the priority/input order within each rank.
                         contribs.sort_by_key(|&(section, _)| ranks[section.file().index()]);
                     }
                 }
@@ -99,21 +90,17 @@ pub fn sort_init_priority(
                             })
                             .then_with(|| a.cmp(&b))
                     };
-                // The comparator is non-total only for invalid suffixed priorities.
-                // Keep the ordinary, fully numeric path O(n log n).
                 if contribs.iter().any(|&(_, p)| p.gnu_compare(p).is_none()) {
                     bald_layout_script_input_order::tree_order(&mut contribs, compare);
                 } else {
                     contribs.sort_by(compare);
                 }
             }
-            // No code goes here: nothing takes a slot.
             outsecs.secs[output_section].size =
                 lay_out(files, deletions, placements, contribs.iter().map(|&(section, _)| section), None);
         }
     }
 }
-/// Default scripts place read-only small-data prefixes before writable data.
 pub fn sort_small_data(
     files: &[FileRef],
     deletions: &Deletions,
@@ -155,9 +142,6 @@ pub fn sort_small_data(
     inputs.sort_by_key(|&(ordinary, section)| (ordinary, section));
     outputs.secs[id].size = lay_out(files, deletions, placements, inputs.into_iter().map(|(_, section)| section), None);
 }
-/// gold's `--section-ordering-file`: an input section a line names (exactly,
-/// or else by the first glob that matches it) goes after the sections no
-/// line names, in its output section, in the order of the lines.
 pub fn apply_section_ordering(
     files: &[FileRef],
     (relocatable, base): (bool, Option<&bald_script_sections::Sections>),
@@ -209,8 +193,6 @@ pub fn apply_symbol_order(
     placements: &mut [&mut [Placement]],
     incremental: bool,
 ) -> Result<()> {
-    // `--symbol-ordering-file`: the sections defining the named symbols go first in their output section, in the order the file lists them;
-    // everything else keeps the order it had, behind them.
     if !symbol_order.is_empty() && !relocatable && (!scripted || !plans.is_empty()) {
         let wanted = symbol_order_sections(diagnostics, files, resolution, lld, symbol_order, folded, warn_missing);
         place_ranked(&wanted, plans, files, deletions, &mut placements[..], &mut outsecs.secs, incremental)?;
@@ -221,8 +203,6 @@ pub fn apply_symbol_order(
     Ok(())
 }
 
-/// Resolve an explicit prefix once, preserving aliases, locals, COMMON names
-/// and the existing missing-symbol diagnostics.
 pub fn symbol_order_sections(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
@@ -299,8 +279,6 @@ pub fn apply_call_graph_order(
     placements: &mut [&mut [Placement]],
     incremental: bool,
 ) -> Result<()> {
-    // Call-graph ordering. The objects of a profiled build carry the measured call counts in `.llvm.call-graph-profile`; a build without a
-    // profile can supply the same graph as text. Either way the hot chains are clustered and placed first, by the same pass the symbol ordering file uses.
     if relocatable || (scripted && plans.is_empty()) {
         return Ok(());
     }
@@ -317,19 +295,13 @@ pub fn apply_call_graph_order(
     if profile_work {
         let edges =
             collect_call_graph(diagnostics, files, resolution, object_profiles, text_edges, folded, placements)?;
-        // With every profiled section explicitly ranked, clustering cannot
-        // influence placement. A requested profile-order artifact still needs
-        // the original clustering and is written before prefix composition.
         let covered = !prefix.is_empty()
             && print_order.is_none()
             && edges.iter().all(|edge| prefix_set.contains(&edge.from) && prefix_set.contains(&edge.to));
         if !edges.is_empty() && !covered {
-            // Every edge can introduce at most two nodes. Validate that upper bound once; the interning closure can then construct compact
-            // IDs without a branch for each newly discovered section.
             if edges.len() > u32::MAX as usize / 2 {
                 return Err(bald_error::unsupported("call graph has too many edges for u32 node IDs"));
             }
-            // Compact node space: the graph names a few thousand sections out of a link's hundreds of thousands.
             let mut index: FxHashMap<InputSectionId, cgsort::NodeId> = FxHashMap::default();
             let mut nodes: Vec<InputSectionId> = Vec::new();
             let mut sizes: Vec<u64> = Vec::new();
@@ -391,23 +363,15 @@ pub fn apply_section_order(
     placements: &mut [&mut [Placement]],
     incremental: bool,
 ) {
-    // `--reverse-sections` / `--shuffle-sections`: deliberately disturb the order of input sections inside their output section, which is how
-    // a build finds code that depends on an order nothing promised. Runs before the link-order pass, whose sections have an order that IS
-    // promised and is re-derived after this; the constructor arrays are left alone for the same reason — their order is a contract, not an accident.
     let sort =
         matches!(section_order, bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment);
     if *section_order != bald_args_elf::SectionOrder::Input && !relocatable {
-        // A script's own descriptions took `--sort-section` when parsed.
         if scripted && sort {
         } else if scripted {
             diagnostics.warn(format_args!(
                 "--reverse-sections/--shuffle-sections: the script's order governs, leaving it alone"
             ));
         } else {
-            // Sections whose order is a contract, not an accident: the constructor arrays, the unwind table, and — the one that turns
-            // a shuffle into a crash rather than a finding — `.init` and `.fini`, which are not lists but a single function split across
-            // the crt files, prologue in one and epilogue in another. The `.ctors`/`.dtors` left unfolded are crtbegin's list head and
-            // crtend's terminator, which must stay first and last (as mold leaves them).
             let fixed = |name: &[u8]| {
                 matches!(
                     name,
@@ -445,7 +409,6 @@ pub fn apply_section_order(
                     &bald_args_elf::SectionOrder::Shuffle(seed) => {
                         shuffle(&mut list, seed, output_section);
                     }
-                    // Each rule moves only the sections it matches, among the places they hold.
                     bald_args_elf::SectionOrder::ShuffleMatching(rules) => {
                         for (glob, seed) in rules.iter() {
                             let (glob, seed) = (bald_symbol_pattern::Pattern::parse(glob), *seed);
@@ -468,7 +431,6 @@ pub fn apply_section_order(
                             }
                         }
                     }
-                    // Stable, so equal keys keep their input order.
                     bald_args_elf::SectionOrder::SortByName => list.sort_by(|a, b| {
                         let name = |(_, s): &(u64, InputSectionId)| {
                             let file = &files[s.file().index()];
@@ -518,33 +480,18 @@ pub fn apply_link_order(
     (incremental, lld, defer_mixed): (bool, bool, bool),
     addresses: Option<&[u64]>,
 ) -> Vec<LinkOrderTarget> {
-    // SHF_LINK_ORDER: the flag says this section's place in the output must follow the place of the section its sh_link names. That is how
-    // `-fpatchable-function-entry` keeps its table parallel to the functions it describes: entry i of the table belongs to function i of the text,
-    // and a consumer walks them together. bald's natural order — by file, then by section index — already agrees with the text in a plain link,
-    // but ICF, a script's SORT_BY_*, or anything else that moves text apart would break the correspondence silently, so the order is made explicit
-    // here. Every link without such a section skips the whole pass. A `-r` that gathers several files' tables into one output keeps them in step too.
     let mut link_order_targets: Vec<LinkOrderTarget> = Vec::new();
     if !link_order_inputs.is_empty() {
-        // ClickHouse's XRay tables are 550k sections: look their placements
-        // up in parallel, then group the compact result in order.
         let outputs: Vec<Option<OutputSectionId>> = link_order_inputs
             .par_iter()
             .map(|section| placements[section.file().index()][section.section().index()].out_sec.output_section())
             .collect();
         let mut by_out: FxHashMap<OutputSectionId, Vec<InputSectionId>> = FxHashMap::default();
         for (&section, output_section) in link_order_inputs.iter().zip(outputs) {
-            // None: dropped, or folded into another section.
             if let Some(output_section) = output_section {
                 by_out.entry(output_section).or_default().push(section);
             }
         }
-        // How many sections landed in each of those output sections in
-        // total: reordering is only safe if the link-order inputs are all of
-        // them, which is how a compiler emits these but not something to
-        // assume. One pass over the placements, and only for a link that has
-        // such a section at all.
-        // ClickHouse has millions of placements: count them per file in
-        // parallel, into a dense slot per watched output section.
         let mut outs: Vec<OutputSectionId> = by_out.keys().copied().collect();
         outs.sort_unstable();
         let mut slot = vec![u32::MAX; outsecs.len()];
@@ -573,8 +520,6 @@ pub fn apply_link_order(
                 },
             );
         let total: FxHashMap<OutputSectionId, usize> = outs.iter().copied().zip(counts).collect();
-        // A script's inputs take their offsets only when its plans replay,
-        // after this pass: until then a target's place is its plan position.
         let planned: FxHashMap<InputSectionId, u64> = (plans.iter())
             .flat_map(|plan| plan.items.iter().enumerate())
             .filter_map(|(at, item)| match item {
@@ -585,8 +530,6 @@ pub fn apply_link_order(
         for out_idx in outs {
             let mut contribs = by_out.remove(&out_idx).unwrap();
             if total[&out_idx] != contribs.len() {
-                // Mixed outputs are rare: keep the ordinary hot path's
-                // compact recorded list, and gather all pieces only here.
                 contribs = placements
                     .iter()
                     .enumerate()
@@ -598,9 +541,6 @@ pub fn apply_link_order(
                     })
                     .collect();
             }
-            // Where the section this one describes ended up. A target that
-            // was dropped sorts last, as ld leaves such an entry at the end
-            // rather than dropping the description with it.
             let target_of = |section: InputSectionId| -> Option<(OutputSectionId, u64)> {
                 let obj = &files[section.file().index()];
                 let header = &obj.sections[section.section().index()];
@@ -613,7 +553,6 @@ pub fn apply_link_order(
                 let offset = planned.get(&target).copied().unwrap_or(p.offset);
                 p.out_sec.output_section().map(|section| (section, offset))
             };
-            // Probe mixed tables before allocating and sorting their keys.
             if lld
                 && defer_mixed
                 && addresses.is_none()
@@ -638,8 +577,6 @@ pub fn apply_link_order(
                     continue;
                 }
             }
-            // Keys are unique (the section is last), so an unstable parallel
-            // sort of precomputed keys gives the same order.
             let mut keyed: Vec<_> = contribs
                 .par_iter()
                 .map(|&section| {
@@ -647,14 +584,9 @@ pub fn apply_link_order(
                     (target.is_none(), target.unwrap_or((OutputSectionId::from_u32(0), 0)), section)
                 })
                 .collect();
-            // GNU uses the first input target for sh_link; LLD uses the
-            // first sorted piece. Mixed targets also need final ordering.
             let mut targets = keyed.iter().filter(|key| !key.0).map(|key| key.1.0);
             let target_sec = targets.next();
             let mixed = target_sec.is_some_and(|first| targets.any(|t| t != first));
-            // ARM's unwind table is sorted by address once addresses are
-            // known (`bald_arm_exidx`), whatever its name: describing code
-            // in several output sections, it names the first, as lld does.
             const SHT_ARM_EXIDX: u32 = 0x7000_0001;
             let exidx = outsecs[out_idx].sh_type == SHT_ARM_EXIDX;
             if mixed && !exidx && addresses.is_none() {
@@ -684,7 +616,6 @@ pub fn apply_link_order(
             if let Some(target) = if lld { keyed.iter().find(|key| !key.0).map(|key| key.1.0) } else { target_sec } {
                 link_order_targets.push(LinkOrderTarget { section: out_idx, target });
             }
-            // Replay must see the same order within every script wildcard.
             if let Some(plan) = plans.iter_mut().find(|p| p.out_sec == out_idx) {
                 let ranks: FxHashMap<_, _> = keyed.iter().enumerate().map(|(rank, key)| (key.2, rank)).collect();
                 for group in &mut plan.order_groups {
@@ -701,7 +632,6 @@ pub fn apply_link_order(
                     }
                 }
             }
-            // `lay_out`, with each section's (cold) header read in parallel.
             let output_name = &outsecs[out_idx].name;
             let geometry: Vec<(u64, u64)> = keyed
                 .par_iter()
@@ -781,4 +711,76 @@ fn place_ranked(
         .collect();
     place_first(&orphans, files, deletions, placements, outsecs, incremental);
     Ok(())
+}
+
+/// Shuffle each unsorted wildcard before profile and symbol priorities are applied.
+pub fn shuffle_plans(files: &[FileRef], plans: &mut [ScriptSecPlan], order: &bald_args_elf::SectionOrder) {
+    for plan in plans {
+        for group in &plan.order_groups {
+            let bald_layout_script_types::ScriptOrderGroup::Unsorted(range) = group else { continue };
+            let positions: Vec<_> =
+                range.clone().filter(|&at| matches!(plan.items[at], ScriptItem::Input { .. })).collect();
+            let mut items: Vec<_> = positions.iter().map(|&at| plan.items[at].clone()).collect();
+            match order {
+                bald_args_elf::SectionOrder::Reverse => items.reverse(),
+                bald_args_elf::SectionOrder::Shuffle(seed) => shuffle(&mut items, *seed, plan.out_sec),
+                bald_args_elf::SectionOrder::ShuffleMatching(rules) => {
+                    for (pattern, seed) in rules.iter() {
+                        let pattern = bald_symbol_pattern::Pattern::parse(pattern);
+                        let positions: Vec<_> = items
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, item)| {
+                                let ScriptItem::Input { section, .. } = item else { return None };
+                                let file = files[section.file().index()];
+                                pattern
+                                    .matches(file.section_name(&file.sections[section.section().index()]))
+                                    .then_some(index)
+                            })
+                            .collect();
+                        let mut selected: Vec<_> = positions.iter().map(|&index| items[index].clone()).collect();
+                        if *seed == u64::MAX {
+                            selected.reverse();
+                        } else {
+                            shuffle(&mut selected, *seed, plan.out_sec);
+                        }
+                        for (index, item) in positions.into_iter().zip(selected) {
+                            items[index] = item;
+                        }
+                    }
+                }
+                bald_args_elf::SectionOrder::Input
+                | bald_args_elf::SectionOrder::SortByName
+                | bald_args_elf::SectionOrder::SortByAlignment => {}
+            }
+            for (index, item) in positions.into_iter().zip(items) {
+                plan.items[index] = item;
+            }
+        }
+    }
+}
+
+pub fn shuffle_before_ordering(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    files: &[FileRef],
+    (lld, relocatable, scripted, incremental): (bool, bool, bool, bool),
+    order: &bald_args_elf::SectionOrder,
+    deletions: &Deletions,
+    (outsecs, placements, plans): (&mut OutSecs, &mut [&mut [Placement]], &mut [ScriptSecPlan]),
+) -> bool {
+    let early = lld
+        && matches!(
+            order,
+            bald_args_elf::SectionOrder::Reverse
+                | bald_args_elf::SectionOrder::Shuffle(_)
+                | bald_args_elf::SectionOrder::ShuffleMatching(_)
+        );
+    if early && !relocatable {
+        if scripted {
+            shuffle_plans(files, plans, order);
+        } else {
+            apply_section_order(diagnostics, files, false, false, order, deletions, outsecs, placements, incremental);
+        }
+    }
+    early
 }

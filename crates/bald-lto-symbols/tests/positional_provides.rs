@@ -8,6 +8,7 @@ use bald_resolve_extract_types::expressions::{Plan, Provide};
 fn only_conditional_gnu_provide_names_retain_original_claimed_positions_and_binding_kinds() {
     let claim = ClaimedFile {
         handle: 0,
+        probed: false,
         plugin: 0,
         name: "lib.a(ir.o)",
         position: Place { index: 7, extracted: 2 },

@@ -122,3 +122,41 @@ pub fn got32_relaxable(bytes: &[u8], offset: u64) -> bool {
         .get(at..at + 2)
         .is_some_and(|instruction| instruction[0] == 0x8b && instruction[1] & 0xc0 == 0x80 && instruction[1] & 7 != 4)
 }
+
+/// GNU assembler-approved GOT32X instruction rewrite, shared by scan and apply.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Got32Use {
+    Slot,
+    Lea,
+    Immediate,
+    Call,
+    Jump,
+}
+#[inline]
+pub fn got32_use(bytes: &[u8], offset: u64, pic: bool, kind: u32) -> Got32Use {
+    let off = offset as usize;
+    let Some(start) = off.checked_sub(2) else { return Got32Use::Slot };
+    let Some(insn) = bytes.get(start..off) else { return Got32Use::Slot };
+    if off.checked_add(4).is_none_or(|end| end > bytes.len()) {
+        return Got32Use::Slot;
+    }
+    let (opcode, modrm) = (insn[0], insn[1]);
+    let based = modrm & 0xc0 == 0x80 && modrm & 7 != 4;
+    let absolute = modrm & 0xc7 == 5;
+    if !based && !absolute {
+        return Got32Use::Slot;
+    }
+    if kind == R_386_GOT32X {
+        if opcode == 0xff {
+            return match (modrm >> 3) & 7 {
+                2 => Got32Use::Call,
+                4 => Got32Use::Jump,
+                _ => Got32Use::Slot,
+            };
+        }
+        if !pic && matches!(opcode, 0x8b | 0x03 | 0x0b | 0x13 | 0x1b | 0x23 | 0x2b | 0x33 | 0x3b | 0x85) {
+            return Got32Use::Immediate;
+        }
+    }
+    if based && opcode == 0x8b { Got32Use::Lea } else { Got32Use::Slot }
+}

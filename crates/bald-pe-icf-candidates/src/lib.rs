@@ -13,9 +13,12 @@ pub fn eligible(object: &CoffObject<'_>, si: usize, role: &Option<Comdat<'_>>) -
     if role.is_none() || object.is_droppable_section(si) || chars & IMAGE_SCN_MEM_WRITE != 0 {
         return false;
     }
-    // /OPT:ICF permits function address equality. Other read-only data can have
-    // significant addresses, so only unwind metadata and vtables qualify here.
-    chars & IMAGE_SCN_MEM_EXECUTE != 0
+    true
+}
+
+/// Code, unwind metadata and vtables fold regardless of address significance in ICF All.
+pub fn ignores_significance(object: &CoffObject<'_>, si: usize, role: &Option<Comdat<'_>>) -> bool {
+    object.sections[si].characteristics & IMAGE_SCN_MEM_EXECUTE != 0
         || matches!(object.section_name_at(si), b".pdata" | b".xdata")
         || matches!(role, Some(Comdat::Leader { key, .. }) if key.starts_with(b"??_7") || key.starts_with(b"_ZTV"))
 }

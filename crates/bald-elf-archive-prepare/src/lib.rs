@@ -427,6 +427,11 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     })?;
     timer.phase("extract");
     let (start, count) = options.trace_inputs.unwrap_or((0, population.units().len()));
+    bald_elf_reports::symbol_trace::command_line(
+        options.trace_symbols,
+        options.roots.undefined.iter().map(|name| name.as_bytes()),
+        options.roots.ld_lld,
+    );
     bald_elf_reports::symbol_trace::report(
         &population.units()[start..start + count],
         &live[start..start + count],

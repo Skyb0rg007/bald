@@ -5,7 +5,6 @@ use super::{
 };
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
-    pub input_position: usize,
     /// The `-L` directories so far, which ld searches for named scripts.
     pub lib_dirs: &'state [std::path::PathBuf],
     pub diagnostics: &'state mut DiagnosticsState,
@@ -51,13 +50,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // ld.lld's -R is always an rpath.
         // GNU's `--just-symbols` is the same option code as `-R`, so a
         // directory operand is an rpath there too.
-        "-R" | "--just-symbols" => {
-            let rpath = state.common.lld && arg == "-R";
-            just_symbols_or_rpath(next(arg)?.to_string(), rpath, &mut state)
-        }
-        s if s.starts_with("--just-symbols=") => {
-            just_symbols_or_rpath(s["--just-symbols=".len()..].to_string(), false, &mut state)
-        }
         "--version-script" => load_version_script(
             &mut state.common.aux_files,
             (state.common.chroot.as_deref(), state.lib_dirs),
@@ -245,16 +237,4 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         _ => return Ok(false),
     }
     Ok(true)
-}
-
-/// GNU's stat rule for `-R`/`--just-symbols`: an existing file is read for
-/// its symbols, anything else is an rpath. ld.lld's `-R` is always an rpath.
-fn just_symbols_or_rpath(v: String, rpath: bool, state: &mut State<'_>) {
-    let root = state.common.chroot.as_deref();
-    if rpath || !state.common.lld && !bald_args_script::r_is_just_symbols(root, &v, &mut state.common.aux_hash) {
-        state.common.rpath.push(v);
-    } else {
-        state.elf_link.just_symbols.push(v);
-        state.elf_link.just_symbol_positions.push(state.input_position);
-    }
 }

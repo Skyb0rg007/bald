@@ -122,3 +122,17 @@ fn declared_command_area_may_have_unused_trailing_padding() {
         assert!(scan_archive_symbols("padded", &bytes).is_ok());
     }
 }
+
+#[test]
+fn zippered_minimum_versions_follow_the_requested_platform() {
+    let mut bytes = header(2, 48);
+    for (platform, version) in [(1u32, 13 << 16), (6, 14 << 16 | 2 << 8)] {
+        for word in [bald_macho_types::LC_BUILD_VERSION, 24, platform, version, 0, 0] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    let object = parse_bytes("zippered.o".into(), &bytes).unwrap();
+    assert_eq!(object.minimum_os(1).unwrap(), 13 << 16);
+    assert_eq!(object.minimum_os(6).unwrap(), 14 << 16 | 2 << 8);
+    assert_eq!(object.minimum_os(2).unwrap(), 0);
+}

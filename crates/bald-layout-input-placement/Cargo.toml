@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-decls = { path = "../bald-script-decls" }
+bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }

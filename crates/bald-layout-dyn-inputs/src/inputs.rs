@@ -357,13 +357,7 @@ pub fn collect(
     let data_zero = !scan_options.pie || scan_options.arch == bald_elf_types::Arch::Sparc64;
     if !scan_options.prepare.shared
         && !scan_options.prepare.lld_exports
-        && (x86
-            || data_zero
-                && !scan_options.arch.is_ppc64()
-                && !matches!(
-                    scan_options.arch,
-                    bald_elf_types::Arch::Ppc32 | bald_elf_types::Arch::Sh4 | bald_elf_types::Arch::Sh4Be
-                ))
+        && (x86 || data_zero && !scan_options.arch.is_ppc64() && scan_options.arch != bald_elf_types::Arch::Ppc32)
     {
         crate::weak::direct_zero(
             &mut import_order,

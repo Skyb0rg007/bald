@@ -14,7 +14,6 @@ pub fn sort(
     placements: &mut [&mut [Placement]],
     incremental: bool,
 ) {
-    // Binning observed a special GNU text group before requesting this pass.
     let Some(output) = outsecs.secs.iter().position(|section| section.name.as_ref() == b".text") else {
         return;
     };

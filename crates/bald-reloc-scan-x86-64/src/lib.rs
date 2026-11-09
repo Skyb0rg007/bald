@@ -1,4 +1,5 @@
 //! x86-64 relocation demand scanning.
+pub mod tls_models;
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
@@ -215,6 +216,16 @@ impl RelocScan for X86<'_> {
             match kind {
                 RK_DIRECT if local_relative(s.flags(), s.rtype()) => {}
                 RK_DIRECT
+                    if self.options.pie
+                        && s.rtype() == R_X86_64_PC32
+                        && s.flags() & GF_DYNAMIC != 0
+                        && nocopy_object_word(s.cx.common, global) =>
+                {
+                    out.has_pc_relative_imports = true;
+                    loader_site(out, s.shndx, s.index, global, ImportKind::AbsRef);
+                    out.import(global, ImportKind::TextWord);
+                }
+                RK_DIRECT
                     if !s.cx.common.lld
                         && (s.shared()
                             || loader_weak(s.cx, s.flags())
@@ -287,7 +298,15 @@ impl RelocScan for X86<'_> {
             }
             return Ok(0);
         }
-        if !s.shared() && matches!(s.rtype(), R_X86_64_TLSGD | R_X86_64_TLSLD) {
+        let shared_ie = s.shared()
+            && s.rtype() == R_X86_64_TLSGD
+            && self.options.initial_exec.is_some_and(|targets| {
+                targets.contains(&target_of(
+                    s.gidx(),
+                    InputSymbolId::new(s.cx.file, SymbolId::from_usize_unchecked(s.si())),
+                ))
+            });
+        if shared_ie || !s.shared() && matches!(s.rtype(), R_X86_64_TLSGD | R_X86_64_TLSLD) {
             // Only executable GD/LD rewrites consume the following call.
             // Keep their state and validation out of unrelated scan paths.
             return scan_tls_call(s.cx, s.rela, section, s.relas.get(s.index + 1).as_ref(), out);
@@ -362,6 +381,17 @@ fn record_interposable_import(
 ) -> Result<()> {
     match s.rtype {
         _ if local_relative(s.flags, s.rtype) => {}
+        R_X86_64_PC32
+            if s.cx.common.pic
+                && !s.shared()
+                && s.flags & GF_DYNAMIC != 0
+                && nocopy_object_word(s.cx.common, global) =>
+        {
+            out.has_pc_relative_imports = true;
+            out.absolute.push(site.expect("PC32 relocation has an input location"));
+            out.import(global, ImportKind::AbsRef);
+            out.import(global, ImportKind::TextWord);
+        }
         R_X86_64_PC32 | R_X86_64_PC64
             if !s.cx.common.lld
                 && (s.shared()
@@ -495,7 +525,7 @@ fn scan_tls_call(
     if !valid {
         bail!("{}: {} has no matching __tls_get_addr resolver relocation", s.cx.obj.name, rtype_name(s.rtype));
     }
-    if s.rtype == R_X86_64_TLSGD && s.interposable().is_some() {
+    if s.rtype == R_X86_64_TLSGD && (s.shared() || s.interposable().is_some()) {
         out.got.push(GotEntry::TpOff(s.got_target()));
     }
     Ok(1)
@@ -651,6 +681,7 @@ impl X86<'_> {
         let obj = s.cx.obj;
         let shared = s.shared();
         let interposable = s.interposable().is_some();
+        let initial_exec = self.options.initial_exec.is_some_and(|targets| targets.contains(&s.got_target()));
         match s.rtype {
             // An executable's load of a local thread-local's TP offset needs
             // no slot: the apply pass writes the constant into the rewritten
@@ -675,7 +706,7 @@ impl X86<'_> {
             | R_X86_64_CODE_4_GOTPC32_TLSDESC
             | R_X86_64_CODE_5_GOTPC32_TLSDESC
             | R_X86_64_CODE_6_GOTPC32_TLSDESC
-                if shared =>
+                if shared && !initial_exec =>
             {
                 out.got.push(GotEntry::TlsDesc(s.got_target()));
             }
@@ -693,13 +724,15 @@ impl X86<'_> {
                         symbol_name(obj, relocation)
                     );
                 }
-                if interposable {
+                if interposable || initial_exec {
                     out.got.push(GotEntry::TpOff(s.got_target()));
                 }
             }
             R_X86_64_TLSDESC_CALL => {
                 let offset = relocation.r_offset as usize;
-                if !shared && (offset + 2 > section.bytes.len() || section.bytes[offset..offset + 2] != [0xff, 0x10]) {
+                if (!shared || initial_exec)
+                    && (offset + 2 > section.bytes.len() || section.bytes[offset..offset + 2] != [0xff, 0x10])
+                {
                     bail!("{}: unrecognized TLSDESC call (expected `call *(%rax)`)", obj.name);
                 }
             }
@@ -783,7 +816,8 @@ impl X86<'_> {
                     GotUse::Slot
                 };
                 if form == GotUse::Slot
-                    || form == GotUse::RelaxAluToImmediate && (self.options.pie || s.shared())
+                    || matches!(form, GotUse::RelaxAluToImmediate | GotUse::RelaxAlu32ToImmediate)
+                        && (self.options.pie || s.shared())
                     || (self.options.keep_slots && self.keeps_slot(s))
                 {
                     out.got.push(GotEntry::Addr(s.got_target()));

@@ -203,6 +203,14 @@ pub fn check<'link>(checks: PostLayoutChecks<'_, 'link>, layout: PostLayoutView<
     {
         diagnostics.warn(format_args!("creating a DT_TEXTREL in an output file"));
     }
+    if !post_layout.shared_objects.ld_lld
+        && layout.dynamic.is_some_and(|info| info.layout.dt_flags & bald_elf_types::DF_TEXTREL != 0)
+        && layout.map.full.is_some_and(|full| !full.synthetic.iplt.keys.is_empty())
+    {
+        diagnostics.warn(format_args!(
+            "GNU indirect functions with DT_TEXTREL may result in a segfault at runtime; recompile with -fPIE or -fPIC"
+        ));
+    }
     // ld.lld delivers no `.gnu.warning.SYM` messages.
     if !post_layout.shared_objects.ld_lld {
         report_link_warnings(

@@ -1,4 +1,5 @@
 //! Select archive IR before claiming and retain unclaimed native fat members.
+mod probes;
 use anyhow::Result;
 use bald_input_load::InputContext;
 use bald_input_types::RawInput;
@@ -57,6 +58,7 @@ pub fn select_archive_ir<'link>(
         return Ok((raw, None, Vec::new()));
     };
     let selection = selected.selection;
+    let probed = if roots.ld_lld { Default::default() } else { probes::members(&raw, &selection.live) };
     if report.0 {
         let history = bald_lto_extraction_history::History::capture(
             input_context.storage(),
@@ -113,7 +115,7 @@ pub fn select_archive_ir<'link>(
                 std::collections::hash_map::Entry::Occupied(_) => {}
             }
         }
-        if live || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
+        if live || probed.contains(&index) || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
             positions[index] = Some(kept.len());
             kept.push(unit);
             kept_selection.live.push(live);

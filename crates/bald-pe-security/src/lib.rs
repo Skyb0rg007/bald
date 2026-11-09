@@ -36,6 +36,7 @@ pub struct Security {
     pending: Vec<(Vec<u8>, u32)>,
     origins: [Option<(u32, u32, u32)>; 5],
 }
+mod counts;
 const SAFE_SEH: usize = 4;
 
 pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &PeOptions) -> Result<Security> {
@@ -179,23 +180,28 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                 .and_then(|v| v.checked_add(0x1000))
                 .context("CFG provisional address overflow")?;
         }
-        let symbols = bald_pe_image_layout::symbols::resolve(objects, opts, prepared)?;
-        let imports = bald_pe_image_layout::symbols::import_addresses(prepared);
-        let weak = prepared.local_weak.iter().enumerate().map(|(index, alias)| (alias.name, index)).collect();
-        let counts: Vec<usize> = tables
-            .iter()
-            .enumerate()
-            .map(|(kind, table)| {
-                let mut values: Vec<_> = table
-                    .entries
-                    .iter()
-                    .filter_map(|entry| target_rva(entry, kind, objects, prepared, &symbols, &weak, &imports))
-                    .collect();
-                values.sort_unstable();
-                values.dedup();
-                values.len()
-            })
-            .collect();
+        let counts = if let Some(counts) = counts::direct(objects, prepared, &tables) {
+            counts
+        } else {
+            let symbols = bald_pe_image_layout::symbols::resolve(objects, opts, prepared)?;
+            let imports = bald_pe_image_layout::symbols::import_addresses(prepared);
+            let weak = prepared.local_weak.iter().enumerate().map(|(index, alias)| (alias.name, index)).collect();
+            let counts: Vec<usize> = tables
+                .iter()
+                .enumerate()
+                .map(|(kind, table)| {
+                    let mut values: Vec<_> = table
+                        .entries
+                        .iter()
+                        .filter_map(|entry| target_rva(entry, kind, objects, prepared, &symbols, &weak, &imports))
+                        .collect();
+                    values.sort_unstable();
+                    values.dedup();
+                    values.len()
+                })
+                .collect();
+            counts
+        };
         for section in &mut prepared.outsecs {
             section.rva = 0;
         }

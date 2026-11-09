@@ -2,9 +2,6 @@
 use anyhow::{Result, ensure};
 use bald_aarch64_encoding::{patch_adr, patch_field};
 
-pub(super) const UNWIND: [u8; 8] = [0x1e, 0, 0x20, 8, 0xd2, 0xc9, 0x0d, 0xe4];
-// 120-byte function; packed epilogue uses the prologue unwind sequence:
-// save LR at sp+72, allocate 208 bytes, end. Volatile saves are in the body.
 pub(super) fn resolver() -> (Vec<u8>, usize, usize) {
     let words: [u32; 30] = [
         0xd10343ff, // sub sp,sp,#208

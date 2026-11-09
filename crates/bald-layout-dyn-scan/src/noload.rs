@@ -38,8 +38,6 @@ pub(super) fn filter_sites(
             ));
         }
         let mut retain = !last.unwrap().1;
-        // GNU ld's packing pass preserves base-relative NOLOAD sites. Such
-        // targets cannot carry in-place RELR addends and remain RELA records.
         if !retain && options.pack_relative_relocs {
             let relocation = &object.relas_for(section)?.at(site.relocation().index());
             let resolver = if options.arch.is_arm() && relocation.r_addend == 0 && !ifunc_exports.is_empty() {

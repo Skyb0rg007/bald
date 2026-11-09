@@ -137,6 +137,13 @@ pub fn discarded(name: &[u8], machine: u16) -> bool {
 }
 #[inline(always)]
 pub fn small_rank(name: &[u8], machine: u16, lld: bool, rank: u32) -> u32 {
+    if !lld && matches!(machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64) {
+        match name {
+            b".plt.got" => return 21 * 4 + 1,
+            b".plt.sec" => return 21 * 4 + 2,
+            _ => {}
+        }
+    }
     if !lld
         && rank == 34
         && ((name == b".toc" && machine != bald_elf_types::EM_PPC64)

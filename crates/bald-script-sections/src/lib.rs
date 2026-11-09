@@ -191,6 +191,8 @@ pub struct Fill {
 pub struct OutputSection {
     pub name: bald_script_name::Name,
     pub overwrite_orphan: bool,
+    /// GNU section-ordering fragment followed by its default input selector.
+    pub ordering_fragment: bool,
     /// This description takes input-selection precedence over SECTIONS.
     pub overwrite: bool,
     pub addr: Option<Expr>,
@@ -365,6 +367,7 @@ pub struct Sections {
     /// Shared GNU scripts provide their bounds instead of overriding definitions.
     pub default_bounds_provided: bool,
     has_output_addresses: bool,
+    has_ordering_fragments: bool,
     relro_commands: std::ops::Range<usize>,
     /// Private with everything derived from it below: mutation goes through
     /// [`Self::edit_commands`], which rebuilds them all.
@@ -406,6 +409,7 @@ impl Sections {
             type_observations: std::sync::OnceLock::new(),
             assignment_dependencies: std::sync::OnceLock::new(),
             has_output_addresses: false,
+            has_ordering_fragments: false,
             relro_commands: 0..0,
             has_deferred_types: false,
             default_precedes: false,
@@ -446,6 +450,7 @@ impl Sections {
         self.bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
         (self.index, self.file_sensitive, self.has_common) = spec_index(commands, self.match_source_order);
         let outputs = || commands.iter().filter_map(Command::output);
+        self.has_ordering_fragments = outputs().any(|os| os.ordering_fragment);
         self.constrained = outputs().any(|os| os.only_if_write.is_some());
         self.has_deferred_types = outputs().any(|os| os.type_expression.is_some());
         self.has_output_addresses =
@@ -544,7 +549,9 @@ impl Sections {
         flags: u64,
     ) -> Option<Place<'_>> {
         // Nothing in the script names anything like this section.
-        if self.bloom & name_bit(section) == 0 || self.default_precedes && !self.lld && default_input(section) {
+        if self.bloom & name_bit(section) == 0
+            || self.default_precedes && !self.lld && !self.has_ordering_fragments && default_input(section)
+        {
             return None;
         }
         let writable = flags & SHF_WRITE != 0;
@@ -553,6 +560,19 @@ impl Sections {
             let Some((spec, os)) = self.spec_at(at) else {
                 continue;
             };
+            if let Some(os) = os.filter(|os| os.ordering_fragment) {
+                let original =
+                    bald_layout_default_names::output_name(bald_layout_default_names::gnu_extra_output_name(section));
+                let target = os.name.as_bytes();
+                let fallback = os.body.last().and_then(SecCommand::input).is_some_and(|last| last.rank == spec.rank);
+                if (fallback && original != target)
+                    || (!fallback
+                        && bald_gnu_default_order::default_order(target, flags, 0)
+                            > bald_gnu_default_order::default_order(original, flags, 0))
+                {
+                    continue;
+                }
+            }
             // Until the link decides the description as a whole, each
             // section answers for itself.
             if let Some(os) = os
@@ -602,7 +622,7 @@ impl Sections {
         let file = file.into();
         if !self.constrained
             || self.bloom & name_bit(section) == 0
-            || self.default_precedes && !self.lld && default_input(section)
+            || self.default_precedes && !self.lld && !self.has_ordering_fragments && default_input(section)
         {
             return None;
         }

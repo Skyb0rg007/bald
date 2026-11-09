@@ -232,7 +232,7 @@ fn two_dll_link(t: &P) -> PathBuf {
 /// `deferred_merges` of `.ctors`/`.dtors` into `.rdata` in
 /// crates/bald-pe-write-link/src/lib.rs (`gnu_default_layout`).
 #[test]
-fn gnu_pe_constructor_lists_end_text() {
+fn gnu_pe_constructor_lists_follow_binutils_2_44_rdata() {
     if !mingw() {
         return;
     }
@@ -240,11 +240,12 @@ fn gnu_pe_constructor_lists_end_text() {
     gas(&t, "x86_64", "s", ".text\n.globl start\nstart: ret\n");
     gnu_link(&t, "x86_64", &["-e", "start", "-o", "s.exe", "s.o"]);
     let image = Image::read(&t.path("s.exe"));
-    assert!(image.section(".rdata").is_none(), "GNU keeps the lists in .text: {:?}", image.names());
-    let text = image.section(".text").unwrap();
-    assert_eq!(text.vsize, 0x30, "code, then __CTOR_LIST__ and __DTOR_LIST__ sentinels");
-    assert_eq!(image.word(text.rva + 0x10), u64::MAX, "__CTOR_LIST__ head");
-    assert_eq!(image.word(text.rva + 0x20), u64::MAX, "__DTOR_LIST__ head");
+    // GNU 2.44 moved the lists from the older .text layout to .rdata.
+    // Independently checked against x86_64-w64-mingw32-ld 2.44.
+    let data = image.section(".rdata").unwrap();
+    assert_eq!(data.vsize, 0x20, "__CTOR_LIST__ and __DTOR_LIST__ sentinels");
+    assert_eq!(image.word(data.rva), u64::MAX, "__CTOR_LIST__ head");
+    assert_eq!(image.word(data.rva + 0x10), u64::MAX, "__DTOR_LIST__ head");
 }
 
 /// Severity: wrong-output (misaligned import lookup table). GNU ld's
@@ -597,8 +598,8 @@ fn gnu_pe_crt_groups_follow_the_default_script() {
     gas(&t, "x86_64", "c", &source);
     gnu_link(&t, "x86_64", &["-e", "start", "-o", "c.exe", "c.o"]);
     let image = Image::read(&t.path("c.exe"));
-    let crt = image.section(".CRT").unwrap().rva;
-    let values: Vec<_> = (0..9).map(|index| image.word(crt + 8 * index)).collect();
+    assert!(image.section(".CRT").is_none(), "GNU 2.44 merges CRT groups into .rdata");
+    let values = markers(&image, ".rdata", 9);
     assert_eq!(values, [6, 5, 4, 3, 1, 8, 7, 2, 9]);
 }
 

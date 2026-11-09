@@ -17,12 +17,12 @@ pub fn collected_sections(
         let was = before[file_index].as_deref().unwrap_or(&[]);
         for (shndx, section) in object.sections.iter().enumerate() {
             if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) && !(gnu && section.sh_size == 0) {
-                writeln!(
-                    writer,
-                    "bald: removing unused section '{}' in file '{}'",
-                    String::from_utf8_lossy(object.section_name(section)),
-                    object.name
-                )?;
+                let name = String::from_utf8_lossy(object.section_name(section));
+                if gnu {
+                    writeln!(writer, "bald: removing unused section '{name}' in file '{}'", object.name)?;
+                } else {
+                    writeln!(writer, "removing unused section {}:({name})", object.name)?;
+                }
             }
         }
     }

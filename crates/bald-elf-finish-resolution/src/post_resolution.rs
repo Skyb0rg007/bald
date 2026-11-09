@@ -177,7 +177,7 @@ fn compute_icf(
         }
     }
     if options.print_sections {
-        report_icf(files, &folds);
+        report_icf(files, &folds, options.binding.lld);
     }
     for fold in &folds {
         let removed = fold.removed();
@@ -272,7 +272,7 @@ fn exported_sections(
     exported
 }
 
-fn report_icf(files: &[FileRef<'_>], folds: &[SectionFold]) {
+fn report_icf(files: &[FileRef<'_>], folds: &[SectionFold], lld: bool) {
     let mut by_representative: rustc_hash::FxHashMap<InputSectionId, Vec<InputSectionId>> =
         rustc_hash::FxHashMap::default();
     for fold in folds {
@@ -282,10 +282,11 @@ fn report_icf(files: &[FileRef<'_>], folds: &[SectionFold]) {
     let mut representatives = by_representative.into_iter().collect::<Vec<_>>();
     representatives.sort();
     for (representative, mut gone) in representatives {
-        println!("bald: selected section {}", describe(representative));
+        let prefix = if lld { "" } else { "bald: " };
+        println!("{prefix}selected section {}", describe(representative));
         gone.sort();
         for section in gone {
-            println!("bald:   removing identical section {}", describe(section));
+            println!("{prefix}  removing identical section {}", describe(section));
         }
     }
 }

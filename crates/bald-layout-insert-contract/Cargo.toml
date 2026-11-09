@@ -7,6 +7,7 @@ include.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-gnu-default-order = { path = "../bald-gnu-default-order" }
 rustc-hash.workspace = true
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 anyhow.workspace = true

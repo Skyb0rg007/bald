@@ -11,17 +11,7 @@ pub(super) fn aligned(
     roles: &[Vec<Option<Comdat<'_>>>],
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
 ) -> FxHashSet<InputSectionRef> {
-    let mut definitions = FxHashMap::default();
-    for (oi, object) in objects.iter().enumerate() {
-        for symbol in &object.symbols {
-            if symbol.section_number > 0 && symbol.storage_class == 2 {
-                let input = InputSectionRef::from_indices_unchecked(oi, symbol.section_number as usize - 1);
-                if !placements[oi][input.section().index()].dropped {
-                    definitions.entry(object.symbol_name(symbol)).or_insert((input, symbol.sym_type & 0x30 == 0x20));
-                }
-            }
-        }
-    }
+    let mut unresolved = FxHashMap::default();
     let mut result = FxHashSet::default();
     for (oi, object) in objects.iter().enumerate() {
         let cfg = object.symbols.iter().any(|s| object.symbol_name(s) == b"@feat.00" && s.value & 0x800 != 0);
@@ -55,7 +45,8 @@ pub(super) fn aligned(
                         symbol.sym_type & 0x30 == 0x20,
                     ))
                 } else {
-                    definitions.get(object.symbol_name(symbol)).copied()
+                    unresolved.entry(object.symbol_name(symbol)).and_modify(|old| *old |= explicit).or_insert(explicit);
+                    None
                 };
                 if let Some((target, function)) = target {
                     if (explicit || function) && !placements[target.object().index()][target.section().index()].dropped
@@ -76,6 +67,27 @@ pub(super) fn aligned(
                         continue;
                     }
                     mark(relocation.symbol.index(), false);
+                }
+            }
+        }
+    }
+    if !unresolved.is_empty() {
+        for (oi, object) in objects.iter().enumerate() {
+            for symbol in &object.symbols {
+                if symbol.section_number <= 0 || symbol.storage_class != 2 {
+                    continue;
+                }
+                let name = object.symbol_name(symbol);
+                let Some(&explicit) = unresolved.get(name) else {
+                    continue;
+                };
+                let target = InputSectionRef::from_indices_unchecked(oi, symbol.section_number as usize - 1);
+                if placements[oi][target.section().index()].dropped {
+                    continue;
+                }
+                unresolved.remove(name);
+                if explicit || symbol.sym_type & 0x30 == 0x20 {
+                    result.insert(folds.get(&target).copied().unwrap_or(target));
                 }
             }
         }

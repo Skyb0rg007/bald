@@ -555,6 +555,7 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
         as_needed,
     );
     let mut elf = elf;
+    bald_args_ordering_fragment::apply(&mut elf)?;
     elf.linking.lld_bracket_error = lld_bracket_error;
     elf.linking.lld_options = lld_options;
     if elf.linking.in_implib.is_some() && !elf.linking.cmse_implib {

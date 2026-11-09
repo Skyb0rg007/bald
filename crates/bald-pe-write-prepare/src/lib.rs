@@ -204,17 +204,15 @@ pub fn prepare_timed<'a>(
         bald_coff::validate_fail_if_mismatch(objects)?;
     }
     let (file_align, sect_align, arm64, mut thunk_size) = validate_options(objects, source_imports, opts.validation)?;
-    if opts.synthetics.function_pad_min != 0 {
-        let alignment = if opts.discovery.guard_cf {
-            16
-        } else if arm64 {
-            4
-        } else {
-            1
-        };
-        thunk_size =
-            bald_arithmetic::align_up_pow2(thunk_size + u64::from(opts.synthetics.function_pad_min), alignment);
-    }
+    let thunk_alignment = if !opts.gnu_ld && opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64 {
+        16
+    } else if arm64 {
+        4
+    } else {
+        1
+    };
+    thunk_size =
+        bald_arithmetic::align_up_pow2(thunk_size + u64::from(opts.synthetics.function_pad_min), thunk_alignment);
     let i386 = opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     // GC and safe ICF must see the same COFF targets as the export table, including decorated names that resolve through weak/alternate aliases.
     let export_requests =
@@ -341,7 +339,7 @@ pub fn prepare_timed<'a>(
         objects,
         source_imports,
         opts.synthetics,
-        thunk_size,
+        (thunk_size, opts.gnu_ld),
         &mut sections,
         (&imports, &exports),
         (force_unresolved || arm64 && !symbols.absolute_names.is_empty())

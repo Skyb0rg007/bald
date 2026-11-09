@@ -5,7 +5,6 @@ use bald_pe_comdat::{comdat_info, select_with_displaced};
 use bald_pe_section_gc::gc::{self, GcOptions};
 use bald_pe_section_icf::{IcfOptions, addrsig, icf};
 use bald_pe_section_plan::{CallGraphOptions, DefaultMerges, SectionPlan};
-use bald_pe_write_plan::IcfMode;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 const PARALLEL_COMDAT_MIN_SECTIONS: usize = 32 * 1024;
@@ -72,7 +71,7 @@ pub fn plan_with_security_timed<'a>(
     };
     phase("pe-gc");
     let folds = if icf.mode.enabled() {
-        let unique = (icf.mode == IcfMode::Safe).then(|| addrsig::keep_unique(objects, icf)).transpose()?;
+        let unique = addrsig::constraints(objects, &comdat_info, &comdat_kept, icf)?;
         let key = icf.reuse.map(|_| {
             bald_pe_section_reuse::key(objects, &comdat_info, &comdat_kept, unique.as_deref(), &icf.policy(), true)
         });

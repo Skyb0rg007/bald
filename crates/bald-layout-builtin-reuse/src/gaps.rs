@@ -45,13 +45,13 @@ pub fn layout(
                     continue;
                 }
                 if position > start && end.is_some_and(|end| section.addr.saturating_sub(end) >= input.page) {
-                    next.push(group(segment, start, position - 1));
+                    next.push(group(&input, start, position - 1));
                     start = position;
                     split = true;
                 }
                 end = Some(section.addr.saturating_add(section.size));
             }
-            next.push(group(segment, start, segment.last));
+            next.push(group(&input, start, segment.last));
         }
         if !split {
             return Ok(adjusted);
@@ -74,8 +74,9 @@ pub fn layout(
     }
     unreachable!()
 }
-fn group(original: &Segment, first: usize, last: usize) -> Segment {
-    Segment { first, last, flags: original.flags, vaddr: 0, paddr: 0, offset: 0, filesz: 0, memsz: 0, align: 0 }
+fn group(input: &BuiltinLayout<'_, '_>, first: usize, last: usize) -> Segment {
+    let flags = input.order[first..=last].iter().fold(0, |flags, id| flags | input.outsecs[*id].perm());
+    Segment { first, last, flags, vaddr: 0, paddr: 0, offset: 0, filesz: 0, memsz: 0, align: 0 }
 }
 fn once(input: &mut BuiltinLayout<'_, '_>, session: Option<&bald_relink_reuse::Session>) -> anyhow::Result<()> {
     super::layout(

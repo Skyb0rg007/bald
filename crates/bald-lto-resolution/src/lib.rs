@@ -246,6 +246,8 @@ impl<'a> NativeSymbols<'a> {
 /// One file the plugin claimed.
 pub struct ClaimedFile<'a> {
     pub handle: usize,
+    /// Claimed while probing COMMON, without publishing archive definitions.
+    pub probed: bool,
     pub plugin: usize,
     pub name: &'a str,
     /// The input's place in link order, on the same scale as native inputs.
@@ -364,6 +366,9 @@ fn settle(
         let symbol = &claimed[claim].symbols[index];
         let rank = ir_rank(symbol).unwrap_or(0);
         let native_wins = definition.is_some_and(|definition| {
+            if claimed[claim].probed {
+                return true;
+            }
             if (definition.rank == RANK_STRONG || definition.unique)
                 && rank == RANK_STRONG
                 && !options.allow_multiple_definitions
@@ -669,6 +674,7 @@ mod tests {
     fn resolve(kind: u8, native: Option<LazySym<'static>>) -> Result<c_int> {
         let claimed = [ClaimedFile {
             handle: 0,
+            probed: false,
             plugin: 0,
             name: "ir.o",
             position: Place::at(1),
@@ -686,6 +692,7 @@ mod tests {
     fn unique_history_preserves_ir_order_common_and_linker_overrides() {
         let mut claimed = [ClaimedFile {
             handle: 0,
+            probed: false,
             plugin: 0,
             name: "ir.o",
             position: Place::at(1),
@@ -720,6 +727,7 @@ mod tests {
         let claimed = [
             ClaimedFile {
                 handle: 0,
+                probed: false,
                 plugin: 0,
                 name: "weak-ir.o",
                 position: Place::at(0),
@@ -728,6 +736,7 @@ mod tests {
             },
             ClaimedFile {
                 handle: 1,
+                probed: false,
                 plugin: 0,
                 name: "common-ir.o",
                 position: Place::at(2),
@@ -747,6 +756,7 @@ mod tests {
     fn undefined_ir_symbol_reports_dynamic_resolution() {
         let claimed = [ClaimedFile {
             handle: 0,
+            probed: false,
             plugin: 0,
             name: "ir.o",
             position: Place::at(1),
@@ -779,6 +789,7 @@ mod tests {
     fn native_weak_references_keep_ir_definitions() {
         let claimed = [ClaimedFile {
             handle: 0,
+            probed: false,
             plugin: 0,
             name: "ir.o",
             position: Place::at(1),
@@ -795,6 +806,7 @@ mod tests {
     fn unloaded_archive_definitions_do_not_preempt_ir() {
         let claimed = [ClaimedFile {
             handle: 0,
+            probed: false,
             plugin: 0,
             name: "ir.o",
             position: Place::at(1),
@@ -814,6 +826,7 @@ mod tests {
         let claimed = [
             ClaimedFile {
                 handle: 0,
+                probed: false,
                 plugin: 0,
                 name: "a.o",
                 position: Place::at(0),
@@ -822,6 +835,7 @@ mod tests {
             },
             ClaimedFile {
                 handle: 1,
+                probed: false,
                 plugin: 0,
                 name: "b.o",
                 position: Place::at(1),
@@ -842,6 +856,7 @@ mod tests {
     fn equal_weak_definitions_go_to_the_earlier_input() {
         let claimed = [ClaimedFile {
             handle: 0,
+            probed: false,
             plugin: 0,
             name: "ir.o",
             position: Place::at(1),
@@ -866,6 +881,7 @@ mod tests {
         let claimed = [
             ClaimedFile {
                 handle: 0,
+                probed: false,
                 plugin: 0,
                 name: "lib.a(f0.o)",
                 position: member(1, 2),
@@ -874,6 +890,7 @@ mod tests {
             },
             ClaimedFile {
                 handle: 1,
+                probed: false,
                 plugin: 0,
                 name: "lib.a(f1.o)",
                 position: member(2, 1),
@@ -899,6 +916,7 @@ mod tests {
     fn linker_redefined_names_preempt_ir() {
         let claimed = [ClaimedFile {
             handle: 0,
+            probed: false,
             plugin: 0,
             name: "ir.o",
             position: Place::at(0),
@@ -915,6 +933,7 @@ mod tests {
     fn lld_explicit_exports_require_regular_visibility_but_default_exports_do_not() {
         let mut claimed = [ClaimedFile {
             handle: 0,
+            probed: false,
             plugin: 0,
             name: "ir.o",
             position: Place::at(0),
@@ -944,6 +963,7 @@ mod tests {
     fn excluded_archive_definitions_are_not_exported() {
         let mut claimed = [ClaimedFile {
             handle: 0,
+            probed: false,
             plugin: 0,
             name: "lib.a(x.o)",
             position: Place::at(0),

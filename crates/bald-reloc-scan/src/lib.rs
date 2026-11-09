@@ -473,6 +473,7 @@ pub struct X86ScanOptions<'a> {
     /// Targets a relaxed GOT load cannot reach from some site in an earlier
     /// layout (see bald-got-reach): they keep their slots, on AArch64 too.
     pub far_got: Option<&'a FxHashSet<GotTarget>>,
+    pub initial_exec: Option<&'a FxHashSet<GotTarget>>,
 }
 
 /// Whether a GOT-relative load of this target may become a PC-relative

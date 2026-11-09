@@ -164,6 +164,9 @@ pub fn write(
     let rewritten: rustc_hash::FxHashMap<String, String> =
         files.iter().map(|f| (bald_input_file_name::of_path(f).into_owned(), stored_path(f, &base))).collect();
 
+    seen.clear();
+    files.retain(|file| seen.insert(PathBuf::from(&rewritten[&*bald_input_file_name::of_path(file)])));
+
     // The command line, with every path that names one of those files
     // pointed at the copy in the tar. A `-L` directory is rewritten the same
     // way, so a `-l` still finds what the link found.

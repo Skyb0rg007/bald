@@ -342,6 +342,16 @@ impl<'a> SymbolPlan<'a> {
         for name in o.directive_values(b"include").filter(|name| !name.is_empty()) {
             push(Cow::Owned(name.to_vec()), false);
         }
+        if !gnu {
+            for name in o.directive_values(b"entry").filter(|name| !name.is_empty()) {
+                let name = if o.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 && !name.starts_with(b"?") {
+                    [b"_".as_slice(), name].concat()
+                } else {
+                    name.to_vec()
+                };
+                push(Cow::Owned(name), false);
+            }
+        }
         // A local `/EXPORT:public=target` is also a reachability root. This
         // is observable when `target` lives only in a static library:
         // link.exe/LLD extract that member even though no relocation

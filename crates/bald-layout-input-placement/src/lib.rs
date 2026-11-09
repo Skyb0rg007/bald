@@ -69,7 +69,13 @@ pub fn ordering_fragment_name<'a>(
     flags: u64,
 ) -> Option<&'a [u8]> {
     match fragment?.place(object.origin.source(object.name), name, flags)? {
-        Place::Into { name, .. } => Some(name),
+        Place::Into { name: target, .. } => {
+            let original = bald_layout_bin_names::orphan_output_name(object.name, name, false, false);
+            (bald_script_decls::default_script_section(target)
+                && bald_layout_insert_contract::default_order(target, flags, 0)
+                    <= bald_layout_insert_contract::default_order(original, flags, 0))
+            .then_some(target)
+        }
         Place::Discard => None,
     }
 }

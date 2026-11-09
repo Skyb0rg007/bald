@@ -454,7 +454,11 @@ pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
         return path.to_path_buf();
     };
     match sysroot {
-        Some(root) if !root.as_os_str().is_empty() => root.join(tail.trim_start_matches('/')),
+        Some(root) if !root.as_os_str().is_empty() && root != Path::new("/") => {
+            let mut joined = root.as_os_str().to_os_string();
+            joined.push(tail);
+            PathBuf::from(joined)
+        }
         // With no sysroot the marker is dropped: `=dir` is `dir`, and
         // `=/usr/lib` is `/usr/lib`.
         Some(_) | None => PathBuf::from(tail),

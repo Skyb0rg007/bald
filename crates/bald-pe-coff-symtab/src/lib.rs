@@ -123,11 +123,6 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
         count: 0,
         retain: (inputs.retain).map(|names| names.iter().map(Vec::as_slice).collect()),
     };
-    if inputs.symbols {
-        symbols(inputs, &mut table);
-    }
-    warnings.append(&mut table.warnings);
-    let Table { records, mut strings, count, .. } = table;
     let short_names = inputs.short_names.unwrap_or_else(|| {
         !inputs.discardable_long_names
             && !inputs.order.iter().any(|id| inputs.outsecs[id.index()].name.starts_with(b".debug"))
@@ -140,7 +135,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
                 && (!inputs.discardable_long_names || out.chars & IMAGE_SCN_MEM_DISCARDABLE != 0)
         })
         .collect();
-    if count == 0 && long_names.is_empty() {
+    if !inputs.symbols && long_names.is_empty() {
         return;
     }
     let pe = u32::from_le_bytes(file[0x3c..0x40].try_into().unwrap()) as usize;
@@ -155,12 +150,20 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
                 String::from_utf8_lossy(name)
             ));
         }
-        let field = long_section_name(strings.len());
+        let field = long_section_name(table.strings.len());
         let at = headers + k * 40;
         file[at..at + 8].fill(0);
         file[at..at + field.len()].copy_from_slice(&field);
-        strings.extend_from_slice(name);
-        strings.push(0);
+        table.strings.extend_from_slice(name);
+        table.strings.push(0);
+    }
+    if inputs.symbols {
+        symbols(inputs, &mut table);
+    }
+    warnings.append(&mut table.warnings);
+    let Table { records, mut strings, count, .. } = table;
+    if count == 0 && strings.len() == 4 {
+        return;
     }
     let size = strings.len() as u32;
     strings[..4].copy_from_slice(&size.to_le_bytes());

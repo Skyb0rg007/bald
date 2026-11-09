@@ -103,3 +103,10 @@ fn order_subtype_qualifiers_do_not_match_the_base_cpu() {
         );
     }
 }
+
+#[test]
+fn code_signing_defaults_and_explicit_overrides_remain_distinct() {
+    assert_eq!(parse(&[]).no_adhoc_codesign, None);
+    assert_eq!(parse(&["-no_adhoc_codesign", "-adhoc_codesign"]).no_adhoc_codesign, Some(false));
+    assert_eq!(parse(&["-adhoc_codesign", "-no_adhoc_codesign"]).no_adhoc_codesign, Some(true));
+}

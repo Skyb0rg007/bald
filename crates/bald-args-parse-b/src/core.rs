@@ -367,6 +367,10 @@ fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
 }
 fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state: &mut State<'_, '_>) -> Result<()> {
     let (link, lld) = (&mut *state.elf_link, state.common.lld);
+    if lld && value == "lrodata-after-bss" {
+        state.elf_layout.control.lrodata_after_bss = true;
+        return Ok(());
+    }
     if lld && state.optimization.memtag.z_keyword(value)? {
         return Ok(());
     }

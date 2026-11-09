@@ -26,14 +26,19 @@ fn assemble_for(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
     std::fs::write(&src, format!("{source}\n.section .note.GNU-stack,\"\",@progbits\n")).unwrap();
     let obj = dir.join(format!("{name}.o"));
-    let out = Command::new("llvm-mc")
-        .args(["-filetype=obj", "-triple", triple])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    // Older LLVM assemblers emit legacy GOT32 for calls and ALU forms;
+    // GNU as emits the GOT32X contract these GNU-relaxation tests exercise.
+    let mut command = if triple == "i386-linux-gnu" {
+        let mut command = Command::new("as");
+        command.arg("--32");
+        command
+    } else {
+        let mut command = Command::new("llvm-mc");
+        command.args(["-filetype=obj", "-triple", triple]);
+        command
+    };
+    let out = command.arg(&src).arg("-o").arg(&obj).output().unwrap();
+    assert!(out.status.success(), "assembler: {}", String::from_utf8_lossy(&out.stderr));
     obj
 }
 
@@ -193,6 +198,8 @@ fn a34_gnuopts_07_i386_got32x_call_and_jump_become_direct() {
         "a",
         ".globl _start\n_start: call *f@GOT(%ebx)\n jmp *f@GOT(%ebx)\n.globl f\nf: ret\n",
     );
+    let relocations = tool("llvm-readelf", &["-r", "-W"], &dir.join("a.o"));
+    assert_eq!(relocations.matches("R_386_GOT32X").count(), 2, "{relocations}");
     for mode in [&[][..], &["-pie"][..]] {
         let mut args = vec!["-m", "elf_i386"];
         args.extend_from_slice(mode);
@@ -225,6 +232,8 @@ fn a34_gnuopts_08_i386_non_pic_got32x_loads_become_immediates() {
         "a",
         ".globl _start\n_start: movl g@GOT(%ebx), %eax\n testl %eax, g@GOT(%ebx)\n addl g@GOT(%ebx), %eax\n ret\ng: ret\n",
     );
+    let relocations = tool("llvm-readelf", &["-r", "-W"], &dir.join("a.o"));
+    assert_eq!(relocations.matches("R_386_GOT32X").count(), 3, "{relocations}");
     linked(&dir, &["-m", "elf_i386", "a.o", "-o", "out"]);
     let insns = instruction_bytes(&dir.join("out"));
     assert!(insns[0].starts_with("c7 c0"), "mov: {insns:?}");
@@ -452,9 +461,12 @@ fn a34_gnuopts_17_shared_gd_relaxes_to_ie_when_ie_is_used() {
         "ie",
         ".globl g\ng: movq tv@gottpoff(%rip), %rax\n movq tv2@gottpoff(%rip), %rax\n ret\n.section .tdata,\"awT\",@progbits\n.globl tv, tv2\ntv: .long 1\ntv2: .long 2\n",
     );
-    linked(&dir, &["-shared", "gd.o", "ie.o", "libtga.so", "-o", "out"]);
-    let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("out"));
-    assert!(!relocs.contains("DTPMOD64") && !relocs.contains("TLSDESC"), "{relocs}");
+    for objects in [["gd.o", "ie.o"], ["ie.o", "gd.o"]] {
+        linked(&dir, &["-shared", objects[0], objects[1], "libtga.so", "-o", "out"]);
+        let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("out"));
+        assert!(!relocs.contains("DTPMOD64") && !relocs.contains("TLSDESC"), "{relocs}");
+        assert!(!relocs.contains("__tls_get_addr"), "{relocs}");
+    }
 }
 
 /// Severity: wrong-output (fragment symbols missing; sort ignored).

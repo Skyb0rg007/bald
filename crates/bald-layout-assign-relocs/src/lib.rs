@@ -376,7 +376,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 match gotpcrel_reach(
                                     kind,
                                     pic,
-                                    absolute,
+                                    absolute || !lld,
                                     (symbol, addend, (sec_addr + p.offset + r_offset) as i64),
                                     0,
                                 ) {
@@ -390,7 +390,10 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                         }
                                     }
                                     GotReach::Immediate => {
-                                        rtype = if kind == GotUse::RelaxMov32ToLea {
+                                        rtype = if matches!(
+                                            kind,
+                                            GotUse::RelaxMov32ToLea | GotUse::RelaxAlu32ToImmediate
+                                        ) {
                                             bald_elf_types::R_X86_64_32
                                         } else {
                                             bald_elf_types::R_X86_64_32S

@@ -42,6 +42,7 @@ fn image(versioned: bool) -> Vec<u8> {
 fn claim(kind: u8) -> ClaimedFile<'static> {
     ClaimedFile {
         handle: 0,
+        probed: false,
         plugin: 0,
         name: "ir.o",
         position: Place::at(0),

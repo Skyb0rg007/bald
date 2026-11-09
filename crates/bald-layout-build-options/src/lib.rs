@@ -381,6 +381,7 @@ where
             excluded_lto_symbols: opts.symbols.excluded_lto_symbols,
             dynamic_undefined_weak: opts.symbols.dynamic_undefined_weak,
             pie_loader: pie_loader(opts),
+            no_dynamic_linker: opts.dynamic.interp.is_empty(),
             pie: opts.image.pie,
             script: opts.script.sections,
             gc_sections: opts.sections.gc_sections,

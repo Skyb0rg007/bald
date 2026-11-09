@@ -287,7 +287,9 @@ pub fn retain_reachable_reusing<'a>(
     } else {
         &[]
     };
-    for name in fixed.into_iter().chain(collect_forced_symbols(objects)?).chain(personalities.iter().copied()) {
+    for name in
+        fixed.into_iter().chain(collect_forced_symbols(objects, options.gnu_ld)?).chain(personalities.iter().copied())
+    {
         if let Some(target) = bindings.resolve(name) {
             enqueue(target, &mut live, &mut work);
         }

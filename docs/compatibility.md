@@ -1197,10 +1197,12 @@ their own sections below.
   at ADDR; `.lbss` stays after `.bss`, as in GNU ld.
 - x86-64 medium/large-model data stays out of the small-model window, as in
   lld: `.lrodata` ends the read-only run ahead of the text, `.ldata` (in a
-  LOAD of its own) and `.lbss` follow `.bss`. Like lld 18 (without its later
-  `-z lrodata-after-bss`), a non-PIE whose `.lrodata` passes 2 GiB pushes
-  the text out of reach of 32-bit absolute relocations; GNU ld puts
-  `.lrodata` after `.bss` instead. When `-Ttext` (or `--section-start=.text`)
+  LOAD of its own) and `.lbss` follow `.bss`. In ld.lld mode, large code
+  (`.ltext`) precedes the small-model sections, and `-z lrodata-after-bss`
+  moves `.lrodata` after `.lbss` and before `.ldata`. Without that option,
+  a non-PIE whose `.lrodata` passes 2 GiB pushes the text out of reach of
+  32-bit absolute relocations; GNU ld puts `.lrodata` after `.bss` instead.
+  When `-Ttext` (or `--section-start=.text`)
   moves the text of the built-in layout, `.lrodata` follows `.bss` there too,
   as in GNU ld, rather than staying behind at the default image base (lld
   lays it out right after the moved `.text`). Generally, file contents after a NOBITS

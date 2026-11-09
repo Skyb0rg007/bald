@@ -66,7 +66,7 @@ int d2[1]; int u1(void){printf("d2=%d",d2[0]);return 0;}"#,
     }
 }
 #[test]
-fn gcc_ir_common_and_weak_definitions_remain_lazy_for_common() {
+fn gcc_ir_common_and_weak_probes_contribute_referenced_code() {
     if !elf_x86_64_host() {
         return;
     }
@@ -93,9 +93,9 @@ extern int d0[]; int u3(void) __attribute__((weak)); int main(){printf("%d %d\n"
                     if fat { &["-flto", "-ffat-lto-objects"] } else { &["-flto"] },
                 );
                 archive(&t, "lib.a", "member.o");
-                // GNU ld 2.44 leaves weak/COMMON archive definitions lazy;
-                // a plugin claim during the COMMON probe is not extraction.
-                run(&t, &["main.o", "common.o", "lib.a"], "0 -1\n");
+                // GNU ld 2.44 with the audited GCC 13 plugin compiles a
+                // COMMON probe without replacing native definitions.
+                run(&t, &["main.o", "common.o", "lib.a"], "0 3\n");
             }
         }
     }

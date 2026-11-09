@@ -103,7 +103,7 @@ fn relaxed(
         return GotUse::Slot;
     }
     let form = classify_gotpcrel_for(kind, section, offset, addend, executable, context.lld);
-    if form == GotUse::RelaxAluToImmediate
+    if matches!(form, GotUse::RelaxAluToImmediate | GotUse::RelaxAlu32ToImmediate)
         && bald_x86_got_relax::gotpcrel_reach(form, context.pie, target.absolute, (target.address as i64, addend, 0), 0)
             != bald_x86_got_relax::GotReach::Immediate
     {
@@ -198,12 +198,24 @@ pub fn apply(
         }
         R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX => {
             match relaxed(kind, section, offset, addend, target, executable, context) {
-                GotUse::RelaxMovToLea | GotUse::RelaxMov32ToLea => {
-                    *section.get_mut(at - 2).ok_or("bad GOT load")? = 0x8d;
-                    write32(section, at, pc32(sap)?)?;
+                form @ (GotUse::RelaxMovToLea | GotUse::RelaxMov32ToLea) => {
+                    if bald_x86_got_relax::gotpcrel_reach(
+                        form,
+                        context.pie,
+                        target.absolute || !context.lld,
+                        (s, addend, place),
+                        0,
+                    ) == bald_x86_got_relax::GotReach::Immediate
+                    {
+                        bald_x86_got_relax::rewrite_immediate(section, at, form, false);
+                        write32(section, at, s as u32)?;
+                    } else {
+                        *section.get_mut(at - 2).ok_or("bad GOT load")? = 0x8d;
+                        write32(section, at, pc32(sap)?)?;
+                    }
                 }
-                GotUse::RelaxAluToImmediate => {
-                    bald_x86_got_relax::rewrite_immediate(section, at, GotUse::RelaxAluToImmediate, false);
+                form @ (GotUse::RelaxAluToImmediate | GotUse::RelaxAlu32ToImmediate) => {
+                    bald_x86_got_relax::rewrite_immediate(section, at, form, false);
                     write32(section, at, s as u32)?;
                 }
                 GotUse::RelaxCallToDirect => {

@@ -421,6 +421,20 @@ pub fn finish_records<'link>(
     if !resolution.script_symbols.is_empty() {
         script_symbol_records(records, resolution, context);
     }
+    if !context.lld()
+        && let Some(dynamic) = &context.layout().synthetic.dyn_info
+    {
+        for (&id, &(kind, size)) in &dynamic.metadata.dynsym_undef_overrides {
+            if matches!(resolution.globals[id.index()].def, Definition::Section(_))
+                && let Some(record) = record_mut(records, id.index())
+            {
+                record.st_info = (record.st_info & 0xf0) | kind as u8;
+                if record.st_size == 0 {
+                    record.st_size = size;
+                }
+            }
+        }
+    }
     if !context.layout().synthetic.iplt.keys.is_empty() {
         canonical_ifunc_records(records, resolution, context);
     }

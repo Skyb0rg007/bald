@@ -1,0 +1,18 @@
+[package]
+name = "bald-args-ordering-fragment"
+version = "1.0.0"
+edition.workspace = true
+license.workspace = true
+include.workspace = true
+description.workspace = true
+[dependencies]
+anyhow.workspace = true
+bald-args-elf = { path = "../bald-args-elf" }
+bald-script-append = { path = "../bald-script-append" }
+bald-script-sections = { path = "../bald-script-sections" }
+bald-script-file-match = { path = "../bald-script-file-match" }
+bald-script-sort-kind = { path = "../bald-script-sort-kind" }
+bald-script-decls = { path = "../bald-script-decls" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+[lints]
+workspace = true

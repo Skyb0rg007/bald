@@ -33,7 +33,9 @@ use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::read32;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan_loongarch64::{REBASE_GOT_TO_ADDI, TlsDescForm, tlsdesc_form};
+use bald_reloc_scan_loongarch64::{
+    REBASE_GOT_TO_ADDI, TlsDescForm, got_load_low_index, pcrel_linktime_const, tlsdesc_form,
+};
 use bald_resolve_types::{Definition, Resolution};
 
 #[inline(always)]
@@ -286,7 +288,13 @@ pub fn apply_section<'link>(
         let (mapped, removed) = remapper.as_mut().map_or((site.r_offset, false), |r| r.remap_deleted(site.r_offset));
         let rebased = dels.and_then(|d| d.rebased(rela.r_offset));
         let off = mapped as usize;
-        let rebase_got = rebased == Some(REBASE_GOT_TO_ADDI);
+        let lld_got_low = (layout.lld
+            && rtype == R_LARCH_GOT_PC_HI20
+            && !interposable(sym)
+            && pcrel_linktime_const(layout.files, obj, file, resolution, None, sym))
+        .then(|| got_load_low_index(relas, i - 1, input))
+        .flatten();
+        let rebase_got = rebased == Some(REBASE_GOT_TO_ADDI) || lld_got_low.is_some();
         // Every field is at most 8 bytes: only near the end does its
         // width matter.
         if dst.len() < off.saturating_add(8)
@@ -482,11 +490,14 @@ pub fn apply_section<'link>(
             R_LARCH_PCALA64_HI12 => patch32(dst, off, |w| k12(w, highest12(sa, p.wrapping_sub(12)) as u64)),
             // A GOT load of a link-time-constant address, too far for
             // `pcaddi`: the load becomes an `addi.d` of the address itself.
-            R_LARCH_GOT_PC_HI20 if rebase_got && pcala_reaches(sa, p) => {
+            R_LARCH_GOT_PC_HI20 if rebase_got && (lld_got_low.is_some() || pcala_reaches(sa, p)) => {
+                if !pcala_reaches(sa, p) {
+                    return Err(err("is out of range"));
+                }
                 let r = rd(read32(dst, off));
                 patch32(dst, off, |w| j20(w, hi20(sa, p) as u64));
                 write32(dst, off + 4, k12(ADDI_D | (r << 5) | r, sa));
-                i += 3;
+                i = lld_got_low.map_or(i + 3, |low| low + 1);
             }
             R_LARCH_PCADD_HI20..=R_LARCH_TLS_DESC_PCADD_LO12 => {
                 // Relaxed load/call slots materialize the address. The low

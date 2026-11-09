@@ -251,6 +251,7 @@ dependencies = [
  "bald-args-implicit-directives",
  "bald-args-lto",
  "bald-args-native",
+ "bald-args-ordering-fragment",
  "bald-args-parse-a",
  "bald-args-parse-b",
  "bald-args-parse-c",
@@ -421,6 +422,20 @@ dependencies = [
  "anyhow",
  "bald-args-state",
  "bald-native-argv",
+]
+
+[[package]]
+name = "bald-args-ordering-fragment"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-script-append",
+ "bald-script-decls",
+ "bald-script-file-match",
+ "bald-script-sections",
+ "bald-script-sort-kind",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -3461,6 +3476,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-gnu-default-order"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-gnu-properties"
 version = "1.0.0"
 dependencies = [
@@ -6144,6 +6166,8 @@ dependencies = [
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-bin-names",
+ "bald-layout-insert-contract",
+ "bald-script-decls",
  "bald-script-sections",
 ]
 
@@ -6153,6 +6177,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-types",
+ "bald-gnu-default-order",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-script-decls",
@@ -7218,6 +7243,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-elf-reports",
+ "bald-elf-types",
  "bald-input-load",
  "bald-input-scan",
  "bald-input-types",
@@ -14819,6 +14845,7 @@ dependencies = [
  "bald-reloc-scan-loop",
  "bald-resolve-types",
  "bald-x86-got-relax",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -16076,8 +16103,10 @@ dependencies = [
 name = "bald-script-sections"
 version = "1.0.0"
 dependencies = [
+ "bald-gnu-default-order",
  "bald-id",
  "bald-input-origin",
+ "bald-layout-default-names",
  "bald-script-aliases",
  "bald-script-assignments",
  "bald-script-class-state",

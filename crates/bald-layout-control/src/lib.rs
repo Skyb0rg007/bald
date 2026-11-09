@@ -73,6 +73,9 @@ pub enum OrderToken {
 #[derive(Clone, Debug, Default)]
 pub struct LayoutControl {
     pub xosegment: bool,
+    pub gnu_rosegment: bool,
+    /// LLD's large readonly data follows BSS instead of the small-code window.
+    pub lrodata_after_bss: bool,
     /// Append the GNU built-in script's linker version to .comment.
     pub linker_version: bool,
     /// GNU NMAGIC retains default-script RELRO placement without a RELRO header.
@@ -141,7 +144,7 @@ impl LayoutControl {
     /// whose headers ride in its read-only segment (`--no-rosegment` lets
     /// them join the code, which `headers_apart` decides).
     pub fn headers_off_code(&self, arch: bald_elf_types::Arch) -> bool {
-        self.ld_lld || self.script_separate_code(arch)
+        self.ld_lld || !self.gnu_rosegment && self.script_separate_code(arch)
     }
 
     /// The alignment `--section-align` asks of an output section.
