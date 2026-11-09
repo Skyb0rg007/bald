@@ -442,18 +442,12 @@ pub fn prepare_link_expanded<'link>(
     // is cheap, while LTO units need the plugin/fallback materialization path.
     // LLD's exact version-name checks consider lazy definitions present,
     // without extracting their members or exporting the definitions.
+    let wanted = |name: &&[u8]| args.elf.dynamic.version_script.is_some() || provide_names.contains(name);
     let mut lazy_definitions: Vec<&[u8]> = if args.elf.linking.ld_lld && needs_lazy {
         use rayon::prelude::*;
         // Every member's lazy definitions, in input order, gathered in parallel.
-        let wanted = |name: &&[u8]| args.elf.dynamic.version_script.is_some() || provide_names.contains(name);
         raw.par_iter()
-            .filter_map(|unit| match unit {
-                input_types::RawInput::Member(member) => Some(member.syms),
-                input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
-                input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) | input_types::RawInput::Lto(_) => {
-                    None
-                }
-            })
+            .filter_map(lazy_unit_symbols)
             .flat_map_iter(|syms| (syms.iter()).filter_map(lazy_definition).filter(wanted))
             .collect()
     } else {
@@ -470,21 +464,19 @@ pub fn prepare_link_expanded<'link>(
     } else {
         use rayon::prelude::*;
         let spells_default = |name: &&[u8]| name.windows(2).any(|pair| pair == b"@@");
-        let wanted = |name: &&[u8]| args.elf.dynamic.version_script.is_some() || provide_names.contains(name);
-        let member_names = raw.par_iter().filter(|_| args.elf.linking.ld_lld).filter_map(|unit| match unit {
-            input_types::RawInput::Member(member)
-                if member.meta.len() == member.syms.len()
-                    && member
+        // A member whose summary proves its names hold no `@` is skipped.
+        let names_hold_at = |unit: &&input_types::RawInput<'_>| match unit {
+            input_types::RawInput::Member(member) => {
+                member.meta.len() != member.syms.len()
+                    || member
                         .meta
                         .first()
-                        .is_none_or(|row| row.flags & input_types::GsymMeta::MEMBER_NAMES_HOLD_AT == 0) =>
-            {
-                None
+                        .is_some_and(|row| row.flags & input_types::GsymMeta::MEMBER_NAMES_HOLD_AT != 0)
             }
-            input_types::RawInput::Member(member) => Some(member.syms),
-            input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
-            input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) | input_types::RawInput::Lto(_) => None,
-        });
+            input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) | input_types::RawInput::Lto(_) => true,
+        };
+        let member_names =
+            raw.par_iter().filter(|_| args.elf.linking.ld_lld).filter(names_hold_at).filter_map(lazy_unit_symbols);
         let mut names: Vec<&[u8]> = member_names
             .flat_map_iter(|syms| (syms.iter()).filter_map(lazy_definition))
             .filter(|name| wanted(name) && spells_default(name))
@@ -556,6 +548,15 @@ pub fn prepare_link_expanded<'link>(
         PreparedLink { needed, lto_definitions, lazy_definitions, lazy_default_versions, lld_symbol_names, ..prepared },
     )
     .and_then(|prepared| resume_output_preparation(prepared, args))
+}
+
+/// The lazy symbol summary of an archive member or a lazily loaded LTO unit.
+fn lazy_unit_symbols<'link>(unit: &input_types::RawInput<'link>) -> Option<&'link [input_types::LazySym<'link>]> {
+    match unit {
+        input_types::RawInput::Member(member) => Some(member.syms),
+        input_types::RawInput::Lto(unit) if unit.lazy => unit.syms,
+        input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) | input_types::RawInput::Lto(_) => None,
+    }
 }
 
 // Input mappings and archive parsing are complete; deferred output faults
