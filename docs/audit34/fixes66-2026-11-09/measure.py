@@ -65,6 +65,7 @@ for i in range(512):
     unwind_text += f'.section .text.f{i},"ax",@progbits\n.globl f{i}\n.type f{i},@function\nf{i}:\n.cfi_startproc\nmov ${i % 16}, %eax\nret\n.cfi_endproc\n.size f{i},.-f{i}\n'
 unwind_text += '.data\ntable:\n' + ''.join(f'.quad f{i}\n' for i in range(512))
 unwind = source('unwind', unwind_text, 'x86_64-linux-gnu')
+case('elf-cfi-partial-nonzero', 'ld', ['-r', unwind])
 case('elf-cfi-gnu', 'ld', [unwind, '--eh-frame-hdr'])
 case('elf-cfi-gc-gnu', 'ld', [unwind, '--eh-frame-hdr', '--gc-sections'])
 case('elf-cfi-lld', 'ld.lld', [unwind, '--eh-frame-hdr'])
@@ -175,7 +176,7 @@ for kind, assembly, script_text, mode in geometries:
     cases[name]['gnu_reference_layout'] = normalized_layout(reference)
     cases[name]['gnu_reference_version'] = run(['/usr/bin/ld', '--version']).stdout.decode().splitlines()[0]
 
-priority_controls = ['elf-symbols4000', 'geometry-ordering-fragment', 'elf-relr4000', 'elf-cfi-gnu', 'elf-cfi-gc-gnu', 'elf-cfi-lld', 'pe-coff-symtab1024']
+priority_controls = ['elf-cfi-partial-nonzero', 'elf-symbols4000', 'geometry-ordering-fragment', 'elf-relr4000', 'elf-cfi-gnu', 'elf-cfi-gc-gnu', 'elf-cfi-lld', 'pe-coff-symtab1024']
 cases = {name: cases[name] for name in priority_controls + [name for name in cases if name not in priority_controls]}
 
 baseline_receipt = json.loads((records / 'baseline-build-receipt.json').read_text())
@@ -185,10 +186,37 @@ if not prepare:
     bins['candidate'] = Path(sys.argv[2]).resolve()
     receipt = json.loads((records / 'candidate-build-receipt.json').read_text())
     assert receipt['candidate_build_status'] == 'ready'
+    def production_path(name):
+        return (name in {'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'}
+                or name.startswith('third-party/')
+                or '/src/' in name or name.endswith('/Cargo.toml') or name.endswith('/build.rs'))
+
+    def changed_production_paths(tree, commit=None):
+        scope = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates', 'third-party']
+        command = ['git', 'diff', '--name-only', '--no-renames', receipt['baseline_source']]
+        if commit:
+            command.append(commit)
+        names = subprocess.check_output([*command, '--', *scope], cwd=tree, text=True).splitlines()
+        if not commit:
+            names += subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '--', *scope],
+                                             cwd=tree, text=True).splitlines()
+        return {name for name in names if production_path(name)}
+
     def verify_snapshot():
-        tree = Path('/tmp/bald-audit34-baseline')
+        captured = set(receipt['production_file_sha256'])
+        main = Path('/workspace/bald')
+        expected = changed_production_paths(main, receipt['qualified_source_commit'])
+        assert captured == expected, ('receipt path set differs from qualified Git source',
+                                      sorted(expected - captured), sorted(captured - expected))
         for name, sha in receipt['production_file_sha256'].items():
-            assert digest(tree / name) == sha, ('candidate source changed', name)
+            data = subprocess.check_output(['git', 'show', receipt['qualified_source_commit'] + ':' + name], cwd=main)
+            assert hashlib.sha256(data).hexdigest() == sha, ('receipt differs from qualified Git source', name)
+        for tree in (Path('/tmp/bald-audit34-baseline'), main):
+            actual = changed_production_paths(tree)
+            assert actual == expected, ('production path set changed', str(tree),
+                                        sorted(actual - expected), sorted(expected - actual))
+            for name, sha in receipt['production_file_sha256'].items():
+                assert digest(tree / name) == sha, ('candidate source changed', str(tree), name)
     verify_snapshot()
 
 report = {'status': 'preparing' if prepare else 'measuring', 'baseline_source': '28416f0f90c4fc0ff61e7f4faead05b26cd50cf3',

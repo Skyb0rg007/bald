@@ -137,3 +137,17 @@ from the historical audit counts.
 
 Running total: **531 distinct bugs** across six rounds.
 
+
+
+## Confirmed 66-finding repair closeout — 2026-11-09
+
+Exactly 66 findings failed on baseline `28416f0f90`; all are repaired on
+frozen production `c172c4a513d8`. The original 36 audit suites pass 395 methods,
+with no failures, ignored methods or explicit skip notices. Six related
+FIXREGRESS3/SCRIPTDYN follow-ups were also repaired without enlarging that
+count; SYMVAL-01 is verification of an existing repair. The unselected GNU
+mixed-INSERT gap is not claimed fixed. Scoped clippy, formatting and source
+guards pass. All 28 performance controls pass the strict 1% instruction budget; the
+largest paired median increase is 0.878%.
+See [the functional record](fixes66-2026-11-09/validation.md) and
+[checks](fixes66-2026-11-09/checks.json) for exact boundaries and receipts.

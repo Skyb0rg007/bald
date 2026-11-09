@@ -1,51 +1,54 @@
-See [validation.md](validation.md) for the **66 confirmed repairs**, baseline failure witnesses, and functional qualification. This report covers the performance gate for the exact integrated source.
+See [validation.md](validation.md) for the **66 confirmed primary repairs**, baseline failure witnesses, and related collateral qualification. This performance report qualifies the exact integrated **c172** source; later unrelated upstream changes are outside this qualification.
 
-All **27 controls passed**. The largest paired median instruction increase was **+0.844877%** (`elf-script128`), below the unchanged strict 1% limit. Three alternating pairs (AB, BA, AB) produced 162 instrumented links. Each ordinary control requires identical bytes across all six outputs; all 23 passed. The four intentional geometry changes matched GNU ld 2.44 allocated section addresses, types, sizes, flags and alignment, plus named user symbol values, on every candidate invocation. File offsets are outside that declared semantic oracle.
+All **28 controls passed**. The largest paired median instruction increase was **+0.877823%** (`elf-script128`), below the unchanged strict 1% limit. The added GNU partial-link control with 512 nonzero FDEs passed at **+0.870482%**. Three alternating pairs (AB, BA, AB) produced 168 instrumented links. All 24 ordinary controls require identical bytes across all six outputs and passed. Four intentional geometry changes matched GNU ld 2.44 allocated section addresses, types, sizes, flags and alignment, plus named user symbol values, on every candidate invocation. File offsets are outside that declared semantic oracle.
 
-Baseline source: `28416f0f90c4fc0ff61e7f4faead05b26cd50cf3`. Qualified integrated source: `b788456d48d8fc4d2c1cf984febaa1bbda21feb8`. All 161 captured production-file digests match that Git commit, the scratch build tree, and main at measurement completion. The production manifest is `b81d99d6950145c09439b21ffc353367663b8585645453b8a73a5ae8b9ad5201`.
+Baseline source: `28416f0f90c4fc0ff61e7f4faead05b26cd50cf3`. Qualified integrated source: `c172c4a513d8f4347b90e0aea4ffab883aa10b2a`. Production manifest: `d9fe911ec4142b4c71a92b7ef7d1d438f891fd03acf6ecf2687309477d4b6259`. The harness verifies the **complete 175-path changed production set** against the qualified Git diff, main, and the scratch build tree before and after measurements, including untracked production paths. Every captured file digest also matches qualified Git/main/scratch. Negative checks confirm that an omitted receipt path and an unexpected new main path are rejected.
 
-Baseline binary SHA-256: `3d61d22b93abdcfbf0d0d944d15bb9175a99cf34168321f5172cb1804e58f718`. Candidate binary SHA-256: `461937fa474be82d2cbacedac81a42d370f38bfb13909d01603fd671be07d6a6`. Full compiler, profile, source and binary receipts are in [baseline-build-receipt.json](baseline-build-receipt.json), [candidate-build-receipt.json](candidate-build-receipt.json), and [performance.json](performance.json).
+Baseline binary SHA-256: `3d61d22b93abdcfbf0d0d944d15bb9175a99cf34168321f5172cb1804e58f718`. Candidate binary SHA-256: `dd3c75c329df65145acaf41acc60a341c00ad4dea6b5dea45ceffd37d5aa00ea`. Full compiler, profile, source and binary receipts: [baseline-build-receipt.json](baseline-build-receipt.json), [candidate-build-receipt.json](candidate-build-receipt.json), [performance.json](performance.json).
 
-Both binaries use default features, optimized `ci-test`, debug0, 16 codegen units, LTO off, and incremental compilation disabled. Baseline used two compiler jobs and candidate four; that changes build scheduling only. Measured links use one thread, `--no-fork`, and disabled caches except the two explicit warm controls. An extra unmeasured stats link proves null-link reuse separately from genuine ICF proof reuse: both arms reused 513 candidate groups after output deletion, with no null-link shortcut. Two further ordinary prelinks restore the measured argv after stats collection.
+Both binaries use default features, optimized `ci-test`, debug0, 16 codegen units, LTO off, and incremental compilation disabled. Baseline used two compiler jobs and candidate four; that changes build scheduling only. Measured links use one thread, `--no-fork`, and disabled caches except the two explicit warm controls. Unmeasured stats prove null-link reuse separately from genuine ICF proof reuse: both arms reused 513 candidate groups after output deletion, without a null-link shortcut. Two further ordinary prelinks restore measured argv after stats. Tools: Valgrind 3.24.0, clang 18.1.8, GNU ld 2.44.
 
 | Control | Paired median instruction change | Correctness |
 | --- | ---: | --- |
-| `elf-symbols4000` | -0.434003% | Identical bytes |
-| `geometry-ordering-fragment` | -5.566705% | GNU semantic oracle |
-| `elf-relr4000` | -2.036557% | Identical bytes |
-| `elf-cfi-gnu` | +0.452523% | Identical bytes |
-| `elf-cfi-gc-gnu` | +0.390323% | Identical bytes |
-| `elf-cfi-lld` | +0.314359% | Identical bytes |
-| `pe-coff-symtab1024` | +0.414398% | Identical bytes |
-| `elf-small` | +0.165348% | Identical bytes |
-| `elf-common64` | +0.003012% | Identical bytes |
-| `elf-common32` | +0.002214% | Identical bytes |
-| `elf-null-relink` | +0.130690% | Identical bytes |
-| `elf-icf-proof-reuse` | +0.147257% | Identical bytes |
-| `elf-script128` | +0.844877% | Identical bytes |
-| `elf-nocross4000` | +0.392628% | Identical bytes |
-| `elf32-gotoff4000` | +0.204020% | Identical bytes |
-| `elf-aarch64-tls1024` | +0.098269% | Identical bytes |
-| `pe-functions256` | -0.176831% | Identical bytes |
-| `pe-cfg256` | -0.147515% | Identical bytes |
-| `pe-commons512` | +0.588155% | Identical bytes |
-| `pe-arm64-short4000` | +0.172044% | Identical bytes |
-| `macho-got2000` | +0.076729% | Identical bytes |
-| `macho-objc-x64` | +0.503900% | Identical bytes |
-| `macho-objc-arm64` | +0.454489% | Identical bytes |
-| `elf-native-archive4096` | -0.327167% | Identical bytes |
-| `geometry-empty-positional` | +0.099511% | GNU semantic oracle |
-| `geometry-duplicate-text` | +0.049987% | GNU semantic oracle |
-| `geometry-removed-address` | +0.409238% | GNU semantic oracle |
+| `elf-cfi-partial-nonzero` | +0.870482% | Identical bytes |
+| `elf-symbols4000` | -0.410820% | Identical bytes |
+| `geometry-ordering-fragment` | -5.489014% | GNU semantic oracle |
+| `elf-relr4000` | -2.000082% | Identical bytes |
+| `elf-cfi-gnu` | +0.491871% | Identical bytes |
+| `elf-cfi-gc-gnu` | +0.416425% | Identical bytes |
+| `elf-cfi-lld` | +0.351456% | Identical bytes |
+| `pe-coff-symtab1024` | +0.464015% | Identical bytes |
+| `elf-small` | +0.241949% | Identical bytes |
+| `elf-common64` | +0.052757% | Identical bytes |
+| `elf-common32` | +0.052933% | Identical bytes |
+| `elf-null-relink` | +0.211948% | Identical bytes |
+| `elf-icf-proof-reuse` | +0.176671% | Identical bytes |
+| `elf-script128` | +0.877823% | Identical bytes |
+| `elf-nocross4000` | +0.324693% | Identical bytes |
+| `elf32-gotoff4000` | +0.248421% | Identical bytes |
+| `elf-aarch64-tls1024` | +0.153809% | Identical bytes |
+| `pe-functions256` | -0.156931% | Identical bytes |
+| `pe-cfg256` | -0.135524% | Identical bytes |
+| `pe-commons512` | +0.612208% | Identical bytes |
+| `pe-arm64-short4000` | +0.249333% | Identical bytes |
+| `macho-got2000` | +0.119882% | Identical bytes |
+| `macho-objc-x64` | +0.569900% | Identical bytes |
+| `macho-objc-arm64` | +0.584008% | Identical bytes |
+| `elf-native-archive4096` | -0.239271% | Identical bytes |
+| `geometry-empty-positional` | +0.177208% | GNU semantic oracle |
+| `geometry-duplicate-text` | +0.142329% | GNU semantic oracle |
+| `geometry-removed-address` | +0.488066% | GNU semantic oracle |
 
-These are targeted instruction-count controls on frozen fixtures, rather than elapsed-time or full scorecard measurements. The fixtures, one-thread policy, three pairs, strict threshold, and correctness oracles were retained through the final integrations. No rejected workload was removed. Historical rejected runs and the earlier accepted premerge snapshot are retained with explicit source boundaries; only `performance.json` qualifies the final integrated source.
+These are targeted instruction-count controls, rather than elapsed-time or full scorecard measurements. All original 27 fixtures, one-thread policy, three pairs, strict threshold, and correctness oracles were retained. The requested 28th control covers ordinary GNU partial links with dense nonzero CFI; zero-FDE correctness is separately tested. No rejected workload was removed.
 
-Later incoming DSOIN, FIXREGRESS3, LIBSEARCH, RELAX, SCRIPTDYN and SYMVAL audit families were preserved outside the selected 66 repairs. Their new failures are not counted as repaired here; the original 36-suite functional boundary is recorded in validation.md.
+Historical rejected runs and prior acceptances remain separate. The earlier d91 result still qualifies its exact 170-path snapshot, but main already had five additional production paths; its former full-main equality labels are corrected. The final c172 qualification includes all five additions and enforces complete path-set equality. The 50d and e1b partial-control rejections are also retained.
 
-Reproduce with the receipt-bound binaries and matching tools:
+The count remains 66 primary findings. Related cases from later suites were repaired and checked as collateral without increasing 66; separate unrelated newer findings remain outside scope. See validation.md for the exact functional boundary.
+
+Reproduce with receipt-bound binaries, the matching source snapshot, and tools:
 
 ```sh
-python3 measure.py /tmp/open100-baseline-bald /tmp/repairs66-candidate-b788-bald /tmp/repairs66-recheck
+python3 measure.py /tmp/open100-baseline-bald /tmp/repairs66-candidate-c172-bald /tmp/repairs66-recheck
 ```
 
-The [harness](measure.py) asserts both binary hashes, records all fixture input hashes (including the native archive), checks the candidate source manifest before and after measurements, and retains the unmeasured cache proof in the JSON report. Raw Callgrind files stay outside Git; compact counts and output hashes are retained here.
+The [harness](measure.py) asserts both binary hashes, records all fixture input hashes (including the native archive), checks complete source sets and hashes before and after measurements, and retains unmeasured cache proof in JSON. Raw Callgrind files stay outside Git; compact instruction counts and output hashes are retained here.
