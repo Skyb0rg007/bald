@@ -508,3 +508,58 @@ fn a34_minorarch_07_executable_own_tls_module_id_is_a_constant() {
         }
     }
 }
+
+impl Case {
+    /// The bytes of section `name`, from `llvm-readelf -x`.
+    fn section_bytes(&self, image: &str, name: &str) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for line in self.readelf(&["-x", name], image).lines() {
+            let Some(rest) = line.trim_start().strip_prefix("0x") else { continue };
+            for word in rest.split_whitespace().skip(1).take(4) {
+                if word.len() % 2 != 0 || !word.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    break;
+                }
+                bytes.extend((0..word.len()).step_by(2).map(|i| u8::from_str_radix(&word[i..i + 2], 16).unwrap()));
+            }
+        }
+        bytes
+    }
+}
+
+/// Severity: wrong-output (an unguarded call of a missing weak function
+/// hangs instead of faulting).
+///
+/// Reference: GNU ld 2.44 (bfd/elfnn-loongarch.c `loongarch_elf_relocate_section`,
+/// "A call to an undefined weak symbol is converted to 0") rewrites a call or
+/// tail call (`R_LARCH_B26`, `R_LARCH_CALL36`) to an undefined weak symbol
+/// that has no PLT entry into a jump to address 0: `bl w` → `jirl $ra,
+/// $zero, 0`, `b w` → `jirl $zero, $zero, 0`, and `call36`/`tail36` keep
+/// `pcaddu18i` but their `jirl` gets `$zero` as base. bald's GNU mode writes
+/// branch-to-self instead (`bl 0`, `b 0`, `jirl $ra, $ra, 0`), so a call the
+/// program forgot to guard with `if (w)` spins forever where GNU's output
+/// faults at address 0. Repro: `bl w; b w; call36 w; tail36 $t0, w` with
+/// `.weak w`, `ld --no-relax -o x x.o` (static or dynamic, non-PIE).
+/// Offending code: `crates/bald-output-apply-loongarch64/src/lib.rs`
+/// `apply_section` (the branch arm: "GNU leaves an unresolved weak branch at
+/// its site", `d = 0`).
+#[test]
+fn a34_minorarch_08_gnu_loongarch_call_of_undefined_weak_jumps_to_zero() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm(
+        "loongarch64-linux-gnu",
+        "weakcall",
+        ".text\n.globl _start\n_start:\n bl w\n b w\n pcaddu18i $ra, %call36(w)\n jirl $ra, $ra, 0\n\
+         pcaddu18i $t0, %call36(w)\n jr $t0\n.weak w\n",
+    );
+    case.link("ld", &["--no-relax", &obj, "-o", "weakcall.out"]);
+    let text = case.section_bytes("weakcall.out", ".text");
+    let words: Vec<u32> = text.chunks_exact(4).take(6).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect();
+    assert_eq!(
+        words,
+        [0x4c00_0001, 0x4c00_0000, 0x1e00_0001, 0x4c00_0001, 0x1e00_000c, 0x4c00_0000],
+        "GNU ld 2.44: jirl $ra,$zero,0; jr $zero; pcaddu18i $ra,0; jirl $ra,$zero,0; pcaddu18i $t0,0; jr $zero"
+    );
+}
