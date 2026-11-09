@@ -85,7 +85,10 @@ pub fn settle<'link>(
             bail!(".eh_frame_hdr entry overflow");
         }
         let count = if unwind::needed(&layout) { unwind::count(files, resolution, &layout)? } else { None };
-        let eh_fits = count.is_none_or(|n| n == layout.synthetic.eh.fde_count);
+        // A deduplicated LLD table reserves a row per FDE; fewer rows fit.
+        let reserved = layout.synthetic.eh.fde_count;
+        let unique = layout.target.lld && layout.synthetic.eh.table == bald_eh_frame_policy::Table::Unique;
+        let eh_fits = count.is_none_or(|n| n == reserved || unique && n < reserved);
         let plt_unwind = if let (Some(plan), Some(section)) = (&layout.synthetic.eh.generated, layout.synthetic.eh_sec)
         {
             let mut current = Some(plan.as_ref());

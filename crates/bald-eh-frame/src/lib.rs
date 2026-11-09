@@ -202,14 +202,12 @@ pub fn collect_with_policy<'link>(
         bald_eh_frame_convert::prepare(files, &mut eh)?;
     }
     if policy.lld && input.empty_target && eh.table != bald_eh_frame_policy::Table::Omit {
-        let aliased = aliased_fdes(files, resolution, placements, &eh)?;
-        if aliased != 0 {
-            // Guessing the recount right spares the relayout it would force;
-            // the settled layout still checks it.
-            eh.fde_count = eh.fde_count.saturating_sub(aliased);
-            eh.count_estimated = true;
-            eh.table = bald_eh_frame_policy::Table::Unique;
-        }
+        // An empty function starts where the next one does, and LLD writes
+        // one `.eh_frame_hdr` row per address. Reserve a row for every FDE:
+        // the writer drops the repeats and records the real count, so a
+        // settled layout fits whatever the addresses alias.
+        eh.count_estimated = true;
+        eh.table = bald_eh_frame_policy::Table::Unique;
     }
     Ok(eh)
 }
@@ -238,60 +236,6 @@ fn range_extent(data: &[u8], record: usize, pc_enc: u8, elf32: bool, big: bool) 
     }
 }
 
-/// FDEs whose function shares another FDE's address in an empty section's
-/// group, known from placements before addresses: with function sections an
-/// empty function (an unreachable body) starts where the next one does, and
-/// LLD's `.eh_frame_hdr` writes one row per address. Only links with such a
-/// section pay for this walk.
-fn aliased_fdes<'link>(
-    files: &[FileRef<'link>],
-    resolution: &Resolution<'link>,
-    placements: &[&'link mut [Placement]],
-    eh: &EhFrames,
-) -> Result<usize> {
-    use rayon::prelude::*;
-    // Each FDE's (output section, offset), and whether it describes an empty section.
-    let location = |frag: &Frag| -> Result<Option<((usize, u64), bool)>> {
-        let FragKind::Fde { pc_enc, .. } = frag.kind else {
-            return Ok(None);
-        };
-        let section = frag.section;
-        let obj = &files[section.file().index()];
-        if obj.elf32 {
-            return Ok(None);
-        }
-        let relas = obj.relas_for(section.section().index())?;
-        let at = u64::from(frag.in_off) + 8;
-        let Some(r) = (match relas.binary_search_by_key(&at, |r| r.r_offset) {
-            Ok(index) => relas.get(index),
-            Err(_) => relas.iter().find(|r| r.r_offset == at),
-        }) else {
-            return Ok(None);
-        };
-        let Some((target, value)) = bald_eh_frame_policy::section_target(files, resolution, section.file(), r.sym())
-        else {
-            return Ok(None);
-        };
-        let Some(placement) = placements[target.file().index()].get(target.section().index()) else {
-            return Ok(None);
-        };
-        let Some(output) = placement.out_sec.output_section() else {
-            return Ok(None);
-        };
-        let empty = files[target.file().index()].sections[target.section().index()].sh_size == 0
-            || empty_range(obj.section_bytes(section.section().index())?, frag.in_off as usize, pc_enc, false);
-        Ok(Some(((output.index(), placement.offset.wrapping_add(value).wrapping_add(r.r_addend as u64)), empty)))
-    };
-    let locations: Vec<Option<((usize, u64), bool)>> = eh.frags.par_iter().map(location).collect::<Result<_>>()?;
-    let empties: rustc_hash::FxHashSet<(usize, u64)> =
-        locations.par_iter().flatten().filter(|&&(_, empty)| empty).map(|&(key, _)| key).collect();
-    if empties.is_empty() {
-        return Ok(0);
-    }
-    // Every empty location is hit at least by its own FDE.
-    let hits = locations.par_iter().flatten().filter(|(key, _)| empties.contains(key)).count();
-    Ok(hits - empties.len())
-}
 /// The fragment list built in parallel: per-section counts, a serial plan
 /// over CIEs only, then each section's fragments into its own slice.
 fn collect_parallel<'link>(

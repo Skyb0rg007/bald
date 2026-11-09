@@ -791,6 +791,11 @@ pub fn write_eh_frame<'link>(
         .ok_or_else(|| missing(".eh_frame_hdr size overflows usize"))?;
     let h = usize::try_from(hdr.offset).map_err(|e| integer(e, ".eh_frame_hdr offset exceeds usize"))?;
     let header_end = h.checked_add(header_size).ok_or_else(|| missing(".eh_frame_hdr output range overflows usize"))?;
+    // Rows reserved for FDEs whose addresses repeat stay zero, past the count.
+    let reserved_end = usize::try_from(hdr.size).ok().and_then(|size| h.checked_add(size)).unwrap_or(header_end);
+    if let Some(tail) = out.get_mut(header_end..reserved_end) {
+        tail.fill(0);
+    }
     let header = out.get_mut(h..header_end).ok_or_else(|| missing(".eh_frame_hdr output range exceeds the image"))?;
     header[0] = 1;
     header[2] = 0x03; // DW_EH_PE_udata4
