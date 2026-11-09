@@ -211,3 +211,61 @@ fn a34_tlslayout_04_gnu_tls_module_base_is_the_static_block_end_in_executables()
     assert_eq!((tls[4], tls[5]), (0xc, 0x20));
     assert_eq!(symbol_value(&image, "_TLS_MODULE_BASE_"), 0x20, "GNU ld: the TLS block end");
 }
+
+fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
+    let src = dir.join(format!("{name}.s"));
+    std::fs::write(&src, source).unwrap();
+    let obj = dir.join(format!("{name}.o"));
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", triple])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    obj
+}
+
+/// Severity: wrong-output (low; a dead `.got` and its slot).
+/// Reference: an executable's initial-exec access to its own thread-local
+/// that the linker rewrites to local-exec needs no GOT slot: for
+/// `adrp x0, :gottprel:v; ldr x0, [x0, :gottprel_lo12:v]` GNU ld 2.44 and
+/// LLD 23 write `movz`/`movk` and create no `.got` at all; LLD 23 likewise
+/// for LoongArch's `pcalau12i %ie_pc_hi20` + `ld.d %ie_pc_lo12` (rewritten
+/// to `nop; li.w`).
+/// Repro: the sequences above against a local `.tdata` variable, static
+/// link: bald rewrites the instructions to local-exec too but still
+/// allocates the TP-offset slot, so the image carries a 16-byte AArch64
+/// `.got` (both personalities) and an 8-byte LoongArch `.got` (ld.lld).
+/// Offending function: crates/bald-reloc-scan-aarch64/src/lib.rs (the
+/// `R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19`
+/// arm demands `out.tp_offset(s)` even for the relaxable ADR_GOTTPREL_PAGE21
+/// / LD64_GOTTPREL_LO12_NC pair) and the LoongArch IE scan arm
+/// (crates/bald-reloc-scan-loongarch64/src/lib.rs).
+#[test]
+fn a34_tlslayout_05_relaxed_initial_exec_keeps_no_got_slot() {
+    let t = scratch("05");
+    llvm_mc(
+        &t,
+        "aarch64-linux-gnu",
+        "a",
+        ".text\n.globl _start\n_start:\n adrp x0, :gottprel:v\n ldr x0, [x0, :gottprel_lo12:v]\n ret\n\
+         .section .tdata,\"awT\",%progbits\nv: .xword 1\n",
+    );
+    llvm_mc(
+        &t,
+        "loongarch64-linux-gnu",
+        "l",
+        ".text\n.globl _start\n_start:\n pcalau12i $a0, %ie_pc_hi20(v)\n ld.d $a0, $a0, %ie_pc_lo12(v)\n ret\n\
+         .section .tdata,\"awT\",@progbits\nv: .quad 1\n",
+    );
+    let has_got = |image: &Path| readelf(&["-SW"], image).lines().any(|line| line.contains(" .got "));
+    for personality in ["ld", "ld.lld"] {
+        let out = format!("a.{personality}");
+        linked(&t, personality, &["a.o", "-o", &out]);
+        assert!(!has_got(&t.join(&out)), "{personality}: AArch64 relaxed IE leaves a .got (GNU ld/LLD: none)");
+    }
+    linked(&t, "ld.lld", &["l.o", "-o", "l.out"]);
+    assert!(!has_got(&t.join("l.out")), "ld.lld: LoongArch relaxed IE leaves a .got (LLD 23: none)");
+}
