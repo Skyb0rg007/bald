@@ -3,7 +3,8 @@
 //! input section it came from.
 
 use anyhow::Result;
-use bald_elf_arch_dynamic::r_relative;
+mod slots;
+use bald_elf_arch_dynamic::{r_irelative, r_relative};
 use bald_elf_types::{Arch, STT_SECTION};
 use bald_input_types::{FileId, FileRef, InputSymbolId, SymbolId};
 use bald_layout_placement::MERGE_SEC;
@@ -44,31 +45,43 @@ pub fn report(
             // The writer's own test: a SIZE site, and an i386 word naming an
             // IFUNC (R_386_IRELATIVE), take no RELATIVE record.
             let flags = &layout.relocations.global_flags;
-            if !bald_reloc::base_relative_site(
+            let relative = bald_reloc::base_relative_site(
                 object,
                 resolution,
                 (flags, Some(&layout.synthetic.iplt)),
                 target,
                 arch,
                 (relocation.rtype(), relocation.r_addend),
-            ) {
+            );
+            let ifunc = (!relative)
+                .then(|| bald_reloc::irelative_site(object, resolution, (flags, Some(&layout.synthetic.iplt)), target))
+                .flatten();
+            if !relative && ifunc.is_none() {
                 continue;
             }
             let symbol = &object.symbols[target.sym.index()];
             let symbol_section = object.sym_real_section(target.sym.index());
-            let value = match symbol_section {
-                Some(index)
-                    if symbol.sym_type() == STT_SECTION
-                        && layout.sections.placements[file_index][index.index()].out_sec == MERGE_SEC =>
-                {
-                    let merged = &layout.sections.placements[file_index][index.index()];
-                    layout.sections.merge[merged.merge_map().index()]
-                        .map_addr(&layout.sections.outsecs, symbol.st_value.wrapping_add(relocation.r_addend as u64))
-                        .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
+            let value = if let Some(ifunc) = ifunc {
+                let slot = layout.synthetic.iplt.slots[&ifunc];
+                layout.synthetic.iplt_resolvers[slot.index()].wrapping_add_signed(relocation.r_addend)
+            } else {
+                match symbol_section {
+                    Some(index)
+                        if symbol.sym_type() == STT_SECTION
+                            && layout.sections.placements[file_index][index.index()].out_sec == MERGE_SEC =>
+                    {
+                        let merged = &layout.sections.placements[file_index][index.index()];
+                        layout.sections.merge[merged.merge_map().index()]
+                            .map_addr(
+                                &layout.sections.outsecs,
+                                symbol.st_value.wrapping_add(relocation.r_addend as u64),
+                            )
+                            .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
+                    }
+                    _ => layout.symbols.values[file_index][target.sym.index()]
+                        .resolved_value()
+                        .wrapping_add(relocation.r_addend as u64),
                 }
-                _ => layout.symbols.values[file_index][target.sym.index()]
-                    .resolved_value()
-                    .wrapping_add(relocation.r_addend as u64),
             };
             let against = match symbol_section {
                 Some(index) if symbol.sym_type() == STT_SECTION => object.section_name(&object.sections[index.index()]),
@@ -79,7 +92,11 @@ pub fn report(
             let offset = output_section.addr
                 + placement.offset
                 + bald_layout_placement::legacy::offset(object, section, &output_section.name, relocation.r_offset)?;
-            let info = r_relative(arch);
+            let (name, info) = if ifunc.is_some() {
+                (if arch == Arch::X86_64 { "R_X86_64_IRELATIVE" } else { "R_386_IRELATIVE" }, r_irelative(arch))
+            } else {
+                (name, r_relative(arch))
+            };
             let addend = if arch.uses_rela() { format!(", addend: {value:#x}") } else { String::new() };
             lines.push(format!(
                 "{output}: {name} (offset: {offset:#x}, info: {info:#x}{addend}) against '{}' \
@@ -90,5 +107,6 @@ pub fn report(
             ));
         }
     }
+    slots::report(output, files, resolution, layout, &mut lines)?;
     Ok(lines)
 }

@@ -476,6 +476,8 @@ pub fn check_narrow_field(
 /// Policy used only by the x86-64 relocation scanner.
 #[derive(Clone, Copy)]
 pub struct X86ScanOptions<'a> {
+    /// GNU IFUNCs whose direct addresses bind to a PLT entry under symbolic binding.
+    pub symbolic_ifuncs: Option<&'a FxHashSet<GlobalId>>,
     pub has_interposable: bool,
     /// Publish locally settled weak references under -z dynamic-undefined-weak.
     pub publish_weak: bool,

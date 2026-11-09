@@ -619,6 +619,8 @@ pub fn scan_pre(
         bald_reloc_scan_ppc32::protected::mark(dsos, resolution, &mut gflags);
     }
     let eh = unsafe { bald_reloc_scan::EhInputs::new(files, placements) };
+    let symbolic_ifuncs = (has_ifuncs && opts.prepare.shared && !opts.prepare.lld_exports && opts.arch == Arch::X86_64)
+        .then(|| ifunc_binding::local_ifuncs(files, resolution, opts.prepare, &preemptible, &[]));
     let scan_context = ScanContext {
         memtag: opts.prepare.memtag,
         diagnostics: opts.prepare.diagnostics,
@@ -646,6 +648,7 @@ pub fn scan_pre(
             },
         },
         x86: X86ScanOptions {
+            symbolic_ifuncs: symbolic_ifuncs.as_ref(),
             has_interposable,
             publish_weak: opts.prepare.dynamic_undefined_weak == Some(true),
             has_absolute,

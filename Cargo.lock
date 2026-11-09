@@ -14324,11 +14324,14 @@ dependencies = [
  "anyhow",
  "bald-elf-arch-dynamic",
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]
