@@ -947,3 +947,34 @@ fn gnu_pe_auto_import_references_the_runtime_relocator() {
     assert_eq!(image.word(rdata), u64::from(text + 1), "the relocator reference opens .rdata");
     assert_eq!((image.u32(rdata + 8), image.u32(rdata + 12), image.u32(rdata + 16)), (0, 0, 1), "v2 list header");
 }
+
+/// Severity: wrong-output (header size, every file offset). LLD sizes the
+/// headers for the output sections that hold at least one chunk (empty or
+/// not) plus `.reloc` (`Writer::finalizeAddresses`, after
+/// `removeUnusedSections`, before `removeEmptySections`); bald's estimate
+/// is larger. Repro: GNU as object `start: ret`, `.data: .quad start`, and
+/// ten one-byte sections `.s1`..`.s10` -> `ld.lld -m i386pep -e start`
+/// (LLD 23): 15 output sections, SizeOfHeaders 0x400 (`.text` at file
+/// offset 0x400); bald: the same 15 sections but SizeOfHeaders 0x600, so
+/// every raw pointer moves by 0x200. lld-link on the same object (11
+/// extra sections, 14 output sections) shows it too: LLD 0x400, bald
+/// 0x600; LLD only reaches 0x600 at 17 counted sections. Offending code:
+/// `section_count`/`nsec_hint` in crates/bald-pe-image-layout/src/layout.rs
+/// (counts canonical output sections LLD never created, plus one).
+#[test]
+fn ld_lld_mingw_header_size_counts_lld_sections() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    let mut source = String::from(".text\n.globl start\nstart: ret\n.data\n.quad start\n");
+    for index in 1..=10 {
+        source.push_str(&format!(".section .s{index},\"dr\"\n.byte {index}\n"));
+    }
+    gas(&t, "x86_64", "h", &source);
+    ld_lld(&t, &["-e", "start", "-o", "h.exe", "h.o"]);
+    let image = Image::read(&t.path("h.exe"));
+    assert_eq!(image.sections.len(), 15);
+    let headers = u32_at(&image.bytes, image.optional() + 60);
+    assert_eq!(headers, 0x400, "SizeOfHeaders");
+}
