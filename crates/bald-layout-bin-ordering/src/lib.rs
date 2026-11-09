@@ -181,7 +181,7 @@ pub fn apply_symbol_order(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
     resolution: &Resolution,
-    dsos: &[bald_input_types::SharedObject<'_>],
+    dsos: &[bald_dynamic::SharedObject<'_>],
     relocatable: bool,
     scripted: bool,
     lld: bool,
@@ -221,7 +221,7 @@ pub fn symbol_order_sections(
     symbol_order: &[Vec<u8>],
     folded: &FxHashMap<InputSectionId, InputSectionId>,
     warn_missing: bool,
-    providers: (&[bald_input_types::SharedObject<'_>], &[&mut [Placement]]),
+    providers: (&[bald_dynamic::SharedObject<'_>], &[&mut [Placement]]),
 ) -> Vec<InputSectionId> {
     let mut rank: FxHashMap<&[u8], usize> = FxHashMap::default();
     for (at, name) in symbol_order.iter().enumerate().rev() {

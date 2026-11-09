@@ -7,6 +7,7 @@ license.workspace = true
 license-file.workspace = true
 description.workspace = true
 [dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }

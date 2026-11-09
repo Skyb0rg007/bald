@@ -1,5 +1,6 @@
 //! Classify symbols which a symbol ordering file cannot place.
-use bald_input_types::{FileRef, SharedObject};
+use bald_dynamic::SharedObject;
+use bald_input_types::FileRef;
 use bald_layout_placement::Placement;
 use bald_resolve_types::{Definition, Resolution};
 pub fn warn(

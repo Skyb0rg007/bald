@@ -5371,6 +5371,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-call-graph-sort",
  "bald-call-graph-types",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
@@ -16346,6 +16347,7 @@ name = "bald-symbol-order-warnings"
 version = "1.0.0"
 dependencies = [
  "bald-args-diagnostics",
+ "bald-dynamic",
  "bald-input-types",
  "bald-layout-placement",
  "bald-resolve-types",
