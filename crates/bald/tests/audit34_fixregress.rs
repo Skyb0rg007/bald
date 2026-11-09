@@ -583,27 +583,30 @@ fn gcc_lto_run(case: &Case, linker: &std::path::Path, tag: &str) -> Option<Strin
 /// program uses are dropped).
 ///
 /// Regression from commit fe6efce153 ("Keep weak and COMMON GCC IR
-/// archive probes lazy", the A34-LTO-01 repair). When GNU ld 2.44 probes a
-/// GCC IR archive member for a COMMON upgrade, liblto_plugin claims the
-/// member and it is compiled into the LTO output even though its weak or
-/// COMMON definition of the probed name does not replace the native
-/// COMMON: its constructor runs and its other definitions answer the
-/// program's references. Repro (C, gcc 13 + liblto_plugin): `main.o`
-/// `extern int d0[]; int u3(void) __attribute__((weak)); main: printf("%d
-/// %d", d0[0], u3 ? u3() : -1)`, `common.o` `-fcommon int d0[6];`, `lib.a`
-/// = `gcc -flto` `member.o` with `__attribute__((weak)) int d0[5] = {9};`
-/// (or `__attribute__((common)) int d0[5];`), `int u3(void){return 3;}`
-/// and a constructor printing `ctor member`; `gcc -flto main.o common.o
-/// lib.a`: GNU ld 2.44 (`/opt/bald-test/binutils-2.44/bin/ld`) prints
-/// `ctor member` / `0 3`; bald (before fe6efce153 too, per
-/// `audit29_common.rs`'s original expectation) now prints `0 -1`. The
-/// commit rewrote `audit29_common::gnu_gcc_ir_common_or_weak_probe_does_not_extract_the_member`
+/// archive probes lazy", the A34-LTO-01 repair), which reverted the GNU
+/// `PLUGIN_IR_DEFINITION` COMMON upgrade that commit 3388ca2ce9 ("Restore
+/// GCC IR COMMON upgrades ...") had restored four hours earlier. When GNU
+/// ld 2.44 probes a GCC IR archive member for a COMMON upgrade,
+/// liblto_plugin claims the member and it is compiled into the LTO output
+/// even though its weak or COMMON definition of the probed name does not
+/// replace the native COMMON: its constructor runs and its other
+/// definitions answer the program's references. Repro (C, gcc 13 +
+/// liblto_plugin): `main.o` `extern int d0[]; int u3(void)
+/// __attribute__((weak)); main: printf("%d %d", d0[0], u3 ? u3() : -1)`,
+/// `common.o` `-fcommon int d0[6];`, `lib.a` = `gcc -flto` `member.o` with
+/// `__attribute__((weak)) int d0[5] = {9};` (or `__attribute__((common))
+/// int d0[5];`), `int u3(void){return 3;}` and a constructor printing
+/// `ctor member`; `gcc -flto main.o common.o lib.a`: GNU ld 2.44
+/// (`/opt/bald-test/binutils-2.44/bin/ld`) prints `ctor member` / `0 3`;
+/// bald prints `0 -1`. fe6efce153 also rewrote
+/// `audit29_common::gnu_gcc_ir_common_or_weak_probe_does_not_extract_the_member`
 /// and `gnu_lto_common` to expect `0 -1`, but the former's own GNU ld 2.44
-/// reference check fails ("ctor member\n0 3\n"); A34-LTO-01's case (the
-/// member's strong `s0` must not override the object's weak `s0`) is about
-/// symbol precedence, not about dropping the member. The LLVMgold
-/// counterpart `audit14_gnuresolve::bitcode_weak_member_extracts_for_a_common_in_gnu_mode`
-/// fails the same way. Offending code:
+/// reference assertion fails ("ctor member\n0 3\n"). A34-LTO-01's case
+/// (the member's strong `s0` must not override the object's weak `s0`) is
+/// about symbol precedence, not about dropping the member's code. (The
+/// LLVMgold counterpart,
+/// `audit14_gnuresolve::bitcode_weak_member_extracts_for_a_common_in_gnu_mode`,
+/// was already failing before either commit.) Offending code:
 /// `crates/bald-resolve-lazy-table/src/lib.rs` `build_table` (`real` no
 /// longer set for GNU-order `PLUGIN_IR_DEFINITION`),
 /// `crates/bald-resolve-extract-chosen/src/lib.rs`,
