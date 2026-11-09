@@ -59,14 +59,13 @@ fn empty_header_carrier_converges_after_low_orphan_takes_headers() {
                         (false, None, true, arch.default_image_base()),
                     );
                     let initial_base = if arch == Arch::X86 { 0x8048000 } else { 0x400000 };
-                    let bytes = ehdr_size(arch) + (segments.len() as u64 + 2) * phdr_size(arch);
                     let apart = bald_layout_builtin_segments::headers_apart(
                         &segments,
                         &outputs,
                         &order,
                         (&starts, &control, true, true),
                         initial_base,
-                        (4096, bytes),
+                        4096,
                     ) && control.headers_off_code(arch);
                     let loads = bald_layout_segments::mapped_load_count(&segments, &outputs, &order, !apart);
                     let initial_count = loads as u64 + 2 + u64::from(apart);

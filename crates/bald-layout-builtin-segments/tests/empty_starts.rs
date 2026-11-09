@@ -185,3 +185,60 @@ fn readonly_noop_predicate_uses_the_first_real_successor_and_exact_policy() {
     let real_rodata = [output(b".rodata", 4, SHF_ALLOC), output(b".eh_frame", 4, SHF_ALLOC)];
     assert!(!empty_rodata_start_ignored(&real_rodata, &order, (Arch::X86_64, Magic::Normal, false)));
 }
+
+#[test]
+fn low_code_keeps_headers_separate_when_a_page_is_available_below_it() {
+    use bald_elf_types::{PF_R, PF_W, PF_X};
+    use bald_layout_builtin_segments::headers_apart;
+    use bald_layout_control::LayoutControl;
+    use bald_layout_placement::Segment;
+    let header_size = 64 + 5 * 56;
+    for (permissions, expected) in [
+        (PF_R, [false, false, false, false]),
+        (PF_R | PF_W, [false, false, false, false]),
+        (PF_R | PF_X, [false, true, true, true]),
+    ] {
+        let flags = SHF_ALLOC
+            | if permissions & PF_W != 0 { SHF_WRITE } else { 0 }
+            | if permissions & PF_X != 0 { SHF_EXECINSTR } else { 0 };
+        let outputs = [
+            output(b".note.x", 20, SHF_ALLOC),
+            output(b".text", 1, SHF_ALLOC | SHF_EXECINSTR),
+            output(b".foo", 4, flags),
+        ];
+        let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1), OutputSectionId::from_u32(2)];
+        let segments: Vec<_> = [PF_R, PF_R | PF_X, permissions]
+            .iter()
+            .enumerate()
+            .map(|(i, &flags)| Segment {
+                flags,
+                first: i,
+                last: i,
+                vaddr: 0,
+                paddr: 0,
+                offset: 0,
+                filesz: 0,
+                memsz: 0,
+                align: 0,
+            })
+            .collect();
+        for ((page, address), expected) in
+            [(0x200000, 0x7c00), (4096, 0x300000), (4096, 0x300000 + header_size - 1), (4096, 0x300000 + header_size)]
+                .into_iter()
+                .zip(expected)
+        {
+            assert_eq!(
+                headers_apart(
+                    &segments,
+                    &outputs,
+                    &order,
+                    (&[(".foo".into(), address)], &LayoutControl::default(), true, true),
+                    0x400000,
+                    page
+                ),
+                expected,
+                "permissions={permissions} page={page:#x} address={address:#x}",
+            );
+        }
+    }
+}

@@ -651,12 +651,6 @@ pub fn prepare<'link>(
     {
         extra_phdrs -= 1;
     }
-    let header_size_hint = if opts.section_start.is_empty() {
-        0
-    } else {
-        let loads = bald_layout_segments::mapped_load_count(&segments, &outsecs, &order, true);
-        ehdr_size(arch) + (loads as u64 + extra_phdrs) * phdr_size(arch)
-    };
     let headers_apart = script_plan.is_none()
         && ordered.is_none()
         && opts.magic == Magic::Normal
@@ -673,7 +667,7 @@ pub fn prepare<'link>(
                 opts.script.is_none_or(|script| script.default_precedes),
             ),
             base,
-            (page, header_size_hint),
+            page,
         );
     let phdr_counted = script_plan.is_none();
     let phnum = match (&script_plan, &ordered) {

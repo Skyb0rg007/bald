@@ -49,12 +49,10 @@ fn place(
         (false, false, false),
         (false, None, true, 0x400000),
     );
-    let fixed = 1 + u64::from(sections.iter().any(|s| s.flags & SHF_TLS != 0));
-    let header_size =
-        ehdr_size(arch) + (mapped_load_count(&segments, sections, &order, true) as u64 + fixed) * phdr_size(arch);
     let apart = magic == Magic::Normal
         && policy.headers_off_code(arch)
-        && headers_apart(&segments, sections, &order, (starts, &policy, true, true), 0x400000, (page, header_size));
+        && headers_apart(&segments, sections, &order, (starts, &policy, true, true), 0x400000, page);
+    let fixed = 1 + u64::from(sections.iter().any(|s| s.flags & SHF_TLS != 0));
     let phnum = mapped_load_count(&segments, sections, &order, magic == Magic::Normal && !apart) as u64
         + fixed
         + u64::from(apart);
