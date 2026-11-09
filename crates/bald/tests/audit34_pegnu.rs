@@ -753,3 +753,129 @@ fn gnu_auto_export_library_filter_is_gnus() {
     gnu_link(&t, "x86_64", &args);
     assert_eq!(Image::read(&t.path("x.dll")).export_names(), ["keep", "lib0", "lib1", "startup"]);
 }
+
+/// Severity: wrong-output (TLS template order); same root cause as
+/// `gnu_pe_crt_groups_follow_the_default_script` (A34-PEGNU-12): bald
+/// sorts `$` groups by name instead of following the default script, which
+/// for `.tls` is `KEEP (*(.tls$AAA)) KEEP (*(.tls)) KEEP (*(.tls$))
+/// KEEP (*(SORT(.tls$*))) KEEP (*(.tls$ZZZ))`. Repro: `.tls$ZZZ`, `.tls$B`,
+/// `.tls`, `.tls$AAA`, `.tls$A`, `.tls$`, `.tls$AA` holding 1..7 -> GNU
+/// `.tls` 4 3 6 5 7 2 1 (`.tls$AAA` first, so a `_tls_start` there opens
+/// the template); bald 3 6 5 7 4 2 1.
+#[test]
+fn gnu_pe_tls_aaa_opens_the_template() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    let mut source = String::from(".text\n.globl start\nstart: ret\n");
+    for (value, suffix) in ["$ZZZ", "$B", "", "$AAA", "$A", "$", "$AA"].iter().enumerate() {
+        source.push_str(&format!(".section .tls{suffix},\"dw\"\n.quad {}\n", value + 1));
+    }
+    gas(&t, "x86_64", "tls", &source);
+    gnu_link(&t, "x86_64", &["-e", "start", "-o", "t.exe", "tls.o"]);
+    let image = Image::read(&t.path("t.exe"));
+    let tls = image.section(".tls").unwrap().rva;
+    let values: Vec<_> = (0..7).map(|index| image.word(tls + 8 * index)).collect();
+    assert_eq!(values, [4, 3, 6, 5, 7, 2, 1]);
+}
+
+/// The small marker values (1..=`max`) stored as aligned words in
+/// `section`, in address order.
+fn markers(image: &Image, section: &str, max: u64) -> Vec<u64> {
+    let Some(section) = image.section(section) else {
+        return Vec::new();
+    };
+    (0..section.vsize / 8).map(|index| image.word(section.rva + 8 * index)).filter(|v| (1..=max).contains(v)).collect()
+}
+
+/// Severity: wrong-output (valid input rejected). GNU as gives a
+/// `.gnu.linkonce.*` section the COMDAT flag (selection ANY) even when no
+/// external symbol is defined in it; GNU ld treats it as link-once by name
+/// and links it, and LLD 23 (`ld.lld -m i386pep`) accepts it as well. Bald
+/// requires a COMDAT leader. Repro: `.section .gnu.linkonce.r.x,"dr";
+/// .quad 5` referenced from `.data` (`.quad .gnu.linkonce.r.x`),
+/// `x86_64-w64-mingw32-ld -e start` -> GNU links (the pointer reaches the
+/// 5); bald: "COMDAT section 4 has no external leader symbol". Offending
+/// code: crates/bald-pe-comdat/src/lib.rs (the leader `bail!`).
+#[test]
+fn gnu_linkonce_section_without_symbol_links() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(
+        &t,
+        "x86_64",
+        "lo",
+        ".text\n.globl start\nstart: ret\n.section .gnu.linkonce.r.x,\"dr\"\n.quad 5\n.data\n.quad .gnu.linkonce.r.x\n",
+    );
+    gnu_link(&t, "x86_64", &["-e", "start", "-o", "lo.exe", "lo.o"]);
+    let image = Image::read(&t.path("lo.exe"));
+    let base = if image.wide { u64_at(&image.bytes, image.optional() + 24) } else { 0 };
+    let pointer = image.word(image.section(".data").unwrap().rva);
+    assert_eq!(image.word(u32::try_from(pointer - base).unwrap()), 5);
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
+}
+
+/// Severity: wrong-output (layout). GNU ld's default script sorts only the
+/// `$` groups: `*(.text) *(SORT(.text$*)) *(.text.*)` keeps `.text.*`
+/// inputs (GCC's `.text.startup`, `.text.unlikely`, `-ffunction-sections`
+/// ELF-style names) in input order, and `.data` is `*(.data) *(.data2)
+/// *(SORT(.data$*)) KEEP(*(.jcr))`, so `.data2` precedes every `.data$`.
+/// Repro: `.text.foo` (1) then `.text.a` (2), `.data$a` (3) then `.data2`
+/// (4) -> GNU `.text` 1 2, `.data` 4 3; bald `.text` 2 1, `.data` 3 4 (each
+/// sorted by name key). Offending code: `gnu_placement` in
+/// crates/bald-pe-section-discovery/src/lib.rs (`(b".text", key())` and
+/// `(b".data", key())` name keys).
+#[test]
+fn gnu_pe_elf_style_text_and_data2_keep_script_order() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(
+        &t,
+        "x86_64",
+        "o",
+        ".text\n.globl start\nstart: ret\n.section .text.foo,\"xr\"\n.p2align 3\n.quad 1\n.section .text.a,\"xr\"\n\
+         .p2align 3\n.quad 2\n.section .data$a,\"dw\"\n.quad 3\n.section .data2,\"dw\"\n.quad 4\n",
+    );
+    gnu_link(&t, "x86_64", &["-e", "start", "-o", "o.exe", "o.o"]);
+    let image = Image::read(&t.path("o.exe"));
+    assert_eq!((markers(&image, ".text", 4), markers(&image, ".data", 4)), (vec![1, 2], vec![4, 3]));
+}
+
+/// Severity: wrong-output (layout, extra output sections). GNU ld's default
+/// script collects `KEEP (*(SORT_NONE(.init)))` first in `.text`, then
+/// `.text` ..., `*(.glue_7t) *(.glue_7)`, the constructor lists and
+/// `KEEP (*(SORT_NONE(.fini)))`; `.data` ends with
+/// `*(.data_cygwin_nocopy)`. Repro: `.init` (1), `.fini` (2), `.glue_7`
+/// (3), `.data_cygwin_nocopy` (4) -> GNU sections `.text .data .idata`,
+/// `.text` 1, code, 3, lists, 2 and `.data` 4; bald adds output sections
+/// `.init`, `.fini`, `.glue_7`, `.data_cy`. Offending code: `gnu_placement`
+/// in crates/bald-pe-section-discovery/src/lib.rs (no rule for these
+/// names).
+#[test]
+fn gnu_pe_init_fini_glue_and_nocopy_join_text_and_data() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(
+        &t,
+        "x86_64",
+        "o",
+        ".text\n.globl start\nstart: ret\n.section .init,\"xr\"\n.p2align 3\n.quad 1\n.section .fini,\"xr\"\n\
+         .p2align 3\n.quad 2\n.section .glue_7,\"xr\"\n.p2align 3\n.quad 3\n.section .data_cygwin_nocopy,\"dw\"\n\
+         .quad 4\n",
+    );
+    gnu_link(&t, "x86_64", &["-e", "start", "-o", "o.exe", "o.o"]);
+    let image = Image::read(&t.path("o.exe"));
+    let names: Vec<_> = image.names().into_iter().filter(|name| *name != ".idata" && *name != ".rdata").collect();
+    assert_eq!(names, [".text", ".data"]);
+    assert_eq!((markers(&image, ".text", 4), markers(&image, ".data", 4)), (vec![1, 3, 2], vec![4]));
+}
