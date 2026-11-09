@@ -60,3 +60,31 @@ impl Repeats {
         false
     }
 }
+
+/// A small Bloom filter over the addresses of a few names' states, to skip a
+/// hash lookup for each of the millions of references that miss them.
+pub struct AddressFilter([u64; 64]);
+
+impl AddressFilter {
+    pub fn new(addresses: impl Iterator<Item = usize>) -> Self {
+        let mut filter = Self([0; 64]);
+        for address in addresses {
+            let (word, bit) = Self::slot(address);
+            filter.0[word] |= bit;
+        }
+        filter
+    }
+
+    #[inline]
+    fn slot(address: usize) -> (usize, u64) {
+        // State pairs are two bytes apart.
+        ((address >> 1) & 63, 1 << ((address >> 7) & 63))
+    }
+
+    /// Whether `address` may be one of the filter's.
+    #[inline]
+    pub fn may_hold(&self, address: usize) -> bool {
+        let (word, bit) = Self::slot(address);
+        self.0[word] & bit != 0
+    }
+}

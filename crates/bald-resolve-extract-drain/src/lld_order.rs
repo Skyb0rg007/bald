@@ -46,6 +46,7 @@ where
         .filter(|event| event.reference)
         .map(|event| (std::ptr::from_ref(event.state) as usize, Binding::Unseen))
         .collect();
+    let bound = bald_resolve_extract_queue::repeats::AddressFilter::new(regular_bindings.keys().copied());
     // A repeat of a pending plain reference decides nothing (see `Repeats`),
     // unless a report reads its cause or a DSO's reference binds its name.
     let mut repeats = Repeats::new(chosen.lld_omit_member_causes, lazy.name_key_bound());
@@ -193,27 +194,19 @@ where
             && let Some((symbols, _, resolved)) = members(member)
         {
             for (symbol, entry) in symbols.iter().zip(resolved) {
-                if let Some(entry) = entry {
-                    match symbol {
-                        bald_input_types::LazySym::WeakUndef(_) => {
-                            if let Some(binding) =
-                                regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
-                                && *binding != Binding::RegularStrong
-                            {
-                                *binding = Binding::RegularWeak;
-                            }
-                        }
-                        bald_input_types::LazySym::StrongUndef(_) => {
-                            if let Some(binding) =
-                                regular_bindings.get_mut(&(std::ptr::from_ref(entry.state(lazy)) as usize))
-                            {
-                                *binding = Binding::RegularStrong;
-                            }
-                        }
-                        bald_input_types::LazySym::Def(_)
-                        | bald_input_types::LazySym::StrongDef(_)
-                        | bald_input_types::LazySym::Common(_) => {}
-                    }
+                // Few names are bound: most references miss the filter.
+                let Some(binding) = entry
+                    .map(|entry| std::ptr::from_ref(entry.state(lazy)) as usize)
+                    .filter(|&state| bound.may_hold(state))
+                    .and_then(|state| regular_bindings.get_mut(&state))
+                else {
+                    continue;
+                };
+                use bald_input_types::LazySym::{Common, Def, StrongDef, StrongUndef, WeakUndef};
+                match symbol {
+                    WeakUndef(_) if *binding != Binding::RegularStrong => *binding = Binding::RegularWeak,
+                    StrongUndef(_) => *binding = Binding::RegularStrong,
+                    WeakUndef(_) | Def(_) | StrongDef(_) | Common(_) => {}
                 }
             }
         }
