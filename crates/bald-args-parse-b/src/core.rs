@@ -384,10 +384,12 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
                 family,
                 bald_args_spelling::targets::Family::X86 | bald_args_spelling::targets::Family::X86_64
             ))
-        && (lld || name != "pauth-report")
+        && (lld || !matches!(name, "pauth-report" | "zicfiss" | "zicfiss-report" | "zicfilp-unlabeled-report"))
     {
         link.target_options.retain(|&item| item != name);
-        if !lld || !matches!(value, "gcs=implicit" | "zicfilp=implicit") && !value.ends_with("=none") {
+        if !lld
+            || !matches!(value, "gcs=implicit" | "zicfilp=implicit" | "zicfiss=implicit") && !value.ends_with("=none")
+        {
             link.target_options.push(name);
         }
     }

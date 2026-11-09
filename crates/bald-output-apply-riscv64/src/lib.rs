@@ -157,6 +157,7 @@ pub fn apply_section<'link, const BE: bool>(
     let pic = layout.shared || layout.pie;
     let lui_instead = |t: i64, p: i64| -> bool {
         rv64 && !pic
+            && !layout.lld
             && i32::try_from(t.wrapping_sub(p).wrapping_add(0x800)).is_err()
             && i32::try_from(t.wrapping_add(0x800)).is_ok()
     };
@@ -296,9 +297,17 @@ pub fn apply_section<'link, const BE: bool>(
         let p = (job.addr + mapped) as i64;
         let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
         let form = if layout.shared {
-            TlsDescForm::Descriptor(slot_of(rela.sym(), GotEntry::TlsDesc)?.wrapping_add(rela.r_addend).wrapping_sub(p))
+            TlsDescForm::Descriptor(
+                slot_of(rela.sym(), GotEntry::TlsDesc)?
+                    .wrapping_add(if layout.lld { rela.r_addend } else { 0 })
+                    .wrapping_sub(p),
+            )
         } else if layout.tls_loader_bound(obj, resolution, target) {
-            TlsDescForm::InitialExec(slot_of(rela.sym(), GotEntry::TpOff)?)
+            TlsDescForm::InitialExec(slot_of(rela.sym(), GotEntry::TpOff)?.wrapping_add(if layout.lld {
+                rela.r_addend
+            } else {
+                0
+            }))
         } else {
             TlsDescForm::LocalExec(tpoff(rela.sym(), rela.r_addend)?)
         };
@@ -484,6 +493,9 @@ pub fn apply_section<'link, const BE: bool>(
                 .get(rela.sym() as usize)
                 .filter(|_| obj.sym_real_section(rela.sym() as usize).is_some_and(|section| section.index() == shndx))
                 .ok_or_else(|| err("has no matching PCREL_HI20 in this section"))?;
+            if !layout.lld && rela.r_addend != 0 && label.sym_type() == bald_elf_types::STT_SECTION {
+                return Err(err("dangerous relocation: %pcrel_lo section symbol with an addend"));
+            }
             hi.get(label.st_value.wrapping_add(if layout.lld { rela.r_addend as u64 } else { 0 }))
                 .map(|value| value.wrapping_add(rela.r_addend))
                 .ok_or_else(|| err("has no matching PCREL_HI20"))

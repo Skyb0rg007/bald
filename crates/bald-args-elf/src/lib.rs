@@ -869,6 +869,9 @@ pub struct CetOptions {
     /// `-z gcs-report-dynamic=`: shared libraries lacking the GCS bit;
     /// `None` when not given.
     pub gcs_report_dynamic: Option<CetReport>,
+    pub zicfiss: Option<bool>,
+    pub zicfiss_report: CetReport,
+    pub zicfilp_report: CetReport,
     /// `-z ibt`: mark the output IBT-compatible whatever the inputs say.
     pub ibt: bool,
     /// `-z force-ibt`: `-z ibt`, warning about inputs that lack IBT unless

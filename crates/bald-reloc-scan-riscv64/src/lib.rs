@@ -19,7 +19,7 @@ use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult, absolute_global,
-    absolute_pc_error, check_narrow_field, pic_error, readonly_word_import,
+    absolute_pc_error, check_narrow_field, pic_error, readonly_word_import, target_is_absolute,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -281,6 +281,11 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
                 out.absolute_word(s);
                 if !shared && !*writable {
                     out.import_if(dso, readonly_word_import(s.cx.common));
+                    if PIC && s.cx.common.lld && dso.is_some() {
+                        // LLD binds this read-only word to the canonical address,
+                        // with no runtime relocation even in a PIE.
+                        let _ = out.absolute.pop();
+                    }
                 }
             }
             // GOT-relative address load: the code reads the symbol's
@@ -353,7 +358,8 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
                         )
                     });
                 if !deferred {
-                    out.absolute_field(s, PIC, rtype_name)?;
+                    let low = !s.cx.common.lld && matches!(rtype, R_RISCV_LO12_I | R_RISCV_LO12_S);
+                    out.absolute_field(s, PIC && !low, rtype_name)?;
                 }
             }
             R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16
@@ -526,7 +532,11 @@ fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela, files: &[
                 },
             ));
         }
-        (PIC && absolute_global(flags), flags & GF_DYNAMIC != 0 || gnu_ifunc_direct(cx, rela, files))
+        (
+            PIC && (absolute_global(flags)
+                || !cx.common.lld && target_is_absolute(cx.obj, cx.common.resolution, flags, Some(global), si)),
+            flags & GF_DYNAMIC != 0 || gnu_ifunc_direct(cx, rela, files),
+        )
     } else {
         (PIC && cx.obj.symbols.get(si).is_some_and(|symbol| symbol.is_abs()), false)
     };

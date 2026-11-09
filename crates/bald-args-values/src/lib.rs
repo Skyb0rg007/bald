@@ -253,6 +253,16 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
                 diagnostics.warn(format_args!("-z {s} ignored"));
             }
         }
+        "zicfiss=always" if lld => z.flags.cet.zicfiss = Some(true),
+        "zicfiss=never" if lld => z.flags.cet.zicfiss = Some(false),
+        "zicfiss=implicit" if lld => z.flags.cet.zicfiss = None,
+        s if lld && s.starts_with("zicfiss=") => return Err(msg(format!("unknown -z {s} value"))),
+        s if lld && s.starts_with("zicfiss-report") => {
+            z.flags.cet.zicfiss_report = feature_report(s, &s["zicfiss-report".len()..], false)?;
+        }
+        s if lld && s.starts_with("zicfilp-unlabeled-report") => {
+            z.flags.cet.zicfilp_report = feature_report(s, &s["zicfilp-unlabeled-report".len()..], false)?;
+        }
         "gcs=always" => z.flags.cet.gcs = Some(true),
         "gcs=never" => z.flags.cet.gcs = Some(false),
         "gcs=implicit" => z.flags.cet.gcs = None,
