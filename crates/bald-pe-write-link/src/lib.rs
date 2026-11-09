@@ -446,6 +446,7 @@ fn link_output<'a>(
             import_thunks: &import_addresses.thunks,
             range_thunks: &prepared.arm64_range_thunks,
             symbols: opts.coff_symbols,
+            tail_merge_strings: !prepared.gnu_ld,
             alias_publics: &symbols.alias_publics,
             referenced_only: !opts.gnu_symbols,
             discardable_long_names: !opts.gnu_symbols,

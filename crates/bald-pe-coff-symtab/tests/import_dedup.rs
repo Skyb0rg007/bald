@@ -55,6 +55,7 @@ fn resolved_import_is_written_at_its_first_input_name_once() {
         import_thunks: &thunks,
         range_thunks: &FxHashMap::default(),
         symbols: true,
+        tail_merge_strings: false,
         referenced_only: true,
         discardable_long_names: false,
         warn_long_names: false,

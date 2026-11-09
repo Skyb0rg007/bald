@@ -44,6 +44,8 @@ pub struct Inputs<'a> {
     pub range_thunks: &'a FxHashMap<RelocationSite, RangeThunk>,
     /// Whether to list symbols, or only hold long section names.
     pub symbols: bool,
+    /// LLVM COFF tables merge suffixes and order strings by reversed bytes.
+    pub tail_merge_strings: bool,
     /// lld-link's table: the linker's own symbols only where an input
     /// refers to them (it lists the symbols of its input files).
     pub referenced_only: bool,
@@ -142,7 +144,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     let coff = pe + 4;
     let optional = usize::from(u16::from_le_bytes([file[coff + 16], file[coff + 17]]));
     let headers = coff + 20 + optional;
-    for k in long_names {
+    for &k in &long_names {
         let name = &inputs.outsecs[inputs.order[k].index()].name;
         if inputs.warn_long_names {
             warnings.push(format!(
@@ -160,6 +162,24 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     if inputs.symbols {
         symbols(inputs, &mut table);
     }
+    if inputs.tail_merge_strings {
+        let (strings, offsets) = merge_strings(&table.strings);
+        for record in table.records.chunks_exact_mut(18) {
+            if record[..4] == [0; 4] {
+                let old = u32::from_le_bytes(record[4..8].try_into().unwrap());
+                record[4..8].copy_from_slice(&offsets[&old].to_le_bytes());
+            }
+        }
+        let mut old = 4u32;
+        for k in long_names {
+            let field = long_section_name(offsets[&old] as usize);
+            old += inputs.outsecs[inputs.order[k].index()].name.len() as u32 + 1;
+            let at = headers + k * 40;
+            file[at..at + 8].fill(0);
+            file[at..at + field.len()].copy_from_slice(&field);
+        }
+        table.strings = strings;
+    }
     warnings.append(&mut table.warnings);
     let Table { records, mut strings, count, .. } = table;
     if count == 0 && strings.len() == 4 {
@@ -172,6 +192,34 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     file[coff + 12..coff + 16].copy_from_slice(&count.to_le_bytes());
     file.extend_from_slice(&records);
     file.extend_from_slice(&strings);
+}
+
+// Adjacent names in descending reversed-byte order expose every suffix match.
+fn merge_strings(bytes: &[u8]) -> (Vec<u8>, FxHashMap<u32, u32>) {
+    let mut names = Vec::new();
+    let mut at = 4;
+    for name in bytes[4..].split(|&b| b == 0).filter(|name| !name.is_empty()) {
+        names.push((at as u32, name));
+        at += name.len() + 1;
+    }
+    names.sort_unstable_by(|a, b| b.1.iter().rev().cmp(a.1.iter().rev()));
+    let mut strings = vec![0; 4];
+    let mut offsets = FxHashMap::default();
+    let mut previous: &[u8] = &[];
+    let mut start = 0;
+    for (old, name) in names {
+        let offset = if previous.ends_with(name) {
+            start + previous.len() - name.len()
+        } else {
+            start = strings.len();
+            previous = name;
+            strings.extend_from_slice(name);
+            strings.push(0);
+            start
+        };
+        offsets.insert(old, offset as u32);
+    }
+    (strings, offsets)
 }
 
 // COFF reserves // followed by six base-64 digits for large string offsets.
@@ -687,6 +735,15 @@ fn sort_linker(rows: &mut [LinkerSymbol<'_>]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn suffix_strings_keep_each_original_offset() {
+        let bytes = b"\0\0\0\0abc_longname1\0c_longname1\0zzzzzzzzzzz\0aaaaaaaaaaaaa\0mainCRTStartup\0";
+        let (strings, offsets) = super::merge_strings(bytes);
+        assert_eq!(strings.len(), 59);
+        assert_eq!(&strings[4..16], b"zzzzzzzzzzz\0");
+        assert_eq!(offsets[&18], offsets[&4] + 2);
+    }
+
     use super::*;
 
     #[test]
@@ -802,6 +859,7 @@ mod tests {
                 import_thunks: &thunks,
                 range_thunks: &FxHashMap::default(),
                 symbols: true,
+                tail_merge_strings: false,
                 alias_publics: &[],
                 referenced_only: case == 9,
                 discardable_long_names: false,
@@ -903,6 +961,7 @@ mod tests {
             import_thunks: &FxHashMap::default(),
             range_thunks: &FxHashMap::default(),
             symbols: true,
+            tail_merge_strings: false,
             alias_publics: &[],
             referenced_only: false,
             discardable_long_names: false,

@@ -108,7 +108,7 @@ pub fn plan<'a>(
         }
     }
     // Every loaded code import keeps its thunk when section GC is disabled.
-    if !gc {
+    if !gc && !gnu_ld {
         for import in imports {
             if import.import_type == 0
                 && needed_seen.contains(import.name.as_slice())
