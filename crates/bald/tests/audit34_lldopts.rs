@@ -461,3 +461,58 @@ fn lld_nobits_relro_input_keeps_relro_after_text() {
     let at = |name: &str| sections.iter().find(|(n, _)| n == name).map(|(_, a)| *a).unwrap();
     assert!(at(".text") < at(".wx"), "writable code before .text: {sections:?}");
 }
+
+/// Severity: wrong-output (code moved between hot/cold output sections).
+/// Reference: LLD 23 folds identical sections only within one output
+/// section. Under `-z keep-text-section-prefix`, `.text.hot.a`, `.text.b`
+/// and `.text.unlikely.c` go to `.text.hot`, `.text` and `.text.unlikely`,
+/// so `--icf=all` keeps all three (without the option they share `.text`
+/// and fold).
+/// Repro: three identical functions in those sections, `ld.lld --icf=all
+/// -z keep-text-section-prefix t.o` → LLD: `a`, `b`, `c` at three addresses;
+/// bald folds `b` and `c` into `a` (in `.text.hot`).
+/// Offender: `bald-icf/src/lib.rs` (`separate_outputs` runs only with a
+/// script; the built-in layout's `-z keep-text-section-prefix` outputs are
+/// not told apart).
+#[test]
+fn lld_icf_keeps_text_prefix_outputs_apart() {
+    let dir = scratch("icfprefix");
+    assemble(
+        &dir,
+        "t",
+        ".globl _start\n_start: ret\n.section .text.hot.a,\"ax\"\n.globl a\na: mov $1, %eax\n ret\n\
+         .section .text.b,\"ax\"\n.globl b\nb: mov $1, %eax\n ret\n\
+         .section .text.unlikely.c,\"ax\"\n.globl c\nc: mov $1, %eax\n ret\n",
+    );
+    linked(&dir, &["--icf=all", "-z", "keep-text-section-prefix", "t.o", "-o", "t"]);
+    let names = section_names(&dir.join("t"));
+    for output in [".text.hot", ".text", ".text.unlikely"] {
+        assert!(names.iter().any(|name| name == output), "no {output}: {names:?}");
+    }
+    let symbols = symbols_by_address(&dir.join("t"));
+    for name in ["a", "b", "c"] {
+        assert!(symbols.iter().any(|symbol| symbol == name), "{name} was folded away: {symbols:?}");
+    }
+}
+
+/// Severity: wrong-output (TLS IE kept where LLD rewrites it to LE).
+/// Reference: LLD 23 (LoongArch) rewrites an executable's
+/// `pcalau12i`+`ld.d` initial-exec pair (`R_LARCH_TLS_IE_PC_HI20` /
+/// `_LO12`) against a local-exec-able thread-local to `lu12i.w`/`ori` (or
+/// `nop`+`ori`) in every case, `--no-relax` included: the TLS rewrite is
+/// not a relaxation LLD lets `--no-relax` turn off.
+/// Repro: `la.tls.ie $a0, tv` (llvm-mc `-mattr=+relax`), `ld.lld --no-relax
+/// t.o` → LLD `nop; ori $a0, $zero, 0`; bald `pcalau12i; ld.d` from a GOT
+/// slot (without `--no-relax` bald rewrites it like LLD).
+/// Offender: `bald-output-apply-loongarch64/src/lib.rs` (the
+/// `R_LARCH_TLS_IE_PC_HI20` rewrite arm requires `layout.x86_relax`).
+#[test]
+fn lld_loongarch_tls_ie_becomes_le_under_no_relax() {
+    let dir = scratch("larchie");
+    let source =
+        ".globl _start\n_start:\n la.tls.ie $a0, tv\n ret\n.section .tbss,\"awT\",@nobits\n.globl tv\ntv: .zero 8\n";
+    assemble_with(&dir, "loongarch64-linux-gnu", &["-mattr=+relax"], "t", source);
+    linked(&dir, &["--no-relax", "t.o", "-o", "t"]);
+    let text = tool("llvm-objdump", &["-d", "--no-show-raw-insn"], &dir.join("t"));
+    assert!(!text.contains("ld.d"), "IE GOT load kept under --no-relax:\n{text}");
+}

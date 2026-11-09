@@ -6,6 +6,7 @@ use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_rel_support::{OutSect, field_is_plain_integer, is_subtractor};
 use bald_macho_types::{ARM64_RELOC_ADDEND, RelocationInfo};
 use bald_ragged_table::RaggedTable;
+use rustc_hash::FxHashSet;
 
 use crate::reachability::Reachability;
 
@@ -15,6 +16,7 @@ pub(super) fn rewrite(
     arch: Arch,
     live: &Reachability,
     place: &MachoPlacements,
+    folded: &FxHashSet<AtomId>,
     out: &mut [OutSect],
     out_number: &[u32],
     symbol_map: &RaggedTable<Option<OutputSymbolId>>,
@@ -23,7 +25,8 @@ pub(super) fn rewrite(
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let atom = AtomId::from_indices_unchecked(object_index, section_index);
-            let Some(placement) = place.get(atom) else {
+            // A coalesced literal's representative carries the relocations.
+            let Some(placement) = place.get(atom).filter(|_| !folded.contains(&atom)) else {
                 continue;
             };
             for relocation in &section.relocs {
