@@ -275,3 +275,17 @@ pub fn anchor_metadata(name: &[u8], lld: bool, explicit: bool) -> Option<(u8, u8
         None
     }
 }
+
+/// Empty arrays share one cursor, so their end has no preceding byte to own.
+/// Suppress end-name bias only for missing or empty standard array sections.
+pub fn array_lookup_name<'a>(name: &'a [u8], sections: &[bald_layout_merge_types::OutputSection]) -> &'a [u8] {
+    if name.ends_with(b"_end")
+        && array_section(name).is_some_and(|array| {
+            sections.iter().find(|section| section.name.as_ref() == array).is_none_or(|section| section.size == 0)
+        })
+    {
+        b""
+    } else {
+        name
+    }
+}

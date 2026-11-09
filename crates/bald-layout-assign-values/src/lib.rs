@@ -12,6 +12,7 @@ use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::{GlobalPrep, missing_section};
 use bald_layout_assign_symbols::{PrefetchStage, discarded_special, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
+use bald_layout_symbol_range::array_lookup_name;
 use bald_layout_types::CopyRelocation;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_defsym::check_undefined_alias_target;
@@ -389,7 +390,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 .filter(|_| !self.symbols.script_syms.contains_key(name))
                 .or_else(|| {
                     self.section_of_value(bald_layout_symbol_range::lookup_address(
-                        name,
+                        array_lookup_name(name, &self.layout.sections.outsecs),
                         value,
                         self.prep.image_end,
                         self.prep.arch.word_size(),
