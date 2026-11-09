@@ -26,6 +26,16 @@ impl<'a> Routing<'a> {
         !self.sections.is_empty() || !self.segments.is_empty()
     }
 
+    /// Canonical built-in names must be grouped before layout as well.
+    #[inline]
+    pub fn automatic<'b>(&self, segment: &'b str, section: &'b str) -> (&'b str, &'b str) {
+        if segment != "__TEXT" && const_data(self.header.data_const, self.header.data_const_default, segment, section) {
+            ("__DATA_CONST", section)
+        } else {
+            (segment, section)
+        }
+    }
+
     /// A section rename overrides automatic classification; segment renames
     /// see the resulting name, including __DATA_CONST.
     pub fn input<'b>(&'b self, segment: &'b str, section: &'b str) -> (&'b str, &'b str) {
