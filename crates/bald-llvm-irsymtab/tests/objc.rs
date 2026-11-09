@@ -1,4 +1,4 @@
-use bald_llvm_irsymtab::bitstream::has_objc_category;
+use bald_llvm_irsymtab::bitstream::{has_objc_category, has_objc_or_swift};
 use bald_test_support_bitcode::Writer;
 
 fn record(body: &mut Writer, code: u64, values: &[u8]) {
@@ -57,4 +57,24 @@ fn malformed_and_wrapped_modules_remain_bounded() {
     for length in 0..bytes.len() {
         assert!(!has_objc_category(&bytes[..length]).unwrap_or(false));
     }
+}
+
+#[test]
+fn swift_metadata_is_retained_without_changing_the_category_query() {
+    for section in [b"__TEXT,__swift5_types".as_slice(), b"__TEXT,__swift5_proto", b"__TEXT,__swift_custom"] {
+        let bytes = module(5, section);
+        assert!(!has_objc_category(&bytes).unwrap());
+        assert!(has_objc_or_swift(&bytes).unwrap());
+        assert!(!has_objc_or_swift(&module(16, section)).unwrap());
+        let mut wrapped = Vec::new();
+        for word in [0x0b17_c0de_u32, 0, 20, bytes.len() as u32, 0x0100_000c] {
+            wrapped.extend_from_slice(&word.to_le_bytes());
+        }
+        wrapped.extend_from_slice(&bytes);
+        assert!(has_objc_or_swift(&wrapped).unwrap());
+    }
+    for section in [b"__DATA,__swift5_types".as_slice(), b"__TEXT,__swif", b"__TEXT,__text"] {
+        assert!(!has_objc_or_swift(&module(5, section)).unwrap());
+    }
+    assert!(has_objc_or_swift(&module(5, b"__DATA,__objc_catlist")).unwrap());
 }

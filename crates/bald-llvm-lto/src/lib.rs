@@ -20,7 +20,7 @@ use anyhow::{Context, Result};
 use bald_llvm_lto_adapter::adapter;
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::{
-    Lib, Module, LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF,
+    LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF, Lib, Module,
 };
 use bald_llvm_lto_types::{CompileOptions, ModuleMetadata, NativeSymbols, Resolutions};
 use native::{NativeInput, NativeLink};
@@ -194,8 +194,8 @@ impl Session {
 
     pub fn has_objc(&self, data: &[u8]) -> Result<bool> {
         match self.lib.has_objc_category(data)? {
-            Some(category) => Ok(category),
-            None => bald_llvm_irsymtab::bitstream::has_objc_category(data),
+            Some(true) => Ok(true),
+            Some(false) | None => bald_llvm_irsymtab::bitstream::has_objc_or_swift(data),
         }
     }
     pub fn has_objc_category(&self, data: &[u8]) -> Result<Option<bool>> {

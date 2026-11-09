@@ -351,14 +351,7 @@ fn select_bitcode_archive_members<'link>(
                     return Ok(forced);
                 }
                 let class = symbols.defined.iter().any(|&name| names[name].starts_with(b"_OBJC_CLASS_$_"));
-                let forced = if class {
-                    2
-                } else {
-                    u8::from(match lto.has_objc_category(bytes)? {
-                        Some(category) => category,
-                        None => bald_llvm_irsymtab::bitstream::has_objc_category(bytes)?,
-                    })
-                };
+                let forced = if class { 2 } else { u8::from(lto.has_objc(bytes)?) };
                 cache.insert(key, forced);
                 Ok(forced)
             })
