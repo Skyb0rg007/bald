@@ -293,3 +293,57 @@ fn a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl() {
         "GNU ld 2.44 keeps each larl/lgrl/lgfrl immediate as R_390_PC32DBL; got:\n{relocations}"
     );
 }
+
+/// Severity: wrong-output (run time: wrong thread-local address). Category A.
+/// Regression from 3e375755f9 (the A34-TLSLAYOUT-04 repair).
+///
+/// Reference rule: GNU ld 2.44's x86-64 executable relaxation of a
+/// TLS-descriptor local-dynamic sequence (`leaq
+/// _TLS_MODULE_BASE_@tlsdesc(%rip), %rax; call
+/// *_TLS_MODULE_BASE_@tlscall(%rax)`, then `leaq x@dtpoff(%rax)`, what gcc
+/// `-O2 -fPIC -mtls-dialect=gnu2` emits for two static or hidden
+/// thread-locals in one function) yields `x`'s TP offset: `_TLS_MODULE_BASE_`
+/// is the end of the static block (TP offset 0) and `R_X86_64_DTPOFF32` in
+/// an executable's code resolves to the TP offset (`elf_x86_64_tpoff`). LLD
+/// 23 instead keeps the base at the block start and the field as a DTP
+/// offset; either way the sum is `x@tpoff`.
+///
+/// Repro: the sequence above for `b` (second word of `.tdata`) next to
+/// `movq $b@tpoff, %rcx`, `ld -static` (or `-pie --no-dynamic-linker`):
+/// GNU ld 2.44, LLD 23 and bald's ld.lld mode compute the same value
+/// (exit 0); bald's GNU mode now takes the base at the block end (`mov
+/// $0x0,%rax`) but still writes the DTP offset (`lea 0x4(%rax)`), so it
+/// yields +4 instead of -4. A gcc `-O2 -mtls-dialect=gnu2` glibc program
+/// reading two such variables prints garbage (`32598 99886912` for `25
+/// 23`) in non-PIE, PIE, static and static-PIE executables.
+///
+/// Offender: `crates/bald-layout-assign-symbols/src/prep.rs`
+/// `Prep::module_base` (GNU x86-64 executables: block end) without the
+/// matching `R_X86_64_DTPOFF32`-as-TP-offset rule in the x86-64 apply path.
+#[test]
+fn a34_symrun_04_x86_64_gnu_tlsdesc_local_dynamic_relaxes_to_the_tp_offset() {
+    if !have("llvm-mc") {
+        eprintln!("skipping: llvm-mc not found");
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64",
+        "d",
+        "\t.section .tdata,\"awT\",@progbits\n\t.p2align 2\na:\t.long 25\nb:\t.long 23\n\t.text\n\t.globl _start\n\
+         _start:\n\tleaq _TLS_MODULE_BASE_@tlsdesc(%rip), %rax\n\tcall *_TLS_MODULE_BASE_@tlscall(%rax)\n\
+         \tleaq b@dtpoff(%rax), %rdx\n\tmovq $b@tpoff, %rcx\n\txorl %edi, %edi\n\tcmpq %rcx, %rdx\n\tsetne %dil\n\
+         \tmovl $60, %eax\n\tsyscall\n",
+    );
+    for (flavor, output, mode) in
+        [("ld.lld", "lld.out", "-static"), ("ld", "static.out", "-static"), ("ld", "pie.out", "-pie")]
+    {
+        case.link(flavor, &[mode, "--no-dynamic-linker", "-o", output, &obj]);
+        let status = Command::new(case.path(output)).status().unwrap();
+        assert_eq!(
+            status.code(),
+            Some(0),
+            "{flavor} {mode}: _TLS_MODULE_BASE_ + b@dtpoff must equal b@tpoff after LD->LE relaxation (GNU ld 2.44, LLD 23)"
+        );
+    }
+}
