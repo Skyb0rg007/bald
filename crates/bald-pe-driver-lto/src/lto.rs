@@ -7,6 +7,7 @@ use bald_error::implementation::anyhow_context_message as context_error;
 use bald_llvm_lto::Session;
 use bald_llvm_lto::is_bitcode;
 use bald_llvm_lto_types::ModuleMetadata;
+use bald_pe_command_symbols::lto::Wrap;
 use bald_pe_command_symbols::summary::object as summary_object;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -43,17 +44,6 @@ pub struct Lto<'ctx, 'link> {
     /// has run, the files it emitted instead (see `crate::emit`).
     output: PathBuf,
     emitted: Option<bald_pe_lto_support::emit::Files>,
-}
-/// `--wrap` as it applies to bitcode: the summaries' undefined references
-/// are renamed as an object's are, the names stay out of internalisation
-/// (and all three names linker-redefined, as lld-link keeps
-/// them), and the generated objects are renamed, references bound to a
-/// wrapped definition included.
-#[derive(Default)]
-struct Wrap {
-    renames: FxHashMap<Vec<u8>, Vec<u8>>,
-    definitions: FxHashMap<Vec<u8>, Vec<u8>>,
-    visible: Vec<String>,
 }
 impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn gnu_ld(&self) -> bool {
@@ -219,15 +209,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     }
     /// The link's `--wrap` names; `i386` decorates them.
     pub fn with_wrap(mut self, wrap: &[String], i386: bool) -> Self {
-        let prefix = if i386 { "_" } else { "" };
-        self.wrap = Wrap {
-            renames: bald_pe_command_symbols::import_wrap::renames(wrap, i386, !self.comdats.gnu_ld),
-            definitions: bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386),
-            visible: wrap
-                .iter()
-                .flat_map(|name| ["", "__wrap_", "__real_"].map(|kind| format!("{prefix}{kind}{name}")))
-                .collect(),
-        };
+        self.wrap = Wrap::new(wrap, i386, self.comdats.gnu_ld);
         self
     }
     /// Inputs, archives included, select libLTO when none was named.
@@ -329,6 +311,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         if !is_bitcode(bytes) {
             return coff::CoffObject::parse(name, bytes)
                 .map(|mut object| {
+                    if !self.wrap.visible.is_empty() && self.generated_data.contains(&(bytes.as_ptr() as usize)) {
+                        self.wrap.strong.apply(&mut object);
+                    }
                     if self.comdats.gnu_ld
                         && !matches!(object.name.as_str(), "<command line>" | "<stdcall-fixup>" | "<auto-import>")
                     {
@@ -364,6 +349,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
             };
             let linker_options = bitcode.linker_options(session)?;
+            self.wrap.strong.note(&self.wrap.visible, &metadata.symbols);
             let mut summary = if !self.comdats.gnu_ld {
                 match bald_pe_lto_support::symbols::ordered(bytes) {
                     Some(symbols) => summary_object(machine, linker_options, &symbols)?,
