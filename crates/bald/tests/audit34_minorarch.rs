@@ -453,8 +453,8 @@ impl Case {
 /// Reference: in an executable the module ID of the executable's own TLS
 /// block is 1, which LLD 23 always writes as a constant (no
 /// `R_*_TLS_DTPMOD*`), as does GNU ld 2.44 on LoongArch for every executable
-/// (bfd/elfnn-loongarch.c) and on SH-4, m68k and x86 for position-dependent
-/// ones (`bfd_link_pic` gates the record there). bald writes a symbol-less
+/// (bfd/elfnn-loongarch.c) and on SH-4 for position-dependent ones
+/// (`bfd_link_pic` gates the record there). bald writes a symbol-less
 /// DTPMOD record for every own-module tls_index (GD of a local or
 /// non-preemptible variable, and the LD module pair) of a dynamically linked
 /// executable, except on RISC-V and ARM. Repro: LoongArch `pcalau12i
@@ -463,7 +463,7 @@ impl Case {
 /// x.o libe.so` (PIE or not): GNU and LLD write only `DTPMOD64 e` and
 /// `DTPREL64 e`; bald adds two `R_LARCH_TLS_DTPMOD64` with symbol 0, in both
 /// personalities (gcc `-fPIC` code without relaxation shows the same, and so
-/// does SH-4/m68k `-no-pie` against GNU). Offending code:
+/// does SH-4 `-no-pie` against GNU). Offending code:
 /// `crates/bald-output-dyn-records/src/tls.rs` `write` (`GotEntry::TlsIndex`
 /// without a dynamic symbol and `GotEntry::TlsLdIndex`: `dynamic.loader &&
 /// (layout.shared || !(riscv || arm))`).
