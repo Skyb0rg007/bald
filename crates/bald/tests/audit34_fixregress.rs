@@ -674,3 +674,114 @@ fn nobits_orphans_after_bss_keep_their_input_order() {
         case.section_aligns("out").into_iter().map(|(name, _)| name).filter(|name| name.contains("bss")).collect();
     assert_eq!(order, [".bss", ".robss", ".rwbss"], "GNU ld keeps NOBITS orphans in input order after .bss");
 }
+
+/// Assemble `source` with the host GNU `as` (`extra` flags) into `name`.o:
+/// GAS, unlike LLVM MC, names `_GLOBAL_OFFSET_TABLE_` in objects with TLS
+/// instructions.
+fn gas(case: &Case, extra: &[&str], name: &str, source: &str) -> Option<String> {
+    std::fs::write(case.path(&format!("{name}.s")), source).unwrap();
+    let obj = format!("{name}.o");
+    let out =
+        Command::new("as").args(extra).arg(format!("{name}.s")).arg("-o").arg(&obj).current_dir(&case.dir).output();
+    out.is_ok_and(|o| o.status.success()).then_some(obj)
+}
+
+/// Severity: wrong-output (low).
+///
+/// Incomplete repair of A34-SCRIPTLAYOUT-04 (commit 778d6c1439, "omit
+/// unused TLS-only GOT output", `tls_only_empty_got` in
+/// `bald-layout-dyn-got`): GNU ld 2.42/2.44 create no GOT for a static
+/// executable whose only GOT-flavoured input is the `_GLOBAL_OFFSET_TABLE_`
+/// symbol GAS names beside TLS instructions, on i386 as on x86-64. The
+/// repair returns early unless the target is `(Arch::X86_64, static)`, so
+/// GNU-mode i386 still emits a `.got.plt` (4 bytes) and
+/// `_GLOBAL_OFFSET_TABLE_`. Repro: `as --32` of `_start: movl %gs:x@ntpoff,
+/// %eax` + `.tbss`; `ld -m elf_i386 -static a.o`: GNU no `.got*`, bald
+/// `.got.plt`. (`x@indntpoff` IE likewise.)
+#[test]
+fn gnu_i386_static_tls_only_link_has_no_got() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let source = ".text\n.globl _start\n_start: movl %gs:x@ntpoff, %eax\n\
+                  .section .tbss,\"awT\",@nobits\nx: .zero 4\n.data\n.byte 1\n";
+    let Some(obj) = gas(&case, &["--32"], "le", source) else {
+        return;
+    };
+    case.ld(&["-m", "elf_i386", "-static", &obj, "-o", "out"]);
+    let sections: Vec<String> = case.section_aligns("out").into_iter().map(|(name, _)| name).collect();
+    assert!(!sections.iter().any(|name| name.starts_with(".got")), "GNU ld makes no GOT: {sections:?}");
+}
+
+/// Severity: wrong-output (low; layout and `_GLOBAL_OFFSET_TABLE_`).
+///
+/// Over-reach of commit 778d6c1439 into ld.lld mode: LLD 23 treats a
+/// referenced `_GLOBAL_OFFSET_TABLE_` as a relocation against `.got.plt`
+/// (`Writer::finalizeSections`: `in.gotPlt->hasGotPltOffRel = true` when
+/// `ElfSym::globalOffsetTable` is defined), so a static x86-64 link of a
+/// GAS object with TLS instructions, which names the symbol, gets an
+/// 8-byte `.got.plt` and a defined `_GLOBAL_OFFSET_TABLE_`.
+/// `tls_only_empty_got` ignores the personality and drops the GOT, so
+/// bald's ld.lld mode emits neither. (An LLVM MC object, which does not
+/// name the symbol, has no GOT in either linker; that is the case
+/// A34-SCRIPTLAYOUT-04 tested.) Repro: `as` of `_start: movq %fs:x@tpoff,
+/// %rax` + `.tbss`; `ld.lld -static a.o`: LLD 23 `.got.plt` 8 bytes, bald
+/// none.
+#[test]
+fn lld_static_tls_link_keeps_got_plt_for_a_named_global_offset_table() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let source = ".text\n.globl _start\n_start: movq %fs:x@tpoff, %rax\n\
+                  .section .tbss,\"awT\",@nobits\nx: .zero 4\n.data\n.byte 1\n";
+    let Some(obj) = gas(&case, &[], "le", source) else {
+        return;
+    };
+    let out = case.run("ld.lld", &["-static", &obj, "-o", "out"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let sections: Vec<String> = case.section_aligns("out").into_iter().map(|(name, _)| name).collect();
+    assert!(sections.iter().any(|name| name == ".got.plt"), "LLD 23 keeps .got.plt: {sections:?}");
+    assert!(case.symbol("out", "-s", "_GLOBAL_OFFSET_TABLE_").is_some(), "LLD 23 defines _GLOBAL_OFFSET_TABLE_");
+}
+
+/// Severity: wrong-output (reference bound to the wrong definition).
+///
+/// Over-reach of commit 2701b09fde (the A34-VERSIONS-08 repair, which
+/// removed the "a regular unversioned definition cannot answer a pinned GNU
+/// version request" check from `fold_versions` in `bald-resolve-symver`).
+/// GNU ld lets a `foo@V1` reference follow the output's plain `foo` over a
+/// library's default `foo@@V1` only when `foo` is unversioned; when the
+/// output's version script assigns `foo` (here the anonymous `{ global:
+/// foo; ... }`, i.e. the base version) the reference still binds to the
+/// library: GNU ld 2.42/2.44 import `foo@V1` (`JUMP_SLOT foo@V1`). bald
+/// now calls the executable's own `foo`.
+/// `crates/bald/tests/audit25_native.rs::gnu_pinned_reference_beside_an_own_definition_binds_the_library_version`
+/// (its GNU ld 2.44 reference check passes) fails again. Repro: `l.so`
+/// exports `foo@@V1`; `m.o` `_start: call foo@PLT; foo: ret; call q@PLT;
+/// .symver q,foo@V1`; `ld m.o l.so --version-script=a.map` with `{ global:
+/// foo; _start; local: *; };`. Same with `-pie`.
+#[test]
+fn gnu_pinned_reference_beside_a_script_versioned_definition_binds_the_library() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    case.asm("x86_64-linux-gnu", "l", ".text\n.globl foo\nfoo:\n ret\n");
+    std::fs::write(case.path("l.map"), "V1 { global: foo; };\n").unwrap();
+    case.ld(&["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
+    case.asm(
+        "x86_64-linux-gnu",
+        "m",
+        ".text\n.globl _start\n_start:\n call foo@PLT\n.globl foo\nfoo:\n ret\n.globl q\n.symver q,foo@V1\n call q@PLT\n",
+    );
+    std::fs::write(case.path("a.map"), "{ global: foo; _start; local: *; };\n").unwrap();
+    case.ld(&["m.o", "l.so", "--version-script=a.map", "-o", "out"]);
+    let imported = case.dynamic_relocations("out");
+    assert!(
+        imported.iter().any(|(_, name)| name == "foo@V1"),
+        "GNU ld imports foo@V1 from l.so: {imported:?}\n{}",
+        case.readelf(&["--dyn-syms", "-W"], "out")
+    );
+}
