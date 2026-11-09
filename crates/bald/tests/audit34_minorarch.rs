@@ -180,3 +180,102 @@ fn a34_minorarch_02_loongarch_extreme_tls_gd_ld_halves_allocate_no_address_slot(
         assert_eq!(case.section(&out, ".got").map(|s| s.0), Some(got_size), "{flavor}: .got size");
     }
 }
+
+impl Case {
+    /// `(type, binding, section index, name)` rows of `.symtab` naming `name`.
+    fn symtab(&self, image: &str, name: &str) -> Vec<(String, String, String)> {
+        let text = self.readelf(&["-sW"], image);
+        let mut in_symtab = false;
+        let mut rows = Vec::new();
+        for line in text.lines() {
+            if line.starts_with("Symbol table") {
+                in_symtab = line.contains("'.symtab'");
+                continue;
+            }
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if in_symtab && f.len() >= 8 && f[7] == name {
+                rows.push((f[3].to_owned(), f[4].to_owned(), f[6].to_owned()));
+            }
+        }
+        rows
+    }
+
+    /// The index of the section called `name`, as `.symtab` prints it.
+    fn section_index(&self, image: &str, name: &str) -> String {
+        self.readelf(&["-SW"], image)
+            .lines()
+            .find_map(|line| {
+                let rest = line.trim_start().strip_prefix('[')?;
+                let (index, rest) = rest.split_once(']')?;
+                (rest.split_whitespace().next() == Some(name)).then(|| index.trim().to_owned())
+            })
+            .unwrap_or_else(|| panic!("{image} has no {name}"))
+    }
+}
+
+/// A LoongArch library defining `ext`, and an executable calling it through
+/// the PLT, with one CFI procedure.
+fn loongarch_plt_call(case: &Case) -> String {
+    let lib = case.asm("loongarch64-linux-gnu", "lib", ".text\n.globl ext\n.type ext,@function\next:\n ret\n");
+    case.link("ld", &["-shared", "-soname", "libext.so", &lib, "-o", "libext.so"]);
+    case.asm(
+        "loongarch64-linux-gnu",
+        "main",
+        ".text\n.globl _start\n.type _start,@function\n_start:\n.cfi_startproc\n bl ext\n ret\n.cfi_endproc\n",
+    )
+}
+
+/// Severity: wrong-output (low).
+///
+/// Reference: GNU ld 2.44's LoongArch backend sets `want_plt_sym`
+/// (bfd/elfnn-loongarch.c `elf_backend_want_plt_sym 1`), so every output with
+/// a `.plt` lists `_PROCEDURE_LINKAGE_TABLE_` (LOCAL OBJECT, value the start
+/// of `.plt`) in `.symtab`, as it lists `_GLOBAL_OFFSET_TABLE_` (which bald
+/// already does after A34-ARCHDYN-02). LLD 23 defines neither. Repro: an
+/// executable calling a library function, `ld main.o libext.so`: GNU
+/// `.symtab` has `_PROCEDURE_LINKAGE_TABLE_` in `.plt`; bald's GNU mode has
+/// none (executables, PIEs and shared libraries alike). Offending code:
+/// `crates/bald-elf-reserved-symbols/src/lib.rs` (the GNU linkage symbols of
+/// the dynamic sections stop at `_GLOBAL_OFFSET_TABLE_`/`_DYNAMIC`).
+#[test]
+fn a34_minorarch_04_gnu_loongarch_lists_the_procedure_linkage_table_symbol() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let main = loongarch_plt_call(&case);
+    case.link("ld", &[&main, "libext.so", "-o", "plt.out"]);
+    let plt = case.section_index("plt.out", ".plt");
+    assert_eq!(
+        case.symtab("plt.out", "_PROCEDURE_LINKAGE_TABLE_"),
+        [("OBJECT".to_owned(), "LOCAL".to_owned(), plt)],
+        "GNU ld 2.44 defines _PROCEDURE_LINKAGE_TABLE_ at .plt"
+    );
+}
+
+/// Severity: wrong-output (low).
+///
+/// Reference: with `--eh-frame-hdr` GNU ld (2.42 and 2.44 on LoongArch, every
+/// output kind; on x86-64 2.44 likewise and 2.42 in static links) defines
+/// `__GNU_EH_FRAME_HDR` as a LOCAL symbol at the start of `.eh_frame_hdr`,
+/// whether or not an input names it (ld/emultempl/elf.em). LLD 23 does not.
+/// Repro: `ld --eh-frame-hdr main.o libext.so` (also `-static`, `-pie`,
+/// `-shared`): GNU `.symtab` lists `__GNU_EH_FRAME_HDR` in `.eh_frame_hdr`;
+/// bald's GNU mode only defines it for an input that references it.
+/// Offending code: `crates/bald-elf-reserved-symbols/src/lib.rs`
+/// (`__GNU_EH_FRAME_HDR` is reference-driven).
+#[test]
+fn a34_minorarch_05_gnu_eh_frame_hdr_symbol_is_always_listed() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let main = loongarch_plt_call(&case);
+    case.link("ld", &["--eh-frame-hdr", &main, "libext.so", "-o", "hdr.out"]);
+    let hdr = case.section_index("hdr.out", ".eh_frame_hdr");
+    assert_eq!(
+        case.symtab("hdr.out", "__GNU_EH_FRAME_HDR"),
+        [("NOTYPE".to_owned(), "LOCAL".to_owned(), hdr)],
+        "GNU ld defines __GNU_EH_FRAME_HDR at .eh_frame_hdr"
+    );
+}
