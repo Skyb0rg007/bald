@@ -270,7 +270,7 @@ pub fn prepare_timed<'a>(
         (!opts.gnu_ld && opts.duplicate_weak.is_none(), opts.mingw_driver, opts.exports.filter.i386, opts.gnu_ld),
     )?;
     if let Some(warn) = opts.duplicate_weak {
-        sections.warnings.extend(symbols::check_duplicate_weak(objects, &symbols, warn)?);
+        sections.warnings.extend(symbols::check_duplicate_weak(objects, &symbols, &sections.placements, warn)?);
     }
     symbols::constant_import_aliases(source_imports, &symbols.defined, &mut symbols.alternate_by_source);
     phase("pe-symbol-plan");

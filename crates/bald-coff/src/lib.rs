@@ -31,6 +31,7 @@ pub struct CoffObject<'a> {
     section_names: Vec<SectionName>,
     droppable_sections: Vec<u8>,
     directives: Vec<Directive<'a>>,
+    directive_start: usize,
     raw_directives: RawSectionsCache<'a>,
     relocations: Vec<RelocationTable<'a>>,
 }
@@ -102,13 +103,12 @@ impl<'a> CoffObject<'a> {
             let o = sec_off + i * 40;
             let sh: SectionHeader =
                 bald_binary_read::pod(data, o).with_context(|| format!("{name}: truncated section header {i}"))?;
-            // A section that claims raw data must have it in the file: layout
-            // reserves size_of_raw_data whether the bytes exist or not.
-            // Uninitialized (.bss-style) sections store nothing.
-            if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && sh.size_of_raw_data != 0 {
-                if sh.pointer_to_raw_data == 0 {
-                    bail!("{name}: initialized section {i} has {} bytes but no raw-data pointer", sh.size_of_raw_data);
-                }
+            // A zero raw pointer denotes virtual zero-filled storage even
+            // when the input carries initialized-data characteristics.
+            if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+                && sh.size_of_raw_data != 0
+                && sh.pointer_to_raw_data != 0
+            {
                 if bald_binary_read::range_end(data, sh.pointer_to_raw_data as usize, sh.size_of_raw_data as usize)
                     .is_none()
                 {
@@ -247,6 +247,7 @@ impl<'a> CoffObject<'a> {
         let mut section_names = Vec::with_capacity(sections.len());
         let mut droppable_sections = Vec::with_capacity(sections.len());
         let mut directives = Vec::new();
+        let mut directive_start = 0;
         let mut raw_directives = RawSectionsCache::default();
         for (i, section) in sections.iter().enumerate() {
             // `start == usize::MAX` marks a name inline in the header.
@@ -279,6 +280,9 @@ impl<'a> CoffObject<'a> {
             if section_name == b".drectve" {
                 let raw = section_bytes(data, section);
                 raw_directives.push(raw);
+                // LLVM retains only the last directive section. GNU's raw
+                // directive grammar still reads the complete source stream.
+                directive_start = directives.len();
                 bald_coff_directives::append_section(raw, i as u32, &mut directives);
             }
             droppable_sections.push(if section_is_droppable(section, section_name) {
@@ -307,6 +311,7 @@ impl<'a> CoffObject<'a> {
             section_names,
             droppable_sections,
             directives,
+            directive_start,
             raw_directives,
             relocations,
         })
@@ -421,7 +426,8 @@ impl<'a> CoffObject<'a> {
 
     /// COFF linker options in input order, with Windows quoting undone.
     pub fn directives(&self) -> impl ExactSizeIterator<Item = (&[u8], Option<&[u8]>)> + '_ {
-        (self.directives.iter()).map(|directive| (&*directive.value.0, directive.value.1.as_deref()))
+        (self.directives[self.directive_start..].iter())
+            .map(|directive| (&*directive.value.0, directive.value.1.as_deref()))
     }
 
     pub fn directive_sources(&self) -> impl Iterator<Item = &Directive<'a>> {
@@ -434,7 +440,8 @@ impl<'a> CoffObject<'a> {
     /// Windows exports remain supported under GNU links; native GNU exports
     /// use their DEF grammar and are processed after archive extraction.
     pub fn export_directives(&self, gnu: bool) -> impl Iterator<Item = &[u8]> {
-        self.directives.iter().filter_map(move |directive| {
+        let sources = if gnu { &self.directives[..] } else { &self.directives[self.directive_start..] };
+        sources.iter().filter_map(move |directive| {
             let (name, value) = &directive.value;
             (name.eq_ignore_ascii_case(b"export") && (!gnu || !directive.gnu_export))
                 .then_some(value.as_deref())
@@ -708,12 +715,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_initialized_data_without_a_file_pointer() {
+    fn virtual_initialized_data_keeps_its_size_without_file_bytes() {
         let mut bytes = object(60, 1, 0, 0);
         put32(&mut bytes, 20 + 16, 4);
         put32(&mut bytes, 20 + 36, IMAGE_SCN_CNT_INITIALIZED_DATA);
-        let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
-        assert!(error.contains("no raw-data pointer"), "{error}");
+        let object = CoffObject::parse("virtual.obj", &bytes).unwrap();
+        assert_eq!(object.sections[0].size_of_raw_data, 4);
+        assert!(object.section_data(&object.sections[0]).is_empty());
     }
 
     #[test]

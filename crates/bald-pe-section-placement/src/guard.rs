@@ -52,12 +52,12 @@ pub(super) fn aligned(
                     unresolved.entry(object.symbol_name(symbol)).and_modify(|old| *old |= explicit).or_insert(explicit);
                     None
                 };
-                if let Some((target, function)) = target {
-                    if (explicit || function) && !placements[target.object().index()][target.section().index()].dropped
-                    {
-                        let target = folds.get(&target).copied().unwrap_or(target);
-                        result[target.object().index()][target.section().index()] = true;
-                    }
+                if let Some((target, function)) = target
+                    && (explicit || function)
+                    && !placements[target.object().index()][target.section().index()].dropped
+                {
+                    let target = folds.get(&target).copied().unwrap_or(target);
+                    result[target.object().index()][target.section().index()] = true;
                 }
             };
             if cfg {

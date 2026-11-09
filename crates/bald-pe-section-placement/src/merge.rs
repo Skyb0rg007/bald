@@ -11,7 +11,8 @@ pub(super) fn apply<'a>(
     objects: &'a [CoffObject<'a>],
     plan: &mut SectionPlan<'a>,
     defaults: DefaultMerges,
-) -> Result<()> {
+) -> Result<bool> {
+    let mut moved = false;
     let mut rules = BTreeMap::<&'a [u8], &'a [u8]>::new();
     let mut attributes = BTreeMap::new();
     // COFF processes CLI options, then defaults, then input .drectve records.
@@ -132,14 +133,10 @@ pub(super) fn apply<'a>(
         }
         resolved.push((from, target));
     }
-    if defaults != DefaultMerges::None {
-        plan.deferred_merges = resolved;
-        return Ok(());
-    }
     if resolved.iter().any(|(from, to)| directory(from) || directory(to)) {
         if defaults == DefaultMerges::None {
             plan.deferred_merges = resolved;
-            return Ok(());
+            return Ok(false);
         }
         // Default directory rules exist even without directory contents.
         // Ordinary aliases must be placed before recording native ownership;
@@ -192,6 +189,7 @@ pub(super) fn apply<'a>(
         for placements in &mut plan.placements {
             for placement in placements {
                 if !placement.dropped && placement.out == source {
+                    moved = true;
                     placement.out = destination;
                     placement.off = placement.off.checked_add(offset).context("merged contribution offset overflow")?;
                 }
@@ -205,7 +203,7 @@ pub(super) fn apply<'a>(
         plan.outsecs[source.index()].size = 0;
         plan.outsecs[source.index()].has_raw = false;
     }
-    Ok(())
+    Ok(moved)
 }
 
 fn directory(name: &[u8]) -> bool {

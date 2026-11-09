@@ -166,7 +166,14 @@ fn place_sections_impl<const EXPLICIT: bool>(
             if explicit.is_some() { None } else { reuse },
             b"pe-virtual",
             rva,
-            &[(if explicit.is_some() { 1 } else { prepared.sect_align.max(section.align) }, section.size)],
+            &[(
+                if explicit.is_some() {
+                    1
+                } else {
+                    if prepared.gnu_ld { prepared.sect_align.max(section.align) } else { prepared.sect_align }
+                },
+                section.size,
+            )],
         )?;
         section.rva = addresses[0];
         rva = end;

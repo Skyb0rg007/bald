@@ -91,8 +91,7 @@ pub(super) fn plan(
         Some(crate::DelayLayout { data, writable, writable_off, text, text_off, pdata, pdata_off, xdata, xdata_off })
     };
     let mut order = output_order_with_text(&sections.outsecs, text_idx);
-    // lld-link's layoutSections: the listed sections first, in the file's
-    // order, the rest after them in their own.
+    // lld-link puts listed sections first, in file order, then the unlisted ones.
     if !opts.section_layout.is_empty() {
         let rank = |id: &OutputSectionId| {
             let name = &sections.outsecs[id.index()].name;
@@ -307,30 +306,33 @@ pub fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
 /// Reorder the existing list so merged or empty sections remain excluded.
 pub fn order_gnu_sections(outsecs: &[OutSec], order: &mut [OutputSectionId]) {
     order.sort_by_key(|&index| {
-        let name = outsecs[index.index()].name.as_slice();
-        let rank = match name {
-            b".text" => 0,
-            b".data" => 1,
-            b".rdata" | b".eh_frame" | b".cvinfo" | b".buildid" => 2,
-            b".pdata" => 3,
-            b".xdata" => 4,
-            b".bss" => 5,
-            b".edata" => 6,
-            b".idata" => 7,
-            b".CRT" => 8,
-            b".tls" => 9,
-            b".rsrc" => 10,
-            b".reloc" => 11,
-            name if name.starts_with(b".debug_") => 12,
-            _ => 4,
+        let section = &outsecs[index.index()];
+        let name = section.name.as_slice();
+        let (rank, orphan) = match name {
+            b".text" => (0, false),
+            b".data" => (1, false),
+            b".rdata" | b".eh_frame" | b".cvinfo" | b".buildid" => (2, false),
+            b".pdata" => (3, false),
+            b".xdata" => (4, false),
+            b".bss" => (5, false),
+            b".edata" => (6, false),
+            b".idata" => (7, false),
+            b".CRT" => (8, false),
+            b".tls" => (9, false),
+            b".rsrc" => (10, false),
+            b".reloc" => (11, false),
+            name if name.starts_with(b".debug_") => (12, false),
+            _ if section.chars & IMAGE_SCN_MEM_EXECUTE != 0 => (0, true),
+            _ if section.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 => (5, true),
+            _ if section.chars & IMAGE_SCN_MEM_WRITE != 0 => (1, true),
+            _ => (2, true),
         };
-        (rank, dwarf_rank(name), index)
+        (rank, orphan, dwarf_rank(name), index)
     });
 }
 
 pub fn output_order_with_text(outsecs: &[OutSec], text: Option<OutputSectionId>) -> Vec<OutputSectionId> {
-    // A rename preserves the original textSec position. An actual merge
-    // leaves a shadow `.text` output and instead uses the destination order.
+    // A rename preserves textSec's position; a merge's shadow .text uses destination order.
     let renamed_text = text
         .filter(|id| outsecs[id.index()].name != b".text")
         .filter(|_| !outsecs.iter().any(|section| section.name == b".text"));
@@ -360,7 +362,19 @@ pub fn output_order_with_text(outsecs: &[OutSec], text: Option<OutputSectionId>)
         (
             section.chars & IMAGE_SCN_MEM_DISCARDABLE != 0,
             name.as_slice() == b".rsrc",
-            if renamed_text == Some(index) { 0 } else { order_key(name) },
+            if renamed_text == Some(index) {
+                0
+            } else {
+                let rank = order_key(name);
+                if rank < 13
+                    && bald_pe_section_plan::attributes::standard_characteristics(name)
+                        .is_some_and(|chars| chars != section.chars & bald_coff_types::OUTPUT_CHARACTERISTICS_MASK)
+                {
+                    13
+                } else {
+                    rank
+                }
+            },
             name.as_slice(),
             index,
         )

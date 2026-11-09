@@ -1,20 +1,7 @@
 //! Canonical LLD section characteristics and its directory normalizations.
-use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE,
-    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, OUTPUT_CHARACTERISTICS_MASK,
-};
+use bald_coff_types::{IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ, OUTPUT_CHARACTERISTICS_MASK};
 
-pub(super) fn standard(name: &[u8]) -> Option<u32> {
-    let data = IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ;
-    Some(match name {
-        b".text" => IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE,
-        b".bss" => IMAGE_SCN_CNT_UNINITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
-        b".data" | b".ctors" | b".dtors" => data | IMAGE_SCN_MEM_WRITE,
-        b".rdata" | b".buildid" | b".cvinfo" | b".pdata" | b".idata" | b".edata" | b".didat" | b".rsrc" => data,
-        b".reloc" => data | IMAGE_SCN_MEM_DISCARDABLE,
-        _ => return None,
-    })
-}
+use bald_pe_section_plan::attributes::standard_characteristics as standard;
 
 pub(super) fn input(name: &[u8], chars: u32) -> u32 {
     match name {

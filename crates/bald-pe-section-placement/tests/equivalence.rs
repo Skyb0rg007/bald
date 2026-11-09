@@ -3,7 +3,7 @@ use bald_coff::CoffObject;
 use bald_pe_section_plan::Discovered;
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{OutSec, Placement};
-use bald_pe_write_types::OutputSectionId;
+use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 
 fn object_bytes(directives: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0u8; 20 + 40 * 32];
@@ -279,4 +279,58 @@ fn default_ordinary_aliases_are_placed_before_directory_reservations() {
     assert_eq!(plan.placements[0][1].out, plan.out_index[b".rdata".as_slice()]);
     assert_eq!(plan.placements[0][2].out, plan.out_index[b".rdata".as_slice()]);
     assert!(plan.deferred_merges.contains(&(b".idata".as_slice(), b".rdata".as_slice())));
+}
+
+#[test]
+fn early_bss_merges_keep_initialized_input_extent_and_virtual_tail() {
+    for bss_size in [0u32, 64] {
+        let mut bytes = vec![0u8; 100 + 32768];
+        bytes[..2].copy_from_slice(&0xaa64u16.to_le_bytes());
+        bytes[2..4].copy_from_slice(&2u16.to_le_bytes());
+        for (i, (name, size, pointer, chars)) in
+            [(b".data".as_slice(), 32768u32, 100u32, 0xc0300040u32), (b".bss".as_slice(), bss_size, 0, 0xc0300080)]
+                .into_iter()
+                .enumerate()
+        {
+            let at = 20 + 40 * i;
+            bytes[at..at + name.len()].copy_from_slice(name);
+            bytes[at + 16..at + 20].copy_from_slice(&size.to_le_bytes());
+            bytes[at + 20..at + 24].copy_from_slice(&pointer.to_le_bytes());
+            bytes[at + 36..at + 40].copy_from_slice(&chars.to_le_bytes());
+        }
+        let objects = [CoffObject::parse("ordinary-data", &bytes).unwrap()];
+        let mut outsecs = Vec::new();
+        let mut out_index = rustc_hash::FxHashMap::default();
+        let mut placements = Vec::new();
+        let mut contributions = Vec::new();
+        for (i, name) in [b".data".as_slice(), b".bss"].into_iter().enumerate() {
+            let id = OutputSectionId::from_usize_unchecked(i);
+            outsecs.push(OutSec {
+                name: name.to_vec(),
+                chars: objects[0].sections[i].characteristics & 0xfe0000e0,
+                align: 4,
+                size: 0,
+                rva: 0,
+                file_off: 0,
+                has_raw: false,
+                initialized_size: None,
+            });
+            out_index.insert(name, id);
+            placements.push(Placement { out: id, ..Default::default() });
+            contributions.push((InputSectionRef::from_indices_unchecked(0, i), id, 0));
+        }
+        let plan = bald_pe_section_placement::place(
+            &objects,
+            Discovered { outsecs, out_index, placements: vec![placements], contributions },
+            Vec::new(),
+            Default::default(),
+            false,
+            bald_pe_section_plan::DefaultMerges::Msvc,
+            None,
+        )
+        .unwrap();
+        let data = &plan.outsecs[plan.out_index[b".data".as_slice()].index()];
+        assert_eq!(data.size, 32768 + u64::from(bss_size));
+        assert_eq!(data.raw_size(), 32768);
+    }
 }

@@ -173,6 +173,9 @@ fn apply_section(
                 object.symbols.len()
             )
         })?;
+        if opts.mingw && bald_pe_resolve_target::absent_symbol(object, symbol, placements) {
+            continue;
+        }
         let mut target = match resolve_target(object, symbol, reloc.symbol, &context, discarded_local) {
             // A GC-collected target has no address. GNU clears debug
             // relocation fields including their in-place addends, just as

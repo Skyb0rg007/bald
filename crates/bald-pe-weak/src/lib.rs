@@ -1,4 +1,5 @@
 //! One weak-external choice shared by PE reachability and address resolution.
+pub mod duplicates;
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_types::{
@@ -68,6 +69,15 @@ impl<'a> Selection<'a> {
     pub fn gnu_ld(mut self, gnu: bool) -> Self {
         self.gnu_ld = gnu;
         self
+    }
+    /// Anti-dependencies can resolve directly, but cannot be traversed
+    /// from another weak alias unless a real definition supplants them.
+    pub fn stop_anti_chains(&mut self, resolved: impl Fn(&[u8]) -> bool) {
+        if self.anti.is_empty() {
+            return;
+        }
+        self.names.retain(|_, target| !self.anti.contains_key(target) || resolved(target));
+        self.ordered.retain(|(name, _)| self.names.contains_key(name));
     }
     /// Replay one object's aliases with the same import ownership as GC.
     pub fn add_object<const ORDERED: bool>(
