@@ -207,7 +207,12 @@ pub fn restore<'link>(
         if precedes_codegen {
             before += 1;
         }
-        if rescan && let RawInput::Member(member) = &native {
+        // GNU's post-plugin scan starts at codegen. Earlier fat providers
+        // keep their original boundary, even for optional shared weak hooks.
+        if rescan
+            && !precedes_codegen
+            && let RawInput::Member(member) = &native
+        {
             member.read_until.store(u32::MAX, Ordering::Relaxed);
         }
         restored.push((slot + if precedes_codegen { 0 } else { count }, native));
