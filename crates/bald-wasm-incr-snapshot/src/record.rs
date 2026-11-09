@@ -428,33 +428,10 @@ impl Cursor<'_> {
         Some(())
     }
     fn uleb(&mut self) -> Option<u64> {
-        let mut value = 0u64;
-        for shift in (0..64).step_by(7) {
-            let byte = self.byte()?;
-            value |= u64::from(byte & 0x7f) << shift;
-            if byte & 0x80 == 0 {
-                return Some(value);
-            }
-        }
-        None
+        bald_binary_read::leb128::read_uleb128(self.bytes, &mut self.at).ok()
     }
     fn sleb(&mut self) -> Option<i64> {
-        let mut value = 0i64;
-        let mut shift = 0;
-        loop {
-            let byte = self.byte()?;
-            value |= i64::from(byte & 0x7f) << shift;
-            shift += 7;
-            if byte & 0x80 == 0 {
-                if shift < 64 && byte & 0x40 != 0 {
-                    value |= -1 << shift;
-                }
-                return Some(value);
-            }
-            if shift >= 64 {
-                return None;
-            }
-        }
+        bald_binary_read::leb128::read_sleb128(self.bytes, &mut self.at).ok()
     }
     /// An `i32.const`/`i64.const` offset expression's value, or a lone
     /// `global.get` as a relative 0; `None` for any other expression.

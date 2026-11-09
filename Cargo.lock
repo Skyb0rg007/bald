@@ -189,6 +189,7 @@ name = "bald-android-relocs"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-binary-write",
  "bald-layout-merge-types",
 ]
@@ -2783,6 +2784,7 @@ dependencies = [
 name = "bald-elf-replace-eh"
 version = "1.0.0"
 dependencies = [
+ "bald-binary-read",
  "bald-elf-replace-elf",
  "bald-elf-types",
  "rustc-hash",
@@ -8493,6 +8495,7 @@ dependencies = [
 name = "bald-macho-incr-linkedit"
 version = "1.0.0"
 dependencies = [
+ "bald-binary-read",
  "bald-input-file-name",
  "bald-macho-aliases",
  "bald-macho-core",
@@ -14463,6 +14466,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-memtag",
+ "bald-elf-abi",
  "bald-elf-ppc32",
  "bald-elf-relr",
  "bald-elf-s390x",
@@ -17270,6 +17274,7 @@ name = "bald-wasm-incr-snapshot"
 version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-binary-read",
  "bald-cache-codec",
  "bald-input-cache-io",
  "bald-input-fingerprint",
