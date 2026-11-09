@@ -132,6 +132,10 @@ pub(super) fn apply<'a>(
         }
         resolved.push((from, target));
     }
+    if defaults != DefaultMerges::None {
+        plan.deferred_merges = resolved;
+        return Ok(());
+    }
     if resolved.iter().any(|(from, to)| directory(from) || directory(to)) {
         if defaults == DefaultMerges::None {
             plan.deferred_merges = resolved;

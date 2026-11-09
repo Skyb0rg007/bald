@@ -289,3 +289,132 @@ fn lld_loongarch_got_pair_becomes_pc_relative_without_relaxation() {
         assert!(!text.contains("ld.d"), "{input} {flags:?}: GOT load kept:\n{text}");
     }
 }
+
+/// Symbol names in address order.
+fn symbols_by_address(image: &Path) -> Vec<String> {
+    let text = tool("nm", &["-n"], image);
+    text.lines().filter_map(|line| line.split_whitespace().nth(2).map(str::to_string)).collect()
+}
+
+/// Severity: wrong-output (ordering file overridden by `--shuffle-sections`).
+/// Reference: LLD 23 applies `--shuffle-sections` to the input-section list
+/// first (`shuffleSections` permutes `ctx.inputSections`, `-1` reverses the
+/// matches), and only then sorts each output section by the
+/// `--symbol-ordering-file` / `--call-graph-ordering-file` priorities
+/// (`sortSection`, a stable sort), so the ordered sections still come first,
+/// in file order, and only the rest is disturbed.
+/// Repro: `.text.f0`..`.text.f5`, order file `f5\nf2\n`, `ld.lld
+/// --shuffle-sections='.text*=-1' --symbol-ordering-file=o t.o` → LLD:
+/// `f5 f2 f4 f3 f1 f0 _start`; bald: `f4 f3 f1 f0 _start f2 f5` (the ordered
+/// sections were reversed with the others). Same with a call-graph file.
+/// Offender: `bald-layout-bin-ordering/src/lib.rs` (`--shuffle-sections` /
+/// `--reverse-sections` pass permutes sections already placed by the
+/// ordering file).
+#[test]
+fn lld_shuffle_sections_keeps_ordering_file_priorities() {
+    let dir = scratch("shuffleorder");
+    let mut source = String::from(".globl _start\n.section .text._start,\"ax\"\n_start: ret\n");
+    for i in 0..6 {
+        source.push_str(&format!(".section .text.f{i},\"ax\"\n.globl f{i}\nf{i}: ret\n"));
+    }
+    assemble(&dir, "t", &source);
+    std::fs::write(dir.join("o"), "f5\nf2\n").unwrap();
+    std::fs::write(dir.join("cg"), "f1 f3 10\n").unwrap();
+    for (flags, first) in
+        [(&["--symbol-ordering-file=o"][..], ["f5", "f2"]), (&["--call-graph-ordering-file=cg"][..], ["f1", "f3"])]
+    {
+        let mut args = vec!["t.o", "--shuffle-sections=.text*=-1", "-o", "t"];
+        args.extend_from_slice(flags);
+        linked(&dir, &args);
+        let order = symbols_by_address(&dir.join("t"));
+        assert_eq!(order[..2], first, "{flags:?}: order {order:?}");
+    }
+}
+
+/// Severity: wrong-output (report format).
+/// Reference: LLD 23 prints its `--print-gc-sections`, `--print-icf-sections`
+/// and `-y`/`--trace-symbol` lines with `message()`, without a tool-name
+/// prefix, and names sections as `file:(section)`:
+/// `removing unused section t.o:(.text.dead)`, `selected section
+/// t.o:(.text.a)`, `t.o: definition of _start`. The `ld: ` prefix and the
+/// `'.text.dead' in file 't.o'` quoting are GNU ld's (`_bfd_error_handler`).
+/// Repro: `ld.lld --gc-sections --print-gc-sections t.o` → LLD
+/// `removing unused section t.o:(.text.dead)`; bald `bald: removing unused
+/// section '.text.dead' in file 't.o'` (and `bald: selected section ...`,
+/// `bald: t.o: definition of _start`).
+/// Offender: `bald-gc-state/src/report.rs` `collected_sections`,
+/// `bald-elf-finish-resolution/src/post_resolution.rs` (ICF report),
+/// `bald-elf-reports/src/symbol_trace.rs` `visit` (GNU format in both
+/// personalities).
+#[test]
+fn lld_report_lines_use_lld_format() {
+    let dir = scratch("reportfmt");
+    assemble(
+        &dir,
+        "t",
+        ".globl _start\n_start: call a\n call b\n ret\n.section .text.dead,\"ax\"\nret\n\
+         .section .text.a,\"ax\"\n.globl a\na: mov $1, %eax\n ret\n.section .text.b,\"ax\"\n.globl b\nb: mov $1, %eax\n ret\n",
+    );
+    let out = link(&dir, &["t.o", "--gc-sections", "--print-gc-sections", "-o", "t"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(text.lines().any(|line| line == "removing unused section t.o:(.text.dead)"), "gc report:\n{text}");
+    let out = link(&dir, &["t.o", "--icf=all", "--print-icf-sections", "-o", "t"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(text.lines().any(|line| line == "selected section t.o:(.text.a)"), "icf report:\n{text}");
+    let out = link(&dir, &["t.o", "-y", "_start", "-o", "t"]);
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(text.lines().any(|line| line == "t.o: definition of _start"), "-y trace:\n{text}");
+}
+
+/// Severity: wrong-output (trace lines missing).
+/// Reference: LLD 23's `-y`/`--trace-symbol` reports every event on a
+/// traced symbol as it happens: an archive symbol entered as lazy prints
+/// `lib.a(m.o): lazy definition of bar` even when a later reference
+/// extracts the member (then `reference to bar` and `definition of bar`
+/// follow), and a `-u foo` placeholder prints `<internal>: reference to
+/// foo`.
+/// Repro: `t.o` (`_start`), `lib.a` with `m.o` (`bar`) then `f.o` (`foo`
+/// calls `bar`): `ld.lld t.o lib.a -u foo -y bar` → LLD prints
+/// `lib.a(m.o): lazy definition of bar` first; bald omits it. `-y foo` →
+/// LLD `<internal>: reference to foo`; bald omits it.
+/// Offender: `bald-elf-reports/src/symbol_trace.rs` `visit` (lazy lines
+/// only for members that stay unextracted; `<internal>` only for those).
+#[test]
+fn lld_trace_symbol_reports_lazy_and_command_line_references() {
+    let dir = scratch("tracelazy");
+    assemble(&dir, "t", ".globl _start\n_start: ret\n");
+    assemble(&dir, "f", ".globl foo\nfoo: call bar\n ret\n");
+    assemble(&dir, "m", ".globl bar\nbar: ret\n");
+    let out = Command::new("ar").current_dir(&dir).args(["rc", "lib.a", "m.o", "f.o"]).output().unwrap();
+    assert!(out.status.success());
+    let out = link(&dir, &["t.o", "lib.a", "-u", "foo", "-y", "bar", "-o", "t"]);
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(text.contains("lib.a(m.o): lazy definition of bar"), "-y bar:\n{text}");
+    let out = link(&dir, &["t.o", "lib.a", "-u", "foo", "-y", "foo", "-o", "t"]);
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(text.contains("<internal>: reference to foo"), "-y foo:\n{text}");
+}
+
+/// Severity: wrong-output (option ignored under a linker script).
+/// Reference: LLD 23 applies `--shuffle-sections` with a `SECTIONS` script
+/// too: each input-section description takes its matches in the shuffled
+/// (`-1`: reversed) order, so `.text : { *(.text._start) *(.text.f*) }`
+/// with `--shuffle-sections='*=-1'` places `_start f5 f4 f3 f2 f1 f0`.
+/// Repro: that script, `ld.lld -T s.t --shuffle-sections='*=-1' t.o` →
+/// LLD `_start f5 ... f0`; bald warns "the script's order governs, leaving
+/// it alone" and keeps `_start f0 ... f5`.
+/// Offender: `bald-layout-bin-ordering/src/lib.rs` (the `scripted` branch
+/// of the `--reverse-sections`/`--shuffle-sections` pass).
+#[test]
+fn lld_shuffle_sections_applies_under_a_script() {
+    let dir = scratch("shufflescript");
+    let mut source = String::from(".globl _start\n.section .text._start,\"ax\"\n_start: ret\n");
+    for i in 0..6 {
+        source.push_str(&format!(".section .text.f{i},\"ax\"\n.globl f{i}\nf{i}: ret\n"));
+    }
+    assemble(&dir, "t", &source);
+    std::fs::write(dir.join("s.t"), "SECTIONS { .text : { *(.text._start) *(.text.f*) } }\n").unwrap();
+    linked(&dir, &["-T", "s.t", "--shuffle-sections=*=-1", "t.o", "-o", "t"]);
+    let order = symbols_by_address(&dir.join("t"));
+    assert_eq!(order, ["_start", "f5", "f4", "f3", "f2", "f1", "f0"], "order {order:?}");
+}

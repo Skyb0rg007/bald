@@ -6,6 +6,7 @@ use bald_pe_section_plan::{DefaultMerges, Discovered, SectionPlan};
 use bald_pe_write_plan::{OutSec, Placement, TraditionalImportPlan};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 use rustc_hash::FxHashMap;
+mod guard;
 mod merge;
 pub fn place<'a>(
     objects: &'a [CoffObject<'a>],
@@ -16,6 +17,11 @@ pub fn place<'a>(
     default_merges: DefaultMerges,
     slotted: Option<&rustc_hash::FxHashSet<String>>,
 ) -> Result<SectionPlan<'a>> {
+    let aligned = if guard_cf {
+        guard::aligned(objects, &discovered.placements, &comdat_info, &folds)
+    } else {
+        Default::default()
+    };
     let slotted: Vec<bool> =
         objects.iter().map(|object| slotted.is_some_and(|names| names.contains(&object.name))).collect();
     let Discovered { mut outsecs, out_index, mut placements, contributions } = discovered;
@@ -25,7 +31,7 @@ pub fn place<'a>(
         let sh = &objects[object].sections[section];
         let os = &mut outsecs[out.index()];
         let align = align_of_characteristics(sh.characteristics)
-            .max(if guard_cf && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 { 16 } else { 1 });
+            .max(if aligned.contains(&input) && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 { 16 } else { 1 });
         // `/FUNCTIONPADMIN`: room for a hot patch's jump ahead of the code.
         let padding = if sh.characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE != 0 {
             u64::from(objects[object].hotpatch_padding)

@@ -80,3 +80,24 @@ fn uac_fragments_match_formatted_xml_for_enabled_disabled_and_utf8_settings() {
         }
     }
 }
+
+#[test]
+fn lld_manifest_dependency_uses_reference_indentation_and_spacing() {
+    let opts = PeArgs {
+        lld_link: true,
+        manifest_uac: false,
+        manifest_dependencies: vec!["type='win32' name='x'".to_owned()],
+        ..PeArgs::default()
+    };
+    assert_eq!(
+        default_manifest(&[], &opts).unwrap(),
+        concat!(
+            "<?xml version=\"1.0\" standalone=\"yes\"?>\n",
+            "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\"\n",
+            "          manifestVersion=\"1.0\">\n",
+            "  <dependency>\n    <dependentAssembly>\n",
+            "      <assemblyIdentity type='win32' name='x' />\n",
+            "    </dependentAssembly>\n  </dependency>\n</assembly>\n",
+        )
+    );
+}

@@ -228,10 +228,24 @@ pub(super) fn object<'a>(
     let root = directory(&mut resource, types.len(), types.keys().filter(|k| matches!(k, Name::String(_))).count())?;
     let mut strings = Vec::new();
     let mut leaves = Vec::new();
+    let mut type_dirs = Vec::with_capacity(types.len());
     for (ti, (typ, names)) in types.iter().enumerate() {
         let type_dir =
             directory(&mut resource, names.len(), names.keys().filter(|k| matches!(k, Name::String(_))).count())?;
         named_entry(&mut resource, &mut strings, root + 16 + ti * 8, typ, type_dir)?;
+        if gnu {
+            for (ni, (name, languages)) in names.iter().enumerate() {
+                let name_dir = directory(&mut resource, languages.len(), 0)?;
+                named_entry(&mut resource, &mut strings, type_dir + 16 + ni * 8, name, name_dir)?;
+                for (li, (&language, (data, codepage))) in languages.iter().enumerate() {
+                    leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage));
+                }
+            }
+        } else {
+            type_dirs.push((type_dir, names));
+        }
+    }
+    for (type_dir, names) in type_dirs {
         for (ni, (name, languages)) in names.iter().enumerate() {
             let name_dir = directory(&mut resource, languages.len(), 0)?;
             named_entry(&mut resource, &mut strings, type_dir + 16 + ni * 8, name, name_dir)?;
@@ -240,16 +254,22 @@ pub(super) fn object<'a>(
             }
         }
     }
-    for (at, chars) in strings {
-        let offset = u32::try_from(resource.len()).ok()?;
-        if offset >= 0x8000_0000 {
-            return None;
+    let append_strings = |resource: &mut Vec<u8>| -> Option<()> {
+        for &(at, chars) in &strings {
+            let offset = u32::try_from(resource.len()).ok()?;
+            if offset >= 0x8000_0000 {
+                return None;
+            }
+            put32(resource, at, offset | 0x8000_0000);
+            resource.extend_from_slice(&u16::try_from(chars.len()).ok()?.to_le_bytes());
+            for ch in chars {
+                resource.extend_from_slice(&ch.to_le_bytes());
+            }
         }
-        put32(&mut resource, at, offset | 0x8000_0000);
-        resource.extend_from_slice(&u16::try_from(chars.len()).ok()?.to_le_bytes());
-        for ch in chars {
-            resource.extend_from_slice(&ch.to_le_bytes());
-        }
+        Some(())
+    };
+    if gnu {
+        append_strings(&mut resource)?;
     }
     resource.resize(align4(resource.len())?, 0);
     let mut data_entries = Vec::with_capacity(leaves.len());
@@ -261,7 +281,15 @@ pub(super) fn object<'a>(
         put32(&mut resource, offset + 8, codepage);
         data_entries.push((offset, data));
     }
-    // Each resource's data is 8-byte aligned, as cvtres and lld-link align it.
+    // LLD stores name strings after every data entry.
+    if !gnu {
+        append_strings(&mut resource)?;
+    }
+    // LLD's separate .rsrc$02 contribution begins at sixteen-byte alignment.
+    if !gnu {
+        resource.resize(resource.len().checked_next_multiple_of(16)?, 0);
+    }
+    // Each resource's data is eight-byte padded.
     for &(at, data) in &data_entries {
         resource.resize(resource.len().checked_next_multiple_of(8)?, 0);
         let offset = u32::try_from(resource.len()).ok()?;
@@ -276,6 +304,22 @@ pub(super) fn object<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lld_named_resource_places_data_entries_before_strings() {
+        let name = |text: &str| Name::String(text.encode_utf16().collect());
+        let input = Resource { typ: name("CUSTOM"), name: name("AAA"), language: 1033, data: b"hello", codepage: 0 };
+        let bytes =
+            super::object(&[], &[], vec![(String::new(), vec![input])], 0x8664, 0, (false, false), &mut Vec::new())
+                .unwrap();
+        let object = bald_coff::CoffObject::parse("resources", &bytes).unwrap();
+        let data = object.section_data(&object.sections[0]);
+        assert_eq!(u32_at(data, 16), Some(0x8000_0058));
+        assert_eq!(u32_at(data, 40), Some(0x8000_0066));
+        assert_eq!(u32_at(data, 68), Some(0x48));
+        assert_eq!(u32_at(data, 72), Some(0x70));
+        assert_eq!(&data[0x70..0x75], b"hello");
+    }
+
     #[test]
     fn unicode_names_precede_ids_and_keep_case() {
         let ordinary = super::super::manifest_resource(b"abc", 1).unwrap();

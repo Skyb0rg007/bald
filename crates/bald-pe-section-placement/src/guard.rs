@@ -1,0 +1,84 @@
+//! CFG raises only chunks containing address-taken functions.
+use bald_coff::CoffObject;
+use bald_pe_comdat::Comdat;
+use bald_pe_write_plan::Placement;
+use bald_pe_write_types::InputSectionRef;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub(super) fn aligned(
+    objects: &[CoffObject<'_>],
+    placements: &[Vec<Placement>],
+    roles: &[Vec<Option<Comdat<'_>>>],
+    folds: &FxHashMap<InputSectionRef, InputSectionRef>,
+) -> FxHashSet<InputSectionRef> {
+    let mut definitions = FxHashMap::default();
+    for (oi, object) in objects.iter().enumerate() {
+        for symbol in &object.symbols {
+            if symbol.section_number > 0 && symbol.storage_class == 2 {
+                let input = InputSectionRef::from_indices_unchecked(oi, symbol.section_number as usize - 1);
+                if !placements[oi][input.section().index()].dropped {
+                    definitions.entry(object.symbol_name(symbol)).or_insert((input, symbol.sym_type & 0x30 == 0x20));
+                }
+            }
+        }
+    }
+    let mut result = FxHashSet::default();
+    for (oi, object) in objects.iter().enumerate() {
+        let cfg = object.symbols.iter().any(|s| object.symbol_name(s) == b"@feat.00" && s.value & 0x800 != 0);
+        for (si, section) in object.sections.iter().enumerate() {
+            if cfg {
+                if object.section_name_at(si) != b".gfids$y" {
+                    continue;
+                }
+                let mut owner = si;
+                for _ in 0..roles[oi].len() {
+                    match roles[oi][owner] {
+                        Some(Comdat::Associative { parent } | Comdat::LocalOnlyAssociative { parent }) => {
+                            owner = parent.index()
+                        }
+                        _ => break,
+                    }
+                }
+                if owner != si && placements[oi][owner].dropped {
+                    continue;
+                }
+            } else if placements[oi][si].dropped || placements[oi][si].folded {
+                continue;
+            }
+            let mut mark = |index: usize, explicit: bool| {
+                let Some(symbol) = object.symbols.get(index) else {
+                    return;
+                };
+                let target = if symbol.section_number > 0 {
+                    Some((
+                        InputSectionRef::from_indices_unchecked(oi, symbol.section_number as usize - 1),
+                        symbol.sym_type & 0x30 == 0x20,
+                    ))
+                } else {
+                    definitions.get(object.symbol_name(symbol)).copied()
+                };
+                if let Some((target, function)) = target {
+                    if (explicit || function) && !placements[target.object().index()][target.section().index()].dropped
+                    {
+                        result.insert(folds.get(&target).copied().unwrap_or(target));
+                    }
+                }
+            };
+            if cfg {
+                for word in object.section_data(section).as_chunks::<4>().0 {
+                    mark(u32::from_le_bytes(*word) as usize, true);
+                }
+            } else {
+                for relocation in object.relocs(si) {
+                    if object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
+                        && relocation.rtype == bald_coff_types::IMAGE_REL_I386_REL32
+                    {
+                        continue;
+                    }
+                    mark(relocation.symbol.index(), false);
+                }
+            }
+        }
+    }
+    result
+}

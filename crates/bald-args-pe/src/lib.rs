@@ -290,8 +290,8 @@ impl PeArgs {
     /// settings separated by spaces. An unknown setting is the error.
     pub fn set_manifest_uac(&mut self, value: &str) -> Result<(), String> {
         self.manifest_uac = true;
-        self.manifest_level = "\"asInvoker\"".to_owned();
-        self.manifest_ui_access = "\"false\"".to_owned();
+        self.manifest_level = "'asInvoker'".to_owned();
+        self.manifest_ui_access = "'false'".to_owned();
         if value.eq_ignore_ascii_case("no") {
             self.manifest_uac = false;
             return Ok(());
@@ -375,8 +375,8 @@ impl Default for PeArgs {
             manifest_embed: false,
             manifest_id: None,
             manifest_uac: true,
-            manifest_level: "\"asInvoker\"".to_owned(),
-            manifest_ui_access: "\"false\"".to_owned(),
+            manifest_level: "'asInvoker'".to_owned(),
+            manifest_ui_access: "'false'".to_owned(),
             manifest_inputs: Vec::new(),
             manifest_side_by_side: false,
             manifest_explicit: false,

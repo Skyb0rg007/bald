@@ -312,3 +312,113 @@ fn a34_gnuopts_11_rosegment_merges_read_only_segments() {
     let loads = phdrs.lines().filter(|line| line.trim_start().starts_with("LOAD")).count();
     assert_eq!(loads, 3, "{phdrs}");
 }
+
+/// Severity: rejection (a link GNU ld completes is refused).
+/// Reference: GNU ld reads an archive named by `-R`/`--just-symbols` as an
+/// ordinary archive (ldlang.c `load_symbols` does not apply the
+/// symbols-only flag to archive members): the members a reference needs are
+/// extracted and linked normally. GNU ld 2.42 and 2.44: `ld u.o -R libb.a`
+/// links, `bf` is defined in `.text` from the member.
+/// Repro: `ar rcs libb.a b.o; ld u.o -R libb.a` → bald "--just-symbols
+/// libb.a: not a supported 64-bit ELF file".
+/// Offender: bald-elf-driver-inputs/src/lib.rs (the `--just-symbols` reader
+/// accepts only ELF objects/executables).
+#[test]
+fn a34_gnuopts_12_just_symbols_archive_is_read_as_an_archive() {
+    let dir = scratch("jsarchive");
+    assemble(&dir, "b", ".text\n.globl bf\n.type bf,@function\nbf: ret\n");
+    let ar = Command::new("llvm-ar").current_dir(&dir).args(["rcs", "libb.a", "b.o"]).output().unwrap();
+    assert!(ar.status.success());
+    assemble(&dir, "u", ".globl _start\n_start: call bf\n ret\n");
+    let out = link(&dir, &["u.o", "-R", "libb.a", "-o", "out"]);
+    assert!(out.status.success(), "-R archive refused: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Severity: wrong-output (low: code-size/relaxation divergence on nearly
+/// every GNU-assembled object).
+/// Reference: GNU ld 2.44 (`loongarch64-linux-gnu-ld`) relaxes a
+/// `pcalau12i`+`addi.d` pair (`la.local`, `R_LARCH_PCALA_HI20/LO12` with
+/// `R_LARCH_RELAX`) to `pcaddi` when the target is within ±2 MiB, whatever
+/// other (empty) sections the object has; bald does too, except when an
+/// empty writable section such as the empty `.bss` that GNU as always
+/// emits is present, in which case nothing aimed at another segment is
+/// relaxed.
+/// Repro: `printf '.text\n.globl _start\n_start:\n la.local $a0, d\n
+/// ret\n.data\nd: .word 1\n.bss\n' | llvm-mc -triple=loongarch64
+/// -mattr=+relax -filetype=obj -o a.o; ld -m elf64loongarch a.o; objdump -d`
+/// → bald `pcalau12i`+`addi.d` (without the `.bss` line: `pcaddi`); GNU ld
+/// 2.44 `pcaddi` for the GNU-as object of the same source.
+/// Offender: the LoongArch relaxation planner's distance margin
+/// (bald-layout-relax-loongarch64 `plan_section` → bald-layout-relax-drift
+/// `Drift::margin`), which yields no margin for the cross-segment target.
+#[test]
+fn a34_gnuopts_14_loongarch_relaxation_survives_an_empty_bss() {
+    let dir = scratch("labss");
+    let src = dir.join("a.s");
+    std::fs::write(&src, ".text\n.globl _start\n_start:\n la.local $a0, d\n ret\n.data\nd: .word 1\n.bss\n").unwrap();
+    let out = Command::new("llvm-mc")
+        .args(["-triple=loongarch64", "-mattr=+relax", "-filetype=obj", "-o"])
+        .arg(dir.join("a.o"))
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    linked(&dir, &["-m", "elf64loongarch", "a.o", "-o", "out"]);
+    let insns = instruction_bytes(&dir.join("out"));
+    // pcaddi $a0, N is 0x18000004 | N << 5: its top byte is 0x18 (little endian last).
+    assert!(insns[0].ends_with("18"), "la.local not relaxed to pcaddi: {insns:?}");
+}
+
+/// Severity: rejection (a link GNU ld completes is refused).
+/// Reference: in an x86-64 PIE under `-z nocopyreloc`, GNU ld 2.42 keeps a
+/// code `R_X86_64_PC32` reference to a shared library's variable (`movl
+/// v(%rip),%eax`, what `-fPIE` code emits) as a dynamic `R_X86_64_PC32 v-4`
+/// text relocation (DT_TEXTREL, "creating DT_TEXTREL in a PIE"), as it does
+/// for the same word in data; only a position-dependent executable is
+/// refused ("can not be used when making a PDE object"), and `-z text`
+/// refuses it.
+/// Repro: `printf '.globl _start\n_start: movl v(%%rip),%%eax\n ret\n' | as
+/// -o a.o; ld -pie -z nocopyreloc a.o libl.so` → GNU links (`R_X86_64_PC32
+/// v - 4`, TEXTREL); bald "-z nocopyreloc: input requires a COPY relocation;
+/// recompile with -fPIC".
+/// Offender: the GNU-mode `-z nocopyreloc` import rule (Y32-1's
+/// `nocopy_object_word` covers absolute words only, not PC-relative code).
+#[test]
+fn a34_gnuopts_15_pie_nocopyreloc_keeps_pc32_as_text_relocation() {
+    let dir = scratch("nocopypc32");
+    assemble(&dir, "l", ".data\n.globl v\n.type v,@object\n.size v,4\nv: .long 1\n");
+    linked(&dir, &["-shared", "l.o", "-soname", "libl.so", "-o", "libl.so"]);
+    assemble(&dir, "a", ".globl _start\n_start: movl v(%rip), %eax\n ret\n");
+    linked(&dir, &["-pie", "-z", "nocopyreloc", "a.o", "libl.so", "-o", "out"]);
+    let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("out"));
+    assert!(relocs.contains("R_X86_64_PC32"), "{relocs}");
+}
+
+/// Severity: wrong-output (low: section order of every IBT-enabled program).
+/// Reference: GNU ld's x86 default script lays out `.plt`, `.plt.got`,
+/// `.plt.sec`, then `.text`; with `-z ibtplt` (or IBT-marked inputs, as
+/// every Ubuntu `gcc -fcf-protection` object is) GNU ld 2.42 puts the
+/// second PLT `.plt.sec` right after `.plt`, before `.text`.
+/// Repro: `ld -z ibtplt m.o libl.so; readelf -S a.out` → GNU `.plt` 0x401000,
+/// `.plt.sec` 0x401030, `.text` 0x401050; bald `.plt`, `.text`, then
+/// `.plt.sec` (also `gcc hi.c` with bald as `ld`: `.init .plt .text .plt.sec
+/// .fini`).
+/// Offender: the default-layout rank of the synthetic `.plt.sec`
+/// (bald-layout-dyn-plt creates it; it is ordered like a code orphan after
+/// `.text`).
+#[test]
+fn a34_gnuopts_16_plt_sec_precedes_text() {
+    let dir = scratch("pltsec");
+    assemble(&dir, "l", ".globl f\n.type f,@function\nf: ret\n");
+    linked(&dir, &["-shared", "l.o", "-soname", "libl.so", "-o", "libl.so"]);
+    assemble(&dir, "a", ".globl _start\n_start: call f@PLT\n ret\n");
+    linked(&dir, &["-z", "ibtplt", "a.o", "libl.so", "-o", "out"]);
+    let sections = tool("llvm-readelf", &["-S", "-W"], &dir.join("out"));
+    let addr = |name: &str| {
+        let line = sections.lines().find(|line| line.split_whitespace().any(|f| f == name)).unwrap();
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let pos = fields.iter().position(|f| *f == name).unwrap();
+        u64::from_str_radix(fields[pos + 2], 16).unwrap()
+    };
+    assert!(addr(".plt.sec") < addr(".text"), "{sections}");
+}
