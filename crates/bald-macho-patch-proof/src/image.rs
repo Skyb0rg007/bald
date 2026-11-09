@@ -15,6 +15,7 @@ pub(crate) struct Signed<'input> {
     pub uuid: [u8; 16],
     pub zeros: Vec<(u64, u64)>,
     pub prewritten: Option<(usize, usize)>,
+    pub unsigned_hashes: Option<Vec<[u8; 32]>>,
 }
 
 pub(crate) struct OutputImage {
@@ -71,7 +72,17 @@ impl OutputImage {
         }
         let uuid_field = uuid_field?;
         let uuid = head.get(uuid_field..uuid_field + 16)?.try_into().ok()?;
-        let code_limit = signature?;
+        let Some(code_limit) = signature else {
+            let code_limit = usize::try_from(file.metadata().ok()?.len()).ok()?;
+            return Some(Self {
+                uuid_field,
+                uuid,
+                symtab: symtab?,
+                code_limit,
+                slots_at: 0,
+                slots: code_limit.div_ceil(PAGE),
+            });
+        };
         // One SuperBlob holding one CodeDirectory, as bald signs.
         let mut blob = [0u8; 20];
         file.read_exact_at(&mut blob, code_limit as u64).ok()?;
@@ -137,15 +148,23 @@ impl<'a, 'input> Pages<'a, 'input> {
     /// Derive the new UUID as a full link would, from page hashes taken
     /// with the UUID zero, then re-sign. Returns every file write, page and
     /// hash slot, and the UUID.
-    pub(crate) fn sign(mut self, image: &OutputImage, early: Option<&crate::EarlyBody<'_>>) -> Option<Signed<'input>> {
+    pub(crate) fn sign(
+        mut self,
+        image: &OutputImage,
+        early: Option<&crate::EarlyBody<'_>>,
+        cached: &mut Vec<[u8; 32]>,
+    ) -> Option<Signed<'input>> {
         let uuid_pages = image.uuid_field / PAGE..=(image.uuid_field + 15) / PAGE;
         for index in uuid_pages.clone() {
             self.overlay.page_mut(index as u64)?;
         }
-        let mut slots = vec![0u8; image.slots.checked_mul(32)?];
-        self.overlay.file().read_exact_at(&mut slots, image.slots_at as u64).ok()?;
+        let unsigned = image.slots_at == 0;
+        let mut slots = if unsigned { Vec::new() } else { vec![0u8; image.slots.checked_mul(32)?] };
+        if !unsigned {
+            self.overlay.file().read_exact_at(&mut slots, image.slots_at as u64).ok()?;
+        }
         let original: &[[u8; 32]] = slots.as_chunks::<32>().0;
-        let mut hashes = original.to_vec();
+        let mut hashes = if unsigned { std::mem::take(cached) } else { original.to_vec() };
         if hashes.len() != image.code_limit.div_ceil(PAGE) {
             return None;
         }
@@ -223,7 +242,7 @@ impl<'a, 'input> Pages<'a, 'input> {
         // Adjacent slots share one allocation and write. A dense edit can
         // change thousands of hashes; their 32-byte entries are one run.
         let mut start = 0;
-        while start < hashes.len() {
+        while !unsigned && start < hashes.len() {
             if hashes[start] == original[start] {
                 start += 1;
                 continue;
@@ -240,6 +259,6 @@ impl<'a, 'input> Pages<'a, 'input> {
         } else {
             Vec::new()
         };
-        Some(Signed { writes, uuid, zeros, prewritten })
+        Some(Signed { writes, uuid, zeros, prewritten, unsigned_hashes: unsigned.then_some(hashes) })
     }
 }

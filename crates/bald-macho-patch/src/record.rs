@@ -17,7 +17,7 @@ pub fn record_after_link<'link>(
     context: &InputContext<'link>,
     inputs: Vec<PathBuf>,
     direct: Vec<Option<usize>>,
-    source: PatchSource<'link>,
+    mut source: PatchSource<'link>,
     output: PathBuf,
     uuid: Option<[u8; 16]>,
 ) {
@@ -46,7 +46,7 @@ pub fn record_after_link<'link>(
         // identities before publication. One post-read check covers the
         // complete snapshot construction interval without a duplicate sweep.
         let original: rustc_hash::FxHashMap<_, _> = notes.iter().map(|note| (note.path.as_str(), note.data)).collect();
-        let snapshot = uuid.and_then(|uuid| snapshot(context, &inputs, &direct, &source, uuid, &original));
+        let snapshot = uuid.and_then(|uuid| snapshot(context, &inputs, &direct, &mut source, uuid, &original));
         // An incremental image's state, without which a later link cannot
         // re-place changed objects; a stale one names another UUID.
         let state = uuid.and_then(|uuid| bald_macho_incr_record::record(uuid, &source));
@@ -77,7 +77,7 @@ fn snapshot<'link>(
     context: &InputContext<'link>,
     inputs: &[PathBuf],
     direct: &[Option<usize>],
-    source: &PatchSource<'_>,
+    source: &mut PatchSource<'_>,
     uuid: [u8; 16],
     original: &rustc_hash::FxHashMap<&str, &'link [u8]>,
 ) -> Option<bald_macho_patch_snapshot::Snapshot> {

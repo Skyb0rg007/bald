@@ -58,18 +58,44 @@ pub struct Signed {
 
 /// The new signature, with the commands that locate it and the image's new
 /// UUID already written to `overlay`.
-pub fn sign(file: &File, image: &OutputImage, overlay: &mut Overlay<'_, '_>, tail: &Tail) -> Result<Signed, String> {
-    let old = old_signature(file, image).ok_or("the image's signature is not one bald wrote")?;
+pub fn sign(
+    file: &File,
+    image: &OutputImage,
+    overlay: &mut Overlay<'_, '_>,
+    tail: &Tail,
+    cached: &mut Vec<[u8; 32]>,
+) -> Result<Signed, String> {
+    let unsigned = image.signature.command == 0;
+    let old = if unsigned {
+        if cached.len() != (image.file_len.div_ceil(PAGE)) as usize {
+            return Err("unsigned image page hashes are missing".into());
+        }
+        OldSignature {
+            identifier: String::new(),
+            exec_base: 0,
+            exec_limit: 0,
+            main_binary: false,
+            hashes: std::mem::take(cached),
+        }
+    } else {
+        old_signature(file, image).ok_or("the image's signature is not one bald wrote")?
+    };
     let code_limit = tail.code_limit;
     let slots = code_limit.div_ceil(PAGE) as usize;
-    let size = bald_macho_sign::signature_size(&old.identifier, slots).map_err(|error| error.to_string())?;
+    let size = if unsigned {
+        0
+    } else {
+        bald_macho_sign::signature_size(&old.identifier, slots).map_err(|error| error.to_string())?
+    };
     let end = code_limit + size as u64;
     // The commands first: they are on the pages the hashes cover.
     let write = |overlay: &mut Overlay<'_, '_>, at: usize, bytes: &[u8]| -> Result<(), String> {
         overlay.write(at as u64, bytes).ok_or_else(|| "a load command cannot be written".into())
     };
-    write(overlay, image.signature.command + 8, &(code_limit as u32).to_le_bytes())?;
-    write(overlay, image.signature.command + 12, &(size as u32).to_le_bytes())?;
+    if !unsigned {
+        write(overlay, image.signature.command + 8, &(code_limit as u32).to_le_bytes())?;
+        write(overlay, image.signature.command + 12, &(size as u32).to_le_bytes())?;
+    }
     let linkedit = image.segment("__LINKEDIT").ok_or("the image has no __LINKEDIT")?;
     let filesize = end - linkedit.fileoff;
     write(overlay, linkedit.command + 32, &filesize.next_multiple_of(image.arch.page()).to_le_bytes())?;
@@ -125,6 +151,10 @@ pub fn sign(file: &File, image: &OutputImage, overlay: &mut Overlay<'_, '_>, tai
     let uuid = bald_macho_finish_emit::uuid_from_page_hashes(&hashes);
     overlay.write(image.uuid_field as u64, &uuid).ok_or("the UUID cannot be written")?;
     hashes[uuid_page as usize] = bald_sha256::sha256(&page_bytes(overlay, uuid_page).ok_or("a page cannot be read")?);
+    if unsigned {
+        *cached = hashes;
+        return Ok(Signed { bytes: Vec::new(), zeros: Vec::new() });
+    }
     let blob = bald_macho_sign::build_with_hashes(
         &old.identifier,
         end as usize,
