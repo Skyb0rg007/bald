@@ -367,3 +367,28 @@ fn a34_lldlinkopts_12_section_names_lead_the_string_table() {
         "`.debug_xyzzy` is the string table's first entry: {names:?}"
     );
 }
+
+/// Severity: wrong-output (archive member missing). LLD's `.drectve`
+/// `/entry:` handler adds the name as a GC root (`addGCRoot`: undefined,
+/// pulls the archive member defining it, kept live) even when the command
+/// line or a later `/entry` chooses another entry point. Repro: `m1.obj`
+/// (defines `mainCRTStartup`), `dr.obj` (only `.drectve " /entry:foo"`),
+/// `fm.lib` whose member defines `foo` and a `.data` "FOOMEMBER";
+/// `lld-link /entry:mainCRTStartup m1.obj dr.obj fm.lib` -> LLD 23 links the
+/// member (`.data` present; with `foo` undefined it fails "undefined symbol:
+/// foo"); bald ignores the overridden directive. Offender:
+/// crates/bald-pe-driver-directives/src/lib.rs `image_settings` (keeps only
+/// the last `/entry`, which the command line then replaces).
+#[test]
+fn a34_lldlinkopts_13_directive_entry_is_a_root_even_when_overridden() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let main = x64(&t, "m1", MAIN);
+    let directive = x64(&t, "dr", ".section .drectve,\"yn\"\n.ascii \" /entry:foo\"\n");
+    let member = x64(&t, "fm", ".text\n.globl foo\nfoo: nop\nret\n.data\n.ascii \"FOOMEMBER\"\n");
+    let lib = t.llvm_lib("fm.lib", &[&member]);
+    let image = link(&t, "e.exe", &[&main, &directive, &lib], &[]);
+    assert!(pe_has_section(&image, b".data"), "the member defining the directive's entry is linked");
+}
