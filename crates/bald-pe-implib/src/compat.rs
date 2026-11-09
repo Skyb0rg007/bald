@@ -1,13 +1,12 @@
 //! GNU's compatibility import symbols must share the actual IAT slot.
-use crate::descriptor::{object, Section};
-use anyhow::{bail, Result};
+use crate::descriptor::{Section, object};
+use anyhow::{Result, bail};
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB,
     IMAGE_REL_AMD64_REL32, IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_PAGEBASE_REL21, IMAGE_REL_ARM64_PAGEOFFSET_12L,
     IMAGE_REL_I386_DIR32, IMAGE_REL_I386_DIR32NB,
 };
 use bald_pe_write_types::ExportSymbol;
-use bstr::ByteSlice;
 use std::collections::HashSet;
 
 pub(super) fn members(
@@ -42,8 +41,12 @@ pub(super) fn members(
         named.sort_unstable();
     }
     let mut next_named = 0usize;
-    let stem = dll.rfind_byte(b'.').map_or(dll, |at| &dll[..at]);
-    let descriptor = crate::descriptor::descriptor_name(stem, true);
+    let mut library = Vec::new();
+    if machine == IMAGE_FILE_MACHINE_I386 {
+        library.push(b'_');
+    }
+    library.extend(dll.iter().map(|&c| if c.is_ascii_alphanumeric() { c } else { b'_' }));
+    let descriptor = crate::descriptor::descriptor_name(&library, true);
     for export in exports {
         let table_index = next_named;
         next_named += usize::from(!export.noname);
@@ -105,6 +108,18 @@ pub(super) fn members(
             relocations: vec![(0, 2, rva)],
             characteristics: 0xc0300040,
         });
+        if export.is_data && !export.noname {
+            let marker = bstr::concat([b"__nm_".as_slice(), name.as_slice()]);
+            symbols.push((import, 3, 2));
+            symbols.last_mut().unwrap().0 = &marker;
+            index.push((marker.clone(), members.len()));
+            members.push(object(machine, &sections, &symbols)?);
+            index.push((imp.clone(), members.len() - 1));
+            if compat_symbols {
+                index.push((compat.clone(), members.len() - 1));
+            }
+            continue;
+        }
         if !export.is_data {
             let (code, relocations) = match machine {
                 IMAGE_FILE_MACHINE_AMD64 => (vec![0xff, 0x25, 0, 0, 0, 0], vec![(2, 0, IMAGE_REL_AMD64_REL32)]),
