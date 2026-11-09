@@ -42,7 +42,9 @@ static Error discardComdats(size_t input,
   // descriptors before invoking any mutations, including names and linkage.
   std::vector<DiscardedValue> values;
   for (auto &value : module.global_values()) {
-    auto group = names.find(value.getComdat());
+    auto *object = dyn_cast<GlobalObject>(&value);
+    if (auto *alias = dyn_cast<GlobalAlias>(&value)) object = alias->getAliaseeObject();
+    auto group = names.find(object ? object->getComdat() : nullptr);
     if (group != names.end())
       values.push_back({&value, group->second, value.getName().str(), {}, value.hasLocalLinkage()});
     else if (!value.hasLocalLinkage() && !value.isDeclaration()) {

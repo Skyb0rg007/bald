@@ -572,7 +572,12 @@ fn weak_definitions(
     if first_weak.is_empty() {
         return Vec::new();
     }
-    for (symbols, &slot) in summaries.iter().zip(slots) {
+    for ((object, symbols), &slot) in objects.iter().zip(summaries).zip(slots) {
+        // Members committed before codegen loaded after the command line;
+        // their archive slot is not the arrival of their undefineds.
+        if object.origin.archive_name_len() != 0 {
+            continue;
+        }
         for id in &symbols.undefined {
             if let Some(&weak) = first_weak.get(id)
                 && let Some((archive, _)) = definers.get(*id).copied().flatten()

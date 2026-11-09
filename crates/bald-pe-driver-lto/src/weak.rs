@@ -1,4 +1,3 @@
-//! COFF's IR weak definitions replace native weak externals before codegen.
 use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_coff_types::{
@@ -26,11 +25,16 @@ impl Selection {
         native: &[&CoffObject<'_>],
         weak: &[FxHashSet<Vec<u8>>],
         ir_strong: &FxHashSet<Vec<u8>>,
+        positions: (&[usize], &FxHashMap<Vec<u8>, usize>),
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.losers.clear();
-        let names: FxHashSet<_> = weak.iter().flat_map(|names| names.iter().map(Vec::as_slice)).collect();
+        let names: FxHashSet<_> = weak
+            .iter()
+            .flat_map(|names| names.iter().map(Vec::as_slice))
+            .chain(positions.1.keys().map(Vec::as_slice))
+            .collect();
         let mut strong = FxHashSet::default();
-        for object in native {
+        for (native_index, object) in native.iter().enumerate() {
             for (index, symbol) in object.symbols.iter().enumerate() {
                 let name = object.symbol_name(symbol);
                 if !names.contains(name) {
@@ -46,6 +50,9 @@ impl Selection {
                         || object.symbols[target.index()].section_number == IMAGE_SYM_ABSOLUTE
                             && object.symbols[target.index()].value == 0)
                 {
+                    if positions.1.get(name).is_some_and(|&position| position >= positions.0[native_index]) {
+                        continue;
+                    }
                     self.losers.entry(object.data.as_ptr() as usize).or_default().push((index, target.index()));
                 }
             }

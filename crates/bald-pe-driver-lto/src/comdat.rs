@@ -12,7 +12,6 @@ pub struct Selection {
     pub strong: bald_pe_lto_policy::Selection,
     pub weak: crate::weak::Selection,
     pub native: FxHashMap<usize, VecDeque<Vec<Option<bool>>>>,
-    /// A GNU-style (MinGW) link: see `select_comdats`.
     pub mingw: bool,
     pub gnu_ld: bool,
     /// `/FORCE:MULTIPLE` or `--allow-multiple-definition`: a duplicate
@@ -20,7 +19,6 @@ pub struct Selection {
     pub force_multiple: bool,
     /// The duplicates the last selection kept the first copy of.
     pub duplicates: Vec<String>,
-    /// Contracts emitted by loaded IR probes survive losing definitions.
     pub directives: Vec<u8>,
 }
 impl Selection {
@@ -29,12 +27,10 @@ impl Selection {
         native: &[&CoffObject<'_>],
         probes: &[Probe<'_>],
         positions: (&[usize], &[usize]),
-        weak: (&[rustc_hash::FxHashSet<Vec<u8>>], &rustc_hash::FxHashSet<Vec<u8>>),
+        weak: &bald_pe_lto_support::symbols::Bindings,
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.directives.clear();
-        let mut rejected = self.weak.select(native, weak.0, weak.1)?;
-        // Reparse original views: prior extraction rounds may carry decisions
-        // that must be reconsidered when another archive member is selected.
+        let mut rejected = self.weak.select(native, &weak.weak, &weak.strong, (positions.0, &weak.strong_positions))?;
         let mut objects = native
             .iter()
             .map(|o| -> Result<_> {
@@ -46,9 +42,6 @@ impl Selection {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for probe in probes {
             let mut object = CoffObject::parse(format!("<lto-selection:{}>", probe.module), probe.bytes)?;
-            // Strong native or IR winners reject IR weak definitions before COMDAT
-            // selection. Localize their private fallback leaders so they do
-            // not collide under NODUPLICATES before codegen rejects them.
             let targets = object
                 .symbols
                 .iter()

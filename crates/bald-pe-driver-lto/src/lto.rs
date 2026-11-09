@@ -581,7 +581,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             native_objects.iter().map(|object| native_positions[&(object.data.as_ptr() as usize)]).collect();
         let module_positions: Vec<_> =
             self.selected.iter().map(|key| module_positions.get(key).copied().unwrap_or(usize::MAX)).collect();
-        let bindings = bald_pe_lto_support::symbols::bindings(modules.iter().map(|input| input.metadata(session)))?;
+        let bindings = bald_pe_lto_support::symbols::bindings(
+            modules.iter().map(|input| input.metadata(session)),
+            &module_positions,
+        )?;
         let mut generated = {
             let mut native = std::collections::BTreeSet::new();
             for object in objects {
@@ -602,12 +605,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 }
             }
             let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
-                self.comdats.select(
-                    &native_objects,
-                    probes,
-                    (&native_positions, &module_positions),
-                    (&bindings.weak, &bindings.strong),
-                )
+                self.comdats.select(&native_objects, probes, (&native_positions, &module_positions), &bindings)
             };
             compilation.compile_selected(
                 &worker,
