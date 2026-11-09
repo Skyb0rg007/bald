@@ -301,3 +301,96 @@ fn a34_riscv_07_lld_pie_readonly_word_to_a_library_symbol_uses_copy_and_canonica
     assert!(relocs.contains("R_RISCV_COPY") && relocs.contains("R_RISCV_JUMP_SLOT"), "{relocs}");
     assert!(!relocs.contains("R_RISCV_64 "), "{relocs}");
 }
+
+/// Every `auipc rd` followed by a load from `rd`: (auipc address, load
+/// target), from `llvm-objdump -d`'s raw little-endian instruction bytes.
+fn auipc_load_targets(image: &Path) -> Vec<(u64, u64)> {
+    let text = tool("llvm-objdump", &["-d", "-j", ".text"], image);
+    let insns: Vec<(u64, u32)> = text
+        .lines()
+        .filter_map(|line| {
+            let (address, rest) = line.trim_start().split_once(':')?;
+            let address = u64::from_str_radix(address, 16).ok()?;
+            let bytes: Vec<u8> =
+                rest.split_whitespace().take(4).map(|b| u8::from_str_radix(b, 16)).collect::<Result<_, _>>().ok()?;
+            (bytes.len() == 4).then(|| (address, u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])))
+        })
+        .collect();
+    let mut targets = Vec::new();
+    for (i, &(address, word)) in insns.iter().enumerate() {
+        if word & 0x7f != 0x17 {
+            continue;
+        }
+        let rd = (word >> 7) & 0x1f;
+        if let Some(&(_, load)) =
+            insns[i + 1..].iter().find(|(_, insn)| insn & 0x7f == 0x03 && (insn >> 15) & 0x1f == rd)
+        {
+            let high = i64::from((word & 0xffff_f000) as i32);
+            let low = i64::from((load as i32) >> 20);
+            targets.push((address, address.wrapping_add_signed(high + low)));
+        }
+    }
+    targets
+}
+
+/// The `r_offset` of the dynamic relocation of type `rtype` naming `symbol`.
+fn dynamic_slot(image: &Path, rtype: &str, symbol: &str) -> u64 {
+    let relocs = tool("llvm-readelf", &["-r", "-W"], image);
+    let line = relocs
+        .lines()
+        .find(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            fields.get(2) == Some(&rtype) && fields.get(4) == Some(&symbol)
+        })
+        .unwrap_or_else(|| panic!("no {rtype} against {symbol}: {relocs}"));
+    u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap()
+}
+
+/// Severity: wrong-output (GNU mode: run-time crash; ld.lld mode: a
+/// different GOT load than LLD's).
+///
+/// A34-RISCV-08. The addend of an `R_RISCV_TLSDESC_HI20`
+/// (`%tlsdesc_hi(lv+8)`) is always added to the descriptor's GOT address,
+/// and never to the TP-offset slot of a descriptor relaxed to initial-exec,
+/// whatever the personality. bald's other TLS GOT high parts
+/// (`TLS_GOT_HI20`, `TLS_GD_HI20`, `GOT_HI20`) follow each reference:
+/// GNU ld drops the addend, LLD adds it (`G + A - P`). GNU ld 2.44 `-shared`
+/// points the `auipc`/`ld` at `lv`'s descriptor itself; bald GNU mode points
+/// 8 bytes into it, so the `ld a1` reads the descriptor's argument word and
+/// the `jalr` jumps to it. LLD 23 relaxing `%tlsdesc_hi(ext+4)` of an
+/// imported thread-local to initial-exec loads from `ext`'s
+/// `R_RISCV_TLS_TPREL64` slot + 4; bald ld.lld mode loads from the slot.
+/// Offending code: `crates/bald-output-apply-riscv64/src/lib.rs`
+/// `apply_section`, the `TlsDescForm` computation before the first pass
+/// (`Descriptor(slot + r_addend - p)` in both modes; `InitialExec(slot)`
+/// without the addend).
+#[test]
+fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("tlsdesc-addend");
+    assemble(&dir, "ext", ".section .tbss,\"awT\",@nobits\n.globl ext\next: .zero 16\n");
+    assemble(
+        &dir,
+        "main",
+        ".text\n.globl _start\n_start:\n\
+         .La: auipc a0, %tlsdesc_hi(lv+8)\n ld a1, %tlsdesc_load_lo(.La)(a0)\n\
+         addi a0, a0, %tlsdesc_add_lo(.La)\n jalr t0, 0(a1), %tlsdesc_call(.La)\n\
+         .Lc: auipc a0, %tlsdesc_hi(ext+4)\n ld a1, %tlsdesc_load_lo(.Lc)(a0)\n\
+         addi a0, a0, %tlsdesc_add_lo(.Lc)\n jalr t0, 0(a1), %tlsdesc_call(.Lc)\n\
+         .section .tbss,\"awT\",@nobits\n.globl lv\nlv: .zero 16\n",
+    );
+    linked(&dir, "ld", &["-shared", "main.o", "-o", "gnu.so"]);
+    let image = dir.join("gnu.so");
+    let slot = dynamic_slot(&image, "R_RISCV_TLSDESC", "lv");
+    let first = auipc_load_targets(&image)[0];
+    assert_eq!(first.1, slot, "GNU ld 2.44 drops the addend: the load reads lv's descriptor at {slot:#x}");
+    linked(&dir, "ld.lld", &["-shared", "ext.o", "-o", "libext.so"]);
+    linked(&dir, "ld.lld", &["main.o", "libext.so", "-o", "lld"]);
+    let image = dir.join("lld");
+    let slot = dynamic_slot(&image, "R_RISCV_TLS_TPREL64", "ext");
+    let loads = auipc_load_targets(&image);
+    assert_eq!(loads.len(), 1, "one initial-exec load: {loads:x?}");
+    assert_eq!(loads[0].1, slot + 4, "LLD 23 loads from the TP-offset slot + the addend");
+}
