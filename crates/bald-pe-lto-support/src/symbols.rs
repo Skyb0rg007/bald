@@ -13,14 +13,19 @@ pub struct Bindings {
 pub fn bindings<'a>(
     modules: impl Iterator<Item = anyhow::Result<&'a ModuleMetadata>>,
     positions: &[usize],
+    native_weak: impl Iterator<Item = &'a [u8]>,
 ) -> anyhow::Result<Bindings> {
     let modules = modules.collect::<anyhow::Result<Vec<_>>>()?;
+    let native_weak: FxHashSet<_> = native_weak.collect();
     let mut result =
         Bindings { weak: Vec::new(), strong: FxHashSet::default(), strong_positions: FxHashMap::default() };
     for (module, &position) in modules.iter().zip(positions) {
         let mut weak = FxHashSet::default();
         for (name, flags) in &module.symbols {
-            if flags & 0x700 == 0x100 || flags & 0x700 == 0x300 && flags & 0x4000 != 0 {
+            if !native_weak.is_empty()
+                && native_weak.contains(name.as_slice())
+                && (flags & 0x700 == 0x100 || flags & 0x700 == 0x300 && flags & 0x4000 != 0)
+            {
                 result.strong_positions.entry(name.clone()).or_insert(position);
             }
             if flags & 0x700 == 0x300 && flags & 0x4000 == 0 {

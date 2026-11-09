@@ -442,8 +442,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         if !added && (self.selected.is_empty() || self.selected_native == native_ids) {
             return Ok(None);
         }
-        // Backend libcalls can extract a native archive member after codegen.
-        // Its COMDATs may displace IR that callers previously inlined.
         self.selected_native = native_ids;
         if roots.filter.lld && !unresolved.1 {
             let mut weak_undefined = rustc_hash::FxHashSet::default();
@@ -581,12 +579,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             native_objects.iter().map(|object| native_positions[&(object.data.as_ptr() as usize)]).collect();
         let module_positions: Vec<_> =
             self.selected.iter().map(|key| module_positions.get(key).copied().unwrap_or(usize::MAX)).collect();
-        let bindings = bald_pe_lto_support::symbols::bindings(
-            modules.iter().map(|input| input.metadata(session)),
-            &module_positions,
-        )?;
         let mut generated = {
             let mut native = std::collections::BTreeSet::new();
+            let mut native_weak = Vec::new();
             for object in objects {
                 let address = object.data.as_ptr() as usize;
                 if self.summaries.contains_key(&address) || self.generated_data.contains(&address) {
@@ -598,12 +593,20 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                         || symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     {
                         let name = object.symbol_name(symbol);
+                        if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+                            native_weak.push(name);
+                        }
                         if !self.comdats.strong.ir_winners.contains(name) {
                             native.insert(std::str::from_utf8(name)?.to_owned());
                         }
                     }
                 }
             }
+            let bindings = bald_pe_lto_support::symbols::bindings(
+                modules.iter().map(|input| input.metadata(session)),
+                &module_positions,
+                native_weak.into_iter(),
+            )?;
             let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
                 self.comdats.select(&native_objects, probes, (&native_positions, &module_positions), &bindings)
             };
