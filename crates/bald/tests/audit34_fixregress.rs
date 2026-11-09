@@ -644,3 +644,33 @@ fn gnu_probed_gcc_ir_member_still_contributes_its_code() {
         assert_eq!(bald.as_deref(), Some("ctor member\n0 3\n"), "{decl}: GNU ld 2.44 compiles the probed member");
     }
 }
+
+/// Severity: wrong-output (low).
+///
+/// Incomplete repair of A34-GNUDEFAULT-13 (commit 48535e3fac): GNU ld
+/// (2.42 and 2.44, every emulation) sends every NOBITS orphan after `.bss`
+/// and inserts orphans for the same anchor in input order, so a read-only
+/// NOBITS orphan read before a writable one stays ahead of it. The repair
+/// ranks read-only NOBITS orphans after `.bss` but adds one to their tie
+/// rank (`abi_tie_rank(..) + u8::from(!lld && rank == 40 && .. SHF_WRITE ==
+/// 0)`), so they always follow the writable ones. Repro: `.bss`, then
+/// `.robss` (`"a"`, `@nobits`), then `.rwbss` (`"aw"`, `@nobits`); `ld
+/// a.o`: GNU `.bss .robss .rwbss`, bald `.bss .rwbss .robss`. Offending
+/// code: `crates/bald-layout-builtin-order/src/lib.rs` `key`.
+#[test]
+fn nobits_orphans_after_bss_keep_their_input_order() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-linux-gnu",
+        "a",
+        ".text\n.globl _start\n_start: nop\n.bss\n.zero 8\n.section .robss,\"a\",@nobits\n.zero 4\n\
+         .section .rwbss,\"aw\",@nobits\n.zero 4\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let order: Vec<String> =
+        case.section_aligns("out").into_iter().map(|(name, _)| name).filter(|name| name.contains("bss")).collect();
+    assert_eq!(order, [".bss", ".robss", ".rwbss"], "GNU ld keeps NOBITS orphans in input order after .bss");
+}
