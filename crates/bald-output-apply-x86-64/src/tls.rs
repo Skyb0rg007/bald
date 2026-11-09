@@ -119,7 +119,19 @@ fn apply_offset<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>, 
         Kind::TpOffset64 => unsafe {
             write64_at_off(dst, off, (tls_symbol(input).wrapping_add(addend).wrapping_sub(thread_pointer)) as u64)
         },
-        Kind::DtpOffset32 => put_i32::<INSPECT>(dst, input, dtp_value, "DTP offset out of range")?,
+        Kind::DtpOffset32 => {
+            // GNU's executable code uses the block-end module anchor, so
+            // DTPOFF32 is TP-relative there. Data and shared output stay DTP-relative.
+            let value = if !input.layout.lld
+                && !input.layout.shared
+                && input.obj.sections[input.job.section.section().index()].sh_flags & bald_elf_types::SHF_EXECINSTR != 0
+            {
+                symbol.wrapping_add(addend).wrapping_sub(thread_pointer)
+            } else {
+                dtp_value
+            };
+            put_i32::<INSPECT>(dst, input, value, "DTP offset out of range")?;
+        }
         Kind::DtpOffset64 => unsafe { write64_at_off(dst, off, dtp_value as u64) },
         Kind::GotTpOffset | Kind::GeneralDynamic | Kind::LocalDynamic | Kind::Descriptor | Kind::DescriptorCall => {
             unreachable!()
@@ -229,7 +241,9 @@ fn apply_local_dynamic<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_
         put_i32::<INSPECT>(dst, input, (entry as i64).wrapping_add(addend).wrapping_sub(place), "GOT out of range")?;
         return Ok(false);
     }
-    let tls_size = (thread_pointer - dynamic_thread_pointer) as u32;
+    // GNU executable DTPOFF32 code fields are TP-relative; lld keeps
+    // them module-relative and therefore still needs the block-start bias.
+    let tls_size = if layout.lld { (thread_pointer - dynamic_thread_pointer) as u32 } else { 0 };
     match tlsld_form(src, rela.r_offset) {
         Some(LdForm::Direct) => {
             const LE: [u8; 8] = [0x31, 0xc0, 0x64, 0x48, 0x8b, 0x00, 0x48, 0x2d];
