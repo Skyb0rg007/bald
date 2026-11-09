@@ -432,3 +432,35 @@ fn a34_aarch64_10_lld_position_dependent_thunks_are_absolute() {
     let symtab = readelf(&["-s", "-W"], &image);
     assert!(symtab.contains("__AArch64AbsLongThunk_far"), "LLD 23 uses an absolute long thunk outside PIC: {symtab}");
 }
+
+/// Severity: rejection.
+///
+/// A34-AARCH64-11. GNU mode: `-Ttext=<image base>` (`-Ttext=0x400000`, as
+/// `gcc -Wl,-Ttext=0x400000` passes with Ubuntu's default `--build-id`)
+/// is refused whenever an allocated section precedes `.text` in the
+/// built-in layout (`.note.gnu.build-id`, `.interp`, `.dynsym`, ...): "the
+/// LOAD segment of .note.gnu.build-id [0x400000, 0x40010c) and the one of
+/// .text [0x400000, 0x400004) share a 0x10000-byte page". GNU ld 2.44 (and
+/// 2.42, AArch64 and x86-64 alike) links it: the headers go to the page
+/// below (`LOAD` at 0x3f0000), `.text` sits at 0x400000 and the note
+/// follows in the same `R E` segment. docs/compatibility.md says "`-Ttext`
+/// at (or just above) the image base moves the headers and what precedes
+/// the text to the page below it", which holds only when nothing precedes
+/// the text (no `--build-id`). Repro: `ld -Ttext=0x400000 --build-id
+/// s.o`. Offending code: the built-in layout's `-Ttext` placement
+/// (refusal raised in `crates/bald-layout-user-placement/src/lib.rs`).
+#[test]
+fn a34_aarch64_11_gnu_ttext_at_the_image_base_with_a_build_id_links() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("ttext-base");
+    let obj = assemble(&dir, "s", ".text\n.globl _start\n_start:\n ret\n");
+    let out = link(&dir, "ld", &["-Ttext=0x400000", "--build-id", &obj, "-o", "a"]);
+    assert!(
+        out.status.success(),
+        "GNU ld 2.44 links -Ttext=0x400000 --build-id: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(symbol(&dir.join("a"), "_start"), 0x40_0000);
+}
