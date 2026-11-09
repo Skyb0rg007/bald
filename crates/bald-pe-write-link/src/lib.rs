@@ -220,7 +220,7 @@ fn link_output<'a>(
         for section in &mut prepared.outsecs {
             let (set, clear) = match section.name.as_slice() {
                 b".text" => (0x60000020, if opts.writable_text || pseudo_relocs.loader() { 0 } else { 0x80000000 }),
-                b".data" | b".CRT" | b".idata" => (0xc0000040, 0),
+                b".data" | b".CRT" => (0xc0000040, 0),
                 b".bss" => (0xc0000080, 0),
                 b".tls" => (0xc0000040, 0),
                 b".rdata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => (0x40000040, 0x80000000),
