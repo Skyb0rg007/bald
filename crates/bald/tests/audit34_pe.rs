@@ -125,22 +125,13 @@ fn lld_link_discardable_custom_sections_go_last() {
     assert_eq!(section_names(&image), [".text", ".data", ".zz", ".rsrc", ".disc"]);
 }
 
-/// Severity: wrong-output (image layout, `.CRT` protection). Without `-T`,
-/// GNU ld 2.41/2.42 lays a MinGW image out by its built-in i386pep/i386pe
-/// script: `.text .data .rdata .pdata .xdata .bss .edata .idata .CRT .tls
-/// .rsrc .reloc`, with `.CRT` (the `.CRT$XC*`/`$XI*`/`$XL*` initializer and
-/// TLS-callback tables) its own writable section (0xC0000040). Bald's GNU
-/// personality uses LLD's MinGW model instead: `.rdata` and `.edata` before
-/// `.data`, `.tls` before `.bss`, and `.CRT` merged into the read-only
-/// `.rdata`. Repro: one object with `.text`, `.data`, `.rdata`, `.CRT$XCU`,
-/// `.tls`, `.edata`, `.bss`, `.rsrc`; `x86_64-w64-mingw32-ld -m i386pep`
-/// (2.41.90): `.text .data .rdata .bss .edata .idata .CRT .tls .rsrc
-/// .reloc`; bald `-m i386pep`: `.text .rdata .edata .data .tls .bss .rsrc
-/// .reloc` (i386pe the same). Offending code: the GNU personality shares
-/// lld-link's `output_order_with_text`
-/// (crates/bald-pe-write-prepare/src/synthetics.rs) and canonical `.CRT` ->
-/// `.rdata` placement (`bald_pe_write_plan::canonical`, used by
-/// crates/bald-pe-section-discovery/src/lib.rs `discover`).
+/// GNU ld 2.44's i386pep default script keeps the ordinary section order
+/// `.text .data .rdata .bss .edata .idata .tls .rsrc .reloc` and places
+/// initializer `.CRT$XC*` contributions inside read-only `.rdata`.
+/// The original A34-PE-05 expectation used MinGW binutils 2.41.90, whose
+/// separate writable `.CRT` is no longer the supported reference rule.
+/// A34-FIXREGRESS-15 records that withdrawal. Keep the table's actual
+/// section and protection covered alongside the ordinary section order.
 #[test]
 fn gnu_pe_builtin_layout_follows_the_default_script() {
     if !tools() {
@@ -151,7 +142,7 @@ fn gnu_pe_builtin_layout_follows_the_default_script() {
         "g",
         "x86_64-w64-windows-gnu",
         ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.data\n.long 1\n.section .rdata,\"dr\"\n.long 2\n\
-         .section .CRT$XCU,\"dw\"\n.quad mainCRTStartup\n.section .tls,\"dw\"\n.long 5\n.section .edata,\"dr\"\n\
+         .section .CRT$XCU,\"dw\"\n.globl crt_record\ncrt_record: .quad mainCRTStartup\n.section .tls,\"dw\"\n.long 5\n.section .edata,\"dr\"\n\
          .long 0\n.bss\n.long 0\n.section .rsrc,\"dr\"\n.long 0\n",
     );
     let image = t.path("g.exe");
@@ -161,10 +152,13 @@ fn gnu_pe_builtin_layout_follows_the_default_script() {
     // GNU ld also emits an (empty) `.idata`; only the relative order of the
     // sections both linkers create is checked here.
     let names: Vec<String> = section_names(&image).into_iter().filter(|name| name != ".idata").collect();
-    assert_eq!(names, [".text", ".data", ".rdata", ".bss", ".edata", ".CRT", ".tls", ".rsrc", ".reloc"]);
+    assert_eq!(names, [".text", ".data", ".rdata", ".bss", ".edata", ".tls", ".rsrc", ".reloc"]);
     let sections = readobj(&["--sections"], &image);
-    let crt = sections.split("Section {").find(|section| section.contains("Name: .CRT ")).unwrap();
-    assert!(crt.contains("IMAGE_SCN_MEM_WRITE"), "GNU .CRT must remain writable: {crt}");
+    let rdata = sections.split("Section {").find(|section| section.contains("Name: .rdata ")).unwrap();
+    assert!(!rdata.contains("IMAGE_SCN_MEM_WRITE"), "GNU 2.44 keeps the initializer table read-only: {rdata}");
+    let symbols = readobj(&["--symbols"], &image);
+    let crt = symbols.split("Symbol {").find(|symbol| symbol.contains("Name: crt_record\n")).unwrap();
+    assert!(crt.contains("Section: .rdata "), "GNU 2.44 places the initializer table in .rdata: {crt}");
 }
 
 /// The COFF header's TimeDateStamp.
