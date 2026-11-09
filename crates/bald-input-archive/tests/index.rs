@@ -64,3 +64,30 @@ mod runs_tests {
         }
     }
 }
+
+#[test]
+fn eager_names_preserve_all_alignments_high_bytes_and_truncation() {
+    use bald_input_archive::index::Index;
+    let names: Vec<Vec<u8>> = (0..80).map(|n| (0..n).map(|i| ((i * 73 + n) % 255 + 1) as u8).collect()).collect();
+    for padding in 0..32 {
+        for wide in [false, true] {
+            let mut bytes = vec![0xff; padding];
+            for word in std::iter::once(80u64).chain(std::iter::repeat_n(64, 80)) {
+                if wide {
+                    bytes.extend(word.to_be_bytes());
+                } else {
+                    bytes.extend((word as u32).to_be_bytes());
+                }
+            }
+            for name in &names {
+                bytes.extend(name);
+                bytes.push(0);
+            }
+            let end = bytes.len();
+            bytes.extend(b"unterminated");
+            let index = Index::parse(&bytes[padding..], wide).unwrap();
+            assert_eq!(index.names(64), names.iter().map(Vec::as_slice).collect::<Vec<_>>());
+            assert!(Index::parse(&bytes[padding..end - 1], wide).is_none());
+        }
+    }
+}

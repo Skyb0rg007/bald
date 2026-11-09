@@ -9,7 +9,7 @@ use bald_elf_types::{
 };
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_elf32 as elf32;
-use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm, name_hash_pair};
+use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_llvm_irsymtab::SymbolKind;
@@ -293,8 +293,7 @@ pub fn scan_member_retained<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<MemberScan<'link>> {
-    let mut matched = false;
-    let mut scan = scan_member_impl::<false>(storage, name, data, true, &[], 0, &mut matched)?;
+    let mut scan = scan_member_impl(storage, name, data, true)?;
     if scan.is_lto && scan.has_object_only {
         scan = object_only::with_native_symbols(storage, name, data, scan)?;
     }
@@ -324,14 +323,8 @@ pub fn scan_raw_indexed_member<'link>(
     bytes: &[u8],
     count: usize,
 ) -> Result<(MemberScan<'link>, bool)> {
-    let mut matched = false;
-    let mut scan = scan_member_impl::<true>(storage, name, data, true, bytes, count, &mut matched)?;
-    if scan.is_lto && scan.has_object_only {
-        scan = object_only::with_native_symbols(storage, name, data, scan)?;
-    }
-    if scan.has_deplibs {
-        storage.note_dependent_libraries();
-    }
+    let scan = scan_member_retained(storage, name, data)?;
+    let matched = indexed::matches(&scan, bytes, count);
     Ok((scan, matched))
 }
 
@@ -339,7 +332,7 @@ pub fn scan_raw_indexed_member<'link>(
 /// rather than its IR symbols. These rows must remain parallel to the ELF
 /// symbol table because full parsing can reuse them.
 pub fn scan_elf_member<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8]) -> Result<MemberScan<'link>> {
-    scan_member_impl::<false>(storage, name, data, false, &[], 0, &mut false)
+    scan_member_impl(storage, name, data, false)
 }
 
 /// Whether an LTO input has no machine code to link without a plugin: LLVM
@@ -369,14 +362,11 @@ fn checked_elf64_view<'a>(name: &str, data: &'a [u8]) -> Result<Elf64View<'a>> {
     }
 }
 
-fn scan_member_impl<'link, const INDEXED: bool>(
+fn scan_member_impl<'link>(
     storage: &'link LinkStorage,
     name: &str,
     data: &'link [u8],
     prefer_lto_symbols: bool,
-    mut indexed: &[u8],
-    indexed_count: usize,
-    matched: &mut bool,
 ) -> Result<MemberScan<'link>> {
     validate_compact_object(name, data)?;
     let name_hash_keys = storage.name_hash().keys();
@@ -526,8 +516,6 @@ fn scan_member_impl<'link, const INDEXED: bool>(
                 )
             }
         });
-        let mut index_row = 0usize;
-        let mut index_matches = true;
         for (gi, symbol) in symtab.globals().enumerate() {
             let st_name = symbol.name_offset();
             if st_name as usize >= strtab.len() {
@@ -540,23 +528,8 @@ fn scan_member_impl<'link, const INDEXED: bool>(
             let st_shndx = symbol.section_index();
             // Find the NUL and build both hashes in the summary's first walk.
             // Resolution and any later full parse consume these exact bits.
+            let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);
             let undefined = st_shndx == SHN_UNDEF;
-            let (nm, h, c) = if INDEXED && !undefined {
-                let expected = indexed::next(indexed).map(|(name, rest)| {
-                    indexed = rest;
-                    name
-                });
-                index_row += 1;
-                if let Some(nm) = expected.and_then(|expected| indexed::checked_name(strtab, st_name, expected)) {
-                    let (h, c) = name_hash_pair(name_hash_keys, nm);
-                    (nm, h, c)
-                } else {
-                    index_matches = false;
-                    c_str_hash2(name_hash_keys, strtab, st_name)
-                }
-            } else {
-                c_str_hash2(name_hash_keys, strtab, st_name)
-            };
             // Local visibility also prevents a shared definition from
             // displacing a tentative definition in a selected member.
             let local = symbol.other() & 3 != 0;
@@ -632,7 +605,6 @@ fn scan_member_impl<'link, const INDEXED: bool>(
             first.flags |= GsymMeta::PLAIN_NATIVE_MEMBER;
         }
         meta = globals;
-        *matched = INDEXED && !lto && index_matches && index_row == indexed_count && indexed.is_empty();
     }
     Ok(MemberScan {
         has_deplibs,

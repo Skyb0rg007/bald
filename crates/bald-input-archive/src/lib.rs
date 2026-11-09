@@ -9,7 +9,6 @@
 //! references (see resolve::select_live).
 
 pub mod index;
-mod index_names;
 mod insertion;
 pub mod lto;
 use anyhow::{Context, Result, anyhow};
@@ -179,7 +178,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
             has_index = true;
             if gnu_index {
                 index = Some(
-                    index::Index::parse(
+                    index::Index::deferred(
                         member_body(data, body_start, size, archive_name)?,
                         name_field.starts_with(b"/SYM64/"),
                     )

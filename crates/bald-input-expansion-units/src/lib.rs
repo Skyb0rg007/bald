@@ -1,6 +1,7 @@
 //! Existing object/member constructors shared by input expansion.
 pub mod archive;
 pub mod kind;
+mod pending;
 use anyhow::Result;
 use bald_input_binary_object::binary_object;
 use bald_input_cache_format::Key;
@@ -72,11 +73,18 @@ fn lazy_indexed_unit_at<'link>(
     archive_offset: Option<usize>,
     indexed: Option<(&bald_input_archive::index::Index<'link>, usize)>,
 ) -> Result<RawInput<'link>> {
-    let (mut scan, matched) = match indexed.and_then(|(index, offset)| index.raw_names(offset)) {
-        Some((bytes, count)) => bald_input_scan::scan_raw_indexed_member(storage, name, data, bytes, count)?,
-        None => (scan_member_retained(storage, name, data)?, indexed.is_none()),
-    };
-    if let Some((index, offset)) = indexed.filter(|_| !matched) {
+    let scan = scan_member_retained(storage, name, data)?;
+    lazy_scanned_unit_at(storage, name, data, (archive_name_len, rank), archive_offset, (indexed, scan))
+}
+fn lazy_scanned_unit_at<'link>(
+    storage: &'link LinkStorage,
+    name: &'link str,
+    data: &'link [u8],
+    (archive_name_len, rank): (u32, u32),
+    archive_offset: Option<usize>,
+    (indexed, mut scan): (Option<(&bald_input_archive::index::Index<'link>, usize)>, MemberScan<'link>),
+) -> Result<RawInput<'link>> {
+    if let Some((index, offset)) = indexed {
         let names = index.names(offset);
         let definition = |symbol: &&bald_input_types::LazySym<'_>| {
             matches!(
@@ -86,8 +94,7 @@ fn lazy_indexed_unit_at<'link>(
                     | bald_input_types::LazySym::Common(_)
             )
         };
-        // Reordered and stale indexes use a set projection; ordinary native
-        // indexes were already checked during the symbol scan.
+        // Only failed pending proofs and unusual archive members reach here.
         {
             let mut names = names.to_vec();
             names.sort_unstable();
