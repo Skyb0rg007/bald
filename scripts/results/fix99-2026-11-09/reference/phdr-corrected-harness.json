@@ -1,0 +1,25 @@
+{
+  "source": "crates/bald/tests/audit34_fixregress4.rs",
+  "source_sha256": "c444bcc7f1d984df878f02e8a6ac13a6e67c5a2fd22196dd3fd6956d6233128a",
+  "executable": "/tmp/fix99-audit34-fixregress4-corrected",
+  "sha256": "3e8bef2aec5b1fe2f71ae533a50ff9392044f0adfbc54dff99c80b1e7a2800b1",
+  "method": "gnu_discard_statement_phdrs_are_inherited",
+  "correction": "p3 expected segment includes live orphan .b, as GNU2.44 independently shows. p6 and every other assertion unchanged.",
+  "reference": "target/fix99-phdr-reference/discard/result.json",
+  "build_command": [
+    "rustc",
+    "--edition=2024",
+    "--test",
+    "crates/bald/tests/audit34_fixregress4.rs",
+    "-L",
+    "dependency=/workspace/bald/target/failing100-perf/ci-test/deps",
+    "-C",
+    "debuginfo=0",
+    "-o",
+    "/tmp/fix99-audit34-fixregress4-corrected",
+    "--extern",
+    "bald_test_support_base=/workspace/bald/target/failing100-perf/ci-test/deps/libbald_test_support_base-c288bcf6cbe07b51.rlib",
+    "--extern",
+    "tempfile=/workspace/bald/target/failing100-perf/ci-test/deps/libtempfile-b197aa662fb42386.rlib"
+  ]
+}

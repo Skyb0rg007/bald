@@ -1,0 +1,19 @@
+{
+  "baseline_commit": "0d6ae9922b73dccfdf39a5bdc812bc320e1776fb",
+  "candidate_commit": "24d4b4bc63a60dbad984e52cb3e8b086d12fc293",
+  "selected_failing_methods": 99,
+  "production_failures": 96,
+  "pure_fixture_repairs": 3,
+  "agents_used": 10,
+  "clippy": {
+    "status": "passed",
+    "packages": 134,
+    "arguments": "--all-targets --no-deps -- -D warnings"
+  },
+  "repository_guards": {
+    "source_size": "1157 first-party crates passed",
+    "path_attributes": "passed",
+    "wildcard_imports": "passed",
+    "formatting": "passed"
+  }
+}

@@ -1,0 +1,597 @@
+{
+  "binaries": {
+    "control": {
+      "path": "/tmp/bald-remaining-latest",
+      "sha256": "698bf2d961c5844dfd5b90f71778d2d552738b4067402aeb7637f6c7fb468189"
+    },
+    "candidate": {
+      "path": "/workspace/bald/target/failing100-perf/ci-test/bald",
+      "sha256": "25e1852ff098225d0504f7e2e7114d6e7bc565a2d67d6cd5f6209e1cf35e2469"
+    }
+  },
+  "fixtures": {
+    "patch-41.o": "0cecbd2b80ae8dbd95f618e2e20a555c176f8052b839390bc0a0e382d7a6e6b7",
+    "patch-42.o": "00556eb07d9561bbba2563fbab14d6893b043e14b116c76f745bdb96eea9500c",
+    "elf.o": "3cf1c9fca000c466114a7883605946fd377d164b2c49484110a3ebbb140319cf",
+    "macho.o": "72aed47bea186aaace4daaa824406bd24de3912cbebd5dafa794940b2a76ec15",
+    "pe.o": "38d72b5cd7f1ed426c5a4b8329ae6c795b70daac50610fa3995333d9d8812fa7"
+  },
+  "events": "Callgrind Ir",
+  "rounds": 3,
+  "strict_instruction_budget": 1.01,
+  "wall_qualification": false,
+  "structural_only": [
+    "pe",
+    "macho"
+  ],
+  "cases": [
+    {
+      "case": "elf",
+      "paired": [
+        {
+          "pair": 0,
+          "control": {
+            "instructions": 8530137,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/control/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-elf",
+              "/workspace/bald/target/fix99-performance-controls/elf.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 8609197,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/candidate/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-elf",
+              "/workspace/bald/target/fix99-performance-controls/elf.o"
+            ]
+          }
+        },
+        {
+          "pair": 1,
+          "candidate": {
+            "instructions": 8610309,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/candidate/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-elf",
+              "/workspace/bald/target/fix99-performance-controls/elf.o"
+            ]
+          },
+          "control": {
+            "instructions": 8532530,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/control/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-elf",
+              "/workspace/bald/target/fix99-performance-controls/elf.o"
+            ]
+          }
+        },
+        {
+          "pair": 2,
+          "control": {
+            "instructions": 8530150,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/control/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-elf",
+              "/workspace/bald/target/fix99-performance-controls/elf.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 8612647,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/candidate/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-elf",
+              "/workspace/bald/target/fix99-performance-controls/elf.o"
+            ]
+          }
+        }
+      ],
+      "output_sha256": "610764e8b80d3ba9d2553ec82fea31de815b9904b2cc32d86937cb03f30348c0",
+      "instruction_ratio": 1.0092683153857904,
+      "strict_budget_pass": true
+    },
+    {
+      "case": "pe",
+      "paired": [
+        {
+          "pair": 0,
+          "control": {
+            "instructions": 11444585,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/control/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/fix99-performance-controls/cold-pe",
+              "/workspace/bald/target/fix99-performance-controls/pe.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 11453406,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/candidate/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/fix99-performance-controls/cold-pe",
+              "/workspace/bald/target/fix99-performance-controls/pe.o"
+            ]
+          }
+        },
+        {
+          "pair": 1,
+          "candidate": {
+            "instructions": 11453406,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/candidate/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/fix99-performance-controls/cold-pe",
+              "/workspace/bald/target/fix99-performance-controls/pe.o"
+            ]
+          },
+          "control": {
+            "instructions": 11444584,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/control/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/fix99-performance-controls/cold-pe",
+              "/workspace/bald/target/fix99-performance-controls/pe.o"
+            ]
+          }
+        },
+        {
+          "pair": 2,
+          "control": {
+            "instructions": 11444585,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/control/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/fix99-performance-controls/cold-pe",
+              "/workspace/bald/target/fix99-performance-controls/pe.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 11453405,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/candidate/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/fix99-performance-controls/cold-pe",
+              "/workspace/bald/target/fix99-performance-controls/pe.o"
+            ]
+          }
+        }
+      ],
+      "output_sha256": "3afab1d9987d5de59387eceeba19f80171d14d77eaa946fd078b431c927ea278",
+      "instruction_ratio": 1.0007707575241915,
+      "strict_budget_pass": true
+    },
+    {
+      "case": "macho",
+      "paired": [
+        {
+          "pair": 0,
+          "control": {
+            "instructions": 38099742,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/control/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-macho",
+              "/workspace/bald/target/fix99-performance-controls/macho.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 38112012,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/candidate/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-macho",
+              "/workspace/bald/target/fix99-performance-controls/macho.o"
+            ]
+          }
+        },
+        {
+          "pair": 1,
+          "candidate": {
+            "instructions": 38106389,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/candidate/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-macho",
+              "/workspace/bald/target/fix99-performance-controls/macho.o"
+            ]
+          },
+          "control": {
+            "instructions": 38098280,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/control/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-macho",
+              "/workspace/bald/target/fix99-performance-controls/macho.o"
+            ]
+          }
+        },
+        {
+          "pair": 2,
+          "control": {
+            "instructions": 38100684,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/control/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-macho",
+              "/workspace/bald/target/fix99-performance-controls/macho.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 38106346,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/fix99-performance-controls/candidate/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/fix99-performance-controls/cold-macho",
+              "/workspace/bald/target/fix99-performance-controls/macho.o"
+            ]
+          }
+        }
+      ],
+      "output_sha256": "6e9297f8704c4f904eb7c5bb758c0734c66169e9063c2646315f63948d39ab7c",
+      "instruction_ratio": 1.0002128442543863,
+      "strict_budget_pass": true
+    }
+  ],
+  "valgrind": {
+    "path": "/workspace/.bald-tools/valgrind/usr/bin/valgrind",
+    "sha256": "4652774bd116cb49951ef74115ad4237cad5021b2bd4d80002f09d986ec438b9",
+    "version": "valgrind-3.24.0"
+  },
+  "host": {
+    "system": "Linux",
+    "node": "60bef0bc6f4e",
+    "release": "6.18.57",
+    "version": "#1 SMP Tue Oct 20 21:56:04 UTC 2026",
+    "machine": "x86_64"
+  },
+  "filesystem": "overlayfs",
+  "declared_cases": [
+    "elf",
+    "pe",
+    "macho",
+    "sparse"
+  ],
+  "measurement_mode": "instruction-only",
+  "disk_reserve_policy": "10% output safety, no wall samples",
+  "sparse_macho": {
+    "paired": [
+      {
+        "pair": 0,
+        "control": {
+          "instructions": 20385141,
+          "wall_ms": null,
+          "patch_link": true,
+          "instrumented_patch_link": true,
+          "return_value_verified": 42,
+          "command": [
+            "/workspace/bald/target/fix99-performance-controls/control/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/fix99-performance-controls/control/sparse.dylib",
+            "/workspace/bald/target/fix99-performance-controls/macho.o",
+            "/workspace/bald/target/fix99-performance-controls/control/helper.o"
+          ],
+          "stderr": "bald: patch-load:    0.802 ms  x4.30 cpus     819 flt  +  0.0MB (total 0.802 ms)\nbald: patch-place:    0.393 ms  x1.00 cpus      16 flt  +  0.0MB (total 1.195 ms)\nbald: patch-relocate:    0.047 ms  x1.01 cpus       6 flt  +  0.0MB (total 1.243 ms)\nbald: patch-tables:    0.134 ms  x1.00 cpus      45 flt  +  0.0MB (total 1.377 ms)\nbald: patch-linkedit:    0.319 ms  x1.00 cpus     165 flt  +  0.0MB (total 1.696 ms)\nbald: patch-sign:    0.107 ms  x1.00 cpus       1 flt  +  0.0MB (total 1.803 ms)\nbald: patch-link:    0.211 ms  x1.00 cpus       6 flt  +  0.0MB (total 2.015 ms)\n"
+        },
+        "candidate": {
+          "instructions": 20396345,
+          "wall_ms": null,
+          "patch_link": true,
+          "instrumented_patch_link": true,
+          "return_value_verified": 42,
+          "command": [
+            "/workspace/bald/target/fix99-performance-controls/candidate/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/fix99-performance-controls/candidate/sparse.dylib",
+            "/workspace/bald/target/fix99-performance-controls/macho.o",
+            "/workspace/bald/target/fix99-performance-controls/candidate/helper.o"
+          ],
+          "stderr": "bald: patch-load:    0.639 ms  x4.40 cpus     836 flt  +  0.0MB (total 0.639 ms)\nbald: patch-place:    0.204 ms  x0.86 cpus      17 flt  +  0.0MB (total 0.842 ms)\nbald: patch-relocate:    0.059 ms  x1.00 cpus       5 flt  +  0.0MB (total 0.901 ms)\nbald: patch-tables:    0.149 ms  x1.00 cpus      45 flt  +  0.0MB (total 1.050 ms)\nbald: patch-linkedit:    0.383 ms  x1.00 cpus     165 flt  +  0.0MB (total 1.433 ms)\nbald: patch-sign:    0.126 ms  x1.00 cpus       2 flt  +  0.0MB (total 1.560 ms)\nbald: patch-link:    0.260 ms  x1.00 cpus       7 flt  +  0.0MB (total 1.820 ms)\n"
+        }
+      },
+      {
+        "pair": 1,
+        "candidate": {
+          "instructions": 20388561,
+          "wall_ms": null,
+          "patch_link": true,
+          "instrumented_patch_link": true,
+          "return_value_verified": 42,
+          "command": [
+            "/workspace/bald/target/fix99-performance-controls/candidate/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/fix99-performance-controls/candidate/sparse.dylib",
+            "/workspace/bald/target/fix99-performance-controls/macho.o",
+            "/workspace/bald/target/fix99-performance-controls/candidate/helper.o"
+          ],
+          "stderr": "bald: patch-load:    0.634 ms  x4.32 cpus     837 flt  +  0.0MB (total 0.634 ms)\nbald: patch-place:    0.120 ms  x1.00 cpus      17 flt  +  0.0MB (total 0.754 ms)\nbald: patch-relocate:    0.041 ms  x0.99 cpus       5 flt  +  0.0MB (total 0.794 ms)\nbald: patch-tables:    0.169 ms  x1.00 cpus      45 flt  +  0.0MB (total 0.963 ms)\nbald: patch-linkedit:    0.324 ms  x1.00 cpus     164 flt  +  0.0MB (total 1.288 ms)\nbald: patch-sign:    0.181 ms  x1.00 cpus       2 flt  +  0.0MB (total 1.469 ms)\nbald: patch-link:    0.163 ms  x1.00 cpus       7 flt  +  0.0MB (total 1.632 ms)\n"
+        },
+        "control": {
+          "instructions": 20380104,
+          "wall_ms": null,
+          "patch_link": true,
+          "instrumented_patch_link": true,
+          "return_value_verified": 42,
+          "command": [
+            "/workspace/bald/target/fix99-performance-controls/control/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/fix99-performance-controls/control/sparse.dylib",
+            "/workspace/bald/target/fix99-performance-controls/macho.o",
+            "/workspace/bald/target/fix99-performance-controls/control/helper.o"
+          ],
+          "stderr": "bald: patch-load:    0.589 ms  x5.19 cpus     835 flt  +  0.0MB (total 0.589 ms)\nbald: patch-place:    0.133 ms  x1.00 cpus      19 flt  +  0.0MB (total 0.722 ms)\nbald: patch-relocate:    0.046 ms  x1.01 cpus       7 flt  +  0.0MB (total 0.769 ms)\nbald: patch-tables:    0.247 ms  x1.00 cpus      46 flt  +  0.0MB (total 1.016 ms)\nbald: patch-linkedit:    0.403 ms  x1.00 cpus     167 flt  +  0.0MB (total 1.418 ms)\nbald: patch-sign:    0.116 ms  x1.00 cpus       2 flt  +  0.0MB (total 1.534 ms)\nbald: patch-link:    0.222 ms  x1.00 cpus       7 flt  +  0.0MB (total 1.756 ms)\n"
+        }
+      },
+      {
+        "pair": 2,
+        "control": {
+          "instructions": 20385775,
+          "wall_ms": null,
+          "patch_link": true,
+          "instrumented_patch_link": true,
+          "return_value_verified": 42,
+          "command": [
+            "/workspace/bald/target/fix99-performance-controls/control/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/fix99-performance-controls/control/sparse.dylib",
+            "/workspace/bald/target/fix99-performance-controls/macho.o",
+            "/workspace/bald/target/fix99-performance-controls/control/helper.o"
+          ],
+          "stderr": "bald: patch-load:    0.588 ms  x6.67 cpus     814 flt  +  0.0MB (total 0.588 ms)\nbald: patch-place:    0.104 ms  x1.00 cpus      15 flt  +  0.0MB (total 0.692 ms)\nbald: patch-relocate:    0.041 ms  x1.01 cpus       4 flt  +  0.0MB (total 0.733 ms)\nbald: patch-tables:    0.169 ms  x1.00 cpus      43 flt  +  0.0MB (total 0.902 ms)\nbald: patch-linkedit:    0.328 ms  x1.00 cpus     164 flt  +  0.0MB (total 1.230 ms)\nbald: patch-sign:    0.111 ms  x0.99 cpus       2 flt  +  0.0MB (total 1.340 ms)\nbald: patch-link:    0.163 ms  x1.00 cpus       7 flt  +  0.0MB (total 1.504 ms)\n"
+        },
+        "candidate": {
+          "instructions": 20389055,
+          "wall_ms": null,
+          "patch_link": true,
+          "instrumented_patch_link": true,
+          "return_value_verified": 42,
+          "command": [
+            "/workspace/bald/target/fix99-performance-controls/candidate/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/fix99-performance-controls/candidate/sparse.dylib",
+            "/workspace/bald/target/fix99-performance-controls/macho.o",
+            "/workspace/bald/target/fix99-performance-controls/candidate/helper.o"
+          ],
+          "stderr": "bald: patch-load:    0.680 ms  x4.23 cpus     841 flt  +  0.0MB (total 0.680 ms)\nbald: patch-place:    0.122 ms  x0.99 cpus      18 flt  +  0.0MB (total 0.802 ms)\nbald: patch-relocate:    0.038 ms  x1.01 cpus       3 flt  +  0.0MB (total 0.839 ms)\nbald: patch-tables:    0.128 ms  x1.00 cpus      43 flt  +  0.0MB (total 0.967 ms)\nbald: patch-linkedit:    0.323 ms  x1.00 cpus     167 flt  +  0.0MB (total 1.289 ms)\nbald: patch-sign:    0.109 ms  x1.00 cpus       2 flt  +  0.0MB (total 1.399 ms)\nbald: patch-link:    0.175 ms  x1.00 cpus       6 flt  +  0.0MB (total 1.574 ms)\n"
+        }
+      }
+    ],
+    "comparison": "both baseline and candidate accept native and instrumented sparse patches",
+    "instruction_ratio": 1.0004149635350241,
+    "strict_budget_pass": true
+  }
+}
