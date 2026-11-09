@@ -851,7 +851,6 @@ pub fn finish_link_expanded<'link>(
                 cache: input_context.cache_recorder(),
                 path: &args.common.output,
                 files: &files,
-                dsos: &dsos,
                 resolution: &resolution,
                 layout: &layout,
                 strip_all: args.common.strip_all && !(args.elf.optimization.emit_relocs && !args.elf.linking.ld_lld),

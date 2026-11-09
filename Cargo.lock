@@ -5084,6 +5084,7 @@ dependencies = [
  "bald-balanced-order",
  "bald-balanced-order-types",
  "bald-call-graph-types",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-gc-edges",
  "bald-gnu-properties",
