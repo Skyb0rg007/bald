@@ -55,6 +55,11 @@ layout-independent or exact where the personality promises exactness:
 
 Tests: `crates/bald/tests/audit3_scripts.rs`, `crates/bald/tests/audit34_dsoin.rs`.
 
+Harnesses: `scripts/fuzz-symbolized-elf.py`, `fuzz-symbolized-pe.py`,
+`fuzz-symbolized-macho.py` (shared code in `scripts/fuzz_probes.py`),
+`scripts/fuzz-script-exact.py` (with `--reduce`) and
+`scripts/fuzz-incremental-lua.py`; see `scripts/README.md`.
+
 | ID | Title | Severity | Location | Test | Status |
 |----|-------|----------|----------|------|--------|
 | A34-DIFFUZZ-01 | GNU mode warns "type and size of dynamic symbol `x' are not defined" for imports no library answers (gcc crtbeginS.o's weak `__cxa_finalize`/`_ITM_*` once `--as-needed` drops libc, so every ordinary `gcc -shared` link warned) and for untyped library definitions reached by a PLT call; GNU ld 2.42 warns only for a library's own uncalled definition. Same root cause as A34-FIXREGRESS6-01 and A34-X86_64-02, filed concurrently | rejection under `--fatal-warnings` | `crates/bald-layout-dyn-imports/src/lib.rs` `classify` | `audit34_dsoin.rs::gnu_does_not_warn_about_a_weak_import_no_library_answers` (also FIXREGRESS6-01, X86_64-02) | fixed |
@@ -96,6 +101,11 @@ Seen, not counted:
   .data2 ALIGN(4) : { … }` with code orphans) puts `.data2` at the
   pre-`.data` `.` and is refused for overlapping LMAs, where GNU ld 2.42
   places it at 0x1000. Neither reduced to an orphan-free script.
+- ld.lld mode applies `SUBALIGN(n)` to orphan inputs that join a
+  same-named script section (`.text : SUBALIGN(8) { }` with plain `.text`
+  inputs); LLD 23 places those at their own alignment (GNU ld applies
+  it, as bald's GNU mode does). Layout only; found by
+  `fuzz-script-exact.py` seed 11.
 - GNU mode refuses a relocation that points 2 bytes past the end of a
   merged-string section ("does not fall inside any merge fragment");
   GNU ld 2.42 warns "access beyond end of merged section" and links.
