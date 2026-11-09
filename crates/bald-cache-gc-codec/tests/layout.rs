@@ -62,7 +62,7 @@ fn prior_cache_revisions_cannot_replay_the_combined_personality_graph() {
     let mut bytes = vec![0; plan.encoded_len()];
     plan.encode_into(&mut bytes).unwrap();
     assert!(GcPreParts::decode(&bytes, 0, 0).is_some());
-    for revision in [0u32, 1, 2, 3, 5, u32::MAX] {
+    for revision in [0u32, 1, 2, 3, 4, u32::MAX] {
         bytes[20..24].copy_from_slice(&revision.to_le_bytes());
         assert!(GcPreParts::decode(&bytes, 0, 0).is_none());
     }
@@ -82,7 +82,7 @@ fn direct_personalities_and_conditional_dependencies_survive_cached_gc_precomput
     let plan = parts.encode_plan().unwrap();
     let mut bytes = vec![0; plan.encoded_len()];
     plan.encode_into(&mut bytes).unwrap();
-    assert_eq!(&bytes[20..24], &4u32.to_le_bytes());
+    assert_eq!(&bytes[20..24], &5u32.to_le_bytes());
     let decoded = GcPreParts::decode(&bytes, 0, 0).unwrap();
     assert_eq!(decoded.personalities, &[17, 42]);
     assert_eq!(decoded.fdes, &[3, 1, 17, 42]);

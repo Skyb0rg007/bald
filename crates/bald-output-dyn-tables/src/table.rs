@@ -58,6 +58,8 @@ pub struct Lifecycle {
 
 #[derive(Clone, Copy)]
 pub struct TableLayout<'a> {
+    pub tlsdesc: Option<&'a bald_tlsdesc_types::Layout>,
+    pub got_addr: u64,
     pub sparc_registers: &'a [(DynamicSymbolId, Sym)],
     pub sections: TableSections,
     pub names: LoaderNames<'a>,
@@ -229,17 +231,23 @@ pub fn write(
         push(&mut entries, bald_aarch64_pauth::DT_AARCH64_AUTH_RELRSZ, section(id).size);
         push(&mut entries, bald_aarch64_pauth::DT_AARCH64_AUTH_RELRENT, 8);
     }
-    if let (Some(rela_plt_sec), Some(got_plt_sec)) = (layout.sections.rela_plt, layout.sections.got_plt) {
+    if let Some(rela_plt_sec) = layout.sections.rela_plt {
         push(&mut entries, DT_JMPREL, section(rela_plt_sec).addr);
         push(&mut entries, DT_PLTRELSZ, section(rela_plt_sec).size);
         push(&mut entries, DT_PLTREL, if rel { DT_REL } else { DT_RELA } as u64);
-        if arch == Arch::Ppc32 {
-            // ppc32's DT_PLTGOT names the first slot, which glibc rebases;
-            // DT_PPC_GOT the three words before it.
-            push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr + 12);
-            push(&mut entries, DT_PPC_GOT, section(got_plt_sec).addr);
-        } else {
-            push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
+        if let Some(got_plt_sec) = layout.sections.got_plt {
+            if arch == Arch::Ppc32 {
+                // ppc32's DT_PLTGOT names the first slot, which glibc rebases;
+                // DT_PPC_GOT the three words before it.
+                push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr + 12);
+                push(&mut entries, DT_PPC_GOT, section(got_plt_sec).addr);
+            } else {
+                push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
+            }
+        }
+        if let Some(lazy) = layout.tlsdesc.and_then(|plan| plan.lazy) {
+            push(&mut entries, bald_tlsdesc_types::DT_TLSDESC_PLT, section(lazy.code).addr + lazy.code_offset);
+            push(&mut entries, bald_tlsdesc_types::DT_TLSDESC_GOT, layout.got_addr + lazy.resolver);
         }
         if layout.mark_plt
             && arch == Arch::X86_64

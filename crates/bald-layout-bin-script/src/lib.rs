@@ -1,7 +1,7 @@
 //! Linker-script section ordering and replay.
 use anyhow::Result;
 use bald_elf_types::SHF_MERGE;
-use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_gnu_section_policy::name_flags;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_names::{empty_output_type, linker_made_type};
@@ -169,7 +169,7 @@ fn validate_script_specs(sc: &bald_script_sections::Sections) -> Result<()> {
     for command in sc.commands().iter() {
         match command {
             Command::Discard(specs) => {
-                for spec in specs {
+                for spec in specs.iter() {
                     validate(spec.rank)?;
                 }
             }
@@ -885,6 +885,22 @@ pub fn apply_backend_inputs(
                 header_align(input.align, plan.subalign, lld)
             });
             host.flags |= input.flags;
+            if lld
+                && input.sh_type == bald_elf_types::SHT_NOTE
+                && host.script_input_type().is_some_and(|kind| {
+                    matches!(
+                        kind,
+                        SHT_PROGBITS
+                            | SHT_NOBITS
+                            | bald_elf_types::SHT_X86_64_UNWIND
+                            | bald_elf_types::SHT_INIT_ARRAY
+                            | bald_elf_types::SHT_FINI_ARRAY
+                            | bald_elf_types::SHT_PREINIT_ARRAY
+                    )
+                })
+            {
+                host.sh_type = SHT_PROGBITS;
+            }
             if host.is_nobits() && input.sh_type != SHT_NOBITS && input.size != 0 {
                 host.sh_type = bald_elf_types::SHT_PROGBITS;
             }

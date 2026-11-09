@@ -40,7 +40,7 @@ fn grouping(readonly: &[u8], policy: (Magic, Arch, bool), starts: &[(String, u64
         4096,
         starts,
         (false, false, false),
-        (false, None, true),
+        (false, None, true, policy.1.default_image_base()),
     );
     segments.iter().map(|s| (s.flags, s.first, s.last)).collect()
 }

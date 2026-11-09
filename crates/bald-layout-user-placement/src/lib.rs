@@ -222,3 +222,102 @@ pub fn check_pages(
     }
     Ok(())
 }
+
+pub fn shared_page_offset(segments: &[Segment], visited: &[usize], addr: u64, page: u64) -> Option<u64> {
+    visited.iter().rev().find_map(|&index| {
+        let segment = &segments[index];
+        if addr < segment.vaddr || addr & !(page - 1) >= align_up(segment.vaddr.saturating_add(segment.memsz), page) {
+            return None;
+        }
+        let offset = segment.offset.checked_add(addr - segment.vaddr)?;
+        (offset >= segment.offset.checked_add(segment.filesz)?).then_some(offset)
+    })
+}
+pub fn named_low_segment(placed: &[Option<u64>], detached: &[bool], base: u64) -> Option<(u64, usize)> {
+    (1..placed.len())
+        .filter(|&i| !detached[i])
+        .filter_map(|i| Some((placed[i]?, i)))
+        .filter(|&(addr, _)| addr < base)
+        .min()
+        .filter(|&(addr, _)| placed[0].is_none_or(|first| first > addr))
+}
+pub fn lower(
+    outsecs: &mut [OutputSection],
+    order: &[OutputSectionId],
+    segments: &mut [Segment],
+    delta: u64,
+    relro_start: &mut Option<u64>,
+    relro_end: &mut u64,
+) {
+    for seg in segments {
+        seg.vaddr -= delta;
+        seg.paddr -= delta;
+        for &sec in &order[seg.first..=seg.last] {
+            let section = &mut outsecs[sec];
+            section.addr -= delta;
+            section.lma -= delta;
+        }
+    }
+    if let Some(start) = relro_start {
+        *start -= delta;
+        *relro_end -= delta;
+    }
+}
+
+/// A GNU -Ttext at the image base places an earlier metadata prefix after
+/// the code, within its LOAD, while retaining the prefix's default VMA.
+pub fn embedded_text(
+    sections: &[OutputSection],
+    order: &[OutputSectionId],
+    segments: &[Segment],
+    starts: &[(String, u64)],
+    base: u64,
+) -> bool {
+    starts.iter().any(|(name, address)| name == ".text" && *address == base)
+        && segments.first().is_some_and(|segment| {
+            segment.first < segment.last
+                && sections[order[segment.first]].name.as_ref() != b".text"
+                && order[segment.first..=segment.last].iter().any(|id| sections[*id].name.as_ref() == b".text")
+        })
+}
+pub fn place_embedded_text(
+    text: &OutputSection,
+    address: u64,
+    prefix: u64,
+    (segment_address, segment_offset): (u64, u64),
+    vaddr: &mut u64,
+    offset: &mut u64,
+) -> anyhow::Result<()> {
+    if address.checked_add(text.size).is_none_or(|end| end > prefix) {
+        anyhow::bail!("section .text overlaps the metadata preceding it");
+    }
+    *vaddr = address;
+    *offset = segment_offset + address - segment_address;
+    Ok(())
+}
+
+/// Prefix code and metadata retain their VMAs when -Ttext rewinds within
+/// their page. They must share the text's mapping instead of overlaying it.
+pub fn coalesce_text_prefix(
+    segments: &mut Vec<Segment>,
+    sections: &[OutputSection],
+    order: &[OutputSectionId],
+    starts: &[(String, u64)],
+) -> bool {
+    if segments.is_empty()
+        || segments.iter().any(|segment| {
+            segment.flags & PF_W != 0
+                || order[segment.first..=segment.last]
+                    .iter()
+                    .any(|id| starts.iter().any(|(name, _)| name.as_bytes() == sections[*id].name.as_ref()))
+        })
+    {
+        return false;
+    }
+    let last = segments.last().unwrap().last;
+    let flags = segments.iter().fold(0, |flags, segment| flags | segment.flags);
+    segments[0].last = last;
+    segments[0].flags = flags;
+    segments.truncate(1);
+    true
+}

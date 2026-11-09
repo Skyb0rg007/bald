@@ -16,10 +16,17 @@ use bald_reloc_records::Relocations;
 /// Whether the GOT load at relocation `index` needs no slot. `global` says
 /// whether a global target is defined in the image at a link-time distance
 /// from the code, not preemptible and not an IFUNC; with `None` the target is
-/// the local `symbol`, which qualifies when defined, not absolute and not an
+/// the local `symbol`, which qualifies when defined, position-compatible and not an
 /// IFUNC.
-pub fn relaxed(relas: &Relocations<'_>, index: usize, section: &[u8], symbol: &Sym, global: Option<bool>) -> bool {
-    global.unwrap_or_else(|| !symbol.is_undef() && !symbol.is_abs() && symbol.sym_type() != STT_GNU_IFUNC)
+pub fn relaxed(
+    relas: &Relocations<'_>,
+    index: usize,
+    section: &[u8],
+    symbol: &Sym,
+    global: Option<bool>,
+    pic: bool,
+) -> bool {
+    global.unwrap_or_else(|| !symbol.is_undef() && (!pic || !symbol.is_abs()) && symbol.sym_type() != STT_GNU_IFUNC)
         && in_relaxable_pair(relas, index, section)
 }
 
@@ -49,6 +56,50 @@ fn in_relaxable_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> b
         && page.r_addend == 0
         && load.r_addend == 0
         && word(page.r_offset).zip(word(load.r_offset)).is_some_and(|(adrp, ldr)| got_load(adrp, ldr))
+}
+
+/// An ADRP/ADD pair LLD may replace with NOP/ADR, or its already-relaxed
+/// ADRP/LDR GOT form. Inspect original bytes so both halves make the same
+/// decision even after the first instruction has been rewritten.
+/// Returns whether this is the first half and the pair's register.
+pub fn adr_pair(relas: &Relocations<'_>, index: usize, section: &[u8], got: bool) -> Option<(bool, u32)> {
+    use bald_elf_types::{R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC};
+    let current = relas.get(index)?.rtype();
+    let high = if got { R_AARCH64_ADR_GOT_PAGE } else { R_AARCH64_ADR_PREL_PG_HI21 };
+    let low = if got { R_AARCH64_LD64_GOT_LO12_NC } else { R_AARCH64_ADD_ABS_LO12_NC };
+    let first = current == high || !got && current == R_AARCH64_ADR_PREL_PG_HI21_NC;
+    let start = if first {
+        index
+    } else if current == low {
+        index.checked_sub(1)?
+    } else {
+        return None;
+    };
+    let page = relas.get(start)?;
+    let add = relas.get(start + 1)?;
+    if !(page.rtype() == high || !got && page.rtype() == R_AARCH64_ADR_PREL_PG_HI21_NC)
+        || add.rtype() != low
+        || add.r_offset.checked_sub(page.r_offset) != Some(4)
+        || page.sym() != add.sym()
+        || page.r_addend != 0
+        || add.r_addend != 0
+    {
+        return None;
+    }
+    let at = usize::try_from(page.r_offset).ok()?;
+    let bytes = section.get(at..at.checked_add(8)?)?;
+    let page = u32::from_le_bytes(bytes[..4].try_into().ok()?);
+    let add = u32::from_le_bytes(bytes[4..].try_into().ok()?);
+    let register = page & 31;
+    let valid = if got {
+        got_load(page, add)
+    } else {
+        page & 0x9f00_0000 == 0x9000_0000
+            && add & 0xffc0_0000 == 0x9100_0000
+            && add & 31 == register
+            && (add >> 5) & 31 == register
+    };
+    (valid && register != 31).then_some((first, register))
 }
 
 /// A standard initial-exec pair at relocation `index`. The caller already

@@ -46,6 +46,7 @@ pub fn configure_plt_relocations(
     routing: IfuncRouting,
     arch: Arch,
     protection: PltProtection,
+    tlsdesc_count: u64,
 ) -> PltLayout {
     let x86 = matches!(arch, Arch::X86_64 | Arch::X86);
     let retpoline = protection.retpoline && x86;
@@ -53,7 +54,7 @@ pub fn configure_plt_relocations(
     let word = arch.word_size();
     let rel_bytes = arch.reloc_entry_size();
     let ifunc_count = if routing.in_jmprel { iplt.keys.len() as u64 } else { 0 };
-    if metadata.plt_syms.is_empty() && ifunc_count == 0 {
+    if metadata.plt_syms.is_empty() && ifunc_count == 0 && tlsdesc_count == 0 {
         return PltLayout::default();
     }
 
@@ -62,10 +63,10 @@ pub fn configure_plt_relocations(
     let rela_plt = outsecs.get_payload_sec(name, SHF_ALLOC, section_type);
     let section = &mut outsecs.secs[rela_plt];
     let payload_alignment = word;
-    section.size = (metadata.plt_syms.len() as u64 + ifunc_count) * rel_bytes;
+    section.size = (metadata.plt_syms.len() as u64 + ifunc_count + tlsdesc_count) * rel_bytes;
     section.set_generated_alignment(payload_alignment);
 
-    if metadata.plt_syms.is_empty() {
+    if metadata.plt_syms.is_empty() && (tlsdesc_count == 0 || protection.bind_now) {
         return PltLayout { relocations: Some(rela_plt), sections: None };
     }
     let plt_count = metadata.plt_syms.len() as u64;

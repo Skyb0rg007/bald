@@ -853,6 +853,9 @@ impl Default for CallNop {
 /// protection.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct CetOptions {
+    pub zicfiss: Option<bool>,
+    pub zicfiss_report: CetReport,
+    pub zicfilp_unlabeled_report: CetReport,
     /// `-z force-bti`: force BTI compatibility, reporting unmarked inputs.
     pub force_bti: bool,
     /// `-z pac-plt`: authenticate PLT targets; legacy outputs carry the PAC bit.

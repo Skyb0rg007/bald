@@ -9,7 +9,7 @@ use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_link_order::prepare;
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_records::{
-    alias_records, bulk_copy_records, filter_global_records, localize_script_records, symtab_local, symtab_record,
+    alias_records, bulk_copy_records, filter_global_records, localize_export_records, symtab_local, symtab_record,
     symtab_record_unless, symtab_visibility,
 };
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
@@ -31,6 +31,7 @@ pub struct AssignOptions<'a> {
     pub noinhibit_exec: bool,
     pub no_cross_refs: bool,
     pub localize_hidden: bool,
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     pub stats: bool,
     pub sections: SectionOptions<'a>,
     pub finish: FinishOptions<'a>,
@@ -375,9 +376,7 @@ pub fn assign_addresses<'link>(
     // discards most definitions and relaxation repeats this pass.
     let symbols_per_task =
         if relaxing && resolution.globals.len() / rayon::current_num_threads() >= 128 { 128 } else { 1 };
-    // ICF-folded sections stay out of `.symtab` unless --emit-relocs needs them.
     let folded = (prep.emit_symtab && !options.emit_relocs && !icf_folded.is_empty()).then_some(&icf_folded);
-    // Records are dropped as each global resolves (see `defined_in_folded`).
     let aliases: FxHashSet<usize> = if folded.is_some() {
         resolution.defsym_aliases.iter().map(|id| id.index()).collect()
     } else {
@@ -464,7 +463,8 @@ pub fn assign_addresses<'link>(
         Vec::new()
     };
     drop(resolve_context);
-    if layout.synthetic.dyn_info.is_some() && !symbols.script_sym_sections.is_empty() {
+    let save_owners = layout.synthetic.dyn_info.is_some() || options.sections.arch.is_riscv();
+    if save_owners && !symbols.script_sym_sections.is_empty() {
         use bald_script_env::SectionRef;
         use bald_script_expr::eval::SymbolSection;
         let indices: rustc_hash::FxHashMap<_, _> = symbols
@@ -528,7 +528,6 @@ pub fn assign_addresses<'link>(
             }
         }
     }
-    // Synthetic owners follow authoritative assignment/common/early-LLD provenance.
     if options.no_cross_refs {
         let mut owners = resolution.cross_ref_sections.take().unwrap_or_default();
         for (index, global) in resolution.globals.iter().enumerate() {
@@ -603,17 +602,21 @@ pub fn assign_addresses<'link>(
         assign_bulk_copies(&mut layout, resolution, copies);
     }
     alias_records(&mut global_records, resolution, options.sections.lld);
-    // --retain-symbols-file: the file lists the only names `.symtab` keeps.
+    bald_layout_assign_records::localize_excluded_records(&mut global_records, resolution);
     let retain_set: Option<FxHashSet<&[u8]>> =
         options.retain_symbols.map(|names| names.iter().map(Vec::as_slice).collect());
     if let Some(retain) = &retain_set {
         filter_global_records(&mut global_records, retain, &relocation_needed);
     }
-    // Script-localized definitions are local in `.symtab`, like hidden ones (`is_local_record`).
-    if prep.emit_symtab
-        && let Some(script) = options.version_script
-    {
-        localize_script_records(&mut global_records, files, resolution, script, storage.name_classes_current());
+    if prep.emit_symtab {
+        localize_export_records(
+            &mut global_records,
+            files,
+            resolution,
+            (options.version_script, options.dynamic_list),
+            (options.sections.lld, layout.synthetic.dyn_info.is_some()),
+            storage.name_classes_current(),
+        );
     }
     if let Some(dynamic) = layout.synthetic.dyn_info.as_ref() {
         bald_layout_assign_records::imported_version_names(&mut global_records, dynamic, storage);

@@ -15,6 +15,7 @@ bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf64-view = { path = "../bald-elf64-view" }
+bald-elf-crel = { path = "../bald-elf-crel" }
 bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-storage = { path = "../bald-input-storage" }

@@ -11,7 +11,9 @@ pub fn bind(path: &Path, arguments: ArgumentIdentity) -> Option<ArgumentIdentity
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = path.file_name()?.as_encoded_bytes();
     let mut namespace = 0xCBF2_9CE4_8422_2325;
-    hash_bytes(&mut namespace, b"bald-cache-namespace-v1\0");
+    // Output proofs from before the audit repairs describe different linker
+    // semantics. Pure input tables remain reusable after a guarded full link.
+    hash_bytes(&mut namespace, b"bald-cache-namespace-v2\0");
     #[cfg(unix)]
     {
         let (metadata, identity) = crate::stat_path(parent)?;

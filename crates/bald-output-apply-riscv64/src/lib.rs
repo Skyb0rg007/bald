@@ -157,6 +157,7 @@ pub fn apply_section<'link, const BE: bool>(
     let pic = layout.shared || layout.pie;
     let lui_instead = |t: i64, p: i64| -> bool {
         rv64 && !pic
+            && !layout.lld
             && i32::try_from(t.wrapping_sub(p).wrapping_add(0x800)).is_err()
             && i32::try_from(t.wrapping_add(0x800)).is_ok()
     };
@@ -261,7 +262,7 @@ pub fn apply_section<'link, const BE: bool>(
         } else {
             target.wrapping_sub(place)
         };
-        Ok(if rv64 { value } else { i64::from(value as i32) })
+        Ok(value)
     };
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
     let tpoff = |sym: u32, addend: i64| -> Result<i64> {
@@ -295,10 +296,11 @@ pub fn apply_section<'link, const BE: bool>(
         let mapped = sec_dels.map_or(rela.r_offset, |section| section.remap(rela.r_offset));
         let p = (job.addr + mapped) as i64;
         let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+        let addend = if layout.lld { rela.r_addend } else { 0 };
         let form = if layout.shared {
-            TlsDescForm::Descriptor(slot_of(rela.sym(), GotEntry::TlsDesc)?.wrapping_add(rela.r_addend).wrapping_sub(p))
+            TlsDescForm::Descriptor(slot_of(rela.sym(), GotEntry::TlsDesc)?.wrapping_add(addend).wrapping_sub(p))
         } else if layout.tls_loader_bound(obj, resolution, target) {
-            TlsDescForm::InitialExec(slot_of(rela.sym(), GotEntry::TpOff)?)
+            TlsDescForm::InitialExec(slot_of(rela.sym(), GotEntry::TpOff)?.wrapping_add(addend))
         } else {
             TlsDescForm::LocalExec(tpoff(rela.sym(), rela.r_addend)?)
         };
@@ -383,7 +385,7 @@ pub fn apply_section<'link, const BE: bool>(
                     anyhow::anyhow!("{}: R_RISCV_ALIGN at {:#x} has invalid padding", obj.name, { rela.r_offset })
                 })?
             };
-            let end = sec_dels.map_or(rela.r_offset + n, |d| d.remap(rela.r_offset + n));
+            let end = sec_dels.map_or(rela.r_offset + n, |d| d.remap_boundary(rela.r_offset + n));
             if (job.addr + end) & (align - 1) != 0 {
                 bail!(
                     "{}: R_RISCV_ALIGN at {:#x} does not align after relaxation: its \
@@ -396,7 +398,7 @@ pub fn apply_section<'link, const BE: bool>(
             // relaxation kept can end inside an instruction. Write fresh
             // ones, as lld and mold do.
             if let Some(d) = sec_dels {
-                let (start, end) = (d.remap(rela.r_offset) as usize, end as usize);
+                let (start, end) = (d.remap_boundary(rela.r_offset) as usize, end as usize);
                 if end - start < n as usize {
                     let mut at = start;
                     while at + 4 <= end {
@@ -472,6 +474,9 @@ pub fn apply_section<'link, const BE: bool>(
                 .get(rela.sym() as usize)
                 .filter(|_| obj.sym_real_section(rela.sym() as usize).is_some_and(|section| section.index() == shndx))
                 .ok_or_else(|| err("has no matching PCREL_HI20 in this section"))?;
+            if !layout.lld && rela.r_addend != 0 && label.sym_type() == bald_elf_types::STT_SECTION {
+                return Err(err("%pcrel_lo section symbol with an addend"));
+            }
             hi.get(label.st_value.wrapping_add(if layout.lld { rela.r_addend as u64 } else { 0 }))
                 .map(|value| value.wrapping_add(rela.r_addend))
                 .ok_or_else(|| err("has no matching PCREL_HI20"))

@@ -32,7 +32,7 @@ pub struct ScanPre {
     pub per_file_got: Vec<ScanResult>,
     pub ifunc_exports: Vec<InputSymbolId>,
 }
-use bald_layout_gnu_got_exports::scan_globals;
+use bald_layout_gnu_got_exports::scan_exports;
 #[derive(Clone, Copy)]
 pub struct ScanPrepareOptions<'a> {
     pub memtag: bool,
@@ -60,6 +60,7 @@ pub struct ScanPrepareOptions<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct ScanOptions<'a> {
+    pub tls_ie_layout: bool,
     pub noinhibit_exec: bool,
     pub arch: Arch,
     pub pie: bool,
@@ -106,26 +107,6 @@ pub fn drop_unneeded_exports(
         bindings,
     );
 }
-
-/// Scan for exports; with `record`, also pass each exported global to it.
-/// Each choice keeps its own loop rather than testing `record` per global.
-fn scan_exports<'g, T: Send>(
-    globals: &'g [Global],
-    classify: impl Fn((usize, &'g Global)) -> Option<T> + Sync + Send,
-    record: Option<&(impl Fn(&Global) + Sync)>,
-) -> Vec<T> {
-    let Some(record) = record else {
-        return scan_globals(globals, classify);
-    };
-    scan_globals(globals, |entry: (usize, &'g Global)| {
-        let result = classify(entry);
-        if result.is_some() {
-            record(entry.1);
-        }
-        result
-    })
-}
-
 pub fn scan_prepare(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -631,7 +612,13 @@ pub fn scan_pre(
         bald_reloc_scan_ppc32::protected::mark(dsos, resolution, &mut gflags);
     }
     let eh = unsafe { bald_reloc_scan::EhInputs::new(files, placements) };
+    let tls_ie = (opts.tls_ie_layout && !opts.prepare.shared && (opts.arch.is_aarch64() || opts.arch.is_loongarch()))
+        .then(|| {
+            bald_tls_ie_bounds::prepare(files, resolution, opts.arch, |id| gflags[id.index()] & GF_INTERPOSABLE == 0)
+        })
+        .flatten();
     let scan_context = ScanContext {
+        tls_ie: tls_ie.as_ref().map(|(targets, limit)| (targets, *limit)),
         memtag: opts.prepare.memtag,
         diagnostics: opts.prepare.diagnostics,
         arch: opts.arch,
@@ -697,6 +684,10 @@ pub fn scan_pre(
     }))?;
     if opts.arch == Arch::X86_64 && opts.prepare.shared && !opts.prepare.lld_exports {
         bald_reloc_scan_x86_64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
+    } else if opts.arch.is_aarch64() && opts.prepare.shared && !opts.prepare.lld_exports {
+        bald_reloc_scan_aarch64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
+    } else if opts.arch == Arch::X86 && !opts.prepare.lld_exports {
+        bald_reloc_scan_i386::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
     }
     if has_ifuncs && opts.prepare.shared && !opts.prepare.lld_exports {
         let local = ifunc_binding::local_ifuncs(files, resolution, opts.prepare, &preemptible, &per_file_got);

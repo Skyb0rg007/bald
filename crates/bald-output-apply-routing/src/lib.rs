@@ -111,7 +111,7 @@ pub fn i386_relaxed_tls(
     relas: &Relocations<'_>,
     index: usize,
     src: &[u8],
-) -> anyhow::Result<Option<(bald_i386_tls::Call, Option<i32>, bool)>> {
+) -> anyhow::Result<Option<(bald_i386_tls::Call, Option<(i32, bool)>, bool)>> {
     let rela = &relas.at(index);
     let Some(call) = bald_i386_tls::relaxable(src, relas, index, |symbol| {
         obj.symbols.get(symbol as usize).is_some_and(|symbol| {
@@ -123,12 +123,28 @@ pub fn i386_relaxed_tls(
     };
     let target =
         bald_input_types::InputSymbolId::new(job.section.file(), bald_input_types::SymbolId::from_u32(rela.sym()));
-    if rela.rtype() == bald_elf_types::R_386_TLS_GD
-        && layout.dynamic.is_some()
-        && layout.tls_loader_bound(obj, resolution, target)
+    let key = bald_reloc::got_target(obj, resolution, target)?;
+    let positive = (!layout.lld).then(|| layout.got.get(&GotEntry::TpOff(key)).copied()).flatten();
+    if layout.shared
+        && (layout.lld
+            || rela.rtype() != bald_elf_types::R_386_TLS_GD
+            || positive.is_none()
+            || layout.got.get(&GotEntry::TlsIndex(key)).is_some())
     {
+        return Ok(None);
+    }
+    if rela.rtype() == bald_elf_types::R_386_TLS_GD
+        && (layout.shared || layout.dynamic.is_some() && layout.tls_loader_bound(obj, resolution, target))
+    {
+        if let Some(offset) = positive {
+            return Ok(Some((
+                call,
+                Some(((layout.got_addr + offset).wrapping_sub(layout.got_base) as i32, true)),
+                false,
+            )));
+        }
         let slot = layout.got_slot(obj, resolution, target, GotEntry::NegTpOff)?;
-        return Ok(Some((call, Some(slot.wrapping_sub(layout.got_base) as i32), false)));
+        return Ok(Some((call, Some((slot.wrapping_sub(layout.got_base) as i32, false)), false)));
     }
     Ok(Some((call, None, layout.undefined_weak(obj, resolution, target))))
 }

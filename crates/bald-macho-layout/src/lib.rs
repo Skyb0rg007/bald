@@ -192,13 +192,19 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
             seg_rank(&s.segname),
             group,
             u32::from(ty == S_THREAD_LOCAL_ZEROFILL), // initialised before zerofill
-            if opts.header.incremental && s.sectname == "__objc_selrefs" {
-                ("__data", 1u8)
-            } else {
-                (s.sectname.as_str(), 0)
-            },
         )
     });
+    // Incremental selector slots remain beside the data contribution;
+    // every other peer preserves its first input encounter order.
+    if opts.header.incremental
+        && let Some(selector) = order.iter().position(|&i| out_secs[i.index()].sectname == "__objc_selrefs")
+        && let Some(data) = order
+            .iter()
+            .position(|&i| out_secs[i.index()].segname == "__DATA" && out_secs[i.index()].sectname == "__data")
+    {
+        let section = order.remove(selector);
+        order.insert(if selector < data { data } else { data + 1 }, section);
+    }
 
     // __TEXT begins at the image base with the header and load commands at
     // its front, so the commands are sized first to know where code starts.

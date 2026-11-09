@@ -267,9 +267,31 @@ pub enum Command {
     Assign(Assign),
     Output(Box<OutputSection>),
     /// `/DISCARD/ : { ... }`
-    Discard(Vec<InputSpec>),
+    Discard(Discard),
     /// `ASSERT(cond, "message");` between output sections.
     Assert(Expr, bald_script_name::Name),
+}
+/// A discarded description still carries program-header inheritance.
+#[derive(Clone, Debug, Default)]
+pub struct Discard {
+    pub inputs: Vec<InputSpec>,
+    pub phdrs: Vec<bald_script_name::Name>,
+}
+impl From<Vec<InputSpec>> for Discard {
+    fn from(inputs: Vec<InputSpec>) -> Self {
+        Self { inputs, phdrs: Vec::new() }
+    }
+}
+impl std::ops::Deref for Discard {
+    type Target = Vec<InputSpec>;
+    fn deref(&self) -> &Self::Target {
+        &self.inputs
+    }
+}
+impl std::ops::DerefMut for Discard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inputs
+    }
 }
 /// Where the script says an input section goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,6 +355,13 @@ impl Command {
             Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
         }
     }
+    pub fn phdrs(&self) -> &[bald_script_name::Name] {
+        match self {
+            Self::Output(output) => &output.phdrs,
+            Self::Discard(discard) => &discard.phdrs,
+            Self::Assign(_) | Self::Assert(..) => &[],
+        }
+    }
     /// The input descriptions of a `/DISCARD/` or output section, in order.
     pub fn input_specs(&self) -> impl Iterator<Item = &InputSpec> {
         let (specs, body): (&[InputSpec], &[SecCommand]) = match self {
@@ -349,6 +378,7 @@ fn command_bloom(cmd: &Command) -> u64 {
 pub type Classes = rustc_hash::FxHashMap<Name, bald_script_class_state::Class<InputSpec>>;
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
+    outputs: std::sync::OnceLock<rustc_hash::FxHashMap<Name, Vec<usize>>>,
     pub cli_defined: bald_script_assignments::cli::Definitions,
     pub type_observations: std::sync::OnceLock<Option<Box<rustc_hash::FxHashSet<AssignId>>>>,
     pub assignment_dependencies: std::sync::OnceLock<bool>,
@@ -404,6 +434,7 @@ impl Sections {
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
         let mut sections = Self {
+            outputs: std::sync::OnceLock::new(),
             cli_defined: Default::default(),
             classes: None,
             type_observations: std::sync::OnceLock::new(),
@@ -444,6 +475,7 @@ impl Sections {
         sections
     }
     fn rebuild(&mut self) {
+        self.outputs.take();
         self.assignment_dependencies.take();
         let commands = &self.commands;
         self.relro_commands = relro_command_range(commands);
@@ -939,11 +971,16 @@ impl Sections {
 
     /// The surviving output description of this name.
     pub fn output(&self, name: &[u8]) -> Option<&OutputSection> {
-        self.commands
-            .iter()
-            .enumerate()
-            .filter_map(|(ci, c)| c.output().filter(|_| !self.dropped(ci)))
-            .find(|os| os.name.as_bytes() == name)
+        let outputs = self.outputs.get_or_init(|| {
+            let mut index: rustc_hash::FxHashMap<Name, Vec<usize>> = Default::default();
+            for (ci, command) in self.commands.iter().enumerate() {
+                if let Some(output) = command.output() {
+                    index.entry(output.name.clone()).or_default().push(ci);
+                }
+            }
+            index
+        });
+        outputs.get(name)?.iter().find_map(|&ci| self.commands[ci].output().filter(|_| !self.dropped(ci)))
     }
 
     pub fn has_keep(&self) -> bool {

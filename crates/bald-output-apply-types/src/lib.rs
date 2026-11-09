@@ -421,7 +421,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         kind: fn(GotTarget) -> GotEntry,
     ) -> anyhow::Result<u64> {
         let target = bald_reloc::got_target(obj, resolution, symbol)?;
-        Ok(self.got_addr + self.got.offset_of(kind(target))?)
+        Ok(self.got_addr.wrapping_add(self.got.offset_of(kind(target))?))
     }
 
     /// The dynamic writer's rule for a symbolic word relocation on a REL

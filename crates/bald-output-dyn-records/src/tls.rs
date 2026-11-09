@@ -14,10 +14,31 @@ pub fn write(
     dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) -> Result<()> {
+    write_impl::<false>(out, resolution, layout, dynamic, offset)
+}
+pub fn write_plt(
+    out: &mut [u8],
+    resolution: &Resolution,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
+) -> Result<()> {
+    let Some(section) = dynamic.rela_plt_sec.filter(|&id| !layout.outsecs[id].is_nobits()) else { return Ok(()) };
+    let mut offset = (layout.outsecs[section].offset + dynamic.plt_symbol_count as u64 * layout.arch.reloc_entry_size())
+        .get() as usize;
+    write_impl::<true>(out, resolution, layout, dynamic, &mut offset)
+}
+fn write_impl<const PLT: bool>(
+    out: &mut [u8],
+    resolution: &Resolution,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
+    offset: &mut usize,
+) -> Result<()> {
     if layout.got.only_indexed_addresses() {
         return Ok(());
     }
-    if !layout.arch.is_32bit()
+    if !PLT
+        && !layout.arch.is_32bit()
         && layout.got.entries.len() >= 64
         && symbolic_tpoff(
             out,
@@ -32,7 +53,10 @@ pub fn write(
     }
     let tls_base = layout.tls_base;
     for &(entry, got_offset) in &layout.got.entries {
-        let address = layout.got_addr + got_offset;
+        if PLT && !matches!(entry, GotEntry::TlsDesc(_)) {
+            continue;
+        }
+        let address = layout.got_addr.wrapping_add(got_offset);
         match entry {
             GotEntry::TpOff(_) | GotEntry::TpOffAt(..) | GotEntry::NegTpOff(_) => {
                 let (target, addend) = if let GotEntry::NegTpOff(target) = entry {
@@ -103,19 +127,26 @@ pub fn write(
                             r_addend: 0,
                         },
                     )?;
-                } else if dynamic.loader && (layout.shared || !(layout.arch.is_riscv() || layout.arch.is_arm())) {
+                } else if dynamic.loader
+                    && bald_got_types::tls::own_module_dynamic(layout.arch, layout.lld, layout.shared, layout.pie)
+                {
                     // Only the module ID needs the loader; its offset is fixed.
                     layout.put(out, offset, Rela { r_offset: address, r_info: dtpmod, r_addend: 0 })?;
                 }
             }
             GotEntry::TlsLdIndex
-                if !dynamic.loader || (layout.arch.is_riscv() || layout.arch.is_arm()) && !layout.shared => {}
+                if !dynamic.loader
+                    || !bald_got_types::tls::own_module_dynamic(layout.arch, layout.lld, layout.shared, layout.pie) => {
+            }
             GotEntry::TlsLdIndex => layout.put(
                 out,
                 offset,
                 Rela { r_offset: address, r_info: r_dtpmod(layout.arch) as u64, r_addend: 0 },
             )?,
             GotEntry::TlsDesc(target) | GotEntry::AuthTlsDesc(target) => {
+                if !PLT && matches!(entry, GotEntry::TlsDesc(_)) && dynamic.tlsdesc.is_some() {
+                    continue;
+                }
                 let (symbol, addend) =
                     match bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map) {
                         Some(symbol) => ((symbol.get() as u64) << 32, 0),

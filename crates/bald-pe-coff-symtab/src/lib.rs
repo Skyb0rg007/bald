@@ -393,6 +393,9 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
 fn lld_inputs<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>, aliases: &mut FxHashSet<&'a [u8]>) {
     let mut written: Vec<Vec<bool>> = inputs.objects.iter().map(|o| vec![false; o.symbols.len()]).collect();
     for (oi, object) in inputs.objects.iter().enumerate() {
+        if object.name.starts_with("<auto-import") {
+            continue;
+        }
         let mut index = 0;
         while index < object.symbols.len() {
             let at = index;

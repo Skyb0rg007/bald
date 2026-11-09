@@ -453,7 +453,7 @@ pub fn precompute<'link>(
         if p.pinned.iter().any(|&s| s as usize >= obj.sections.len())
             || p.personalities.iter().any(|&s| {
                 let i = s as usize;
-                i < obj.first_global || i >= obj.symbols.len() || p.referenced[i / 64] & (1 << (i % 64)) == 0
+                i >= obj.symbols.len() || i >= obj.first_global && p.referenced[i / 64] & (1 << (i % 64)) == 0
             })
         {
             return None;
@@ -602,8 +602,8 @@ pub fn precompute<'link>(
                             };
                             let (lo, hi) = (below(&mut cursor, record.offset()), below(&mut cursor, record.end()));
                             if record.is_cie() {
-                                // Local personality pointers retain their existing roots.
-                                // GNU follows live FDEs; LLD additionally roots direct CIE references.
+                                // GNU follows personalities only from live FDEs;
+                                // LLD additionally roots direct CIE references.
                                 for r in &relas.slice(lo..hi) {
                                     let sym = r.sym() as usize;
                                     if sym >= obj.symbols.len() {
@@ -611,14 +611,9 @@ pub fn precompute<'link>(
                                     }
                                     if sym >= obj.first_global {
                                         referenced_bits.mark(sym);
-                                        if obj.sym_real_section(sym).is_none() {
-                                            cie_personalities.entry(record.offset()).or_default().push(r.sym());
-                                            personalities.push(r.sym());
-                                        }
                                     }
-                                    if let Some(target) = obj.sym_real_section(sym) {
-                                        pinned.push(target.get());
-                                    }
+                                    cie_personalities.entry(record.offset()).or_default().push(r.sym());
+                                    personalities.push(r.sym());
                                 }
                             }
                             if record.is_fde() {

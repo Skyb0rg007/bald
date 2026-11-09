@@ -100,12 +100,8 @@ fn require_object<'link>(parsed: ObjectParse<'link>) -> Result<&'link mut Object
 }
 fn parse_headers<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8]) -> Result<Headers<'link>> {
     let data = if elf32::needs_transcoding(data) { elf32::transcode(storage, name, data)? } else { data };
-    const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 - 1;
-    if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
-        return Err(msg(format!(
-            "{name}: ELF object exceeds the supported {}-byte size limit",
-            MAX_ID_BACKED_OBJECT_SIZE
-        )));
+    if data.len() >= u32::MAX as usize {
+        bald_input_scan::validate_large_object(name, data)?;
     }
     let view = match Elf64View::parse(data) {
         Ok(view) => view,
@@ -802,7 +798,7 @@ fn object_parse_impl<'link>(
             sec_class,
             copied_bytes,
             merge_bytes,
-            symbol_features: symbols.symbol_features,
+            symbol_features: symbols.symbol_features.with_tls_sections(scan.name_facts.has_tls()),
             has_merge_symbol: symbols.has_merge_symbol,
             may_have_link_order,
             unknown_alloc_type,

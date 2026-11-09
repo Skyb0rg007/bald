@@ -90,7 +90,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 } else {
                     layout.synthetic.got_base
                 },
-                ibt: layout.metadata.landing_pads,
+                ibt: layout.metadata.landing_pads || sections.ibt,
                 unapplied: !apply_dynamic_relocs && (sections.rela_iplt.is_some() || layout.dynamic.info.is_some()),
             }),
             notes: NoteLayout {

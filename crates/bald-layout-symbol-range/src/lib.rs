@@ -1,5 +1,8 @@
 use bald_elf_abi::Sym;
-use bald_elf_types::STB_LOCAL;
+use bald_elf_types::{STB_LOCAL, STT_FUNC};
+use bald_input_types::{FileRef, GlobalId};
+use bald_resolve_types::{Definition, Resolution};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Existing numeric fallback for symbols without typed ownership.
 #[inline]
@@ -117,4 +120,108 @@ pub fn readonly_dot(outsecs: &[bald_layout_merge_types::OutputSection], rank: u1
         .map(|s| s.addr + s.size)
         .max()
         .unwrap_or(fallback)
+}
+
+/// Existing section-bound lookup, including GNU's empty exidx statement dot.
+pub fn section_bounds(
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    names: &bald_layout_script_types::SectionNames,
+    name: &[u8],
+    load: bool,
+    empty_exidx: Option<u64>,
+) -> (u64, u64) {
+    names
+        .get(name)
+        .map(|id| {
+            let section = &outsecs[id.index()];
+            if load {
+                (section.lma.get(), (section.lma + section.size).get())
+            } else {
+                (section.addr, section.addr + section.size)
+            }
+        })
+        .unwrap_or_else(|| {
+            let value = empty_exidx.filter(|_| name == b".ARM.exidx").unwrap_or(0);
+            (value, value)
+        })
+}
+/// Array bounds use the built-in script's logical dot only in GNU mode.
+pub fn array_bounds(
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    names: &bald_layout_script_types::SectionNames,
+    name: &[u8],
+    base: u64,
+    gnu: Option<(u64, u64)>,
+) -> (u64, u64) {
+    if names.contains_key(name) {
+        return section_bounds(outsecs, names, name, false, None);
+    }
+    let value = gnu.map_or(base, |(end, dot)| array_fallback(name, outsecs, end, dot));
+    (value, value)
+}
+/// LLD's optional section-end symbols retain the identity of their owner.
+pub fn lld_end_section(
+    name: &[u8],
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    order: &[bald_layout_merge_types::OutputSectionId],
+    indices: &[u32],
+) -> Option<u32> {
+    let section_name = match name {
+        b"__init_array_end" => b".init_array".as_slice(),
+        b"__fini_array_end" => b".fini_array".as_slice(),
+        b"__preinit_array_end" => b".preinit_array".as_slice(),
+        b"_edata" | b"edata" => {
+            return order
+                .iter()
+                .rev()
+                .find(|&&id| outsecs[id].flags & bald_elf_types::SHF_ALLOC != 0 && !outsecs[id].is_nobits())
+                .map(|id| indices[id.index()]);
+        }
+        _ => return None,
+    };
+    order.iter().find(|&&id| outsecs[id].name.as_ref() == section_name).map(|id| indices[id.index()])
+}
+
+pub fn thumb_aliases(files: &[FileRef], resolution: &Resolution<'_>) -> FxHashSet<GlobalId> {
+    let aliases: FxHashMap<_, _> = resolution
+        .script_symbols
+        .iter()
+        .filter(|symbol| symbol.sym_type == STT_FUNC)
+        .filter_map(|symbol| symbol.alias.map(|target| (symbol.global, target)))
+        .collect();
+    let mut state = FxHashMap::default();
+    let mut path = Vec::new();
+    for &start in aliases.keys() {
+        let mut current = start;
+        let thumb = loop {
+            match state.get(&current) {
+                Some(3) => break true,
+                Some(_) => break false,
+                None => {}
+            }
+            if let Some(&target) = aliases.get(&current) {
+                state.insert(current, 1u8);
+                path.push(current);
+                current = target;
+            } else {
+                break match resolution.globals[current.index()].def {
+                    Definition::Section(origin) => {
+                        let symbol = &files[origin.file.index()].symbols[origin.sym.index()];
+                        symbol.sym_type() == STT_FUNC && symbol.st_value & 1 != 0
+                    }
+                    Definition::Absolute { value, sym_type, .. } => sym_type == STT_FUNC && value & 1 != 0,
+                    Definition::LinkerDefined
+                    | Definition::Common { .. }
+                    | Definition::DiscardedCommon { .. }
+                    | Definition::Dynamic { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef => false,
+                };
+            }
+        };
+        for global in path.drain(..) {
+            state.insert(global, if thumb { 3 } else { 2 });
+        }
+    }
+    state.into_iter().filter_map(|(global, state)| (state == 3).then_some(global)).collect()
 }

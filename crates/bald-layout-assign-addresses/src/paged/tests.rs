@@ -56,7 +56,7 @@ fn empty_header_carrier_converges_after_low_orphan_takes_headers() {
                         4096,
                         &starts,
                         (false, false, false),
-                        (false, None, true),
+                        (false, None, true, arch.default_image_base()),
                     );
                     let initial_base = if arch == Arch::X86 { 0x8048000 } else { 0x400000 };
                     let apart = bald_layout_builtin_segments::headers_apart(

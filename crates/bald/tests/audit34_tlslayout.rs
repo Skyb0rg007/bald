@@ -107,6 +107,7 @@ fn a34_tlslayout_01_gnu_empty_tls_sections_do_not_shape_pt_tls() {
     linked(&t, "ld", &["a.o", "-o", "a.out"]);
     let tls = pt_tls(&t.join("a.out")).expect("PT_TLS");
     assert_eq!((tls[3], tls[4]), (4, 4), "PT_TLS filesz/memsz (GNU ld: 4/4): {tls:x?}");
+    assert_eq!(tls[5], 64, "GNU preserves the merged template alignment even after dropping empty .tbss");
 
     gas(&t, "b", ".section .tdata.e,\"awT\",@progbits\n.balign 16\n.text\n.globl _start\n_start: ret");
     linked(&t, "ld", &["b.o", "-o", "b.out"]);

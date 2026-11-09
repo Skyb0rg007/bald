@@ -34,3 +34,10 @@ impl GotTable {
         }
     }
 }
+
+/// An executable's own TLS module is 1. GNU retains a loader lookup on
+/// older targets except ARM/RISC-V, LoongArch, and fixed SH executables.
+#[inline]
+pub fn own_module_dynamic(arch: bald_elf_types::Arch, lld: bool, shared: bool, pie: bool) -> bool {
+    shared || !(lld || arch.is_riscv() || arch.is_arm() || arch.is_loongarch() || arch.is_sh4() && !pie)
+}

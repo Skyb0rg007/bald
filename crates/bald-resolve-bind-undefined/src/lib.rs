@@ -93,7 +93,9 @@ pub fn classify<'link, const HEADER_START: bool>(
         if inputs.symbols.ld_lld && section_names::script_present(inputs.script_layout, name) {
             return true;
         }
-        alloc_section_names.get_or_insert_with(|| section_names::present(inputs.files, &marker_names)).contains(name)
+        alloc_section_names
+            .get_or_insert_with(|| section_names::present_in(inputs.files, &marker_names, inputs.script_layout))
+            .contains(name)
     };
     let mut start_stop_defined = Vec::new();
     let mut start_stop_renamed = Vec::new();
@@ -158,8 +160,18 @@ pub fn classify<'link, const HEADER_START: bool>(
             {
                 global.visibility = 2;
             }
-        } else if start_stop_target(global.name).is_some_and(&mut have_section)
-            && !(inputs.symbols.ld_lld && inputs.script_symbols.iter().any(|&(name, _, _)| name == global.name))
+        } else if start_stop_target(global.name).is_some_and(|name| {
+            let found = have_section(name);
+            if !found
+                && !inputs.symbols.ld_lld
+                && inputs.script_layout.is_some()
+                && section_names::present(inputs.files, &[name]).contains(name)
+            {
+                global.visibility = marker_visibility(global.visibility);
+            }
+            found
+        }) && !(inputs.symbols.ld_lld
+            && inputs.script_symbols.iter().any(|&(name, _, _)| name == global.name))
         {
             global.def = Definition::LinkerDefined;
             if !inputs.relocatable {

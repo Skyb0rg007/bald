@@ -55,7 +55,7 @@ pub(super) fn configure_dynamic_sections(
     mut metadata: DynamicMetadata,
     outsecs: &mut OutSecs,
     resolution: &Resolution,
-    got: &GotTable,
+    got: &mut GotTable,
     iplt: &IpltTable,
     plan: DynamicSectionPlan<'_>,
     opts: DynamicOutputOptions<'_>,
@@ -87,12 +87,14 @@ pub(super) fn configure_dynamic_sections(
     let tls_reloc_count = bald_layout_dyn_got::count_tls_relocations(
         got,
         opts.shared,
-        loader && (opts.shared || !(opts.arch.is_riscv() || opts.arch.is_arm())),
+        loader && bald_got_types::tls::own_module_dynamic(opts.arch, opts.lld, opts.shared, opts.pie),
         |target| {
             matches!(target, GotTarget::Global(gidx)
             if plan.global_flags[gidx.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
         },
     );
+    let tlsdesc_count = bald_tlsdesc::count(got, opts.arch, opts.lld, opts.shared);
+    let tls_reloc_count = tls_reloc_count - tlsdesc_count;
     let packable = plan.counts.relative - plan.counts.relative_unpackable;
     let use_relr = plan.relr_ok && packable > 0;
     let relr_relative = if use_relr { packable } else { 0 };
@@ -132,9 +134,11 @@ pub(super) fn configure_dynamic_sections(
             retpoline: opts.retpoline_plt,
             bind_now: opts.bind_now,
             pic: opts.shared || opts.pie,
-            arm_got: opts.arch.is_arm() && !opts.lld,
+            arm_got: opts.arch.is_arm() && !opts.lld && tlsdesc_count == 0,
         },
+        tlsdesc_count,
     );
+    let tlsdesc = bald_tlsdesc::configure(got, outsecs, plt.sections, tlsdesc_count, opts.arch, opts.bind_now);
     if use_relr && !opts.lld {
         relocations.relative = configure_relative_relocations(
             outsecs,
@@ -159,7 +163,7 @@ pub(super) fn configure_dynamic_sections(
     let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini);
     let (dt_flags, dt_flags_1) = configure_dynamic_flags(
         got,
-        (opts.shared, opts.pie, opts.lld),
+        (opts.shared, opts.pie, opts.lld, opts.arch),
         opts.bind_now,
         opts.symbolic,
         opts.dt_flags | (u64::from(plan.counts.first_textrel.is_some() || opts.lld && !opts.text) * DF_TEXTREL),
@@ -170,7 +174,7 @@ pub(super) fn configure_dynamic_sections(
         outsecs,
         (symbols.hash, symbols.gnu_hash),
         (versions.symbol_versions, versions.requirements, versions.definitions),
-        plt.sections.is_some(),
+        plt.relocations.is_some(),
         dynamic_reloc_count,
         use_relr,
         init_fini.tag_count(),
@@ -181,6 +185,7 @@ pub(super) fn configure_dynamic_sections(
         opts.shared,
         opts.rodynamic,
         opts.spare_dynamic_tags
+            + 2 * u64::from(tlsdesc.as_ref().is_some_and(|plan| plan.lazy.is_some()))
             + metadata.sparc_registers.len() as u64
             + u64::from(
                 matches!(opts.arch, Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv64 | Arch::Riscv32)
@@ -196,6 +201,7 @@ pub(super) fn configure_dynamic_sections(
     DynInfo {
         metadata,
         layout: DynamicLayout {
+            tlsdesc,
             dt_flags,
             dt_flags_1,
             gnu_flags_1: opts.gnu_flags_1,
@@ -356,25 +362,8 @@ fn configure_relative_relocations(outsecs: &mut OutSecs, plan: DynamicRelocation
 }
 
 pub(super) fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
-    let Some(&section) = outsecs.by_name.get(name) else {
-        return false;
-    };
-    outsecs.secs[section].size > 0
-        || placements.iter().any(|file| file.iter().any(|p| p.out_sec.output_section() == Some(section)))
-}
-
-pub(super) fn configure_static_interpreter(
-    outsecs: &mut OutSecs,
-    opts: DynamicOutputOptions<'_>,
-    script: Option<&bald_script_sections::Sections>,
-) {
-    if opts.lld
-        && opts.interp_given
-        && !opts.shared
-        && !script.is_some_and(|script| {
-            script.place(script.linker_file(), b".interp", SHF_ALLOC) == Some(bald_script_sections::Place::Discard)
-        })
-    {
-        configure_interpreter(outsecs, true, false, opts.interp);
-    }
+    outsecs.by_name.get(name).is_some_and(|&section| {
+        outsecs.secs[section].size > 0
+            || placements.iter().any(|file| file.iter().any(|p| p.out_sec.output_section() == Some(section)))
+    })
 }

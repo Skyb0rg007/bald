@@ -56,7 +56,7 @@ fn every_command_edit_rebuilds_derived_queries() {
             body: vec![SecCommand::Input(spec(0, "crt0.o", ".text*")), SecCommand::Input(spec(1, "*", ".late"))],
             ..Default::default()
         })));
-        commands.insert(0, Command::Discard(vec![spec(2, "*", ".bss")]));
+        commands.insert(0, Command::Discard(vec![spec(2, "*", ".bss")].into()));
     });
     assert!(sections.file_sensitive() && sections.has_deferred_types());
     assert!(sections.has_output_addresses());
@@ -172,7 +172,7 @@ fn reordering_after_constraint_decisions_is_rejected_before_mutation() {
 #[test]
 fn lld_insert_discards_linker_generated_inputs() {
     let mut script = Sections::from_parsed(
-        vec![Command::Discard(vec![spec(0, "*", ".eh_frame*")])],
+        vec![Command::Discard(vec![spec(0, "*", ".eh_frame*")].into())],
         vec![],
         vec![bald_script_decls::Insert { start: 0, end: 1, after: true, section: ".text".into() }],
         vec![],

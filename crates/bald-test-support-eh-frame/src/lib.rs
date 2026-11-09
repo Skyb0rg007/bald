@@ -100,6 +100,7 @@ impl Fixture {
             inherited_version_nodes: None,
             original_script_defs: Default::default(),
             discarded_dynamic_sizes: Default::default(),
+            excluded_visibility: None,
             undefined_assigned: vec![],
             script_sections: None,
             cross_ref_sections: None,

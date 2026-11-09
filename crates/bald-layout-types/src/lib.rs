@@ -125,10 +125,10 @@ pub struct IfuncSections {
     pub rela_iplt: Option<OutputSectionId>,
     /// x86 stubs jump to a retpoline thunk after them (`-z retpolineplt`).
     pub retpoline: bool,
+    pub ibt: bool,
     /// AArch64 IFUNC stubs authenticate their resolver-filled target.
     pub pac: bool,
 }
-
 impl IpltTable {
     pub fn try_add(&mut self, key: GotTarget) -> bool {
         if let Entry::Vacant(e) = self.slots.entry(key) {
@@ -360,6 +360,7 @@ impl DynamicMetadata {
 /// be constructed before those sections exist.
 #[derive(Clone)]
 pub struct DynamicLayout {
+    pub tlsdesc: Option<Box<bald_tlsdesc_types::Layout>>,
     /// DT_FLAGS value (DF_BIND_NOW | DF_SYMBOLIC | DF_STATIC_TLS); 0 = omit.
     pub dt_flags: u64,
     /// DT_FLAGS_1: DF_1_PIE, DF_1_NOW; zero omits the tag.
@@ -451,8 +452,7 @@ impl GlobalSet {
     // Keep the dense builder's register and stack needs off the sparse path.
     #[inline(never)]
     fn dense_from_slice(indices: &[GlobalId], globals: usize) -> Self {
-        // Build the shared bitmap in its final allocation, without a temporary
-        // vector that Arc conversion would allocate and copy again.
+        // Build the shared bitmap in its final allocation, without a temporary vector that Arc conversion would allocate and copy again.
         let mut flags: std::sync::Arc<[u8]> = std::iter::repeat_n(0, globals).collect();
         let unique = std::sync::Arc::get_mut(&mut flags).expect("new global membership bitmap");
         let (groups, tail) = indices.as_chunks::<8>();

@@ -104,7 +104,11 @@ fn gnu_discard_statement_phdrs_are_inherited() {
     );
     case.write("p3.ld", "PHDRS { text PT_LOAD; } SECTIONS { /DISCARD/ : { *(.a) } :text .text : { *(.text) } }\n");
     case.link("ld", &["a.o", "-T", "p3.ld", "-o", "p3"]);
-    assert_eq!(case.segment_sections("p3"), [".text"], "GNU ld 2.44: .text inherits /DISCARD/'s :text");
+    assert_eq!(
+        case.segment_sections("p3"),
+        [".text .b"],
+        "GNU ld 2.44: .text and its orphan inherit /DISCARD/'s :text"
+    );
     case.write(
         "p6.ld",
         "PHDRS { text PT_LOAD; data PT_LOAD; } SECTIONS { . = 0x10000; .text : { *(.text) } :text \

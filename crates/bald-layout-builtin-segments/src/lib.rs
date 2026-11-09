@@ -256,9 +256,20 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         *base -= skew;
         *off += skew;
     }
+    let text_prefix = !control.ld_lld
+        && !headerless
+        && scriptless
+        && magic == Magic::Normal
+        && user_placement::embedded_text(outsecs, order, segments, section_start, *base);
+    if text_prefix {
+        *base = base
+            .checked_sub(page)
+            .ok_or_else(|| bald_error::implementation::missing("ELF headers need a page below text"))?;
+        *off += page;
+    }
     let (initial_vaddr, initial_off) = (*vaddr, *off);
     let named_low = (!headerless && magic == Magic::Normal && !low.contains(&true))
-        .then(|| named_low_segment(&placed, &detached, *base))
+        .then(|| user_placement::named_low_segment(&placed, &detached, *base))
         .flatten()
         .filter(|&(addr, _)| align_up(initial_off, page) + (addr & (page - 1)) <= addr)
         .map(|(_, i)| i);
@@ -283,7 +294,8 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         };
         (*vaddr, *off, *base) = (initial_vaddr, initial_off, initial_base);
         (*relro_start, *relro_end) = initial_relro;
-        let mut headers_taken = address_first && !headerless
+        let mut headers_taken = text_prefix
+            || address_first && !headerless
             || !control.ld_lld && placed.iter().flatten().any(|&addr| addr < align_up(initial_off, page));
         let mut resume = false;
         let mut prev_flags = 0;
@@ -359,10 +371,9 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             let seg = &segments[seg_idx];
             // With equal max/common pages GNU retries a skew-free data base
             // when the first aligned writable input would waste a page.
-            if headerless
-                && !control.ld_lld
+            if !control.ld_lld
+                && (headerless || scriptless)
                 && magic == Magic::Normal
-                && matches!(arch, Arch::X86 | Arch::X86_64)
                 && page == 4096
                 && !ld_relro
                 && flags & PF_W != 0
@@ -416,13 +427,13 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     continue 'attempt;
                 }
                 if delta > 0 && delta <= *base {
-                    lower(outsecs, order, &mut segments[..seg_idx], delta, relro_start, relro_end);
+                    user_placement::lower(outsecs, order, &mut segments[..seg_idx], delta, relro_start, relro_end);
                     *base -= delta;
                 }
             }
             let shared_offset = placed_addr
                 .filter(|_| magic == Magic::Normal && !headerless)
-                .and_then(|addr| shared_page_offset(segments, &visits[..visit], addr, page));
+                .and_then(|addr| user_placement::shared_page_offset(segments, &visits[..visit], addr, page));
             let seg = &mut segments[seg_idx];
             let placed_first = !address_first
                 && visit == 0
@@ -470,7 +481,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             if placed_first && !takes_headers && *vaddr < *off {
                 headers_taken = true;
             }
-            let carrier = placed_first || named_low == Some(seg_idx);
+            let carrier = placed_first || named_low == Some(seg_idx) || low[seg_idx];
             let leads_headers = lld_carrier
                 || !compact
                     && (takes_headers && !(headers_apart && carrier)
@@ -489,7 +500,13 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             if magic == Magic::Normal && widest > page && !leads_headers {
                 *off += vaddr.wrapping_sub(*off) & (widest - 1);
             }
-            let (seg_vaddr, seg_off) = if leads_headers { (*base, 0) } else { (*vaddr, *off) };
+            let (seg_vaddr, seg_off) = if text_prefix && visit == 0 {
+                if headers_apart { (initial_base + page, page) } else { (initial_base, 0) }
+            } else if leads_headers {
+                (*base, 0)
+            } else {
+                (*vaddr, *off)
+            };
             seg.vaddr = seg_vaddr;
             seg.paddr = seg_vaddr;
             seg.offset = seg_off;
@@ -502,6 +519,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             let mut writable_prefix = false;
             let mut wrote_writable = placed_addr.is_some() && outsecs[order[seg.first]].flags & SHF_WRITE != 0;
             let mut tbss_cursor = None;
+            let mut prefix_end = None;
             for (position, &sec) in order.iter().enumerate().take(seg.last + 1).skip(seg.first) {
                 if data_start == Some(position) && position > seg.first {
                     *vaddr = insert_data_base(
@@ -514,6 +532,17 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                         gnu_insert.unwrap(),
                     );
                     *off = seg_off + (*vaddr - seg_vaddr);
+                }
+                if text_prefix && outsecs[sec].name.as_ref() == b".text" {
+                    prefix_end = Some((*vaddr, *off));
+                    user_placement::place_embedded_text(
+                        &outsecs[sec],
+                        initial_base + page,
+                        outsecs[order[seg.first]].addr,
+                        (seg_vaddr, seg_off),
+                        vaddr,
+                        off,
+                    )?;
                 }
                 if (address_first || !control.ld_lld && magic != Magic::Normal)
                     && position > seg.first
@@ -645,6 +674,10 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     *relro_end = section.addr + prefix;
                 }
             }
+            if let Some((address, offset)) = prefix_end {
+                *vaddr = (*vaddr).max(address);
+                *off = (*off).max(offset);
+            }
             if prev_relro {
                 *vaddr = checked_align_up(*vaddr, page)
                     .ok_or_else(|| bald_error::implementation::missing("RELRO segment address overflows"))?;
@@ -675,8 +708,8 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             vaddr: *base,
             paddr: *base,
             offset: 0,
-            filesz: initial_off,
-            memsz: initial_off,
+            filesz: initial_off - if text_prefix { page } else { 0 },
+            memsz: initial_off - if text_prefix { page } else { 0 },
             align: 0,
         });
     }
@@ -686,16 +719,6 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         user_placement::check_pages(outsecs, order, segments, page, control.ld_lld)?;
     }
     Ok(())
-}
-fn shared_page_offset(segments: &[Segment], visited: &[usize], addr: u64, page: u64) -> Option<u64> {
-    visited.iter().rev().find_map(|&index| {
-        let segment = &segments[index];
-        if addr < segment.vaddr || addr & !(page - 1) >= align_up(segment.vaddr.saturating_add(segment.memsz), page) {
-            return None;
-        }
-        let offset = segment.offset.checked_add(addr - segment.vaddr)?;
-        (offset >= segment.offset.checked_add(segment.filesz)?).then_some(offset)
-    })
 }
 pub fn headers_apart(
     segments: &[Segment],
@@ -755,10 +778,10 @@ pub fn headers_apart(
         return true;
     }
     if (detached.iter().zip(&placed)).any(|(&d, at)| d && at.is_some_and(|at| at < base)) {
-        return false;
+        return !control.ld_lld;
     }
-    let Some((addr, index)) =
-        named_low_segment(&placed, &detached, base).or_else(|| Some((placed.first().copied().flatten()?, 0)))
+    let Some((addr, index)) = user_placement::named_low_segment(&placed, &detached, base)
+        .or_else(|| Some((placed.first().copied().flatten()?, 0)))
     else {
         return segments.first().is_some_and(|segment| segment.flags & PF_X != 0);
     };
@@ -771,39 +794,9 @@ pub fn headers_apart(
         && addr & !(page - 1) >= page
         && (section_start.iter()).all(|(n, other)| *other >= addr || !mapped(n))
 }
-fn named_low_segment(placed: &[Option<u64>], detached: &[bool], base: u64) -> Option<(u64, usize)> {
-    (1..placed.len())
-        .filter(|&i| !detached[i])
-        .filter_map(|i| Some((placed[i]?, i)))
-        .filter(|&(addr, _)| addr < base)
-        .min()
-        .filter(|&(addr, _)| placed[0].is_none_or(|first| first > addr))
-}
 #[inline]
 pub fn orphan_placement(name: &[u8], section_start: &[(String, u64)]) -> bool {
     section_start.iter().any(|(n, _)| n.as_bytes() == name) && !bald_script_decls::default_script_section(name)
-}
-fn lower(
-    outsecs: &mut [OutputSection],
-    order: &[OutputSectionId],
-    segments: &mut [Segment],
-    delta: u64,
-    relro_start: &mut Option<u64>,
-    relro_end: &mut u64,
-) {
-    for seg in segments {
-        seg.vaddr -= delta;
-        seg.paddr -= delta;
-        for &sec in &order[seg.first..=seg.last] {
-            let section = &mut outsecs[sec];
-            section.addr -= delta;
-            section.lma -= delta;
-        }
-    }
-    if let Some(start) = relro_start {
-        *start -= delta;
-        *relro_end -= delta;
-    }
 }
 pub fn is_ld_relro(name: &[u8], flags: u64, now: bool) -> bool {
     is_relro(name, flags, now) || matches!(name, b".tdata" | b".tbss" | b".ctors" | b".dtors" | b".jcr")
@@ -926,7 +919,9 @@ fn insert_relro(
     !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (now || !section.inputs.lazy_binding_slots())
         && rank >= data_rank()
-        && (rank < limit || rank == limit && (!now || !after))
+        && (rank < limit
+            || rank == limit && (!now || !after)
+            || !now && !after && rank == default_order(b".got.plt", 0, 0))
 }
 fn insert_data_base(
     outsecs: &[OutputSection],

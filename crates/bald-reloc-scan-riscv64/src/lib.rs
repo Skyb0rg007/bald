@@ -353,7 +353,8 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
                         )
                     });
                 if !deferred {
-                    out.absolute_field(s, PIC, rtype_name)?;
+                    let pic_field = PIC && (s.cx.common.lld || !matches!(rtype, R_RISCV_LO12_I | R_RISCV_LO12_S));
+                    out.absolute_field(s, pic_field, rtype_name)?;
                 }
             }
             R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16
@@ -526,7 +527,17 @@ fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela, files: &[
                 },
             ));
         }
-        (PIC && absolute_global(flags), flags & GF_DYNAMIC != 0 || gnu_ifunc_direct(cx, rela, files))
+        let absolute = PIC
+            && (absolute_global(flags)
+                || rela.rtype() == R_RISCV_PCREL_HI20
+                    && gnu_local_direct(cx, rela.rtype())
+                    && flags & (bald_reloc_scan::GF_BASE_REL | GF_DYNAMIC | GF_UNDEFINED_WEAK) == 0
+                    && match cx.common.resolution.globals[global.index()].def {
+                        Definition::Absolute { .. } => true,
+                        Definition::Section(origin) => files[origin.file.index()].symbols[origin.sym.index()].is_abs(),
+                        _ => false,
+                    });
+        (absolute, flags & GF_DYNAMIC != 0 || gnu_ifunc_direct(cx, rela, files))
     } else {
         (PIC && cx.obj.symbols.get(si).is_some_and(|symbol| symbol.is_abs()), false)
     };

@@ -5,7 +5,7 @@ use bald_script_sections::{Command, Sections};
 #[test]
 fn before_tdata_skips_only_absent_writable_unwind_descriptions() {
     let script = Sections::from_parsed(
-        vec![Command::Discard(vec![])],
+        vec![Command::Discard(vec![].into())],
         vec![],
         vec![Insert { start: 0, end: 1, after: false, section: ".tdata".into() }],
         vec![],

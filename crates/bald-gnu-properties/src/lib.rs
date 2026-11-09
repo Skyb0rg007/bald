@@ -59,7 +59,23 @@ pub fn merge(
     let member = |file: &&FileRef<'_>| has_code(file) || (!lld && blob(file));
     let code_files = files.iter().filter(member).count();
     // Per-file feature bits, only when a report asks who lacks them.
-    let (feature, reports) = feature_reports(cet, x86, aarch64, lld);
+    let (feature, reports) = if riscv && lld {
+        let reports = [
+            (2, "GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS", "zicfiss-report", cet.zicfiss_report),
+            (
+                1,
+                "GNU_PROPERTY_RISCV_FEATURE_1_CFI_LP_UNLABELED",
+                "zicfilp-unlabeled-report",
+                cet.zicfilp_unlabeled_report,
+            ),
+        ]
+        .into_iter()
+        .filter(|&(_, _, _, report)| report != CetReport::None)
+        .collect();
+        (0xc000_0000, reports)
+    } else {
+        feature_reports(cet, x86, aarch64, lld)
+    };
     let report = !reports.is_empty();
     let mut feature_bits = if report { vec![0u32; files.len()] } else { Vec::new() };
     // Every object's note is cold: read and parse them in parallel (Chrome
@@ -258,6 +274,17 @@ pub fn merge(
         }
         if report {
             feature_bits = aarch64_bits.iter().map(|bits| bits.unwrap_or(0)).collect();
+        }
+    }
+    if riscv && lld {
+        match cet.zicfiss {
+            Some(true) => *props.entry(0xc000_0000).or_default() |= 2,
+            Some(false) => {
+                if let Some(bits) = props.get_mut(&0xc000_0000) {
+                    *bits &= !2;
+                }
+            }
+            None => {}
         }
     }
     if x86 {

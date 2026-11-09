@@ -391,6 +391,35 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
             link.target_options.push(name);
         }
     }
+    if lld {
+        if let Some(policy) = value.strip_prefix("zicfiss=") {
+            link.z.flags.cet.zicfiss = match policy {
+                "always" => Some(true),
+                "never" => Some(false),
+                "implicit" => None,
+                _ => return Err(msg(format!("unknown -z {value} value"))),
+            };
+            return Ok(());
+        }
+        let report = value
+            .strip_prefix("zicfiss-report=")
+            .map(|v| (v, true))
+            .or_else(|| value.strip_prefix("zicfilp-unlabeled-report=").map(|v| (v, false)));
+        if let Some((policy, shadow_stack)) = report {
+            let report = match policy {
+                "none" => bald_args_elf::CetReport::None,
+                "warning" => bald_args_elf::CetReport::Warning,
+                "error" => bald_args_elf::CetReport::Error,
+                _ => return Err(msg(format!("unknown -z {value} value"))),
+            };
+            if shadow_stack {
+                link.z.flags.cet.zicfiss_report = report;
+            } else {
+                link.z.flags.cet.zicfilp_unlabeled_report = report;
+            }
+            return Ok(());
+        }
+    }
     if value.starts_with("zicfilp=") {
         if lld && !matches!(value, "zicfilp=never" | "zicfilp=implicit" | "zicfilp=unlabeled" | "zicfilp=func-sig") {
             return Err(msg(format!("unknown -z {value} value")));

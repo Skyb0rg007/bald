@@ -47,7 +47,7 @@ fn place(
         page,
         starts,
         (false, false, false),
-        (false, None, true),
+        (false, None, true, 0x400000),
     );
     let apart = magic == Magic::Normal
         && policy.headers_off_code(arch)

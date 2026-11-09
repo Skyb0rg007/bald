@@ -232,15 +232,42 @@ const _: [(); std::mem::size_of::<(&'static [LazySym<'static>], &'static [GsymMe
 #[inline]
 fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
     if data.len() >= u32::MAX as usize {
-        return Err(compact_object_error(name));
+        validate_large_object(name, data)?;
     }
     Ok(())
 }
 
+/// File offsets are ELF64 values; only table identities and name lengths
+/// use compact IDs. Large sparse files need no widening or data copying.
 #[cold]
 #[inline(never)]
-fn compact_object_error(name: &str) -> anyhow::Error {
-    bald_error::unsupported(format!("{name}: ELF object exceeds the supported {}-byte size limit", u32::MAX as u64 - 1))
+pub fn validate_large_object(name: &str, data: &[u8]) -> Result<()> {
+    let view = Elf64View::parse(data).map_err(|error| anyhow!("{name}: {error}"))?;
+    let limit = u32::MAX as usize;
+    anyhow::ensure!(view.section_count() <= limit, "{name}: too many ELF sections");
+    for section in view.sections() {
+        let entry = match section.section_type() {
+            bald_elf_types::SHT_SYMTAB | bald_elf_types::SHT_RELA => std::mem::size_of::<Sym>(),
+            bald_elf_types::SHT_REL => 16,
+            bald_elf_types::SHT_CREL => 0,
+            SHT_STRTAB => 1,
+            _ => continue,
+        };
+        let range = section.file_range(data.len()).with_context(|| format!("{name}: table exceeds file"))?;
+        if entry == 0 {
+            anyhow::ensure!(bald_elf_crel::count(&data[range])? <= limit, "{name}: too many entries in CREL table");
+        } else if section.section_type() == SHT_STRTAB {
+            if range.len() >= limit {
+                anyhow::ensure!(
+                    data[range].split(|&byte| byte == 0).all(|name| name.len() < limit),
+                    "{name}: ELF name exceeds compact name length"
+                );
+            }
+        } else {
+            anyhow::ensure!(range.len() / entry <= limit, "{name}: too many entries in ELF table");
+        }
+    }
+    Ok(())
 }
 
 /// Archive-member probe whose immutable summary already has the process
@@ -286,14 +313,6 @@ pub fn is_slim_lto<'link>(storage: &'link LinkStorage, name: &str, data: &'link 
 
 #[inline(always)]
 fn checked_elf64_view<'a>(name: &str, data: &'a [u8]) -> Result<Elf64View<'a>> {
-    // Every typed parser ID is backed by u32. Once the whole object fits
-    // below u32::MAX ELF64 symbols, the parser's section, symbol, and
-    // relocation table ranges also fit their IDs. Keep this single up-front
-    // comparison out of the per-section and per-symbol loops.
-    const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 * std::mem::size_of::<Sym>() as u64;
-    if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
-        bail!("{name}: ELF object exceeds the supported {}-byte size limit", MAX_ID_BACKED_OBJECT_SIZE);
-    }
     match Elf64View::parse(data) {
         Ok(view) => Ok(view),
         Err(bald_elf64_view::Error::UnsupportedClass(class)) => {

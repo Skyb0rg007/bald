@@ -39,8 +39,10 @@ pub struct IpltLayout<'a> {
 
 #[derive(Clone, Copy)]
 pub struct VeneerLayout<'a> {
-    /// PIE or shared output: long XO branches keep the runtime load bias.
+    /// PIE/shared or --pic-veneer: long XO branches keep the runtime load bias.
     pub pic: bool,
+    /// LLD's position-dependent AArch64 stubs load an absolute target.
+    pub aarch64_absolute: bool,
     pub ppc64_toc: u64,
     pub ppc64_power10_stubs: bool,
     pub outsecs: &'a [OutputSection],
@@ -59,7 +61,10 @@ pub struct VeneerLayout<'a> {
 impl<'a> VeneerLayout<'a> {
     pub fn of(layout: &'a Layout<'_>) -> Self {
         Self {
-            pic: layout.image.pie || layout.dynamic.shared,
+            pic: layout.image.pie || layout.dynamic.shared || layout.target.arm.pic_veneer,
+            aarch64_absolute: layout.target.arch.is_aarch64()
+                && layout.target.lld
+                && !(layout.image.pie || layout.dynamic.shared || layout.target.arm.pic_veneer),
             ppc64_toc: layout.synthetic.ppc64_toc,
             ppc64_power10_stubs: layout.target.ppc64_power10_stubs,
             outsecs: &layout.sections.outsecs,
@@ -96,6 +101,13 @@ impl<'a> VeneerLayout<'a> {
             Arch::Ppc64V1 => {
                 let to = bald_elf_ppc64::thunk_parts(target).0;
                 bald_output_plt_ppc64::v1::thunk_code(addr, to, 0).1 as u64
+            }
+            _ if self.aarch64_absolute && target & bald_veneer_pads::PAD_TAG == 0 => {
+                if self.purecode(veneer) {
+                    20
+                } else {
+                    16
+                }
             }
             _ if target & bald_veneer_pads::PAD_TAG == 0
                 && !(-(1 << 20)..(1 << 20)).contains(&((target & !0xfff).wrapping_sub(addr & !0xfff) as i64 >> 12)) =>
@@ -493,6 +505,20 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
             }
             continue;
         }
+        if layout.aarch64_absolute {
+            if layout.purecode(veneer) {
+                for (k, word) in
+                    bald_aarch64_encoding::thunk::xo_words(addr, target, false)[..5].iter().copied().enumerate()
+                {
+                    write32(out, o + k * 4, word);
+                }
+            } else {
+                write32(out, o, 0x5800_0050); // ldr x16, .+8
+                write32(out, o + 4, 0xd61f_0200); // br x16
+                bald_elf_byteorder::write(out, o + 8, 8, layout.arch.big_endian(), target);
+            }
+            continue;
+        }
         let page = (target & !0xfff).wrapping_sub(addr & !0xfff) as i64 >> 12;
         if !(-(1 << 20)..(1 << 20)).contains(&page) {
             if layout.purecode(veneer) {
@@ -824,6 +850,7 @@ mod tests {
             &mut bytes,
             VeneerLayout {
                 pic: false,
+                aarch64_absolute: false,
                 ppc64_toc: 0x8000,
                 ppc64_power10_stubs: true,
                 outsecs: &sections,
@@ -869,6 +896,7 @@ mod tests {
         let written = |arch, style, veneers: &[Veneer], patches: &[Patch], site: &[u8]| {
             let layout = VeneerLayout {
                 pic: false,
+                aarch64_absolute: false,
                 ppc64_toc: 0x8000,
                 ppc64_power10_stubs: true,
                 outsecs: &sections,

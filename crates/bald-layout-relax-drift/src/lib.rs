@@ -45,6 +45,7 @@
 //! 4 on LoongArch), and so, by the rounding above, is every drift: whether a
 //! distance is suitably aligned does not change either.
 
+pub mod align;
 use bald_elf_types::{SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;

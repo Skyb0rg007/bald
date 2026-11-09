@@ -204,6 +204,51 @@ struct GpWindow {
     /// in address order.
     secs: Vec<(u64, u64, i64)>,
 }
+/// Identify the expression's section source, not the address at gp-0x800.
+/// A default GNU anchor may follow BSS's end; script expressions retain
+/// their typed output owner, and absolute/unknown expressions are conservative.
+fn gp_owner(layout: &RelaxLayout<'_, '_>, gp: u64) -> Option<usize> {
+    if let Some(global) = layout.resolution.lookup_idx(b"__global_pointer$")
+        && let Some(owner) = layout.resolution.script_sections.as_ref().and_then(|s| s.get(&global))
+    {
+        return ((*owner as usize) < layout.outsecs.len()).then_some(*owner as usize);
+    }
+    if layout.drift.pinned() {
+        return None;
+    }
+    let named = |name: &[u8]| layout.outsecs.iter().position(|s| s.name.as_ref() == name);
+    let sdata = named(b".sdata");
+    if !layout.pcrel_gp {
+        return sdata;
+    }
+    let data = named(b".data");
+    let end = layout
+        .outsecs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.flags & SHF_ALLOC != 0 && !(s.flags & SHF_TLS != 0 && s.is_nobits()))
+        .max_by_key(|(_, s)| s.addr + s.size)
+        .map(|(i, _)| i);
+    let word = if layout.files.first().is_some_and(|file| file.elf32) { 4 } else { 8 };
+    let candidates = [
+        sdata.map(|i| (i, layout.outsecs[i].addr.wrapping_add(0x800))),
+        data.map(|i| (i, layout.outsecs[i].addr.wrapping_add(0x800))),
+        end.map(|i| {
+            let s = &layout.outsecs[i];
+            (i, (s.addr + s.size).next_multiple_of(word).saturating_sub(0x800))
+        }),
+    ];
+    let mut owner = None;
+    for (candidate, value) in candidates.into_iter().flatten() {
+        if value == gp {
+            if owner.is_some_and(|prior| prior != candidate) {
+                return None;
+            }
+            owner = Some(candidate);
+        }
+    }
+    owner
+}
 impl GpWindow {
     /// Where a gp-relative access may point, and how much of the ±2 KB reach
     /// to leave unspent there.
@@ -229,7 +274,8 @@ impl GpWindow {
             return Self { gp: None, secs: Vec::new() };
         };
         let outsecs = layout.outsecs;
-        let anchor = gp.wrapping_sub(0x800);
+        let owner = gp_owner(layout, gp);
+        let anchor = owner.map_or(gp, |index| outsecs[index].addr);
         let mut near: Vec<usize> = (0..outsecs.len())
             .filter(|&i| {
                 let s = &outsecs[i];
@@ -243,10 +289,7 @@ impl GpWindow {
             })
             .collect();
         near.sort_by_key(|&i| outsecs[i].addr);
-        let anchor_pos = near.iter().position(|&i| {
-            let s = &outsecs[i];
-            anchor >= s.addr && anchor < s.addr + s.size.max(1)
-        });
+        let anchor_pos = near.iter().position(|&i| Some(i) == owner);
         let drift = layout.drift;
         let segment = anchor_pos.and_then(|k| drift.segment_of(near[k]));
         let secs = near
@@ -677,18 +720,25 @@ impl Section<'_, '_, '_> {
                     let Some(align) = padding_alignment(rela.r_addend, off, section_size) else {
                         return Err(padding_error(obj.name, off, "invalid"));
                     };
-                    if off < padding_end || off < deleted {
+                    if off < padding_end {
                         return Err(padding_error(obj.name, off, "overlapping"));
                     }
                     padding_end = off + n;
-                    let pos = base + off - deleted;
+                    if layout.outsecs[self.osec].script_input_policy.subalign().is_some() {
+                        continue;
+                    }
+                    // An optional instruction may overlap the start of this
+                    // run; only the surviving suffix remains alignment padding.
+                    let start = dels.last().map_or(off, |&(start, size)| off.max(u64::from(start) + u64::from(size)));
+                    let available = padding_end.saturating_sub(start);
+                    let pos = base + start - deleted;
                     let keep = pos.wrapping_neg() & (align - 1);
-                    if keep > n {
+                    if keep > available {
                         return Err(padding_error(obj.name, off, "insufficient"));
                     }
-                    if keep < n {
-                        dels.push(((off + keep) as u32, (n - keep) as u32));
-                        deleted += n - keep;
+                    if keep < available {
+                        dels.push(((start + keep) as u32, (available - keep) as u32));
+                        deleted += available - keep;
                     }
                 }
                 _ => {}

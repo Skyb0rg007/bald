@@ -32,7 +32,7 @@ pub fn apply_site<const BE: bool>(
     site: Site<'_, '_>,
     err: &dyn Fn(&str) -> Error,
     routes: impl bald_veneer_routes::calls::Lookup,
-    (_relas, _index): (&bald_reloc_records::Relocations<'_>, usize),
+    (relas, index): (&bald_reloc_records::Relocations<'_>, usize),
 ) -> Result<bool> {
     if (580..=598).contains(&site.rela.rtype()) {
         if site.rela.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 {
@@ -79,7 +79,15 @@ pub fn apply_site<const BE: bool>(
         symbol = thread_pointer;
     }
     if rtype == bald_elf_types::R_AARCH64_TLS_DTPREL64 {
-        let value = symbol.wrapping_add(addend).wrapping_sub(layout.tls_vaddr as i64);
+        let imported_debug = layout.lld
+            && obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
+            && layout.tls_loader_bound(
+                obj,
+                resolution,
+                InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym())),
+            );
+        let value =
+            if imported_debug { addend } else { symbol.wrapping_add(addend).wrapping_sub(layout.tls_vaddr as i64) };
         let bytes = if BE { value.to_be_bytes() } else { value.to_le_bytes() };
         dst.get_mut(off..off.wrapping_add(8)).ok_or_else(|| err("has out-of-bounds offset"))?.copy_from_slice(&bytes);
         return Ok(false);
@@ -91,8 +99,7 @@ pub fn apply_site<const BE: bool>(
     // A defined executable TLS offset is fixed. Keep the allocated slot for
     // unpaired users and very large TLS blocks, but remove the load from a
     // standard pair once the final offset is known to fit both MOVWs.
-    if (layout.lld || layout.x86_relax)
-        && !layout.shared
+    if !layout.shared
         && matches!(
             rtype,
             bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | bald_elf_types::R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
@@ -119,6 +126,7 @@ pub fn apply_site<const BE: bool>(
             return Ok(false);
         }
     }
+    let mut tls_shared = layout.shared;
     let got_slot = match rtype {
         // The scan keeps no slot for a target it relaxed every pair of.
         R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
@@ -163,7 +171,9 @@ pub fn apply_site<const BE: bool>(
             if kept_descriptor(&site)? {
                 Some(layout.got_slot(obj, resolution, target_id, GotEntry::TlsDesc)?)
             } else {
-                layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsDesc)?
+                let (slot, shared) = dynamic_tls(&site, GotEntry::TlsDesc)?;
+                tls_shared = shared;
+                slot
             }
         }
         R_AARCH64_TLSGD_ADR_PREL21
@@ -249,6 +259,32 @@ pub fn apply_site<const BE: bool>(
         branch_symbol = veneer as i64;
         branch_addend = 0;
     }
+    if layout.lld
+        && layout.x86_relax
+        && (page
+            || rtype == bald_elf_types::R_AARCH64_ADD_ABS_LO12_NC
+            || got_slot.is_none() && matches!(rtype, R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC))
+        && !(symbol == 0 && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some())
+    {
+        let got = matches!(rtype, R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC);
+        if let Some((first, register)) =
+            bald_aarch64_got_relax::adr_pair(relas, index, obj.section_bytes(job.section.section().index())?, got)
+        {
+            let adr_place = place.wrapping_add(if first { 4 } else { 0 });
+            let distance = symbol.wrapping_sub(adr_place);
+            if (-(1 << 20)..(1 << 20)).contains(&distance) {
+                let word = if first {
+                    bald_aarch64_encoding::NOP
+                } else {
+                    bald_aarch64_encoding::patch_adr(0x1000_0000 | register, distance)
+                };
+                dst.get_mut(off..off.wrapping_add(4))
+                    .ok_or_else(|| err("has out-of-bounds offset"))?
+                    .copy_from_slice(&word.to_le_bytes());
+                return Ok(false);
+            }
+        }
+    }
     aarch64::apply_with_mode::<BE>(
         dst,
         aarch64::ApplyInput {
@@ -258,7 +294,7 @@ pub fn apply_site<const BE: bool>(
             addend: branch_addend,
             place,
             thread_pointer,
-            shared: layout.shared || kept_descriptor(&site)?,
+            shared: tls_shared || kept_descriptor(&site)?,
             got_slot,
             got_addr: layout.got_addr,
         },
@@ -274,10 +310,9 @@ pub fn apply_site<const BE: bool>(
 /// never builds its input.
 #[inline(never)]
 fn general_dynamic(dst: &mut [u8], site: &Site<'_, '_>, symbol: i64, err: &dyn Fn(&str) -> Error) -> Result<bool> {
-    let &Site { job, obj, resolution, layout, rela, .. } = site;
+    let &Site { job, layout, rela, .. } = site;
     in_bounds(dst, rela.r_offset, err)?;
-    let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
-    let got_slot = layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsIndex)?;
+    let (got_slot, shared) = dynamic_tls(site, GotEntry::TlsIndex)?;
     let input = aarch64::ApplyInput {
         offset: rela.r_offset as usize,
         rtype: rela.rtype(),
@@ -285,7 +320,7 @@ fn general_dynamic(dst: &mut [u8], site: &Site<'_, '_>, symbol: i64, err: &dyn F
         addend: site.addend,
         place: (job.addr + rela.r_offset) as i64,
         thread_pointer: layout.tp_addr as i64,
-        shared: layout.shared,
+        shared,
         got_slot,
         got_addr: layout.got_addr,
     };
@@ -333,13 +368,16 @@ fn rare_form(dst: &mut [u8], site: &Site<'_, '_>, symbol: i64, err: &dyn Fn(&str
     let &Site { job, obj, resolution, layout, rela, .. } = site;
     let rtype = rela.rtype();
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+    let mut tls_shared = layout.shared;
     let got_slot = if rtype < rare::R_AARCH64_TLSDESC_LD_PREL19 {
         Some(layout.got_slot(obj, resolution, target_id, GotEntry::Addr)?)
     } else {
         if kept_descriptor(site)? {
             Some(layout.got_slot(obj, resolution, target_id, GotEntry::TlsDesc)?)
         } else {
-            layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsDesc)?
+            let (slot, shared) = dynamic_tls(site, GotEntry::TlsDesc)?;
+            tls_shared = shared;
+            slot
         }
     };
     let input = aarch64::ApplyInput {
@@ -356,7 +394,7 @@ fn rare_form(dst: &mut [u8], site: &Site<'_, '_>, symbol: i64, err: &dyn Fn(&str
         },
         place: (job.addr + rela.r_offset) as i64,
         thread_pointer: layout.tp_addr as i64,
-        shared: layout.shared || kept_descriptor(site)?,
+        shared: tls_shared || kept_descriptor(site)?,
         got_slot,
         got_addr: layout.got_addr,
     };
@@ -403,4 +441,19 @@ fn kept_descriptor(site: &Site<'_, '_>) -> Result<bool> {
     let symbol = InputSymbolId::new(site.job.section.file(), SymbolId::from_u32(site.rela.sym()));
     let target = got_target(site.obj, site.resolution, symbol)?;
     Ok(site.layout.got.get(&GotEntry::TlsDesc(target)).is_some())
+}
+
+/// GNU merges GD/descriptor accesses with an IE use of the same target in
+/// shared links. The shared-only scan removes the dynamic slot and leaves
+/// the existing TP-offset slot; reuse the executable's instruction rewrite.
+#[cold]
+fn dynamic_tls(site: &Site<'_, '_>, kept: fn(bald_got_types::GotTarget) -> GotEntry) -> Result<(Option<u64>, bool)> {
+    let symbol = InputSymbolId::new(site.job.section.file(), SymbolId::from_u32(site.rela.sym()));
+    if site.layout.shared && !site.layout.lld {
+        let target = got_target(site.obj, site.resolution, symbol)?;
+        if site.layout.got.get(&kept(target)).is_none() {
+            return Ok((Some(site.layout.got_slot(site.obj, site.resolution, symbol, GotEntry::TpOff)?), false));
+        }
+    }
+    Ok((site.layout.general_dynamic_slot(site.obj, site.resolution, symbol, kept)?, site.layout.shared))
 }

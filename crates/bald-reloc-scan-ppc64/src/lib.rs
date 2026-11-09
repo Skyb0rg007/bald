@@ -42,7 +42,7 @@ use bald_elf_ppc64::{
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::{SHF_WRITE, STT_FUNC, STT_GNU_IFUNC};
-use bald_input_types::{FileId, FileRef, ObjectFile};
+use bald_input_types::{FileId, FileRef, ObjectFile, SectionRelocationId};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
@@ -567,6 +567,19 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             }
             _ if address_form(rtype) => {
                 out.toc_base |= toc_relative(rtype);
+                if !s.cx.common.lld
+                    && s.cx.common.pic
+                    && !image_relative(rtype)
+                    && s.alloc
+                    && (s.moves() || interposable)
+                    && !(s.cx.common.has_ifuncs
+                        && (s.flags() & bald_reloc_scan::GF_IFUNC != 0
+                            || s.cx.obj.symbols[s.si()].sym_type() == STT_GNU_IFUNC))
+                {
+                    out.absolute.push(SectionRelocationId::from_usize_unchecked(s.shndx, s.index));
+                    out.import_if(s.interposable(), ImportKind::AbsRef);
+                    return Ok(0);
+                }
                 let dso = if image_relative(rtype) {
                     s.pc_relative_dso(name)?
                 } else if s.cx.common.pic && s.moves() {

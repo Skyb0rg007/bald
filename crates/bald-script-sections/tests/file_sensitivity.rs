@@ -22,7 +22,7 @@ fn spec() -> InputSpec {
 
 fn sensitive(spec: InputSpec) -> bool {
     Sections::from_parsed(
-        vec![Command::Discard(vec![spec])],
+        vec![Command::Discard(vec![spec].into())],
         vec![(false, SortKind::None, FileSort::None)],
         vec![],
         vec![],

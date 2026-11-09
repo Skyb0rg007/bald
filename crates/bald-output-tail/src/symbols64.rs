@@ -4,7 +4,12 @@ use bald_elf_abi::Sym;
 /// Entries ahead of the copy whose names are fetched.
 const NAME_AHEAD: usize = 16;
 
-pub(super) fn write(entries: &[(Sym, &[u8])], symbols: &mut [u8], mut strings: &mut [u8], mut offset: usize) {
+pub(super) fn write<const UNNAMED: bool>(
+    entries: &[(Sym, &[u8])],
+    symbols: &mut [u8],
+    mut strings: &mut [u8],
+    mut offset: usize,
+) {
     // The caller checked 24 bytes per entry and the maximum absolute name
     // offset, and selected this path only without a SHN_XINDEX side table.
     let symbols: &mut [Sym] = bytemuck::cast_slice_mut(symbols);
@@ -17,7 +22,7 @@ pub(super) fn write(entries: &[(Sym, &[u8])], symbols: &mut [u8], mut strings: &
         }
         let (output, rest) = strings.split_at_mut(name.len() + 1);
         strings = rest;
-        symbol.st_name = offset as u32;
+        symbol.st_name = if UNNAMED { 0 } else { offset as u32 };
         *destination = symbol;
         copy_name(name, &mut output[..name.len()]);
         output[name.len()] = 0;
@@ -49,5 +54,28 @@ fn copy_name(source: &[u8], destination: &mut [u8]) {
         destination[n - 2..].copy_from_slice(&source[n - 2..]);
     } else if n == 1 {
         destination[0] = source[0];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write;
+    use bald_elf_abi::Sym;
+    use bytemuck::Zeroable;
+    #[test]
+    fn unnamed_units_use_zero_without_changing_the_named_writer() {
+        let mut input = Sym::zeroed();
+        input.st_info = bald_elf_types::STT_SECTION;
+        input.st_shndx = 7;
+        input.st_value = 0x1234;
+        let mut symbols = [Sym::zeroed()];
+        let mut strings = [0xff; 2];
+        write::<true>(&[(input, b"")], bytemuck::cast_slice_mut(&mut symbols), &mut strings[..1], 17);
+        assert_eq!((symbols[0].st_name, symbols[0].st_shndx, symbols[0].st_value), (0, 7, 0x1234));
+        assert_eq!(strings[0], 0);
+        write::<false>(&[(input, b"x")], bytemuck::cast_slice_mut(&mut symbols), &mut strings, 17);
+        let name = symbols[0].st_name;
+        assert_eq!(name, 17);
+        assert_eq!(&strings, b"x\0");
     }
 }

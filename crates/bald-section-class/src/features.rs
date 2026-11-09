@@ -23,6 +23,7 @@ pub struct NameFacts(u8);
 impl NameFacts {
     #[inline]
     pub fn observe(&mut self, header: &Shdr, name: &[u8]) {
+        self.0 |= u8::from(header.sh_flags & bald_elf_types::SHF_TLS != 0) << 5;
         let group = name_group(name);
         self.0 |= group;
         if group != 0 && header.sh_flags & (SHF_ALLOC | SHF_LINK_ORDER) == SHF_ALLOC {
@@ -31,6 +32,11 @@ impl NameFacts {
                 self.0 |= 16;
             }
         }
+    }
+
+    #[inline]
+    pub fn has_tls(self) -> bool {
+        self.0 & 32 != 0
     }
 }
 
@@ -224,6 +230,16 @@ mod tests {
     use bald_elf_abi::Shdr;
     use bald_elf_types::{SHF_ALLOC, SHF_EXCLUDE, SHF_LINK_ORDER, SHT_PROGBITS, SHT_RELA};
     use bytemuck::Zeroable;
+
+    #[test]
+    fn anonymous_tls_sections_have_a_sticky_header_fact() {
+        let mut names = NameFacts::default();
+        assert!(!names.has_tls());
+        names.observe(&Shdr { sh_flags: bald_elf_types::SHF_TLS, ..Shdr::zeroed() }, b"");
+        assert!(names.has_tls());
+        names.observe(&Shdr::zeroed(), b"ordinary");
+        assert!(names.has_tls());
+    }
 
     #[test]
     fn summary_matches_section_checks_in_both_personalities() {

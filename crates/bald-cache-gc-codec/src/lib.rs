@@ -19,9 +19,9 @@ impl<'link> GcPreParts<'link> {
     /// rank u32[nrefw+1], pinned u32*, fdes u32*, personality symbol indices u32*. The u64 arrays come
     /// first so an 8-aligned blob keeps them aligned.
     pub fn decode(blob: &'link [u8], want_nsec: usize, want_nrefw: usize) -> Option<Self> {
-        // Revision four stores conditional FDE dependencies and direct CIE roots.
+        // Revision five also keeps local CIE pointers conditional in GNU mode.
         // Earlier GC graphs are recomputed; raw input-table records stay usable.
-        if blob.len() < 24 || rd_u32(blob, 20)? != 4 || !(blob.as_ptr() as usize).is_multiple_of(8) {
+        if blob.len() < 24 || rd_u32(blob, 20)? != 5 || !(blob.as_ptr() as usize).is_multiple_of(8) {
             return None;
         }
         let nsec = rd_u32(blob, 0)? as usize;
@@ -122,7 +122,7 @@ impl GcPreEncodePlan<'_> {
         buf.get_mut(8..12)?.copy_from_slice(&self.referenced_count.to_le_bytes());
         buf.get_mut(12..16)?.copy_from_slice(&self.pinned_count.to_le_bytes());
         buf.get_mut(16..20)?.copy_from_slice(&self.fde_word_count.to_le_bytes());
-        buf.get_mut(20..24)?.copy_from_slice(&4u32.to_le_bytes());
+        buf.get_mut(20..24)?.copy_from_slice(&5u32.to_le_bytes());
         let mut off = 24usize;
         let mut put = |bytes: &[u8], buf: &mut [u8]| -> Option<()> {
             let end = off.checked_add(bytes.len())?;

@@ -100,7 +100,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
     // not name either and no record points at.
     let named_sec = |section: OutputSectionId| {
         let osec = &outsecs[section];
-        osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0
+        (!lld || osec.inputs.any()) && (osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0)
     };
     let section_syms: Vec<(Sym, &'link [u8])> = order
         .iter()
@@ -116,9 +116,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     st_value: outsecs[i].addr,
                     st_size: 0,
                 },
-                // Named, as ld names them: a reader showing a relocation
-                // against a section should print the section.
-                storage.with_arena(|arena| arena.aligned_copy(&outsecs[i].name)),
+                // Readers derive the section name from st_shndx.
+                b"".as_slice(),
             )
         })
         .collect();
@@ -284,37 +283,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         buckets[slot].push(Rela { r_offset: sec_addr + p.offset + r_offset, r_info: 0, r_addend: 0 });
                         continue;
                     }
-                    // Retained records describe the instructions we actually wrote.
-                    if obj.e_machine == bald_elf_types::EM_AARCH64
-                        && !lld
-                        && x86_relax
-                        && !shared
-                        && matches!(
-                            rtype,
-                            bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
-                                | bald_elf_types::R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
-                        )
-                    {
-                        let global = si.checked_sub(obj.first_global).map(|slot| resolution.file_globals[fi][slot]);
-                        let bound =
-                            global.is_some_and(|g| global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0);
-                        let value = values[fi][si].resolved_value();
-                        let offset = if value == 0
-                            && global.is_some_and(|g| resolution.globals[g.index()].is_undefined_weak())
-                        {
-                            0
-                        } else {
-                            value.wrapping_sub(tp_addr)
-                        }
-                        .wrapping_add_signed(rela.r_addend);
-                        if !bound && u32::try_from(offset).is_ok() {
-                            rtype = if rtype == bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 {
-                                bald_elf_types::R_AARCH64_TLSLE_MOVW_TPREL_G1
-                            } else {
-                                bald_elf_types::R_AARCH64_TLSLE_MOVW_TPREL_G0_NC
-                            };
-                        }
-                    }
+                    // GNU and LLD AArch64 retain TLSIE input types after relaxation.
                     if obj.e_machine == bald_elf_types::EM_PPC64 && !lld && !shared {
                         let bound = si.checked_sub(obj.first_global).is_some_and(|at| {
                             global_flags[resolution.file_globals[fi][at].index()] & bald_reloc_scan::GF_INTERPOSABLE
@@ -402,6 +371,32 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                     }
                                     GotReach::Slot => {}
                                 }
+                            }
+                        }
+                    }
+                    if obj.e_machine == bald_elf_types::EM_386 && !lld && rtype == bald_elf_types::R_386_GOT32X {
+                        let global = si.checked_sub(obj.first_global).map(|slot| resolution.file_globals[fi][slot]);
+                        let flags = global.map_or(0, |g| global_flags[g.index()]);
+                        let bound = flags & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_RELAXABLE)
+                            == bald_reloc_scan::GF_INTERPOSABLE;
+                        let ifunc = flags & bald_reloc_scan::GF_IFUNC != 0
+                            || si < obj.first_global && obj.symbols[si].sym_type() == bald_elf_types::STT_GNU_IFUNC;
+                        if !bound && !(pic && ifunc) && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC != 0 {
+                            let target = InputSymbolId::from_usize_unchecked(fi, si);
+                            let based =
+                                pic && bald_reloc::base_relative_target_cached(obj, resolution, global_flags, target);
+                            use bald_elf_i386::Got32Use;
+                            match bald_elf_i386::got32_use(obj.section_bytes(shndx)?, rela.r_offset, based, rtype) {
+                                Got32Use::Lea => rtype = bald_elf_types::R_386_GOTOFF,
+                                Got32Use::Immediate => rtype = bald_elf_types::R_386_32,
+                                kind @ (Got32Use::Call | Got32Use::Jump) => {
+                                    rtype = bald_elf_types::R_386_PC32;
+                                    addend = -4;
+                                    if kind == Got32Use::Jump || call_nop_suffix {
+                                        r_offset -= 1;
+                                    }
+                                }
+                                Got32Use::Slot => {}
                             }
                         }
                     }

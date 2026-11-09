@@ -792,7 +792,7 @@ pub fn prepare_note_types(
                 && made.iter().any(|input| input.name == *name))
         });
         let saved = (outsecs[section].flags, outsecs[section].sh_type);
-        apply_backend_inputs(plan, made, outsecs, script, (false, false, omagic));
+        apply_backend_inputs(plan, made, outsecs, script, (false, script.lld, omagic));
         // Replay determines padding later, but a generated payload already
         // makes its host nonempty for orphan placement and PT_NOTE counting.
         for item in &plan.items {

@@ -2,6 +2,8 @@
 //! GOT slot, a PLT entry, an IRELATIVE target, a dynamic relocation — and a
 //! refusal, by name, for every type the AArch64 writer does not carry out.
 
+pub mod tls_models;
+
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
@@ -45,7 +47,12 @@ use std::cell::Cell;
 pub fn scan_file_aarch64(
     context: &ScanInputs<'_>,
     (pie, lld, memtag, no_dynamic_linker): (bool, bool, bool, bool),
-    (relax, far_got): (bool, Option<&FxHashSet<GotTarget>>),
+    (relax, far_got, initial_exec, tls_ie): (
+        bool,
+        Option<&FxHashSet<GotTarget>>,
+        Option<&FxHashSet<GotTarget>>,
+        Option<(&FxHashSet<GotTarget>, u64)>,
+    ),
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
@@ -58,6 +65,8 @@ pub fn scan_file_aarch64(
             no_dynamic_linker,
             relax,
             far_got,
+            initial_exec,
+            tls_ie,
             tagged: (memtag && obj.name_flags.memtag()).then(|| bald_aarch64_memtag::symbol_bits(obj)).transpose()?,
             first_global_info: (obj.first_global as u64) << 32,
             direct_symbol: Cell::new(u32::MAX),
@@ -91,6 +100,8 @@ struct Aarch64<'a> {
     no_dynamic_linker: bool,
     relax: bool,
     far_got: Option<&'a FxHashSet<GotTarget>>,
+    initial_exec: Option<&'a FxHashSet<GotTarget>>,
+    tls_ie: Option<(&'a FxHashSet<GotTarget>, u64)>,
     tagged: Option<Vec<bool>>,
     first_global_info: u64,
     // Relative words share the same binding requirements. Repeated fields
@@ -128,7 +139,7 @@ impl RelocScan for Aarch64<'_> {
                             self.pic
                                 && (absolute_global(flags)
                                     || flags & (GF_INTERPOSABLE | GF_RELAXABLE) == GF_INTERPOSABLE
-                                        && (cx.shared || flags & GF_DYNAMIC == 0))
+                                        && (!self.lld || cx.shared || flags & GF_DYNAMIC == 0))
                                 || !cx.shared && flags & GF_DYNAMIC != 0
                         } else {
                             self.pic && cx.obj.symbols.get(symbol as usize).is_some_and(|s| s.is_abs())
@@ -272,7 +283,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_LDST64_ABS_LO12_NC
             | R_AARCH64_LDST128_ABS_LO12_NC
                 if self.pic
-                    && (shared || s.dso().is_none())
+                    && (!self.lld || shared || s.dso().is_none())
                     && s.interposable().is_some()
                     && (self.lld
                         || !(target_is_absolute(s.cx.obj, s.cx.common.resolution, s.flags(), s.gidx(), s.si())
@@ -301,7 +312,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_PREL16
             | R_AARCH64_MOVW_PREL_G0..=R_AARCH64_MOVW_PREL_G3
                 if self.pic
-                    && ((shared || s.dso().is_none())
+                    && ((!self.lld || shared || s.dso().is_none())
                         && s.interposable().is_some()
                         && s.flags() & GF_RELAXABLE == 0
                         && !(!self.lld
@@ -387,7 +398,16 @@ impl RelocScan for Aarch64<'_> {
             // MOVW (large model) and literal-load (tiny) forms keep the
             // slot too, as in GNU ld.
             R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 => {
-                out.tp_offset(s);
+                let bounded = self.tls_ie.is_some_and(|(targets, limit)| {
+                    targets.contains(&s.got_target())
+                        && u64::try_from(s.rela.r_addend)
+                            .ok()
+                            .and_then(|a| limit.checked_add(a))
+                            .is_some_and(|n| n <= u64::from(u32::MAX))
+                });
+                if !(bounded && bald_aarch64_got_relax::tls_ie_pair(s.relas, s.index, s.section_bytes()?)) {
+                    out.tp_offset(s);
+                }
             }
             // TLS local-dynamic: the module's tls_index pair, kept in a
             // shared library. An executable rewrites the sequence to
@@ -406,7 +426,7 @@ impl RelocScan for Aarch64<'_> {
             // preemptible thread-local needs a dynsym entry in either mode:
             // symbolic R_AARCH64_TLSDESC in a library, or
             // R_AARCH64_TLS_TPREL64 in an executable.
-            R_AARCH64_TLSDESC_ADR_PAGE21 => tls_descriptor(s, out, self.lld),
+            R_AARCH64_TLSDESC_ADR_PAGE21 => tls_descriptor(s, out, self.lld, self.initial_exec),
             R_AARCH64_TLSDESC_LD64_LO12 | R_AARCH64_TLSDESC_ADD_LO12 | R_AARCH64_TLSDESC_CALL => {}
             // GNU ld alone (not lld) takes the tiny and large TLSDESC
             // models and the GOT-offset loads (bald-output-apply-aarch64-rare).
@@ -416,7 +436,7 @@ impl RelocScan for Aarch64<'_> {
             | rare::R_AARCH64_TLSDESC_OFF_G0_NC
                 if !self.lld =>
             {
-                tls_descriptor(s, out, self.lld);
+                tls_descriptor(s, out, self.lld, self.initial_exec);
             }
             rare::R_AARCH64_TLSDESC_LDR | rare::R_AARCH64_TLSDESC_ADD if !self.lld => {}
             rare::R_AARCH64_MOVW_GOTOFF_G0_NC | rare::R_AARCH64_MOVW_GOTOFF_G1 | rare::R_AARCH64_LD64_GOTOFF_LO15
@@ -435,7 +455,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_TLSGD_ADR_PAGE21
             | R_AARCH64_TLSGD_ADD_LO12_NC
             | R_AARCH64_TLSGD_MOVW_G1
-            | R_AARCH64_TLSGD_MOVW_G0_NC => return general_dynamic(*s, out),
+            | R_AARCH64_TLSGD_MOVW_G0_NC => return general_dynamic(*s, out, self.initial_exec),
             // A call to an imported function — or, in a shared library, to
             // a preemptible export of this library — routes through a PLT
             // entry so the loader can bind (and interpose) it; a call to a
@@ -491,11 +511,12 @@ impl Aarch64<'_> {
             return Ok(false);
         }
         let direct = s.gidx().map(|_| {
-            s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC | GF_INTERPOSABLE) == GF_RELAXABLE | GF_BASE_REL
+            let base = if self.pic { GF_BASE_REL } else { 0 };
+            s.flags() & (GF_RELAXABLE | base | GF_IFUNC | GF_INTERPOSABLE) == GF_RELAXABLE | base
         });
         let section = s.section_bytes()?;
         let symbol = &s.cx.obj.symbols[s.si()];
-        Ok(bald_aarch64_got_relax::relaxed(s.relas, s.index, section, symbol, direct))
+        Ok(bald_aarch64_got_relax::relaxed(s.relas, s.index, section, symbol, direct, self.pic))
     }
 }
 
@@ -530,12 +551,20 @@ fn pc_relative_error(s: Site<'_>, shared: bool) -> anyhow::Error {
 /// every relocation's site in memory.
 #[cold]
 #[inline(never)]
-fn general_dynamic(s: Site<'_>, out: &mut Demands) -> Result<usize> {
-    out.general_dynamic(&s);
-    if s.shared() {
+fn general_dynamic(s: Site<'_>, out: &mut Demands, initial_exec: Option<&FxHashSet<GotTarget>>) -> Result<usize> {
+    let merged = initial_exec.is_some_and(|targets| targets.contains(&s.got_target()));
+    if merged {
+        out.tp_offset(&s);
+    } else {
+        out.general_dynamic(&s);
+    }
+    if s.shared() && !merged {
         return Ok(0);
     }
-    tlsgd_relaxable(&s, s.rtype())
+    let consumed = tlsgd_relaxable(&s, s.rtype())?;
+    // GNU retains the original call's PLT demand in a shared GD-to-IE link,
+    // although its writer replaces that call with MRS/ADD.
+    Ok(if s.shared() { 0 } else { consumed })
 }
 
 /// A local-dynamic relocation's demands, and how many relocations after it
@@ -593,8 +622,10 @@ fn tlsgd_relaxable(s: &Site<'_>, rtype: u32) -> Result<usize> {
 
 // GNU preserves descriptors for undefined weak TLS: the loader's undefweak
 // resolver returns a null address, which an initial-exec slot cannot express.
-fn tls_descriptor(s: &Site<'_>, out: &mut Demands, lld: bool) {
-    if !lld
+fn tls_descriptor(s: &Site<'_>, out: &mut Demands, lld: bool, initial_exec: Option<&FxHashSet<GotTarget>>) {
+    if initial_exec.is_some_and(|targets| targets.contains(&s.got_target())) {
+        out.tp_offset(s);
+    } else if !lld
         && s.interposable().is_some()
         && s.gidx().is_some_and(|id| s.cx.common.resolution.globals[id.index()].is_undefined_weak())
     {

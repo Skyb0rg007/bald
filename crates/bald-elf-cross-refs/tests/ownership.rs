@@ -36,6 +36,7 @@ fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resolutio
         inherited_version_nodes: None,
         original_script_defs: FxHashMap::default(),
         discarded_dynamic_sizes: Default::default(),
+        excluded_visibility: None,
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,

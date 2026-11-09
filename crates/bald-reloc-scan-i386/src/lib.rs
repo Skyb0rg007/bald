@@ -17,6 +17,9 @@ use bald_reloc_records::Relocations;
 use bald_reloc_scan::{GF_UNDEFINED_WEAK, ScanInputs, ScanResult, dynamic_pc32, ifunc_target, scan_eh_frame_absolute};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
+use rustc_hash::FxHashSet;
+
+pub mod tls_models;
 
 /// i386 relocation scan: what each relocation needs from the link — a GOT
 /// slot, a PLT entry, a dynamic relocation — and a refusal, by name, for
@@ -27,15 +30,15 @@ use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
 /// mis-applied GOT reference is a program that runs until it does not.
 pub fn scan_file_i386(
     context: &ScanInputs<'_>,
-    publish_weak: bool,
+    options: (bool, Option<&FxHashSet<bald_got_types::GotTarget>>),
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    scan_file(&mut I386(context.files, publish_weak), &context.common, file_idx, obj, placements)
+    scan_file(&mut I386(context.files, options.0, options.1), &context.common, file_idx, obj, placements)
 }
 
-struct I386<'a>(&'a [FileRef<'a>], bool);
+struct I386<'a>(&'a [FileRef<'a>], bool, Option<&'a FxHashSet<bald_got_types::GotTarget>>);
 
 /// The refusal for an `R_386_16`/`R_386_8` in PIC output, out of line so
 /// the scan loop keeps its `Site` in registers.
@@ -185,7 +188,12 @@ impl RelocScan for I386<'_> {
             // GNU ld writes it (lld has no i386 SIZE32): a dynamic record
             // naming it would have glibc read a null symbol.
             R_386_SIZE32 if !shared && s.flags() & GF_UNDEFINED_WEAK != 0 => {}
-            R_386_SIZE32 => out.size_word(s),
+            R_386_SIZE32 => {
+                if !s.cx.common.lld {
+                    s.not_absolute(bald_elf_i386::rtype_name)?;
+                }
+                out.size_word(s);
+            }
             // Non-PIC code's call to, or address of, a library's function in
             // a PIE: the PLT entry jumps through %ebx, which such code does
             // not set up, so the loader fills the word (a dynamic
@@ -268,6 +276,19 @@ impl RelocScan for I386<'_> {
                             | bald_resolve_types::Definition::DiscardedCommon { .. } => false,
                         }
                     }) => {}
+            R_386_GOTOFF
+                if shared
+                    && !s.cx.common.lld
+                    && s.gidx().is_some_and(|g| s.cx.common.resolution.globals[g.index()].is_undefined_weak()) =>
+            {
+                return Err(bald_reloc_scan::pic_error(
+                    bald_elf_i386::rtype_name,
+                    s.cx.obj,
+                    rtype,
+                    s.si(),
+                    "cannot be used against an undefined symbol with -shared",
+                ));
+            }
             R_386_PC16 | R_386_PC8 | R_386_GOTOFF => {
                 out.pc_relative(s, bald_elf_i386::rtype_name)?;
             }
@@ -313,7 +334,7 @@ impl RelocScan for I386<'_> {
             // used against local symbol").
             R_386_16 | R_386_8 => {
                 if s.cx.common.pic
-                    && s.moves()
+                    && (s.moves() || s.cx.common.lld && s.interposable().is_some())
                     && !(!s.cx.common.lld
                         && s.gidx().is_some_and(|g| {
                             matches!(
@@ -326,7 +347,7 @@ impl RelocScan for I386<'_> {
                     return Err(narrow_pic_error(s.cx.obj, rtype, s.si()));
                 }
                 if let Some(g) = s.dso() {
-                    out.import(g, ImportKind::Direct);
+                    out.address_import(g);
                 }
             }
             // A call through the PLT: an import, or an export of this
@@ -374,7 +395,7 @@ impl RelocScan for I386<'_> {
             // not got: an executable's own thread-local relaxes to
             // local-exec instead (GNU ld and lld). Other forms retain a slot;
             // its absolute address in PIC output needs a text relocation.
-            R_386_TLS_IE | R_386_TLS_GOTIE
+            R_386_TLS_IE | R_386_TLS_GOTIE | R_386_TLS_IE_32
                 if !shared
                     && s.interposable().is_none()
                     && bald_elf_i386::ie_relaxable(s.section_bytes()?, s.rela.r_offset, rtype) => {}
@@ -404,7 +425,7 @@ impl RelocScan for I386<'_> {
             // thread-local's GD sequence relaxes to initial-exec instead
             // (GNU ld and lld): a slot of the negated TP offset.
             R_386_TLS_GD | R_386_TLS_LDM
-                if !shared
+                if (!shared || rtype == R_386_TLS_GD && self.2.is_some_and(|set| set.contains(&s.got_target())))
                     && bald_i386_tls::relaxable(s.section_bytes()?, s.relas, s.index, |symbol| {
                         s.cx.obj.symbols.get(symbol as usize).is_some_and(|symbol| {
                             let name = s.cx.obj.sym_name_tail(symbol);
@@ -413,8 +434,12 @@ impl RelocScan for I386<'_> {
                     })
                     .is_some() =>
             {
-                if rtype == R_386_TLS_GD && s.interposable().is_some() {
-                    out.slot(GotEntry::NegTpOff(s.got_target()), s.interposable(), ImportKind::Tls);
+                if rtype == R_386_TLS_GD && (shared || s.interposable().is_some()) {
+                    if self.2.is_some_and(|set| set.contains(&s.got_target())) {
+                        out.tp_offset(s);
+                    } else if s.interposable().is_some() {
+                        out.slot(GotEntry::NegTpOff(s.got_target()), s.interposable(), ImportKind::Tls);
+                    }
                 }
                 return Ok(1);
             }
@@ -425,10 +450,10 @@ impl RelocScan for I386<'_> {
             // the loader fills (R_386_TLS_DESC). An executable relaxes the
             // sequence, as GNU ld and lld do: to initial-exec, a slot of the
             // TP offset, for an import; to local-exec, no slot, for its own.
-            R_386_TLS_GOTDESC if shared => {
+            R_386_TLS_GOTDESC if shared && !self.2.is_some_and(|set| set.contains(&s.got_target())) => {
                 out.slot(GotEntry::TlsDesc(s.got_target()), s.interposable(), ImportKind::Tls)
             }
-            R_386_TLS_GOTDESC if s.interposable().is_some() => out.tp_offset(s),
+            R_386_TLS_GOTDESC if shared || s.interposable().is_some() => out.tp_offset(s),
             R_386_TLS_GOTDESC => {}
             // The pieces of the GD/LD/TLSDESC call sequences that carry no
             // value of their own.

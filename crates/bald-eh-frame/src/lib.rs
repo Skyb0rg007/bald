@@ -184,6 +184,13 @@ pub fn collect_with_policy<'link>(
     {
         eh.size = 4;
     }
+    eh.input_align_power = sections
+        .iter()
+        .map(|section| {
+            files[section.file().index()].sections[section.section().index()].sh_addralign.max(1).trailing_zeros() as u8
+        })
+        .max()
+        .unwrap_or(0);
     eh.input_type = if policy.lld {
         bald_elf_types::SHT_PROGBITS
     } else {
@@ -732,6 +739,30 @@ fn parse_records<'link, const HEADER: bool>(
     if dropped_fde && out.iter().all(Rec::is_cie) {
         out.clear();
         keys.clear();
+    } else if dropped_fde && !policy.lld && keys.len() > 1 {
+        let mut ordinals = vec![u32::MAX; keys.len()];
+        for record in &out {
+            if !record.is_cie() {
+                ordinals[record.payload as usize] = 0;
+            }
+        }
+        let mut next = 0;
+        for ordinal in &mut ordinals {
+            if *ordinal == 0 {
+                *ordinal = next;
+                next += 1;
+            }
+        }
+        out.retain(|record| ordinals[record.payload as usize] != u32::MAX);
+        for record in &mut out {
+            record.payload = ordinals[record.payload as usize];
+        }
+        let mut index = 0;
+        keys.retain(|_| {
+            let keep = ordinals[index] != u32::MAX;
+            index += 1;
+            keep
+        });
     }
     Ok(Some((out, keys, proof)))
 }

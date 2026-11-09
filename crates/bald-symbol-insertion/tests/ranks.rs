@@ -35,6 +35,7 @@ fn resolution<'a>(keys: &'a NameHashKeys, storage: &'a LinkStorage) -> Resolutio
         inherited_version_nodes: None,
         original_script_defs: Default::default(),
         discarded_dynamic_sizes: Default::default(),
+        excluded_visibility: None,
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,

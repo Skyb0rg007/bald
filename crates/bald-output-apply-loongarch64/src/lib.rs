@@ -395,13 +395,28 @@ pub fn apply_section<'link>(
         // Only branches use the cached PLT address; address fields retain S.
         if matches!(rtype, R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL30 | R_LARCH_CALL36) {
             let target = calls.address(sym, sa, a);
-            // GNU leaves an unresolved weak branch at its site. LLD instead
-            // encodes the reference to zero and must check its actual reach.
-            let d = if !layout.lld && s == 0 && target.wrapping_sub_signed(a) == 0 && weak_undef() {
-                0
-            } else {
-                target.wrapping_sub(p) as i64
-            };
+            // GNU turns an unbound weak call into an indirect jump to zero.
+            // Conditional branches retain the reference backend's zero delta.
+            let weak_zero = !layout.lld && s == 0 && target.wrapping_sub_signed(a) == 0 && weak_undef();
+            if weak_zero && matches!(rtype, R_LARCH_B26 | R_LARCH_CALL30 | R_LARCH_CALL36) {
+                let at = if rtype == R_LARCH_B26 || removed { off } else { off + 4 };
+                let original = if removed {
+                    input
+                        .get(rela.r_offset as usize + 4..)
+                        .and_then(|b| b.first_chunk::<4>())
+                        .map(|b| u32::from_le_bytes(*b))
+                        .ok_or_else(|| err("has out-of-bounds offset"))?
+                } else {
+                    read32(dst, at)
+                };
+                let link = if rtype == R_LARCH_B26 { u32::from(original >> 26 == BL >> 26) } else { rd(original) };
+                if at != off {
+                    patch32(dst, off, |w| j20(w, 0));
+                }
+                write32(dst, at, 0x4c00_0000 | link);
+                continue;
+            }
+            let d = if weak_zero { 0 } else { target.wrapping_sub(p) as i64 };
             let d = if obj.elf32 { i64::from(d as i32) } else { d };
             let in_range = match rtype {
                 R_LARCH_B16 => fits(d, 18),
@@ -532,7 +547,7 @@ pub fn apply_section<'link>(
                 });
             }
             R_LARCH_TLS_IE_PC_HI20
-                if layout.lld
+                if (layout.lld || bald_reloc_scan_loongarch64::relaxable(relas, i - 1))
                     && !layout.shared
                     && !layout.tls_loader_bound(
                         obj,

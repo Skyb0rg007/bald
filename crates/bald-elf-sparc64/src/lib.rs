@@ -104,8 +104,10 @@ pub const R_SPARC_GOTDATA_LOX10: u32 = 81;
 pub const R_SPARC_GOTDATA_OP_HIX22: u32 = 82;
 pub const R_SPARC_GOTDATA_OP_LOX10: u32 = 83;
 pub const R_SPARC_GOTDATA_OP: u32 = 84;
+pub const R_SPARC_H34: u32 = 85;
 pub const R_SPARC_SIZE32: u32 = 86;
 pub const R_SPARC_SIZE64: u32 = 87;
+pub const R_SPARC_WDISP10: u32 = 88;
 pub const R_SPARC_JMP_IREL: u32 = 248;
 pub const R_SPARC_IRELATIVE: u32 = 249;
 
@@ -124,7 +126,7 @@ pub const fn type_data(rtype: u32) -> i32 {
 
 /// A SPARC relocation's name, for diagnostics.
 pub fn rtype_name(rtype: u32) -> String {
-    const NAMES: bald_indexed_names::IndexedNames<88> = bald_indexed_names::IndexedNames::new(concat!(
+    const NAMES: bald_indexed_names::IndexedNames<89> = bald_indexed_names::IndexedNames::new(concat!(
         "R_SPARC_NONE\0",
         "R_SPARC_8\0",
         "R_SPARC_16\0",
@@ -213,6 +215,7 @@ pub fn rtype_name(rtype: u32) -> String {
         "R_SPARC_H34\0",
         "R_SPARC_SIZE32\0",
         "R_SPARC_SIZE64\0",
+        "R_SPARC_WDISP10\0",
     ));
     let kind = r_type(rtype);
     match kind {
@@ -253,6 +256,7 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
         | R_SPARC_SIZE64 => (8, 0),
         R_SPARC_WDISP30 | R_SPARC_WPLT30 | R_SPARC_TLS_GD_CALL | R_SPARC_TLS_LDM_CALL => (4, 0xc000_0000),
         R_SPARC_HI22
+        | R_SPARC_H34
         | R_SPARC_22
         | R_SPARC_GOT22
         | R_SPARC_PC22
@@ -299,6 +303,7 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
         R_SPARC_5 => (4, 0xffff_ffe0),
         R_SPARC_WDISP19 => (4, 0xfff8_0000),
         R_SPARC_WDISP16 => (4, 0xffcf_c000),
+        R_SPARC_WDISP10 => (4, 0xffe7_e01f),
         // TLS/GOTDATA markers keep the original instruction in a shared
         // library, and their executable rewrites still consume its registers.
         // Compare the whole word, as for other markers without a field.

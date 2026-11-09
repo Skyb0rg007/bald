@@ -76,8 +76,9 @@ pub fn collect(
     let mut ifunc_aliases = FxHashMap::default();
     let mut direct_ifuncs = rustc_hash::FxHashSet::default();
     let pic = scan_options.pie || scan_options.prepare.shared;
-    let gnu_canonical =
-        !scan_options.prepare.lld_exports && !pic && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv());
+    let gnu_canonical = !scan_options.prepare.lld_exports
+        && (scan_options.arch == bald_elf_types::Arch::Ppc64V1
+            || !pic && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv()));
     // Only fixed GNU x86-64 needs direct demands separate from canonical slots.
     let separate_direct =
         !scan_options.prepare.lld_exports && !pic && scan_options.arch == bald_elf_types::Arch::X86_64;
@@ -297,6 +298,14 @@ pub fn collect(
                 got.add(key);
             }
         }
+    }
+    if scan_options.arch == bald_elf_types::Arch::M68k {
+        bald_reloc_scan_m68k::arrange_got(files, resolution, &mut got, |file, section| {
+            placements[file][section]
+                .out_sec
+                .output_section()
+                .is_some_and(|output| outsecs.secs[output].flags & bald_elf_types::SHF_ALLOC != 0)
+        })?;
     }
     let mut naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
         true => {

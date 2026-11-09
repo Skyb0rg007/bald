@@ -20,7 +20,7 @@ use bald_layout_script_order::{anchors, fed_sections, insert_order, order_keys};
 use bald_layout_script_pass as script;
 use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_segments::{
-    build_load_segments, has_phdr_header, has_property_header, has_tls_sections, validate_elf_program_header_count,
+    build_load_segments, has_phdr_header, has_property_header, has_tls_sections_in, validate_elf_program_header_count,
     validate_section_addresses,
 };
 use bald_layout_user_placement as user_placement;
@@ -187,7 +187,8 @@ fn order_sections(
         bald_layout_builtin_order::sort_rosegment(outsecs, &mut order);
     }
     let tls_align = outsecs.iter().filter(|s| s.flags & SHF_TLS != 0).map(|s| s.align).max();
-    if !(opts.lld && script.is_some() || !opts.lld && opts.headerless)
+    if !opts.lld
+        && !opts.headerless
         && let Some(align) = tls_align
         && let Some(&first) = order.iter().find(|section| outsecs[**section].flags & SHF_TLS != 0)
     {
@@ -346,7 +347,7 @@ pub fn prepare<'link>(
         }
     }
     let DynShape {
-        got,
+        mut got,
         iplt,
         abs64_sites,
         auth_data_sites,
@@ -446,7 +447,7 @@ pub fn prepare<'link>(
             && opts.script.is_none_or(|script| script.phdrs().is_empty()),
         opts.common_page_size,
     );
-    let has_tls = has_tls_sections(&outsecs);
+    let has_tls = has_tls_sections_in(&outsecs, opts.lld);
     let replacing_script = opts.script.filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
     let lld_relro = (replacing_script.filter(|_| opts.lld))
         .filter(|sc| relro && !sc.default_precedes && sc.phdrs().is_empty())
@@ -640,7 +641,7 @@ pub fn prepare<'link>(
             page,
             opts.section_start,
             (false, opts.lld, opts.control.xosegment),
-            (script_plan.is_some(), gnu_insert, opts.script.is_none_or(|script| script.default_precedes)),
+            (script_plan.is_some(), gnu_insert, opts.script.is_none_or(|script| script.default_precedes), base),
         ),
     };
     if relro_phdr
@@ -826,6 +827,9 @@ pub fn prepare<'link>(
             outsecs[section].addr + prefix
         })
         .unwrap_or(0);
+    if let Some(plan) = dyn_info.as_ref().and_then(|info| info.layout.tlsdesc.as_deref()) {
+        bald_tlsdesc::rebase(&mut got, plan, &outsecs, got_addr);
+    }
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) || arch.is_sh4() {
         dyn_info
             .as_ref()

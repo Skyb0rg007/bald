@@ -11,6 +11,7 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct GotLayout<'view, 'link> {
     arch: Arch,
+    lld: bool,
     ppc64_toc: u64,
     outsecs: &'view [OutputSection],
     got_sec: Option<OutputSectionId>,
@@ -37,6 +38,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         let dynamic = relocation.dynamic.as_ref();
         Self {
             arch: relocation.arch,
+            lld: relocation.lld,
             ppc64_toc: relocation.ppc64_toc,
             outsecs: relocation.outsecs,
             got_sec,
@@ -94,6 +96,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     if output_section.is_nobits() {
         return Ok(());
     }
+    let own_module = !bald_got_types::tls::own_module_dynamic(layout.arch, layout.lld, layout.shared, layout.pie);
     let tls_base = layout.tls_base;
     let target_value = |target: GotTarget| -> Result<u64> {
         Ok(match target {
@@ -303,16 +306,13 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     let value = dtp_value(target)?;
                     put(output, output_offset() + word, value);
                 }
-                // An executable owns module 1; ARM and RISC-V retain GD slots
-                // even with a loader, but only imported TLS needs its lookup.
-                if layout.no_loader
-                    || (layout.arch.is_riscv() || layout.arch.is_arm()) && !layout.shared && !loader_bound(target)
-                {
+                // Non-loader-bound executable TLS uses its known module ID.
+                if layout.no_loader || own_module && !loader_bound(target) {
                     put(output, output_offset(), 1);
                 }
             }
             GotEntry::TlsLdIndex => {
-                if layout.no_loader || (layout.arch.is_riscv() || layout.arch.is_arm()) && !layout.shared {
+                if layout.no_loader || own_module {
                     put(output, output_offset(), 1);
                 }
             }

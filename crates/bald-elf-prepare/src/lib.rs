@@ -30,11 +30,7 @@ pub fn prepare_link_expanded<'link>(
 ) -> Result<PreparedLink<'link>> {
     if !args.elf.linking.ld_lld
         && args.elf.script.script_sections.as_ref().is_some_and(|script| {
-            !script.phdrs().is_empty()
-                && !script
-                    .commands()
-                    .iter()
-                    .any(|command| command.output().is_some_and(|output| !output.phdrs.is_empty()))
+            !script.phdrs().is_empty() && !script.commands().iter().any(|command| !command.phdrs().is_empty())
         })
     {
         bail!("no sections assigned to phdrs");

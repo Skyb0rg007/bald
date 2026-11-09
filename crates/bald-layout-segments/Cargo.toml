@@ -18,6 +18,7 @@ bald-elf-m68k = { path = "../bald-elf-m68k" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-builtin-segments = { path = "../bald-layout-builtin-segments" }
+bald-layout-user-placement = { path = "../bald-layout-user-placement" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }

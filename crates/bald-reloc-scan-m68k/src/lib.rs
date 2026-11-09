@@ -143,3 +143,55 @@ impl RelocScan for M68k {
         })
     }
 }
+
+/// Revisit only m68k inputs, after scan has identified the surviving GOT.
+/// Cache each allocated slot's narrowest reference once, then stable-bucket
+/// the finished table; wide-only links keep their existing order unchanged.
+#[cold]
+#[expect(clippy::wildcard_enum_match_arm, reason = "only GOT operations constrain slot ordering")]
+pub fn arrange_got(
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    got: &mut bald_got_types::GotTable,
+    live: impl Fn(usize, usize) -> bool,
+) -> Result<()> {
+    use bald_got_types::GotTarget;
+    let mut widths = rustc_hash::FxHashMap::<GotEntry, u8>::default();
+    for (file, object) in files.iter().enumerate() {
+        for section in 0..object.sections.len() {
+            if !live(file, section) {
+                continue;
+            }
+            for relocation in object.relas_for(section)? {
+                let Some((op, width @ (1 | 2))) = classify(relocation.rtype()) else { continue };
+                let symbol = relocation.sym() as usize;
+                let target = if symbol < object.first_global {
+                    GotTarget::Local(
+                        FileId::from_usize_unchecked(file),
+                        bald_input_types::SymbolId::from_u32(relocation.sym()),
+                    )
+                } else {
+                    GotTarget::Global(resolution.file_globals[file][symbol - object.first_global])
+                };
+                let entry = match op {
+                    Op::GotPc if object.sym_name(&object.symbols[symbol]) == GOT_SYMBOL => continue,
+                    Op::GotPc | Op::GotOff => GotEntry::Addr(target),
+                    Op::TlsGd => GotEntry::TlsIndex(target),
+                    Op::TlsLdm => GotEntry::TlsLdIndex,
+                    Op::TlsIe => GotEntry::TpOff(target),
+                    _ => continue,
+                };
+                if got.get(&entry).is_some() {
+                    widths
+                        .entry(entry)
+                        .and_modify(|current| *current = (*current).min(width as u8))
+                        .or_insert(width as u8);
+                }
+            }
+        }
+    }
+    if !widths.is_empty() {
+        got.arrange_m68k(|entry| widths.get(&entry).copied().unwrap_or(4));
+    }
+    Ok(())
+}

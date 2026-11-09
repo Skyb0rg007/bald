@@ -609,6 +609,7 @@ pub fn resolve_finish<'link>(
         lld_symbol_ranks: Vec::new(),
         original_script_defs: injected.originals,
         discarded_dynamic_sizes: Default::default(),
+        excluded_visibility: None,
         active_script_provides: injected.provides,
         inherited_version_nodes: None,
         rejected_symbols: bald_resolve_types::RejectedSymbols::default(),

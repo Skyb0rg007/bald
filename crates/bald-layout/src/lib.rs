@@ -206,7 +206,7 @@ fn compute_inner<'link>(
     let same_base = |old: &Hints| Hints { eh_count: None, ..old.clone() } == Hints { eh_count: None, ..hints.clone() };
     let prepared = match reuse.as_ref().filter(|(old, _)| direct && same_base(old)) {
         Some((_, base)) => {
-            let base = replayable_copy(base, inputs.storage);
+            let base = base.replayable_copy(inputs.storage);
             prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)?
         }
         None => {
@@ -214,7 +214,7 @@ fn compute_inner<'link>(
             let deletions = Deletions::default();
             let base = prepare_base(diagnostics, cache, inputs, options, resolution, &deletions, pre, hints.clone())?;
             if direct && !bald_input_cache_state::incremental_enabled(cache.read()) && may_recount(&base) {
-                *reuse = Some((hints.clone(), replayable_copy(&base, inputs.storage)));
+                *reuse = Some((hints.clone(), base.replayable_copy(inputs.storage)));
             }
             prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)?
         }
@@ -232,11 +232,6 @@ fn compute_inner<'link>(
         );
     }
     compute_retry(diagnostics, cache, plan, resolution, prepared, hints)
-}
-fn replayable_copy<'link>(base: &Prepared<'link>, storage: &'link bald_input_storage::LinkStorage) -> Prepared<'link> {
-    let mut copy = base.duplicate(storage);
-    copy.bin.merge_writes = base.bin.merge_writes.clone();
-    copy
 }
 fn may_recount(base: &Prepared<'_>) -> bool {
     let eh = &base.shape.eh;
@@ -592,6 +587,11 @@ fn relax_layout<'link>(
     plan: impl FnOnce(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
     let dels = plan(&unrelaxed, resolution)?;
+    if bald_layout_relax_drift::align::needed(&unrelaxed) {
+        return bald_layout_relax_drift::align::settle(inputs.files, unrelaxed, dels, |dels| {
+            build(diagnostics, cache, inputs, options, resolution, dels, None, hints.clone())
+        });
+    }
     if dels.is_empty() {
         return Ok(unrelaxed);
     }

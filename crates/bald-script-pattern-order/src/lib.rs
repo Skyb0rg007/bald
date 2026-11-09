@@ -16,7 +16,7 @@ pub fn specs(sections: &Sections) -> Vec<Option<&InputSpec>> {
                 }
             }
             Command::Discard(inputs) => {
-                for spec in inputs {
+                for spec in inputs.iter() {
                     specs[spec.rank.index()] = Some(spec);
                 }
             }

@@ -242,6 +242,19 @@ impl SectionDels {
         self.rebase.binary_search_by_key(&(off as u32), |&(o, _)| o).ok().map(|i| self.rebase[i].1)
     }
 
+    /// A padding boundary inside removed code collapses to the deletion's
+    /// start, so both ends of an overlapping ALIGN range remain monotonic.
+    pub fn remap_boundary(&self, off: u64) -> u64 {
+        let k = self.dels.partition_point(|&(start, _)| u64::from(start) <= off);
+        if k > 0 {
+            let (start, count) = self.dels[k - 1];
+            if off < u64::from(start) + u64::from(count) {
+                return u64::from(start) - u64::from(self.cum[k - 1]);
+            }
+        }
+        off - u64::from(self.cum[k])
+    }
+
     /// Output offset of the input byte at `off` within this section. Binary
     /// searches the deletions ending at/before `off` and reads the prefix sum.
     /// Use this in a per-relocation loop after resolving the section once, to
@@ -347,6 +360,17 @@ pub fn apply_folds(placements: &mut [&mut [Placement]], folds: &[bald_input_type
 #[cfg(test)]
 mod section_remapper_tests {
     use super::*;
+
+    #[test]
+    fn padding_boundaries_collapse_deleted_interiors_monotonically() {
+        let section = SectionDels::new(vec![(0, 4), (20, 4), (28, 6)]);
+        assert_eq!(section.remap_boundary(22), 16);
+        assert_eq!(section.remap_boundary(24), 16);
+        assert_eq!(section.remap_boundary(30), 20);
+        let offsets: Vec<_> = (0..40).map(|at| section.remap_boundary(at)).collect();
+        assert!(offsets.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert_eq!(section.remap_boundary(40), 26);
+    }
 
     #[test]
     fn checked_deletions_refuse_overlap_and_overflow() {

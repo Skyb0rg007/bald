@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
+bald-reloc-scan-m68k = { path = "../bald-reloc-scan-m68k" }
 bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
 bald-elf-s390x = { path = "../bald-elf-s390x" }
 bald-layout-ifunc-aliases = { path = "../bald-layout-ifunc-aliases" }

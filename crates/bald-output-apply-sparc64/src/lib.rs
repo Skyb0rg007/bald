@@ -20,16 +20,16 @@ use bald_elf_sparc64::{
     NOP, R_SPARC_5, R_SPARC_6, R_SPARC_7, R_SPARC_8, R_SPARC_10, R_SPARC_11, R_SPARC_13, R_SPARC_16, R_SPARC_22,
     R_SPARC_32, R_SPARC_64, R_SPARC_DISP8, R_SPARC_DISP16, R_SPARC_DISP32, R_SPARC_DISP64, R_SPARC_GOT10,
     R_SPARC_GOT13, R_SPARC_GOT22, R_SPARC_GOTDATA_HIX22, R_SPARC_GOTDATA_LOX10, R_SPARC_GOTDATA_OP,
-    R_SPARC_GOTDATA_OP_HIX22, R_SPARC_GOTDATA_OP_LOX10, R_SPARC_H44, R_SPARC_HH22, R_SPARC_HI22, R_SPARC_HIPLT22,
-    R_SPARC_HIX22, R_SPARC_HM10, R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10, R_SPARC_LOX10, R_SPARC_M44,
-    R_SPARC_NONE, R_SPARC_OLO10, R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22, R_SPARC_PC10, R_SPARC_PC22,
-    R_SPARC_PCPLT10, R_SPARC_PCPLT22, R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64, R_SPARC_REGISTER, R_SPARC_SIZE32,
-    R_SPARC_SIZE64, R_SPARC_TLS_DTPOFF32, R_SPARC_TLS_DTPOFF64, R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL,
-    R_SPARC_TLS_GD_HI22, R_SPARC_TLS_GD_LO10, R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22, R_SPARC_TLS_IE_LD,
-    R_SPARC_TLS_IE_LDX, R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD, R_SPARC_TLS_LDM_CALL, R_SPARC_TLS_LDM_HI22,
-    R_SPARC_TLS_LDM_LO10, R_SPARC_TLS_LDO_ADD, R_SPARC_TLS_LDO_HIX22, R_SPARC_TLS_LDO_LOX10, R_SPARC_TLS_LE_HIX22,
-    R_SPARC_TLS_LE_LOX10, R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64, R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22,
-    R_SPARC_WDISP30, R_SPARC_WPLT30, r_type, rtype_name, type_data,
+    R_SPARC_GOTDATA_OP_HIX22, R_SPARC_GOTDATA_OP_LOX10, R_SPARC_H34, R_SPARC_H44, R_SPARC_HH22, R_SPARC_HI22,
+    R_SPARC_HIPLT22, R_SPARC_HIX22, R_SPARC_HM10, R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10,
+    R_SPARC_LOX10, R_SPARC_M44, R_SPARC_NONE, R_SPARC_OLO10, R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22,
+    R_SPARC_PC10, R_SPARC_PC22, R_SPARC_PCPLT10, R_SPARC_PCPLT22, R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64,
+    R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_SIZE64, R_SPARC_TLS_DTPOFF32, R_SPARC_TLS_DTPOFF64, R_SPARC_TLS_GD_ADD,
+    R_SPARC_TLS_GD_CALL, R_SPARC_TLS_GD_HI22, R_SPARC_TLS_GD_LO10, R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22,
+    R_SPARC_TLS_IE_LD, R_SPARC_TLS_IE_LDX, R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD, R_SPARC_TLS_LDM_CALL,
+    R_SPARC_TLS_LDM_HI22, R_SPARC_TLS_LDM_LO10, R_SPARC_TLS_LDO_ADD, R_SPARC_TLS_LDO_HIX22, R_SPARC_TLS_LDO_LOX10,
+    R_SPARC_TLS_LE_HIX22, R_SPARC_TLS_LE_LOX10, R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64, R_SPARC_WDISP10,
+    R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22, R_SPARC_WDISP30, R_SPARC_WPLT30, r_type, rtype_name, type_data,
 };
 use bald_elf_types::STT_TLS;
 use bald_got_types::{GotEntry, GotTarget};
@@ -239,6 +239,19 @@ pub fn apply_section<'link>(
         {
             continue;
         }
+        // These GNU fields are filled by symbolic loader records. Their
+        // link-time value is neither applied nor range-checked.
+        if !layout.lld
+            && !unallocated
+            && (layout.shared || layout.pie)
+            && s.interposable(sym)
+            && bald_reloc_scan::loader_type_word(layout.arch, word)
+        {
+            continue;
+        }
+        if !layout.lld && layout.shared && matches!(rtype, R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10) {
+            continue;
+        }
         let a = rela.r_addend;
         let sa = if symbol_flags[sym] & bald_input_types::symbol_flags::DISCARDED != 0 {
             bald_output_apply_routing::discarded::value(job, obj, layout, sym, rela.r_offset, a)?
@@ -315,6 +328,13 @@ pub fn apply_section<'link>(
             R_SPARC_DISP64 => dst[off..off + 8].copy_from_slice(&pc.to_be_bytes()),
             // A 16-bit word displacement split around the register fields
             // (bits 21:20 and 13:0), as GNU ld places it.
+            R_SPARC_WDISP10 => {
+                let v = signed(via_plt().wrapping_sub(p) as i64, 12)? as u64;
+                if v & 3 != 0 {
+                    return Err(err("targets a misaligned address"));
+                }
+                patch(dst, off, 0x0018_1fe0, (bits(v, 11, 10) << 19) | (bits(v, 9, 2) << 5));
+            }
             R_SPARC_WDISP16 => {
                 let v = signed(via_plt().wrapping_sub(p) as i64, 18)? as u64;
                 patch(dst, off, 0x0030_3fff, (bits(v, 17, 16) << 20) | bits(v, 15, 2));
@@ -338,6 +358,7 @@ pub fn apply_section<'link>(
                 patch(dst, off, 0x3fff_ffff, bits(v as u64, 31, 2));
             }
             // `%hi` names a 32-bit address; `%lm` is the middle of a longer one.
+            R_SPARC_H34 => patch(dst, off, 0x3f_ffff, bits(check(sa as i64, sa < 1 << 34)? as u64, 33, 12)),
             R_SPARC_HI22 => patch(dst, off, 0x3f_ffff, bits(check(sa as i64, sa >> 32 == 0)? as u64, 31, 10)),
             R_SPARC_LM22 => patch(dst, off, 0x3f_ffff, bits(sa, 31, 10)),
             R_SPARC_LO10 => patch(dst, off, 0x3ff, bits(sa, 9, 0)),
@@ -461,6 +482,21 @@ pub fn apply_section<'link>(
             }
             R_SPARC_TLS_LDO_HIX22 => patch(dst, off, 0x3f_ffff, bits(sa.wrapping_sub(dtp), 31, 10)),
             R_SPARC_TLS_LDO_LOX10 => patch(dst, off, 0x1fff, bits(sa.wrapping_sub(dtp), 9, 0)),
+            R_SPARC_TLS_IE_HI22 | R_SPARC_TLS_IE_LO10 if !layout.lld && !layout.shared && !s.interposable(sym) => {
+                let v = sa.wrapping_sub(tp);
+                if rtype == R_SPARC_TLS_IE_HI22 {
+                    patch(dst, off, 0x3f_ffff, bits(!v, 31, 10));
+                } else {
+                    write32_be(dst, off, 0x8018_2000 | rs1(insn) | rd(insn) | lox10_tp(v));
+                }
+            }
+            R_SPARC_TLS_IE_LD | R_SPARC_TLS_IE_LDX if !layout.lld && !layout.shared && !s.interposable(sym) => {
+                write32_be(
+                    dst,
+                    off,
+                    if rs2(insn) == rd(insn) >> 25 { NOP } else { 0x8010_0000 | rs2(insn) | rd(insn) },
+                );
+            }
             R_SPARC_TLS_IE_HI22 | R_SPARC_TLS_IE_LO10 => {
                 let v = s.slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a).wrapping_sub(got);
                 if rtype == R_SPARC_TLS_IE_HI22 {

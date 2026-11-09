@@ -232,6 +232,7 @@ pub fn base_relative_site(
         let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
         let flags = global_flags[gidx.index()];
         if flags & (GF_IFUNC | GF_BASE_REL) == (GF_IFUNC | GF_BASE_REL)
+            && !(arch == Arch::Ppc64V1 && iplt.is_some_and(|table| table.canonical.contains(&GotTarget::global(gidx))))
             && (flags & GF_INTERPOSABLE == 0
                 || matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) && flags & GF_RELAXABLE != 0)
             && (resolver_word

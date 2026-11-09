@@ -682,13 +682,12 @@ fn apply_relocations_loop<
         }
         if X86
             && (rtype == bald_elf_types::R_386_TLS_GD || rtype == bald_elf_types::R_386_TLS_LDM)
-            && !layout.shared
             && let Some((call, ie_slot, weak)) =
                 bald_output_apply_routing::i386_relaxed_tls(obj, resolution, layout, job, relas, i - 1, src)?
         {
             // As the scan decided; the call's relocation is consumed here.
-            if let Some(slot) = ie_slot {
-                bald_i386_tls::gd_to_ie(dst, off, call, slot);
+            if let Some((slot, positive)) = ie_slot {
+                bald_i386_tls::gd_to_ie(dst, off, call, slot, positive);
             } else if rtype == bald_elf_types::R_386_TLS_GD {
                 bald_i386_tls::gd_to_le(dst, off, call, if weak { 0 } else { (s - tp) as i32 });
             } else {

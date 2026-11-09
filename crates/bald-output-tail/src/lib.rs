@@ -373,14 +373,19 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
         // one leaf behind Chrome's 40k file units, they ran alone for 18 ms.
         let (local_units, global_units) = units.split_at(local_chunks.len());
         let write_unit = |unit: &SymtabUnit| -> Result<(), Elf32RangeError> {
+            // Every empty name uses the leading NUL. Generated STT_SECTION
+            // chunks have no names; select their writer once per unit.
+            let unnamed = unit.name_bytes == unit.entries.len();
             if compare_reused && !big_endian {
                 let first = unit.symbol_index;
                 let end = first + unit.entries.len();
                 let start = unit.string_offset;
                 // SAFETY: checked table lengths and prefix sums above prove
                 // every unit owns disjoint in-bounds ranges in all tables.
+                let compare =
+                    if unnamed { bald_output_tail_compare::unnamed } else { bald_output_tail_compare::unchanged };
                 let matches = unsafe {
-                    bald_output_tail_compare::unchanged(
+                    compare(
                         unit.entries,
                         view.0.range(first * stride..end * stride),
                         view.1.range(start..start + unit.name_bytes),
@@ -402,7 +407,11 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
                 let (symbols, strings) = unsafe {
                     (view.0.range(first * stride..end * stride), view.1.range(start..start + unit.name_bytes))
                 };
-                symbols64::write(unit.entries, symbols, strings, start);
+                if unnamed {
+                    symbols64::write::<true>(unit.entries, symbols, strings, start);
+                } else {
+                    symbols64::write::<false>(unit.entries, symbols, strings, start);
+                }
                 return Ok(());
             }
             let symp = view.0.as_mut_ptr();
@@ -421,7 +430,11 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
                         std::ptr::copy_nonoverlapping(bytes.as_ptr(), shndx.as_mut_ptr().add(si * 4), 4);
                     }
                 }
-                sym.st_name = u32::try_from(so).map_err(|_| Elf32RangeError::new("symbol-name offset"))?;
+                sym.st_name = if unnamed {
+                    0
+                } else {
+                    u32::try_from(so).map_err(|_| Elf32RangeError::new("symbol-name offset"))?
+                };
                 let narrow = class32.then(|| Sym32::try_from(&sym)).transpose()?;
                 // SAFETY: unit ranges are disjoint by the prefix sums;
                 // each stays within the regions sized from the same

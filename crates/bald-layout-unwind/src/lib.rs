@@ -35,7 +35,7 @@ pub fn attach_eh_frame(
     let sec = outsecs.get_default_sec(b".eh_frame", SHF_ALLOC, sh_type);
     outsecs.secs[sec].sh_type = sh_type;
     let osec = &mut outsecs.secs[sec];
-    let payload_alignment = 8;
+    let payload_alignment = (1u64 << eh.input_align_power).max(if eh.generated.is_some() { 8 } else { 1 });
     osec.size = eh.size;
     osec.set_generated_alignment(payload_alignment);
     let hdr = hdr && (lld || osec.name.as_ref() == b".eh_frame");

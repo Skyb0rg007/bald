@@ -8,7 +8,8 @@ use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
 use bald_coff::CoffObject;
 use bald_error::implementation::integer_context as int_context;
 
-use super::coff::{Name, Resource};
+use super::coff::Resource;
+use bald_pe_resource_values::names::Name;
 
 /// Whether `object` carries a resource tree.
 pub(super) fn has_resources(object: &CoffObject<'_>) -> bool {
@@ -64,6 +65,7 @@ fn read<'a>(object: &CoffObject<'a>, section: usize) -> Result<Vec<Resource<'a>>
                 let Name::Id(language) = language else {
                     anyhow::bail!("a language entry is named");
                 };
+                let language = u16::try_from(language).map_err(|e| int_context(e, "resource language is too large"))?;
                 let leaf = leaf as usize;
                 let size = u32_at(tree, leaf + 4).context("truncated data entry")? as usize;
                 let codepage = u32_at(tree, leaf + 8).context("truncated data entry")?;
@@ -112,7 +114,7 @@ fn directory(tree: &[u8], at: usize) -> Result<Vec<(Name, u32)>> {
                         .collect::<Result<_>>()?,
                 )
             } else {
-                Name::Id(u16::try_from(id).map_err(|e| int_context(e, "resource ID is too large"))?)
+                Name::Id(id)
             };
             Ok((name, offset))
         })

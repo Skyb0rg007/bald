@@ -89,6 +89,13 @@ pub fn hide_excluded(
                 {
                     continue;
                 }
+                if lld {
+                    resolution
+                        .excluded_visibility
+                        .get_or_insert_with(Default::default)
+                        .entry(id)
+                        .or_insert(global.visibility());
+                }
                 global.visibility = merge_visibility(global.visibility(), 2);
             }
         }
@@ -119,6 +126,13 @@ pub fn hide_excluded(
             };
             for id in std::iter::once(id).chain(canonical) {
                 let global = &mut resolution.globals[id.index()];
+                if lld {
+                    resolution
+                        .excluded_visibility
+                        .get_or_insert_with(Default::default)
+                        .entry(id)
+                        .or_insert(global.visibility());
+                }
                 global.visibility = merge_visibility(global.visibility(), 2);
             }
         }

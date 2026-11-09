@@ -3,18 +3,13 @@
 //! Wire layouts:
 //! https://learn.microsoft.com/en-us/windows/win32/menurc/resourceheader
 //! https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-rsrc-section
+use bald_pe_resource_values::names::{EncounterOrder, Name, ordered};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
 
-type Languages<'a> = BTreeMap<u16, (Cow<'a, [u8]>, u32)>;
-// Strings precede integer IDs in PE resource directories.
-#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
-pub(super) enum Name {
-    String(Vec<u16>),
-    Id(u16),
-}
+type Languages<'a> = BTreeMap<u16, (Cow<'a, [u8]>, u32, usize)>;
 type Names<'a> = BTreeMap<Name, Languages<'a>>;
 
 /// One resource: its type, name and language path, payload and code page.
@@ -32,7 +27,7 @@ fn name(bytes: &[u8], at: &mut usize) -> Option<Name> {
     if first == 0xffff {
         let id = u16_at(bytes, *at)?;
         *at = at.checked_add(2)?;
-        return Some(Name::Id(id));
+        return Some(Name::Id(u32::from(id)));
     }
     let mut chars = Vec::new();
     let mut ch = first;
@@ -48,7 +43,7 @@ fn name(bytes: &[u8], at: &mut usize) -> Option<Name> {
 }
 
 #[inline(never)]
-fn describe_id(id: u16, typ: bool) -> String {
+fn describe_id(id: u32, typ: bool) -> String {
     // Types 1 to 24; `-` has no name.
     #[rustfmt::skip]
     const TYPES: [&str; 24] = [
@@ -59,7 +54,7 @@ fn describe_id(id: u16, typ: bool) -> String {
         "DLGINCLUDE", "-", "PLUGPLAY", "VXD",
         "ANICURSOR", "ANIICON", "HTML", "MANIFEST",
     ];
-    match TYPES.get(usize::from(id).wrapping_sub(1)) {
+    match TYPES.get((id as usize).wrapping_sub(1)) {
         Some(&known) if typ && known != "-" => format!("{known} (ID {id})"),
         _ => format!("ID {id}"),
     }
@@ -77,15 +72,16 @@ fn describe(name: &Name, typ: bool) -> String {
 
 fn named_entry<'a>(
     out: &mut [u8],
-    strings: &mut Vec<(usize, &'a [u16])>,
+    strings: &mut Vec<(usize, &'a [u16], usize)>,
     at: usize,
     name: &'a Name,
     offset: usize,
+    order: usize,
 ) -> Option<()> {
     let id = match name {
         Name::Id(id) => *id,
         Name::String(chars) => {
-            strings.push((at, chars));
+            strings.push((at, chars, order));
             0
         }
     };
@@ -109,12 +105,12 @@ fn directory(out: &mut Vec<u8>, count: usize, named: usize) -> Option<usize> {
     put16(out, at + 14, count - u16::try_from(named).ok()?);
     Some(at)
 }
-fn entry(out: &mut [u8], at: usize, id: u16, offset: usize, child: bool) -> Option<()> {
+fn entry(out: &mut [u8], at: usize, id: u32, offset: usize, child: bool) -> Option<()> {
     let offset = u32::try_from(offset).ok()?;
     if offset >= 0x8000_0000 {
         return None;
     }
-    put32(out, at, u32::from(id));
+    put32(out, at, id);
     put32(out, at + 4, offset | if child { 0x8000_0000 } else { 0 });
     Some(())
 }
@@ -140,7 +136,7 @@ fn res_resources(bytes: &[u8]) -> Option<Vec<Resource<'_>>> {
         let typ = name(header, &mut pos)?;
         let name = name(header, &mut pos)?;
         pos = align4(pos)?;
-        if pos.checked_add(16)? != header.len() || u32_at(header, pos)? != 0 {
+        if pos.checked_add(16)? != header.len() {
             return None;
         }
         let language = u16_at(header, pos + 6)?;
@@ -177,8 +173,35 @@ pub(super) fn object<'a>(
     sources.extend(precompiled);
     let mut types: BTreeMap<Name, Names<'_>> = BTreeMap::new();
     let mut owners: BTreeMap<String, String> = BTreeMap::new();
-    for (source, resources) in sources {
+    let mut string_order = EncounterOrder::default();
+    let mut type_sources = BTreeMap::new();
+    let merge_types = gnu && sources.len() > 1;
+    let mut next_data = 0;
+    let mut manifest_seen = false;
+    let mut standalone_default = false;
+    for (source_index, (source, resources)) in sources.into_iter().enumerate() {
+        let manifest_languages: Vec<_> =
+            resources.iter().filter(|r| r.typ == Name::Id(24) && r.name == Name::Id(1)).map(|r| r.language).collect();
+        let only_default = manifest_languages == [0];
+        let ignore_default = gnu && manifest_seen && only_default;
+        if gnu && !manifest_languages.is_empty() {
+            if standalone_default && !only_default {
+                types.get_mut(&Name::Id(24))?.get_mut(&Name::Id(1))?.remove(&0);
+            }
+            standalone_default = !manifest_seen && only_default || standalone_default && only_default;
+            manifest_seen = true;
+        }
         for resource in resources {
+            if ignore_default && resource.language == 0 && resource.typ == Name::Id(24) && resource.name == Name::Id(1)
+            {
+                continue;
+            }
+            if !gnu {
+                string_order.note(&resource.typ, &resource.name);
+            } else {
+                let origin = type_sources.entry(resource.typ.clone()).or_insert((source_index, false));
+                origin.1 |= origin.0 != source_index;
+            }
             let key = format!(
                 "type {}/name {}/language {}",
                 describe(&resource.typ, true),
@@ -194,7 +217,8 @@ pub(super) fn object<'a>(
             let languages = types.entry(resource.typ).or_default().entry(resource.name).or_default();
             match languages.entry(resource.language) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert((Cow::Borrowed(resource.data), resource.codepage));
+                    slot.insert((Cow::Borrowed(resource.data), resource.codepage, next_data));
+                    next_data += 1;
                     owners.insert(key, source.clone());
                 }
                 std::collections::btree_map::Entry::Occupied(mut slot) => {
@@ -232,12 +256,6 @@ pub(super) fn object<'a>(
             ));
         }
     }
-    if gnu
-        && let Some(languages) = types.get_mut(&Name::Id(24)).and_then(|names| names.get_mut(&Name::Id(1)))
-        && languages.len() == 2
-    {
-        languages.remove(&0);
-    }
     if types.is_empty() {
         return None;
     }
@@ -246,33 +264,55 @@ pub(super) fn object<'a>(
     let mut strings = Vec::new();
     let mut leaves = Vec::new();
     let mut type_dirs = Vec::with_capacity(types.len());
-    for (ti, (typ, names)) in types.iter().enumerate() {
+    // Type and name levels use the same ordering but have different values.
+    for (ti, (typ, names)) in ordered(&types, merge_types).into_iter().enumerate() {
         let type_dir =
             directory(&mut resource, names.len(), names.keys().filter(|k| matches!(k, Name::String(_))).count())?;
-        named_entry(&mut resource, &mut strings, root + 16 + ti * 8, typ, type_dir)?;
+        named_entry(&mut resource, &mut strings, root + 16 + ti * 8, typ, type_dir, string_order.type_at(typ))?;
         if gnu {
-            for (ni, (name, languages)) in names.iter().enumerate() {
+            for (ni, (name, languages)) in
+                ordered(names, gnu && type_sources.get(typ).is_some_and(|&(_, merged)| merged)).into_iter().enumerate()
+            {
                 let name_dir = directory(&mut resource, languages.len(), 0)?;
-                named_entry(&mut resource, &mut strings, type_dir + 16 + ni * 8, name, name_dir)?;
-                for (li, (&language, (data, codepage))) in languages.iter().enumerate() {
-                    leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage));
+                named_entry(
+                    &mut resource,
+                    &mut strings,
+                    type_dir + 16 + ni * 8,
+                    name,
+                    name_dir,
+                    string_order.name_at(typ, name),
+                )?;
+                for (li, (&language, (data, codepage, order))) in languages.iter().enumerate() {
+                    leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage, *order));
                 }
             }
         } else {
-            type_dirs.push((type_dir, names));
+            type_dirs.push((typ, type_dir, names));
         }
     }
-    for (type_dir, names) in type_dirs {
-        for (ni, (name, languages)) in names.iter().enumerate() {
+    for (typ, type_dir, names) in type_dirs {
+        for (ni, (name, languages)) in
+            ordered(names, gnu && type_sources.get(typ).is_some_and(|&(_, merged)| merged)).into_iter().enumerate()
+        {
             let name_dir = directory(&mut resource, languages.len(), 0)?;
-            named_entry(&mut resource, &mut strings, type_dir + 16 + ni * 8, name, name_dir)?;
-            for (li, (&language, (data, codepage))) in languages.iter().enumerate() {
-                leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage));
+            named_entry(
+                &mut resource,
+                &mut strings,
+                type_dir + 16 + ni * 8,
+                name,
+                name_dir,
+                string_order.name_at(typ, name),
+            )?;
+            for (li, (&language, (data, codepage, order))) in languages.iter().enumerate() {
+                leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage, *order));
             }
         }
     }
+    if !gnu {
+        strings.sort_by_key(|&(_, _, order)| order);
+    }
     let append_strings = |resource: &mut Vec<u8>| -> Option<()> {
-        for &(at, chars) in &strings {
+        for &(at, chars, _) in &strings {
             let offset = u32::try_from(resource.len()).ok()?;
             if offset >= 0x8000_0000 {
                 return None;
@@ -287,14 +327,14 @@ pub(super) fn object<'a>(
     };
     resource.resize(align4(resource.len())?, 0);
     let mut data_entries = Vec::with_capacity(leaves.len());
-    for (at, language, data, codepage) in leaves {
+    for (at, language, data, codepage, order) in leaves {
         let offset = resource.len();
         resource.resize(offset.checked_add(16)?, 0);
-        entry(&mut resource, at, language, offset, false)?;
+        entry(&mut resource, at, u32::from(language), offset, false)?;
         put32(&mut resource, offset + 4, u32::try_from(data.len()).ok()?);
         // GNU ld keeps each leaf's code page; lld's writer stores zero.
         put32(&mut resource, offset + 8, if gnu { codepage } else { 0 });
-        data_entries.push((offset, data));
+        data_entries.push((offset, data, order));
     }
     // LLD and GNU ld store name strings after every data entry.
     append_strings(&mut resource)?;
@@ -302,21 +342,49 @@ pub(super) fn object<'a>(
     if !gnu {
         resource.resize(resource.len().checked_next_multiple_of(16)?, 0);
     }
+    let relocations: Vec<_> = data_entries.iter().map(|&(at, _, _)| at).collect();
+    if !gnu {
+        data_entries.sort_by_key(|&(_, _, order)| order);
+    }
     // Each resource's data is eight-byte padded.
-    for &(at, data) in &data_entries {
+    for &(at, data, _) in &data_entries {
         resource.resize(resource.len().checked_next_multiple_of(8)?, 0);
         let offset = u32::try_from(resource.len()).ok()?;
         put32(&mut resource, at, offset);
         resource.extend_from_slice(data);
     }
     resource.resize(resource.len().checked_next_multiple_of(8)?, 0);
-    let relocations: Vec<_> = data_entries.iter().map(|&(at, _)| at).collect();
     bald_pe_resource_values::object::wrap(&resource, &relocations, machine, timestamp)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn equal_text_at_distinct_tree_nodes_keeps_each_encounter_position() {
+        let name = |text: &str| Name::String(text.encode_utf16().collect());
+        let input = |typ, key, data: &'static [u8]| Resource {
+            typ: name(typ),
+            name: name(key),
+            language: 1033,
+            data,
+            codepage: 0,
+        };
+        let rows = vec![input("TYPE", "TYPE", b"a"), input("OTHER", "TYPE", b"b"), input("TYPE", "OTHER", b"c")];
+        let bytes =
+            super::object(&[], &[], vec![(String::new(), rows)], 0x8664, 0, (false, false), &mut Vec::new()).unwrap();
+        let object = bald_coff::CoffObject::parse("resources", &bytes).unwrap();
+        let data = object.section_data(&object.sections[0]);
+        // LLD 23: separate strings for each directory node, in encounter order.
+        for (at, text) in [(208, "TYPE"), (218, "TYPE"), (228, "OTHER"), (240, "TYPE"), (250, "OTHER")] {
+            let len = u16_at(data, at).unwrap() as usize;
+            let actual: Vec<_> = (0..len).map(|i| u16_at(data, at + 2 + 2 * i).unwrap()).collect();
+            assert_eq!(String::from_utf16(&actual).unwrap(), text);
+        }
+        assert_eq!([u32_at(data, 160), u32_at(data, 176), u32_at(data, 192)], [Some(280), Some(288), Some(272)]);
+        assert_eq!([data[272], data[280], data[288]], *b"abc");
+    }
+
     #[test]
     fn lld_named_resource_places_data_entries_before_strings() {
         let name = |text: &str| Name::String(text.encode_utf16().collect());
@@ -397,12 +465,12 @@ mod tests {
     #[test]
     fn ignored_version_metadata_is_accepted_but_malformed_resources_use_the_converter() {
         let input = super::super::manifest_resource(b"abc", 1).unwrap();
-        for at in [32 + 4, 32 + 8, 32 + 12, 32 + 16] {
+        for at in [32 + 4, 32 + 8, 32 + 12] {
             let mut modified = input.clone();
             modified[at] ^= 1;
             assert!(object(&[modified], 0x8664, 0).is_none());
         }
-        for at in [32 + 24, 32 + 28] {
+        for at in [32 + 16, 32 + 24, 32 + 28] {
             let mut modified = input.clone();
             modified[at] ^= 1;
             assert!(object(&[modified], 0x8664, 0).is_some());

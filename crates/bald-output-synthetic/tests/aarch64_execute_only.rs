@@ -29,6 +29,7 @@ fn section(address: u64, offset: u64, size: u64, pure: bool) -> OutputSection {
 fn view<'a>(sections: &'a [OutputSection], veneers: &'a [Veneer], arch: Arch, pic: bool) -> VeneerLayout<'a> {
     VeneerLayout {
         pic,
+        aarch64_absolute: false,
         ppc64_toc: 0,
         ppc64_power10_stubs: false,
         outsecs: sections,
@@ -173,4 +174,39 @@ fn execute_only_far_calls_run_with_and_without_a_load_bias() {
         }
     }
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn absolute_lld_thunks_have_exact_literal_or_instruction_only_extents() {
+    for arch in [Arch::Aarch64, Arch::Aarch64Be] {
+        for address in [0x10000u64, 0x10004] {
+            for target in [address + 0x1000, address + (1 << 33)] {
+                for pure in [false, true] {
+                    let sections = [section(address, 16, 64, pure)];
+                    let veneers = [Veneer { address, target, section: 0 }];
+                    let mut layout = view(&sections, &veneers, arch, false);
+                    layout.aarch64_absolute = true;
+                    let size = if pure { 20 } else { 16 };
+                    assert_eq!(layout.veneer_len(&veneers[0]), size);
+                    let mut bytes = [0xcc; 96];
+                    emit(&mut bytes, &sections, layout);
+                    if pure {
+                        let words = bald_aarch64_encoding::thunk::xo_words(address, target, false);
+                        for (i, word) in words[..5].iter().enumerate() {
+                            assert_eq!(&bytes[16 + i * 4..20 + i * 4], &word.to_le_bytes());
+                        }
+                    } else {
+                        assert_eq!(&bytes[16..20], &0x5800_0050u32.to_le_bytes());
+                        assert_eq!(&bytes[20..24], &0xd61f_0200u32.to_le_bytes());
+                        assert_eq!(
+                            &bytes[24..32],
+                            &if arch.big_endian() { target.to_be_bytes() } else { target.to_le_bytes() }
+                        );
+                    }
+                    assert!(bytes[..16].iter().all(|&byte| byte == 0xcc));
+                    assert!(bytes[16 + size as usize..].iter().all(|&byte| byte == 0xcc));
+                }
+            }
+        }
+    }
 }
