@@ -285,10 +285,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let toc = (!self.lld).then(|| self.bounds(b".toc", false).0).filter(|&toc| toc != 0);
                 bald_elf_ppc64::toc_pointer(got, toc, self.lld)
             }
+            b"_SDA_BASE_" if self.lld => 0,
             b"_SDA_BASE_" => match self.bounds(b".sdata", false).0 {
                 0 => 0,
                 sdata => sdata + 0x8000,
             },
+            b"_SDA2_BASE_" => {
+                let base = [b".sdata2".as_slice(), b".sbss2", b".got"]
+                    .into_iter()
+                    .map(|name| self.bounds(name, false).0)
+                    .find(|&address| address != 0);
+                base.map_or(0, |address| address.wrapping_add(0x8000))
+            }
             b"_DYNAMIC" => self.bounds(b".dynamic", false).0,
             b"__init_array_start" => self.init_array_bounds(b".init_array").0,
             b"__init_array_end" => self.init_array_bounds(b".init_array").1,
@@ -668,7 +676,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     if !dynamic.metadata.dynsym_undef_overrides.is_empty()
                         && let Some(&(t, s)) = dynamic.metadata.dynsym_undef_overrides.get(&global_id)
                     {
-                        (sym_type, size) = (t, s);
+                        (sym_type, size) = (t as u8, s);
                     }
                 }
                 (self.prep.emit_symtab && listed).then(|| {

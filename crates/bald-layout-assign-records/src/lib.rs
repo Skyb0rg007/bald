@@ -425,3 +425,48 @@ pub fn finish_records<'link>(
         canonical_ifunc_records(records, resolution, context);
     }
 }
+
+/// Metadata anchors exist even without a reference in an input object.
+pub fn metadata_locals(
+    context: &GlobalResolveContext<'_, '_>,
+    resolution: &Resolution<'_>,
+    indices: &[u32],
+    want_got: bool,
+) -> Vec<(Sym, &'static [u8])> {
+    let layout = context.layout();
+    let dynamic = layout.synthetic.dyn_info.as_ref().map(|d| d.layout.dynamic_sec);
+    let got = want_got
+        .then(|| {
+            layout.synthetic.got_sec.or_else(|| {
+                layout
+                    .synthetic
+                    .dyn_info
+                    .as_ref()
+                    .and_then(|d| d.layout.plt.entries().map(|p| p.got).or(d.layout.plt.reserved()))
+            })
+        })
+        .flatten();
+    let mut records = Vec::new();
+    for (name, section, value) in [
+        (b"_DYNAMIC".as_slice(), dynamic, dynamic.map(|s| layout.sections.outsecs[s].addr).unwrap_or(0)),
+        (b"_GLOBAL_OFFSET_TABLE_".as_slice(), got, layout.synthetic.got_base),
+    ] {
+        if resolution.lookup(name).is_some() {
+            continue;
+        }
+        let Some(section) = section else { continue };
+        let (shndx, extra) = symbol_section(indices[section.index()]);
+        records.push((
+            Sym {
+                st_name: extra,
+                st_info: bald_elf_types::STT_OBJECT,
+                st_other: if context.lld() { 2 } else { 0 },
+                st_shndx: shndx,
+                st_value: value,
+                st_size: 0,
+            },
+            name,
+        ));
+    }
+    records
+}

@@ -41,6 +41,7 @@ impl<'link, 'table> Scripts<'link, 'table> {
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 pub fn stage<'link, 'table, T: ExtractionInput<'link>>(
     storage: &'link LinkStorage,
     keys: &NameHashKeys,

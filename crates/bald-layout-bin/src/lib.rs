@@ -491,7 +491,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     } else if relocatable {
         Vec::new()
     } else {
-        hosted::set_aside(&mut outsecs)
+        hosted::set_aside(&mut outsecs, !opts.lld)
     };
     let mut gnu_properties = bald_gnu_properties::merge(
         diagnostics,

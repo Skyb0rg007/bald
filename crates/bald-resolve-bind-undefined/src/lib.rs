@@ -130,23 +130,29 @@ pub fn classify<'link, const HEADER_START: bool>(
         if reserved.defines_image(global.name, inputs.dynamic, inputs.shared, inputs.pic)
             && (HEADER_START || global.name != b"__ehdr_start")
         {
-            global.def = Definition::LinkerDefined;
-            if !inputs.symbols.ld_lld
-                && matches!(
-                    global.name,
-                    b"__ehdr_start"
-                        | b"_DYNAMIC"
-                        | b"__init_array_start"
-                        | b"__init_array_end"
-                        | b"__fini_array_start"
-                        | b"__fini_array_end"
-                        | b"__preinit_array_start"
-                        | b"__preinit_array_end"
-                        | b"__rel_iplt_start"
-                        | b"__rel_iplt_end"
-                        | b"__rela_iplt_start"
-                        | b"__rela_iplt_end"
-                )
+            global.def = if inputs.symbols.ld_lld && global.name == b"_SDA_BASE_" {
+                global.visibility = 2;
+                Definition::Absolute { value: 0, size: 0, sym_type: bald_elf_types::STT_NOTYPE, version_name: false }
+            } else {
+                Definition::LinkerDefined
+            };
+            if global.name == b"_DYNAMIC"
+                || !inputs.symbols.ld_lld
+                    && matches!(
+                        global.name,
+                        b"__ehdr_start"
+                            | b"_DYNAMIC"
+                            | b"__init_array_start"
+                            | b"__init_array_end"
+                            | b"__fini_array_start"
+                            | b"__fini_array_end"
+                            | b"__preinit_array_start"
+                            | b"__preinit_array_end"
+                            | b"__rel_iplt_start"
+                            | b"__rel_iplt_end"
+                            | b"__rela_iplt_start"
+                            | b"__rela_iplt_end"
+                    )
                 || global.name == b"__tdata_start" && global.visibility == 0
                 || inputs.symbols.ld_lld && global.name == b"__ehdr_start" && matches!(global.visibility, 0 | 3)
             {

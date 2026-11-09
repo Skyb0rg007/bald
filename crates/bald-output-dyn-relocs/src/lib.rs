@@ -705,7 +705,7 @@ fn non_pie_file_symbolic(
             symbolic.push((
                 output_section.addr + placement.offset + offset,
                 u32::MAX,
-                r_irelative(layout.arch),
+                if layout.arch == Arch::Ppc64V1 { bald_elf_ppc64::R_PPC64_IRELATIVE } else { r_irelative(layout.arch) },
                 *layout.iplt_resolvers.get(slot.index()).internal_context("missing IFUNC word resolver")? as i64,
             ));
             continue;

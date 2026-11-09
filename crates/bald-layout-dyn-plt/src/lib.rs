@@ -96,7 +96,7 @@ pub fn configure_plt_relocations(
     let plt = outsecs.get_payload_sec(code_name, plt_flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[plt];
     section.flags |= plt_flags;
-    let payload_alignment = 16;
+    let payload_alignment = if protection.arm_got { 4 } else { 16 };
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which
     // is also an import's canonical address, is the ARM code after it.
     let stub = if arch.is_arm() && !protection.arm_thumb { 4 } else { 0 };
@@ -196,7 +196,7 @@ pub fn configure_reserved_got_plt(
     gnu: bool,
     script: Option<&bald_script_sections::Sections>,
 ) -> Option<OutputSectionId> {
-    if !(matches!(arch, Arch::X86 | Arch::X86_64) || gnu && (arch.is_aarch64() || arch.is_riscv()))
+    if !(matches!(arch, Arch::X86 | Arch::X86_64) || gnu && arch.is_aarch64())
         || script.is_some_and(|script| {
             matches!(
                 script.place(script.linker_file(), b".got.plt", SHF_ALLOC | SHF_WRITE),

@@ -316,12 +316,13 @@ pub fn dylib_uses<'p>(
                 needed: needed.contains(&path),
                 upward: upward && dylib,
                 autolinked: index >= explicit,
+                reexport_parent: None,
             }
         })
         .collect();
     for &parent in implicit {
         let weak = uses.get(parent).is_some_and(|parent| parent.weak);
-        uses.push(DylibUse { weak, autolinked: true, ..DylibUse::default() });
+        uses.push(DylibUse { weak, autolinked: true, reexport_parent: Some(parent), ..DylibUse::default() });
     }
     Ok(uses)
 }

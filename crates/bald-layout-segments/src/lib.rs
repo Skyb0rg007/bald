@@ -618,7 +618,7 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
 }
 
 /// Personality-specific TP placement, including an unaligned PT_TLS start.
-pub fn tls_layout_in(outsecs: &[OutputSection], arch: Arch, page: u64, lld: bool) -> (Option<TlsInfo>, u64) {
+pub fn tls_layout_in(outsecs: &[OutputSection], arch: Arch, _page: u64, lld: bool) -> (Option<TlsInfo>, u64) {
     let mut sections =
         outsecs.iter().filter(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs.any()));
     let Some(first) = sections.next() else {
@@ -648,9 +648,6 @@ pub fn tls_layout_in(outsecs: &[OutputSection], arch: Arch, page: u64, lld: bool
     }
     tls.filesz = filesz_end.saturating_sub(tls.vaddr);
     tls.memsz = memsz_end - tls.vaddr;
-    if tls.filesz == 0 {
-        tls.offset = tls.vaddr & (page.max(tls.align) - 1);
-    }
     // A non-alloc SHF_TLS section puts PT_TLS at 0; TP then wraps below it
     // as GNU ld and lld compute it.
     let variant_one = |tcb: u64| {

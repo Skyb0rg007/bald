@@ -61,7 +61,7 @@ pub struct ParsedDylibs {
     /// For each re-exported public library after the inputs, the input
     /// that re-exports it.
     pub implicit_parents: Vec<usize>,
-    /// Earlier re-export owners of explicit inputs, needed only for lazy LTO selection.
+    /// Earlier re-export owners of explicit inputs, for symbol precedence.
     pub early_reexports: Option<Box<FxHashMap<usize, usize>>>,
     /// Inputs whose symbol-level previous directives redirect library ownership.
     pub redirected_inputs: Vec<usize>,
@@ -435,7 +435,8 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
     };
     for ((library, tbd), parent) in implicit {
         if let Some(index) = result.dylibs.iter().position(|dylib| dylib.install_name == library.install_name) {
-            if EARLY && index < inputs.len() && parent < index {
+            if index < inputs.len() && parent < index {
+                closed.store(false, Ordering::Relaxed);
                 result
                     .early_reexports
                     .get_or_insert_with(Default::default)

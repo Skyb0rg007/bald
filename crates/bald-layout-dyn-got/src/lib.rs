@@ -139,7 +139,7 @@ pub fn configure_got_section(
     if section.sh_type == SHT_NOBITS {
         section.sh_type = SHT_PROGBITS;
     }
-    let payload_alignment = 8;
+    let payload_alignment = got.word;
     section.size = got.size;
     section.set_generated_alignment(payload_alignment);
     Some(index)

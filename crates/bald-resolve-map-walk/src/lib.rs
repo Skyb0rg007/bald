@@ -31,6 +31,7 @@ pub struct MapWalk {
 }
 
 impl MapWalk {
+    #[expect(clippy::too_many_arguments)]
     pub fn script_providers<'link, 'roots, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         keys: &NameHashKeys,

@@ -118,7 +118,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
                 let kind =
                     if symbol.binding() == bald_elf_types::STB_WEAK { prior.sym_type } else { symbol.sym_type() };
                 dynsym_undef_overrides
-                    .insert(id, (kind, if symbol.st_size == 0 { prior.size } else { symbol.st_size }));
+                    .insert(id, (u16::from(kind), if symbol.st_size == 0 { prior.size } else { symbol.st_size }));
             }
         }
     }
@@ -192,6 +192,9 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             explicit_versions: &explicit_ver,
         },
     )?;
+    if matches!(options.arch, bald_elf_types::Arch::Ppc64 | bald_elf_types::Arch::Ppc64Be) {
+        base::ppc64_local_entries(dsos, resolution, &effective_dynamic, &symbols.dynsyms, &mut dynsym_undef_overrides);
+    }
     let loader = strings::append_loader_strings(
         &mut symbols.dynstr,
         dsos,

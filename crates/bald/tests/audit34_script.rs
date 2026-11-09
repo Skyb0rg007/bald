@@ -118,6 +118,24 @@ fn implicit_script_precedes_a_later_defsym_for_defined() {
     assert_eq!(value(&symbols, "x"), Some(6), "implicit script:\n{symbols}");
 }
 
+/// Native absolute symbols stay visible after input resolution, including
+/// when the input object follows an implicit script. A later command-line
+/// absolute assignment still obeys its original statement order.
+#[test]
+fn defined_sees_native_absolute_symbols_after_an_implicit_script() {
+    let case = Case::new();
+    case.assemble(".text\n.globl _start\n_start: ret\n.globl native_abs\n.set native_abs, 123\n");
+    case.write("implicit.ld", "x = DEFINED(native_abs) ? native_abs : 1;\n");
+    let output = Command::new(case.dir.join("ld"))
+        .args(["--no-fork", "implicit.ld", "a.o", "-o", "out"])
+        .current_dir(&case.dir)
+        .env("BALD_CACHE", "0")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(value(&nm(&case.dir.join("out")), "x"), Some(123));
+}
+
 /// Severity: wrong-output.
 /// Rule: LLD gives every `--defsym` assignment script order 0, so a
 /// `DEFINED(name)` anywhere, including inside that defsym's own expression,

@@ -477,7 +477,7 @@ fn partition_loaded_inputs<'link>(loaded: Vec<LoadedInput<'link>>) -> LoadedStat
         let eager = match input {
             LoadedInput::Object(_) => true,
             LoadedInput::WholeArchive(objects) | LoadedInput::ObjcArchive(objects, _) => !objects.is_empty(),
-            _ => false,
+            LoadedInput::Dylib(..) | LoadedInput::Archive(_) | LoadedInput::Bitcode(..) | LoadedInput::ArchiveBitcode { .. } => false,
         };
         let needed = lazy_seen && eager;
         lazy_seen |= matches!(input, LoadedInput::Archive(members) | LoadedInput::ObjcArchive(_, members) if !members.is_empty());

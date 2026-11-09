@@ -60,6 +60,7 @@ impl Policy {
         match name {
             b"__exidx_start" | b"__exidx_end" => arm,
             b"_SDA_BASE_" => self.arch == Some(Arch::Ppc32),
+            b"_SDA2_BASE_" => !self.lld && self.arch == Some(Arch::Ppc32),
             b".TOC." => self.arch.is_some_and(Arch::is_ppc64),
             b"__global_pointer$" => self.arch.is_some_and(Arch::is_riscv),
             b"__init_array_start"
@@ -127,6 +128,7 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
             | b"__global_pointer$"
             // ppc32's small-data base, which glibc's crt1.o names (r13).
             | b"_SDA_BASE_"
+            | b"_SDA2_BASE_"
             // ppc64's TOC pointer: `.got` + 0x8000, what r2 holds.
             | b".TOC."
             | b"_DYNAMIC"

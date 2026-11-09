@@ -42,3 +42,38 @@ fn earlier_library_reexport_wins_over_later_direct_export() {
     let x = names.find(b"_x").unwrap();
     assert_eq!(result.import_ordinal[&x].raw(), 1, "`_x` comes from the first library, libA, through its re-export");
 }
+
+#[test]
+fn implicit_precedence_survives_deduplication_without_changing_load_order() {
+    for weak in [false, true] {
+        let library = |install: &str, exports: &[&[u8]]| MachoDylib {
+            install_name: install.into(),
+            exports: exports.iter().map(|name| name.to_vec()).collect(),
+            own_exports: exports.len(),
+            ..MachoDylib::default()
+        };
+        let mut implicit = library("/usr/lib/libC.dylib", &[b"_x"]);
+        if weak {
+            implicit.weak_exports.push(b"_x".to_vec());
+        }
+        let libraries = vec![
+            library("/opt/libA.dylib", &[b"_a"]),
+            library("/opt/libA.dylib", &[b"_a"]),
+            library("/opt/libB.dylib", &[b"_x"]),
+            implicit,
+        ];
+        let uses = [
+            DylibUse::default(),
+            DylibUse::default(),
+            DylibUse::default(),
+            DylibUse { reexport_parent: Some(0), autolinked: true, ..DylibUse::default() },
+        ];
+        let mut names = NameTable::default();
+        let result = plan(libraries, &uses, (&[], &[]), &mut names);
+        assert_eq!(
+            result.dylibs.iter().map(|library| library.install_name.as_str()).collect::<Vec<_>>(),
+            ["/opt/libA.dylib", "/opt/libB.dylib", "/usr/lib/libC.dylib"]
+        );
+        assert_eq!(result.import_ordinal[&names.find(b"_x").unwrap()].raw(), if weak { 2 } else { 3 });
+    }
+}

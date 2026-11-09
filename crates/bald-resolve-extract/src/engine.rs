@@ -31,6 +31,7 @@ struct Pipeline<'a, 'link> {
     why: Option<&'a mut Vec<WhyExtract<'link>>>,
     chosen: &'a mut Chosen<'link>,
 }
+#[expect(clippy::too_many_arguments)]
 pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[T],

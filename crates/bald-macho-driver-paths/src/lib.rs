@@ -154,12 +154,7 @@ pub fn find_framework(
     for dir in search.dirs(fw_dirs, ["Library/Frameworks", "System/Library/Frameworks"]) {
         let base = dir.join(format!("{name}.framework"));
         for binary in binaries {
-            for cand in [
-                base.join(format!("{binary}.tbd")),
-                base.join(binary),
-                base.join("Versions/Current").join(format!("{binary}.tbd")),
-                base.join("Versions/Current").join(binary),
-            ] {
+            for cand in [base.join(format!("{binary}.tbd")), base.join(binary)] {
                 if search.probe(input_context, &cand) {
                     return Some(cand);
                 }

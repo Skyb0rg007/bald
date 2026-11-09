@@ -1,4 +1,3 @@
-//! Built-in segment, RELRO and explicit section address assignment.
 use anyhow::Result;
 use bald_args_elf::Magic;
 use bald_arithmetic::{align_up_pow2 as align_up, checked_align_up_pow2 as checked_align_up};
@@ -27,7 +26,6 @@ pub fn empty_starts_with_cursor(
 ) -> Vec<(usize, u64)> {
     let mut inherited = Vec::new();
     let ignore_rodata = cursor.is_some_and(|c| empty_rodata_start_ignored(outsecs, order, (c.arch, c.magic, false)));
-    // Process in statement order: the later description wins if they are
     // empty and reach the same output, independent of command-line order.
     for name in [b".text".as_slice(), b".rodata", b".data"] {
         if name == b".rodata" && ignore_rodata {
@@ -118,6 +116,7 @@ pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
         && (now || !section.inputs.lazy_binding_slots())
         && !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (is_relro(&section.name, section.flags, now)
+            || !lld && section.rank == 34 && matches!(section.name.as_ref(), b".opd" | b".toc1")
             || !lld && now && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
             || !lld && section.name.as_ref() == b".got.plt" && !section.inputs.lazy_binding_slots()
             || lld
@@ -469,10 +468,11 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             if leads_headers {
                 headers_taken = true;
             }
-            // Runtime alignment needs matching p_align and file-offset congruence.
-            if address_first && !leads_headers && (control.ld_lld || placed_addr.is_none()) {
-                let aligned = align_up(*vaddr, outsecs[order[seg.first]].align.max(1));
-                *off += aligned - *vaddr;
+            let align_first = address_first || !control.ld_lld && magic == Magic::Normal;
+            if align_first && !leads_headers && (control.ld_lld || placed_addr.is_none()) {
+                let alignment = outsecs[order[seg.first]].align.max(1);
+                let aligned = align_up(*vaddr, alignment);
+                *off += if control.ld_lld || alignment <= page { aligned - *vaddr } else { 0 };
                 *vaddr = aligned;
             }
             let widest = order[seg.first..=seg.last].iter().map(|section| outsecs[*section].align).max().unwrap_or(1);
@@ -811,11 +811,11 @@ fn lower(
 pub fn is_ld_relro(name: &[u8], flags: u64, now: bool) -> bool {
     is_relro(name, flags, now) || matches!(name, b".tdata" | b".tbss" | b".ctors" | b".dtors" | b".jcr")
 }
-/// A combined GOT with lazy PLT slots stays writable until eager binding.
 pub fn in_ld_relro(section: &OutputSection, now: bool) -> bool {
     (!matches!(section.name.as_ref(), b".toc" | b".got2") || section.rank == 34)
         && (now || !section.inputs.lazy_binding_slots())
         && (is_ld_relro(&section.name, section.flags, now)
+            || section.rank == 34 && matches!(section.name.as_ref(), b".opd" | b".toc1")
             || now && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
             || section.name.as_ref() == b".got.plt" && !section.inputs.lazy_binding_slots())
 }

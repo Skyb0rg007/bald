@@ -44,7 +44,20 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
     } else {
         u32::from(s.rank)
     };
-    (rank, nobits, abi_tie_rank(s, lld))
+    let tie = if !lld && rank == 27 {
+        match s.name.as_ref() {
+            b".rodata" => 0,
+            b".rodata1" => 2,
+            b".sdata2" => 3,
+            b".sbss2" => 4,
+            b".ARM.extab" => 5,
+            b".ARM.exidx" => 6,
+            _ => 1,
+        }
+    } else {
+        abi_tie_rank(s, lld)
+    };
+    (rank, nobits, tie)
 }
 
 /// The read-only unwind tables' order. GNU ld 2.44's default script lists

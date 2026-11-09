@@ -1,7 +1,7 @@
 # Audit 34 — summary
 
-The original inventory below and the round-2 REPORTS, SCRIPTLAYOUT and
-VERSIONS follow-ups have been repaired. Validation and performance evidence:
+The original inventory below and the REPORTS, SCRIPTLAYOUT, VERSIONS,
+MACHODYLIB, ARMFEAT, ATTRS, ARCHDYN and GNUDEFAULT follow-ups have been repaired. Validation and performance evidence:
 [saved results](../../scripts/results/audit34-fixes-2026-11-08/README.md).
 The counts and partial-fix notes below describe the original audit snapshot.
 

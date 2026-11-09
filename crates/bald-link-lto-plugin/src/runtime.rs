@@ -298,7 +298,7 @@ pub fn retain_shared(
                 unconditional += 1;
                 None
             }
-            _ => None,
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) => None,
         })
         .collect();
     if libraries.is_empty() {
@@ -345,14 +345,17 @@ pub fn retain_shared(
                     dso.soname.as_slice()
                 }
             }
-            _ => unreachable!(),
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) => unreachable!(),
         };
         let mut kept: FxHashSet<_> =
-            libraries.iter().zip(&demanded).filter_map(|(&index, &keep)| keep.then(|| identity(index))).collect();
+            libraries.iter().zip(&demanded).filter(|(_, keep)| **keep).map(|(&index, _)| identity(index)).collect();
         if unconditional != 0 {
-            kept.extend(raw.iter().enumerate().filter_map(|(index, unit)| {
-                matches!(unit, RawInput::Dso(dso) if !dso.as_needed).then(|| identity(index))
-            }));
+            kept.extend(
+                raw.iter()
+                    .enumerate()
+                    .filter(|(_, unit)| matches!(unit, RawInput::Dso(dso) if !dso.as_needed))
+                    .map(|(index, _)| identity(index)),
+            );
         }
         Some(libraries.iter().zip(&demanded).map(|(&index, &keep)| !keep && kept.contains(identity(index))).collect())
     } else {

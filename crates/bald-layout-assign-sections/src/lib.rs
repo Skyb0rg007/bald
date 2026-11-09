@@ -73,6 +73,20 @@ fn order_sections(
     for osec in &mut *outsecs {
         osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type)) as u16;
+        if !opts.lld && script.is_none() && opts.arch.is_ppc64() && osec.name.as_ref() == b".got" {
+            osec.align = osec.align.max(256);
+        }
+        if !opts.lld
+            && script.is_none()
+            && opts.arch.is_ppc64()
+            && osec.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC | SHF_WRITE
+            && matches!(osec.name.as_ref(), b".opd" | b".toc1" | b".tocbss")
+        {
+            osec.align = osec.align.max(8);
+            if osec.sh_type != bald_elf_types::SHT_NOBITS {
+                osec.rank = 34;
+            }
+        }
         if !opts.lld
             && opts.now
             && osec.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC | SHF_WRITE
@@ -299,10 +313,14 @@ pub fn prepare<'link>(
         opts.magic,
     );
     let OutSecs { secs: mut outsecs, mut by_name, .. } = outsecs;
-    if !opts.lld && opts.magic != Magic::OMagic {
+    if !opts.lld {
         for output in &mut outsecs {
             if output.name.as_ref() == b".text" {
-                output.flags &= !bald_elf_types::SHF_WRITE;
+                if opts.magic == Magic::OMagic {
+                    output.flags |= bald_elf_types::SHF_WRITE;
+                } else {
+                    output.flags &= !bald_elf_types::SHF_WRITE;
+                }
             }
         }
     }

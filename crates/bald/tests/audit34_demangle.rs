@@ -90,14 +90,24 @@ fn pe_gnu_undefined_references_are_demangled() {
     for (compiler, emulation, entry) in
         [("x86_64-w64-mingw32-g++", "i386pep", "mainCRTStartup"), ("i686-w64-mingw32-g++", "i386pe", "_mainCRTStartup")]
     {
-        if !have(compiler) {
-            eprintln!("skipping: no {compiler}");
+        let mut compile = if have(compiler) {
+            Command::new(compiler)
+        } else if have("clang++") {
+            let mut command = Command::new("clang++");
+            command.arg(if emulation == "i386pe" {
+                "--target=i686-w64-windows-gnu"
+            } else {
+                "--target=x86_64-w64-windows-gnu"
+            });
+            command
+        } else {
+            eprintln!("skipping: no {compiler} or clang++");
             continue;
-        }
+        };
         let dir = scratch(emulation);
         let cpp = write(&dir, "m.cpp", source);
         let obj = dir.join("m.o");
-        ok(Command::new(compiler).arg("-c").arg(&cpp).arg("-o").arg(&obj));
+        ok(compile.arg("-c").arg(&cpp).arg("-o").arg(&obj));
         let out = run(Command::new(bald_executable())
             .args(["-m", emulation, "-e", entry, "-o"])
             .arg(dir.join("a.exe"))

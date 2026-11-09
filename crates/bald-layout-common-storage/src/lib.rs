@@ -385,6 +385,7 @@ pub fn requires_all_storage(script: Option<&Sections>, files: &[FileRef<'_>], re
 
 /// Explicit LLD symbol ranks interleave synthetic common chunks with BSS inputs.
 /// This runs only when an ordering file and commons are both present.
+#[expect(clippy::too_many_arguments)]
 pub fn allocate_ordered(
     commons: &[(GlobalId, u64, u64)],
     output: (&mut bald_layout_merge_types::OutputSection, bald_layout_merge_types::OutputSectionId),

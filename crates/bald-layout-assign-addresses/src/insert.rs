@@ -408,3 +408,26 @@ fn cursor_owners(
     }
     owned
 }
+
+// Input alignment can make a body ALIGN independent of its final address.
+pub(super) fn reflow_needed(
+    script: &bald_script_sections::Sections,
+    plans: &[bald_layout_script_types::ScriptSecPlan],
+    outputs: &[bald_layout_merge_types::OutputSection],
+) -> bool {
+    bald_script_inserts::needs_address_reflow(script)
+        || plans.iter().any(|plan| {
+            (plan.subalign.is_none() && outputs[plan.out_sec].script_index()
+                .and_then(|index| script.commands()[index].output())
+                .is_some_and(|output| output.subalign.is_some()))
+                || plan.items.iter().any(|item| matches!(item, bald_layout_script_types::ScriptItem::SetDot { .. }))
+        })
+        // Generated tables acquire their payload after binning recorded INSERT dots.
+        || !script.lld && plans.iter().any(|plan| plan.items.iter().any(|item|
+            matches!(item, bald_layout_script_types::ScriptItem::Synthetic { .. } | bald_layout_script_types::ScriptItem::DynamicRelocations { .. })))
+        || bald_script_inserts::has_body_alignment(script) && plans.iter().any(|plan| {
+            let output = &outputs[plan.out_sec];
+            output.flags & bald_elf_types::SHF_ALLOC != 0 && plan.items.iter().any(|item| matches!(item,
+                bald_layout_script_types::ScriptItem::Align(n) if !output.align.is_multiple_of((*n).max(1))))
+        })
+}

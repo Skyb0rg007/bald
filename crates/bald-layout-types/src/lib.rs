@@ -302,9 +302,9 @@ pub struct DynamicMetadata {
     pub dynsyms: Vec<GlobalId>,
     /// SPARC application-register ABI entries, including nameless scratch reservations.
     pub sparc_registers: Vec<(DynamicSymbolId, Sym)>,
-    /// Sparse (type, size) corrections for undefined dynsyms whose actual retained provider differs
+    /// Sparse (type | st_other << 8, size) corrections for undefined dynsyms whose actual retained provider differs
     /// from resolution's first DSO, or whose type comes only from a retained direct DSO reference.
-    pub dynsym_undef_overrides: FxHashMap<GlobalId, (u8, u64)>,
+    pub dynsym_undef_overrides: FxHashMap<GlobalId, (u16, u64)>,
     /// Optional (SysV ELF hash, GNU hash) cache per non-null dynsym entry, including copy aliases.
     /// Large export tables build it while appending dynstr; ordinary dynamic links leave it empty.
     pub dynsym_hashes: Vec<DynamicSymbolHash>,

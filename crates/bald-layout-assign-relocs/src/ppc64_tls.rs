@@ -62,7 +62,9 @@ impl Records {
                         self.call = Some(insn);
                         match marker_site(records, at) {
                             MarkerSite::Call { pcrel: false } => (R_PPC64_TPREL16_LO, insn + 4 + field),
-                            _ => return Some(Rewrite { kind: 0, offset: insn, consumed: true, module: false }),
+                            MarkerSite::Call { .. } | MarkerSite::InlinePlt { .. } => {
+                                return Some(Rewrite { kind: 0, offset: insn, consumed: true, module: false });
+                            }
                         }
                     }
                     _ => (R_PPC64_TPREL16_HA, rela.r_offset),
@@ -85,7 +87,9 @@ impl Records {
                         MarkerSite::Call { pcrel: true } if form == TlsForm::InitialExec => {
                             return Some(Rewrite { kind: R_PPC64_TLS, offset: insn, consumed: false, module: false });
                         }
-                        _ => return Some(Rewrite { kind: 0, offset: insn, consumed: true, module: false }),
+                        MarkerSite::Call { .. } | MarkerSite::InlinePlt { .. } => {
+                            return Some(Rewrite { kind: 0, offset: insn, consumed: true, module: false });
+                        }
                     }
                 }
                 match (form, kind) {

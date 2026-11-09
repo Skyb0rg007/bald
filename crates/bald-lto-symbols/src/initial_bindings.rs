@@ -4,6 +4,8 @@ use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+pub type InitialOrder<'a, 'link> = (&'a [usize], Option<&'a [usize]>, &'a [ClaimedFile<'link>]);
+
 #[cold]
 pub fn preserve(inputs: &mut [RawInput<'_>], references: &[&[u8]]) {
     preserve_at(inputs, references, None);
@@ -15,7 +17,7 @@ pub fn preserve(inputs: &mut [RawInput<'_>], references: &[&[u8]]) {
 pub fn preserve_at<'link>(
     inputs: &mut [RawInput<'link>],
     references: &[&[u8]],
-    order: Option<(&[usize], Option<&[usize]>, &[ClaimedFile<'link>])>,
+    order: Option<InitialOrder<'_, 'link>>,
 ) {
     preserve_with_history(inputs, references, order, &[]);
 }
@@ -25,7 +27,7 @@ pub fn preserve_at<'link>(
 pub fn preserve_with_history<'link>(
     inputs: &mut [RawInput<'link>],
     references: &[&[u8]],
-    order: Option<(&[usize], Option<&[usize]>, &[ClaimedFile<'link>])>,
+    order: Option<InitialOrder<'_, 'link>>,
     deferred: &[usize],
 ) {
     if references.is_empty() && order.is_none() {
@@ -137,7 +139,7 @@ pub fn preserve_definitions<'link: 'names, 'names>(
         .iter()
         .filter_map(|input| match input {
             RawInput::Dso(dso) if dso.as_needed && !dso.defs.is_empty() => Some(&dso.defs),
-            _ => None,
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
         })
         .collect();
     if libraries.is_empty() {

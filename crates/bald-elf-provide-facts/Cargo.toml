@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 bald-script-expr = { path = "../bald-script-expr" }
 bald-script-wrap = { path = "../bald-script-wrap" }

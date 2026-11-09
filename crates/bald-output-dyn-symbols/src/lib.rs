@@ -59,7 +59,7 @@ pub struct DynamicSymbols<'a> {
     pub dynsyms: &'a [GlobalId],
     pub sparc_registers: &'a [(DynamicSymbolId, Sym)],
     pub dynsym_name_offs: &'a [DynStringOffset],
-    pub dynsym_undef_overrides: &'a FxHashMap<GlobalId, (u8, u64)>,
+    pub dynsym_undef_overrides: &'a FxHashMap<GlobalId, (u16, u64)>,
     pub copies: &'a [CopyRelocation],
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub canonical_plts: &'a GlobalSet,
@@ -177,7 +177,8 @@ pub fn write_symbols<'link>(
         let (mut st_info, shndx, mut size, value) = match g.def {
             Definition::Dynamic { sym_type: resolved_type, size, weak, .. } => {
                 let (sym_type, size) =
-                    dynamic.dynsym_undef_overrides.get(&gidx).copied().unwrap_or((resolved_type, size));
+                    dynamic.dynsym_undef_overrides.get(&gidx).copied().unwrap_or((u16::from(resolved_type), size));
+                let sym_type = sym_type as u8;
                 let copy = copy_addresses.get(&gidx);
                 let plt = dynamic.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
@@ -286,7 +287,7 @@ pub fn write_symbols<'link>(
                 if !layout.lld
                     && let Some(&(kind, original_size)) = dynamic.dynsym_undef_overrides.get(&gidx)
                 {
-                    info = (info & 0xf0) | kind;
+                    info = (info & 0xf0) | kind as u8;
                     if sym.st_size == 0 {
                         size = original_size;
                     }
@@ -469,7 +470,7 @@ pub fn write_symbols<'link>(
                 let sym_type = dynamic
                     .dynsym_undef_overrides
                     .get(&gidx)
-                    .map(|metadata| metadata.0)
+                    .map(|metadata| metadata.0 as u8)
                     .unwrap_or_else(|| g.unresolved_type());
                 ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
             }
@@ -489,9 +490,12 @@ pub fn write_symbols<'link>(
         }
         if matches!(layout.arch, Arch::Ppc64 | Arch::Ppc64Be)
             && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx))
-            && let Definition::Section(r) = g.def
         {
-            st_other |= files[r.file.index()].symbols[r.sym.index()].st_other & 0xe0;
+            st_other |= if let Definition::Section(r) = g.def {
+                files[r.file.index()].symbols[r.sym.index()].st_other & 0xe0
+            } else {
+                dynamic.dynsym_undef_overrides.get(&gidx).map_or(0, |&(attributes, _)| (attributes >> 8) as u8)
+            };
         }
         let sym = Sym { st_name: name_off.get(), st_info, st_other, st_shndx: shndx, st_value: value, st_size: size };
         Ok((sym, defined))

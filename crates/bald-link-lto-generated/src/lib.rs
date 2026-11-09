@@ -20,6 +20,7 @@ pub struct LibraryOptions<'a> {
     pub link_static: bool,
     pub static_output: bool,
 }
+#[expect(clippy::type_complexity)]
 pub fn integrate_generated<'link>(
     input_context: &InputContext<'link>,
     mut kept: Vec<RawInput<'link>>,

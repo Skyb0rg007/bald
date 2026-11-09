@@ -224,11 +224,14 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
         for step in 0..plan.provides.len() {
             let index = if plan.lld { plan.provides.len() - 1 - step } else { step };
             let provide = &plan.provides[index];
-            if provide.unconditional {
-                active[index] = true;
-            } else if !active[index]
-                && refs.get(provide.name.as_bytes()).is_some_and(|&position| plan.lld || position <= provide.position)
-                && defs.get(provide.name.as_bytes()).is_none_or(|&position| !plan.lld && position > provide.position)
+            if provide.unconditional
+                || !active[index]
+                    && refs
+                        .get(provide.name.as_bytes())
+                        .is_some_and(|&position| plan.lld || position <= provide.position)
+                    && defs
+                        .get(provide.name.as_bytes())
+                        .is_none_or(|&position| !plan.lld && position > provide.position)
             {
                 active[index] = true;
             }

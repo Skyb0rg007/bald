@@ -42,7 +42,11 @@ pub fn plugin_references(hits: &mut [(usize, Kind)]) {
         match kind {
             Kind::Reference => *kind = Kind::PluginReference,
             Kind::WeakReference => *kind = Kind::PluginWeakReference,
-            _ => {}
+            Kind::PluginReference
+            | Kind::PluginWeakReference
+            | Kind::WeakDefinition
+            | Kind::StrongDefinition
+            | Kind::Common => {}
         }
     }
 }

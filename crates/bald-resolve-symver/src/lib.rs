@@ -414,7 +414,7 @@ pub fn fold_versions<'link>(
                             // under the default's lookup key without that check.
                             allow_multiple_definitions || !version_script.is_some_and(|script| {
                                 matches!(script.classify(alias), Some(bald_version_script::ExportVersion::Node(node))
-                                        if script.nodes[node].name().is_some_and(|bound| &bound[..] == &name[at + 2..]))
+                                        if script.nodes[node].name().is_some_and(|bound| bound == &name[at + 2..]))
                             }),
                             (lld_duplicates, duplicate_warnings),
                             errors,
@@ -502,7 +502,7 @@ pub fn fold_versions<'link>(
                 Some(bald_version_script::ExportVersion::Node(node)) => script.nodes[node].name(),
                 _ => None,
             }) {
-                Some(bound) => &bound[..] == version,
+                Some(bound) => bound == version,
                 None => same_symbol(global.def, def),
             }
         } else {

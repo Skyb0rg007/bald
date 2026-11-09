@@ -10,9 +10,9 @@ fn sizes<'a>(table: &[u8], strings: &'a [u8]) -> Result<Option<FxHashMap<&'a [u8
         return Ok(None);
     }
     let symbols = range(table, 28, table, 24)?;
-    let mut uncommon = range(table, 36, table, 24)?.chunks_exact(24);
+    let mut uncommon = range(table, 36, table, 24)?.as_chunks::<24>().0.iter();
     let mut sizes = FxHashMap::default();
-    for symbol in symbols.chunks_exact(24) {
+    for symbol in symbols.as_chunks::<24>().0.iter() {
         let flags = word(symbol, 20)?;
         // Every uncommon row advances the cursor, including local/format symbols.
         let extra = if flags & (1 << 2) != 0 {

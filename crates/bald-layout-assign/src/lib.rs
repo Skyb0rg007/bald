@@ -444,6 +444,16 @@ pub fn assign_addresses<'link>(
     if let Some(copies) = &bulk_copies {
         bulk_copy_records(&mut global_records, resolution, &resolve_context, copies);
     }
+    let mut metadata_locals = if prep.emit_symtab {
+        bald_layout_assign_records::metadata_locals(
+            &resolve_context,
+            resolution,
+            &prep.sec_shndx,
+            !options.sections.lld && !options.sections.arch.is_ppc64(),
+        )
+    } else {
+        Vec::new()
+    };
     drop(resolve_context);
     if layout.synthetic.dyn_info.is_some() && !symbols.script_sym_sections.is_empty() {
         use bald_script_env::SectionRef;
@@ -657,6 +667,16 @@ pub fn assign_addresses<'link>(
         if prep.emit_symtab {
             local_chunks.push(file.local_symbols);
             local_idxs.push(file.local_indices);
+        }
+    }
+    if prep.emit_symtab {
+        if let Some(retain) = &retain_set {
+            metadata_locals.retain(|(_, name)| retain.contains(name));
+        }
+        if !metadata_locals.is_empty() {
+            // SAFETY: names are static literals and retained records live with the link.
+            local_chunks.push(unsafe { storage.retain_borrowed(metadata_locals) }.as_slice());
+            local_idxs.push(&[]);
         }
     }
     if options.unique_locals {

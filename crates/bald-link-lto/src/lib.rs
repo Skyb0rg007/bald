@@ -675,7 +675,8 @@ pub fn run<'link: 'options, 'options>(
         setup.gcc_wrapper = None;
         setup.resolution_file = None;
     }
-    let strong = options.symbols.extraction.ld_lld.then(|| lto_undefined.iter().copied().collect()).unwrap_or_default();
+    let strong =
+        if options.symbols.extraction.ld_lld { lto_undefined.iter().copied().collect() } else { Default::default() };
     let saved_objects = (options.plugin.lld && options.plugin.save_temps).then(|| generated.objects.clone());
     let mut out = integrate_generated(
         input_context,

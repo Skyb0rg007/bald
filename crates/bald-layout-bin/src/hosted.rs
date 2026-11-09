@@ -6,9 +6,15 @@ use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::{OutSecs, ScriptItem, ScriptSecPlan};
 use rayon::prelude::*;
 /// Note which linker-made output sections inputs went into, and empty them for the linker's contents to be sized alone.
-pub fn set_aside(outsecs: &mut OutSecs) -> Vec<HostedInputs> {
+pub fn set_aside(outsecs: &mut OutSecs, gnu: bool) -> Vec<HostedInputs> {
     let mut hosted = Vec::new();
-    for &(name, _) in bald_script_linker_made::LINKER_MADE {
+    // GNU's .dynbss precedes ordinary BSS; read-only copies follow .data.rel.ro inputs.
+    for name in bald_script_linker_made::LINKER_MADE
+        .iter()
+        .map(|&(name, _)| name)
+        .chain(gnu.then_some(b".bss".as_slice()))
+        .filter(|&name| !gnu || name != b".data.rel.ro")
+    {
         let Some(&section) = outsecs.by_name.get(name) else {
             continue;
         };
@@ -36,6 +42,13 @@ pub fn place_after(bin: &mut Bin<'_>) {
         }
     }
     if !shifts.is_empty() {
+        if let Some(common) = bin.common_sec
+            && let Some(&(_, shift)) = shifts.iter().find(|(section, _)| *section == common)
+        {
+            for (_, offset) in &mut bin.common_offsets {
+                *offset += shift;
+            }
+        }
         bin.placements.par_iter_mut().for_each(|placements| {
             for placement in placements.iter_mut() {
                 if let Some(section) = placement.out_sec.output_section()

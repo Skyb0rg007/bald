@@ -483,10 +483,10 @@ impl State {
             if let Some(&at) = self.active.get(key) {
                 events.push((name.as_slice(), at, true));
             }
-            if let Some(at) = self.facts.get(key).and_then(|f| f.external_reference) {
-                if self.providers.iter().any(|p| p.key == *key && p.provide && p.accepted) {
-                    events.push((name.as_slice(), at, false));
-                }
+            if let Some(at) = self.facts.get(key).and_then(|f| f.external_reference)
+                && self.providers.iter().any(|p| p.key == *key && p.provide && p.accepted)
+            {
+                events.push((name.as_slice(), at, false));
             }
         }
         events

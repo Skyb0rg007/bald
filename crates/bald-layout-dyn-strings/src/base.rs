@@ -52,7 +52,7 @@ pub fn dynamic_metadata(
 pub fn undef_overrides(
     resolution: &Resolution,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
-) -> FxHashMap<GlobalId, (u8, u64)> {
+) -> FxHashMap<GlobalId, (u16, u64)> {
     let mut overrides = FxHashMap::default();
     for (&global_index, metadata) in effective {
         let original = match resolution.globals[global_index.index()].def {
@@ -68,10 +68,33 @@ pub fn undef_overrides(
         };
         let selected = (metadata.sym_type, metadata.size);
         if selected != original {
-            overrides.insert(global_index, selected);
+            overrides.insert(global_index, (u16::from(selected.0), selected.1));
         }
     }
     overrides
+}
+
+const _: [(); std::mem::size_of::<(u8, u64)>()] = [(); std::mem::size_of::<(u16, u64)>()];
+
+/// Preserve target-specific provider attributes in the existing sparse metadata.
+/// The widened attribute word fits the tuple's original padding.
+pub fn ppc64_local_entries(
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    resolution: &Resolution<'_>,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+    globals: &[GlobalId],
+    overrides: &mut FxHashMap<GlobalId, (u16, u64)>,
+) {
+    for &id in globals {
+        let Some(metadata) = dynamic_metadata(id, resolution, effective) else { continue };
+        let Some(provider) = metadata.source.dso().and_then(|dso| dsos.get(dso.index())) else { continue };
+        let Some(symbol) = provider.definition(resolution.globals[id.index()].name) else { continue };
+        let other = symbol.other & 0xe0;
+        if other != 0 {
+            let entry = overrides.entry(id).or_insert((u16::from(metadata.sym_type), metadata.size));
+            entry.0 |= u16::from(other) << 8;
+        }
+    }
 }
 
 #[cfg(test)]

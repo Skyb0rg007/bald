@@ -50,6 +50,8 @@ struct NativeDefinition<'a> {
     unique: bool,
 }
 
+pub type WeakRescan<'a> = FxHashMap<&'a [u8], (&'a str, u32)>;
+
 /// What the link's native inputs say about each name.
 #[derive(Default)]
 pub struct NativeSymbols<'a> {
@@ -62,7 +64,7 @@ pub struct NativeSymbols<'a> {
     pub references: FxHashSet<&'a [u8]>,
     pub weak_references: Option<Box<FxHashSet<&'a [u8]>>>,
     /// GNU weak references from native archive inputs loaded before codegen.
-    pub rescan_weak: Option<Box<FxHashMap<&'a [u8], (&'a str, u32)>>>,
+    pub rescan_weak: Option<Box<WeakRescan<'a>>>,
     /// Names the linker defines over any input's definition (GNU ld and ld.lld's
     /// `--defsym` and script assignments): they preempt IR.
     pub redefined: FxHashSet<&'a [u8]>,

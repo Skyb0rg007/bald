@@ -5,6 +5,7 @@ use bald_input_types::RawInput;
 use bald_link_lto_plugin::{module_name, runtime::ArchiveSelection};
 use bald_lto_symbols::references::script_positions;
 use rustc_hash::FxHashMap;
+#[expect(clippy::too_many_arguments)]
 pub fn select_archive_ir<'link>(
     input_context: &InputContext<'link>,
     raw: Vec<RawInput<'link>>,

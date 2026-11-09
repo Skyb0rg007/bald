@@ -199,7 +199,14 @@ impl RelocScan for Sparc64 {
                 if s.cx.common.lld {
                     s.not_absolute(rtype_name)?;
                 }
-                out.call(s);
+                if rtype == R_SPARC_WDISP30
+                    && !s.shared()
+                    && let Some(global) = s.dso()
+                {
+                    out.address_import(global);
+                } else {
+                    out.call(s);
+                }
             }
             // A GOT slot holding the address.
             R_SPARC_GOT10 | R_SPARC_GOT13 | R_SPARC_GOT22 => out.got_address(s),

@@ -301,6 +301,13 @@ fn page_gap_before_an_over_aligned_section_starts_a_new_load() {
     let data = case.section("out", ".data");
     let loads: Vec<Phdr> = case.phdrs("out").into_iter().filter(|p| p.kind == "LOAD").collect();
     assert!(loads.iter().any(|p| p.vaddr == data.addr), "no LOAD starts at .data {:#x}: {loads:#?}", data.addr);
+    // Header growth must also move code when it immediately follows the table.
+    case.ld(&[&obj, "-z", "noseparate-code", "-o", "compact"]);
+    let headers = case.phdrs("compact");
+    let text = case.section("compact", ".text");
+    let data = case.section("compact", ".data");
+    assert_eq!(text.offset, 64 + headers.len() as u64 * 56);
+    assert!(headers.iter().any(|p| p.kind == "LOAD" && p.vaddr == data.addr));
 }
 
 /// Severity: wrong-decision (a link GNU ld accepts fails).
@@ -324,6 +331,9 @@ fn ppc64_tocbss_stays_ahead_of_bss_within_toc_reach() {
          .section .tocbss,\"aw\",@nobits\n.p2align 3\ntb: .zero 8\n",
     );
     case.ld(&[&obj, "-o", "out"]);
+    let got = case.section("out", ".got");
+    assert_eq!(got.align, 256, "GNU elf64ppc aligns the TOC anchor to 256 bytes");
+    assert_eq!(got.offset % got.align, 0, "GOT file offset must honor its alignment");
     assert!(case.section("out", ".tocbss").addr < case.section("out", ".bss").addr);
 }
 

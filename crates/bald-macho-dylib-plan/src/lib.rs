@@ -23,13 +23,22 @@ pub fn plan(
 ) -> Plan {
     let mut uses = Vec::with_capacity(dylibs.len());
     let mut seen = FxHashMap::default();
+    // Ordinary explicit-only links need no precedence table or sorting.
+    let mut ranks = input_uses
+        .iter()
+        .any(|library| library.reexport_parent.is_some())
+        .then(|| Vec::<(usize, bool)>::with_capacity(dylibs.len()));
     let mut kept_count = 0;
     for index in 0..dylibs.len() {
         let input_use = input_uses.get(index).copied().unwrap_or_default();
+        let rank = (input_use.reexport_parent.unwrap_or(index), input_use.reexport_parent.is_some());
         match seen.entry(dylibs[index].install_name.clone()) {
             std::collections::hash_map::Entry::Vacant(slot) => {
                 slot.insert(uses.len());
                 uses.push(input_use);
+                if let Some(ranks) = &mut ranks {
+                    ranks.push(rank);
+                }
                 if index != kept_count {
                     dylibs.swap(index, kept_count);
                 }
@@ -48,6 +57,9 @@ pub fn plan(
                 kept.upward |= input_use.upward;
                 kept.autolinked &= input_use.autolinked;
                 let into = *slot.get();
+                if let Some(ranks) = &mut ranks {
+                    ranks[into] = ranks[into].min(rank);
+                }
                 let duplicate = std::mem::take(&mut dylibs[index]);
                 bald_macho_dylib_merge::merge(&mut dylibs[into], duplicate);
             }
@@ -55,7 +67,13 @@ pub fn plan(
     }
     dylibs.truncate(kept_count);
 
-    // Search each library, including its re-exports, in load order.
+    let order = ranks.map(|ranks| {
+        let mut order: Vec<_> = (0..dylibs.len()).collect();
+        order.sort_unstable_by_key(|&index| (ranks[index], index));
+        order
+    });
+    // Implicit libraries take their re-exporter's place in lookup, without
+    // disturbing load-command ordinals.
     let mut import_ordinal = FxHashMap::default();
     let exports: Vec<Vec<Vec<u8>>> = (dylibs.iter_mut())
         .map(|dylib| {
@@ -73,7 +91,9 @@ pub fn plan(
     let weak_exports: Vec<FxHashSet<&[u8]>> =
         dylibs.iter().map(|dylib| dylib.weak_exports.iter().map(Vec::as_slice).collect()).collect();
     let mut weak_choice: FxHashSet<NameId> = FxHashSet::default();
-    for (index, exports) in exports.iter().enumerate() {
+    for position in 0..exports.len() {
+        let index = order.as_ref().map_or(position, |order| order[position]);
+        let exports = &exports[index];
         let ordinal = DylibOrdinal::from_load_command_index_unchecked(index);
         let weak = &weak_exports[index];
         for name in exports {

@@ -452,7 +452,7 @@ pub fn resolve_finish<'link>(
         }
     }
     for dso in dsos.iter().filter(|dso| dso.has_variant_cc) {
-        let definitions = dso.defs.iter().filter_map(|(&name, symbol)| symbol.variant_cc.then_some(name));
+        let definitions = dso.defs.iter().filter_map(|(&name, symbol)| symbol.variant_cc().then_some(name));
         let references = dso.refs.iter().filter_map(|symbol| symbol.variant_cc.then_some(symbol.name));
         for name in definitions.chain(references) {
             if let Some(global) = lookup_gidx(&shards, name_hash_keys, name) {

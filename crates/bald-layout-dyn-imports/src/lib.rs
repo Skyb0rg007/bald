@@ -77,6 +77,13 @@ pub fn classify(
     let canonical_ifunc_word = !policy.shared
         && !policy.pie
         && (!policy.lld && (policy.arch.is_riscv() || policy.arch.is_arm()) || policy.arch == Arch::Sparc64);
+    let canonical_function_word = !policy.shared
+        && !policy.pie
+        && !policy.lld
+        && (policy.arch.is_aarch64()
+            || policy.arch.is_arm()
+            || policy.arch.is_riscv()
+            || matches!(policy.arch, Arch::S390x | Arch::Sparc64 | Arch::M68k));
     // Large shared links import over a million symbols; each needs two hash
     // lookups, so classify them in parallel and keep only the assembly serial.
     let outcomes: Vec<Result<Outcome>> = import_order
@@ -156,6 +163,9 @@ pub fn classify(
                     | Definition::DiscardedCommon { .. } => return Ok(Outcome::Skip),
                 },
             };
+            if canonical_function_word && is_import && symbol_type == STT_FUNC && flags.abs_ref() {
+                flags.set(RefFlags::DIRECT);
+            }
             if policy.shared && !policy.lld && !is_import && global.visibility() == 3 && symbol_type == STT_OBJECT {
                 flags.0 &= !RefFlags::GOT;
             }
@@ -521,7 +531,7 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
         // function locally, -Bsymbolic, keeps its own address).
         Ok(Slot::Plt {
             canonical: takes_address(candidate.flags, arch)
-                || (!policy.lld && (arch.is_riscv() || arch.is_loongarch()) && !policy.pie),
+                || (!policy.lld && (arch.is_riscv() || arch.is_loongarch() || arch == Arch::S390x) && !policy.pie),
         })
     }
 }

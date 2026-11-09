@@ -144,6 +144,9 @@ pub fn small_rank(name: &[u8], machine: u16, lld: bool, rank: u32) -> u32 {
     {
         return 37 * 4;
     }
+    if !lld && machine == bald_elf_types::EM_PPC64 && name == b".tocbss" {
+        return 35 * 4 + 2;
+    }
     if lld && machine == bald_elf_types::EM_RISCV {
         match name {
             b".sdata" => return 39 * 4,
@@ -154,7 +157,7 @@ pub fn small_rank(name: &[u8], machine: u16, lld: bool, rank: u32) -> u32 {
     if matches!(name, b".sdata" | b".sbss") && !lld && small_target(machine) {
         match name {
             b".sdata" if machine == bald_elf_types::EM_RISCV => return 37 * 4 + 1,
-            b".sdata" if machine == bald_elf_types::EM_PPC64 => return 35 * 4 + 2,
+            b".sdata" if machine == bald_elf_types::EM_PPC64 => return 35 * 4 + 1,
             b".sbss" if machine == bald_elf_types::EM_PPC64 => return 35 * 4 + 3,
             b".sbss" => return 39 * 4,
             _ => {}

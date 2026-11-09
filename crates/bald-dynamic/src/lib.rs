@@ -15,7 +15,7 @@ use bald_input_storage::LinkStorage;
 use rustc_hash::FxHashMap;
 #[derive(Clone, Copy)]
 pub struct DsoSym<'link> {
-    pub variant_cc: bool,
+    pub other: u8,
     pub weak: bool,
     /// STV_PROTECTED: the library binds it locally, so a copy in an executable would split it in two.
     pub protected: bool,
@@ -30,6 +30,7 @@ pub struct DsoSym<'link> {
     /// Exact runtime version name, or None for an unversioned symbol.
     pub version: Option<&'link [u8]>,
 }
+const _: [(); std::mem::size_of::<(u64, u64, u64, Option<&[u8]>)>()] = [(); std::mem::size_of::<DsoSym<'_>>()];
 #[cold]
 fn unsupported_machine(name: &str, machine: u16) -> anyhow::Error {
     bald_error::unsupported(format!(
@@ -38,6 +39,10 @@ fn unsupported_machine(name: &str, machine: u16) -> anyhow::Error {
     ))
 }
 impl DsoSym<'_> {
+    #[inline]
+    pub fn variant_cc(self) -> bool {
+        self.other & 0x80 != 0
+    }
     /// An absolute exported version-node marker has no allocated DSO section.
     pub fn is_absolute(self) -> bool {
         self.shndx == bald_elf_types::SHN_ABS
@@ -491,7 +496,7 @@ impl<'link> SharedObject<'link> {
                             None
                         };
                         let entry: &'link DsoSym<'link> = entry_slot.write(DsoSym {
-                            variant_cc: sym.st_other & 0x80 != 0,
+                            other: sym.st_other,
                             weak: sym.binding() == STB_WEAK,
                             protected: sym.st_other & 3 == 3,
                             readonly: readonly(sym),
@@ -624,7 +629,7 @@ impl<'link> SharedObject<'link> {
             runpath = rpath;
         }
         let has_variant_cc = matches!(ehdr.e_machine, bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV)
-            && (defs.values().any(|symbol| symbol.variant_cc) || refs.iter().any(|symbol| symbol.variant_cc));
+            && (defs.values().any(|symbol| symbol.variant_cc()) || refs.iter().any(|symbol| symbol.variant_cc));
         Ok(SharedObject {
             indirect: false,
             dynsym_base,

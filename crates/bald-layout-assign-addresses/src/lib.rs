@@ -74,7 +74,7 @@ pub fn assign_addresses(
     if script_plan.is_none()
         && inputs.script.is_some_and(|script| {
             script.insert().is_some()
-                && (!script.phdrs().is_empty() || insert_reflow_needed(script, inputs.script_plans, outsecs))
+                && (!script.phdrs().is_empty() || insert::reflow_needed(script, inputs.script_plans, outsecs))
         })
     {
         return insert::assign(inputs, outsecs, placements, segments, script_data, script_fills);
@@ -161,7 +161,7 @@ pub fn assign_addresses(
             off = current_headers;
         }
         for attempt in 0..original_count.saturating_add(2) {
-            bald_layout_builtin_reuse::layout(
+            let gap_headers = bald_layout_builtin_reuse::gaps::layout(
                 BuiltinLayout {
                     outsecs,
                     order,
@@ -194,6 +194,10 @@ pub fn assign_addresses(
                 },
                 reuse,
             )?;
+            if let Some((count, headers)) = gap_headers {
+                adjusted_phnum = Some(count);
+                current_headers = headers;
+            }
             let (next, planned_headers) = if let Some(original) = &original {
                 let next = unpaged::groups(original, outsecs, order, page, section_start);
                 let count = (headers_size - bald_layout_placement::ehdr_size(arch))
@@ -321,27 +325,4 @@ pub fn assign_addresses(
         relro_offset: relro_offset.get(),
         relro_size,
     })
-}
-
-// Input alignment can make a body ALIGN independent of its final address.
-fn insert_reflow_needed(
-    script: &Sections,
-    plans: &[bald_layout_script_types::ScriptSecPlan],
-    outputs: &[OutputSection],
-) -> bool {
-    bald_script_inserts::needs_address_reflow(script)
-        || plans.iter().any(|plan| {
-            (plan.subalign.is_none() && outputs[plan.out_sec].script_index()
-                .and_then(|index| script.commands()[index].output())
-                .is_some_and(|output| output.subalign.is_some()))
-                || plan.items.iter().any(|item| matches!(item, bald_layout_script_types::ScriptItem::SetDot { .. }))
-        })
-        // Generated tables acquire their payload after binning recorded INSERT dots.
-        || !script.lld && plans.iter().any(|plan| plan.items.iter().any(|item|
-            matches!(item, bald_layout_script_types::ScriptItem::Synthetic { .. } | bald_layout_script_types::ScriptItem::DynamicRelocations { .. })))
-        || bald_script_inserts::has_body_alignment(script) && plans.iter().any(|plan| {
-            let output = &outputs[plan.out_sec];
-            output.flags & SHF_ALLOC != 0 && plan.items.iter().any(|item| matches!(item,
-                bald_layout_script_types::ScriptItem::Align(n) if !output.align.is_multiple_of((*n).max(1))))
-        })
 }

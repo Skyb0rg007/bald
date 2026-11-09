@@ -206,6 +206,9 @@ pub struct DylibUse {
     /// Named only by an object's LC_LINKER_OPTION: loaded only if used, as
     /// Apple `ld` loads auto-linked libraries.
     pub autolinked: bool,
+    /// Original input whose re-export exposes this implicit library. Symbol
+    /// lookup follows that input, while load commands retain their own order.
+    pub reexport_parent: Option<usize>,
 }
 
 /// Header flags and optional load commands chosen on the command line.

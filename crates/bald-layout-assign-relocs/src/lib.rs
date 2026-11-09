@@ -320,7 +320,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 != 0
                         });
                         if let Some(rewritten) =
-                            ppc64_tls.rewrite(obj, &relas, relocation_index, bound, obj.section_bytes(shndx)?)
+                            ppc64_tls.rewrite(obj, relas, relocation_index, bound, obj.section_bytes(shndx)?)
                         {
                             rtype = rewritten.kind;
                             r_offset = r_offset.wrapping_add(rewritten.offset.wrapping_sub(rela.r_offset));

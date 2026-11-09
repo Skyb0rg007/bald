@@ -35,6 +35,7 @@ pub fn script_symbols(
 
 /// Seed ordinary script references and preserve accepted opening-time GNU
 /// defaults across a plugin's later claimed definition of the same name.
+#[expect(clippy::type_complexity)]
 pub fn seed_script<'a>(
     native: &mut bald_lto_resolution::NativeSymbols<'a>,
     (script, lld): (Option<&'a bald_script_sections::Sections>, bool),

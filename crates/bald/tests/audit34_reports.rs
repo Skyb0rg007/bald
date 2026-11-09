@@ -499,14 +499,19 @@ fn lld_why_live_names_a_root_inside_a_reference_cycle() {
 /// thunks are not among them.
 #[test]
 fn maps_list_range_extension_thunks() {
-    if !have("aarch64-linux-gnu-as") {
-        eprintln!("skipping: no aarch64-linux-gnu-as");
+    let mut assembler = if have("aarch64-linux-gnu-as") {
+        Command::new("aarch64-linux-gnu-as")
+    } else if have("llvm-mc") {
+        let mut command = Command::new("llvm-mc");
+        command.args(["-triple=aarch64-unknown-linux-gnu", "-filetype=obj"]);
+        command
+    } else {
+        eprintln!("skipping: no AArch64 assembler");
         return;
-    }
+    };
     let case = Case::new();
     case.write("th.s", ".section .text.a,\"ax\"\n.globl _start\n_start: bl far\nret\n.section .text.far,\"ax\"\n.globl far\nfar: ret\n");
-    let out =
-        Command::new("aarch64-linux-gnu-as").args(["th.s", "-o", "th.o"]).current_dir(&case.dir).output().unwrap();
+    let out = assembler.args(["th.s", "-o", "th.o"]).current_dir(&case.dir).output().unwrap();
     assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
     case.write("th.ld", "SECTIONS { .text.a 0x10000 : { *(.text.a) } .text.far 0x20000000 : { *(.text.far) } }\n");
     case.ok("ld", &["-T", "th.ld", "-o", "g.out", "th.o", "-Map", "g.map"]);
