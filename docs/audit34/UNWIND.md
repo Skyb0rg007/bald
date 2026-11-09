@@ -1,0 +1,16 @@
+# Audit 34 — UNWIND (unwind-table output)
+
+ELF `.eh_frame` / `.eh_frame_hdr` / `.sframe` output of both personalities,
+compared with GNU ld 2.42 (system) and 2.44 (cross build) and ld.lld 23.1.
+Tests: `crates/bald/tests/audit34_unwind.rs` (need the `bald` binary,
+`llvm-mc`, GNU `readelf`).
+
+| ID | Title | Severity | Location | Test | Status |
+|---|---|---|---|---|---|
+| A34-UNWIND-01 | GNU mode keeps zero-length FDEs (`pc_range` 0) in `.eh_frame`; GNU ld 2.42/2.44 remove them | wrong-output (low) | `crates/bald-eh-frame/src/lib.rs` `parse_records` | `audit34_unwind.rs::gnu_drops_zero_length_fdes` | failing |
+| A34-UNWIND-02 | GNU mode writes a datarel\|sdata8 `.eh_frame_hdr` table when an FDE is >2 GiB from the header; GNU ld fails ".eh_frame_hdr entry overflow" | wrong-output (accepts) | header table encoding choice (not personality-dependent) | `audit34_unwind.rs::gnu_refuses_eh_frame_hdr_entry_overflow` | failing |
+| A34-UNWIND-03 | GNU mode silently omits the header table for an unparseable `.eh_frame` (unknown augmentation, CIE version 2/4); GNU warns "error in x.o(.eh_frame); no .eh_frame_hdr table will be created" | missing diagnostic | `crates/bald-eh-frame/src/lib.rs` `collect_with_policy` (opaque path skips `plan`'s warning) | `audit34_unwind.rs::gnu_warns_when_eh_frame_cannot_be_parsed` | failing |
+| A34-UNWIND-04 | ld.lld mode rejects augmentation "zRX"; LLD 23 stops scanning at 'R' and links | rejection (low) | `crates/bald-eh-frame-read/src/augmentation.rs` `parse_cie_full` | `audit34_unwind.rs::lld_ignores_augmentation_after_r` | failing |
+| A34-UNWIND-05 | GNU mode accepts an absolute 4-byte FDE pc_begin (`R_X86_64_32`, encoding sdata4) in `-shared`/`-pie`, rewriting it PC-relative; GNU ld refuses the relocation | wrong-output (accepts) | `crates/bald-eh-frame/src/lib.rs` `parse_records` (`relative` for every absolute width) | `audit34_unwind.rs::gnu_refuses_absolute_32bit_fde_pointer_in_shared_object` | failing |
+| A34-UNWIND-06 | GNU mode accepts partially overlapping FDEs (only equal starts are refused); GNU ld fails ".eh_frame_hdr refers to overlapping FDEs" | wrong-output (accepts) | `crates/bald-layout-settle/src/unwind.rs` `count` | `audit34_unwind.rs::gnu_refuses_partially_overlapping_fdes` | failing |
+| A34-UNWIND-07 | ICF reuse cache carries fold decisions across personalities: after a GNU-mode link to the same output, an ld.lld-mode `--icf=all` folds LSDA sections LLD never folds (and the reverse loses GNU's fold) | wrong-output | `crates/bald-icf-reuse/src/proof.rs` `key` (no personality in the key; adding `context.relocations.binding.lld` should fix it) | `audit34_unwind.rs::icf_reuse_does_not_carry_folds_across_personalities` | failing |
