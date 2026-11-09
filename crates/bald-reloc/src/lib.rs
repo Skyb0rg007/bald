@@ -708,6 +708,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
     layout: RelrLayout<'_, '_>,
     tags: &bald_aarch64_memtag::relocations::Tags,
 ) -> Result<Vec<u64>> {
+    let address_mask = if unaligned_dynamic_word(layout.arch, layout.lld, 1, 1) { layout.word - 1 } else { 1 };
     let per_file = files
         .par_iter()
         .enumerate()
@@ -715,7 +716,14 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
             // Sparse objects keep the direct walk: grouping single-site
             // sections costs more than the metadata lookups it can save.
             if layout.abs64_sites[fi].len() <= obj.sections.len() {
-                return relr_sparse_addresses::<RELAXED, CAPPED, TAGGED>(fi, files, resolution, layout, tags);
+                return relr_sparse_addresses::<RELAXED, CAPPED, TAGGED>(
+                    fi,
+                    files,
+                    resolution,
+                    layout,
+                    tags,
+                    address_mask,
+                );
             }
             let mut addrs = Vec::new();
             // Sites are in section order. Resolve each section's metadata once,
@@ -745,8 +753,15 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
                     let rela = &relas.at(site.relocation().index());
                     let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
                     let address = base + legacy.as_ref().map_or(offset, |array| array.offset(offset));
-                    if relr_site::<TAGGED>(fi, files, resolution, layout, tags, rela, pack && offset & 1 == 0, address)
-                    {
+                    if relr_site::<TAGGED>(
+                        fi,
+                        files,
+                        resolution,
+                        layout,
+                        tags,
+                        rela,
+                        pack && offset & 1 == 0 && address & address_mask == 0,
+                    ) {
                         addrs.push(address);
                     }
                 }
@@ -759,7 +774,6 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
 // Whether one ABS64 site `offset` bytes into an input section aligned to
 // `align` becomes a RELR entry. Tagged globals keep their RELA records.
 #[inline(always)]
-#[expect(clippy::too_many_arguments)]
 fn relr_site<const TAGGED: bool>(
     fi: usize,
     files: &[FileRef],
@@ -768,15 +782,12 @@ fn relr_site<const TAGGED: bool>(
     tags: &bald_aarch64_memtag::relocations::Tags,
     rela: &bald_elf_abi::Rela,
     pack: bool,
-    address: u64,
 ) -> bool {
     let (rtype, target) =
         (rela.rtype(), InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())));
     (!TAGGED || tags.size(files, resolution, target).is_none())
         && relr_word_site(layout.arch, rtype)
         && pack
-        && relr_packable(1, address, layout.word)
-        && !unaligned_dynamic_word(layout.arch, layout.lld, 1, address)
         && base_relative_site(
             files[fi],
             resolution,
@@ -793,6 +804,7 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: 
     resolution: &Resolution,
     layout: RelrLayout<'_, '_>,
     tags: &bald_aarch64_memtag::relocations::Tags,
+    address_mask: u64,
 ) -> Result<Vec<u64>> {
     let obj = &files[fi];
     let mut addrs = Vec::new();
@@ -817,7 +829,15 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: 
             offset
         };
         let address = output.addr + pl.offset + offset;
-        if relr_site::<TAGGED>(fi, files, resolution, layout, tags, rela, pack && offset & 1 == 0, address) {
+        if relr_site::<TAGGED>(
+            fi,
+            files,
+            resolution,
+            layout,
+            tags,
+            rela,
+            pack && offset & 1 == 0 && address & address_mask == 0,
+        ) {
             addrs.push(address);
         }
     }
