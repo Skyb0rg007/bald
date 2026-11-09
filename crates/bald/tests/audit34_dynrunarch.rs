@@ -464,3 +464,68 @@ fn a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated() {
         );
     }
 }
+
+/// Severity: crash (panic). Category B.
+///
+/// Reference rule: GNU ld 2.44 links any valid input set; a linker must not
+/// abort on it. Here the input is a ppc64 ELFv1 (big-endian) object with
+/// 40,000 functions (`.opd` descriptors, so its `.rela.opd`/`.symtab`
+/// exceed 1 MiB) and an archive, as in GCC 13's own
+/// `gcc -shared big.o` (which adds `-lgcc`); GNU ld 2.44 links it every time.
+///
+/// Repro: `ld -shared big.o lib.a` (1,000 archive members). bald panics with
+/// `shrink_last: not the latest allocation` (crates/bald-arena-core) in
+/// nearly every link (one in four with 150 members, one in two for the GCC
+/// link), on any output. `bald_input_be64::transcode` (crates/bald-input-be64/src/lib.rs)
+/// allocates the little-endian image from the thread's arena, swaps it, runs
+/// `bald_input_ppc64_opd::prepare_for` and then hands the unused growth room
+/// back with `shrink_last`, assuming "nothing has been allocated from this
+/// thread's arena since `out`". But `swap_image` swaps sections of 1 MiB or
+/// more with rayon `par_chunks_mut` (crates/bald-elf-byteorder
+/// `swap_records`/`swap_words`), and a worker that waits there runs other
+/// queued input-parsing jobs (here: the archive members' transcodes) on the
+/// same thread, which allocate from the same arena. The test links up to 20
+/// times and fails on the first panic (a correct linker never panics; on
+/// a 4-core machine 19 of 20 links hit the race).
+#[test]
+fn a34_dynrunarch_05_big_endian_ppc64_transcode_survives_parallel_swap() {
+    if !have("llvm-mc") || !have("llvm-ar") {
+        eprintln!("skipping: llvm-mc/llvm-ar not found");
+        return;
+    }
+    let case = Case::new();
+    let mut big = String::from("\t.abiversion 1\n");
+    for i in 0..40_000 {
+        big.push_str(&format!(
+            "\t.section \".opd\",\"aw\"\n\t.p2align 3\n\t.globl f{i}\nf{i}:\n\t.quad .L.f{i},.TOC.@tocbase,0\n\
+             \t.text\n.L.f{i}:\n\tli 3,{}\n\tblr\n",
+            i % 97
+        ));
+    }
+    let big = case.asm("powerpc64-linux-gnu", "big", &big);
+    let mut member = String::from("\t.text\n");
+    for j in 0..60 {
+        member.push_str(&format!("\t.globl g{j}\ng{j}:\tblr\n"));
+    }
+    member.push_str("\t.data\n");
+    for j in 0..60 {
+        member.push_str(&format!("\t.quad g{j}\n"));
+    }
+    let member = case.asm("powerpc64-linux-gnu", "member", &member);
+    let mut ar = vec!["qcs".to_string(), "lib.a".to_string()];
+    ar.extend(std::iter::repeat_n(member, 1000));
+    let ar: Vec<&str> = ar.iter().map(String::as_str).collect();
+    case.tool("llvm-ar", &ar);
+    for attempt in 0..20 {
+        let out = format!("out{attempt}.so");
+        let run = case.run("ld", &["-shared", "-o", &out, &big, "lib.a"]);
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            !stderr.contains("panicked"),
+            "attempt {attempt}: bald panicked transcoding the big-endian ppc64 inputs \
+             (GNU ld 2.44 links them):\n{}",
+            stderr.lines().take(4).collect::<Vec<_>>().join("\n")
+        );
+        assert!(run.status.success(), "attempt {attempt}: {stderr}");
+    }
+}
