@@ -541,3 +541,62 @@ fn lld_build_id_merged_with_progbits_makes_progbits() {
     assert!(rodata.contains("PROGBITS"), "LLD's .rodata is PROGBITS: {rodata}");
     assert!(!case.segment_types("b.so").iter().any(|t| t == "NOTE"), "LLD writes no PT_NOTE");
 }
+
+/// Severity: wrong-output (pointers in the PIE are never relocated).
+/// Rule (ld.lld 23): with `-z pack-relative-relocs`, a discarded `.relr.dyn`
+/// is not live, so relative relocations are written to `.rela.dyn` as
+/// R_X86_64_RELATIVE instead (`RelrSection` only takes them while alive).
+/// Repro: `ld.lld -pie -z pack-relative-relocs rl.o -T rl.ld` with rl.o's
+/// `.data` holding two `.quad _start`, rl.ld = `SECTIONS { . =
+/// SIZEOF_HEADERS; /DISCARD/ : { *(.relr.dyn) } .text : { *(.text) } .data :
+/// { *(.data) } .dynamic : { *(.dynamic) } }`: LLD writes 2 RELATIVE records
+/// (DT_RELA/DT_RELACOUNT 2); bald writes no relocation at all and no DT_RELR.
+/// Offender: ld.lld-mode RELR routing when `.relr.dyn` is discarded.
+#[test]
+fn lld_discarded_relr_falls_back_to_rela() {
+    let case = Case::new();
+    case.assemble("rl.o", ".text\n.globl _start\n_start: ret\n.data\n.quad _start\n.quad _start\n");
+    case.write(
+        "rl.ld",
+        "SECTIONS { . = SIZEOF_HEADERS; /DISCARD/ : { *(.relr.dyn) } .text : { *(.text) } .data : { *(.data) } .dynamic : { *(.dynamic) } }\n",
+    );
+    case.link("ld.lld", &["-pie", "-z", "pack-relative-relocs", "rl.o", "-T", "rl.ld", "-o", "out"]);
+    let relative = case.reloc_types("out").iter().filter(|t| *t == "R_X86_64_RELATIVE").count();
+    assert_eq!(relative, 2, "LLD writes the relative relocations as RELA");
+}
+
+/// Severity: internal error (rejects-valid) / wrong-output (low).
+/// Rule (GNU ld 2.44): `/DISCARD/ : { *(.relr.dyn) }` under `-z
+/// pack-relative-relocs` drops the packed table and BFD emits the relative
+/// relocations as R_X86_64_RELATIVE in `.rela.dyn` (no DT_RELR).
+/// Repro: `ld -pie -z pack-relative-relocs rx.o libfl.so -T rx.ld` with
+/// rx.o loading `main@GOTPCREL` and `__libc_start_main@GOTPCREL` and holding
+/// `.quad main` in `.data.rel.ro.local`, rx.ld's `/DISCARD/ : { *(.relr.dyn)
+/// }` and `.rela.dyn : { *(.rela.data.rel.ro .rela.data.rel.ro.*)
+/// *(.rela.got) }`: GNU links (RELATIVE + GLOB_DAT); bald fails
+/// "error[internal-invariant]: relative prefix writer ended at 0x18,
+/// expected 0x0" (GNU's own default script plus the discard gives the same,
+/// or "relative relocations overrun .rela.dyn"). Without script-selected
+/// `.rela.*` pieces bald ignores the discard and keeps `.relr.dyn`/DT_RELR.
+/// Offender: GNU-mode RELR routing for a discarded `.relr.dyn`
+/// (bald_layout_dyn_claims relative-prefix writer).
+#[test]
+fn gnu_discarded_relr_falls_back_to_rela() {
+    let case = Case::new();
+    case.assemble(
+        "fl.o",
+        ".text\n.globl __libc_start_main\n.type __libc_start_main,@function\n__libc_start_main: ret\n",
+    );
+    case.link("ld", &["-shared", "fl.o", "-o", "libfl.so"]);
+    case.assemble(
+        "rx.o",
+        ".text\n.globl _start\n_start: mov main@GOTPCREL(%rip),%rdi\n call *__libc_start_main@GOTPCREL(%rip)\n.globl main\nmain: ret\n.section .data.rel.ro.local,\"aw\"\n.quad main\n",
+    );
+    case.write(
+        "rx.ld",
+        "SECTIONS { . = SIZEOF_HEADERS; /DISCARD/ : { *(.relr.dyn) } .rela.dyn : { *(.rela.data.rel.ro .rela.data.rel.ro.*) *(.rela.got) } .text : { *(.text) } .data.rel.ro : { *(.data.rel.ro*) } .got : { *(.got) } .dynamic : { *(.dynamic) } }\n",
+    );
+    case.link("ld", &["-pie", "-z", "pack-relative-relocs", "rx.o", "./libfl.so", "-T", "rx.ld", "-o", "out"]);
+    assert!(case.reloc_types("out").iter().any(|t| t == "R_X86_64_RELATIVE"), "GNU writes RELATIVE in .rela.dyn");
+    assert!(!case.tool("readelf", &["-dW", "out"]).contains("(RELR)"), "GNU writes no DT_RELR");
+}
