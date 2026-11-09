@@ -429,3 +429,30 @@ fn phdrs_and_sections_may_come_from_separate_scripts() {
         }
     }
 }
+
+/// Severity: wrong-output.
+/// Rule (GNU ld 2.44): a positional `SECTIONS` description whose name the
+/// default script already has (`.text : { *(.mytext) }`) is a second output
+/// section of that name, laid out where the positional statements stand:
+/// after the whole default script, at its final location counter (here
+/// 0x405008, past `.bss` and the `.lrodata`/`.ldata` page steps), with a
+/// PT_LOAD of its own. bald places it straight after `.data` (0x403002, in
+/// the data LOAD); a new name (`.other : { *(.mytext) }`) does land at
+/// 0x405008.
+/// Repro: `ld a.o p.ld` with p.ld = `SECTIONS { .text : { *(.mytext) } }`.
+/// Offender: positional layout over the built-in script (redescribed
+/// built-in names).
+#[test]
+fn gnu_positional_redescribed_name_follows_the_default_script() {
+    let case = Case::new();
+    case.assemble(
+        "a.o",
+        ".globl _start\n.text\n_start: ret\n.section .mytext,\"ax\"\n.globl my\nmy: nop\n\
+         .section .myro,\"a\"\n.byte 1\n.data\n.byte 2\n",
+    );
+    case.write("p.ld", "SECTIONS { .text : { *(.mytext) } }\n");
+    case.link("ld", &["a.o", "p.ld", "-o", "out"]);
+    let texts: Vec<_> = case.sections("out").into_iter().filter(|(name, ..)| name == ".text").collect();
+    assert_eq!(texts.len(), 2, "{:?}", case.sections("out"));
+    assert_eq!((texts[1].1, texts[1].2), (0x405008, 1), "{:?}", case.sections("out"));
+}
