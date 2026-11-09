@@ -63,7 +63,7 @@ pub struct BinInputs<'a, 'link> {
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub cache: bald_input_cache_state::CacheRecorder<'link>,
     pub files: &'a [FileRef<'link>],
-    pub dsos: &'a [bald_input_types::SharedObject<'link>],
+    pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub resolution: &'a Resolution<'link>,
     pub folds: &'a [bald_input_types::SectionFold],
     pub core_options: bald_layout_bin_types::options::BinOptions<'a>,

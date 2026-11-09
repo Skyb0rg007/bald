@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
 bald-gc-edges = { path = "../bald-gc-edges" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
