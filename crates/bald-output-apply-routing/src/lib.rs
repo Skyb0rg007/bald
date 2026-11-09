@@ -102,6 +102,9 @@ pub fn plt_address(
     let global = *resolution.file_globals[job.section.file().index()].get(index)?;
     Some(layout.dynamic.as_ref()?.plt_addr(layout.outsecs, global)? as i64)
 }
+/// A validated i386 TLS call and its executable or shared-IE rewrite.
+pub type I386TlsRelaxation = (bald_i386_tls::Call, Option<(i32, bool)>, bool);
+
 #[cold]
 pub fn i386_relaxed_tls(
     obj: &ObjectFile<'_>,
@@ -111,7 +114,7 @@ pub fn i386_relaxed_tls(
     relas: &Relocations<'_>,
     index: usize,
     src: &[u8],
-) -> anyhow::Result<Option<(bald_i386_tls::Call, Option<(i32, bool)>, bool)>> {
+) -> anyhow::Result<Option<I386TlsRelaxation>> {
     let rela = &relas.at(index);
     let Some(call) = bald_i386_tls::relaxable(src, relas, index, |symbol| {
         obj.symbols.get(symbol as usize).is_some_and(|symbol| {

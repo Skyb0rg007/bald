@@ -535,7 +535,12 @@ fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela, files: &[
                     && match cx.common.resolution.globals[global.index()].def {
                         Definition::Absolute { .. } => true,
                         Definition::Section(origin) => files[origin.file.index()].symbols[origin.sym.index()].is_abs(),
-                        _ => false,
+                        Definition::Common { .. }
+                        | Definition::LinkerDefined
+                        | Definition::WeakUndef
+                        | Definition::DeferredUndef
+                        | Definition::Dynamic { .. }
+                        | Definition::DiscardedCommon { .. } => false,
                     });
         (absolute, flags & GF_DYNAMIC != 0 || gnu_ifunc_direct(cx, rela, files))
     } else {

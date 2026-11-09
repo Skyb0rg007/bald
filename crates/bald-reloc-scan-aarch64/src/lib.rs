@@ -39,6 +39,10 @@ use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan
 use rustc_hash::FxHashSet;
 use std::cell::Cell;
 
+/// GOT and TLS decisions established before scanning an input file.
+pub type Relaxation<'a> =
+    (bool, Option<&'a FxHashSet<GotTarget>>, Option<&'a FxHashSet<GotTarget>>, Option<(&'a FxHashSet<GotTarget>, u64)>);
+
 /// Scan one file's allocated relocations. `pie` matters only to refuse
 /// references no dynamic relocation can fix up. `relax` turns GOT-load
 /// relaxation on (no `--no-relax`); `far_got` names the targets an earlier
@@ -47,12 +51,7 @@ use std::cell::Cell;
 pub fn scan_file_aarch64(
     context: &ScanInputs<'_>,
     (pie, lld, memtag, no_dynamic_linker): (bool, bool, bool, bool),
-    (relax, far_got, initial_exec, tls_ie): (
-        bool,
-        Option<&FxHashSet<GotTarget>>,
-        Option<&FxHashSet<GotTarget>>,
-        Option<(&FxHashSet<GotTarget>, u64)>,
-    ),
+    (relax, far_got, initial_exec, tls_ie): Relaxation<'_>,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],

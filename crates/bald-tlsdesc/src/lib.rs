@@ -108,7 +108,7 @@ pub fn write_code(
         let count = 8;
         let bytes =
             out.get_mut(at..at + count * 4).ok_or_else(|| anyhow::anyhow!("TLS resolver PLT exceeds output"))?;
-        for word in bytes.chunks_exact_mut(4) {
+        for word in bytes.as_chunks_mut::<4>().0 {
             word.copy_from_slice(&0xd503201fu32.to_le_bytes());
         }
         let mut index = 0;
@@ -125,13 +125,13 @@ pub fn write_code(
             0x91000063 | (((got.addr & 0xfff) as u32) << 10),
             0xd61f0040,
         ];
-        for (word, bytes) in words.iter().zip(bytes[index * 4..].chunks_exact_mut(4)) {
+        for (word, bytes) in words.iter().zip(bytes[index * 4..].as_chunks_mut::<4>().0) {
             bytes.copy_from_slice(&word.to_le_bytes());
         }
     } else if arch.is_arm() {
         let words = [0xe52d2004u32, 0xe59f200c, 0xe59f100c, 0xe79f2002, 0xe081100f, 0xe12fff12];
         let bytes = out.get_mut(at..at + 32).ok_or_else(|| anyhow::anyhow!("TLS resolver PLT exceeds output"))?;
-        for (word, bytes) in words.iter().zip(bytes.chunks_exact_mut(4)) {
+        for (word, bytes) in words.iter().zip(bytes.as_chunks_mut::<4>().0) {
             bytes.copy_from_slice(&word.to_le_bytes());
         }
         let first = resolver.wrapping_sub(address + 20) as u32;

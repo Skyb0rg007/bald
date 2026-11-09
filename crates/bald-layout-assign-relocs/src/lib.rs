@@ -62,7 +62,7 @@ pub struct EmitRelocOutput<'link> {
 
 pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutput<'link>> {
     let EmitRelocInputs {
-        storage,
+        storage: _,
         files,
         resolution,
         deletions,
