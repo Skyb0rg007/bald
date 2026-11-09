@@ -4,6 +4,12 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
         "--vs-diagnostics" | "--split-stack-adjust-size" | "--xosegment" => Ok(true),
         // Bald's existing default.
         "--no-xosegment" | "--s390-pgste" => Ok(true),
+        // GNU m68k's GOT schemes: `target` is `single` on m68k-linux, the
+        // one GOT bald builds.
+        "--got=single" | "--got=target" => Ok(true),
+        s if s.starts_with("--got=") => {
+            bail!("{s} is not implemented: bald builds a single GOT addressed from its start (--got=single)")
+        }
         s if s.starts_with("--randomize-section-padding") => {
             bail!("{s} is not implemented: randomized section padding changes input-section layout")
         }
