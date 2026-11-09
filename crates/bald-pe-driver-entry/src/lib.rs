@@ -96,3 +96,25 @@ pub fn main_definitions(
     }
     found
 }
+
+/// LLD's ambiguity diagnostics after selecting the final application mains.
+pub fn warn_ambiguous_mains(mains: [bool; 4], infer: bool, default_entry: bool, gui: bool, warnings: &mut Vec<String>) {
+    let [main, wmain, win_main, w_win_main] = mains;
+    if infer && (main || wmain) && (win_main || w_win_main) {
+        warnings.push(format!(
+            "found {} and {}; defaulting to /subsystem:console",
+            if main { "main" } else { "wmain" },
+            if win_main { "WinMain" } else { "wWinMain" }
+        ));
+    }
+    if default_entry && if gui { win_main && w_win_main } else { main && wmain } {
+        warnings.push(
+            if gui {
+                "found both wWinMain and WinMain; using latter"
+            } else {
+                "found both wmain and main; using latter"
+            }
+            .to_owned(),
+        );
+    }
+}

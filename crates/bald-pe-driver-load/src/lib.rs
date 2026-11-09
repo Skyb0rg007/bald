@@ -869,6 +869,17 @@ pub fn load<'link>(
     } else {
         None
     };
+    if pe_args.lld_link && !dll && !pe_args.no_entry {
+        let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix);
+        let configured = settings.subsystem(pe_args.subsystem.as_deref());
+        bald_pe_driver_entry::warn_ambiguous_mains(
+            mains,
+            configured.is_none(),
+            defaulted_entry,
+            is_gui_subsystem(configured) || subsystem == Some(SUBSYSTEM_GUI),
+            &mut warnings,
+        );
+    }
     let auto_export_exclusions = if (dll || pe_args.export_all_symbols) && (pe_args.lld_link || request.ld_lld) {
         extraction_cache.names.iter().filter_map(|(_, name)| name.strip_prefix(b"__imp_").map(<[u8]>::to_vec)).collect()
     } else {
