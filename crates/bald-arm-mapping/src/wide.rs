@@ -77,10 +77,12 @@ pub(super) fn symbols<'link>(
                 let page = (target & !0xfff).wrapping_sub(address & !0xfff) as i64 >> 12;
                 let pad = veneer.target & 1 != 0;
                 let far = !pad && !(-(1 << 20)..(1 << 20)).contains(&page);
-                let xo = far && outsecs[section].flags & 0x2000_0000 != 0;
-                let pic = layout.image.pie || layout.dynamic.shared;
-                let literal = far && !xo;
-                let data = 16 + (address & 4);
+                let purecode = outsecs[section].flags & 0x2000_0000 != 0;
+                let xo = far && purecode;
+                let pic = layout.image.pie || layout.dynamic.shared || layout.target.arm.pic_veneer;
+                let absolute = layout.target.lld && !pad && !pic && !purecode;
+                let literal = (far || absolute) && !xo;
+                let data = if absolute { 8 } else { 16 + (address & 4) };
                 let size = if xo {
                     bald_aarch64_encoding::thunk::xo_size(pic)
                 } else if literal {
@@ -94,6 +96,8 @@ pub(super) fn symbols<'link>(
                     "__AArch64BTIThunk_"
                 } else if xo {
                     if pic { "__AArch64LongThunk_" } else { "__AArch64AbsXOLongThunk_" }
+                } else if absolute {
+                    "__AArch64AbsLongThunk_"
                 } else if literal {
                     "__AArch64LongThunk_"
                 } else {

@@ -116,6 +116,7 @@ fn script_patterns_skip_exact_stub_extents_without_restarting_the_phase() {
         let veneers = [Veneer::new(0x1044, target), Veneer::new(0x1010, target), Veneer::new(0x1040, target)];
         let patches = [Patch { site: 0x1000, stub: 0x1070, adr: false, kind: PatchKind::V4bx, section: 0 }];
         let layout = VeneerLayout {
+            absolute_thunks: false,
             pic: false,
             ppc64_toc: 0x8000,
             ppc64_power10_stubs: true,
