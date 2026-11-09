@@ -830,3 +830,32 @@ fn gnu_pe_crt_tables_stay_in_rdata_as_in_binutils_2_44() {
         .collect();
     assert!(!names.iter().any(|name| name == ".CRT"), "binutils 2.44 builds .CRT inside .rdata: {names:?}");
 }
+
+/// Severity: wrong-output (script symbol value).
+///
+/// Regression introduced on main after bfe02468b3 (2026-11-08 18:09 UTC,
+/// whose full suite rerun `scripts/results/full-validation-rerun-2026-11-08`
+/// lists no failure of
+/// `crates/bald/tests/elf_gnu_open.rs::defined_reads_definitions_preceding_script_overrides`,
+/// which now fails) by one of the DEFINED-observation repairs since then:
+/// f2238889ba (`bald-layout-script-state` `defined`), 420ece43ab and
+/// 2701b09fde (`bald-elf-provide-facts/src/defined.rs` `record`). GNU ld
+/// 2.42/2.44 evaluate `DEFINED(common)` for an object's COMMON symbol as
+/// true even when a later script statement assigns the name (`p =
+/// DEFINED(common); common = 1;` gives `p` = 1), as they do for an
+/// ordinary or weak object definition (both still 1 in bald). bald's GNU
+/// mode now gives 0 for the COMMON (only when the later assignment
+/// exists). Repro: `.comm common,8,8`; script `p = DEFINED(common); common
+/// = 1;`; `ld -T s.t a.o`: GNU `p` = 1, bald 0.
+#[test]
+fn defined_sees_an_object_common_before_a_later_script_assignment() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm("x86_64-linux-gnu", "c", ".text\n.globl _start\n_start: nop\n.comm common,8,8\n");
+    std::fs::write(case.path("s.t"), "p = DEFINED(common); common = 1;\n").unwrap();
+    case.ld(&["-T", "s.t", &obj, "-o", "out"]);
+    let p = case.symbol("out", "-s", "p").expect("p is defined");
+    assert_eq!(u64::from_str_radix(&p[1], 16).unwrap(), 1, "GNU ld: DEFINED(common) is 1: {p:?}");
+}
