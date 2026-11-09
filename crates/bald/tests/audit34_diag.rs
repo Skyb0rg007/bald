@@ -377,3 +377,46 @@ fn lld_noinhibit_exec_writes_the_output_through_an_undefined_version_script_symb
     std::fs::write(dir.join("v.map"), "V1 { global: f; nothere; local: *; };\n").unwrap();
     assert_links(&dir, "ld.lld", &["-shared", "f.o", "--version-script", "v.map", "--noinhibit-exec", "-o", "out"]);
 }
+
+/// Severity: acceptance under `--fatal-warnings` / missing warning (GNU mode).
+/// Reference: GNU ld 2.42 `--warn-common` also reports a COMMON meeting a
+/// shared library's definition: "libd8.so: warning: definition of `x'
+/// overriding common from c2.o" (common first) and "c2.o: warning: common
+/// of `x' overridden by definition from libd8.so" (library first). bald
+/// considers only object (section) definitions and says nothing.
+/// Repro: `ld -shared d8.o -o libd8.so; ld s.o c2.o ./libd8.so --warn-common --fatal-warnings -o y` → GNU rc 1; bald rc 0.
+/// Offending code: `crates/bald-elf-common-policy/src/warnings.rs` `warn_common` (only `Definition::Section`
+/// winners and multiple commons; DSO definitions are never looked at).
+#[test]
+fn gnu_warn_common_reports_a_common_meeting_a_shared_definition() {
+    let dir = scratch("warn-common-dso");
+    assemble(&dir, "s", START_STACK);
+    assemble(&dir, "c2", ".comm x,16,8\n");
+    assemble(&dir, "d8", ".globl x\n.data\n.p2align 3\nx: .quad 1\n.size x,8\n.type x,@object\n");
+    linked_library(&dir, "d8.o", "libd8.so");
+    assert_fails(&dir, "ld", &["s.o", "c2.o", "./libd8.so", "--warn-common", "--fatal-warnings", "-o", "out"]);
+    assert_fails(&dir, "ld", &["s.o", "./libd8.so", "c2.o", "--warn-common", "--fatal-warnings", "-o", "out"]);
+}
+
+fn linked_library(dir: &Path, object: &str, library: &str) {
+    let out = link(dir, "ld", &["-shared", object, "-o", library]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Severity: acceptance under `--fatal-warnings` / missing warning (ld.lld mode).
+/// Reference: LLD 23 (`Symbol::shouldReplace`) warns "common x is
+/// overridden" under `--warn-common` whenever a definition meets an
+/// existing COMMON, even a weak one that then loses to the common. bald as
+/// ld.lld warns only when the definition wins. (GNU ld is silent here;
+/// GNU mode is right.)
+/// Repro: c2.o `.comm x,16,8`, wk.o `.weak x` defined in `.data`;
+/// `ld.lld s.o c2.o wk.o --warn-common --fatal-warnings -o y` → LLD rc 1; bald rc 0.
+/// Offending code: `crates/bald-elf-common-policy/src/warnings.rs` `warn_common` (keys on the final definition kind).
+#[test]
+fn lld_warn_common_reports_a_weak_definition_meeting_a_common() {
+    let dir = scratch("lld-warn-common-weak");
+    assemble(&dir, "s", START_STACK);
+    assemble(&dir, "c2", ".comm x,16,8\n");
+    assemble(&dir, "wk", ".weak x\n.data\n.p2align 3\nx: .quad 1\n.size x,8\n.type x,@object\n");
+    assert_fails(&dir, "ld.lld", &["s.o", "c2.o", "wk.o", "--warn-common", "--fatal-warnings", "-o", "out"]);
+}
