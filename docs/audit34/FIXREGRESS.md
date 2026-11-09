@@ -9,8 +9,9 @@ passed before and fails now, with the reference still agreeing with the
 test, is a regression. Tests: `crates/bald/tests/audit34_fixregress.rs`.
 
 Repair checkpoint (2026-11-09): the settled integrated debug run passes all
-20 methods (no filtered or ignored methods). Findings 01–15 inherit main's repairs or the companion COMMON
-extraction repair; 16–18 are repaired here; 19 uses the companion version-class
+20 methods (no filtered or ignored methods). Findings 01–15 inherit main's repairs;
+11/12 additionally retain their behavior across incoming TLS and NOBITS changes.
+Findings 16–18 are repaired here; 19 uses the version-class
 invalidation repair. Finding 20 now captures imported IFUNC insertion order
 lazily and checks the provider's original type (the import type is normalized
 to FUNC). DSO source lookup uses one shared name index, avoiding a quadratic

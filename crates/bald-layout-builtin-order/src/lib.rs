@@ -36,7 +36,7 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
     }
     let gnu_nobits_orphan = !lld
         && nobits
-        && s.flags & (SHF_ALLOC | SHF_WRITE | SHF_TLS) == SHF_ALLOC
+        && s.flags & (SHF_ALLOC | SHF_TLS) == SHF_ALLOC
         && !bald_layout_default_names::named_by_default_script(&s.name);
     let rank = if gnu_nobits_orphan {
         40
@@ -51,8 +51,8 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
         u32::from(s.rank)
     };
     let tie = if gnu_nobits_orphan {
-        // GNU anchors non-loaded orphans after the default .bss statement,
-        // independent of which input first introduced either section.
+        // GNU anchors all non-TLS NOBITS orphans after default .bss, then
+        // preserves encounter order across read-only and writable orphans.
         1
     } else if !lld && rank == 27 {
         match s.name.as_ref() {

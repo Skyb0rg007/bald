@@ -534,8 +534,10 @@ pub fn build_dynamic_shape(
             !opts.output.lld && dyn_info.is_some() && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
         )
     };
+    // LLD can discard an empty TLS-only .got while its named GOT base
+    // still requires the independent reserved .got.plt words.
     if dyn_info.is_none()
-        && got_sec.is_some()
+        && (got_sec.is_some() || opts.output.lld && access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
         && (!opts.output.lld && opts.output.arch.is_riscv()
             || !opts.output.lld && opts.script.is_some()
             || access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
