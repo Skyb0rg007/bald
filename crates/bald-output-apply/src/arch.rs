@@ -127,10 +127,9 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         && addend == 0
         && let Some(target) =
             bald_reloc::irelative_site(obj, resolution, (layout.global_flags, Some(layout.iplt)), target_id)
+        && let Some(slot) = layout.iplt.slots.get(&target)
     {
-        if let Some(slot) = layout.iplt.slots.get(&target) {
-            s = *layout.iplt_resolvers.get(slot.index()).ok_or_else(|| err_ctx("IFUNC word has no resolver"))? as i64;
-        }
+        s = *layout.iplt_resolvers.get(slot.index()).ok_or_else(|| err_ctx("IFUNC word has no resolver"))? as i64;
     }
     let undef_weak = s == 0 && global.is_some_and(|global| resolution.globals[global.index()].is_unbound_weak());
     if layout.lld && undef_weak {
