@@ -2,7 +2,7 @@
 //! the ones GNU ld 2.42 (`i686-w64-mingw32-ld`) writes.
 
 use bald_coff_types::IMAGE_FILE_MACHINE_I386;
-use bald_pe_implib::{gnu_import_library, GnuExtras};
+use bald_pe_implib::{GnuExtras, gnu_import_library};
 use bald_pe_write_types::ExportSymbol;
 
 fn symbol(name: &str, symbol: &str) -> ExportSymbol {

@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::io::Write;
 mod compat;
 mod descriptor;
+pub mod image_def;
 use bald_pe_implib_names::lld_link_import_symbol;
 use bald_pe_implib_names::renames;
 
@@ -37,10 +38,10 @@ pub fn definition_file(dll_name: Option<&[u8]>, exports: &[ExportSymbol], intern
     }
     out.push_str("EXPORTS\n");
     for symbol in exports {
-        out.push_str("  ");
+        out.push_str(if internal.is_some() { "    " } else { "  " });
         out.push_str(&symbol.name);
         if let Some(forwarder) = &symbol.forwarder {
-            out.push(b'=');
+            out.push_str(if internal.is_some() { " = " } else { "=" });
             out.push_str(forwarder);
         } else if let Some(c_name) = internal_name(symbol, internal)
             && c_name != symbol.name
@@ -49,13 +50,19 @@ pub fn definition_file(dll_name: Option<&[u8]>, exports: &[ExportSymbol], intern
             out.push_str(c_name);
         }
         write!(out, " @{}", symbol.ordinal).expect("writing to a String cannot fail");
+        if internal.is_some() && symbol.private {
+            out.push_str(" PRIVATE");
+        }
+        if internal.is_some() && symbol.is_constant {
+            out.push_str(" CONSTANT");
+        }
         if symbol.noname {
             out.push_str(" NONAME");
         }
         if symbol.is_data {
             out.push_str(" DATA");
         }
-        if symbol.private {
+        if internal.is_none() && symbol.private {
             out.push_str(" PRIVATE");
         }
         out.push(b'\n');
@@ -114,11 +121,11 @@ fn definition_capacity(dll: Option<&[u8]>, exports: &[ExportSymbol], internal: O
         add(name.len());
     }
     for symbol in exports {
-        add(5); // indentation, space-at and newline
+        add(if internal.is_some() { 7 } else { 5 }); // indentation, space-at and newline
         add(symbol.name.len());
         add(symbol.ordinal.checked_ilog10().map_or(1, |n| n as usize + 1));
         if let Some(forwarder) = &symbol.forwarder {
-            add(1);
+            add(if internal.is_some() { 3 } else { 1 });
             add(forwarder.len());
         } else if let Some(local) = internal_name(symbol, internal)
             && local != symbol.name
@@ -126,6 +133,7 @@ fn definition_capacity(dll: Option<&[u8]>, exports: &[ExportSymbol], internal: O
             add(3);
             add(local.len());
         }
+        add(usize::from(internal.is_some() && symbol.is_constant) * 9);
         add(usize::from(symbol.noname) * 7 + usize::from(symbol.is_data) * 5 + usize::from(symbol.private) * 8);
     }
     size
@@ -434,13 +442,13 @@ mod tests {
         let exports = [export("Add", "_Add@8"), export("Fmul", "@Fmul@8"), export("plain", "_plain")];
         assert_eq!(
             String::from_utf8(definition_file(None, &exports, Some(true))).unwrap(),
-            "EXPORTS\n  Add = Add@8 @1\n  Fmul = @Fmul@8 @1\n  plain @1\n"
+            "EXPORTS\n    Add = Add@8 @1\n    Fmul = @Fmul@8 @1\n    plain @1\n"
         );
         assert_eq!(String::from_utf8(definition_file(None, &exports[2..], None)).unwrap(), "EXPORTS\n  plain @1\n");
         let x64 = [export("alias1", "f2"), export("f1", "f1")];
         assert_eq!(
             String::from_utf8(definition_file(None, &x64, Some(false))).unwrap(),
-            "EXPORTS\n  alias1 = f2 @1\n  f1 @1\n"
+            "EXPORTS\n    alias1 = f2 @1\n    f1 @1\n"
         );
     }
 

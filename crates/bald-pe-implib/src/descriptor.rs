@@ -34,6 +34,14 @@ type Symbol<'a> = (&'a [u8], i16, u8);
 pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     // llvm's sys::path::stem: `nd.dll` is `nd`.
     let library = dll_name.rfind_byte(b'.').map_or(dll_name, |at| &dll_name[..at]);
+    let mut gnu_library = Vec::new();
+    if gnu && machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+        gnu_library.push(b'_');
+    }
+    if gnu {
+        gnu_library.extend(dll_name.iter().map(|&c| if c.is_ascii_alphanumeric() { c } else { b'_' }));
+    }
+    let library = if gnu { gnu_library.as_slice() } else { library };
     let descriptor = descriptor_name(library, gnu);
     let null_descriptor = if gnu { b"_head_bald_null_iname".to_vec() } else { b"__NULL_IMPORT_DESCRIPTOR".to_vec() };
     let null_thunk = if gnu {
@@ -196,6 +204,9 @@ pub(crate) fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'
             strings.extend_from_slice(name);
             strings.push(0);
         }
+        if name.starts_with(b"__nm_") {
+            record[8..12].copy_from_slice(&2u32.to_le_bytes());
+        }
         record[12..14].copy_from_slice(&section.to_le_bytes());
         record[16] = class;
         out.extend_from_slice(&record);
@@ -215,9 +226,5 @@ pub(crate) fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'
 }
 
 pub(crate) fn descriptor_name(library: &[u8], gnu: bool) -> Vec<u8> {
-    bstr::concat([
-        if gnu { b"_head_".as_slice() } else { b"__IMPORT_DESCRIPTOR_".as_slice() },
-        library,
-        if gnu { b"_iname".as_slice() } else { b"".as_slice() },
-    ])
+    bstr::concat([if gnu { b"_head_".as_slice() } else { b"__IMPORT_DESCRIPTOR_".as_slice() }, library])
 }

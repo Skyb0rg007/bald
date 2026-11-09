@@ -1,4 +1,4 @@
-//! Frozen definition writers from main da95c85fd.
+//! Independent text writers; GNU formatting follows the audit34 PEGNU16 oracle.
 use bald_pe_write_types::ExportSymbol;
 use bstr::ByteSlice;
 
@@ -6,10 +6,10 @@ pub fn definition_file(dll_name: Option<&str>, exports: &[ExportSymbol], interna
     let mut out = dll_name.map_or_else(String::new, |name| format!("LIBRARY {name}\n"));
     out.push_str("EXPORTS\n");
     for symbol in exports {
-        out.push_str("  ");
+        out.push_str(if internal.is_some() { "    " } else { "  " });
         out.push_str(&symbol.name.to_string());
         if let Some(forwarder) = &symbol.forwarder {
-            out.push('=');
+            out.push_str(if internal.is_some() { " = " } else { "=" });
             out.push_str(&forwarder.to_string());
         } else if let (Some(i386), Some(local)) = (internal, &symbol.symbol) {
             let c_name = match local.strip_prefix(b"_") {
@@ -22,13 +22,19 @@ pub fn definition_file(dll_name: Option<&str>, exports: &[ExportSymbol], interna
             }
         }
         out.push_str(&format!(" @{}", symbol.ordinal));
+        if internal.is_some() && symbol.private {
+            out.push_str(" PRIVATE");
+        }
+        if internal.is_some() && symbol.is_constant {
+            out.push_str(" CONSTANT");
+        }
         if symbol.noname {
             out.push_str(" NONAME");
         }
         if symbol.is_data {
             out.push_str(" DATA");
         }
-        if symbol.private {
+        if internal.is_none() && symbol.private {
             out.push_str(" PRIVATE");
         }
         out.push('\n');
