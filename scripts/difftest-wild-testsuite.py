@@ -40,7 +40,7 @@ BALD_WILD_UNDER_TEST: links that it would run in-process through libwild go
 through the `wild` binary instead (so through Bald), and the check that the
 output's .comment names Wild is skipped. linker-diff runs with the keys in
 scripts/results/wild-testsuite/diff-ignore.txt ignored: differences already
-recorded in CORRECTNESS-BACKLOG.md, or ones that are Bald's choice (its PLT
+recorded in ff79dcc5d:CORRECTNESS-BACKLOG.md, or ones that are Bald's choice (its PLT
 format, which linker-diff cannot parse, or its relaxations).
 
 --expect FILE fails the run only when a test listed in FILE stops passing

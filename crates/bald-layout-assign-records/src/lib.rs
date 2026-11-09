@@ -191,12 +191,16 @@ pub fn localize_script_records(
     files: &[bald_input_types::FileRef<'_>],
     resolution: &bald_resolve_types::Resolution<'_>,
     script: &bald_version_script::VersionScript,
+    cached_classes_current: bool,
 ) {
     use rayon::prelude::*;
     let globals = &resolution.globals;
     // Parse classified each defined global by its name; a definition in an
     // object without versioned names is spelled exactly as its global.
     let parsed = |index: usize, name: &[u8]| {
+        if !cached_classes_current {
+            return None;
+        }
         let Definition::Section(origin) = globals[index].def else {
             return None;
         };

@@ -243,7 +243,22 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
             ))
         })?;
         let aligned_size = checked_align_up(os.raw_size(), file_align, "section")?;
-        let total = if os.chars & IMAGE_SCN_CNT_CODE != 0 {
+        // LLD's getSizeOfInitializedData sums the raw size of every section
+        // flagged CNT_INITIALIZED_DATA (code sections included, flagless ones
+        // not); SizeOfCode is the `.text` section's raw size.
+        if !opts.gnu_ld && os.chars & IMAGE_SCN_CNT_INITIALIZED_DATA != 0 {
+            size_init = size_init
+                .checked_add(aligned_size)
+                .ok_or_else(|| invariant("PE aggregate section size overflows u64"))?;
+        }
+        let total = if !opts.gnu_ld {
+            (text_section == Some(index) && os.chars & IMAGE_SCN_CNT_CODE != 0).then(|| {
+                if base_of_code == 0 {
+                    base_of_code = os.rva;
+                }
+                &mut size_code
+            })
+        } else if os.chars & IMAGE_SCN_CNT_CODE != 0 {
             if opts.gnu_ld || text_section == Some(index) {
                 if base_of_code == 0 {
                     base_of_code = os.rva;

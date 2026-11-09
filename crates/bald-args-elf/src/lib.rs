@@ -939,6 +939,8 @@ pub struct ZFlags {
     pub common_page_size: Option<u64>,
     /// Reject links that require a COPY relocation.
     pub no_copy_reloc: bool,
+    /// The x86-only implicit COPY prohibition from indirect-extern-access.
+    pub indirect_extern_no_copy: bool,
     /// DT_FLAGS_1 bits asked for by name (`-z nodelete`, `-z interpose`, ...).
     pub dt_flags_1: u64,
     /// DT_GNU_FLAGS_1 bits (`-z unique`: DF_GNU_1_UNIQUE).

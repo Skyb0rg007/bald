@@ -516,14 +516,13 @@ pub fn build_dynamic_shape(
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
         || matches!(opts.script, Some(s) if !opts.output.lld || s.insert().is_none());
-    let got_sec = if !opts.output.lld
-        && bald_layout_dyn_got::tls_only_empty_got(
-            files,
-            &got,
-            access.get(),
-            (opts.output.arch, dyn_info.is_none()),
-            |fi, si| placements[fi][si].out_sec.output_section().is_some(),
-        )? {
+    let got_sec = if bald_layout_dyn_got::tls_only_empty_got(
+        files,
+        &got,
+        access.get(),
+        (opts.output.arch, dyn_info.is_none()),
+        |fi, si| placements[fi][si].out_sec.output_section().is_some(),
+    )? {
         None
     } else {
         configure_got_section(
@@ -535,8 +534,10 @@ pub fn build_dynamic_shape(
             !opts.output.lld && dyn_info.is_some() && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
         )
     };
+    // LLD can discard an empty TLS-only .got while its named GOT base
+    // still requires the independent reserved .got.plt words.
     if dyn_info.is_none()
-        && got_sec.is_some()
+        && (got_sec.is_some() || opts.output.lld && access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
         && (!opts.output.lld && opts.output.arch.is_riscv()
             || !opts.output.lld && opts.script.is_some()
             || access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())

@@ -149,6 +149,40 @@ fn static_tls_le_references_create_no_got() {
     assert!(!sections.contains(".got"), "GNU ld creates no GOT here:\n{sections}");
 }
 
+/// LLD retains its GOT alignment for an address load relaxed to LEA. This
+/// differs from TLS accesses that never need an address GOT entry.
+#[test]
+fn lld_relaxed_address_load_retains_empty_got_alignment() {
+    let case = Case::new(
+        ".text\n.globl _start\n_start: movq x@GOTPCREL(%rip), %rax\n\
+         .section .tdata,\"awT\",@progbits\n.long 5\n.data\nx: .quad 3\n",
+        "SECTIONS { . = 0x10000; .text : { *(.text) } .tdata : { *(.tdata) } .data : { *(.data) } }\n",
+    );
+    case.link("ld.lld", &[]);
+    assert_eq!(case.section_offset(".data"), 0x1010, "{}", case.readelf("-SW"));
+}
+
+/// i386's GOTOFF relocation uses the GOT base even without any GOT slots.
+#[test]
+fn i386_gotoff_retains_its_got_base() {
+    let case = Case::new(
+        ".text\n.globl _start\n_start: ret\n",
+        "SECTIONS { . = 0x10000; .text : { *(.text) } .data : { *(.data) } }\n",
+    );
+    std::fs::write(
+        case.dir.join("a.s"),
+        ".text\n.globl _start\n_start: movl x@GOTOFF(%ebx), %eax\n.data\nx: .long 3\n",
+    )
+    .unwrap();
+    let out = Command::new("as").args(["--32", "a.s", "-o", "a.o"]).current_dir(&case.dir).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    for linker in ["ld", "ld.lld"] {
+        case.link(linker, &[]);
+        let sections = case.readelf("-SW");
+        assert!(sections.contains(".got.plt"), "{linker} lost the referenced GOT base:\n{sections}");
+    }
+}
+
 /// Severity: wrong-output (low).
 /// Rule (ld.lld 23, `LinkerScript::addOrphanSections`): an OVERWRITE_SECTIONS
 /// description that no SECTIONS command places is created as the orphan

@@ -342,6 +342,9 @@ fn link_full<'arg: 'link, 'link>(
         layout_prepopulate = start_preparation()?;
     }
     timer.phase("expand");
+    if expanded.scripts.iter().any(|script| !script.version.is_empty() || script.implicit_version.is_some()) {
+        input_context.storage().invalidate_name_classes();
+    }
     let scripted =
         bald_args_script::implicit_script_args_mut(configuration.common, configuration.elf, &mut expanded.scripts)?;
     let args = &configuration.view();
@@ -525,6 +528,9 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     let mut expanded = expanded?;
     if deferred {
         layout_prepopulate = start_preparation()?;
+    }
+    if expanded.scripts.iter().any(|script| !script.version.is_empty() || script.implicit_version.is_some()) {
+        input_context.storage().invalidate_name_classes();
     }
     let scripted =
         bald_args_script::implicit_script_args_mut(configuration.common, configuration.elf, &mut expanded.scripts)?;

@@ -34,11 +34,11 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
     {
         return (rank, nobits, tie);
     }
-    let rank = if !lld
+    let gnu_nobits_orphan = !lld
         && nobits
-        && s.flags & (SHF_ALLOC | SHF_WRITE | SHF_TLS) == SHF_ALLOC
-        && !bald_layout_default_names::named_by_default_script(&s.name)
-    {
+        && s.flags & (SHF_ALLOC | SHF_TLS) == SHF_ALLOC
+        && !bald_layout_default_names::named_by_default_script(&s.name);
+    let rank = if gnu_nobits_orphan {
         40
     } else if lld && s.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC | SHF_WRITE {
         match s.sh_type {
@@ -50,7 +50,11 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
     } else {
         u32::from(s.rank)
     };
-    let tie = if !lld && rank == 27 {
+    let tie = if gnu_nobits_orphan {
+        // GNU anchors all non-TLS NOBITS orphans after default .bss, then
+        // preserves encounter order across read-only and writable orphans.
+        1
+    } else if !lld && rank == 27 {
         match s.name.as_ref() {
             b".rodata" => 0,
             b".rodata1" => 2,

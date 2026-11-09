@@ -50,6 +50,8 @@ pub struct AddressPolicy<'a> {
     pub diagnostics: &'a Diagnostics,
     /// A script that may place identical sections in different outputs.
     pub script: Option<&'a bald_script_sections::Sections>,
+    /// Built-in outputs must keep the selected hot/cold text groups apart too.
+    pub keep_text_prefix: bool,
     /// Pre-ICF classification: each section's output name, already matched.
     pub prescan: Option<&'a bald_layout_bin_classify::PreClass<'a>>,
 }
@@ -140,11 +142,22 @@ pub fn compute(
             candidate
         })
         .collect();
+    // Built-in hot/cold outputs are known before refinement. Mix ownership
+    // after recording script-neutral reuse proofs and partition just once.
+    if policy.script.is_none() && policy.binding.lld && policy.keep_text_prefix {
+        let owners = output_owners(files, None, true, policy.prescan, (&locations.order, &locations.counts));
+        for (candidate, owner) in candidates.iter_mut().zip(owners) {
+            if let Some(candidate) = candidate {
+                candidate.seed = bald_icf_types::h(candidate.seed, owner);
+            }
+        }
+    }
     let mut classes = refine_classes_reusing(files, &fde_indexes, &candidates, arch, policy.reuse, &target_context);
-    if let Some(script) = policy.script {
+    if policy.script.is_some() {
         separate_outputs(
             files,
-            script,
+            policy.script,
+            policy.keep_text_prefix,
             policy.prescan,
             (&locations.order, &locations.counts),
             (&mut candidates, &mut classes),
@@ -196,7 +209,8 @@ pub fn compute(
 #[inline(never)]
 fn separate_outputs(
     files: &[FileRef],
-    script: &bald_script_sections::Sections,
+    script: Option<&bald_script_sections::Sections>,
+    keep_text_prefix: bool,
     prescan: Option<&bald_layout_bin_classify::PreClass<'_>>,
     (order, counts): (&[InputSectionId], &[usize]),
     (candidates, classes): (&mut [Option<Cand>], &mut Vec<u32>),
@@ -210,7 +224,7 @@ fn separate_outputs(
             return;
         }
     }
-    let owners = output_owners(files, script, prescan, (order, counts));
+    let owners = output_owners(files, script, keep_text_prefix, prescan, (order, counts));
     if !(classes.iter().enumerate()).any(|(i, &class)| owners[i] != owners[class as usize]) {
         return;
     }
@@ -284,14 +298,15 @@ fn spans_outputs(
 }
 
 /// Each candidate's output section, as a hash of its name (0 for discarded
-/// or, without the prepass, unmatched). The pre-ICF classification has already
+/// unmatched script inputs). The pre-ICF classification has already
 /// matched every section against the script for binning: a tight walk of
 /// each file's packed stream reads its one-byte name slot, hashed once per
 /// file and slot. Records it cannot read, and links too small for the
-/// prepass, ask the script directly.
+/// prepass, use the script or the built-in output naming rule directly.
 fn output_owners(
     files: &[FileRef],
-    script: &bald_script_sections::Sections,
+    script: Option<&bald_script_sections::Sections>,
+    keep_text_prefix: bool,
     prescan: Option<&bald_layout_bin_classify::PreClass<'_>>,
     (order, counts): (&[InputSectionId], &[usize]),
 ) -> Vec<u64> {
@@ -301,8 +316,11 @@ fn output_owners(
     let place = |section: InputSectionId| {
         let file = &files[section.file().index()];
         let header = &file.sections[section.section().index()];
-        let source = file.origin.source(file.name);
-        match script.place(source, file.section_name(header), header.sh_flags) {
+        let name = file.section_name(header);
+        let Some(script) = script else {
+            return key(bald_layout_bin_names::orphan_output_name(file.name, name, keep_text_prefix, true));
+        };
+        match script.place(file.origin.source(file.name), name, header.sh_flags) {
             Some(Place::Into { name, .. }) => key(name),
             _ => 0,
         }

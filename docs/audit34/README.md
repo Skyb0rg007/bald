@@ -53,17 +53,15 @@ distinct bugs**, for **260 distinct bugs** across both rounds.
 
 ## Round 3
 
-The repair run resolves all 90 entries for the current compatibility targets.
-
 | Area | Ledger entries | Fixed | Notes |
 |---|---|---|---|
-| ELF diagnostic decisions (DIAG) | 23 | 23 | `-w`, `--noinhibit-exec`, `--no-warn-mismatch`, missing warnings; 10/11/14/15 are one `--noinhibit-exec` theme at separate sites |
-| MinGW GNU PE personality (PEGNU) | 23 | 23 | A34-PEGNU-10 makes imports silently vanish; A34-PEGNU-09 breaks GNU v1 auto-import |
-| Raw formats / `-b binary` (RAWFMT) | 17 | 17 | A34-RAWFMT-01 is a regression from the A34-GNUDEFAULT-01 fix |
-| Packed / dynamic relocation encodings (RELOCPACK) | 11 | 11 | A34-RELOCPACK-07 crashes sparc64 ld.so |
-| ELF `-r` output (ELFREL) | 9 | 9 | |
-| Import libraries (IMPLIB) | 7 | 7 | A34-IMPLIB-01 names the wrong DLL |
-| **Total ledger entries** | **90** | **90** | |
+| ELF diagnostic decisions (DIAG) | 23 | 1 | `-w`, `--noinhibit-exec`, `--no-warn-mismatch`, missing warnings; 10/11/14/15 are one `--noinhibit-exec` theme at separate sites |
+| MinGW GNU PE personality (PEGNU) | 23 | 1 | A34-PEGNU-10 makes imports silently vanish; A34-PEGNU-09 breaks GNU v1 auto-import |
+| Raw formats / `-b binary` (RAWFMT) | 17 | 2 | A34-RAWFMT-01 is a regression from the A34-GNUDEFAULT-01 fix |
+| Packed / dynamic relocation encodings (RELOCPACK) | 11 | 0 | A34-RELOCPACK-07 crashes sparc64 ld.so |
+| ELF `-r` output (ELFREL) | 9 | 1 | |
+| Import libraries (IMPLIB) | 7 | 3 | A34-IMPLIB-01 names the wrong DLL |
+| **Total ledger entries** | **90** | **8** | |
 
 Overlaps: A34-ELFREL-08 is the `-r` half of A34-DEBUG-03; A34-RAWFMT-04 =
 A34-ELFREL-05; A34-PEGNU-01 overlaps A34-PE-05. Round 3 adds **87 distinct
@@ -73,25 +71,28 @@ bugs**, for **347 distinct bugs** across three rounds.
 
 | Area | Ledger entries | Fixed | Notes |
 |---|---|---|---|
-| Regressions / partial repairs in recent fixes (FIXREGRESS) | 20 | 15 | 12 regressions (incl. a runtime segfault, a debug-assert panic); 8 are incomplete repairs of already-filed rules and are not counted again |
-| GNU-only option semantics (GNUOPTS) | 19 | 18 | `--section-ordering-file` can move `.init_array` so a constructor never runs |
-| lld-link option semantics (LLDLINKOPTS) | 17 | 17 | mostly byte/layout vs LLD 23; `.drectve /entry:` not kept as a root |
-| ld.lld-only option semantics (LLDOPTS) | 16 | 14 | NOBITS RELRO input makes the ELF headers writable; `.ltext` placement can overflow PC32 |
-| Mach-O `-r` and ld64 options (MACHOREL) | 4 | 4 | `-r` duplicated CFString relocations (fixed) |
+| Regressions / partial repairs in recent fixes (FIXREGRESS) | 20 | 0 | 12 regressions (incl. a runtime segfault, a debug-assert panic); 8 are incomplete repairs of already-filed rules and are not counted again |
+| GNU-only option semantics (GNUOPTS) | 19 | 1 | `--section-ordering-file` can move `.init_array` so a constructor never runs |
+| lld-link option semantics (LLDLINKOPTS) | 17 | 2 | mostly byte/layout vs LLD 23; `.drectve /entry:` not kept as a root |
+| ld.lld-only option semantics (LLDOPTS) | 16 | 1 | NOBITS RELRO input makes the ELF headers writable; `.ltext` placement can overflow PC32 |
+| Mach-O `-r` and ld64 options (MACHOREL) | 4 | 1 | `-r` duplicated CFString relocations (fixed) |
 | Real-world programs (REALWORLD) | 0 | – | bald self-link, Rust, C++, Go cgo, LLVM static link, MinGW under wine: no divergences |
-| **Total ledger entries** | **76** | **68** | |
+| **Total ledger entries** | **76** | **5** | |
 
 Round 4 adds **68 distinct bugs**. A34-FIXREGRESS-15 showed that A34-PE-05
 was filed against MinGW binutils 2.41.90 and is contradicted by binutils
 2.44's `pep.sc`, so A34-PE-05 is withdrawn from the count. Running total:
 **414 distinct bugs** across four rounds.
-Round 3 repairs and validation: [saved results](../../scripts/results/audit34-round3-fixes-2026-11-09/README.md).
 
-## Repair scope and later arrivals
+## Scoped repair closeout
 
-Repairs cover the fetched round-4 audit through `28cafac781`: FIXREGRESS 01–15,
-GNUOPTS 01–18, LLDOPTS 01–14, LLDLINKOPTS 01–17 and MACHOREL 01–03.
-The final pushed tree also preserves newer upstream commits. Eight findings
-arriving after that cutoff remain open; their ledger rows retain `failing` status.
-See the [validation and performance report](../../scripts/results/audit34-round3-fixes-2026-11-09/README.md)
-and its machine-readable later-arrival list.
+The repair scope was frozen through `28cafac781`, as requested: all round-3
+entries plus FIXREGRESS 01–15, GNUOPTS 01–18, LLDOPTS 01–14,
+LLDLINKOPTS 01–17 and MACHOREL 01–03. The tested fix snapshot is
+`637a9f3ae1`; all 171 scoped end-to-end tests passed without skip messages.
+
+[Validation, timings and reproducible commands](../../scripts/results/audit34-round3-fixes-2026-11-09/README.md)
+are retained for that exact snapshot. Concurrent upstream qualification and
+later findings were preserved during integration. Their current status is
+recorded in these ledgers; the report's later-arrival list is a historical
+scope-boundary record, not an exhaustive current-open inventory.

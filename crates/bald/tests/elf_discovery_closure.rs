@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-//! Discovery closure (CORRECTNESS-BACKLOG D8): demand introduced while the
+//! Discovery closure (ff79dcc5d:CORRECTNESS-BACKLOG.md D8): demand introduced while the
 //! inputs are read reaches the inputs after it. Every case links with the
 //! reference (GNU ld 2.44 or the pinned LLD) and with Bald in the same
 //! personality, then compares acceptance and the defined text symbols.

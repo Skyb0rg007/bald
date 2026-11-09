@@ -378,7 +378,12 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
         diagnostics.warn(format_args!("-z {value} ignored"));
         return Ok(());
     }
-    if let Some((name, _)) = bald_args_spelling::targets::option(value)
+    if let Some((name, family)) = bald_args_spelling::targets::option(value)
+        && (!lld
+            || !matches!(
+                family,
+                bald_args_spelling::targets::Family::X86 | bald_args_spelling::targets::Family::X86_64
+            ))
         && (lld || name != "pauth-report")
     {
         link.target_options.retain(|&item| item != name);

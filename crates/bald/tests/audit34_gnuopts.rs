@@ -526,3 +526,41 @@ fn a34_gnuopts_19_x86_z_keywords_are_ignored_on_other_targets() {
     let notes = tool("llvm-readelf", &["-n"], &dir.join("out64"));
     assert!(!notes.contains("NT_GNU_PROPERTY_TYPE_0"), "aarch64 -z indirect-extern-access: {notes}");
 }
+
+#[test]
+fn a34_gnuopts_19_unsupported_x86_keywords_warn_after_inferred_target_selection() {
+    let dir = scratch("z-inferred-target");
+    assemble_for(&dir, "aarch64-linux-gnu", "a", ".globl _start\n_start: ret\n");
+    std::fs::copy(dir.join("a.o"), dir.join("ibt")).unwrap();
+    let warning = linked(&dir, &["ibt", "-o", "named-input"]);
+    assert!(!warning.contains("ignored"), "an input name is not a -z keyword: {warning}");
+    for keyword in [
+        "ibt",
+        "ibtplt",
+        "shstk",
+        "mark-plt",
+        "nomark-plt",
+        "rewrite-endbr",
+        "norewrite-endbr",
+        "x86-64-v2",
+        "lam-u48",
+        "lam-u57",
+        "indirect-extern-access",
+        "noindirect-extern-access",
+    ] {
+        for before in [true, false] {
+            let args =
+                if before { vec!["-z", keyword, "a.o", "-o", "out"] } else { vec!["a.o", "-z", keyword, "-o", "out"] };
+            let warning = linked(&dir, &args);
+            assert!(warning.contains("ignored"), "-z {keyword}: {warning}");
+            let notes = tool("llvm-readelf", &["-n"], &dir.join("out"));
+            assert!(!notes.contains("NT_GNU_PROPERTY_TYPE_0"), "-z {keyword}: {notes}");
+            let mut fatal = args;
+            fatal.push("--fatal-warnings");
+            assert!(!link(&dir, &fatal).status.success(), "-z {keyword}: ignored warning must be fatal");
+        }
+    }
+    assemble_for(&dir, "i386-linux-gnu", "i", ".globl _start\n_start: ret\n");
+    let warning = linked(&dir, &["-z", "lam-u48", "i.o", "-o", "out32"]);
+    assert!(warning.contains("ignored"), "{warning}");
+}

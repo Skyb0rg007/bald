@@ -727,6 +727,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 if global.name == b"_GLOBAL_OFFSET_TABLE_"
                     && self.layout.synthetic.got_sec.is_none()
                     && self.layout.synthetic.dyn_info.is_none()
+                    && !self.symbols.by_name.contains_key(b".got.plt".as_slice())
                 {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);

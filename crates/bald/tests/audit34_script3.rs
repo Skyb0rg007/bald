@@ -1,0 +1,263 @@
+#![cfg(target_os = "linux")]
+//! Round-34 SCRIPT3 audit: top-level linker-script commands (positional
+//! scripts, `INPUT`/`SEARCH_DIR`, `EXTERN`, `INSERT`, `/DISCARD/` of linker
+//! sections) checked against GNU ld 2.44 and ld.lld 23 (expected values are
+//! theirs).
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use bald_test_support_base::bald_executable;
+
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
+impl Case {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        for name in ["ld", "ld.lld"] {
+            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
+        }
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// Assemble `source` into `object`.
+    fn assemble(&self, object: &str, source: &str) {
+        let src = format!("{object}.s");
+        self.write(&src, source);
+        let out = Command::new("as").args([src.as_str(), "-o", object]).current_dir(&self.dir).output().unwrap();
+        assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn run(&self, linker: &str, args: &[&str]) -> Output {
+        Command::new(self.dir.join(linker))
+            .arg("--no-fork")
+            .args(args)
+            .current_dir(&self.dir)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap()
+    }
+
+    fn link(&self, linker: &str, args: &[&str]) {
+        let out = self.run(linker, args);
+        assert!(out.status.success(), "{linker} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn tool(&self, tool: &str, args: &[&str]) -> String {
+        let out = Command::new(tool).args(args).current_dir(&self.dir).output().unwrap();
+        assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// (name, address, size) of every section header of `file`.
+    fn sections(&self, file: &str) -> Vec<(String, u64, u64)> {
+        let text = self.tool("readelf", &["-SW", file]);
+        text.lines()
+            .filter_map(|line| {
+                let rest = line.trim_start().strip_prefix('[')?;
+                let rest = rest.split_once(']')?.1;
+                let fields: Vec<&str> = rest.split_whitespace().collect();
+                if fields.len() < 5 || fields[0] == "Name" || fields[0] == "NULL" {
+                    return None;
+                }
+                let hex = |f: &str| u64::from_str_radix(f, 16).ok();
+                Some((fields[0].to_string(), hex(fields[2])?, hex(fields[4])?))
+            })
+            .collect()
+    }
+
+    fn section(&self, file: &str, name: &str) -> Option<(u64, u64)> {
+        self.sections(file).into_iter().find(|(n, ..)| n == name).map(|(_, addr, size)| (addr, size))
+    }
+}
+
+const TEXT_AND_DATA: &str = ".globl _start\n.text\n_start: ret\n.data\n.byte 1\n";
+const FULL: &str = "SECTIONS { .text 0x20000 : { *(.text) } .data : { *(.data) } }\n";
+
+/// Severity: wrong-output.
+/// Rule (GNU ld 2.44): `-T`/`-dT` scripts are parsed while options are read,
+/// a script named as an input file only when its file is opened, so a
+/// positional `SECTIONS` always comes after the `-T` (or `-dT`, which takes
+/// the built-in script's place) layout, wherever it sits on the command line.
+/// ld.lld composes in command-line order instead, which bald applies to both
+/// personalities ("Explicit and positional layouts compose in source order").
+/// Repro: `ld a.o mine.ld -T full.ld` and `ld a.o -dT full.ld mine.ld` with
+/// mine.ld = `SECTIONS { .mine : { BYTE(1) } }`: GNU places `.mine` at
+/// 0x20002 after `.data`; bald places it first, at address 0.
+/// Offender: crates/bald-args-script/src/lib.rs (positional layout append,
+/// `bald_script_append::append(previous, layout)` order) and
+/// crates/bald-args-script-command/src/lib.rs:finish_default.
+#[test]
+fn gnu_positional_sections_follow_a_later_t_or_dt_script() {
+    let case = Case::new();
+    case.assemble("a.o", TEXT_AND_DATA);
+    case.write("full.ld", FULL);
+    case.write("mine.ld", "SECTIONS { .mine : { BYTE(1) } }\n");
+    for args in [["a.o", "mine.ld", "-T", "full.ld"], ["a.o", "-dT", "full.ld", "mine.ld"]] {
+        case.link("ld", &[&args[..], &["-o", "out"]].concat());
+        assert_eq!(case.section("out", ".data"), Some((0x20001, 1)), "{args:?}");
+        assert_eq!(case.section("out", ".mine"), Some((0x20002, 1)), "{args:?}: {:?}", case.sections("out"));
+    }
+}
+
+/// Severity: wrong-output.
+/// Rule (GNU ld 2.44 x86-64 default script, separate-code): after the code
+/// segment, `. = ALIGN(CONSTANT (MAXPAGESIZE))` starts the read-only segment
+/// whether or not it holds anything, so `DATA_SEGMENT_ALIGN` sees a page
+/// boundary and `.data` starts page-aligned (0x402000). A positional script
+/// with a `SECTIONS` command does not change that.
+/// Repro: `ld a.o foo.ld` with foo.ld = `SECTIONS { .foo : { *(.foo) } }`
+/// and no `.rodata` inputs: GNU `.data` 0x402000, bald 0x402001 (the code
+/// end's page offset carried over). Without foo.ld bald gives 0x402000.
+/// Offender: positional layouts following the built-in script
+/// (crates/bald-layout-builtin-reuse/src/lib.rs:positional_snapshot /
+/// final location counter of the built-in layout).
+#[test]
+fn gnu_positional_sections_keep_page_aligned_data_without_rodata() {
+    let case = Case::new();
+    case.assemble("a.o", TEXT_AND_DATA);
+    case.write("foo.ld", "SECTIONS { .foo : { *(.foo) } }\n");
+    case.link("ld", &["a.o", "foo.ld", "-o", "out"]);
+    assert_eq!(case.section("out", ".text"), Some((0x401000, 1)));
+    assert_eq!(case.section("out", ".data"), Some((0x402000, 1)), "{:?}", case.sections("out"));
+}
+
+/// Severity: wrong-output (low).
+/// Rule (GNU ld 2.44): the default script's
+/// `.bss : { ... . = ALIGN(. != 0 ? 64 / 8 : 1); }` with no `.bss` inputs is
+/// dropped (the dot assignment reads `.`), as bald does without a positional
+/// script and for the same `.bss` under `-T`.
+/// Repro: `ld a.o full.ld` (a.o with `.rodata`) with full.ld redescribing
+/// `.text` and `.data`:
+/// GNU has no `.bss`; bald emits a 6-byte NOBITS `.bss` (and a larger memsz).
+/// Offender: positional layout over the built-in script (empty `.bss`
+/// retention when the positional script redescribes `.text`).
+#[test]
+fn gnu_positional_text_redescription_keeps_no_empty_bss() {
+    let case = Case::new();
+    case.assemble("a.o", ".globl _start\n.text\n_start: ret\n.section .rodata,\"a\"\n.byte 1\n.data\n.byte 1\n");
+    case.write("full.ld", FULL);
+    case.link("ld", &["a.o", "full.ld", "-o", "out"]);
+    assert_eq!(case.section("out", ".data"), Some((0x403001, 1)), "{:?}", case.sections("out"));
+    assert_eq!(case.section("out", ".bss"), None, "{:?}", case.sections("out"));
+}
+
+/// Severity: accepts-invalid.
+/// Rule (GNU ld 2.42 and 2.44): the statements of a script read as an input
+/// file live in that input's nested statement list, so `INSERT AFTER/BEFORE`
+/// there never finds its anchor: "`.text' not found for insert" (also with
+/// `-dT`, and for `.data`, `.bss`, `.rodata`). bald inserts into its default
+/// layout and links.
+/// Repro: `ld a.o ins.ld` with ins.ld =
+/// `SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;`.
+/// Offender: crates/bald-args-script/src/lib.rs (positional script INSERT
+/// handling, `layout.inserts`).
+#[test]
+fn gnu_positional_insert_finds_no_anchor() {
+    let case = Case::new();
+    case.assemble("a.o", ".globl _start\n.text\n_start: ret\n.section .foo,\"a\"\n.byte 1\n");
+    case.write("ins.ld", "SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;\n");
+    let out = case.run("ld", &["a.o", "ins.ld", "-o", "out"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("not found for insert"), "{stderr}");
+}
+
+/// Severity: accepts-invalid (broken output).
+/// Rule (GNU ld 2.44, x86-64 -shared): `/DISCARD/ : { *(.got.plt) }` is
+/// "discarded output section: `.got.plt'" and `/DISCARD/ : { *(.dynsym) }`
+/// is "could not find section .dynsym"; both fail the link. bald links: the
+/// `.got.plt` case points the JUMP_SLOT relocation into `.plt` code
+/// (DT_PLTGOT 0), the `.dynsym` case leaves relocations naming symbols of a
+/// table that is not there (no DT_SYMTAB).
+/// Repro: `ld -shared d.o -T dg.ld` with d.o calling `g@PLT`.
+/// Offender: crates/bald-layout-script-pass/src/lib.rs:check_discarded_plt
+/// (knows only `.plt`/`.iplt`/`.glink`/`.text.iplt`).
+#[test]
+fn gnu_discarding_got_plt_or_dynsym_fails() {
+    let case = Case::new();
+    case.assemble("d.o", ".globl f\n.text\nf: call g@PLT\n ret\n.data\n.quad f\n");
+    for section in [".got.plt", ".dynsym"] {
+        case.write("dg.ld", &format!("SECTIONS {{ /DISCARD/ : {{ *({section}) }} }}\n"));
+        let out = case.run("ld", &["-shared", "d.o", "-T", "dg.ld", "-o", "out.so"]);
+        assert!(!out.status.success(), "{section}: linked: {}", case.tool("readelf", &["-rW", "out.so"]));
+    }
+}
+
+/// Severity: wrong-output (low).
+/// Rule (GNU ld 2.44): a name `EXTERN(name)` (or `-u name`) asks for and
+/// nothing defines stays in the executable's `.symtab` as an undefined
+/// symbol (`U missing`); bald keeps it for `-shared` but drops it from an
+/// executable.
+/// Repro: `ld a.o ex.ld` with ex.ld = `EXTERN(missing)`; also `-u missing`.
+/// Offender: executable `.symtab` emission of unreferenced undefined roots.
+#[test]
+fn gnu_unresolved_extern_stays_undefined_in_symtab() {
+    let case = Case::new();
+    case.assemble("a.o", ".globl _start\n.text\n_start: ret\n");
+    case.write("ex.ld", "EXTERN(missing)\n");
+    for args in [&["a.o", "ex.ld"][..], &["a.o", "-u", "missing"]] {
+        case.link("ld", &[args, &["-o", "out"]].concat());
+        let nm = case.tool("nm", &["out"]);
+        assert!(nm.lines().any(|line| line.split_whitespace().eq(["U", "missing"])), "{args:?}: {nm}");
+    }
+}
+
+/// Severity: accepts-invalid.
+/// Rule (ld.lld 23, ScriptParser::readInput/addFile): a script's `INPUT` and
+/// `GROUP` open their files as they are parsed, so `-lname` searches only the
+/// directories known at that point; a `SEARCH_DIR` later in the same script
+/// does not help ("unable to find library -lf"). bald resolves the library
+/// after the whole script is read.
+/// Repro: `ld.lld m.o s.ld` with s.ld = `INPUT(-lf)` then `SEARCH_DIR(B)`
+/// and B/libf.a.
+/// Offender: ld.lld-mode implicit script INPUT/SEARCH_DIR application
+/// (crates/bald-args-script/src/lib.rs search directories).
+#[test]
+fn lld_input_library_before_search_dir_is_not_found() {
+    let case = Case::new();
+    case.assemble("m.o", ".globl _start\n.text\n_start: call f\n");
+    case.assemble("B/f.o", ".globl f\n.text\nf: ret\n");
+    let out = Command::new("ar").args(["rcs", "B/libf.a", "B/f.o"]).current_dir(&case.dir).output().unwrap();
+    assert!(out.status.success());
+    case.write("s.ld", "INPUT(-lf)\nSEARCH_DIR(B)\n");
+    let out = case.run("ld.lld", &["m.o", "s.ld", "-o", "out"]);
+    assert!(!out.status.success(), "linked: {}", case.tool("nm", &["out"]));
+    // The same lines in the other order are fine.
+    case.write("s.ld", "SEARCH_DIR(B)\nINPUT(-lf)\n");
+    case.link("ld.lld", &["m.o", "s.ld", "-o", "out"]);
+}
+
+/// Severity: wrong-output (low).
+/// Rule (ld.lld 23, ScriptParser::addFile): a script path `=/p` is opened as
+/// `sysroot + "/" + "/p"`, so a library without DT_SONAME is recorded as
+/// `<sysroot>//usr/lib/libsg.so` in DT_NEEDED. bald drops the separator
+/// (`<sysroot>/usr/lib/libsg.so`, GNU ld's spelling).
+/// Repro: `ld.lld --sysroot=<dir>/sr m.o s.ld` with s.ld =
+/// `INPUT(=/usr/lib/libsg.so)`.
+/// Offender: crates/bald-args-values/src/lib.rs:expand_sysroot_path (shared
+/// by both personalities for script `=` paths).
+#[test]
+fn lld_sysroot_script_input_keeps_lld_separator() {
+    let case = Case::new();
+    case.assemble("m.o", ".globl _start\n.text\n_start: call g\n");
+    case.assemble("g.o", ".globl g\n.text\ng: ret\n");
+    case.write("sr/usr/lib/.keep", "");
+    case.link("ld", &["-shared", "g.o", "-o", "sr/usr/lib/libsg.so"]);
+    case.write("s.ld", "INPUT(=/usr/lib/libsg.so)\n");
+    let sysroot = case.dir.join("sr");
+    let sysroot = format!("--sysroot={}", sysroot.display());
+    case.link("ld.lld", &[sysroot.as_str(), "m.o", "s.ld", "-o", "out"]);
+    let dynamic = case.tool("readelf", &["-dW", "out"]);
+    let expected = format!("[{}//usr/lib/libsg.so]", case.dir.join("sr").display());
+    assert!(dynamic.contains(&expected), "{dynamic}");
+}

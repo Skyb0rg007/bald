@@ -327,7 +327,7 @@ pub fn finish_link_expanded<'link>(
     bald_elf_partial_policy::validate(args, &resolution, &undefined, arch)?;
     resolution.lazy_definitions = lazy_definitions;
     resolution.lazy_default_versions = lazy_default_versions;
-    lld_symbol_names.materialize(input_context.storage());
+    lld_symbol_names.materialize_for_link(input_context.storage(), &dsos, &resolution);
     let rank_plan = (args.elf.linking.ld_lld && !lld_symbol_names.parts.is_empty()).then(|| {
         bald_symbol_insertion::plan(
             &resolution,
@@ -371,6 +371,7 @@ pub fn finish_link_expanded<'link>(
                         mode: args.common.icf,
                         relocatable: args.elf.output_kind.is_relocatable(),
                         keep_unique: &args.elf.layout.keep_unique,
+                        keep_text_prefix: args.elf.layout.control.keep_text_section_prefix,
                         ignore_data_address_equality: args.elf.layout.ignore_data_address_equality,
                         exports_all: args.elf.output_kind.is_shared() || args.elf.exports_dynamic(!dsos.is_empty()),
                         version_script: args.elf.dynamic.version_script.as_ref(),
@@ -834,7 +835,7 @@ pub fn finish_link_expanded<'link>(
                 report_errors: args.elf.linking.noinhibit_exec.then_some((diagnostics, opts.dynamic.text)),
                 image_edits: bald_output_image_edits::ImageEdits {
                     record_a53: opts.target.errata.a53_843419 || opts.target.errata.a53_835769,
-                    rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
+                    rewrite_endbr: opts.image.cet.rewrite_endbr,
                     arm_exidx: arch.is_arm(),
                     arm_be8: arch == bald_elf_types::Arch::ArmBe,
                 },

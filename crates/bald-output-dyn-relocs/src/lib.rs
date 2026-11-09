@@ -302,7 +302,22 @@ fn unaligned_type(arch: Arch, lld: bool, address: u64, kind: u32) -> u32 {
         Arch::Sparc64 => 54,                               // R_SPARC_UA64
         Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 => 43, // R_PPC64_UADDR64
         Arch::Ppc32 => 24,                                 // R_PPC_UADDR32
-        _ => kind,
+        Arch::X86_64
+        | Arch::Aarch64
+        | Arch::Riscv64
+        | Arch::X86
+        | Arch::Riscv32
+        | Arch::Sh4
+        | Arch::Arm
+        | Arch::S390x
+        | Arch::LoongArch64
+        | Arch::LoongArch32
+        | Arch::M68k
+        | Arch::Aarch64Be
+        | Arch::ArmBe
+        | Arch::Riscv64Be
+        | Arch::Riscv32Be
+        | Arch::Sh4Be => kind,
     }
 }
 

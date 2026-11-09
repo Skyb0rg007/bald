@@ -1,5 +1,5 @@
 #!/bin/sh
-# Y28-3 (CORRECTNESS-BACKLOG.md), found by the prototype grid.
+# Y28-3 (ff79dcc5d:CORRECTNESS-BACKLOG.md), found by the prototype grid.
 # R_X86_64_SIZE64 in .data against an undefined weak symbol in a PIE: GNU ld
 # writes 0; bald (both modes, and LLD 23) emit a dynamic SIZE64 record naming
 # the null symbol and glibc's loader segfaults. PIE sibling of Y4-1.

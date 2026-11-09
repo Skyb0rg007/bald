@@ -305,7 +305,7 @@ Classes:
 
 - `bug`: a confirmed bald bug that is not yet in the backlog. Give the
   repro and file:line.
-- `backlog`: a CORRECTNESS-BACKLOG.md id.
+- `backlog`: a ff79dcc5d:CORRECTNESS-BACKLOG.md id.
 - `documented`: a docs/compatibility.md choice.
 - `reference-bug`: GNU ld or LLD is wrong.
 - `version`: a reference version difference.

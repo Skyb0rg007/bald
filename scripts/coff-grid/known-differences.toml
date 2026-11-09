@@ -3,7 +3,7 @@
 # Triage reads each mismatch (one bald personality disagreeing with its
 # reference in one cell) and applies the first rule that matches. A rule
 # names a class, a reason and a reference (a docs/compatibility.md section,
-# a CORRECTNESS-BACKLOG.md id or a repro script), plus any of these match
+# a ff79dcc5d:CORRECTNESS-BACKLOG.md id or a repro script), plus any of these match
 # keys; a list matches any element, a glob is fnmatch-style and a leading
 # "!" negates (the same matcher as scripts/reloc-grid):
 #
@@ -31,7 +31,7 @@
 #   expected     "none" to match only cells without an expected value
 #
 # Classes: bug (confirmed bald bug, not yet in the backlog: give the repro),
-# backlog (a CORRECTNESS-BACKLOG.md id), documented, reference-bug (GNU ld
+# backlog (a ff79dcc5d:CORRECTNESS-BACKLOG.md id), documented, reference-bug (GNU ld
 # or LLD is wrong), version, equivalent, harness. Narrow rules first.
 
 # ======================================================================

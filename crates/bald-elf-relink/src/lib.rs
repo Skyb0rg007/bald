@@ -60,12 +60,17 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     if let FastVerdict::Patch(plan) = &mut verdict {
         plan.output.lld = args.elf.linking.ld_lld;
     }
+    // In GNU mode the rewrite request belongs only to the x86-64 emulation.
+    // A proved patch already owns the current ELF bytes; no file read is needed.
+    let rewrite_endbr = args.elf.linking.z_flags.cet.rewrite_endbr
+        && (args.elf.linking.ld_lld
+            || matches!(&verdict, FastVerdict::Patch(plan)
+            if plan.output.files.first().is_some_and(|file|
+                file.data.get(..6) == Some(b"\x7fELF\x02\x01") && file.data.get(18..20) == Some(b"\x3e\x00"))));
     let transforms = &args.elf.optimization;
     let code_session = (matches!(&verdict, FastVerdict::Patch(_))
         && !args.elf.output_kind.is_relocatable()
-        && (args.elf.linking.z_flags.cet.rewrite_endbr
-            || transforms.fix_cortex_a53_843419
-            || transforms.fix_cortex_a53_835769))
+        && (rewrite_endbr || transforms.fix_cortex_a53_843419 || transforms.fix_cortex_a53_835769))
         .then(|| bald_relink_reuse::Session::open_proven(cache, "elf"))
         .flatten();
     // All native code transforms must extend the same authenticated root.
@@ -80,7 +85,7 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
         verdict = FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
     }
     let mut endbr = None;
-    if args.elf.linking.z_flags.cet.rewrite_endbr
+    if rewrite_endbr
         && !args.elf.output_kind.is_relocatable()
         && let FastVerdict::Patch(plan) = &mut verdict
     {
