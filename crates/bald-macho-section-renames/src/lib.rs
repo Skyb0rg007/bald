@@ -58,7 +58,9 @@ pub fn const_data(data_const: Option<bool>, data_const_default: bool, segment: &
     let name = if section == "__const_objcinfo" { "__const" } else { section };
     segment == "__DATA_CONST"
         || match data_const {
-            None if !data_const_default => matches!(name, "__got" | "__auth_got"),
+            // As ld64 and ld64.lld: with __DATA_CONST off by default the GOT
+            // stays in __DATA too.
+            None if !data_const_default => false,
             None | Some(true) => {
                 segment == "__DATA"
                     && matches!(
