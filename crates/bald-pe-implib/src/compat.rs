@@ -1,6 +1,6 @@
 //! GNU's compatibility import symbols must share the actual IAT slot.
-use crate::descriptor::{Section, object};
-use anyhow::{Result, bail};
+use crate::descriptor::{object, Section};
+use anyhow::{bail, Result};
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB,
     IMAGE_REL_AMD64_REL32, IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_PAGEBASE_REL21, IMAGE_REL_ARM64_PAGEOFFSET_12L,
@@ -61,7 +61,9 @@ pub(super) fn members(
             .unwrap_or_else(|| bald_pe_implib_names::renames::applied(kind, &name));
         anyhow::ensure!(!name.contains(&0) && !import.contains(&0), "PE import symbol contains a NUL byte");
         let imp = bstr::concat([b"__imp_".as_slice(), name.as_slice()]);
-        let compat = bstr::concat([b"___imp_".as_slice(), name.as_slice()]);
+        // GNU's `___imp_` precedes the C name: i386's `_cfun` is `___imp_cfun`.
+        let c_name = if leading_underscore { name.strip_prefix(b"_").unwrap_or(&name) } else { &name };
+        let compat = bstr::concat([b"___imp_".as_slice(), c_name]);
         // Both exported pointer symbols name offset zero of .idata$5.
         let mut symbols = vec![(imp.as_slice(), 1, 2), (b".idata$6".as_slice(), 3, 3), (descriptor.as_slice(), 0, 2)];
         if compat_symbols {

@@ -682,3 +682,35 @@ fn gnu_pe_emulations_reject_each_others_options() {
     let output = gnu_ld(&t, "x86_64", &["-e", "start", "--large-address-aware", "-o", "a64.exe", "a64.o"]);
     assert!(!output.status.success(), "i386pep has no --large-address-aware");
 }
+
+/// Severity: wrong-output (`--output-def` text). GNU ld's
+/// `pe_dll_generate_def_file` indents each export with four spaces,
+/// writes a forwarder like an internal name (`name = target`), and orders
+/// the flags `PRIVATE`, `CONSTANT`, `NONAME`, `DATA`. Repro: `e.def` with
+/// `f1 @5 NONAME PRIVATE`, `f2 @3`, `fwd = kernel32.Sleep`,
+/// `x86_64-w64-mingw32-ld -shared e.o e.def -e f1 --output-def e.out` ->
+/// GNU `    f1 @5 PRIVATE NONAME` / `    f2 @3` / `    fwd =
+/// kernel32.Sleep @4`; bald `  f1 @5 NONAME PRIVATE` / `  f2 @3` /
+/// `  fwd=kernel32.Sleep @4`. (ld.lld's `--output-def` matches LLD.)
+/// Offending code: `definition_file` in crates/bald-pe-implib/src/lib.rs.
+#[test]
+fn gnu_output_def_matches_gnu_text() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(
+        &t,
+        "x86_64",
+        "e",
+        ".text\n.globl f1,f2\n.def f1; .scl 2; .type 32; .endef\nf1: ret\n.def f2; .scl 2; .type 32; .endef\nf2: ret\n",
+    );
+    std::fs::write(t.path("e.def"), "LIBRARY e.dll\nEXPORTS\nf1 @5 NONAME PRIVATE\nf2 @3\nfwd = kernel32.Sleep\n")
+        .unwrap();
+    gnu_link(&t, "x86_64", &["-shared", "e.o", "e.def", "-e", "f1", "-o", "e.dll", "--output-def", "e.out"]);
+    assert_eq!(
+        std::fs::read_to_string(t.path("e.out")).unwrap(),
+        "LIBRARY \"e.dll\" BASE=0x180000000\nEXPORTS\n    f1 @5 PRIVATE NONAME\n    f2 @3\n    \
+         fwd = kernel32.Sleep @4\n"
+    );
+}
