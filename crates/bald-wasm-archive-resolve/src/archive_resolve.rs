@@ -114,6 +114,12 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         && lazy.iter().all(|member| member.bitcode_metadata.is_none()))
     .then(|| Vec::with_capacity(names.symbol_count()));
     let mut duplicate_definitions = false;
+    let mut ordered_exports = opts.export_all
+        || opts.export_dynamic
+        || opts.shared()
+        || !opts.exports.is_empty()
+        || !opts.export_if_defined.is_empty();
+    let mut lazy_symbol_order = false;
     let mut referenced = Vec::new();
     let mut weak_stubs = HashSet::new();
     let record_lazy_data = !lazy.is_empty() && opts.import_dynamic() && !opts.pic();
@@ -224,6 +230,14 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                             id
                         } else {
                             let id = names.intern_input(s.name);
+                            ordered_exports |= s.flags & 0x20 != 0;
+                            // An unextracted lazy name keeps its insertion
+                            // position when this later native file defines it.
+                            if !lazy_symbol_order && i < eager && id < provider_names {
+                                lazy_symbol_order = extraction
+                                    .first_unselected_provider(&id)
+                                    .is_some_and(|member| lazy_positions[member] <= i);
+                            }
                             file_ids.push(load_order::Symbol::new(id, si, true).with_weak(s.weak()));
                             native.add_definitions([id])?;
                             needed.remove(&id);
@@ -484,6 +498,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 };
                 if (!shared_definitions.is_empty()
                     || member_objects.iter().any(Option::is_some)
+                    || (ordered_exports && lazy_symbol_order)
                     || contested()
                     || !opts.trace_symbols.is_empty())
                     && let Some(order) = wasm_ld_order(Reorder {
