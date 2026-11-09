@@ -717,7 +717,7 @@ fn prepare_base<'link>(
                     bin_core,
                     deletions,
                     Some(class),
-                    Some(bald_layout_bin_core::MergePreparation::Deduplicated(merge)),
+                    merge.map(bald_layout_bin_core::MergePreparation::Deduplicated),
                 )
             }
             None => bald_layout_bin_core::bin_core(
