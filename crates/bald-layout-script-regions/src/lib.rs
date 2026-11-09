@@ -256,6 +256,7 @@ pub fn replay(
     let output = &outputs[section];
     let script = inputs.layout.sections;
     Ok(!script.regions().is_empty()
+        || inputs.lld && script.insert().is_some() && output.is_nobits() && output.flags & bald_elf_types::SHF_TLS != 0
         || !inputs.lld
             && !inputs.injected_tails.is_empty()
             && output.name.as_ref() == b".bss"

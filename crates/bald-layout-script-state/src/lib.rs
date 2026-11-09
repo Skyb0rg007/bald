@@ -600,7 +600,7 @@ impl Replayed {
                 let contents = (id, offset, offset + size);
                 combined.bases.linker_contents.push(contents);
             }
-            if offset == 0 {
+            if offset == 0 || size == 0 {
                 continue;
             }
             let name = &outsecs[within].name;

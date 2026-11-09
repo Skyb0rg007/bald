@@ -187,7 +187,7 @@ fn order_sections(
         bald_layout_builtin_order::sort_rosegment(outsecs, &mut order);
     }
     let tls_align = outsecs.iter().filter(|s| s.flags & SHF_TLS != 0).map(|s| s.align).max();
-    if !opts.lld
+    if (!opts.lld || opts.magic != OMagic)
         && !opts.headerless
         && let Some(align) = tls_align
         && let Some(&first) = order.iter().find(|section| outsecs[**section].flags & SHF_TLS != 0)

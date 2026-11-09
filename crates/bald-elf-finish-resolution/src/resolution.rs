@@ -258,6 +258,9 @@ pub fn run<'link>(
             bald_script_rejected::install_potential(rejected, &mut result);
         } else {
             bald_script_rejected::install(rejected, &mut result);
+            if resolve.symbols.ld_lld {
+                bald_script_rejected::restore_late(&mut result, dsos, resolve.shared && !resolve.relocatable);
+            }
         }
         Ok(result)
     };
