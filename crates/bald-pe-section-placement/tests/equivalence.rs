@@ -164,7 +164,10 @@ fn msvc_defaults_follow_user_chains_without_overriding_explicit_sources() {
     .unwrap();
     assert!(plan.deferred_merges.contains(&(b".idata".as_slice(), b"USER".as_slice())));
     assert!(plan.deferred_merges.contains(&(b".didat".as_slice(), b"CONST".as_slice())));
-    assert!(plan.deferred_merges.iter().all(|(from, _)| { !matches!(*from, b".xdata" | b".bss" | b".00cfg") }));
+    for from in [b".xdata".as_slice(), b".00cfg"] {
+        assert!(plan.deferred_merges.contains(&(from, b"CONST".as_slice())));
+    }
+    assert!(!plan.deferred_merges.iter().any(|(from, _)| *from == b".bss"));
     let destination = &plan.outsecs[plan.out_index[b"CONST".as_slice()].index()];
     assert_eq!(destination.chars, 0x40000040);
     let gnu = bald_pe_section_placement::place(
@@ -202,9 +205,10 @@ fn lld_mingw_adds_constructor_merges_and_preserves_user_priority() {
     for from in [b".idata".as_slice(), b".didat", b".edata", b".ctors", b".dtors"] {
         assert!(plan.deferred_merges.contains(&(from, b"CONST".as_slice())), "missing merge for {from:?}");
     }
-    assert!(
-        plan.deferred_merges.iter().all(|(from, _)| { !matches!(*from, b".CRT" | b".xdata" | b".bss" | b".00cfg") })
-    );
+    for (from, to) in [(b".CRT".as_slice(), b"USER".as_slice()), (b".xdata", b"CONST"), (b".00cfg", b"CONST")] {
+        assert!(plan.deferred_merges.contains(&(from, to)));
+    }
+    assert!(!plan.deferred_merges.iter().any(|(from, _)| *from == b".bss"));
 }
 
 #[test]
@@ -232,7 +236,7 @@ fn lld_defaults_precede_native_object_directives() {
 }
 
 #[test]
-fn default_ordinary_aliases_are_placed_before_directory_reservations() {
+fn default_ordinary_aliases_wait_for_directory_reservations() {
     let bytes = object_bytes(b"");
     let objects = [CoffObject::parse("ordinary.obj", &bytes).unwrap()];
     let names: [&[u8]; 5] = [b".bss", b".xdata", b".CRT", b".data", b".rdata"];
@@ -271,13 +275,19 @@ fn default_ordinary_aliases_are_placed_before_directory_reservations() {
         None,
     )
     .unwrap();
-    for (source, target) in [(b".bss".as_slice(), b".data".as_slice()), (b".xdata", b".rdata"), (b".CRT", b".rdata")] {
-        assert_eq!(plan.out_index[source], plan.out_index[target]);
-        assert!(!plan.deferred_merges.iter().any(|(from, _)| *from == source));
+    // Zero storage follows individual native chunks; readonly aliases follow
+    // generated debug/directory chunks, as observed with lld-link 23.
+    assert_eq!(plan.out_index[b".bss".as_slice()], plan.out_index[b".data".as_slice()]);
+    assert!(!plan.deferred_merges.iter().any(|(from, _)| *from == b".bss"));
+    for source in [b".xdata".as_slice(), b".CRT"] {
+        assert_ne!(plan.out_index[source], plan.out_index[b".rdata".as_slice()]);
+        assert!(plan.deferred_merges.contains(&(source, b".rdata".as_slice())));
+        assert_eq!(plan.outsecs[plan.out_index[source].index()].size, 16);
     }
+    assert_eq!(plan.outsecs[plan.out_index[b".rdata".as_slice()].index()].size, 16);
     assert_eq!(plan.placements[0][0].out, plan.out_index[b".data".as_slice()]);
-    assert_eq!(plan.placements[0][1].out, plan.out_index[b".rdata".as_slice()]);
-    assert_eq!(plan.placements[0][2].out, plan.out_index[b".rdata".as_slice()]);
+    assert_eq!(plan.placements[0][1].out, plan.out_index[b".xdata".as_slice()]);
+    assert_eq!(plan.placements[0][2].out, plan.out_index[b".CRT".as_slice()]);
     assert!(plan.deferred_merges.contains(&(b".idata".as_slice(), b".rdata".as_slice())));
 }
 

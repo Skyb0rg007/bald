@@ -7,6 +7,7 @@ use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract};
 use rayon::prelude::{IntoParallelRefIterator as _, ParallelIterator as _};
 use std::sync::Arc;
 mod record;
+pub type Proofs<'a> = (Option<&'a [u32]>, Option<&'a [bald_script_name::Name]>, Option<&'a [(Vec<u8>, usize)]>);
 pub struct Selection<'link> {
     pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
     pub script_undefined: Option<Vec<bald_script_name::Name>>,
@@ -66,7 +67,7 @@ impl Plan {
         live: &[bool],
         order: &[usize],
         load_at: &[(usize, usize)],
-        proofs: (Option<&[u32]>, Option<&[bald_script_name::Name]>, Option<&[(Vec<u8>, usize)]>),
+        proofs: Proofs<'_>,
         why: &[WhyExtract<'_>],
         stats: bool,
     ) {

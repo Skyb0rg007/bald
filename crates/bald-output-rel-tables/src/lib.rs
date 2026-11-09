@@ -157,7 +157,7 @@ pub fn encode_crel(records: &[Rela]) -> Vec<u8> {
         let flags = u8::from(record.sym() != symbol)
             | (u8::from(record.rtype() != kind) << 1)
             | (u8::from(record.r_addend != addend) << 2);
-        bytes.push(((delta & 15) as u8) * 8 | flags | if delta >= 16 { 128 } else { 0 });
+        bytes.push((((delta & 15) as u8) * 8) | flags | if delta >= 16 { 128 } else { 0 });
         if delta >= 16 {
             uleb(&mut bytes, delta >> 4);
         }

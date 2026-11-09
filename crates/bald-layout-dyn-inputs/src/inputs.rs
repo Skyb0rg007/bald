@@ -356,7 +356,10 @@ pub fn collect(
     let x86 = matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86);
     if x86 && !scan_options.prepare.lld_exports && scan_options.prepare.dynamic_undefined_weak == Some(true) {
         for id in relaxed_imports {
-            if global_flags[id.index()] & bald_reloc_scan::GF_UNDEFINED_WEAK != 0 && !import_flags.contains_key(&id) {
+            if global_flags[id.index()] & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
+                && resolution.globals[id.index()].strong_reference().is_none()
+                && !import_flags.contains_key(&id)
+            {
                 let flags = RefFlags(RefFlags::ABS_REF);
                 match &mut import_flags {
                     bald_layout_dyn_select::ImportFlags::Sparse(table) => {

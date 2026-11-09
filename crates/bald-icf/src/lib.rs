@@ -85,7 +85,14 @@ pub fn compute(
             ));
         }
     }
-    let locations = collect_candidates(files, discarded, mode, arch, policy.keep_unique, significant.as_ref());
+    let locations = collect_candidates(
+        files,
+        discarded,
+        mode,
+        (arch, policy.binding.lld),
+        policy.keep_unique,
+        significant.as_ref(),
+    );
     if locations.order.len() < 2 {
         return Ok(Vec::new());
     }

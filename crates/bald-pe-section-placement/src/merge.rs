@@ -107,6 +107,7 @@ pub(super) fn apply<'a>(
         }
     }
     let mut resolved = Vec::with_capacity(rules.len());
+    plan.deferred_merges.clear();
     for (&from, &to) in &rules {
         // lld-link: merging a section into itself does nothing, though a
         // chain through it is still a cycle.
@@ -114,10 +115,12 @@ pub(super) fn apply<'a>(
             continue;
         }
         let mut target = to;
+        let mut late = directory(from) || directory(to);
         let mut steps = 0;
         while let Some(&next) = rules.get(target) {
             steps += 1;
             ensure!(steps <= rules.len(), "cyclic /MERGE directives");
+            late |= directory(next);
             target = next;
         }
         // LLD keeps process-private zero storage out of shared data.
@@ -131,19 +134,18 @@ pub(super) fn apply<'a>(
                 continue;
             }
         }
-        resolved.push((from, target));
-    }
-    if resolved.iter().any(|(from, to)| directory(from) || directory(to)) {
-        if defaults == DefaultMerges::None {
-            plan.deferred_merges = resolved;
-            return Ok(false);
+        if late {
+            // Keep directory chains behind generated storage, including chains
+            // whose final name no longer identifies their readonly destination.
+            plan.deferred_merges.push((from, target));
+        } else {
+            resolved.push((from, target));
         }
-        // Default directory rules exist even without directory contents.
-        // Ordinary aliases must be placed before recording native ownership;
-        // only generated storage needs the later reservation-aware batch.
-        let (deferred, ordinary) = resolved.into_iter().partition(|(from, to)| directory(from) || directory(to));
-        plan.deferred_merges = deferred;
-        resolved = ordinary;
+    }
+    if defaults == DefaultMerges::None && !plan.deferred_merges.is_empty() {
+        plan.deferred_merges.extend(resolved);
+        plan.deferred_merges.sort_by_key(|(from, _)| *from);
+        return Ok(false);
     }
     // Place uninitialized storage last so it cannot separate initialized data.
     resolved.sort_by_key(|(from, _)| *from == b".bss");
@@ -209,6 +211,18 @@ pub(super) fn apply<'a>(
 fn directory(name: &[u8]) -> bool {
     matches!(
         name,
-        b".rsrc" | b".reloc" | b".pdata" | b".idata" | b".didat" | b".edata" | b".tls" | b".ctors" | b".dtors"
+        b".rsrc"
+            | b".reloc"
+            | b".pdata"
+            | b".idata"
+            | b".didat"
+            | b".edata"
+            | b".tls"
+            | b".ctors"
+            | b".dtors"
+            | b".rdata"
+            | b".xdata"
+            | b".00cfg"
+            | b".CRT"
     )
 }

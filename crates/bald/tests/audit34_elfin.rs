@@ -517,6 +517,28 @@ fn a34_elfin_16_gnu_dynamic_undefined_weak_exports_data_only_weak() {
     );
     linked(&t, "ld", &["--gc-sections", "-z", "dynamic-undefined-weak", "live.o", "libdso.so", "-o", "live.out"]);
     assert!(symbol(&t.join("live.out"), true, "w").is_some(), "live data retains the explicitly requested weak export");
+    gas(
+        &t,
+        &[],
+        "waived",
+        ".weak unreferenced\n.data\nslot: .quad missing\n.text\n.globl _start\n_start: lea slot(%rip),%rax\nret\n",
+    );
+    for gc in [false, true] {
+        let mut args = vec![
+            "-z",
+            "dynamic-undefined-weak",
+            "--unresolved-symbols=ignore-all",
+            "waived.o",
+            "libdso.so",
+            "-o",
+            "waived.out",
+        ];
+        if gc {
+            args.push("--gc-sections");
+        }
+        linked(&t, "ld", &args);
+        assert!(symbol(&t.join("waived.out"), true, "missing").is_none(), "a waived strong reference is not weak");
+    }
 }
 
 /// Common size/alignment merge independently of the first declaration's type;

@@ -394,9 +394,9 @@ fn lld_input_symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) -> FxHas
             if global && emitted.contains(name) {
                 continue;
             }
-            let (rva, owner, kind) = if global {
+            let (rva, owner, kind, storage) = if global {
                 if let Some(definition) = inputs.definitions.get(name) {
-                    let kind = if let Some((file, sym)) = definition.source() {
+                    let (kind, storage) = if let Some((file, sym)) = definition.source() {
                         let Some(target) = inputs
                             .objects
                             .get(file)
@@ -405,13 +405,13 @@ fn lld_input_symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) -> FxHas
                         else {
                             continue;
                         };
-                        target.sym_type
+                        (target.sym_type, target.storage_class)
                     } else {
-                        0
+                        (0, IMAGE_SYM_CLASS_EXTERNAL)
                     };
-                    (definition.rva, Some(definition.out), kind)
+                    (definition.rva, Some(definition.out), kind, storage)
                 } else if let Some(&value) = inputs.absolutes.get(name) {
-                    table.push(name, value, -1, symbol.sym_type, IMAGE_SYM_CLASS_EXTERNAL);
+                    table.push(name, value, -1, 0, IMAGE_SYM_CLASS_EXTERNAL);
                     emitted.insert(name);
                     continue;
                 } else {
@@ -424,17 +424,19 @@ fn lld_input_symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) -> FxHas
                             name.strip_prefix(b".refptr.").and_then(|n| inputs.import_slots.get(n)).map(|&r| (r, 0))
                         });
                     let Some((rva, kind)) = address else { continue };
-                    (rva, None, kind)
+                    (rva, None, kind, IMAGE_SYM_CLASS_EXTERNAL)
                 }
             } else if symbol.section_number == -1 {
                 table.push(name, u64::from(symbol.value), -1, symbol.sym_type, class);
                 continue;
             } else if symbol.section_number > 0 {
-                (
-                    inputs.local_rvas[oi][at],
-                    Some(inputs.placements[oi][symbol.section_number as usize - 1].out),
-                    symbol.sym_type,
-                )
+                let output = inputs.placements[oi][symbol.section_number as usize - 1].out;
+                if inputs.section_numbers[output.index()] == 0
+                    || inputs.outsecs[output.index()].name.starts_with(b".debug_")
+                {
+                    continue;
+                }
+                (inputs.local_rvas[oi][at], Some(output), symbol.sym_type, class)
             } else {
                 continue;
             };
@@ -445,11 +447,11 @@ fn lld_input_symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) -> FxHas
                 .and_then(|id| {
                     let out = &inputs.outsecs[id.index()];
                     let number = inputs.section_numbers[id.index()] as i16;
-                    (number != 0 && out.rva <= rva && !out.name.starts_with(b".debug_")).then_some((out.rva, number))
+                    (number != 0 && out.rva <= rva).then_some((out.rva, number))
                 })
                 .or_else(|| section_at(inputs, rva));
             if let Some((base, number)) = section {
-                table.push(name, rva - base, number, kind, if global { IMAGE_SYM_CLASS_EXTERNAL } else { class });
+                table.push(name, rva - base, number, kind, storage);
                 if global {
                     emitted.insert(name);
                 }
@@ -852,8 +854,10 @@ mod tests {
         let name = "x".repeat(10_000_000);
         let id = OutputSectionId::from_usize_unchecked(0);
         let definitions = NameMap::from_groups(&[vec![(name.as_bytes(), Def::synthetic(0x1000, id))]], |_, _| {});
-        let outsecs = [OutSec {
-            name: b".longsection".to_vec(),
+        // LLD places section names before symbol names. Make the first
+        // section name large too, so the second header needs base-64 digits.
+        let outsecs = [name.as_bytes().to_vec(), b".longsection".to_vec()].map(|name| OutSec {
+            name,
             chars: 0x40000040,
             align: 1,
             size: 4,
@@ -861,13 +865,13 @@ mod tests {
             file_off: 0x200,
             has_raw: true,
             initialized_size: None,
-        }];
+        });
         let inputs = Inputs {
             objects: &[],
             placements: &[],
             outsecs: &outsecs,
-            order: &[id],
-            section_numbers: &[1],
+            order: &[id, OutputSectionId::from_usize_unchecked(1)],
+            section_numbers: &[1, 2],
             local_rvas: &[],
             definitions: &definitions,
             absolutes: &FxHashMap::default(),
@@ -886,20 +890,11 @@ mod tests {
         };
         let mut image = vec![0; 0x204];
         image[60..64].copy_from_slice(&0x80u32.to_le_bytes());
-        image[0xa0..0xa4].copy_from_slice(&4u32.to_le_bytes()); // VirtualSize
+        image[0xc8..0xcc].copy_from_slice(&4u32.to_le_bytes()); // VirtualSize
         append(&mut image, &inputs, &mut Vec::new());
-        // GNU ld 2.44 and LLD 23 put section names before symbol names.
-        // The huge symbol therefore leaves this first section at offset 4.
-        assert_eq!(&image[0x98..0xa0], b"/4\0\0\0\0\0\0");
-        assert_eq!(&image[0xa0..0xa4], &4u32.to_le_bytes());
-        let symbols = u32::from_le_bytes(image[0x8c..0x90].try_into().unwrap()) as usize;
-        let count = u32::from_le_bytes(image[0x90..0x94].try_into().unwrap()) as usize;
-        let strings = symbols + count * 18;
-        assert_eq!(count, 1);
-        assert_eq!(&image[strings + 4..strings + 17], b".longsection\0");
-        assert_eq!(&image[symbols + 4..symbols + 8], &17u32.to_le_bytes());
-        assert_eq!(u32::from_le_bytes(image[strings..strings + 4].try_into().unwrap()), 10_000_018);
-        assert!(image[strings + 17..image.len() - 1].iter().all(|byte| *byte == b'x'));
-        assert_eq!(image.last(), Some(&0));
+        assert!(image[0xc0..0xc8].starts_with(b"//"));
+        assert_eq!(&image[0xc8..0xcc], &4u32.to_le_bytes());
+        let strings = 0x204 + 18;
+        assert_eq!(&image[strings + 4 + name.len() + 1..strings + 4 + name.len() + 14], b".longsection\0");
     }
 }

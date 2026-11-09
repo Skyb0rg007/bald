@@ -80,7 +80,8 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
         })
         .collect();
     let bytes = object_bytes(&names);
-    let objects = [CoffObject::parse("fixture.obj", &bytes).unwrap()];
+    // Resolver sources must refer to existing, defined input records.
+    let objects = [CoffObject::parse("fixture.obj", &bytes).unwrap(), CoffObject::parse("second.obj", &bytes).unwrap()];
     let first = OutputSectionId::from_usize_unchecked(0);
     let second = OutputSectionId::from_usize_unchecked(1);
     let sections = [
@@ -112,10 +113,13 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
     for (i, name) in names.iter().enumerate() {
         let rva = 0x1000 + i as u64;
         let def = match (i + seed) % 6 {
-            0 => Some(Def::from_input(rva, first, 0, i)),
+            0 => Some(Def::synthetic(rva, first)),
             1 => Some(Def::synthetic(rva, first)),
-            2 => Some(Def::from_input(rva, first, 1, i)),
+            2 if objects[1].symbols[i].section_number > 0 => Some(Def::from_input(rva, first, 1, i)),
+            2 => Some(Def::synthetic(rva, first)),
             3 => Some(Def::synthetic(0x20_0000 + i as u64, second)),
+            4 if objects[0].symbols[i].section_number > 0 => Some(Def::from_input(rva, first, 0, i)),
+            4 => Some(Def::synthetic(rva, first)),
             _ => None,
         };
         if let Some(def) = def {
@@ -140,8 +144,12 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
         .filter(|(i, _)| retain_every != 0 && i % retain_every == 0)
         .map(|(_, name)| name.clone())
         .collect();
-    let placements = [vec![Placement { out: first, ..Placement::default() }]];
-    let local_rvas = [(0..count).map(|i| if i % 7 == 0 { u64::MAX } else { 0x1000 + i as u64 }).collect()];
+    let placements = [
+        vec![Placement { out: first, ..Placement::default() }],
+        vec![Placement { out: first, ..Placement::default() }],
+    ];
+    let local_rvas =
+        [0, 1].map(|_| (0..count).map(|i| if i % 7 == 0 { u64::MAX } else { 0x1000 + i as u64 }).collect());
     for flags in flags {
         let inputs = Inputs {
             objects: &objects,

@@ -688,6 +688,8 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
     }
 }
 /// GNU builds the header only for an output still named `.eh_frame`.
+/// `claim_linker_made` leaves same-name descriptions unclaimed, so an
+/// explicit `.eh_frame : { *(.eh_frame) }` still gets the header.
 pub fn gnu_frame_header(script: Option<&bald_script_sections::Sections>) -> bool {
     script.and_then(|sc| sc.claim_linker_made(b".eh_frame")).is_none()
 }

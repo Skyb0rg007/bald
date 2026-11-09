@@ -32,6 +32,8 @@ pub struct Member<'link> {
 pub struct ExpandedArchive<'link> {
     pub members: Vec<Member<'link>>,
     pub member_bytes: u64,
+    /// Reuse the parser's spans until expansion can identify cold IR members.
+    pub member_spans: Vec<(usize, usize)>,
 }
 
 pub fn parse_archive<'link>(
@@ -313,7 +315,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
     } else {
         inline_member_bytes
     };
-    Ok(ExpandedArchive { members, member_bytes })
+    Ok(ExpandedArchive { members, member_bytes, member_spans: spans })
 }
 
 /// A thin archive's reference to a member of a nested regular archive,
