@@ -183,12 +183,20 @@ Running total: **619 distinct bugs** across eight rounds.
 ## Most recent 100-finding repair closeout — 2026-11-09
 
 Exactly 100 findings failed on untouched latest main `37a1fd8053c9`; all
-selected regressions now pass on frozen production `f1e5940d4b`. The prior
-36-suite campaign passes 395 methods with no failures or ignored methods.
-SCRIPTDYN-14/15 and SYMVAL-11 were already passing and are excluded from the
-repair count. Related SCRIPTDYN-06 is repaired separately. Historical report
-counts above are preserved. All 38 performance controls pass on that frozen source (maximum instruction
-increase 0.834612%, below 1%); the rejected 7ae run remains historical evidence. See the [functional record](recent100-2026-11-09/validation.md) for exact source and validation boundaries.
+selected regressions pass on current qualified frozen production
+`15e53a1287db8943203a0333402ac1974db674c8`. The selected 100, 35 incoming
+methods, 395 prior-suite methods and the declared neighbour checks pass;
+repeated and overlapping coverage does not enlarge the repair count. All
+38 performance controls pass on that same source (228 instrumented links;
+maximum paired median instruction increase 0.984469%, below 1%).
+
+SCRIPTDYN-14/15 and SYMVAL-11 already passed the baseline and remain excluded
+from the repair count. Related SCRIPTDYN-06 and later validated neighbour
+completions are separate. Historical report totals above remain unchanged.
+See the [current functional record](recent100-2026-11-09/validation.md),
+[performance record](recent100-2026-11-09/performance.md), and
+[self-contained historical f1 qualification](recent100-2026-11-09/historical-f1e59/README.md)
+for exact source boundaries and retained rejected evidence.
 
 ## Round 9
 

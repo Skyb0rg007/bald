@@ -1,38 +1,38 @@
-elf-cfi-partial-nonzero +0.375137% equal
-elf-symbols4000 +0.352893% equal
-geometry-ordering-fragment +0.385641% equal
-elf-relr4000 +0.095277% OUTPUT DIFFERENCE
-elf-cfi-gnu +0.662001% equal
-elf-cfi-gc-gnu +0.680271% equal
-elf-cfi-lld +0.614868% equal
-pe-coff-symtab1024 +0.187231% equal
-elf-small +0.356359% equal
-elf-common64 +0.278736% equal
-elf-common32 +0.503352% equal
-elf-null-relink +0.362045% equal
-elf-icf-proof-reuse +0.290147% equal
-elf-script128 -2.910379% equal
-elf-nocross4000 +0.197732% equal
-elf32-gotoff4000 -17.448159% equal
-elf-aarch64-tls1024 -1.064051% OUTPUT DIFFERENCE
-pe-functions256 +0.114140% equal
-pe-cfg256 +0.094616% equal
-pe-commons512 +0.131081% equal
-pe-arm64-short4000 +0.339635% equal
-macho-got2000 +0.054027% equal
-macho-objc-x64 +0.461938% OUTPUT DIFFERENCE
-macho-objc-arm64 +0.129891% OUTPUT DIFFERENCE
-elf-native-archive4096 +0.714673% equal
-geometry-empty-positional +0.353335% equal
-geometry-duplicate-text +0.345573% equal
-geometry-removed-address +0.313194% equal
-elf-aarch64-adrp2048 +0.770452% equal
-elf-arm32-calls2048 +0.168185% equal
-elf-riscv-jal2048 +0.554179% equal
-elf-ppc64-calls2048 +0.166370% equal
-elf-script2048 -32.292209% equal
-elf-unique2048-cached -40.849193% equal
-elf-excluded-archive512 +0.834612% OUTPUT DIFFERENCE
-elf-dso512-object-first +0.216547% equal
-elf-dso512-library-first +0.797338% equal
-elf-i386-shared-ie1024 +0.666262% equal
+elf-cfi-partial-nonzero +0.391943% equal
+elf-symbols4000 -8.154849% equal
+geometry-ordering-fragment +0.436722% OUTPUT DIFFERENCE
+elf-relr4000 +0.108569% OUTPUT DIFFERENCE
+elf-cfi-gnu -1.090633% equal
+elf-cfi-gc-gnu -0.987223% equal
+elf-cfi-lld -1.023359% equal
+pe-coff-symtab1024 +0.199498% equal
+elf-small +0.397254% equal
+elf-common64 +0.496232% equal
+elf-common32 +0.720491% equal
+elf-null-relink +0.399192% equal
+elf-icf-proof-reuse -0.347070% equal
+elf-script128 -2.295415% equal
+elf-nocross4000 +0.394500% equal
+elf32-gotoff4000 -17.534757% equal
+elf-aarch64-tls1024 -1.054950% OUTPUT DIFFERENCE
+pe-functions256 +0.123080% equal
+pe-cfg256 +0.099589% equal
+pe-commons512 +0.165221% equal
+pe-arm64-short4000 +0.361397% equal
+macho-got2000 +0.113717% equal
+macho-objc-x64 +0.215709% OUTPUT DIFFERENCE
+macho-objc-arm64 -0.126991% OUTPUT DIFFERENCE
+elf-native-archive4096 -3.763267% equal
+geometry-empty-positional +0.408348% equal
+geometry-duplicate-text +0.396787% equal
+geometry-removed-address +0.480087% equal
+elf-aarch64-adrp2048 +0.805218% equal
+elf-arm32-calls2048 +0.091515% equal
+elf-riscv-jal2048 +0.553048% equal
+elf-ppc64-calls2048 +0.155016% equal
+elf-script2048 -31.823931% equal
+elf-unique2048-cached -42.011786% equal
+elf-excluded-archive512 +0.840121% OUTPUT DIFFERENCE
+elf-dso512-object-first +0.405678% equal
+elf-dso512-library-first +0.942027% equal
+elf-i386-shared-ie1024 +0.984469% equal

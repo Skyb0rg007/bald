@@ -1,0 +1,81 @@
+{
+  "source": "5d88305c288a6eb095277c11e3bd69423549c509",
+  "status": "intermediate interrupted; superseded by new final freeze",
+  "historical_f1_records_unchanged": true,
+  "debug_binary_sha256": "b520be33d69a74178571d8acd80f5e4e769f295df8471c8798215bc58d279749",
+  "optimized_binary_sha256": "935c0cc8f6784b4354cd652cf51a238cf7665003e8ca56c53aada07f7c4d0f65",
+  "debug_union_completed": 131,
+  "debug_union_passed": 130,
+  "debug_union_timeouts": [
+    "archived_auto_import_sites_preserve_sources_through_table_changes"
+  ],
+  "debug_union_assertion_failures": [],
+  "optimized_additional_scout_completed": 2,
+  "optimized_additional_scout_passed": 2,
+  "prior36": {
+    "source": "5d88305c288a6eb095277c11e3bd69423549c509",
+    "binary_sha256": "b520be33d69a74178571d8acd80f5e4e769f295df8471c8798215bc58d279749",
+    "binary_unchanged": true,
+    "harnesses_unchanged": true,
+    "suites": 36,
+    "failed_suites": 0,
+    "frozen_methods_passed": 395,
+    "actual_passed": 395,
+    "actual_failed": 0,
+    "actual_ignored": 0,
+    "boundary": "Immutable5d883 binary/harness scout; source edits elsewhere may proceed. Not final qualified source; preserves scoped intermediate failures without changing historicalf1."
+  },
+  "known_neighbor_gaps": {
+    "FIXREGRESS6-02": "Known upstream-needed-version diagnostic incompleteness; not counted as passing.",
+    "FIXREGRESS6-03": "Known upstream weakness/common/as-needed diagnostic incompleteness; early probe failed.",
+    "FIXREGRESS6-04": "Known upstream architecture-specific protected-alias incompleteness; early probe failed.",
+    "classification": "Direct extensions of selected DSOIN09/11/13 repairs; these gaps were already documented upstream, not introduced by this merge. Root chose to complete them before the next final freeze."
+  },
+  "execution_notes": [
+    "Debug archived-PE case hit300second allowance without assertion failure; preserved as timeout. Same method then passes optimized5d with unchanged assertions and600second allowance.",
+    "Root stopped the intermediate debug and optimized scouts before rebuilding/replacing old artifact paths. Explicit interruption/process receipts retained.",
+    "Initial --nocapture scout passes all395 actual methods but frozen-line parser misses6 interleaved stdout lines. Normal captured replay passes and verifies all395 exact frozen names; both transcripts retained.",
+    "Original source-guard.json remains unchanged. No final whole-source or performance acceptance is claimed for this interrupted run."
+  ],
+  "checks": {
+    "source": "5d88305c288a6eb095277c11e3bd69423549c509",
+    "unit_packages": 157,
+    "unit_passed": 225,
+    "unit_failed": 0,
+    "unit_ignored": 1,
+    "ignored": "preexisting geometry_tests::geometry_bench",
+    "clippy_packages": 157,
+    "clippy_all_targets": true,
+    "clippy_deny_warnings": true,
+    "formatted_files": 247,
+    "governance_first_party_crates": 1160,
+    "low_header_reference_passed": 14,
+    "logs": [
+      {
+        "path": "/tmp/recent100-integration-units.log",
+        "sha256": "8c6725eaf935b58e361baabbcee1b2293f76033c6942f9b8ca4819d1cfecb286"
+      },
+      {
+        "path": "/tmp/recent100-merged-clippy.log",
+        "sha256": "37d1bcd53c106e4489f8d6be699d3f28fca653fc3d1f427b6f1e3eb0fe3d8887"
+      },
+      {
+        "path": "/tmp/recent100-integration-format.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "/tmp/recent100-integration-governance.log",
+        "sha256": "e0bdafe83eca8690d257efbe881153253a29e4e1ed187220d50fb21896454bb2"
+      },
+      {
+        "path": "/tmp/recent100-integration-low-headers.log",
+        "sha256": "bbe4c8acfab712eb178deede1840f4bf7e090dab8af611dc9cc28bae819ad3fe"
+      }
+    ]
+  },
+  "archive": {
+    "path": "functional-logs.tar.gz",
+    "sha256": "96c2d4887d4770e16a9756f6b763904cfe5abdab24162548ebb5c9e832344794",
+    "files": 276
+  }
+}
