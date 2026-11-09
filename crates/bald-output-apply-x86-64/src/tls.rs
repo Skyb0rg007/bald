@@ -101,13 +101,22 @@ fn imported(input: ApplyInput<'_, '_>) -> bool {
 #[inline(always)]
 fn apply_offset<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<()> {
     let ApplyInput { off, symbol, addend, thread_pointer, dynamic_thread_pointer, .. } = input;
-    let dtp = bald_output_apply_routing::tls::weak_dtp_base(
-        input.obj,
-        input.resolution,
-        input.job.section.file(),
-        input.sym_idx,
-        dynamic_thread_pointer,
-    );
+    // GNU executable code consumes DTPOFF32 after LD -> LE relaxation.
+    let dtp = if matches!(kind, Kind::DtpOffset32)
+        && !input.layout.lld
+        && !input.layout.shared
+        && input.obj.sections[input.job.section.section().index()].sh_flags & bald_elf_types::SHF_EXECINSTR != 0
+    {
+        thread_pointer
+    } else {
+        bald_output_apply_routing::tls::weak_dtp_base(
+            input.obj,
+            input.resolution,
+            input.job.section.file(),
+            input.sym_idx,
+            dynamic_thread_pointer,
+        )
+    };
     let dtp_value = symbol.wrapping_add(addend).wrapping_sub(dtp);
     match kind {
         Kind::TpOffset32 => put_i32::<INSPECT>(
