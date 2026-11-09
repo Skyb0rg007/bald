@@ -37,14 +37,17 @@ pub fn patch<A: Abi>(b: &mut [u8], o: usize, mask: u32, v: u32) {
 /// Conditional branch displacement and an optional ISA v2 prediction hint.
 pub fn branch14<A: Abi>(b: &mut [u8], o: usize, v: i64, hint: Option<bool>) {
     let mut insn = (read32::<A>(b, o) & !0xfffc) | (v as u32 & 0xfffc);
-    if let Some(taken) = hint {
-        insn = (insn & !(1 << 21)) | (u32::from(taken) << 21);
-        // CR and CTR branches encode the explicit-prediction bit differently.
-        match insn & (0x14 << 21) {
-            x if x == 0x04 << 21 => insn |= 0x02 << 21,
-            x if x == 0x10 << 21 => insn |= 0x08 << 21,
-            _ => {}
-        }
+    // CR and CTR branches encode the explicit-prediction bit differently;
+    // GNU ld leaves any other BO (branch always) as assembled.
+    let at = match insn & (0x14 << 21) {
+        x if x == 0x04 << 21 => 0x02 << 21,
+        x if x == 0x10 << 21 => 0x08 << 21,
+        _ => 0,
+    };
+    if let Some(taken) = hint
+        && at != 0
+    {
+        insn = (insn & !(1 << 21)) | (u32::from(taken) << 21) | at;
     }
     write32::<A>(b, o, insn);
 }
