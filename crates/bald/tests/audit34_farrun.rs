@@ -113,3 +113,56 @@ fn aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs() {
         std::fs::remove_file(&exe).unwrap();
     }
 }
+
+/// Severity: crash (index out of bounds, also in release builds), category B.
+///
+/// Reference: LLD 23 (and GNU ld 2.44) link this static program and it runs,
+/// exiting 42 under qemu-aarch64.
+///
+/// Repro: AArch64 `_start` calls `farfn` placed behind a 132 MiB NOBITS
+/// `.text.pad` (so a range-extension veneer is needed) and takes
+/// `__init_array_end - __init_array_start` (one 8-byte `.init_array` entry);
+/// `ld.lld -static -e _start`. bald's ld.lld personality panics with "index
+/// out of bounds: the len is 0 but the index is 1" at
+/// `crates/bald-layout-symbol-range/src/lib.rs` `lld_end_section`, called
+/// from `bald-layout-assign-values` `script_symbol_shndx` with an empty
+/// `prep.sec_shndx` (the symbol-less sizing pass a large output with veneers
+/// goes through; the other uses of `sec_shndx` there use `.get()`). Found
+/// as a crash linking a static glibc C++ program (crt1 references
+/// `__init_array_end`) with far code. GNU mode and `-s` are not affected.
+#[test]
+fn lld_static_far_call_with_init_array_end_links_and_runs() {
+    if !have("llvm-mc") {
+        eprintln!("skip: llvm-mc unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let obj = assemble(
+        d,
+        "aarch64-linux-gnu",
+        "a",
+        ".text\n.globl _start\n.type _start,%function\n_start:\n bl farfn\n\
+         adrp x1, __init_array_end\n add x1, x1, :lo12:__init_array_end\n\
+         adrp x2, __init_array_start\n add x2, x2, :lo12:__init_array_start\n\
+         sub x1, x1, x2\n add x0, x0, x1\n mov x8, #93\n svc #0\n\
+         .section .init_array,\"aw\",@init_array\n.p2align 3\n.quad 0\n\
+         .section .text.pad,\"ax\",@nobits\n.space 0x8400000\n\
+         .section .text.far,\"ax\",@progbits\n.type farfn,%function\nfarfn:\n mov x0, #34\n ret\n",
+    );
+    let exe = d.join("a.out");
+    let out = Command::new(driver(d, "ld.lld"))
+        .env("BALD_CACHE", "0")
+        .args(["-static", "-e", "_start"])
+        .arg(&obj)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "link failed: {}", String::from_utf8_lossy(&out.stderr));
+    if have("qemu-aarch64-static") {
+        let run = Command::new("qemu-aarch64-static").arg(&exe).output().unwrap();
+        assert_eq!(run.status.code(), Some(42), "{}", String::from_utf8_lossy(&run.stderr));
+    }
+    std::fs::remove_file(&exe).unwrap();
+}
