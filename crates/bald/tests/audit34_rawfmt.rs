@@ -429,3 +429,27 @@ fn orphan_below_the_image_keeps_a_leading_note_in_place() {
     assert_eq!(case.addr(".text"), 0x600000, "GNU ld 2.42/2.44");
     assert_eq!(case.addr(".note.x"), 0x400158, "GNU ld 2.42/2.44");
 }
+
+/// Severity: wrong-output (record layout only, low).
+/// Rule: GNU ld hands BFD's ihex/srec writer one write per input section,
+/// per data statement (`BYTE`/`SHORT`/`LONG`/`QUAD`) and per fill run, and
+/// each write starts new records (docs/compatibility.md: "The records
+/// break where ld's do"). GNU ld 2.42/2.44 `-T z.ld` with
+/// `.text 0x1000 : { *(.text) BYTE(1) SHORT(2) }` and `--oformat ihex`:
+/// `:01100000905F`, `:0110010001ED`, `:021002000200EA`, ...
+/// bald merges consecutive data statements and fills into one record
+/// (`:03100100010200E9`; also `LONG(5) LONG(6)`, `. = ALIGN(4); LONG(5)`).
+/// Offender: crates/bald-output-records/src/lib.rs `pieces` (splits only
+/// at input sections; everything else is one padding run).
+#[test]
+fn ihex_records_break_at_each_data_statement() {
+    let case = Case::new();
+    case.assemble("z", ".globl _start\n.text\n_start: nop\n");
+    case.write("z.ld", b"SECTIONS { .text 0x1000 : { *(.text) BYTE(1) SHORT(2) } }");
+    case.link("ld", &["-T", "z.ld", "z.o", "--oformat", "ihex"]);
+    assert_eq!(
+        String::from_utf8(case.out()).unwrap(),
+        ":01100000905F\r\n:0110010001ED\r\n:021002000200EA\r\n:0400000300001000E9\r\n:00000001FF\r\n",
+        "GNU ld 2.42/2.44"
+    );
+}
