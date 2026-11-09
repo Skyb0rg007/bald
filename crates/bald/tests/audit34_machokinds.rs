@@ -277,3 +277,106 @@ fn newer_dylib_deployment_target_warns() {
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(stderr.contains("newer"), "no deployment-target warning for a newer dylib: {stderr:?}");
 }
+
+/// Severity: wrong-output (the recorded SDK version; frameworks key
+/// linked-on-or-after behaviour off it). Input: clang's Darwin driver on a
+/// non-Apple host (`-macos_version_min` plus `-syslibroot <SDK>`).
+///
+/// Without `-platform_version` or `-sdk_version`, ld64 infers the SDK
+/// version from the first `-syslibroot` path: `Options::reconfigureDefaults`
+/// scans back from its last digit over digits and dots, so
+/// `.../MacOSX14.2.sdk` records `sdk 14.2` in LC_BUILD_VERSION (for every
+/// platform but Mac Catalyst). bald records the deployment minimum (13.0)
+/// as the SDK. Repro: `-arch arm64 -macos_version_min 13 -syslibroot
+/// MacOSX14.2.sdk -lSystem`. Offending code:
+/// `crates/bald-args-parse-macho/src/lib.rs` (the `version_min_platform`
+/// arm: `sdk_version.unwrap_or(minos)`).
+#[test]
+fn version_min_link_infers_sdk_from_syslibroot() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = Md::new();
+    let sdk = t.path("MacOSX14.2.sdk");
+    std::fs::create_dir_all(sdk.join("usr/lib")).unwrap();
+    std::fs::copy(system_stub(&t), sdk.join("usr/lib/libSystem.tbd")).unwrap();
+    let object = assemble(&t, "arm64-apple-macos13", "main.s", "\t.globl _main\n_main:\n\tret\n");
+    let out = t.path("main.out");
+    let sdk_arg = sdk.to_str().unwrap();
+    let args = ["-arch", "arm64", "-macos_version_min", "13.0", "-syslibroot", sdk_arg, "-lSystem"];
+    assert_success(&bald(&args, &[&object], &out), "bald");
+    let commands = load_commands(&out);
+    let build = commands.split("cmd LC_BUILD_VERSION").nth(1).unwrap_or_default();
+    let sdk_line = build.lines().find(|line| line.trim_start().starts_with("sdk ")).unwrap_or_default();
+    assert!(
+        sdk_line.contains("14.2"),
+        "LC_BUILD_VERSION sdk should be inferred from the SDK path: {sdk_line:?}\n{commands}"
+    );
+}
+
+/// Severity: wrong-output (low; extra load commands and a signature in an
+/// image the kernel loads without dyld). Input: any `-static` link.
+///
+/// For `kStaticExecutable` ld64 writes no LC_DYSYMTAB unless the image is
+/// PIE (`HeaderAndLoadCommandsAtom` constructor), no LC_BUILD_VERSION
+/// unless forced (`fVersionLoadCommand` stays false), no LC_FUNCTION_STARTS
+/// or LC_DATA_IN_CODE unless forced (`Options::reconfigureDefaults`), and no
+/// ad-hoc code signature by default (signing is gated on
+/// `dyldLoadsOutput()`). bald writes all five for an arm64 macOS
+/// `-static` executable, as for a dynamic one. Repro: `start: b start`
+/// linked `-static`. Offending code: `crates/bald-macho-commands/src/lib.rs`
+/// (load-command set not specialised for `OutputMode::StaticExecutable`)
+/// and the signing default in `crates/bald-macho-driver/src/lib.rs`.
+#[test]
+fn static_executable_load_commands_follow_ld64() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = Md::new();
+    let object = assemble(&t, "arm64-apple-macos13", "start.s", "\t.globl start\nstart:\n\tb start\n");
+    let out = t.path("static.out");
+    let args = ["-arch", "arm64", "-platform_version", "macos", "13", "13", "-static"];
+    assert_success(&bald(&args, &[&object], &out), "bald -static");
+    let commands = load_commands(&out);
+    let extra: Vec<&str> =
+        ["LC_DYSYMTAB", "LC_BUILD_VERSION", "LC_FUNCTION_STARTS", "LC_DATA_IN_CODE", "LC_CODE_SIGNATURE"]
+            .into_iter()
+            .filter(|command| commands.contains(&format!("cmd {command}")))
+            .collect();
+    assert!(extra.is_empty(), "static executable has load commands ld64 omits: {extra:?}");
+}
+
+/// Severity: accepts-invalid (low). Input: a zippered link spelled with
+/// ld64's version-min options.
+///
+/// ld64 refuses `-sdk_version` once two platforms are given ("-sdk_version
+/// may not be used for zippered binaries", Options.cpp): it cannot tell
+/// which platform's SDK it names. bald applies it to the macOS
+/// LC_BUILD_VERSION and links. Repro: `-dylib -macos_version_min 13
+/// -maccatalyst_version_min 16 -sdk_version 14`. Offending code:
+/// `crates/bald-args-parse-macho/src/lib.rs` (`-sdk_version` arm).
+#[test]
+fn sdk_version_is_refused_for_zippered_output() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = Md::new();
+    let object = assemble(&t, "arm64-apple-macos13", "f.s", "\t.globl _f\n_f:\n\tret\n");
+    let out = t.path("zippered.dylib");
+    let args = [
+        "-arch",
+        "arm64",
+        "-dylib",
+        "-macos_version_min",
+        "13",
+        "-maccatalyst_version_min",
+        "16",
+        "-sdk_version",
+        "14",
+    ];
+    let result = bald(&args, &[&object], &out);
+    assert!(!result.status.success(), "-sdk_version was accepted for a zippered dylib:\n{}", load_commands(&out));
+}
