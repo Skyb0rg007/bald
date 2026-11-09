@@ -816,7 +816,6 @@ impl PassInputs<'_> {
         !self.lld
             && stripped
             && output.size == 0
-            && output.flags & bald_elf_types::SHF_ALLOC != 0
             && bald_layout_script_types::output_description(self.layout.sections, output)
                 .is_some_and(|description| description.addr.is_some())
     }
