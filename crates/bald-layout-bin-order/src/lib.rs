@@ -11,7 +11,7 @@ use bald_elf_types::{SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 
 /// ICF endpoints used by explicitly requested ordering passes.
 pub fn folded_sections(folds: &[bald_input_types::SectionFold]) -> FxHashMap<InputSectionId, InputSectionId> {
@@ -204,16 +204,7 @@ pub fn collect_call_graph(
         let sym_ref = if sym >= obj.first_global {
             let slot = sym - obj.first_global;
             let gidx = *resolution.file_globals.get(file)?.get(slot)?;
-            match resolution.globals.get(gidx.index())?.def {
-                Definition::Section(r) => r,
-                Definition::Common { .. }
-                | Definition::LinkerDefined
-                | Definition::Absolute { .. }
-                | Definition::WeakUndef
-                | Definition::DeferredUndef
-                | Definition::Dynamic { .. }
-                | Definition::DiscardedCommon { .. } => return None,
-            }
+            resolution.globals.get(gidx.index())?.def.section()?
         } else {
             InputSymbolId::from_usize_unchecked(file, sym)
         };

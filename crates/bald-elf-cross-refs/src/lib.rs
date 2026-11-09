@@ -64,21 +64,13 @@ pub fn check<'link>(
                     // Where the target lives: a global's definition, or the
                     // local symbol's own section.
                     let target_section = match mapped_global(file_globals, obj.first_global, si) {
-                        Some(global) => match resolution.globals[global.index()].def {
-                            Definition::Section(reference) => files[reference.file.index()]
+                        Some(global) => match resolution.globals[global.index()].def.section() {
+                            Some(reference) => files[reference.file.index()]
                                 .sym_real_section(reference.sym.index())
                                 .and_then(|section| placements[reference.file.index()].get(section.index()))
                                 .and_then(|placement| placement.out_sec.output_section())
                                 .map(TargetSection::Output),
-                            Definition::Common { .. }
-                            | Definition::LinkerDefined
-                            | Definition::Absolute { .. }
-                            | Definition::WeakUndef
-                            | Definition::DeferredUndef
-                            | Definition::Dynamic { .. }
-                            | Definition::DiscardedCommon { .. } => {
-                                target_section(files, resolution, placements, outsecs, base, bounds, global)
-                            }
+                            None => target_section(files, resolution, placements, outsecs, base, bounds, global),
                         },
                         None => obj
                             .sym_real_section(si)

@@ -124,15 +124,12 @@ pub fn build_global_flags(
 }
 #[inline(always)]
 fn prefetch_definition(files: &[FileRef], globals: &[bald_resolve_types::Global], g: usize) {
-    let definition = |ahead: usize| match globals.get(g + ahead)?.def {
-        Definition::Section(reference) => Some((files.get(reference.file.index())?, reference)),
-        Definition::Common { .. }
-        | Definition::LinkerDefined
-        | Definition::Absolute { .. }
-        | Definition::WeakUndef
-        | Definition::DeferredUndef
-        | Definition::Dynamic { .. }
-        | Definition::DiscardedCommon { .. } => None,
+    let definition = |ahead: usize| {
+        globals
+            .get(g + ahead)?
+            .def
+            .section()
+            .and_then(|reference| Some((files.get(reference.file.index())?, reference)))
     };
     if let Some((object, _)) = definition(24) {
         bald_parallel_write::prefetch_read(&object.symbols);
@@ -157,22 +154,13 @@ pub fn base_relative_global(
     // interposed): a symbolic dynamic relocation binds it, never RELATIVE.
     let global = &resolution.globals[gidx.index()];
     let protected_object = global.visibility() == 3
-        && match global.def {
-            Definition::Section(r) => {
-                let file = &files[r.file.index()];
-                let kind = file.symbols[r.sym.index()].sym_type();
-                kind == bald_elf_types::STT_OBJECT
-                    || kind == bald_elf_types::STT_FUNC
-                        && matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64)
-            }
-            Definition::Common { .. }
-            | Definition::LinkerDefined
-            | Definition::Absolute { .. }
-            | Definition::WeakUndef
-            | Definition::DeferredUndef
-            | Definition::Dynamic { .. }
-            | Definition::DiscardedCommon { .. } => false,
-        };
+        && global.def.section().is_some_and(|r| {
+            let file = &files[r.file.index()];
+            let kind = file.symbols[r.sym.index()].sym_type();
+            kind == bald_elf_types::STT_OBJECT
+                || kind == bald_elf_types::STT_FUNC
+                    && matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64)
+        });
     if !protected_object && dynamic.is_some_and(|d| d.preemptible.contains(&gidx)) {
         return false;
     }

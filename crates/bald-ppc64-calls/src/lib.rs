@@ -107,19 +107,14 @@ impl<'a, 'link> Calls<'a, 'link> {
                     };
                     global = target;
                 }
-                match self.resolution.globals[global.index()].def {
-                    Definition::Section(r) => match files.get(r.file.index()) {
-                        Some(def) => (r.file.index(), *def, r.sym.index()),
-                        None => return Ok(None),
-                    },
-                    Definition::Common { .. }
-                    | Definition::LinkerDefined
-                    | Definition::Absolute { .. }
-                    | Definition::WeakUndef
-                    | Definition::DeferredUndef
-                    | Definition::Dynamic { .. }
-                    | Definition::DiscardedCommon { .. } => return Ok(None),
-                }
+                let Some((r, def)) = self.resolution.globals[global.index()]
+                    .def
+                    .section()
+                    .and_then(|r| Some((r, *files.get(r.file.index())?)))
+                else {
+                    return Ok(None);
+                };
+                (r.file.index(), def, r.sym.index())
             }
             None => (file, obj, sym),
         };

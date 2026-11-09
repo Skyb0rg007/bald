@@ -1,7 +1,7 @@
 //! GNU GC removes a discarded function's complete stab block before layout.
 use anyhow::{Result, ensure};
 use bald_input_types::FileRef;
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 
 pub fn needed(files: &[FileRef<'_>], discarded: &[Option<Vec<bool>>]) -> bool {
     use rayon::prelude::*;
@@ -50,18 +50,11 @@ pub fn discard<'link>(
                     original.sym_real_section(sym).map(|s| (fi, s.index()))
                 } else {
                     let id = resolution.file_globals[fi][sym - original.first_global];
-                    match resolution.globals[id.index()].def {
-                        Definition::Section(input) => files[input.file.index()]
+                    resolution.globals[id.index()].def.section().and_then(|input| {
+                        files[input.file.index()]
                             .sym_real_section(input.sym.index())
-                            .map(|s| (input.file.index(), s.index())),
-                        Definition::Common { .. }
-                        | Definition::LinkerDefined
-                        | Definition::Absolute { .. }
-                        | Definition::WeakUndef
-                        | Definition::DeferredUndef
-                        | Definition::Dynamic { .. }
-                        | Definition::DiscardedCommon { .. } => None,
-                    }
+                            .map(|s| (input.file.index(), s.index()))
+                    })
                 };
                 dead[index] = target.is_some_and(|(f, s)| discarded[f].as_ref().is_some_and(|m| m[s]));
             }

@@ -676,16 +676,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                             |file| files[file].name,
                         )
                     } else {
-                        match g.def {
-                            Definition::Section(r) => files[r.file.index()].name,
-                            Definition::Common { .. }
-                            | Definition::LinkerDefined
-                            | Definition::Absolute { .. }
-                            | Definition::WeakUndef
-                            | Definition::DeferredUndef
-                            | Definition::Dynamic { .. }
-                            | Definition::DiscardedCommon { .. } => "<internal>",
-                        }
+                        g.def.section().map_or("<internal>", |r| files[r.file.index()].name)
                     };
                     let report = format!(
                         "duplicate symbol: {}\n>>> defined in {}\n>>> defined in {}",
@@ -717,16 +708,8 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                 // A scalar rank cannot express both relations.
                 if rank > g.rank || earlier_weak || (unique && g.rank == RANK_COMMON) {
                     let lost_unique = if g.unique == UniqueState::SELECTED {
-                        match g.def {
-                            Definition::Section(r) => UniqueState::lost(r.file.index()),
-                            Definition::Common { .. }
-                            | Definition::LinkerDefined
-                            | Definition::Absolute { .. }
-                            | Definition::WeakUndef
-                            | Definition::DeferredUndef
-                            | Definition::Dynamic { .. }
-                            | Definition::DiscardedCommon { .. } => unreachable!(),
-                        }
+                        // Only a section definition is ever selected as unique.
+                        UniqueState::lost(g.def.section().unwrap().file.index())
                     } else {
                         g.unique
                     };

@@ -205,20 +205,13 @@ fn assignment_types(
                 Native::Value((kind, visibility)) => {
                     let thumb = !ld_lld
                         && files.first().is_some_and(|f| f.e_machine == bald_elf_types::EM_ARM)
-                        && resolution.lookup(name).is_some_and(|g| match g.def {
-                            Definition::Section(r) => {
+                        && resolution.lookup(name).is_some_and(|g| {
+                            g.def.section().is_some_and(|r| {
                                 let file = &files[r.file.index()];
                                 file.e_machine == bald_elf_types::EM_ARM
                                     && file.symbols[r.sym.index()].st_value & 1 != 0
                                     && kind == bald_elf_types::STT_FUNC
-                            }
-                            Definition::Common { .. }
-                            | Definition::LinkerDefined
-                            | Definition::Absolute { .. }
-                            | Definition::WeakUndef
-                            | Definition::DeferredUndef
-                            | Definition::Dynamic { .. }
-                            | Definition::DiscardedCommon { .. } => false,
+                            })
                         });
                     TypeSource::Value((kind, visibility, thumb))
                 }

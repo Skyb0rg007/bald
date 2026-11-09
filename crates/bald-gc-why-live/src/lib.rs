@@ -47,16 +47,7 @@ pub fn why_live(
     let target_of = |fi: usize, obj: &FileRef, sym: usize| -> Option<InputSectionId> {
         let r = if sym >= obj.first_global {
             let gidx = *resolution.file_globals.get(fi)?.get(sym - obj.first_global)?;
-            match resolution.globals.get(gidx.index())?.def {
-                Definition::Section(r) => r,
-                Definition::Common { .. }
-                | Definition::LinkerDefined
-                | Definition::Absolute { .. }
-                | Definition::WeakUndef
-                | Definition::DeferredUndef
-                | Definition::Dynamic { .. }
-                | Definition::DiscardedCommon { .. } => return None,
-            }
+            resolution.globals.get(gidx.index())?.def.section()?
         } else {
             InputSymbolId::from_usize_unchecked(fi, sym)
         };
@@ -126,17 +117,10 @@ pub fn why_live(
         }
     }
 
-    let entry_section = resolution.lookup(entry).and_then(|g| match g.def {
-        Definition::Section(r) => {
-            files[r.file.index()].sym_real_section(r.sym.index()).map(|s| InputSectionId::new(r.file, s))
-        }
-        Definition::Common { .. }
-        | Definition::LinkerDefined
-        | Definition::Absolute { .. }
-        | Definition::WeakUndef
-        | Definition::DeferredUndef
-        | Definition::Dynamic { .. }
-        | Definition::DiscardedCommon { .. } => None,
+    let entry_section = resolution.lookup(entry).and_then(|g| {
+        g.def
+            .section()
+            .and_then(|r| files[r.file.index()].sym_real_section(r.sym.index()).map(|s| InputSectionId::new(r.file, s)))
     });
     let forced: FxHashSet<_> = resolution
         .globals

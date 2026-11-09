@@ -217,18 +217,9 @@ pub fn scan_prepare(
                     list.matches(
                         g.name,
                         matches!(g.def, Definition::Common { .. } | Definition::DiscardedCommon { .. }) || {
-                            match g.def {
-                                Definition::Section(r) => {
-                                    files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_OBJECT
-                                }
-                                Definition::Common { .. }
-                                | Definition::LinkerDefined
-                                | Definition::Absolute { .. }
-                                | Definition::WeakUndef
-                                | Definition::DeferredUndef
-                                | Definition::Dynamic { .. }
-                                | Definition::DiscardedCommon { .. } => false,
-                            }
+                            g.def
+                                .section()
+                                .is_some_and(|r| files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_OBJECT)
                         },
                     )
                 })
@@ -374,16 +365,7 @@ pub fn scan_prepare(
             (explicit_ver.iter()).filter(|(_, (version, _))| !declared(version)).map(|(global, _)| global).min()
         {
             let g = &resolution.globals[global.index()];
-            let file = match g.def {
-                Definition::Section(r) => files[r.file.index()].name,
-                Definition::Common { .. }
-                | Definition::LinkerDefined
-                | Definition::Absolute { .. }
-                | Definition::WeakUndef
-                | Definition::DeferredUndef
-                | Definition::Dynamic { .. }
-                | Definition::DiscardedCommon { .. } => "<internal>",
-            };
+            let file = g.def.section().map_or("<internal>", |r| files[r.file.index()].name);
             return Err(bald_error::message(
                 bald_error::ErrorKind::MalformedInput,
                 format!(

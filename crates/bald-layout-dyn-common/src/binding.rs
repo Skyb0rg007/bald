@@ -106,16 +106,8 @@ impl<'a> BindingPolicy<'a> {
         if !self.lld && matches!(global.def, Definition::LinkerDefined) && resolution.start_stop_defined.contains(&id) {
             return false;
         }
-        let symbol = match global.def {
-            Definition::Section(reference) => Some(&files[reference.file.index()].symbols[reference.sym.index()]),
-            Definition::Common { .. }
-            | Definition::LinkerDefined
-            | Definition::Absolute { .. }
-            | Definition::WeakUndef
-            | Definition::DeferredUndef
-            | Definition::Dynamic { .. }
-            | Definition::DiscardedCommon { .. } => None,
-        };
+        let symbol =
+            global.def.section().map(|reference| &files[reference.file.index()].symbols[reference.sym.index()]);
         let sym_type = symbol.map(|symbol| symbol.sym_type()).or_else(|| {
             matches!(global.def, Definition::LinkerDefined)
                 .then(|| resolution.script_symbol(id).map(|symbol| symbol.sym_type))
