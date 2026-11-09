@@ -196,7 +196,9 @@ fn ppc32_defines_sda2_base_at_sdata2_plus_0x8000() {
 /// `.rodata1`, `.sdata2`, ARM's unwind tables and read-only orphans one
 /// rank (27, `section_rank` in `crates/bald-layout-script-order/src/rank.rs`;
 /// `key` in `crates/bald-layout-builtin-order` breaks the tie by input
-/// order), so it lays out `.foo .rodata1 .rodata`. Same on ppc32
+/// order), so it lays out `.foo .rodata1 .rodata`. The TLS bucket has
+/// the same tie: a TLS orphan read before `.tdata` lands ahead of it
+/// (GNU: after `.tdata`). Same on ppc32
 /// (`.sdata2` ahead of `.rodata`) and ARM (`.ARM.extab .ARM.exidx`
 /// ahead of `.rodata`) whenever those inputs come first.
 #[test]
@@ -510,6 +512,75 @@ fn arm_exidx_bounds_without_unwind_tables_are_not_zero() {
     let rodata = case.section("out", ".rodata");
     assert_eq!(case.symbol("out", "__exidx_start"), Some(rodata.addr + rodata.size));
     assert_eq!(case.symbol("out", "__exidx_end"), Some(rodata.addr + rodata.size));
+}
+
+/// Severity: wrong-output (low).
+///
+/// In GNU ld a `.tbss` output section takes no space, but its start is
+/// still aligned and the location counter keeps that aligned start, so the
+/// next section begins at `.tbss`'s address (`.tdata` 1 byte at 0x402000,
+/// `.tbss` aligned 64 at 0x402040, then `.data` at 0x402040 with
+/// `-z norelro`). bald continues from the end of `.tdata` (`.data` at
+/// 0x402001), dropping the alignment padding from the location counter.
+#[test]
+fn section_after_tbss_starts_at_the_aligned_tbss_address() {
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-linux-gnu",
+        "a",
+        ".text\n.globl _start\n_start: nop\n.section .tdata,\"awT\",@progbits\n.byte 1\n\
+         .section .tbss,\"awT\",@nobits\n.p2align 6\n.zero 4\n.data\n.byte 8\n",
+    );
+    case.ld(&["-z", "norelro", &obj, "-o", "out"]);
+    assert_eq!(case.section("out", ".data").addr, case.section("out", ".tbss").addr);
+}
+
+/// Severity: wrong-output (low).
+///
+/// A writable and executable orphan (`"awx"`) is placed by GNU ld after
+/// `.data` (the `.data` anchor) and mapped into the one RW segment, whose
+/// flags become RWX: `LOAD .data .wxfoo .bss`. bald gives the section a
+/// PT_LOAD of its own and then starts yet another for `.bss`, three RW
+/// LOADs instead of one.
+#[test]
+fn writable_code_orphan_shares_the_data_segment() {
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-linux-gnu",
+        "a",
+        ".section .wxfoo,\"awx\",@progbits\nnop\n.text\n.globl _start\n_start: nop\n\
+         .data\n.byte 5\n.bss\n.zero 6\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let writable: Vec<Phdr> = case
+        .phdrs("out")
+        .into_iter()
+        .filter(|p| p.kind == "LOAD" && p.vaddr >= case.section("out", ".data").addr)
+        .collect();
+    assert_eq!(writable.len(), 1, "{writable:#?}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// In a shared library GNU ld anchors an orphan note at `.rodata` and,
+/// as for every orphan, appends it after the orphans already placed
+/// there: inputs `.strs` (orphan), `.mynote`, `.rodata` give
+/// `.rodata .strs .mynote`. bald's `position` for `Place::AfterRodata`
+/// (`crates/bald-layout-gnu-notes/src/lib.rs`) inserts the note directly
+/// after `.rodata`: `.rodata .mynote .strs`.
+#[test]
+fn shared_orphan_note_follows_earlier_rodata_orphans() {
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-linux-gnu",
+        "a",
+        ".section .strs,\"aMS\",@progbits,1\n.asciz \"hi\"\n.section .mynote,\"a\",@note\n.long 0,0,0\n\
+         .text\n.globl f\nf: ret\n.section .rodata,\"a\",@progbits\n.byte 4\n",
+    );
+    case.ld(&["-shared", &obj, "-o", "out"]);
+    let strs = case.section("out", ".strs").addr;
+    let note = case.section("out", ".mynote").addr;
+    assert!(strs < note, ".strs {strs:#x} .mynote {note:#x}");
 }
 
 #[test]
