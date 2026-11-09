@@ -1357,6 +1357,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-dso-aliases"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-dso-group-rescan"
 version = "1.0.0"
 dependencies = [
@@ -5784,6 +5793,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-dso-aliases",
  "bald-dynamic",
  "bald-elf-types",
  "bald-error",
@@ -14767,6 +14777,7 @@ name = "bald-reloc-scan-ppc32"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dso-aliases",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-ppc32",
@@ -14788,6 +14799,7 @@ name = "bald-reloc-scan-ppc64"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dso-aliases",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-ppc64",

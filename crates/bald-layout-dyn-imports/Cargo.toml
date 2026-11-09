@@ -11,6 +11,7 @@ edition.workspace = true
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-dynamic = { path = "../bald-dynamic" }
+bald-dso-aliases = { path = "../bald-dso-aliases" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }

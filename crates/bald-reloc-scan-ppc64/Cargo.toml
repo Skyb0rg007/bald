@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-dynamic = { path = "../bald-dynamic" }
+bald-dso-aliases = { path = "../bald-dso-aliases" }
 bald-got-types = { path = "../bald-got-types" }
 bald-reloc-records = { path = "../bald-reloc-records" }
 bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }

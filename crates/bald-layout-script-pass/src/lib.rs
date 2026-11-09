@@ -297,6 +297,10 @@ pub fn assign(
     let mut merge_bases = Vec::new();
     let (mut previous_requested, mut segment_floor) = (None, 0u64);
     let mut dropped_header_load = 0;
+    // lld sizes the header table from the LOADs it predicts; when the
+    // script's addresses split more LOADs than that, the table must still
+    // hold every header the image gets.
+    let mut header_floor = 0;
     let empty_retention = bald_script_empty_policy::Retention::default();
     for _ in 0..8 {
         refresh_objsyms(&mut objsyms, placements);
@@ -317,7 +321,8 @@ pub fn assign(
                     )
             } else {
                 phnum + dropped_header_load
-            };
+            }
+            .max(header_floor);
         let headers_size = ehdr_size(arch) + header_count * phdr_size(arch);
         if let Some((diagnostics, mut options)) = default_snapshot
             && default_headers != headers_size
@@ -399,7 +404,9 @@ pub fn assign(
         let sections: Vec<(u64, u64)> = outsecs.iter().map(|section| (section.addr, section.lma.get())).collect();
         let next_relro = if lld { None } else { relro_adjuster.next(pass.relro, outsecs, order) };
         let next_declared = declared.map(|_| phdr_count(sc, outsecs, order, arch)).transpose()?;
-        let settled = next_dropped_header_load == dropped_header_load
+        let short_table = lld && declared.is_none() && header_count < phnum;
+        let settled = !short_table
+            && next_dropped_header_load == dropped_header_load
             && next_declared == declared
             && next_relro == prev_relro_len
             && actual_extras == extras
@@ -500,6 +507,9 @@ pub fn assign(
                 },
                 object_symbols: objsyms,
             });
+        }
+        if short_table {
+            header_floor = phnum;
         }
         dropped_header_load = next_dropped_header_load;
         declared = next_declared;

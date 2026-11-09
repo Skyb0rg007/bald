@@ -54,6 +54,10 @@ impl DsoSym<'_> {
     pub fn same_location(self, other: Self) -> bool {
         self.shndx == other.shndx && self.value == other.value
     }
+    #[inline]
+    pub fn location(self) -> (u16, u64) {
+        (self.shndx, self.value)
+    }
     /// Consumers import IFUNCs as FUNC; the loader reads provider semantics.
     #[inline]
     pub fn import_type(self) -> u8 {

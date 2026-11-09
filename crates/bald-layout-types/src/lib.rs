@@ -116,19 +116,19 @@ pub struct IpltTable {
     pub resolver_words: FxHashSet<GotTarget>,
 }
 
-/// Synthetic sections that always exist as a pair when a link references an IFUNC. The relocation
-/// section is absent when its records are routed into a dynamic relocation table instead.
+/// IFUNC code/slots and the optional standalone relocation section.
 #[derive(Clone, Copy)]
 pub struct IfuncSections {
     pub iplt: OutputSectionId,
     pub igot: OutputSectionId,
     pub rela_iplt: Option<OutputSectionId>,
-    /// x86 stubs jump to a retpoline thunk after them (`-z retpolineplt`).
-    pub retpoline: bool,
+    pub in_rela_dyn: bool, // The allocation decision, preserved through /DISCARD/.
+    pub retpoline: bool,   // x86 stubs jump to a thunk after them (`-z retpolineplt`).
     pub ibt: bool,
     /// AArch64 IFUNC stubs authenticate their resolver-filled target.
     pub pac: bool,
 }
+const _: [(); 20] = [(); std::mem::size_of::<IfuncSections>()];
 impl IpltTable {
     pub fn try_add(&mut self, key: GotTarget) -> bool {
         if let Entry::Vacant(e) = self.slots.entry(key) {

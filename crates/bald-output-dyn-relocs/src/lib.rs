@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
-use bald_elf_arch_dynamic::{irelative_in_rela_dyn, r_abs64, r_copy, r_glob_dat, r_irelative, r_relative, r_tpoff64};
+use bald_elf_arch_dynamic::{r_abs64, r_copy, r_glob_dat, r_irelative, r_relative, r_tpoff64};
 use bald_elf_types::{Arch, STT_SECTION};
 use bald_error::InternalErrorExt as _;
 use bald_got_types::{GotEntry, GotTarget};
@@ -17,12 +17,15 @@ pub fn write_iplt(out: &mut [u8], layout: RelocationLayout<'_, '_>, dynamic: Rel
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
         return Ok(());
     };
-    if layout.iplt_resolvers.is_empty() || irelative_in_rela_dyn(layout.arch) {
+    if layout.iplt_resolvers.is_empty() {
         return Ok(());
     }
     let Some(ifunc_sections) = layout.ifunc_sections else {
         return Ok(());
     };
+    if ifunc_sections.in_rela_dyn || ifunc_sections.rela_iplt.is_some() {
+        return Ok(());
+    }
     let rela_plt = &layout.outsecs[rela_plt_sec];
     if rela_plt.is_nobits() {
         return Ok(());
@@ -171,7 +174,7 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
     if !INPUT_ONLY {
-        write_ifunc_records(out, files, layout, dynamic, &mut symbolic_offset)?;
+        write_ifunc_records(out, files, layout, &mut symbolic_offset)?;
         bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, true, |r| {
             layout.put(out, &mut symbolic_offset, r)
         })?;
@@ -242,16 +245,13 @@ fn write_ifunc_records(
     out: &mut [u8],
     files: &[FileRef],
     layout: RelocationLayout<'_, '_>,
-    dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) -> Result<()> {
-    // Static PIE startup reads IFUNC records from .rela.dyn without JMPREL.
-    if (irelative_in_rela_dyn(layout.arch) || !dynamic.loader && dynamic.rela_plt_sec.is_none())
-        && !layout.iplt_resolvers.is_empty()
+    // Follow allocation, including loader-backed outputs with no ordinary PLT.
+    // A discarded JMPREL must not redirect its records into an unsized table.
+    if !layout.iplt_resolvers.is_empty()
+        && let Some(ifunc_sections) = layout.ifunc_sections.filter(|sections| sections.in_rela_dyn)
     {
-        let Some(ifunc_sections) = layout.ifunc_sections else {
-            return Ok(());
-        };
         let igot = &layout.outsecs[ifunc_sections.igot];
         // An ELFv1 slot is a descriptor (`R_PPC64_JMP_IREL`).
         let word_size = match layout.arch {

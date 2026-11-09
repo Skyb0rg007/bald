@@ -74,6 +74,7 @@ pub fn classify(
     import_order: &[GlobalId],
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
 ) -> Result<ClassifiedImports> {
+    let weak_aliases = bald_dso_aliases::StrongAliases::default();
     // The target and output policy is constant across all imports.
     let canonical_ifunc_word = !policy.shared
         && !policy.pie
@@ -94,7 +95,7 @@ pub fn classify(
             let mut flags = import_flags[&global_index];
             if flags.0 & RefFlags::NOTEXT_DIRECT != 0
                 && (!policy.lld && protected::gnu(policy.arch).copy_with_warning
-                    || protected_dso(dsos, resolution, effective, global_index, policy).is_none())
+                    || protected_dso(dsos, resolution, effective, global_index, policy, &weak_aliases).is_none())
             {
                 // `ImportKind::NotextDirect`: a copy or canonical PLT entry
                 // but for a protected symbol, whose word stays symbolic.
@@ -197,7 +198,7 @@ pub fn classify(
                 && is_import
                 && !(policy.lld && policy.ignore_data_address_equality && symbol_type == STT_OBJECT)
             {
-                refuse_protected_text_word(dsos, resolution, effective, global_index, policy)?;
+                refuse_protected_text_word(dsos, resolution, effective, global_index, policy, &weak_aliases)?;
             }
             let slot = if policy.shared {
                 classify_shared(global.name, symbol_type, is_import, flags)?
@@ -232,7 +233,8 @@ pub fn classify(
                         if policy.lld
                             && policy.noinhibit_exec
                             && !policy.ignore_data_address_equality
-                            && protected_dso(dsos, resolution, effective, global_index, policy).is_some() =>
+                            && protected_dso(dsos, resolution, effective, global_index, policy, &weak_aliases)
+                                .is_some() =>
                     {
                         recover_direct(
                             policy,
@@ -240,9 +242,14 @@ pub fn classify(
                             format!("cannot preempt protected data symbol `{}`", String::from_utf8_lossy(global.name)),
                         )?
                     }
-                    Slot::Plt { canonical: true } => {
-                        canonical_unless_protected(dsos, resolution, effective, (global_index, flags), policy)?
-                    }
+                    Slot::Plt { canonical: true } => canonical_unless_protected(
+                        dsos,
+                        resolution,
+                        effective,
+                        (global_index, flags),
+                        policy,
+                        &weak_aliases,
+                    )?,
                     slot => slot,
                 }
             } else if flags.size() && is_import {
@@ -322,12 +329,13 @@ pub fn classify(
             Slot::Copy => {
                 if !policy.lld
                     && protected::gnu(policy.arch).copy_with_warning
-                    && protected_dso(dsos, resolution, effective, global_index, policy).is_some()
                     && let Some(diagnostics) = policy.diagnostics
+                    && let Some((_, name)) =
+                        protected_symbol(dsos, resolution, effective, global_index, policy, &weak_aliases)
                 {
                     diagnostics.warn(format_args!(
                         "copy reloc against protected `{}` is dangerous",
-                        String::from_utf8_lossy(resolution.globals[global_index.index()].name)
+                        String::from_utf8_lossy(name)
                     ));
                 }
                 imports.copies.push(CopyRelocation {
@@ -350,15 +358,15 @@ pub fn classify(
 /// asks for without `-z notext`, also where the word is a text relocation:
 /// under `-z nocopyreloc`, and in a PIE on AArch64. lld links it.
 #[cold]
-fn refuse_protected_text_word(
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
+fn refuse_protected_text_word<'link>(
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution<'link>,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     global_index: GlobalId,
     policy: ImportPolicy<'_>,
+    weak_aliases: &bald_dso_aliases::StrongAliases<'link>,
 ) -> Result<()> {
-    let name = resolution.globals[global_index.index()].name;
-    if let Some(dso) = protected_dso(dsos, resolution, effective, global_index, policy) {
+    if let Some((dso, name)) = protected_symbol(dsos, resolution, effective, global_index, policy, weak_aliases) {
         bail!(
             "copy relocation against non-copyable protected symbol `{}' in {}",
             String::from_utf8_lossy(name),
@@ -386,24 +394,45 @@ fn dso_def<'d, 'link>(
 #[cold]
 fn protected_dso<'d, 'link>(
     dsos: &'d [bald_dynamic::SharedObject<'link>],
-    resolution: &Resolution,
+    resolution: &Resolution<'link>,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     global_index: GlobalId,
     policy: ImportPolicy<'_>,
+    weak_aliases: &bald_dso_aliases::StrongAliases<'link>,
 ) -> Option<&'d bald_dynamic::SharedObject<'link>> {
-    dso_def(dsos, resolution, effective, global_index)
-        .filter(|(_, symbol)| {
-            symbol.protected
-                && (policy.lld
-                    || policy
-                        .retained_dsos
-                        .iter()
-                        .rev()
-                        .filter_map(|dso| dsos[dso.index()].defs.get(resolution.globals[global_index.index()].name))
-                        .find(|s| s.version.is_some())
-                        .is_none_or(|s| s.protected))
-        })
-        .map(|(dso, _)| dso)
+    protected_symbol(dsos, resolution, effective, global_index, policy, weak_aliases).map(|(dso, _)| dso)
+}
+
+#[cold]
+fn protected_symbol<'d, 'link>(
+    dsos: &'d [bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution<'link>,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+    global_index: GlobalId,
+    policy: ImportPolicy<'_>,
+    weak_aliases: &bald_dso_aliases::StrongAliases<'link>,
+) -> Option<(&'d bald_dynamic::SharedObject<'link>, &'link [u8])> {
+    let global = &resolution.globals[global_index.index()];
+    let provider = dynamic_metadata(global_index, resolution, effective)?.source.dso()?;
+    let dso = &dsos[provider.index()];
+    let symbol = *dso.definition(global.name)?;
+    let (name, symbol) = if symbol.protected {
+        (global.name, symbol)
+    } else if !policy.lld && !policy.shared && symbol.weak && symbol.sym_type == STT_OBJECT {
+        weak_aliases.find(dsos, provider.index(), symbol)?
+    } else {
+        return None;
+    };
+    (symbol.protected
+        && (policy.lld
+            || policy
+                .retained_dsos
+                .iter()
+                .rev()
+                .filter_map(|id| dsos[id.index()].defs.get(name))
+                .find(|symbol| symbol.version.is_some())
+                .is_none_or(|symbol| symbol.protected)))
+    .then_some((dso, name))
 }
 
 /// Whether a shared library defines `global_index` as an IFUNC it does
@@ -426,15 +455,16 @@ fn dso_ifunc(
 /// ARM and RISC-V permit canonical addresses silently. On m68k and SH-4,
 /// which lld lacks, non-PIC code calls through an absolute
 /// address too, which GNU ld accepts with a warning, and so does this.
-fn canonical_unless_protected(
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
+fn canonical_unless_protected<'link>(
+    dsos: &[bald_dynamic::SharedObject<'link>],
+    resolution: &Resolution<'link>,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     (global_index, flags): (GlobalId, RefFlags),
     policy: ImportPolicy<'_>,
+    weak_aliases: &bald_dso_aliases::StrongAliases<'link>,
 ) -> Result<Slot> {
     let name = resolution.globals[global_index.index()].name;
-    let Some(dso) = protected_dso(dsos, resolution, effective, global_index, policy) else {
+    let Some(dso) = protected_dso(dsos, resolution, effective, global_index, policy, weak_aliases) else {
         return Ok(Slot::Plt { canonical: true });
     };
     if policy.lld && policy.ignore_function_address_equality {

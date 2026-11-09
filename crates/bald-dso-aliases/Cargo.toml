@@ -1,0 +1,16 @@
+[package]
+name = "bald-dso-aliases"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-types = { path = "../bald-elf-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true
