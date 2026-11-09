@@ -26,7 +26,7 @@ GNU ld 2.44 (Ubuntu cross builds), LLD 23.1.1 and bald as `ld` and
 (scripts both references refuse, or programs that fail under the
 reference, were skipped). Every bald-only divergence was minimized.
 
-Tests: `crates/bald/tests/audit34_scriptrun.rs` (all run the program).
+About 1,400 random cases were run. Tests: `crates/bald/tests/audit34_scriptrun.rs` (all run the program).
 
 | ID | Title | Category | Offender | Test | Status |
 |---|---|---|---|---|---|
@@ -52,6 +52,17 @@ Not counted:
 - Repeats of filed root causes: SCRIPTRUN-03 with the opposite
   constraint (`oif_rw` dropped because the inputs are read-only),
   seen on x86-64, AArch64 and RISC-V; further `do not settle` cases.
+- GNU mode, not minimized (unresolved, not filed): in a few large static
+  `-T` scripts GNU ld 2.44 gives the symbol assigned inside a *dropped*
+  `ONLY_IF_RO` description the value of `.` at that point (here equal to
+  the kept `ONLY_IF_RW` twin's address) while bald leaves the weak
+  reference 0; small scripts of the same shape agree with GNU (seeds 374,
+  451, 542).
+- Programs whose script puts an executable and a read-only segment on the
+  same page without alignment crash or not depending on which code lands
+  in the shared page (both LLD and bald layouts are affected; seed 1249).
+- Firmware scripts where a section lacks `> region` give LMA-overlap
+  errors in GNU ld and bald alike (different sections, layout-dependent).
 - Layout-only differences that only showed up because a test program
   iterated alignment padding (`ALIGN(n)` addresses, inner `. = ALIGN(n)`
   in sections aligned below n): both personalities follow their reference
