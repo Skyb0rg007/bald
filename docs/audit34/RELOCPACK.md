@@ -30,3 +30,36 @@ static/static-pie/PIE glibc programs with IFUNCs under each packing mode.
 | A34-RELOCPACK-09 | GNU mode ppc64/ppc32 `-shared`: a data word naming the library's own protected object stays symbolic (`ADDR64`/`ADDR32`); GNU ld 2.42 binds it locally (`R_PPC64_RELATIVE`/`R_PPC_RELATIVE`; protected functions stay symbolic) | wrong-output (low) | `bald-layout-dyn-common/src/binding.rs` `preemptible_export_general` | `crates/bald/tests/audit34_relocpack.rs::gnu_mode_ppc_data_words_bind_protected_objects_locally` | failing |
 | A34-RELOCPACK-10 | ELF32 `SHT_CREL` input is refused ("ELF32 CREL relocations are not supported"); LLD 23 links riscv32/ppc32 CREL objects byte-identically to their RELA form | rejection | `bald-input-elf32/src/lib.rs` (`SHT_CREL => bail!`) | `crates/bald/tests/audit34_relocpack.rs::elf32_crel_input_links_like_rela` | failing |
 | A34-RELOCPACK-11 | ld.lld mode: an input section typed `SHT_ANDROID_RELA` is parsed as the APS2 table under `--pack-dyn-relocs=android` ("internal-invariant: missing APS2 header"), and without packing gets `sh_link`=`.dynsym`, `sh_entsize`=1; LLD 23 copies it as an ordinary section | rejection (low) | `bald-android-relocs/src/lib.rs` `finalize_headers`, `bald-output-tail/src/lib.rs` (fields by `sh_type`) | `crates/bald/tests/audit34_relocpack.rs::lld_mode_android_typed_input_section_is_not_taken_for_the_packed_table` | failing |
+
+## Clean / not filed
+
+- APS2 encoding (single ungrouped group, offset/info/addend deltas, REL
+  targets without addends, ELF32 RELA addend wrap, big-endian ppc32): the
+  loader-view decode of every randomized link equals bald's unpacked link and
+  LLD's, on x86-64, i386, AArch64, ARM, RISC-V 32/64 and ppc32;
+  DT_ANDROID_REL[A]SZ equals the encoded length and `sh_size`. The layout
+  reservation (30 bytes per record) wastes address space but is not exposed.
+- RELR: 64- and 31-bit bitmaps, gaps of 62/63/64 words, page gaps, repeated
+  addresses, multi-object inputs with mixed section alignment behind a script
+  that puts `.relr.dyn` right before the packed data (size growth loop),
+  `--use-android-relr-tags`, AArch64 AUTH RELR: all decode to the unpacked
+  set. GLIBC_ABI_DT_RELR need for `-z pack-relative-relocs` matches GNU ld and
+  LLD (PIE, `-shared` without relative relocations, non-PIE).
+- `--apply-dynamic-relocs`: in-place words equal LLD's for RELA, RELR and
+  APS2 tables. DT_REL[A]COUNT always counts leading RELATIVE records
+  (combreloc and nocombreloc, both personalities). `-z notext` with RELR/APS2
+  matches LLD.
+- IRELATIVE: static `__rela_iplt_start/end`, static-pie and PIE glibc
+  programs whose resolvers read RELR-relocated pointers and call imports run
+  natively (x86-64) and under qemu (AArch64, RISC-V) in every packing mode.
+  In ld.lld mode bald moves IRELATIVE to the end of `.rela.plt` when a PLT
+  exists where LLD keeps it in `.rela.dyn`; not filed (deliberate, it runs
+  resolvers after JUMP_SLOTs).
+- CREL input (ELF64): shift > 0, symbol/type/addend deltas, reversed offsets:
+  byte-identical links to the RELA form (`-shared`, `--emit-relocs`); `-r`
+  writes RELA where LLD keeps CREL (valid).
+- `-z rel`/`-z rela` in ld.lld mode on targets that would switch format are
+  refused with an explicit unsupported-feature error (not filed); GNU mode
+  ignores them with GNU's warning. `-z nocombreloc` is a documented no-op.
+- Runtime under qemu with `-z pack-relative-relocs`: arm, ppc64le, ppc32,
+  s390x, loongarch64 PIEs (GNU and ld.lld personalities) all run.
