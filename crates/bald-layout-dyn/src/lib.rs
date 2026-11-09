@@ -62,7 +62,7 @@ impl DynShape {
         Ok(!bald_reloc::relr_packability_changed(files, &self.abs64_sites, deletions, word)?)
     }
     pub fn duplicate(&self) -> Self {
-        let (abs64_sites, frags) = (self.abs64_sites.clone(), self.eh.frags.clone());
+        let abs64_sites = self.abs64_sites.clone();
         Self {
             provide_overrides: self.provide_overrides.clone(),
             got: self.got.clone(),
@@ -72,20 +72,7 @@ impl DynShape {
             global_flags: self.global_flags.clone(),
             dyn_info: self.dyn_info.clone(),
             ifunc_sections: self.ifunc_sections,
-            eh: EhFrames {
-                input_type: self.eh.input_type,
-                frags,
-                size: self.eh.size,
-                fde_count: self.eh.fde_count,
-                base: self.eh.base,
-                unsorted: self.eh.unsorted.clone(),
-                wide_hdr: self.eh.wide_hdr,
-                count_estimated: self.eh.count_estimated,
-                table: self.eh.table,
-                header_proof: self.eh.header_proof.clone(),
-                generated: self.eh.generated.clone(),
-                input: self.eh.input,
-            },
+            eh: self.eh.clone(),
             eh_sec: self.eh_sec,
             eh_hdr_sec: self.eh_hdr_sec,
             got_sec: self.got_sec,
