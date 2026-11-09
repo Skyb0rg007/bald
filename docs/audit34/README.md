@@ -50,3 +50,19 @@ once gives **152 distinct bugs**.
 Overlaps: A34-SCRIPTLAYOUT-04 = A34-REPORTS-20 (stray static `.got.plt`);
 A34-GNUDEFAULT-03 = A34-ARCHDYN-07 (`_SDA2_BASE_`). Round 2 adds **108
 distinct bugs**, for **260 distinct bugs** across both rounds.
+
+## Round 3
+
+| Area | Ledger entries | Fixed | Notes |
+|---|---|---|---|
+| ELF diagnostic decisions (DIAG) | 23 | 1 | `-w`, `--noinhibit-exec`, `--no-warn-mismatch`, missing warnings; 10/11/14/15 are one `--noinhibit-exec` theme at separate sites |
+| MinGW GNU PE personality (PEGNU) | 23 | 1 | A34-PEGNU-10 makes imports silently vanish; A34-PEGNU-09 breaks GNU v1 auto-import |
+| Raw formats / `-b binary` (RAWFMT) | 17 | 2 | A34-RAWFMT-01 is a regression from the A34-GNUDEFAULT-01 fix |
+| Packed / dynamic relocation encodings (RELOCPACK) | 11 | 0 | A34-RELOCPACK-07 crashes sparc64 ld.so |
+| ELF `-r` output (ELFREL) | 9 | 1 | |
+| Import libraries (IMPLIB) | 7 | 3 | A34-IMPLIB-01 names the wrong DLL |
+| **Total ledger entries** | **90** | **8** | |
+
+Overlaps: A34-ELFREL-08 is the `-r` half of A34-DEBUG-03; A34-RAWFMT-04 =
+A34-ELFREL-05; A34-PEGNU-01 overlaps A34-PE-05. Round 3 adds **87 distinct
+bugs**, for **347 distinct bugs** across three rounds.
