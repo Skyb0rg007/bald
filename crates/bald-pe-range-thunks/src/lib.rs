@@ -141,6 +141,16 @@ pub fn sites<'a>(
     // The span already charges each contribution a full alignment quantum.
     // Concatenating deferred merges consumes at most that padding; the mere
     // presence of a default directory merge does not require a thunk.
+    // The safety margin applies only after an actual out-of-range branch exists.
+    // Keep small ordinary images out of target indexing entirely.
+    if !sites.iter().any(|site| {
+        matches!(site.target, Target::Absolute(..))
+            || upper.saturating_add(u64::from(site.addend().unsigned_abs())) >= 1u64 << (site.bits - 1)
+            || unresolved.is_some_and(|unresolved| matches!(site.target, Target::Name(name, _) if unresolved(name)))
+    }) {
+        sites.clear();
+        return Ok(sites);
+    }
     sites.retain(|site| {
         matches!(site.target, Target::Absolute(..))
             || upper.saturating_add(u64::from(site.addend().unsigned_abs())).saturating_add(THUNK_MARGIN)
