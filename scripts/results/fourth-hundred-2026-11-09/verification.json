@@ -1,0 +1,971 @@
+{
+  "source_commit": "c79deaf21793d8c45df2b3187b8e4a3d1c8684ef",
+  "source_start": {
+    "commit": "c79deaf21793d8c45df2b3187b8e4a3d1c8684ef",
+    "diff": ""
+  },
+  "source_end": {
+    "commit": "c79deaf21793d8c45df2b3187b8e4a3d1c8684ef",
+    "diff": ""
+  },
+  "source_changed": false,
+  "working_tree_diff": "",
+  "tools": {
+    "as": "/usr/bin/as",
+    "ar": "/usr/bin/ar",
+    "clang": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/clang",
+    "clang++": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/clang++",
+    "gcc": "/usr/bin/gcc",
+    "g++": "/usr/bin/g++",
+    "gcc-ar": "/usr/bin/gcc-ar",
+    "llvm-lib": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-lib",
+    "llvm-dwarfdump": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-dwarfdump",
+    "llvm-objdump": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-objdump",
+    "llvm-mc": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-mc",
+    "llvm-readelf": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-readelf",
+    "llvm-readobj": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-readobj",
+    "llvm-nm": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-nm",
+    "llvm-ar": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-ar",
+    "llvm-objcopy": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-objcopy",
+    "readelf": "/usr/bin/readelf",
+    "nm": "/usr/bin/nm",
+    "ld": "/usr/bin/ld",
+    "x86_64-w64-mingw32-as": "/workspace/.bald-tools/mingw/usr/bin/x86_64-w64-mingw32-as",
+    "i686-w64-mingw32-as": "/workspace/.bald-tools/mingw/usr/bin/i686-w64-mingw32-as",
+    "x86_64-w64-mingw32-dlltool": "/workspace/.bald-tools/mingw/usr/bin/x86_64-w64-mingw32-dlltool",
+    "i686-w64-mingw32-dlltool": "/workspace/.bald-tools/mingw/usr/bin/i686-w64-mingw32-dlltool"
+  },
+  "gnu_reference": {
+    "path": "/usr/bin/ld",
+    "version": "GNU ld (GNU Binutils for Debian) 2.44"
+  },
+  "results": [
+    {
+      "package": "bald",
+      "target": "audit34_args",
+      "test": "a34_args_08_ld64_lld_rejects_unbalanced_lib_brackets",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_08_ld64_lld_rejects_unbalanced_lib_brackets ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_args",
+      "test": "a34_args_24_macho_stack_size_is_validated_like_ld64",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_24_macho_stack_size_is_validated_like_ld64 ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.09s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_demangle",
+      "test": "pe_gnu_undefined_references_are_demangled",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest pe_gnu_undefined_references_are_demangled ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.14s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_elfdyn",
+      "test": "lld_keeps_plain_symver_twin_assigned_to_another_version",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_keeps_plain_symver_twin_assigned_to_another_version ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.13s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_elfdyn",
+      "test": "lld_merges_plain_foo_given_the_symver_version_into_it",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_merges_plain_foo_given_the_symver_version_into_it ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.19s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_pe",
+      "test": "lld_link_custom_output_sections_are_sorted_by_name",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_link_custom_output_sections_are_sorted_by_name ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_pe",
+      "test": "lld_link_discardable_custom_sections_go_last",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_link_discardable_custom_sections_go_last ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.13s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_pe",
+      "test": "lld_link_standard_output_sections_follow_lld_creation_order",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_link_standard_output_sections_follow_lld_creation_order ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.15s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_reloc",
+      "test": "aarch64_plt32_out_of_range_goes_through_a_thunk_as_in_lld",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest aarch64_plt32_out_of_range_goes_through_a_thunk_as_in_lld ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.10s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_reloc",
+      "test": "i386_negative_gotie_addend_does_not_overflow",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest i386_negative_gotie_addend_does_not_overflow ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.10s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_reloc",
+      "test": "loongarch_tls_gd_low_half_allocates_no_address_slot",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest loongarch_tls_gd_low_half_allocates_no_address_slot ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.09s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_reloc",
+      "test": "ppc64_negative_got_dtprel_addend_does_not_overflow",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest ppc64_negative_got_dtprel_addend_does_not_overflow ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.05s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_reloc",
+      "test": "x86_64_local_exec_offset_of_undefined_weak_tls_is_zero_with_a_shared_library",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest x86_64_local_exec_offset_of_undefined_weak_tls_is_zero_with_a_shared_library ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.26s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_script",
+      "test": "defined_is_false_for_unassigned_reserved_symbols",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest defined_is_false_for_unassigned_reserved_symbols ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.06s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_script",
+      "test": "defsym_dot_without_a_script_defines_no_symbol",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest defsym_dot_without_a_script_defines_no_symbol ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.03s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_script",
+      "test": "gnu_filehdr_only_load_spans_the_program_headers",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest gnu_filehdr_only_load_spans_the_program_headers ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_script",
+      "test": "gnu_phdrs_at_keeps_header_extension_in_vaddr",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest gnu_phdrs_at_keeps_header_extension_in_vaddr ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_script",
+      "test": "implicit_script_precedes_a_later_defsym_for_defined",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest implicit_script_precedes_a_later_defsym_for_defined ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.04s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_script",
+      "test": "lld_defsym_sees_its_own_name_as_defined",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_defsym_sees_its_own_name_as_defined ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_script",
+      "test": "lld_phdrs_filesz_runs_to_the_last_member_offset",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_phdrs_filesz_runs_to_the_last_member_offset ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_script",
+      "test": "lld_phdrs_flags_include_empty_sections",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_phdrs_flags_include_empty_sections ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.02s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "audit34_script",
+      "test": "memory_expressions_see_headers_and_symbols_as_the_reference_does",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest memory_expressions_see_headers_and_symbols_as_the_reference_does ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.05s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_04_ignored_options_consume_their_separate_value",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_04_ignored_options_consume_their_separate_value ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_05_long_only_abbreviations_of_aliases_are_ambiguous",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_05_long_only_abbreviations_of_aliases_are_ambiguous ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_06_riscv_only_option_does_not_make_x86_abbreviation_ambiguous",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_06_riscv_only_option_does_not_make_x86_abbreviation_ambiguous ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_07_force_exe_suffix_is_not_pe_only",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_07_force_exe_suffix_is_not_pe_only ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_09_lld_link_ignores_a_later_lib_flag",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_09_lld_link_ignores_a_later_lib_flag ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\nbald: warning: ignoring /lib since it's not the first argument\nbald: warning: ignoring /lib since it's not the first argument\nbald: warning: ignoring /lib since it's not the first argument\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_13_invalid_cet_report_value_is_an_error",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_13_invalid_cet_report_value_is_an_error ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_14_x86_64_isa_level_follows_strtoul",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_14_x86_64_isa_level_follows_strtoul ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_15_empty_gnu_z_numbers_are_strtoul_zero",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_15_empty_gnu_z_numbers_are_strtoul_zero ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_16_ignored_numeric_values_are_still_validated",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_16_ignored_numeric_values_are_still_validated ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_17_gnu_orphan_handling_is_case_insensitive",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_17_gnu_orphan_handling_is_case_insensitive ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_18_assert_keywords_are_checked",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_18_assert_keywords_are_checked ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_19_gnu_rejects_relocatable_without_section_headers",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_19_gnu_rejects_relocatable_without_section_headers ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_20_bad_gcs_values_are_errors",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_20_bad_gcs_values_are_errors ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_21_bare_feature_reports_follow_each_reference",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_21_bare_feature_reports_follow_each_reference ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_22_power10_stubs_values_follow_each_reference",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_22_power10_stubs_values_follow_each_reference ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-args",
+      "target": "audit34_args",
+      "test": "a34_args_23_lld_empty_sort_section_is_the_default",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_23_lld_empty_sort_section_is_the_default ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-demangle",
+      "target": "audit34",
+      "test": "gnu_rust_v0_base62_numbers_wrap",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest gnu_rust_v0_base62_numbers_wrap ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-demangle",
+      "target": "audit34",
+      "test": "rust_v0_errors_reject_the_symbol",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest rust_v0_errors_reject_the_symbol ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "gnu_inheriting_constructor_base_type_is_optional",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest gnu_inheriting_constructor_base_type_is_optional ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "gnu_initializer_and_scope_types_are_optional",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest gnu_initializer_and_scope_types_are_optional ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_argument_pack_is_not_a_parameter_type",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_argument_pack_is_not_a_parameter_type ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_bare_digit_discriminators",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_bare_digit_discriminators ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_bare_substitution_is_not_a_name",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_bare_substitution_is_not_a_name ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_char_array_initializers_print_as_string_literals",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_char_array_initializers_print_as_string_literals ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_constrained_placeholders",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_constrained_placeholders ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_cp_is_the_call_operator",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_cp_is_the_call_operator ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_ctor_dtor_names_follow_the_preceding_component",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_ctor_dtor_names_follow_the_preceding_component ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_data_names_drop_nested_qualifiers",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_data_names_drop_nested_qualifiers ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_declared_pack_arguments_do_not_expand",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_declared_pack_arguments_do_not_expand ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_destructor_names_in_expressions",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_destructor_names_in_expressions ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_elaborated_type_specifiers",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_elaborated_type_specifiers ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_expansions_of_non_packs_have_no_parentheses",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_expansions_of_non_packs_have_no_parentheses ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_expr_primary_string_literals_and_bare_z",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_expr_primary_string_literals_and_bare_z ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_external_name_callees_keep_their_encoding",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_external_name_callees_keep_their_encoding ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_function_types_may_omit_parameters",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_function_types_may_omit_parameters ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_function_types_skip_void_parameters",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_function_types_skip_void_parameters ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_global_scope_prefix_only_on_new_delete_and_names",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_global_scope_prefix_only_on_new_delete_and_names ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_greater_than_is_always_parenthesized",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_greater_than_is_always_parenthesized ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_has_no_java_class_or_typeinfo_fn",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_has_no_java_class_or_typeinfo_fn ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_internal_linkage_prefix_before_any_unqualified_name",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_internal_linkage_prefix_before_any_unqualified_name ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_literal_operators_have_a_space",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_literal_operators_have_a_space ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_member_like_friends_print_friend_prefix",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_member_like_friends_print_friend_prefix ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_member_prefix_and_friend_positions",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_member_prefix_and_friend_positions ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_prefix_increment_has_postfix_precedence",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_prefix_increment_has_postfix_precedence ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_qualifiers_on_qualified_template_args_repeat",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_qualifiers_on_qualified_template_args_repeat ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_rejects_stray_discriminators",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_rejects_stray_discriminators ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_requires_expressions",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_requires_expressions ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_scope_resolution_types_are_restricted",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_scope_resolution_types_are_restricted ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_source_name_length_has_no_leading_zero",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_source_name_length_has_no_leading_zero ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_subobject_expressions",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_subobject_expressions ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_substituted_pack_expansion_in_nested_lambda",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_substituted_pack_expansion_in_nested_lambda ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_typeid_expressions",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_typeid_expressions ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_unnameable_operators_are_not_names",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_unnameable_operators_are_not_names ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_vector_without_dimension",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_vector_without_dimension ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-itanium-demangle",
+      "target": "audit34",
+      "test": "llvm_void_parameter_list_must_end_there",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest llvm_void_parameter_list_must_end_there ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-layout-script-input-order",
+      "target": "audit34_lld_priority_sign",
+      "test": "lld_priority_rejects_a_plus_sign",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_priority_rejects_a_plus_sign ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-macho-names",
+      "target": "audit34",
+      "test": "diagnostic_symbols_drop_the_underscore_when_demangling",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest diagnostic_symbols_drop_the_underscore_when_demangling ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-macho-names",
+      "target": "audit34",
+      "test": "diagnostic_symbols_use_llvm_spellings",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest diagnostic_symbols_use_llvm_spellings ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-msvc-demangle",
+      "target": "audit34",
+      "test": "conversion_operator_variables_are_rejected",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest conversion_operator_variables_are_rejected ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-msvc-demangle",
+      "target": "audit34",
+      "test": "function_pointer_variable_storage_qualifiers",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest function_pointer_variable_storage_qualifiers ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-msvc-demangle",
+      "target": "audit34",
+      "test": "intrinsic_function_codes_follow_llvm",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest intrinsic_function_codes_follow_llvm ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-msvc-demangle",
+      "target": "audit34",
+      "test": "intrinsic_function_spellings_follow_llvm",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest intrinsic_function_spellings_follow_llvm ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-msvc-demangle",
+      "target": "audit34",
+      "test": "malformed_function_pointers_are_rejected",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest malformed_function_pointers_are_rejected ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-msvc-demangle",
+      "target": "audit34",
+      "test": "template_integers_keep_sign_and_u64_magnitude",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest template_integers_keep_sign_and_u64_magnitude ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-msvc-demangle",
+      "target": "audit34",
+      "test": "variable_name_space_follows_llvm",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest variable_name_space_follows_llvm ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-output-apply-aarch64",
+      "target": "audit34_gnu_abs_unsigned",
+      "test": "gnu_mode_refuses_negative_abs32_and_abs16",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest gnu_mode_refuses_negative_abs32_and_abs16 ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-pe-definition",
+      "target": "audit34_gnu_lexer",
+      "test": "a34_args_10_gnu_semicolon_after_a_token_is_not_a_comment",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_10_gnu_semicolon_after_a_token_is_not_a_comment ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-pe-definition",
+      "target": "audit34_gnu_lexer",
+      "test": "a34_args_11_gnu_identifiers_end_at_bytes_def_lex_skips",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_11_gnu_identifiers_end_at_bytes_def_lex_skips ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-pe-definition",
+      "target": "audit34_gnu_lexer",
+      "test": "a34_args_12_gnu_version_numbers_are_strtoul_digits",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a34_args_12_gnu_version_numbers_are_strtoul_digits ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-pe-section-discovery",
+      "target": "mingw_comdat_order",
+      "test": "mingw_comdat_dollar_sections_keep_input_order",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest mingw_comdat_dollar_sections_keep_input_order ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\n\n"
+    },
+    {
+      "package": "bald-script-parse",
+      "target": "audit34_invalid_characters",
+      "test": "gnu_skips_invalid_characters_in_output_section_headers",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest gnu_skips_invalid_characters_in_output_section_headers ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-script-parse",
+      "target": "audit34_lld_phdr_types",
+      "test": "lld_phdr_numeric_types_use_lld_integers",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_phdr_numeric_types_use_lld_integers ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-script-parse",
+      "target": "audit34_lld_phdr_types",
+      "test": "lld_phdr_type_names_follow_lld",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_phdr_type_names_follow_lld ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-script-parse",
+      "target": "audit34_section_assignments",
+      "test": "a_statement_never_assigns_a_symbol_named_equals",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest a_statement_never_assigns_a_symbol_named_equals ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-script-parse",
+      "target": "audit34_section_assignments",
+      "test": "filename_character_names_followed_by_equals_are_assignments",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest filename_character_names_followed_by_equals_are_assignments ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-script-parse",
+      "target": "audit34_section_assignments",
+      "test": "gnu_wildcard_keywords_are_not_assignment_names",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest gnu_wildcard_keywords_are_not_assignment_names ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-script-parse",
+      "target": "audit34_section_assignments",
+      "test": "lld_top_level_command_keywords_are_not_assignment_names",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest lld_top_level_command_keywords_are_not_assignment_names ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-script-parse",
+      "target": "audit34_section_assignments",
+      "test": "wrapper_names_inside_output_sections_take_wildcard_characters",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest wrapper_names_inside_output_sections_take_wildcard_characters ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-script-parse",
+      "target": "audit34_section_type",
+      "test": "output_section_type_values_follow_the_reference_tables",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest output_section_type_values_follow_the_reference_tables ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-version-script",
+      "target": "audit34_commas",
+      "test": "gnu_version_script_commas_are_syntax_errors",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest gnu_version_script_commas_are_syntax_errors ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "package": "bald-version-script",
+      "target": "audit34_identifier_start",
+      "test": "gnu_identifiers_skip_leading_digits_and_reject_leading_colons",
+      "passed": true,
+      "skipped": false,
+      "returncode": 0,
+      "output": "\nrunning 1 test\ntest gnu_identifiers_skip_leading_digits_and_reject_leading_colons ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nwarning: ignoring invalid character in version script: 1\nwarning: ignoring invalid character in version script: 1\n"
+    }
+  ]
+}

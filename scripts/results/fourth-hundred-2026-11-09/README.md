@@ -36,3 +36,41 @@ The 100 findings are:
 Selection is frozen against the fetched source commit. New findings pushed
 while this work is running do not change the requested batch's membership.
 
+## Repair and validation
+
+Most selected findings already had production repairs. Independent review
+found a masked SCRIPT-09 failure: its LLD assertion used
+`unwrap_or_default()`, so parser rejection passed as an empty symbol list.
+Requiring acceptance exposed the rejection on the supplied source.
+
+GNU ld 2.44 rejects an unquoted `= 2;` in an output-section body. LLD 23.1.1
+reads those tokens as filename selectors, not an assignment or an ignored
+expression. The repair routes this exceptional LLD case through the existing
+input-selector parser, keeps GNU rejection, and allows a quoted `"="` to
+name a real assignment (`c79deaf217`). Ordinary assignments gain no new
+scan or allocation. The strengthened regression covers six selector forms,
+including an undefined name and division-looking tokens, plus quoted
+assignments in both personalities.
+
+`reference/equals.json` retains independent GNU/LLD observations and
+`reference/selected-equals.json` demonstrates an actual object named `=`
+being selected into `.picked`. `reference/before-fix.log` records the strict
+acceptance assertion failing before the production repair.
+
+Ten helper agents checked the inventory, affected areas, reference behavior,
+tool prerequisites, regression coverage, and performance guards. The full
+parser package passes all 204 tests. The exact batch runner requires the
+tools used by silent test guards, rejects skip messages, selects only test
+artifacts, and rejects source changes during verification. See
+`verification.json` and `validation.json` for final execution evidence.
+All 103 selected methods and all 35 broader linker integration tests pass,
+without skips or source drift during exact verification.
+
+Run with the pinned toolchain, LLVM tools, and MinGW binutils on PATH:
+`python3 scripts/results/fourth-hundred-2026-11-09/verify.py`.
+Validation uses GNU ld 2.44, LLD 23.1.1 and LLVM 18.1.8. Both i386 and
+x86-64 MinGW C++ diagnostic fixtures are available through clang++.
+Cross-target coverage checks diagnostics and generated images, not execution
+under macOS, Wine or QEMU. No CI was dispatched. No full release performance
+scorecard or production performance-parity measurement was performed.
+

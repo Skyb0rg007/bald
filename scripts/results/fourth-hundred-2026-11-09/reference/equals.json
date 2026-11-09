@@ -1,0 +1,206 @@
+[
+  {
+    "linker": "GNU",
+    "script": "SECTIONS { .text : { *(.text) = 2; } }",
+    "command": [
+      "/usr/bin/ld",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "/usr/bin/ld:input.ld:1: syntax error\n",
+    "symbols": ""
+  },
+  {
+    "linker": "LLD",
+    "script": "SECTIONS { .text : { *(.text) = 2; } }",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "-flavor",
+      "gnu",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "",
+    "symbols": "0000000000000000 T _start\n"
+  },
+  {
+    "linker": "GNU",
+    "script": "SECTIONS { .text : { *(.text) =2; } }",
+    "command": [
+      "/usr/bin/ld",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "/usr/bin/ld: cannot find =2: No such file or directory\n",
+    "symbols": ""
+  },
+  {
+    "linker": "LLD",
+    "script": "SECTIONS { .text : { *(.text) =2; } }",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "-flavor",
+      "gnu",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "",
+    "symbols": "0000000000000000 T _start\n"
+  },
+  {
+    "linker": "GNU",
+    "script": "SECTIONS { .text : { *(.text) = symbol; } }",
+    "command": [
+      "/usr/bin/ld",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "/usr/bin/ld:input.ld:1: syntax error\n",
+    "symbols": ""
+  },
+  {
+    "linker": "LLD",
+    "script": "SECTIONS { .text : { *(.text) = symbol; } }",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "-flavor",
+      "gnu",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "",
+    "symbols": "0000000000000000 T _start\n"
+  },
+  {
+    "linker": "GNU",
+    "script": "SECTIONS { .text : { *(.text) =; } }",
+    "command": [
+      "/usr/bin/ld",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "/usr/bin/ld:input.ld:1: syntax error\n",
+    "symbols": ""
+  },
+  {
+    "linker": "LLD",
+    "script": "SECTIONS { .text : { *(.text) =; } }",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "-flavor",
+      "gnu",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "",
+    "symbols": "0000000000000000 T _start\n"
+  },
+  {
+    "linker": "GNU",
+    "script": "SECTIONS { .text : { *(.text) = (.text) } }",
+    "command": [
+      "/usr/bin/ld",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 1,
+    "stdout": "",
+    "stderr": "/usr/bin/ld:input.ld:1: syntax error\n",
+    "symbols": ""
+  },
+  {
+    "linker": "LLD",
+    "script": "SECTIONS { .text : { *(.text) = (.text) } }",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "-flavor",
+      "gnu",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "",
+    "symbols": "0000000000000000 T _start\n"
+  },
+  {
+    "linker": "GNU",
+    "script": "SECTIONS { .text : { *(.text) \"=\" = 2; } }",
+    "command": [
+      "/usr/bin/ld",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "",
+    "symbols": "0000000000000002 T =\n0000000000000000 T _start\n"
+  },
+  {
+    "linker": "LLD",
+    "script": "SECTIONS { .text : { *(.text) \"=\" = 2; } }",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "-flavor",
+      "gnu",
+      "-T",
+      "input.ld",
+      "-o",
+      "out",
+      "input.o"
+    ],
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "",
+    "symbols": "0000000000000002 A =\n0000000000000000 T _start\n"
+  }
+]

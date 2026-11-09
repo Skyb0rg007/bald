@@ -1,0 +1,33 @@
+{
+  "findings": 100,
+  "ranks": [
+    301,
+    400
+  ],
+  "exact_methods_passed": 103,
+  "exact_methods_failed": 0,
+  "exact_skips": 0,
+  "source_changed_during_exact_verification": false,
+  "source_commit": "c79deaf21793d8c45df2b3187b8e4a3d1c8684ef",
+  "production_fix_commit": "c79deaf217",
+  "helper_agents": 10,
+  "parser_package_tests_passed": 204,
+  "broader_integration_suites": 6,
+  "broader_integration_tests_passed": 35,
+  "failed": 0,
+  "profile": "test; CARGO_INCREMENTAL=0 CARGO_PROFILE_TEST_DEBUG=0",
+  "source_sha256": {
+    "crates/bald-script-parse-expr/src/lib.rs": "cf6a5f314de5e54e8060cd5e13b5469229704c412cc5765e4d6ae17e1a4dcc0b",
+    "crates/bald-script-parse/tests/audit34_section_assignments.rs": "a625101d1af9bdfb8a26677eb7445b25c872c1ec5df35aec1d10adf2854d4ba5"
+  },
+  "checks": [
+    "cargo fmt --all -- --check",
+    "scripts/check-crate-size.py",
+    "scripts/check-path-attributes.py",
+    "scripts/check-wildcard-imports.py",
+    "git diff --check",
+    "cargo clippy --locked -q --no-deps -p bald-script-parse-expr -p bald-script-parse --tests -- -D warnings"
+  ],
+  "performance": "Exceptional bare-equals branch uses existing input-selector parser; ordinary assignments gain no new scan/allocation. Full release scorecard not run.",
+  "boundaries": "Cross-target diagnostic/image coverage; no macOS/Wine/QEMU runtime qualification; no CI dispatched."
+}
