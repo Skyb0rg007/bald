@@ -193,3 +193,29 @@ Running total: **619 distinct bugs** across eight rounds.
 | **Total** | **41** | **31** | **6** | |
 
 Running total: **650 distinct bugs** across nine rounds.
+
+## Round 10 — strict correctness criteria
+
+Only bugs with real consequences were filed: (A) the program runs wrong or
+crashes, (B) the linker crashes or hangs, (C) a real consumer (loader,
+debugger, unwinder) fails on the output, (D) a valid link is refused.
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-LOADERSEM-01 | A | IFUNC's IRELATIVE dropped when the output has no PLT entries (e.g. `gcc -fno-plt`): wrong values / segfault on x86-64 and AArch64; regression from 3e375755f9. A34-CCFLAGS-01 is a second repro of the same root cause. |
+| A34-SYMRUN-04 | A | GNU-mode x86-64 gnu2 TLSDESC local-dynamic relaxes to the wrong offset: reads the wrong thread-local; regression from 3e375755f9 |
+| A34-SYMRUN-01 | A | GNU-mode PIE/static-PIE GOT slot of a `--defsym` absolute gets RELATIVE on LoongArch, ppc32/ppc64, AArch64 with RELR: reads base + value |
+| A34-FIXREGRESS7-02 | A | GNU-mode ARM `.word thumb_fn+1` gives `+2`: branching through it crashes (SIGBUS) |
+| A34-LOADERSEM-02 | A | GNU-mode AArch64 honours `-z nodynamic-undefined-weak` (GNU ignores it): LD_PRELOAD'ed weak function never binds |
+| A34-FIXREGRESS7-01 | A/C | GNU-mode x86-64 lazy TLSDESC descriptors placed inside RELRO: SIGSEGV on glibc ≤ 2.33 (shown structurally; host glibc resolves eagerly) |
+| A34-SYMRUN-03 | C | GNU-mode s390x `-z nocopyreloc` text relocation written as `R_390_64` over a 4-byte immediate: SIGILL |
+| A34-PERUN-01 | C | GNU-mode PE with sub-page section alignment: `.bss` breaks flat mapping, loader refuses the image (GNU ld and LLD also fail this command line) |
+| A34-SYMRUN-02 | D | GNU-mode AArch64 non-PIE refuses a data word naming a library's protected function |
+
+Clean under strict criteria: MACHOSEM (≈2,800 random Mach-O programs compared
+semantically with ld64.lld), PERUN otherwise (MinGW/lld-link programs under
+wine, x64 and i686), LOADERSEM otherwise (multi-DSO loader semantics),
+CCFLAGS otherwise (sanitizers, coverage, XRay, CET/BTI, split DWARF ...).
+
+Round 10 adds **9 distinct strict-criteria bugs** (8 A/C, 1 D). Running total
+across all rounds: **659 distinct bugs**.
