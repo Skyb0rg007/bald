@@ -25,6 +25,7 @@ fn relaxed_thumb_call(cpu_arch: u64) -> [u8; 4] {
         thunk: None,
         symbolic: false,
         fix_v4bx: false,
+        v4bx_interworking: false,
         cpu_arch,
         no_blx: false,
         lld: false,
