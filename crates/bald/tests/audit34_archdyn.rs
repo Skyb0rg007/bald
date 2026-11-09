@@ -491,3 +491,58 @@ fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
         }
     }
 }
+
+/// Severity: rejection (valid link refused).
+///
+/// On ppc64 (ELFv1 and ELFv2) GNU ld 2.42 never forces a COPY relocation it
+/// may not make: for an absolute `lis 3,pv@ha; addi 3,3,pv@l` reference
+/// from an executable to a library's protected object (the
+/// `h->protected_def` case of `ppc64_elf_adjust_dynamic_symbol`, "text
+/// relocations are preferable to an incorrect program"), and likewise for
+/// any library object under `-z nocopyreloc`, it keeps the references as
+/// `R_PPC64_ADDR16_HA`/`_LO` dynamic text relocations and sets
+/// `DT_TEXTREL`. bald's GNU mode refuses both ("copy relocation against
+/// non-copyable protected symbol `pv'", "-z nocopyreloc: input requires a
+/// COPY relocation"). Repro: library `.protected pv; pv: .long 5`,
+/// executable `lis 3, pv@ha; addi 3, 3, pv@l`, `powerpc64le-linux-gnu-ld
+/// m.o l.so`. Offending code: the ppc64 GNU-mode copy-relocation
+/// decision (`bald-reloc-scan-ppc64`, protected / nocopyreloc refusal).
+#[test]
+fn gnu_mode_ppc64_uncopyable_objects_become_text_relocations() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("ppc64-protected");
+    for (triple, tag) in [("powerpc64le-linux-gnu", "le"), ("powerpc64-linux-gnu", "be")] {
+        for (protected, extra) in [(true, &[][..]), (false, &["-z", "nocopyreloc"][..])] {
+            let name = format!("{tag}-{protected}");
+            let vis = if protected { ".protected pv\n" } else { "" };
+            assemble(
+                &dir,
+                triple,
+                &format!("{name}-lib"),
+                &format!(".data\n.globl pv\n{vis}.type pv,@object\n.size pv,4\npv: .long 5\n"),
+            );
+            assemble(
+                &dir,
+                triple,
+                &format!("{name}-main"),
+                ".text\n.globl _start\n_start:\n lis 3, pv@ha\n addi 3, 3, pv@l\n blr\n",
+            );
+            let lib = format!("{name}-lib.so");
+            linked(&dir, "ld", &["-shared", "-soname", &lib, &format!("{name}-lib.o"), "-o", &lib]);
+            let exe = format!("{name}.out");
+            let main = format!("{name}-main.o");
+            let mut args: Vec<&str> = extra.to_vec();
+            args.extend([main.as_str(), lib.as_str(), "-o", exe.as_str()]);
+            let out = link(&dir, "ld", &args);
+            assert!(
+                out.status.success(),
+                "{name}: GNU ld 2.42 writes ADDR16 text relocations: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let relocs = dynamic_relocations(&dir.join(&exe));
+            assert!(relocs.iter().any(|(kind, sym)| kind == "R_PPC64_ADDR16_HA" && sym == "pv"), "{name}: {relocs:?}");
+        }
+    }
+}
