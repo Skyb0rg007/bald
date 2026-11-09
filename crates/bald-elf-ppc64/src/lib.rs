@@ -231,6 +231,7 @@ pub const R_PPC64_PLTCALL: u32 = 120;
 pub const R_PPC64_PLTSEQ_NOTOC: u32 = 121;
 pub const R_PPC64_PLTCALL_NOTOC: u32 = 122;
 pub const R_PPC64_PCREL_OPT: u32 = 123;
+pub const R_PPC64_D34: u32 = 128;
 pub const R_PPC64_PCREL34: u32 = 132;
 pub const R_PPC64_GOT_PCREL34: u32 = 133;
 pub const R_PPC64_PLT_PCREL34: u32 = 134;
@@ -247,6 +248,7 @@ pub const R_PPC64_IRELATIVE: u32 = 248;
 pub const R_PPC64_REL16: u32 = 249;
 pub const R_PPC64_REL16_LO: u32 = 250;
 pub const R_PPC64_REL16_HI: u32 = 251;
+pub const R_PPC64_REL16DX_HA: u32 = 246;
 pub const R_PPC64_REL16_HA: u32 = 252;
 
 // Instructions the linker writes or recognizes.
@@ -556,7 +558,7 @@ pub const fn dt_glink(plt_addr: u64) -> u64 {
 pub fn rtype_name(rtype: u32) -> Option<&'static str> {
     use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
     #[rustfmt::skip]
-    const NAMES: bald_indexed_names::IndexedNames<115> =
+    const NAMES: bald_indexed_names::IndexedNames<117> =
         bald_indexed_names::IndexedNames::new(concat!(
             "R_PPC64_NONE\0", "R_PPC64_ADDR32\0", "R_PPC64_ADDR24\0",
             "R_PPC64_ADDR16\0", "R_PPC64_ADDR16_LO\0", "R_PPC64_ADDR16_HI\0",
@@ -596,7 +598,7 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
             "R_PPC64_GOT_TLSGD_PCREL34\0", "R_PPC64_GOT_TLSLD_PCREL34\0", "R_PPC64_GOT_TPREL_PCREL34\0",
             "R_PPC64_JMP_IREL\0", "R_PPC64_IRELATIVE\0", "R_PPC64_REL16\0",
             "R_PPC64_REL16_LO\0", "R_PPC64_REL16_HI\0", "R_PPC64_REL16_HA\0",
-            "R_PPC64_REL24_P9NOTOC\0",
+            "R_PPC64_REL24_P9NOTOC\0", "R_PPC64_D34\0", "R_PPC64_REL16DX_HA\0",
         ));
     NAMES.get(match rtype {
         R_PPC64_NONE => 0,
@@ -714,6 +716,8 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
         R_PPC64_REL16_LO => 111,
         R_PPC64_REL16_HI => 112,
         R_PPC64_REL16_HA => 113,
+        R_PPC64_D34 => 115,
+        R_PPC64_REL16DX_HA => 116,
         _ => return None,
     })
 }
@@ -730,6 +734,7 @@ pub fn reloc_width(rtype: u32) -> usize {
         // `R_PPC64_TOC` is a descriptor's doubleword, written as ADDR64 is.
         R_PPC64_ADDR64 | R_PPC64_TOC | R_PPC64_REL64 | R_PPC64_DTPREL64 | R_PPC64_TPREL64 => 8,
         R_PPC64_PCREL34
+        | R_PPC64_D34
         | R_PPC64_GOT_PCREL34
         | R_PPC64_PLT_PCREL34
         | R_PPC64_PLT_PCREL34_NOTOC
