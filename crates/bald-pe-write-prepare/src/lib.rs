@@ -204,9 +204,6 @@ pub fn prepare_timed<'a>(
         bald_coff::validate_fail_if_mismatch(objects)?;
     }
     let (file_align, sect_align, arm64, mut thunk_size) = validate_options(objects, source_imports, opts.validation)?;
-    if opts.discovery.guard_cf {
-        thunk_size = 16;
-    }
     if opts.synthetics.function_pad_min != 0 {
         let alignment = if opts.discovery.guard_cf {
             16

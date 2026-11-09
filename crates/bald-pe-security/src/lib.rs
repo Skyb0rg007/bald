@@ -160,14 +160,6 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
             table.entries.extend(entries);
         }
     }
-    if opts.safe_seh && !tables[SAFE_SEH].entries.is_empty() {
-        let size = u64::try_from(tables[SAFE_SEH].entries.len())?
-            .checked_mul(4)
-            .context("SafeSEH table size overflows u64")?;
-        let (index, offset) = bald_pe_write_prepare::reserve_rdata(prepared, size)?;
-        tables[SAFE_SEH].out = Some(index);
-        tables[SAFE_SEH].offset = offset;
-    }
     if opts.guard_cf {
         tables[0].entries.push(Target::Named(opts.entry.as_bytes().to_vec()));
         for export in &prepared.export_requests {
@@ -175,11 +167,43 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                 tables[0].entries.push(Target::Named(export.target.as_slice().to_vec()));
             }
         }
-        for table in &mut tables[..SAFE_SEH] {
-            if table.entries.is_empty() {
+    }
+    if tables.iter().any(|table| !table.entries.is_empty()) {
+        // Distinct provisional ranges let resolution deduplicate target identity
+        // before the actual output addresses and generated tables are assigned.
+        let mut address = 0x10000u64;
+        for section in &mut prepared.outsecs {
+            section.rva = address;
+            address = address
+                .checked_add(section.size.max(1))
+                .and_then(|v| v.checked_add(0x1000))
+                .context("CFG provisional address overflow")?;
+        }
+        let symbols = bald_pe_image_layout::symbols::resolve(objects, opts, prepared)?;
+        let imports = bald_pe_image_layout::symbols::import_addresses(prepared);
+        let weak = prepared.local_weak.iter().enumerate().map(|(index, alias)| (alias.name, index)).collect();
+        let counts: Vec<usize> = tables
+            .iter()
+            .enumerate()
+            .map(|(kind, table)| {
+                let mut values: Vec<_> = table
+                    .entries
+                    .iter()
+                    .filter_map(|entry| target_rva(entry, kind, objects, prepared, &symbols, &weak, &imports))
+                    .collect();
+                values.sort_unstable();
+                values.dedup();
+                values.len()
+            })
+            .collect();
+        for section in &mut prepared.outsecs {
+            section.rva = 0;
+        }
+        for (table, count) in tables.iter_mut().zip(counts) {
+            if count == 0 {
                 continue;
             }
-            let size = u64::try_from(table.entries.len())?.checked_mul(4).context("CFG table size overflows u64")?;
+            let size = u64::try_from(count)?.checked_mul(4).context("CFG table size overflows u64")?;
             let (index, offset) = bald_pe_write_prepare::reserve_rdata(prepared, size)?;
             table.out = Some(index);
             table.offset = offset;
@@ -233,27 +257,7 @@ impl Security {
                 table.owners.reserve(table.entries.len());
             }
             for entry in &table.entries {
-                let resolved = match entry {
-                    Target::Input(oi, id, explicit) => {
-                        let symbol = &objects[*oi].symbols[id.index()];
-                        let name = objects[*oi].symbol_name(symbol);
-                        if symbols.local_rvas[*oi][id.index()] != NO_RVA {
-                            let placement = prepared.placements[*oi][symbol.section_number as usize - 1];
-                            let executable = prepared.outsecs[placement.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0;
-                            (*explicit || kind != 0 || (executable && symbol.sym_type & 0x30 == 0x20))
-                                .then_some(symbols.local_rvas[*oi][id.index()])
-                        } else {
-                            let typed = kind == 0 && !*explicit;
-                            named(name, kind, typed, objects, prepared, (symbols, &local_weak), imports)
-                        }
-                    }
-                    Target::Named(name) => {
-                        named(name, kind, kind == 0, objects, prepared, (symbols, &local_weak), imports)
-                    }
-                    Target::Delay(_, offset) => prepared
-                        .delay_layout
-                        .map(|layout| prepared.outsecs[layout.text.index()].rva + layout.text_off + offset),
-                };
+                let resolved = target_rva(entry, kind, objects, prepared, symbols, &local_weak, imports);
                 if let Some(rva) = resolved {
                     let rva = u32::try_from(rva)?;
                     table.values.push(rva);
@@ -338,7 +342,7 @@ impl Security {
             let rva = table.out.map_or(0, |out| prepared.outsecs[out.index()].rva + table.offset);
             facts.tables[i].rva = u32::try_from(rva).expect("checked full PE table RVA");
             facts.tables[i].count = u32::try_from(table.values.len()).expect("checked full PE table count");
-            facts.tables[i].capacity = u32::try_from(table.entries.len()).expect("checked full PE table capacity");
+            facts.tables[i].capacity = u32::try_from(table.values.len()).expect("checked full PE table capacity");
             let binding = if table.values.is_empty() { 0 } else { rva };
             let name = mangle(TABLE_NAMES[i], prepared.i386);
             let owned = symbols.definitions.get(name).map_or_else(
@@ -407,6 +411,36 @@ impl Security {
 }
 /// The address a by-name CFG target resolves to. A `typed` one, an address
 /// an uninstrumented object takes or the entry or an export, is a function
+fn target_rva(
+    entry: &Target,
+    kind: usize,
+    objects: &[CoffObject<'_>],
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+    local_weak: &FxHashMap<&[u8], usize>,
+    imports: &ImportAddresses,
+) -> Option<u64> {
+    match entry {
+        Target::Input(oi, id, explicit) => {
+            let symbol = &objects[*oi].symbols[id.index()];
+            let name = objects[*oi].symbol_name(symbol);
+            if symbols.local_rvas[*oi][id.index()] != NO_RVA {
+                let placement = prepared.placements[*oi][symbol.section_number as usize - 1];
+                let executable = prepared.outsecs[placement.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0;
+                (*explicit || kind != 0 || (executable && symbol.sym_type & 0x30 == 0x20))
+                    .then_some(symbols.local_rvas[*oi][id.index()])
+            } else {
+                let typed = kind == 0 && !*explicit;
+                named(name, kind, typed, objects, prepared, (symbols, local_weak), imports)
+            }
+        }
+        Target::Named(name) => named(name, kind, kind == 0, objects, prepared, (symbols, local_weak), imports),
+        Target::Delay(_, offset) => {
+            prepared.delay_layout.map(|layout| prepared.outsecs[layout.text.index()].rva + layout.text_off + offset)
+        }
+    }
+}
+
 /// only as lld-link's `maybeAddAddressTakenFunction` sees one: an input's
 /// definition of COFF function type in an executable section, or an import
 /// thunk; never a linker-made definition.

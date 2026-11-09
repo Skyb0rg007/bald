@@ -83,7 +83,15 @@ pub fn plan(exports: &[Entry], dll_name: impl AsRef<[u8]>) -> bald_error::Result
 pub fn plan_with(exports: &[Entry], dll_name: impl AsRef<[u8]>, duplicate_names: bool) -> bald_error::Result<Edata> {
     let dll_name = dll_name.as_ref();
     validate_strings(exports, dll_name)
-        .and_then(|()| plan_inner(exports, dll_name, duplicate_names))
+        .and_then(|()| plan_inner(exports, dll_name, duplicate_names, false))
+        .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
+}
+
+/// LLD places the DLL name immediately after IMAGE_EXPORT_DIRECTORY.
+pub fn plan_lld(exports: &[Entry], dll_name: impl AsRef<[u8]>) -> bald_error::Result<Edata> {
+    let dll_name = dll_name.as_ref();
+    validate_strings(exports, dll_name)
+        .and_then(|()| plan_inner(exports, dll_name, false, true))
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
@@ -99,7 +107,7 @@ fn validate_strings(exports: &[Entry], dll_name: &[u8]) -> DiagnosticResult<()> 
     Ok(())
 }
 
-fn plan_inner(exports: &[Entry], dll_name: &[u8], duplicate_names: bool) -> DiagnosticResult<Edata> {
+fn plan_inner(exports: &[Entry], dll_name: &[u8], duplicate_names: bool, dll_first: bool) -> DiagnosticResult<Edata> {
     let base_ordinal = exports.iter().map(|entry| entry.ordinal).min().unwrap_or(1);
     let max_ordinal = exports.iter().map(|entry| entry.ordinal).max().unwrap_or(base_ordinal);
     let function_count = if exports.is_empty() { 0 } else { usize::from(max_ordinal - base_ordinal) + 1 };
@@ -127,7 +135,7 @@ fn plan_inner(exports: &[Entry], dll_name: &[u8], duplicate_names: bool) -> Diag
     // tables cannot overflow. Every table size is even: the strings that
     // follow need no alignment.
     let dir_off = 0u64;
-    let eat_off = 40; // after IMAGE_EXPORT_DIRECTORY
+    let eat_off = if dll_first { after_string(40, dll_name)? } else { 40 };
     let nameptr_off = eat_off + 4 * function_count as u64;
     let ord_off = nameptr_off + 4 * named.len() as u64;
     let mut cur = ord_off + 2 * named.len() as u64;
@@ -151,8 +159,10 @@ fn plan_inner(exports: &[Entry], dll_name: &[u8], duplicate_names: bool) -> Diag
             cur = after_string(cur, forwarder)?;
         }
     }
-    let dllname_off = cur;
-    cur = after_string(cur, dll_name)?;
+    let dllname_off = if dll_first { 40 } else { cur };
+    if !dll_first {
+        cur = after_string(cur, dll_name)?;
+    }
 
     Ok(Edata {
         size: cur,

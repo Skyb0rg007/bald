@@ -238,7 +238,7 @@ fn link_output<'a>(
     phase("pe-security-reserve");
     let image_layout = script::layout(
         &mut prepared,
-        bald_pe_write_headers::pe_offset(opts.dos_stub.as_deref()),
+        bald_pe_write_headers::pe_offset_for(opts.dos_stub.as_deref(), opts.gnu_ld),
         opts.replan.as_deref(),
         opts,
         objects,

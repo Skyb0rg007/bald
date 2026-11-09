@@ -48,7 +48,7 @@ pub fn build(
         let id = opts.manifest_id.unwrap_or(if dll { 2 } else { 1 });
         let xml = default_manifest(objects, opts)?;
         if files.is_empty() && opts.manifest_inputs.is_empty() && !merge {
-            return Ok(Some(manifest_object(xml.as_bytes(), id, machine, opts.timestamp)?));
+            return Ok(Some(manifest_object(xml.as_bytes(), id, machine, opts.timestamp, opts.lld_link)?));
         }
         let temp = temp.as_ref().expect("resource conversion needs a directory");
         let default = temp.path().join("default.manifest");
@@ -59,7 +59,7 @@ pub fn build(
             manifest = merge_manifests(&manifest, &default, &merged, opts, cache)?;
         }
         if files.is_empty() && !merge {
-            return Ok(Some(manifest_object(&manifest, id, machine, opts.timestamp)?));
+            return Ok(Some(manifest_object(&manifest, id, machine, opts.timestamp, opts.lld_link)?));
         }
         let path = temp.path().join("manifest.res");
         std::fs::write(&path, manifest_resource(&manifest, id)?)?;
@@ -171,6 +171,9 @@ fn merge_manifests(
 /// The manifest the linker generates: UAC settings, then each
 /// `/MANIFESTDEPENDENCY` from the command line and the objects' directives.
 pub fn default_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<String> {
+    if opts.lld_link {
+        return lld_manifest(objects, opts);
+    }
     let header = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">";
     let trust = [
         "<trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\"><security><requestedPrivileges><requestedExecutionLevel level=",
@@ -207,6 +210,33 @@ pub fn default_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<Str
         xml.push_str("/></dependentAssembly></dependency>");
     }
     xml.push_str("</assembly>");
+    Ok(xml)
+}
+
+fn lld_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<String> {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" standalone=\"yes\"?>\n<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\"\n          manifestVersion=\"1.0\">\n",
+    );
+    if opts.manifest_uac {
+        xml.push_str(&format!("  <trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v3\">\n    <security>\n      <requestedPrivileges>\n         <requestedExecutionLevel level={} uiAccess={}/>\n      </requestedPrivileges>\n    </security>\n  </trustInfo>\n", opts.manifest_level, opts.manifest_ui_access));
+    }
+    let mut seen = Vec::new();
+    for dependency in opts.manifest_dependencies.iter().map(|value| Ok(value.as_str())).chain(
+        objects
+            .iter()
+            .flat_map(|object| object.directive_values(b"manifestdependency"))
+            .map(|value| std::str::from_utf8(value).context("manifest dependency is not UTF-8")),
+    ) {
+        let dependency = dependency?;
+        if seen.contains(&dependency) {
+            continue;
+        }
+        seen.push(dependency);
+        xml.push_str("  <dependency>\n    <dependentAssembly>\n      <assemblyIdentity ");
+        xml.push_str(dependency);
+        xml.push_str(" />\n    </dependentAssembly>\n  </dependency>\n");
+    }
+    xml.push_str("</assembly>\n");
     Ok(xml)
 }
 
@@ -290,8 +320,8 @@ fn manifest_resource(manifest: &[u8], id: u16) -> Result<Vec<u8>> {
 
 // A generated manifest has one type/name/language path. Emit its COFF resource
 // contribution directly instead of starting cvtres for this fixed tree.
-fn manifest_object(manifest: &[u8], id: u16, machine: u16, timestamp: u32) -> Result<Vec<u8>> {
-    let payload = 88usize;
+fn manifest_object(manifest: &[u8], id: u16, machine: u16, timestamp: u32, lld: bool) -> Result<Vec<u8>> {
+    let payload = if lld { 96usize } else { 88usize };
     let mut resource = vec![0; payload];
     for (level, name) in [24u32, u32::from(id), 0x409].into_iter().enumerate() {
         let at = level * 24;
@@ -302,5 +332,8 @@ fn manifest_object(manifest: &[u8], id: u16, machine: u16, timestamp: u32) -> Re
     coff::put32(&mut resource, 72, payload as u32);
     coff::put32(&mut resource, 76, u32::try_from(manifest.len())?);
     resource.extend_from_slice(manifest);
+    if lld {
+        resource.resize(resource.len().checked_next_multiple_of(8).context("manifest size overflow")?, 0);
+    }
     bald_pe_resource_values::object::wrap(&resource, &[72], machine, timestamp).context("manifest COFF size overflow")
 }

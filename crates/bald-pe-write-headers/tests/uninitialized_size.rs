@@ -1,5 +1,5 @@
 use bald_pe_write_headers::{
-    CoffOptions, HeaderInputs, HeaderOptions, OptionalHeaderOptions, pe_offset, write_headers,
+    CoffOptions, HeaderInputs, HeaderOptions, OptionalHeaderOptions, pe_offset_for, write_headers,
 };
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
@@ -66,7 +66,7 @@ fn uninitialized_size(gnu_ld: bool) -> u32 {
         resource_dir: [0; 2],
     };
     write_headers(&mut file, &inputs).unwrap();
-    let optional = pe_offset(None) + 24;
+    let optional = pe_offset_for(None, gnu_ld) + 24;
     u32::from_le_bytes(file[optional + 12..optional + 16].try_into().unwrap())
 }
 

@@ -13,6 +13,9 @@ pub const DOS_STUB: &[u8] = &[
     b'$', 0, 0, 0, 0, 0, 0, 0,
 ];
 
+const LLD_DOS_STUB: &[u8] =
+    b"\x0e\x1f\xba\x0e\x00\xb4\x09\xcd\x21\xb8\x01\x4c\xcd\x21This program cannot be run in DOS mode.$\0\0";
+
 pub struct HeaderInputs<'a> {
     pub options: HeaderOptions,
     /// lld-link's `/STUB`: the DOS program, header included, that replaces
@@ -189,7 +192,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     let put32 = |f: &mut [u8], o: usize, v: u32| f[o..o + 4].copy_from_slice(&v.to_le_bytes());
     let put64 = |f: &mut [u8], o: usize, v: u64| f[o..o + 8].copy_from_slice(&v.to_le_bytes());
 
-    let pe_off = pe_offset(dos_stub);
+    let pe_off = pe_offset_for(dos_stub, opts.gnu_ld);
     let pe_offset = u32::try_from(pe_off).map_err(|_| invariant("PE header offset exceeds u32"))?;
     let section_count =
         u16::try_from(order.len()).map_err(|_| invariant(format!("PE section count {} exceeds u16", order.len())))?;
@@ -294,12 +297,13 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         // As lld-link: the DOS program's size (last-page bytes and pages),
         // its 4-paragraph header and relocation table offset, so DOS loads
         // the stub's code at CS:0 rather than running the header.
-        let dos_size = 64 + DOS_STUB.len();
+        let stub = if opts.gnu_ld { DOS_STUB } else { LLD_DOS_STUB };
+        let dos_size = 64 + stub.len();
         put16(file, 2, (dos_size % 512) as u16);
         put16(file, 4, dos_size.div_ceil(512) as u16);
         put16(file, 8, 4);
         put16(file, 0x18, 64);
-        file[64..64 + DOS_STUB.len()].copy_from_slice(DOS_STUB);
+        file[64..64 + stub.len()].copy_from_slice(stub);
     }
     put32(file, 0x3C, pe_offset);
 
@@ -444,7 +448,12 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
 /// The PE header's offset in an image: after the DOS program, Bald's own
 /// or `/STUB`'s padded to 8 bytes, as lld-link places it.
 pub fn pe_offset(dos_stub: Option<&[u8]>) -> usize {
-    dos_stub.map_or(64 + DOS_STUB.len(), |stub| stub.len().next_multiple_of(8))
+    pe_offset_for(dos_stub, false)
+}
+
+pub fn pe_offset_for(dos_stub: Option<&[u8]>, gnu_ld: bool) -> usize {
+    dos_stub
+        .map_or(64 + if gnu_ld { DOS_STUB.len() } else { LLD_DOS_STUB.len() }, |stub| stub.len().next_multiple_of(8))
 }
 
 /// The PE header's offset `file` records (`e_lfanew`).
