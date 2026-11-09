@@ -200,11 +200,8 @@ fn a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links
         return;
     }
     let case = Case::new();
-    let lib = case.asm(
-        "aarch64",
-        "lib",
-        ".text\n.globl pf\n.protected pf\n.type pf,%function\npf:\n\tmov w0, #8\n\tret\n",
-    );
+    let lib =
+        case.asm("aarch64", "lib", ".text\n.globl pf\n.protected pf\n.type pf,%function\npf:\n\tmov w0, #8\n\tret\n");
     let main = case.asm("aarch64", "m", ".text\n.globl _start\n_start:\n\tret\n.data\n.globl w\nw:\n\t.xword pf\n");
     case.link("ld", &["-shared", "-o", "libp.so", &lib]);
     case.link("ld.lld", &["-o", "lld.out", &main, "libp.so"]);
