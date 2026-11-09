@@ -271,7 +271,9 @@ fn lld_sysroot_script_input_keeps_lld_separator() {
 /// ahead of the note. Under `SECTIONS { .text : {...} .bss : {...} }`:
 /// inputs `.eh_frame, .foo` give `.text .eh_frame .foo` (bald `.foo` first),
 /// `.eh_frame, .rodata` give `.text .eh_frame .rodata` (bald `.rodata` first),
-/// `.note.x, .foo` give `.text .foo .note.x` (bald `.note.x` first).
+/// `.note.x, .foo` give `.text .foo .note.x` (bald `.note.x` first), and a
+/// note followed by a CFI-built `.eh_frame` (any gcc object with a
+/// `.note.gnu.property`) gives `.text .eh_frame .note.x` (bald note first).
 /// Offender: crates/bald-layout-script-orphans/src/lib.rs:positions (orphans
 /// visited in output-section order and the note class sharing the text
 /// cursor).
@@ -282,11 +284,14 @@ fn gnu_readonly_orphans_follow_ld_insertion_order() {
     let eh = ".section .eh_frame,\"a\",@unwind\n.long 0\n";
     let foo = ".section .foo,\"a\"\n.byte 1\n";
     let rodata = ".section .rodata,\"a\"\n.byte 1\n";
-    let note = ".section .note.x,\"a\",@note\n.long 4,0,5\n.asciz \"GNU\"\n";
+    let note = ".section .note.x,\"a\",@note\n.long 4,0,1\n.asciz \"GNU\"\n";
     for (parts, expected) in [
         ([eh, foo], [".text", ".eh_frame", ".foo"]),
         ([eh, rodata], [".text", ".eh_frame", ".rodata"]),
         ([note, foo], [".text", ".foo", ".note.x"]),
+        // What every CET-enabled gcc object looks like: a property-style note
+        // ahead of the assembler-built `.eh_frame`.
+        ([note, ".text\n.cfi_startproc\nnop\n.cfi_endproc\n"], [".text", ".eh_frame", ".note.x"]),
     ] {
         case.assemble("a.o", &format!(".globl _start\n.text\n_start: ret\n{}{}", parts[0], parts[1]));
         case.link("ld", &["a.o", "-T", "o.ld", "-o", "out"]);
