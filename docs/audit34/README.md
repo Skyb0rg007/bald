@@ -179,3 +179,17 @@ See [the functional record](fixes66-2026-11-09/validation.md) and
 | **Total** | **38** | **35** | **3** | |
 
 Running total: **619 distinct bugs** across eight rounds.
+
+## Round 9
+
+| Area | Ledger entries | Counted | Fixed | Notes |
+|---|---|---|---|---|
+| Mach-O output kinds / platforms (MACHOKINDS) | 11 | 11 | 1 | -02 `-static` with a dylib becomes a dynamic executable |
+| PE ARM64 (PEARM64) | 13 | 4 | 3 | ARM64 core matched LLD; 9 entries are layout/bytes/wording only (-03,-04,-05,-07,-08,-09,-10,-11,-12) and not counted |
+| x86-64 (X86_64) | 6 | 5 | 0 | -02 duplicates A34-FIXREGRESS6-01; -06 internal-invariant failure on GOT loads of expression symbols |
+| Regressions since round 8 (FIXREGRESS6) | 5 | 5 | 1 | new GNU-mode dynamic-symbol warnings break `-shared --fatal-warnings` |
+| Option combinations (OPTCOMBO) | 4 | 4 | 0 | 914-row pairwise matrix with run-time oracle: no run-time divergence |
+| Newer wasm features (WASMFEAT) | 2 | 2 | 1 | wasm backend again essentially clean |
+| **Total** | **41** | **31** | **6** | |
+
+Running total: **650 distinct bugs** across nine rounds.
