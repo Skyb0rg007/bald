@@ -269,7 +269,6 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
         | R_SPARC_PC_LM22
         | R_SPARC_HIX22
         | R_SPARC_H44
-        | R_SPARC_H34
         | R_SPARC_WDISP22
         | R_SPARC_TLS_GD_HI22
         | R_SPARC_TLS_LDM_HI22
