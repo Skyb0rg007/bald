@@ -47,7 +47,16 @@ fn explicit_input_uses_dialect_lookup_and_the_resolved_include_source() {
                         InputKind::Lib(_) | InputKind::Framework(_) => None,
                     })
                     .collect();
-                assert_eq!(found, [expected], "{program}, included={included}");
+                if program == "ld.lld" {
+                    // LLD replays the complete explicit script at its input
+                    // position; the linker integration test verifies lookup
+                    // for both these raw filename and INCLUDE cases.
+                    assert_eq!(found.as_slice(), std::slice::from_ref(&top), "included={included}");
+                    assert_eq!(args.common.inputs.len(), 1);
+                    assert!(args.common.inputs[0].script_applied);
+                } else {
+                    assert_eq!(found, [expected], "{program}, included={included}");
+                }
             }
         }
     }

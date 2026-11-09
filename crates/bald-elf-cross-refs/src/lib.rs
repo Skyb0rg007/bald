@@ -60,9 +60,8 @@ pub fn check_after<'link>(
             sections.iter().position(|s| s.as_slice() == name)
         };
         for (fi, obj) in files.iter().enumerate() {
-            if from.is_some_and(|(start, positions)| positions.get(fi).is_some_and(|position| *position < start)) {
-                continue;
-            }
+            let earlier =
+                from.is_some_and(|(start, positions)| positions.get(fi).is_some_and(|position| *position < start));
             let file_globals = &resolution.file_globals[fi];
             for (shndx, placement) in placements[fi].iter().enumerate() {
                 let Some(from_section) = placement.out_sec.output_section() else {
@@ -78,9 +77,13 @@ pub fn check_after<'link>(
                 }
                 for rela in obj.relas_for(shndx)? {
                     let si = SymbolId::from_u32(rela.sym()).index();
+                    let global = mapped_global(file_globals, obj.first_global, si);
+                    if earlier && global.is_some() {
+                        continue;
+                    }
                     // Where the target lives: a global's definition, or the
                     // local symbol's own section.
-                    let target_section = match mapped_global(file_globals, obj.first_global, si) {
+                    let target_section = match global {
                         Some(global) => match resolution.globals[global.index()].def.section() {
                             Some(reference) => files[reference.file.index()]
                                 .sym_real_section(reference.sym.index())

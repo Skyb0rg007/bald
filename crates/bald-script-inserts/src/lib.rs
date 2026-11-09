@@ -1,4 +1,5 @@
 //! Resolve each INSERT range against the combined replacing SECTIONS list.
+pub mod default_prefix;
 use bald_script_expr::Expr;
 use bald_script_sections::{Command, SecCommand, Sections};
 type Result<T> = std::result::Result<T, bald_error::Diagnostic>;

@@ -429,6 +429,10 @@ fn gnu_positional_nocrossrefs_skip_earlier_objects() {
     let out = case.run("ld", &["nx.ld", "n.o", "-o", "out"]);
     assert!(!out.status.success(), "a script before the object is enforced");
     case.link("ld", &["n.o", "nx.ld", "-o", "out"]);
+    case.link("ld", &["-Map=map", "n.o", "nx.ld", "-o", "out"]);
+    for args in [&["--cref", "n.o", "nx.ld"][..], &["n.o", "nx.ld", "--cref"]] {
+        assert!(!case.run("ld", &[args, &["-o", "out"]].concat()).status.success(), "{args:?}");
+    }
     case.link("ld", &["-r", "n.o", "nx.ld", "-o", "partial.o"]);
     for args in [&["-r", "nx.ld", "n.o"][..], &["n.o", "-T", "nx.ld"], &["n.o", "-dT", "nx.ld"]] {
         assert!(!case.run("ld", &[args, &["-o", "out"]].concat()).status.success(), "{args:?}");
@@ -439,6 +443,7 @@ fn gnu_positional_nocrossrefs_skip_earlier_objects() {
     assert!(!out.status.success() && error.contains("q.o") && !error.contains("n.o:"), "{error}");
     case.assemble("donor.o", ".globl extra\n.set extra, 1\n");
     case.link("ld", &["-R", "donor.o", "n.o", "nx.ld", "-o", "out"]);
+    assert!(!case.run("ld", &["--cref", "-R", "donor.o", "n.o", "nx.ld", "-o", "out"]).status.success());
     assert!(!case.run("ld", &["-R", "donor.o", "nx.ld", "n.o", "-o", "out"]).status.success());
 
     // An archive's command-line position is insufficient: a group can

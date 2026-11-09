@@ -1,5 +1,6 @@
 //! Personality rules for FDE targets and unwind search tables.
 pub mod errors;
+mod partial;
 use anyhow::Result;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId};
 use bald_resolve_types::{Definition, Global, Resolution};
@@ -363,34 +364,9 @@ pub const fn input(records: usize, lld: bool) -> Input {
     }
 }
 
-/// GNU partial links remove a terminator and its trailing alignment bytes,
-/// so the next input's FDEs remain visible to the final link's record walk.
+/// GNU partial links prune empty FDEs and join tables without terminators.
 pub fn partial_deletions(files: &[FileRef<'_>], deletions: &mut bald_layout_placement::Deletions) -> Result<()> {
-    use bald_layout_placement::SectionDels;
-    for (fi, file) in files.iter().enumerate() {
-        for (si, section) in file.sections.iter().enumerate() {
-            let name = file.section_name(section);
-            if name != b".eh_frame" && !name.starts_with(b".eh_frame.") {
-                continue;
-            }
-            let bytes = file.section_bytes(si)?;
-            if let Some(offset) = bald_eh_frame_read::terminator_offset(bytes, file.big_endian) {
-                let id = InputSectionId::from_usize_unchecked(fi, si);
-                let mut ranges = deletions.ranges(id).to_vec();
-                let (offset, end) = (u32::try_from(offset)?, u32::try_from(bytes.len())?);
-                // GC may already have deleted FDEs after the terminator.
-                // Replace that suffix with its union, including a range
-                // straddling the terminator, rather than append overlaps.
-                let keep =
-                    ranges.partition_point(|&(start, len)| u64::from(start) + u64::from(len) < u64::from(offset));
-                let start = ranges.get(keep).map_or(offset, |&(start, _)| start.min(offset));
-                ranges.truncate(keep);
-                ranges.push((start, end - start));
-                deletions.insert(id, SectionDels::new(ranges));
-            }
-        }
-    }
-    Ok(())
+    partial::deletions(files, deletions)
 }
 
 /// GNU loader-supported absolute CFI pointer encodings.

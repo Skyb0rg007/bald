@@ -1,0 +1,148 @@
+//! GNU partial-link CFI pruning shares the existing record-deletion pipeline.
+use anyhow::Result;
+use bald_eh_frame_read::{Entry, Format, Record, records_in};
+use bald_input_types::{FileRef, InputSectionId, ObjectFile};
+use bald_layout_placement::{Deletions, SectionDels};
+use rustc_hash::FxHashMap;
+
+struct Cie {
+    range: (u32, u32),
+    encoding: Option<u8>,
+    live: bool,
+    removed: bool,
+}
+
+fn encoding(record: Record<'_>, word: usize) -> Option<u8> {
+    // GNU treats extended-length EH records as opaque in partial links.
+    if record.format() != Format::Dwarf32 {
+        return None;
+    }
+    bald_eh_frame_read::augmentation::parse_cie_fde_enc(record.bytes(), word).ok()
+}
+
+/// Return only a proven zero range's input byte interval. Unknown formats
+/// stay untouched; a relocation in this interval can supply a nonzero range.
+fn zero_range(record: Record<'_>, encoding: u8, word: usize) -> Option<(u64, u64)> {
+    let body = record.body();
+    let pc = record.end() - body.len();
+    let width = match encoding & 15 {
+        0 | 8 => word,
+        2 | 10 => 2,
+        3 | 11 => 4,
+        4 | 12 => 8,
+        _ => return None,
+    };
+    let pointer = if encoding & 0x70 == 0x50 { pc.checked_add(word - 1)? & !(word - 1) } else { pc };
+    let range = pointer.checked_sub(pc)?.checked_add(width)?;
+    if !body.get(range..range.checked_add(width)?)?.iter().all(|&byte| byte == 0) {
+        return None;
+    }
+    let start = (pc + range) as u64;
+    Some((start, start + width as u64))
+}
+
+fn additions(object: &ObjectFile<'_>, section: usize, old: Option<&SectionDels>) -> Result<Vec<(u32, u32)>> {
+    let bytes = object.section_bytes(section)?;
+    let relas = object.relas_for(section)?;
+    let word = if object.elf32 { 4 } else { 8 };
+    // One CIE is usual: keep it on the stack and allocate a lookup only for
+    // earlier CIEs that can still be referenced after another CIE appears.
+    let mut last: Option<(usize, Cie)> = None;
+    let mut earlier = FxHashMap::default();
+    let mut ranges = Vec::new();
+    let mut relocation_offsets = None;
+    for entry in records_in(bytes, object.big_endian) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => return Ok(Vec::new()),
+        };
+        let record = match entry {
+            Entry::Terminator { offset } => {
+                ranges.push((u32::try_from(offset)?, u32::try_from(bytes.len() - offset)?));
+                break;
+            }
+            Entry::Record(record) => record,
+        };
+        if record.is_cie() {
+            let cie = Cie {
+                range: (u32::try_from(record.offset())?, u32::try_from(record.total_len())?),
+                encoding: encoding(record, word),
+                live: false,
+                removed: false,
+            };
+            if let Some((offset, old)) = last.replace((record.offset(), cie)) {
+                earlier.insert(offset, old);
+            }
+            continue;
+        }
+        let Some(offset) = (record.id_offset() as u64).checked_sub(record.id()).and_then(|v| usize::try_from(v).ok())
+        else {
+            continue;
+        };
+        let cie = if last.as_ref().is_some_and(|(at, _)| *at == offset) {
+            last.as_mut().map(|(_, cie)| cie)
+        } else {
+            earlier.get_mut(&offset)
+        };
+        let Some(cie) = cie else { continue };
+        let deleted = old.is_some_and(|old| old.erased(record.offset() as u64));
+        let empty = !deleted
+            && cie.encoding.and_then(|encoding| zero_range(record, encoding, word)).is_some_and(|(start, end)| {
+                let offsets = relocation_offsets.get_or_insert_with(|| {
+                    let mut offsets =
+                        relas.iter().filter(|row| row.rtype() != 0).map(|row| row.r_offset).collect::<Vec<_>>();
+                    offsets.sort_unstable();
+                    offsets
+                });
+                let next = offsets.partition_point(|&offset| offset < start);
+                offsets.get(next).is_none_or(|&offset| offset >= end)
+            });
+        if deleted || empty {
+            cie.removed = true;
+            if !deleted {
+                ranges.push((u32::try_from(record.offset())?, u32::try_from(record.total_len())?));
+            }
+        } else {
+            cie.live = true;
+        }
+    }
+    for cie in earlier.into_values().chain(last.into_iter().map(|(_, cie)| cie)) {
+        if cie.removed && !cie.live {
+            ranges.push(cie.range);
+        }
+    }
+    Ok(ranges)
+}
+
+pub(super) fn deletions(files: &[FileRef<'_>], deletions: &mut Deletions) -> Result<()> {
+    for (file, object) in files.iter().enumerate() {
+        for (section, header) in object.sections.iter().enumerate() {
+            let name = object.section_name(header);
+            if name != b".eh_frame" && !name.starts_with(b".eh_frame.") {
+                continue;
+            }
+            let id = InputSectionId::from_usize_unchecked(file, section);
+            let mut ranges = additions(object, section, deletions.section(id))?;
+            if ranges.is_empty() {
+                continue;
+            }
+            ranges.extend_from_slice(deletions.ranges(id));
+            ranges.sort_unstable();
+            let mut kept = 0;
+            for index in 0..ranges.len() {
+                let (start, len) = ranges[index];
+                if kept != 0 && u64::from(ranges[kept - 1].0) + u64::from(ranges[kept - 1].1) >= u64::from(start) {
+                    let end = (u64::from(start) + u64::from(len))
+                        .max(u64::from(ranges[kept - 1].0) + u64::from(ranges[kept - 1].1));
+                    ranges[kept - 1].1 = u32::try_from(end - u64::from(ranges[kept - 1].0))?;
+                } else {
+                    ranges[kept] = (start, len);
+                    kept += 1;
+                }
+            }
+            ranges.truncate(kept);
+            deletions.insert(id, SectionDels::new(ranges));
+        }
+    }
+    Ok(())
+}

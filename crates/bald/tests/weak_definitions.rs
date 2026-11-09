@@ -503,8 +503,19 @@ fn aarch64_pc_relative_references_to_an_unbound_weak_symbol() {
     assert!(!out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("recompile with -fPIC"));
     let settled = [&loader[..], &["-z", "nodynamic-undefined-weak"]].concat();
+    // GNU AArch64 ignores this -z option; LLD honors it.
     let out = t.link("pie", &[&object], &settled);
+    assert!(!out.status.success(), "GNU still has a loader: {out:?}");
+    let out = t.link_lld("pie-lld", &[&object], &settled);
     assert!(out.status.success(), "{out:?}");
+    let reference = reference_lld(Flavor::LdLld)
+        .args(&settled)
+        .arg(&object)
+        .arg("-o")
+        .arg(t.path("pie-reference"))
+        .output()
+        .unwrap();
+    assert!(reference.status.success(), "{reference:?}");
 }
 
 /// A PIE that names its interpreter but links no shared library still has a

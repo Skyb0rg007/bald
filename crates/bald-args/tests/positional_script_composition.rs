@@ -118,12 +118,27 @@ fn explicit_and_positional_insert_groups_keep_independent_source_ranges() {
                 })
                 .collect();
         let result = bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, scripts);
-        if program == "ld" {
-            assert!(result.unwrap_err().to_string().contains("not found for insert"));
-            continue;
-        }
         result.unwrap();
         let layout = args.elf.script.script_sections.as_ref().unwrap();
+        // GNU accepts this syntax too. The reference JSON in
+        // docs/audit34/fixes66-2026-11-09 records its separate output projection;
+        // this parser test retains every source command with a distinct identity.
+        let data: Vec<_> = layout
+            .commands()
+            .iter()
+            .filter_map(bald_script_sections::Command::output)
+            .flat_map(|output| &output.body)
+            .filter_map(|command| match command {
+                bald_script_sections::SecCommand::Data(data) => Some(data),
+                bald_script_sections::SecCommand::Assign(_)
+                | bald_script_sections::SecCommand::Input(_)
+                | bald_script_sections::SecCommand::Fill(_) => None,
+            })
+            .collect();
+        assert_eq!(data.len(), 2, "both BYTE commands survive argument replay");
+        assert_eq!(data.iter().map(|data| data.id).collect::<HashSet<_>>().len(), 2);
+        assert!(matches!(data[0].expr, bald_script_expr::Expr::Num(2)));
+        assert!(matches!(data[1].expr, bald_script_expr::Expr::Num(1)));
         assert_eq!(layout.names().collect::<Vec<_>>(), [b".new".as_slice(), b".text", b".old"]);
         assert!(matches!(layout.commands().first(), Some(bald_script_sections::Command::Assign(a))
             if a.name.as_bytes() == b"seam"));

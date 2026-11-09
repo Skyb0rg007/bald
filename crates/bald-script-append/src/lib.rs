@@ -93,8 +93,19 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
         inserts.push(insert);
     }
     if before.default_precedes {
-        inserts =
-            vec![bald_script_decls::Insert { start: 0, after: true, section: Default::default(), end: commands.len() }];
+        if inserts.iter().any(|insert| !insert.section.is_empty()) {
+            // An implicit append marker is not a source INSERT. The first
+            // real INSERT owns that preceding program and the virtual default.
+            inserts.retain(|insert| !insert.section.is_empty());
+            inserts[0].start = 0;
+        } else {
+            inserts = vec![bald_script_decls::Insert {
+                start: 0,
+                after: true,
+                section: Default::default(),
+                end: commands.len(),
+            }];
+        }
     }
     let mut combined = Sections::from_parsed(commands, flags, inserts, regions, aliases, phdrs);
     combined.classes = match (before.classes.take(), after.classes.take()) {

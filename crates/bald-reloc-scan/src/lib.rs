@@ -217,6 +217,7 @@ pub struct ScanContext<'a> {
     pub x86: X86ScanOptions<'a>,
     pub arm: bald_args_elf::ArmOptions,
     pub lld: bool,
+    pub no_dynamic_linker: bool,
 }
 
 /// Inputs consumed by the non-x86 scanners, grouped around the common subset

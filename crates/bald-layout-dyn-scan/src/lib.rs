@@ -636,6 +636,7 @@ pub fn scan_pre(
         diagnostics: opts.prepare.diagnostics,
         arch: opts.arch,
         lld: opts.prepare.lld_exports,
+        no_dynamic_linker: opts.prepare.no_dynamic_linker,
         inputs: ScanInputs {
             files,
             common: ScanCommonInputs {

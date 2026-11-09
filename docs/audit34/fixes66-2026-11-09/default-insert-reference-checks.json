@@ -1,0 +1,455 @@
+{
+  "scope": "Related SCRIPT3-04/FIXREGRESS3-02 default-prefix correction; no additional selected bug count",
+  "reference_version": "GNU ld (GNU Binutils for Debian) 2.44",
+  "candidate_binary_sha256": "1fd854015004eaabc5e875bfaecb9f7b58cb8613dc75b39cc078b6aa3e16c4b7",
+  "variants": [
+    {
+      "arguments": [
+        "first.ld"
+      ],
+      "gnu": {
+        "status": 1,
+        "stderr": "/usr/bin/ld: warning: first.ld contains output sections; did you forget -T?\n/usr/bin/ld: .foo not found for insert\n"
+      },
+      "bald": {
+        "status": 1,
+        "stderr": "bald: warning: first.ld contains output sections; did you forget -T?\nbald: error[malformed-input]: .foo not found for insert\n"
+      },
+      "reference_match": true
+    },
+    {
+      "arguments": [
+        "later.ld"
+      ],
+      "gnu": {
+        "status": 1,
+        "stderr": "/usr/bin/ld: warning: later.ld contains output sections; did you forget -T?\n/usr/bin/ld: .text not found for insert\n"
+      },
+      "bald": {
+        "status": 1,
+        "stderr": "bald: warning: later.ld contains output sections; did you forget -T?\nbald: error[malformed-input]: .text not found for insert\n"
+      },
+      "reference_match": true
+    },
+    {
+      "arguments": [
+        "first.ld",
+        "later.ld"
+      ],
+      "gnu": {
+        "status": 0,
+        "stderr": "/usr/bin/ld: warning: first.ld contains output sections; did you forget -T?\n/usr/bin/ld: warning: later.ld contains output sections; did you forget -T?\n/usr/bin/ld: warning: /tmp/open66-default-insert-native-reference/2-gnu has a LOAD segment with RWX permissions\n",
+        "layout": {
+          "allocated_sections": [
+            {
+              "name": ".text",
+              "type": "PROGBITS",
+              "flags": "AX",
+              "address": 4198400,
+              "size": 1,
+              "alignment": 4
+            },
+            {
+              "name": ".foo",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 4198401,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".baz",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 4202496,
+              "size": 1,
+              "alignment": 1
+            },
+            {
+              "name": ".data",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 4206593,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".bar",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 4214800,
+              "size": 1,
+              "alignment": 1
+            }
+          ],
+          "symbols": {
+            "baz": 4202496,
+            "datum": 4206593,
+            "_start": 4198400,
+            "foo": 4198401,
+            "bar": 4214800
+          }
+        }
+      },
+      "bald": {
+        "status": 0,
+        "stderr": "bald: warning: first.ld contains output sections; did you forget -T?\nbald: warning: later.ld contains output sections; did you forget -T?\nbald: warning: /tmp/open66-default-insert-native-reference/2-bald: LOAD segment at 0x401000 has RWX permissions\n",
+        "layout": {
+          "allocated_sections": [
+            {
+              "name": ".text",
+              "type": "PROGBITS",
+              "flags": "AX",
+              "address": 4198400,
+              "size": 1,
+              "alignment": 4
+            },
+            {
+              "name": ".foo",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 4198401,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".baz",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 4202496,
+              "size": 1,
+              "alignment": 1
+            },
+            {
+              "name": ".data",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 4206593,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".bar",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 4214800,
+              "size": 1,
+              "alignment": 1
+            }
+          ],
+          "symbols": {
+            "foo": 4198401,
+            "baz": 4202496,
+            "_start": 4198400,
+            "bar": 4214800,
+            "datum": 4206593
+          }
+        }
+      },
+      "reference_match": true
+    },
+    {
+      "arguments": [
+        "later.ld",
+        "first.ld"
+      ],
+      "gnu": {
+        "status": 1,
+        "stderr": "/usr/bin/ld: warning: later.ld contains output sections; did you forget -T?\n/usr/bin/ld: warning: first.ld contains output sections; did you forget -T?\n/usr/bin/ld: .text not found for insert\n"
+      },
+      "bald": {
+        "status": 1,
+        "stderr": "bald: warning: later.ld contains output sections; did you forget -T?\nbald: warning: first.ld contains output sections; did you forget -T?\nbald: error[malformed-input]: .text not found for insert\n"
+      },
+      "reference_match": true
+    },
+    {
+      "arguments": [
+        "-T",
+        "base.ld",
+        "later.ld"
+      ],
+      "gnu": {
+        "status": 1,
+        "stderr": "/usr/bin/ld: warning: later.ld contains output sections; did you forget -T?\n/usr/bin/ld: .text not found for insert\n"
+      },
+      "bald": {
+        "status": 1,
+        "stderr": "bald: warning: later.ld contains output sections; did you forget -T?\nbald: error[malformed-input]: .text not found for insert\n"
+      },
+      "reference_match": true
+    },
+    {
+      "arguments": [
+        "-T",
+        "base.ld",
+        "first.ld",
+        "later.ld"
+      ],
+      "gnu": {
+        "status": 0,
+        "stderr": "/usr/bin/ld: warning: first.ld contains output sections; did you forget -T?\n/usr/bin/ld: warning: later.ld contains output sections; did you forget -T?\n/usr/bin/ld: warning: /tmp/open66-default-insert-native-reference/5-gnu has a LOAD segment with RWX permissions\n",
+        "layout": {
+          "allocated_sections": [
+            {
+              "name": ".text",
+              "type": "PROGBITS",
+              "flags": "AX",
+              "address": 1048576,
+              "size": 1,
+              "alignment": 4
+            },
+            {
+              "name": ".foo",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 1048577,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".data",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 1048585,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".bar",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 1048593,
+              "size": 1,
+              "alignment": 1
+            },
+            {
+              "name": ".baz",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 1048594,
+              "size": 1,
+              "alignment": 1
+            }
+          ],
+          "symbols": {
+            "baz": 1048594,
+            "datum": 1048585,
+            "_start": 1048576,
+            "foo": 1048577,
+            "bar": 1048593
+          }
+        }
+      },
+      "bald": {
+        "status": 0,
+        "stderr": "bald: warning: first.ld contains output sections; did you forget -T?\nbald: warning: later.ld contains output sections; did you forget -T?\nbald: warning: /tmp/open66-default-insert-native-reference/5-bald: LOAD segment at 0x100000 has RWX permissions\n",
+        "layout": {
+          "allocated_sections": [
+            {
+              "name": ".text",
+              "type": "PROGBITS",
+              "flags": "AX",
+              "address": 1048576,
+              "size": 1,
+              "alignment": 4
+            },
+            {
+              "name": ".foo",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 1048577,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".data",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 1048585,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".bar",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 1048593,
+              "size": 1,
+              "alignment": 1
+            },
+            {
+              "name": ".baz",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 1048594,
+              "size": 1,
+              "alignment": 1
+            }
+          ],
+          "symbols": {
+            "foo": 1048577,
+            "baz": 1048594,
+            "_start": 1048576,
+            "bar": 1048593,
+            "datum": 1048585
+          }
+        }
+      },
+      "reference_match": true
+    },
+    {
+      "arguments": [
+        "first.ld",
+        "later.ld",
+        "-T",
+        "base.ld"
+      ],
+      "gnu": {
+        "status": 0,
+        "stderr": "/usr/bin/ld: warning: first.ld contains output sections; did you forget -T?\n/usr/bin/ld: warning: later.ld contains output sections; did you forget -T?\n/usr/bin/ld: warning: /tmp/open66-default-insert-native-reference/6-gnu has a LOAD segment with RWX permissions\n",
+        "layout": {
+          "allocated_sections": [
+            {
+              "name": ".text",
+              "type": "PROGBITS",
+              "flags": "AX",
+              "address": 1048576,
+              "size": 1,
+              "alignment": 4
+            },
+            {
+              "name": ".foo",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 1048577,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".data",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 1048585,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".bar",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 1048593,
+              "size": 1,
+              "alignment": 1
+            },
+            {
+              "name": ".baz",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 1048594,
+              "size": 1,
+              "alignment": 1
+            }
+          ],
+          "symbols": {
+            "baz": 1048594,
+            "datum": 1048585,
+            "_start": 1048576,
+            "foo": 1048577,
+            "bar": 1048593
+          }
+        }
+      },
+      "bald": {
+        "status": 0,
+        "stderr": "bald: warning: first.ld contains output sections; did you forget -T?\nbald: warning: later.ld contains output sections; did you forget -T?\nbald: warning: /tmp/open66-default-insert-native-reference/6-bald: LOAD segment at 0x100000 has RWX permissions\n",
+        "layout": {
+          "allocated_sections": [
+            {
+              "name": ".text",
+              "type": "PROGBITS",
+              "flags": "AX",
+              "address": 1048576,
+              "size": 1,
+              "alignment": 4
+            },
+            {
+              "name": ".foo",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 1048577,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".data",
+              "type": "PROGBITS",
+              "flags": "WA",
+              "address": 1048585,
+              "size": 8,
+              "alignment": 1
+            },
+            {
+              "name": ".bar",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 1048593,
+              "size": 1,
+              "alignment": 1
+            },
+            {
+              "name": ".baz",
+              "type": "PROGBITS",
+              "flags": "A",
+              "address": 1048594,
+              "size": 1,
+              "alignment": 1
+            }
+          ],
+          "symbols": {
+            "foo": 1048577,
+            "baz": 1048594,
+            "_start": 1048576,
+            "bar": 1048593,
+            "datum": 1048585
+          }
+        }
+      },
+      "reference_match": true
+    },
+    {
+      "arguments": [
+        "first.ld",
+        "middle.ld",
+        "third.ld"
+      ],
+      "gnu": {
+        "status": 1,
+        "stderr": "/usr/bin/ld: warning: first.ld contains output sections; did you forget -T?\n/usr/bin/ld: warning: middle.ld contains output sections; did you forget -T?\n/usr/bin/ld: warning: third.ld contains output sections; did you forget -T?\n/usr/bin/ld: .text not found for insert\n"
+      },
+      "bald": {
+        "status": 1,
+        "stderr": "bald: warning: first.ld contains output sections; did you forget -T?\nbald: warning: middle.ld contains output sections; did you forget -T?\nbald: warning: third.ld contains output sections; did you forget -T?\nbald: error[malformed-input]: .text not found for insert\n"
+      },
+      "reference_match": true
+    }
+  ],
+  "geometry_controls": {
+    "comparison_count": 12,
+    "reference_match": true,
+    "log": "/tmp/open66-default-insert-geometry-final.log"
+  },
+  "known_unselected_compatibility_gap": {
+    "status": "pre-existing and outside the selected66",
+    "command": "ld -T old.ld --defsym=seam=1 new.ld base.ld input.o",
+    "sources": {
+      "old.ld": "SECTIONS { .old : { old = .; BYTE(1); } } INSERT AFTER .text;",
+      "new.ld": "SECTIONS { .new : { new = .; BYTE(2); } } INSERT BEFORE .text;",
+      "base.ld": "SECTIONS { .text : { *(.text) } }"
+    },
+    "gnu244": "links with no allocated sections; _start ABS0,seamABS1",
+    "bald_after_independent_data_id_fix": "links with .new/.text/.old; no duplicate DataCommandId invariant failure",
+    "boundary": "Rare BEFORE-first-visible-output/explicit nested statement handling; no broad rewrite to reproduce GNU empty-output behavior in this repair batch",
+    "reference_artifacts": "/tmp/coffin-script-compose-oracle/references.json"
+  }
+}

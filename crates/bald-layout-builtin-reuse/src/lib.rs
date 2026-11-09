@@ -169,6 +169,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
 /// Cold policy for freezing the default-owned prefix before positional replay.
 #[derive(Clone, Copy)]
 pub struct SnapshotOptions<'a> {
+    pub gnu_insert: Option<&'a bald_script_sections::Sections>,
     pub lld: bool,
     pub arch: bald_elf_types::Arch,
     pub control: &'a bald_layout_control::LayoutControl,
@@ -205,6 +206,7 @@ pub fn positional_snapshot(
     use bald_layout_control::SeparateCode;
     use bald_layout_placement::{ehdr_size, phdr_size};
     let SnapshotOptions {
+        gnu_insert,
         lld,
         arch,
         control,
@@ -231,7 +233,7 @@ pub fn positional_snapshot(
         page,
         section_start,
         (execute_only, lld, control.xosegment),
-        (false, None, true),
+        (false, gnu_insert, true),
     );
     let apart = magic == bald_args_elf::Magic::Normal
         && !headerless
@@ -313,7 +315,7 @@ pub fn positional_snapshot(
             separate,
             headers_apart: apart,
             ld_relro,
-            gnu_insert: None,
+            gnu_insert,
             vaddr: &mut vaddr,
             off: &mut off,
             relro_start: &mut relro_start,
