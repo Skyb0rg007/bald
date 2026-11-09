@@ -83,21 +83,7 @@ mod tests {
         b
     }
     fn module(bytes: &[u8]) -> Module<'_> {
-        Module {
-            name: "types.obj".into(),
-            dbi_name: None,
-            symbols: vec![],
-            types: bytes,
-            codeview_symbols: vec![],
-            symbol_names: vec![],
-            inlinee_indices: vec![],
-            frame_data: Vec::new(),
-            old_fpo: Vec::new(),
-            c13: vec![],
-            c13_patches: Vec::new(),
-            checksum_names: vec![],
-            sources: vec![],
-        }
+        Module { name: "types.obj".into(), types: bytes, ..Module::default() }
     }
     fn pointer(value: u32) -> Vec<u8> {
         let mut p = value.to_le_bytes().to_vec();

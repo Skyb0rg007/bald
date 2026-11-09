@@ -472,18 +472,8 @@ mod tests {
     fn shared_record_allocation_preserves_public_prefix_and_global_offsets() {
         let module = Module {
             name: "public.obj".into(),
-            dbi_name: None,
             symbols: vec![bald_pdb_model::PublicSymbol { name: b"entry", section: 2, offset: 17, function: true }],
-            types: &[],
-            codeview_symbols: vec![],
-            symbol_names: vec![],
-            inlinee_indices: vec![],
-            frame_data: Vec::new(),
-            old_fpo: Vec::new(),
-            c13: vec![],
-            c13_patches: Vec::new(),
-            checksum_names: vec![],
-            sources: vec![],
+            ..Module::default()
         };
         let udt = fixture_record(0x1108, 4, b"Type");
         let mut stream = 4u32.to_le_bytes().to_vec();

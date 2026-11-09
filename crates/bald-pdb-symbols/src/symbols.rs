@@ -311,21 +311,7 @@ mod tests {
         input.extend(record(0x1103, 24)); // block
         input.extend(record(0x0006, 4));
         input.extend(record(0x0006, 4));
-        let mut module = Module {
-            name: "scope.obj".into(),
-            dbi_name: None,
-            symbols: vec![],
-            types: &[],
-            codeview_symbols: vec![input],
-            symbol_names: vec![],
-            inlinee_indices: vec![],
-            frame_data: Vec::new(),
-            old_fpo: Vec::new(),
-            c13: vec![],
-            c13_patches: Vec::new(),
-            checksum_names: vec![],
-            sources: vec![],
-        };
+        let mut module = Module { name: "scope.obj".into(), codeview_symbols: vec![input], ..Module::default() };
         let mut output = vec![0; 32]; // existing signature and symbol records
         append(
             &mut output,

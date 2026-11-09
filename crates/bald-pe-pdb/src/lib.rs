@@ -181,17 +181,8 @@ pub fn write_pdb_with_prepared_types_timed(
     let synthetic = |name: String, object: String, symbols: Vec<u8>| Module {
         name: name.clone(),
         dbi_name: Some((name, object)),
-        symbols: Vec::new(),
-        types: &[],
         codeview_symbols: vec![symbols],
-        symbol_names: Vec::new(),
-        inlinee_indices: Vec::new(),
-        frame_data: Vec::new(),
-        old_fpo: Vec::new(),
-        c13: Vec::new(),
-        c13_patches: Vec::new(),
-        checksum_names: Vec::new(),
-        sources: Vec::new(),
+        ..Module::default()
     };
     let import_modules = options
         .imports
@@ -496,21 +487,7 @@ pub fn fuzz_decoders(data: &[u8]) {
     bald_codeview_types::fuzz_decoders(data);
     let _ = type_server::Dependency::parse(data);
 
-    let module = Module {
-        name: "fuzz.obj".to_owned(),
-        dbi_name: None,
-        symbols: Vec::new(),
-        types: &[],
-        codeview_symbols: vec![data.to_vec()],
-        symbol_names: Vec::new(),
-        inlinee_indices: Vec::new(),
-        frame_data: Vec::new(),
-        old_fpo: Vec::new(),
-        c13: Vec::new(),
-        c13_patches: Vec::new(),
-        checksum_names: Vec::new(),
-        sources: Vec::new(),
-    };
+    let module = Module { name: "fuzz.obj".to_owned(), codeview_symbols: vec![data.to_vec()], ..Module::default() };
     let _ = symbols::append(
         &mut Vec::new(),
         &mut Vec::new(),
@@ -571,18 +548,9 @@ mod tests {
             .into_iter()
             .map(|name| Module {
                 name: name.to_owned(),
-                dbi_name: None,
-                symbols: vec![],
                 types: &types,
                 codeview_symbols: vec![vec![10, 0, 8, 17, 0, 16, 0, 0, b'T', 0, 0, 0]],
-                symbol_names: vec![],
-                inlinee_indices: vec![],
-                frame_data: Vec::new(),
-                old_fpo: Vec::new(),
-                c13: vec![],
-                c13_patches: Vec::new(),
-                checksum_names: vec![],
-                sources: vec![],
+                ..Module::default()
             })
             .collect();
         let sources =
@@ -675,18 +643,8 @@ mod tests {
         let name = vec![b'x'; usize::from(u16::MAX)];
         let module = Module {
             name: "object.o".to_string(),
-            dbi_name: None,
             symbols: vec![PublicSymbol { name: &name, section: 1, offset: 0, function: true }],
-            types: &[],
-            codeview_symbols: Vec::new(),
-            symbol_names: Vec::new(),
-            inlinee_indices: Vec::new(),
-            frame_data: Vec::new(),
-            old_fpo: Vec::new(),
-            c13: Vec::new(),
-            c13_patches: Vec::new(),
-            checksum_names: Vec::new(),
-            sources: Vec::new(),
+            ..Module::default()
         };
         // lld-link's S_PUB32 holds the name's first 65265 bytes: a record of
         // 0xFF00 bytes, its length field 0xFEFE.
@@ -701,18 +659,10 @@ mod tests {
     fn rejects_checksum_patches_outside_the_module_stream() {
         let module = Module {
             name: "object.o".to_string(),
-            dbi_name: None,
-            symbols: Vec::new(),
-            types: &[],
-            codeview_symbols: Vec::new(),
-            symbol_names: Vec::new(),
-            inlinee_indices: Vec::new(),
-            frame_data: Vec::new(),
-            old_fpo: Vec::new(),
             c13: vec![0; 3],
-            c13_patches: Vec::new(),
             checksum_names: vec![(1, "source.c".to_string())],
             sources: vec!["source.c".to_string()],
+            ..Module::default()
         };
         let error = build_pdb([0; 16], 0x8664, &mut [module]).unwrap_err();
         assert!(format!("{error:#}").contains("bad checksum-name patch"), "{error}");
@@ -722,18 +672,10 @@ mod tests {
     fn rejects_overflowing_checksum_patch_offsets() {
         let module = Module {
             name: "object.o".to_string(),
-            dbi_name: None,
-            symbols: Vec::new(),
-            types: &[],
-            codeview_symbols: Vec::new(),
-            symbol_names: Vec::new(),
-            inlinee_indices: Vec::new(),
-            frame_data: Vec::new(),
-            old_fpo: Vec::new(),
             c13: vec![0; 4],
-            c13_patches: Vec::new(),
             checksum_names: vec![(usize::MAX, "source.c".to_string())],
             sources: vec!["source.c".to_string()],
+            ..Module::default()
         };
         let error = build_pdb([0; 16], 0x8664, &mut [module]).unwrap_err();
         assert!(format!("{error:#}").contains("bad checksum-name patch"), "{error}");

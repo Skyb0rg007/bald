@@ -133,38 +133,12 @@ pub fn kept_metadata_targets(
         if !object.name_flags.gc_metadata() {
             continue;
         }
-        for (section, header) in object.sections.iter().enumerate() {
-            if header.sh_flags & bald_elf_types::SHF_ALLOC != 0
-                || header.sh_type == bald_elf_types::SHT_NOTE
-                || !object.sec_class[section].named()
-                || !live.get(InputSectionId::from_usize_unchecked(file, section))
-                || discarded[file].as_ref().is_some_and(|mask| mask[section])
-            {
-                continue;
-            }
-            let name = object.section_name(header);
-            if bald_layout_bin_names::gnu_debugging_section(name) || matches!(name, b".eh_frame" | b".gcc_except_table")
-            {
-                continue;
-            }
+        for section in ordinary_metadata_sections(object, file, live, discarded, true) {
             let Ok(relocations) = object.relas_for(section) else {
                 continue;
             };
             for relocation in relocations {
-                let symbol = relocation.sym() as usize;
-                if symbol >= object.symbols.len() {
-                    continue;
-                }
-                let target = if symbol < object.first_global {
-                    object
-                        .sym_real_section(symbol)
-                        .map(|section| InputSectionId::from_usize_unchecked(file, section.index()))
-                } else {
-                    resolution.file_globals[file]
-                        .get(symbol - object.first_global)
-                        .and_then(|id| definition_section(files, resolution.globals[id.index()].def))
-                };
-                if let Some(target) = target
+                if let Some(target) = relocation_target(files, resolution, file, relocation.sym() as usize)
                     && !discarded[target.file().index()].as_ref().is_some_and(|mask| mask[target.section().index()])
                 {
                     roots.push(target);
@@ -184,7 +158,6 @@ pub fn sweep_metadata(
     resolution: &bald_resolve_types::Resolution<'_>,
     discarded: &mut [Option<Vec<bool>>],
 ) {
-    use bald_elf_types::{SHF_ALLOC, SHT_NOTE};
     let mut dropped = Vec::new();
     let mut debug_candidates = Vec::new();
     for (file, object) in files.iter().enumerate() {
@@ -216,39 +189,13 @@ pub fn sweep_metadata(
         if !object.name_flags.gc_metadata() {
             continue;
         }
-        for (section, header) in object.sections.iter().enumerate() {
-            if header.sh_flags & SHF_ALLOC != 0
-                || header.sh_type == SHT_NOTE
-                || !object.sec_class[section].named()
-                || live.get(InputSectionId::from_usize_unchecked(file, section))
-                || discarded[file].as_ref().is_some_and(|mask| mask[section])
-            {
-                continue;
-            }
-            let name = object.section_name(header);
-            if bald_layout_bin_names::gnu_debugging_section(name) || matches!(name, b".eh_frame" | b".gcc_except_table")
-            {
-                continue;
-            }
+        for section in ordinary_metadata_sections(object, file, live, discarded, false) {
             // Malformed lazy tables stay for the ordinary fallible writer.
             let Ok(relocations) = object.relas_for(section) else {
                 continue;
             };
             for relocation in relocations {
-                let symbol = relocation.sym() as usize;
-                if symbol >= object.symbols.len() {
-                    continue;
-                }
-                let target = if symbol < object.first_global {
-                    object
-                        .sym_real_section(symbol)
-                        .map(|section| InputSectionId::from_usize_unchecked(file, section.index()))
-                } else {
-                    resolution.file_globals[file]
-                        .get(symbol - object.first_global)
-                        .and_then(|id| definition_section(files, resolution.globals[id.index()].def))
-                };
-                if let Some(target) = target
+                if let Some(target) = relocation_target(files, resolution, file, relocation.sym() as usize)
                     && files[target.file().index()].sec_class[target.section().index()].alloc()
                     && !live.get(target)
                     && !discarded[target.file().index()].as_ref().is_some_and(|mask| mask[target.section().index()])
@@ -264,6 +211,49 @@ pub fn sweep_metadata(
     }
     if !debug_candidates.is_empty() {
         debug::sweep(pre, live, files, resolution, discarded, debug_candidates);
+    }
+}
+
+/// Named, non-allocated, non-note sections of `object` whose liveness is
+/// `live_source`, excluding debug and unwind holders and discarded sections.
+fn ordinary_metadata_sections<'a>(
+    object: &'a FileRef<'_>,
+    file: usize,
+    live: &'a Live,
+    discarded: &'a [Option<Vec<bool>>],
+    live_source: bool,
+) -> impl Iterator<Item = usize> + 'a {
+    object.sections.iter().enumerate().filter_map(move |(section, header)| {
+        if header.sh_flags & bald_elf_types::SHF_ALLOC != 0
+            || header.sh_type == bald_elf_types::SHT_NOTE
+            || !object.sec_class[section].named()
+            || live.get(InputSectionId::from_usize_unchecked(file, section)) != live_source
+            || discarded[file].as_ref().is_some_and(|mask| mask[section])
+        {
+            return None;
+        }
+        let name = object.section_name(header);
+        (!bald_layout_bin_names::gnu_debugging_section(name) && !matches!(name, b".eh_frame" | b".gcc_except_table"))
+            .then_some(section)
+    })
+}
+
+/// The input section a relocation against `symbol` of `file` lands in.
+fn relocation_target(
+    files: &[FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    file: usize,
+    symbol: usize,
+) -> Option<InputSectionId> {
+    let object = &files[file];
+    if symbol >= object.symbols.len() {
+        None
+    } else if symbol < object.first_global {
+        object.sym_real_section(symbol).map(|section| InputSectionId::from_usize_unchecked(file, section.index()))
+    } else {
+        resolution.file_globals[file]
+            .get(symbol - object.first_global)
+            .and_then(|id| definition_section(files, resolution.globals[id.index()].def))
     }
 }
 

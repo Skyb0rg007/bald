@@ -141,21 +141,7 @@ fn collect_pdb_module<'a>(
         });
     }
 
-    let mut module = Module {
-        name: object.name.clone(),
-        dbi_name: None,
-        symbols,
-        types: &[],
-        codeview_symbols: Vec::new(),
-        symbol_names: Vec::new(),
-        inlinee_indices: Vec::new(),
-        frame_data: Vec::new(),
-        old_fpo: Vec::new(),
-        c13: Vec::new(),
-        c13_patches: Vec::new(),
-        checksum_names: Vec::new(),
-        sources: Vec::new(),
-    };
+    let mut module = Module { name: object.name.clone(), symbols, ..Module::default() };
     let parsed_comdats;
     let comdats = if let Some(comdats) = comdats {
         comdats
@@ -570,21 +556,7 @@ mod tests {
     }
 
     fn empty_module() -> Module<'static> {
-        Module {
-            name: "object.o".to_string(),
-            dbi_name: None,
-            symbols: Vec::new(),
-            types: &[],
-            codeview_symbols: Vec::new(),
-            symbol_names: Vec::new(),
-            inlinee_indices: Vec::new(),
-            frame_data: Vec::new(),
-            old_fpo: Vec::new(),
-            c13: Vec::new(),
-            c13_patches: Vec::new(),
-            checksum_names: Vec::new(),
-            sources: Vec::new(),
-        }
+        Module { name: "object.o".to_string(), ..Module::default() }
     }
 
     #[test]
