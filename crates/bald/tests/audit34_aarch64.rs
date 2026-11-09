@@ -365,3 +365,70 @@ fn a34_aarch64_08_gnu_no_relax_still_relaxes_initial_exec() {
         "GNU ld 2.44 rewrites IE to movz/movk under --no-relax: {code:08x?}"
     );
 }
+
+/// Severity: wrong-output (low; `--emit-relocs` metadata).
+///
+/// A34-AARCH64-09. GNU mode `--emit-relocs`: an executable's
+/// initial-exec pair that bald relaxes to `movz`/`movk` is kept as
+/// `R_AARCH64_TLSLE_MOVW_TPREL_G1`/`_G0_NC`. GNU ld 2.44 and 2.42 keep the
+/// input types (`R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21`,
+/// `R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC`) for the relaxed sites, as
+/// they (and bald) do for relaxed TLSDESC sequences; unlike its i386 and
+/// x86-64 back ends, GNU's AArch64 back end does not retype relaxed
+/// records. (The ld.lld half, A34-RELOCPACK-06, is fixed by keeping the
+/// types there; the GNU-mode branch was kept on the assumption that GNU
+/// retypes.) Repro: the code below, `ld --emit-relocs ie.o`. Offending
+/// code: `crates/bald-layout-assign-relocs/src/lib.rs` ("Retained records
+/// describe the instructions we actually wrote", `EM_AARCH64 && !lld`).
+#[test]
+fn a34_aarch64_09_gnu_emit_relocs_keeps_relaxed_initial_exec_types() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("emit-relocs-ie");
+    let obj = assemble(
+        &dir,
+        "ie",
+        ".text\n.globl _start\n_start:\n adrp x2, :gottprel:v\n ldr x2, [x2, :gottprel_lo12:v]\n ret\n.section .tbss,\"awT\",%nobits\nv: .space 8\n",
+    );
+    let image = linked(&dir, "ld", &["--emit-relocs", &obj, "-o", "a"]);
+    let code = words(&image, symbol(&image, "_start"), 1);
+    assert_eq!(code.first().map(|word| word & 0xff80_0000), Some(0xd280_0000), "relaxed to movz: {code:08x?}");
+    let relocs = readelf(&["-r", "-W"], &image);
+    assert!(
+        relocs.contains("R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21")
+            && relocs.contains("R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC")
+            && !relocs.contains("R_AARCH64_TLSLE_MOVW"),
+        "GNU ld 2.44 keeps the TLSIE types of relaxed sites: {relocs}"
+    );
+}
+
+/// Severity: wrong-output (low; thunk code and `.symtab` names).
+///
+/// A34-AARCH64-10. ld.lld mode, position-dependent output: a `bl`/`b` out
+/// of ±128 MiB goes through a PC-relative `__AArch64ADRPThunk_<target>`
+/// (`adrp x16; add x16; br x16`), or, beyond ±4 GiB, a PC-relative
+/// `__AArch64LongThunk_<target>` (`ldr; adr; add; br`). LLD 23's
+/// `addThunkAArch64` picks those only under `--pic-veneer` or PIC
+/// (`ctx.arg.picThunk`); otherwise it writes `__AArch64AbsLongThunk_<target>`
+/// (`ldr x16, 8; br x16; .quad target`, with `$d` over the literal), as
+/// GNU ld 2.44 writes its own absolute `__<target>_veneer` forms. Repro: the
+/// code below, `ld.lld -Ttext=0x10000000 --section-start=.far=0x20000000
+/// t.o`. Offending code: `crates/bald-arm-mapping/src/wide.rs` (thunk kind
+/// and name: `literal = far && !xo`, ADRP otherwise) and the matching thunk
+/// writer in `bald-aarch64-encoding::thunk`.
+#[test]
+fn a34_aarch64_10_lld_position_dependent_thunks_are_absolute() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("abs-thunk");
+    let obj = assemble(
+        &dir,
+        "t",
+        ".text\n.globl _start\n.type _start,%function\n_start:\n bl far\n ret\n.section .far,\"ax\"\n.globl far\n.type far,%function\nfar: ret\n",
+    );
+    let image = linked(&dir, "ld.lld", &["-Ttext=0x10000000", "--section-start=.far=0x20000000", &obj, "-o", "a"]);
+    let symtab = readelf(&["-s", "-W"], &image);
+    assert!(symtab.contains("__AArch64AbsLongThunk_far"), "LLD 23 uses an absolute long thunk outside PIC: {symtab}");
+}
