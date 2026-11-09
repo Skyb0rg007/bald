@@ -649,6 +649,12 @@ because closing it writes back dirty pages after the parent has returned.
 
 ### WebAssembly and many-core
 
+Open Wasm performance work: extend differential, malformed-input and fuzz
+coverage for aliases, unordered relocations, segment boundaries and retired
+LTO objects, and profile new workloads before proposing more indexing or
+concurrency, keeping format-specific resolution rules and deterministic output
+and diagnostics.
+
 The [WebAssembly benchmark guide](scripts/WASM-BENCHMARKS.md) defines the
 standard 49-workload Wasm scorecard. The
 [many-core scorecards](scripts/bench-many-core.md) cover Wasm and RISC-V
