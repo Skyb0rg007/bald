@@ -168,13 +168,16 @@ impl Pads {
                 let Some(&(o, start, file, shndx)) = at.checked_sub(1).map(|at| &inputs[at]) else {
                     return Ok(None);
                 };
+                if o != output {
+                    return Ok(None);
+                }
                 let bytes = files[file as usize].section_bytes(shndx as usize)?;
                 let at = (target - start) as usize;
                 // Past its section's end the target is linker-made code.
-                let Some(word) = bytes.get(at..at + 4).filter(|_| o == output) else {
+                let Some(word) = bytes.get(at..).and_then(|tail| tail.first_chunk::<4>()) else {
                     return Ok(None);
                 };
-                let instruction = u32::from_le_bytes(word.try_into().unwrap());
+                let instruction = u32::from_le_bytes(*word);
                 Ok((!is_landing_pad(instruction)).then_some((output, start, target)))
             })
             .collect::<Result<Vec<_>>>()?;
