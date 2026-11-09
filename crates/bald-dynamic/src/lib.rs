@@ -582,7 +582,10 @@ impl<'link> SharedObject<'link> {
                                         "{name}: DT_SONAME string offset {string_offset} is outside .dynstr"
                                     ))
                                 })?;
-                                soname = Some(value.to_vec());
+                                // GNU ld takes an empty DT_SONAME for none.
+                                if lld || !value.is_empty() {
+                                    soname = Some(value.to_vec());
+                                }
                             }
                             bald_elf_types::DT_AUDIT => {
                                 audit.push(c_str(strtab, d.d_val).ok_or_else(|| {
