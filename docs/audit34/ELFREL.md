@@ -25,3 +25,30 @@ Notes:
   drops `STT_FILE` symbols too) is in the audit scratchpad as
   `ELFREL/file-symbol.patch`; it compiles but was not run against a rebuilt
   binary, so it is not applied.
+- Checked and clean (matched the reference of each personality): `-r` round
+  trips (bald `-r` + GNU/LLD final link and the reverse, run natively or
+  under qemu) for C and C++ (EH, COMDAT, TLS incl. TLSDESC, `-g`) on
+  x86-64, aarch64, riscv64, and symbol/disassembly comparison on i386, arm,
+  ppc64 (ELFv1/ELFv2), ppc32, s390x, sparc64 (incl. `R_SPARC_OLO10`),
+  loongarch64 (incl. `R_LARCH_ALIGN` with max-skip), m68k and SH-4; REL
+  addend folding (i386, ARM/Thumb); RISC-V/LoongArch relax and ALIGN
+  preservation (incl. synthesized ALIGN, norelax mixes, ULEB pairs); COMDAT
+  group rewriting (members, rela members, signatures incl. section-symbol
+  signatures, `--force-group-allocation`, `--unique`); SHF_LINK_ORDER
+  `sh_link` rewriting incl. `--gc-sections`; symbol table order, visibility
+  merging, IFUNC/UNIQUE/TLS/versioned names; `-x/-X/-s/-S/--strip-debug`;
+  `-d` commons; `.note.gnu.property` (x86 ISA/feature, AArch64 BTI/PAC/GCS);
+  `.note.GNU-stack`; `.gnu.warning*`; `.init_array.N`/`.ctors.N`; `-b
+  binary`; `--wrap`; `-R`; `--build-id`; `--compress-debug-sections`
+  contents; SHN_XINDEX outputs (160k sections); `-T` scripts in `-r`
+  (addresses, ALIGN/SUBALIGN, FILL/`=fill`, HIDDEN/PROVIDE, ASSERT,
+  `/DISCARD/`); 25k header/symbol/group/relocation mutations of `-r` inputs
+  (no crash in either personality).
+- Not filed: GNU ld trims `.eh_frame` FDE `DW_CFA_nop` padding to 4-byte
+  alignment (final links too, not `-r` specific); GNU's `.stab`/`.stabstr`
+  merge (F524 accepted concatenation); LLD 23 `-r` of CREL inputs, of
+  section-symbol COMDAT signatures (deduplicated as ""), of `-r
+  --gc-sections` C++ objects (GNU cannot read the output) and `-r --be8`
+  (both references write an object they then refuse or double-swap) are
+  reference defects bald does not copy; GNU 2.42 `-r -d` puts TLS commons in
+  `.bss` (bald uses `.tbss`); `ld -r --relax` loops forever in GNU 2.42.
