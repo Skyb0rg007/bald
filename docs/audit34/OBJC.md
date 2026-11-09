@@ -1,0 +1,6 @@
+# Audit 34 — OBJC (Objective-C and Swift metadata in Mach-O links vs ld64.lld 23)
+
+| ID | Title | Severity | Location | Test | Status |
+|----|-------|----------|----------|------|--------|
+| A34-OBJC-01 | An input spelling `__DATA_CONST,X` and another spelling `__DATA,X` (for an X that is moved to `__DATA_CONST`: `__objc_classlist`, `__objc_catlist`, `__objc_imageinfo`, `__const`, ...) give two output section headers with the same name instead of one merged section; the ObjC runtime reads only the first list | wrong-output (runtime) | `crates/bald-macho-prepare/src/sections.rs` `section_names` (unrouted grouping by input name) / `crates/bald-macho-layout/src/lib.rs` `layout_regions` (renames after grouping) | `crates/bald/tests/audit34_objc.rs::data_const_and_data_spellings_merge_into_one_output_section` | failing |
+| A34-OBJC-02 | `-dead_strip` roots every `__objc_*` section: dead `__objc_const`/`__objc_methlist`/... records survive (losing copies of coalesced protocols), and an unreferenced record's undefined symbol fails the link | wrong-output | `crates/bald-macho-live/src/roots.rs` `is_root` | `crates/bald/tests/audit34_objc.rs::dead_strip_does_not_root_every_objc_section` | failing |

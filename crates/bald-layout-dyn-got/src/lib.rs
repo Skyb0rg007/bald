@@ -199,7 +199,9 @@ pub fn tls_only_empty_got(
     target: (Arch, bool),
     live: impl Fn(usize, usize) -> bool,
 ) -> anyhow::Result<bool> {
-    use bald_elf_types::{R_X86_64_GOTOFF64, R_X86_64_GOTPC32, R_X86_64_GOTPC64, R_X86_64_PLTOFF64};
+    use bald_elf_types::{
+        R_386_GOTOFF, R_386_GOTPC, R_X86_64_GOTOFF64, R_X86_64_GOTPC32, R_X86_64_GOTPC64, R_X86_64_PLTOFF64,
+    };
     if !matches!(target, (Arch::X86_64 | Arch::X86, true))
         || !got.entries.is_empty()
         || !got.no_relaxable_addresses
@@ -213,7 +215,12 @@ pub fn tls_only_empty_got(
                 continue;
             }
             for rela in file.relas_for(si)?.iter() {
-                if matches!(rela.rtype(), R_X86_64_GOTOFF64 | R_X86_64_GOTPC32 | R_X86_64_GOTPC64 | R_X86_64_PLTOFF64)
+                let uses_base = if target.0 == Arch::X86 {
+                    matches!(rela.rtype(), R_386_GOTOFF | R_386_GOTPC)
+                } else {
+                    matches!(rela.rtype(), R_X86_64_GOTOFF64 | R_X86_64_GOTPC32 | R_X86_64_GOTPC64 | R_X86_64_PLTOFF64)
+                };
+                if uses_base
                     || file
                         .symbols
                         .get(rela.sym() as usize)
