@@ -18,3 +18,42 @@ OutputFile.cpp, ld.hpp).
 | A34-MACHOKINDS-09 | `-static` executables carry LC_DYSYMTAB, LC_BUILD_VERSION, LC_FUNCTION_STARTS, LC_DATA_IN_CODE and an ad-hoc signature, all of which ld64 omits for a non-PIE static image | wrong-output (low) | `crates/bald-macho-commands/src/lib.rs` / signing default in `crates/bald-macho-driver/src/lib.rs` | `crates/bald/tests/audit34_machokinds.rs::static_executable_load_commands_follow_ld64` | failing |
 | A34-MACHOKINDS-10 | `-sdk_version` is accepted for a zippered (macOS + Mac Catalyst) link and applied to macOS; ld64: "-sdk_version may not be used for zippered binaries" | accepts-invalid (low) | `crates/bald-args-parse-macho/src/lib.rs` (`-sdk_version` arm) | `crates/bald/tests/audit34_machokinds.rs::sdk_version_is_refused_for_zippered_output` | failing |
 | A34-MACHOKINDS-11 | LC_SOURCE_VERSION is written unconditionally: `-no_source_version` is ignored and pre-2012 targets (macOS < 10.8) get it; ld64 omits it in both cases, ld64.lld never writes it | wrong-output (low) | `crates/bald-args-macho/src/obsolete.rs` / `crates/bald-macho-commands/src/lib.rs` | `crates/bald/tests/audit34_machokinds.rs::source_version_command_follows_ld64_rules` | failing |
+
+11 distinct root causes; one fixed (03). The e2e tests were run against the
+shared debug `bald` built from main; each fails for the stated reason.
+
+## Notes
+
+Method: differential links of small llvm-mc objects with ld64.lld 23 and
+bald, comparing headers and load commands (normalised `llvm-objdump --macho
+--private-headers`), chained-fixup headers, binds/rebases and section
+placement, over output kinds (executable, `-dylib`, `-bundle` with
+`-bundle_loader` incl. a fat loader, `-static`, `-preload`/`-kext`/`-dylinker`
+which both ignore), every platform (macOS, iOS, tvOS, watchOS, visionOS,
+DriverKit, Mac Catalyst, simulators, zippered) and deployment targets around
+each threshold. ld64 behaviour was read from its source where ld64.lld does
+not implement the option.
+
+Matched the reference: MH_BUNDLE header/flags and no LC_ID_DYLIB, bundle
+`-compatibility_version`/`-current_version` errors, `-bundle_loader`
+outside `-bundle`, `-pagezero_size` (0, unaligned, > 4 GiB, dylib/bundle),
+LC_VERSION_MIN_* vs LC_BUILD_VERSION by target, zippered LC_BUILD_VERSION
+pairs and their error rules, object/dylib platform mismatch errors,
+`-no_pie` (ignored on arm64; x86_64 non-PIE with no rebases, refused with
+`-fixup_chains`), `-dyld_env` errors, duplicate `-rpath`, `-upward-l`
+(ld64's LC_LOAD_UPWARD_DYLIB precedence over weak), `-lazy-l`,
+`-mark_dead_strippable_dylib` (flag and implicit dropping of unused
+dead-strippable dylibs), `-application_extension`, `-stack_size` checks,
+dylib version parsing, numeric-option overflow (no panics).
+
+Not counted (references disagree, or documented ld64-style choices):
+macOS 12 / DriverKit / Mac Catalyst / iOS-simulator-15 executable chained
+defaults (ld64 vs ld64.lld differ; bald follows one), DYLD_CHAINED_PTR_64 vs
+64_OFFSET on macOS 12+ (ld64 64_OFFSET, ld64.lld 64), `-bundle_loader` given
+a dylib (ld64 binds to the main executable ordinal like bald; ld64.lld to the
+dylib), Mac Catalyst minOS bumping when zippering (ld64 only), ad-hoc signing
+of Mac Catalyst (ld64 only), catalyst-only objects in a zippered link,
+device objects in simulator links (ld64.lld lenient), `-static` itself and
+`-init` (ld64.lld unimplemented; bald follows ld64 except as filed), no lazy
+binding, load-command order, `ntools`, `-dylib -static` option precedence,
+arm64_32/i386/armv7 (unsupported, refused like ld64.lld for i386).
