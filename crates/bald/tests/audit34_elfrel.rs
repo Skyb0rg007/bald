@@ -436,3 +436,43 @@ fn gnu_partial_link_aligns_compressed_debug_sections() {
         assert_eq!((align, offset % 8), (8, 0), "{name}: {row}");
     }
 }
+
+/// Severity: wrong-output (low; section layout of the partial object).
+///
+/// Reference: GNU ld 2.42's built-in `-r` script (`ld --verbose -r`, the
+/// same on every ELF emulation) has two statements that rename inputs:
+/// `.text 0 : { *(.text .stub) ... }` and `.gnu_extab 0 : ONLY_IF_RO {
+/// *(.gnu_extab*) }`, so `.stub` joins `.text` and `.gnu_extab.foo` joins
+/// `.gnu_extab` in the partial object (other suffixed names such as
+/// `.debug_line.foo` stay separate under `-r`). bald applies these names in
+/// final links (`gnu_extra_output_name`) but not in relocatable links,
+/// which keep `.stub` and `.gnu_extab.foo` as their own sections.
+///
+/// Repro: `printf '.text\nret\n.section .stub,"ax"\nnop\n.section
+/// .gnu_extab,"a"\n.byte 1\n.section .gnu_extab.foo,"a"\n.byte 2\n' | as -o
+/// a.o; ld -r a.o -o r.o` → GNU ld 2.42: `.text` (2 bytes), `.gnu_extab` (2
+/// bytes); bald as `ld`: `.text`, `.stub`, `.gnu_extab`, `.gnu_extab.foo`.
+///
+/// Offender: `bald-layout-bin-core/src/serial.rs` keeps the input name as
+/// the output name under `-r` (`named_by_relocatable_script` even lists
+/// `.stub` as named) and never applies `bald-layout-default-names`
+/// `gnu_extra_output_name`'s `.stub`/`.gnu_extab*` rules there.
+#[test]
+fn gnu_partial_link_renames_stub_and_gnu_extab_inputs() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skip: llvm-mc or llvm-readelf unavailable");
+        return;
+    }
+    let case = Case::new();
+    case.assemble(
+        "x86_64",
+        "a",
+        ".text\nret\n.section .stub,\"ax\",@progbits\nnop\n.section .gnu_extab,\"a\",@progbits\n.byte 1\n\
+         .section .gnu_extab.foo,\"a\",@progbits\n.byte 2\n",
+    );
+    case.link("ld", &["-r", "a.o", "-o", "r.o"]);
+    let headers = case.readelf("-SW", "r.o");
+    assert!(!headers.contains(".stub") && !headers.contains(".gnu_extab.foo"), "{headers}");
+    assert_eq!(case.section_size("r.o", ".text"), 2, "{headers}");
+    assert_eq!(case.section_size("r.o", ".gnu_extab"), 2, "{headers}");
+}
