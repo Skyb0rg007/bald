@@ -565,3 +565,39 @@ fn a34_elfin_13_lld_relro_arrays_keep_creation_order() {
     let order: Vec<&str> = names.iter().map(String::as_str).filter(|n| wanted.contains(n)).collect();
     assert_eq!(order, wanted, "{names:?}");
 }
+
+/// Severity: wrong-output (low; `.symtab` size).
+/// Reference: LLD 23 `handleNonPreemptibleIfunc` turns an address-taken
+/// non-preemptible IFUNC into a canonical `FUNC` at its `.iplt` entry with
+/// `st_size` 0 (`0 FUNC GLOBAL ... f` in a non-PIE, PIE and when a version
+/// script localizes it).
+/// Repro: gcc -O2 -fPIC `int f(void) __attribute__((ifunc("res")))` with
+/// `int (*fp)(void) = f;`, written here as assembly; `_start` calls `g`;
+/// `ld.lld` (and `-pie`). bald gives the `.iplt` value but keeps the
+/// resolver's size (12).
+/// Offending function: crates/bald-layout-assign-records/src/lib.rs
+/// `canonical_ifunc_records` (the size it clears does not reach `.symtab`).
+#[test]
+fn a34_elfin_14_lld_canonical_ifunc_symbol_has_size_zero() {
+    let t = scratch("14");
+    gas(
+        &t,
+        &[],
+        "if",
+        ".text\nimpl: mov $42,%eax\nret\n.size impl,.-impl\n.type res,@function\nres: lea impl(%rip),%rax\nret\nnop\nnop\nnop\nnop\n\
+         .size res,.-res\n.globl f\n.type f,@gnu_indirect_function\n.set f,res\n.globl g\n.type g,@function\n\
+         g: jmp f@PLT\n.size g,.-g\n.data\n.globl fp\nfp: .quad f\n.text\n.globl _start\n_start: call g\nmov fp(%rip),%rax\nret\n",
+    );
+    let mut sizes = Vec::new();
+    for (image, args) in [("e", &["if.o", "-o", "e"][..]), ("p", &["-pie", "if.o", "-o", "p"])] {
+        linked(&t, "ld.lld", args);
+        let text = readelf(&["-s", "-W"], &t.join(image));
+        let f: Vec<String> = text
+            .lines()
+            .filter(|line| line.split_whitespace().nth(7) == Some("f"))
+            .map(|line| line.split_whitespace().skip(2).take(2).collect::<Vec<_>>().join(" "))
+            .collect();
+        sizes.push((image, f));
+    }
+    assert_eq!(sizes, [("e", vec!["0 FUNC".to_string()]), ("p", vec!["0 FUNC".to_string()])]);
+}
