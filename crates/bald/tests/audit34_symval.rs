@@ -284,9 +284,11 @@ fn a34_symval_06_lld_end_symbols_name_the_section_they_end() {
 /// Severity: wrong-output (low, `.symtab` type).
 /// Reference: GNU ld 2.42/2.44 always type `_DYNAMIC` and
 /// `_GLOBAL_OFFSET_TABLE_` `STT_OBJECT` (elflink.c
-/// `_bfd_elf_define_linkage_sym`), referenced or not.
-/// Repro: an object whose data names both, `ld -shared`. GNU: `OBJECT`;
-/// bald: `NOTYPE` (an unreferenced one is `OBJECT`).
+/// `_bfd_elf_define_linkage_sym`), referenced or not, and force them local
+/// (`LOCAL DEFAULT` in `.symtab`).
+/// Repro: an object whose data names both, `ld -shared` and `ld -pie`. GNU:
+/// `OBJECT LOCAL DEFAULT`; bald: `NOTYPE` (an unreferenced one is `OBJECT`),
+/// and under `-pie` `_DYNAMIC` is `GLOBAL HIDDEN`.
 /// Offending function: crates/bald-layout-assign-values/src/lib.rs
 /// `resolve_general` (`Definition::LinkerDefined` takes `STT_NOTYPE`; only
 /// `bald-layout-assign-records` `metadata_locals`, for unreferenced
@@ -295,11 +297,17 @@ fn a34_symval_06_lld_end_symbols_name_the_section_they_end() {
 fn a34_symval_07_gnu_referenced_dynamic_and_got_are_objects() {
     let t = scratch("07");
     gas(&t, "a", &format!("{START}.data\n.quad _DYNAMIC, _GLOBAL_OFFSET_TABLE_\n"));
-    linked(&t, "ld", &["-shared", "a.o", "-o", "out"]);
-    let out = t.join("out");
-    for name in ["_DYNAMIC", "_GLOBAL_OFFSET_TABLE_"] {
-        let e = entry(&out, false, name);
-        assert_eq!(e.kind, "OBJECT", "{name}: {e:?}");
+    for mode in ["-shared", "-pie"] {
+        linked(&t, "ld", &[mode, "a.o", "-o", "out"]);
+        let out = t.join("out");
+        for name in ["_DYNAMIC", "_GLOBAL_OFFSET_TABLE_"] {
+            let e = entry(&out, false, name);
+            assert_eq!(
+                (e.kind.as_str(), e.bind.as_str(), e.vis.as_str()),
+                ("OBJECT", "LOCAL", "DEFAULT"),
+                "{mode} {name}: {e:?}"
+            );
+        }
     }
 }
 
@@ -402,4 +410,52 @@ fn a34_symval_10_lld_emit_relocs_has_no_synthetic_section_symbols() {
         assert!(!named.iter().any(|n| n == synthetic), "section symbol for {synthetic}: {named:?}");
     }
     assert!(named.iter().any(|n| n == ".text"), "{named:?}");
+}
+
+/// Severity: wrong-output (low, `.dynsym`/`.symtab` type).
+/// Reference: GNU ld 2.42/2.44 `-shared --no-define-common` leave each
+/// common symbol undefined but keep it `STT_OBJECT` in `.dynsym` and
+/// `.symtab` (`UND OBJECT`), as the common it was.
+/// Repro: `.comm cm,8,8` naming data, `ld -shared --no-define-common`.
+/// GNU: `cm` `OBJECT UND`; bald: `NOTYPE UND`.
+/// Offending function: crates/bald-elf-finish-resolution/src/post_resolution.rs
+/// `apply` sets `Definition::Dynamic { sym_type: STT_OBJECT, .. }`, but the
+/// import records take the reference's `undef_type` (`NOTYPE`).
+#[test]
+fn a34_symval_11_gnu_no_define_common_imports_stay_objects() {
+    let t = scratch("11");
+    gas(&t, "a", ".comm cm,8,8\n.data\n.quad cm\n");
+    linked(&t, "ld", &["-shared", "--no-define-common", "a.o", "-o", "out"]);
+    let out = t.join("out");
+    for dynamic in [true, false] {
+        let e = entry(&out, dynamic, "cm");
+        assert_eq!((e.kind.as_str(), e.section.as_str()), ("OBJECT", "UND"), "dynamic={dynamic}: {e:?}");
+    }
+}
+
+/// Severity: wrong-output (low, `.symtab` binding).
+/// Reference: GNU ld 2.42/2.44 apply a version script's `local:` only to
+/// symbols that could be dynamic; a static non-PIE executable (no dynamic
+/// sections) keeps every global `GLOBAL` in `.symtab`. (With a shared
+/// library on the line, or `-pie`/`-shared`, GNU localizes them, as bald
+/// does; LLD 23 localizes them in every link.)
+/// Repro: `{ global: keep; local: *; };`, `ld --version-script=v.map` of an
+/// object defining `_start`, `keep`, `hide`. GNU: all three `GLOBAL`; bald:
+/// `_start` and `hide` `LOCAL`. (Lead from FIXREGRESS3.)
+/// Offending function: crates/bald-layout-assign/src/lib.rs (calls
+/// `bald-layout-assign-records` `localize_script_records` whenever a version
+/// script is given, without GNU's dynamic-output condition).
+#[test]
+fn a34_symval_12_gnu_static_executable_ignores_version_script_locals() {
+    let t = scratch("12");
+    gas(&t, "a", ".globl _start, keep, hide\n.text\n_start: ret\nkeep: ret\nhide: ret\n");
+    std::fs::write(t.join("v.map"), "{ global: keep; local: *; };\n").unwrap();
+    for mode in [&[][..], &["-static"]] {
+        let args: Vec<&str> = mode.iter().copied().chain(["--version-script=v.map", "a.o", "-o", "out"]).collect();
+        linked(&t, "ld", &args);
+        for name in ["_start", "keep", "hide"] {
+            let e = entry(&t.join("out"), false, name);
+            assert_eq!(e.bind, "GLOBAL", "{mode:?} {name}: {e:?}");
+        }
+    }
 }
