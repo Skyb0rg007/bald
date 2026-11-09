@@ -290,12 +290,7 @@ pub fn symtab_record(symbol: Sym, name: &[u8], local: bool, lld: bool) -> (Sym, 
 /// GNU keeps hidden definitions global unless dynamic exports localize them.
 #[inline]
 pub fn symtab_local(symbol: &Sym, name: &[u8], lld: bool, localize_hidden: bool) -> bool {
-    if !lld
-        && !localize_hidden
-        && matches!(symbol.st_other & 3, 1 | 2)
-        && symbol.binding() != STB_LOCAL
-        && name != b"_GLOBAL_OFFSET_TABLE_"
-    {
+    if !lld && !localize_hidden && symbol.binding() != STB_LOCAL && name != b"_GLOBAL_OFFSET_TABLE_" {
         false
     } else {
         bald_layout_symbol_range::is_local_record(symbol, name)

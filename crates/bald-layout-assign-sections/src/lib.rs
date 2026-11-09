@@ -627,7 +627,7 @@ pub fn prepare<'link>(
     } else {
         Some(ordered_layout(&opts, &order, &mut outsecs, (base, page, extra_phdrs), relro_enabled, dyn_info.is_some())?)
     };
-    let gnu_insert = opts.script.filter(|script| !opts.lld && script.insert().is_some());
+    let gnu_insert = opts.script.filter(|script| !opts.lld && !script.default_precedes && script.insert().is_some());
     let (segments, one_segment) = match ordered {
         Some(_) => (Vec::new(), opts.magic != Magic::Normal),
         None => build_load_segments(
@@ -639,7 +639,7 @@ pub fn prepare<'link>(
             page,
             opts.section_start,
             (false, opts.lld, opts.control.xosegment),
-            (script_plan.is_some(), gnu_insert, opts.script.is_none()),
+            (script_plan.is_some(), gnu_insert, opts.script.is_none_or(|script| script.default_precedes)),
         ),
     };
     if relro_phdr
@@ -658,7 +658,12 @@ pub fn prepare<'link>(
             &segments,
             &outsecs,
             &order,
-            (opts.section_start, opts.control, opts.rosegment, opts.script.is_none()),
+            (
+                opts.section_start,
+                opts.control,
+                opts.rosegment,
+                opts.script.is_none_or(|script| script.default_precedes),
+            ),
             base,
             page,
         );
@@ -667,7 +672,7 @@ pub fn prepare<'link>(
         (Some(p), _) => p.phnum,
         (None, Some(o)) => o.phnum,
         (None, None) => {
-            let loads = if !opts.lld && opts.script.is_none() {
+            let loads = if !opts.lld && opts.script.is_none_or(|script| script.default_precedes) {
                 bald_layout_segments::mapped_load_count(
                     &segments,
                     &outsecs,
@@ -729,6 +734,14 @@ pub fn prepare<'link>(
                 headerless: opts.headerless,
                 arch,
                 separate: match (opts.headerless, opts.control.separate_code) {
+                    (_, None)
+                        if !opts.lld
+                            && !opts.execute_only
+                            && opts.script.is_some_and(|s| s.default_precedes)
+                            && matches!(arch, Arch::X86_64 | Arch::X86) =>
+                    {
+                        SeparateCode::Code
+                    }
                     (true, None) if matches!(arch, Arch::X86_64 | Arch::X86) => SeparateCode::Code,
                     (true, None) => SeparateCode::Off,
                     _ => opts.control.builtin_separate_code(arch, opts.execute_only),
