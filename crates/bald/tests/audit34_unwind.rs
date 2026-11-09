@@ -320,3 +320,32 @@ fn gnu_gc_does_not_root_functions_named_by_fdes() {
     assemble(&dir, "g", &source);
     linked(&dir, "ld", &["g.o", "-o", "out", "--gc-sections"]);
 }
+
+/// Severity: wrong-output (runtime: unwinding stops early).
+/// Reference: LLD 23's ICF folds empty sections too: clang's
+/// `-ffunction-sections` body of `void e(void){ __builtin_unreachable(); }`
+/// is an empty `.text.e` with a zero-length FDE, and LLD folds every such
+/// section into the object's empty `.text`, dropping their FDEs. bald's
+/// ld.lld mode never considers a zero-size section, so the zero-length
+/// FDEs stay, and LLD's one-row-per-address `.eh_frame_hdr` then points the
+/// next function's address at an empty FDE: `_Unwind_Backtrace` from that
+/// function returns 2 frames (LLD 23: 7).
+/// Repro: empty `.text.e0`/`.text.e1` with FDEs plus `_start`; `ld.lld
+/// --icf=all --print-icf-sections` → LLD: "removing identical section
+/// (.text.e0)" and "(.text.e1)"; bald: neither.
+/// Offender: `crates/bald-icf-candidates/src/lib.rs` `collect_candidates`
+/// (`s.sh_size == 0` skips the section before the candidate checks).
+#[test]
+fn lld_icf_folds_empty_function_sections() {
+    let dir = scratch("icfempty");
+    assemble(
+        &dir,
+        "e",
+        ".text\n.section .text._start,\"ax\",@progbits\n.globl _start\n_start:\n.cfi_startproc\nret\n.cfi_endproc\n\
+         .section .text.e0,\"ax\",@progbits\n.globl e0\ne0:\n.cfi_startproc\n.cfi_endproc\n\
+         .section .text.e1,\"ax\",@progbits\n.globl e1\ne1:\n.cfi_startproc\n.cfi_endproc\n",
+    );
+    let out = linked(&dir, "ld.lld", &["e.o", "-o", "out", "--icf=all", "--print-icf-sections"]);
+    let report = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(report.contains("(.text.e1)"), "empty sections are not folded: {report:?}");
+}
