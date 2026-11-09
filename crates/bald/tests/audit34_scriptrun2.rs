@@ -209,3 +209,90 @@ fn a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order() {
     let (ran, emitted) = (words.next().unwrap_or(""), words.next().unwrap_or("?"));
     assert_eq!(ran, emitted, "LLD 23 runs the `.ctors` entries in address order");
 }
+
+/// `(start, end)` of PT_GNU_RELRO and the address of section `name`, from
+/// `readelf -lSW` (any target).
+fn relro_and_section(exe: &Path, name: &str) -> (Option<(u64, u64)>, Option<u64>) {
+    let out = Command::new("readelf").arg("-lSW").arg(exe).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok();
+    let mut relro = None;
+    let mut addr = None;
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.first() == Some(&"GNU_RELRO") && fields.len() > 5 {
+            if let (Some(start), Some(size)) = (hex(fields[2]), hex(fields[5])) {
+                relro = Some((start, start + size));
+            }
+        }
+        if let Some(pos) = fields.iter().position(|f| *f == name)
+            && fields.get(pos + 1) == Some(&"PROGBITS")
+        {
+            addr = fields.get(pos + 2).and_then(|f| hex(f));
+        }
+    }
+    (relro, addr)
+}
+
+/// Severity: crash (category A: a store into a writable section faults).
+/// Reference: GNU ld 2.44 for ppc64le with `-z now` and
+/// `SECTIONS { .tb : { KEEP(*(.tb.*)) } } INSERT BEFORE .data;` places `.tb`
+/// after the RELRO end (its `-z now` built-in script ends RELRO after `.got`,
+/// which also holds `.toc`): a glibc 2.39 PIE / non-PIE / static program that
+/// stores into the table prints `122`.
+/// Repro: bald as `ld` keeps `.toc` and `.plt` as their own sections ahead
+/// of the inserted `.tb` and extends PT_GNU_RELRO over all three (here
+/// 0x1001ffe8..0x10020000 with `.tb` at 0x1001fff8), so once the loader (or
+/// static glibc's start-up) makes RELRO read-only the store faults: the
+/// glibc programs die with SIGSEGV under qemu-ppc64le (`-z lazy`, and the
+/// same objects on x86-64 / AArch64 / RISC-V, agree with GNU). The test
+/// links an assembler-only static program and checks the loader-visible
+/// consequence: `.tb` must lie outside PT_GNU_RELRO.
+/// Offender: GNU-mode ppc64 `-z now` RELRO end with INSERT
+/// (`crates/bald-layout-assign-addresses/src/insert.rs` RELRO region /
+/// `crates/bald-layout-builtin-segments` `has_insert_relro`).
+#[test]
+fn a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable() {
+    if !have("llvm-mc") || !have("readelf") {
+        return;
+    }
+    let dir = scratch("04");
+    let src = dir.join("a.s");
+    std::fs::write(
+        &src,
+        "\t.abiversion 2\n\t.text\n\t.globl _start\n_start:\n\tlis 2, .TOC.@ha\n\taddi 2, 2, .TOC.@l\n\
+         \taddis 3, 2, .Lc@toc@ha\n\tld 3, .Lc@toc@l(3)\n\tli 4, 7\n\tstw 4, 0(3)\n\tli 3, 42\n\tli 0, 1\n\tsc\n\
+         \t.section .toc,\"aw\"\n.Lc:\t.quad tb\n\t.section .tb.a,\"aw\"\ntb:\t.long 1\n\t.data\n\t.long 5\n",
+    )
+    .unwrap();
+    let obj = dir.join("a.o");
+    let asm = Command::new("llvm-mc")
+        .args(["--triple=powerpc64le-linux-gnu", "--filetype=obj"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(asm.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&asm.stderr));
+    std::fs::write(dir.join("i.ld"), "SECTIONS { .tb : { KEEP(*(.tb.*)) } } INSERT BEFORE .data;\n").unwrap();
+    let bin = bald_bin(&dir);
+    let exe = dir.join("a.out");
+    let link = Command::new(bin.join("ld"))
+        .current_dir(&dir)
+        .env("BALD_CACHE", "0")
+        .args(["-static", "-z", "now", "-z", "relro", "-T", "i.ld"])
+        .arg(&obj)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(link.status.success(), "ld: {}", String::from_utf8_lossy(&link.stderr));
+    let (relro, tb) = relro_and_section(&exe, ".tb");
+    let tb = tb.expect(".tb is emitted");
+    if let Some((start, end)) = relro {
+        assert!(
+            !(start <= tb && tb < end),
+            "writable .tb at {tb:#x} lies inside PT_GNU_RELRO {start:#x}..{end:#x}: stores into it fault once RELRO is applied"
+        );
+    }
+}
