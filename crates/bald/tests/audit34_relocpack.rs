@@ -1,0 +1,287 @@
+#![cfg(target_os = "linux")]
+//! Round-34 audit of dynamic-relocation encodings and their options: RELR,
+//! Android APS2 packing, `-z pack-relative-relocs`, IRELATIVE placement and
+//! `--emit-relocs` against ld.lld 23 and GNU ld 2.42/2.44.
+
+use bald_test_support_base::bald_executable;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bald-audit34-relocpack-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
+fn driver(dir: &Path, name: &str) -> PathBuf {
+    let link = dir.join(name);
+    if !link.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    }
+    link
+}
+
+fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
+    let src = dir.join(format!("{name}.s"));
+    std::fs::write(&src, source).unwrap();
+    let obj = dir.join(format!("{name}.o"));
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", triple])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    obj
+}
+
+fn link(dir: &Path, flavor: &str, args: &[&str]) -> Output {
+    Command::new(driver(dir, flavor)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+}
+
+fn linked(dir: &Path, flavor: &str, args: &[&str]) {
+    let out = link(dir, flavor, args);
+    assert!(out.status.success(), "bald as {flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn readelf(args: &[&str], image: &Path) -> String {
+    let out = Command::new("llvm-readelf").args(args).arg(image).output().unwrap();
+    assert!(out.status.success(), "llvm-readelf: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Section header names and types (`.relr.dyn RELR`, ...).
+fn section_types(image: &Path) -> Vec<(String, String)> {
+    readelf(&["-S", "-W"], image)
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim_start();
+            let rest = line.strip_prefix('[')?;
+            let (_, rest) = rest.split_once(']')?;
+            let mut fields = rest.split_whitespace();
+            Some((fields.next()?.to_string(), fields.next()?.to_string()))
+        })
+        .collect()
+}
+
+fn has_relr(image: &Path) -> bool {
+    readelf(&["-d"], image).contains("(RELR)")
+}
+
+/// `(section, type)` for each relocation record `llvm-readelf -r` prints
+/// (it decodes APS2 and RELR tables).
+fn relocations(image: &Path) -> Vec<(String, String)> {
+    let mut section = String::new();
+    let mut out = Vec::new();
+    for line in readelf(&["-r", "-W"], image).lines() {
+        if let Some(rest) = line.strip_prefix("Relocation section '") {
+            section = rest.split('\'').next().unwrap().to_string();
+        } else if let Some(kind) = line.split_whitespace().nth(2).filter(|kind| kind.starts_with("R_")) {
+            out.push((section.clone(), kind.to_string()));
+        }
+    }
+    out
+}
+
+const RELATIVE_DATA: &str = "\
+.text
+.globl f
+f: ret
+.data
+.p2align 3
+p: .quad p
+.quad f
+";
+
+/// Severity: wrong-output (option semantics).
+/// Reference: in LLD 23 `-z pack-relative-relocs` takes precedence over
+/// `--pack-dyn-relocs` wherever either appears (`Driver.cpp`: the z flag sets
+/// `relrPackDynRelocs`, and only without it is `--pack-dyn-relocs` consulted);
+/// `-z nopack-relative-relocs` merely leaves `--pack-dyn-relocs` in charge.
+/// So `-z pack-relative-relocs --pack-dyn-relocs=none` still writes
+/// `.relr.dyn`, `--pack-dyn-relocs=relr -z nopack-relative-relocs` too, and
+/// `-z pack-relative-relocs --pack-dyn-relocs=android` packs RELR only.
+/// Repro: `ld.lld -shared -z pack-relative-relocs --pack-dyn-relocs=none t.o`
+/// → bald writes no DT_RELR.
+/// Offender: `bald-args-parse-b/src/core.rs` `pack_dyn_relocs` and
+/// `bald-args-values` `-z [no]pack-relative-relocs` share one last-wins flag.
+#[test]
+fn lld_mode_pack_relative_relocs_outranks_pack_dyn_relocs() {
+    let dir = scratch("precedence");
+    assemble(&dir, "x86_64-linux-gnu", "t", RELATIVE_DATA);
+    for (flags, relr, android) in [
+        (&["-z", "pack-relative-relocs", "--pack-dyn-relocs=none"][..], true, false),
+        (&["--pack-dyn-relocs=relr", "-z", "nopack-relative-relocs"][..], true, false),
+        (&["-z", "pack-relative-relocs", "--pack-dyn-relocs=android"][..], true, false),
+        (&["--pack-dyn-relocs=android", "-z", "pack-relative-relocs"][..], true, false),
+        (&["--pack-dyn-relocs=android+relr", "-z", "nopack-relative-relocs"][..], true, true),
+    ] {
+        let mut args = vec!["-shared", "t.o", "-o", "t.so"];
+        args.extend_from_slice(flags);
+        linked(&dir, "ld.lld", &args);
+        let image = dir.join("t.so");
+        let types = section_types(&image);
+        assert_eq!(has_relr(&image), relr, "{flags:?}: DT_RELR presence; sections {types:?}");
+        assert_eq!(
+            types.iter().any(|(_, kind)| kind == "ANDROID_RELA"),
+            android,
+            "{flags:?}: APS2; sections {types:?}"
+        );
+    }
+}
+
+/// Severity: wrong-output (adds a loader requirement).
+/// Reference: LLD 23 adds the `GLIBC_ABI_DT_RELR` version need only for
+/// `-z pack-relative-relocs` (`relrGlibc`); `--pack-dyn-relocs=relr` packs
+/// RELR without it, so the output still loads on a glibc older than 2.36 or
+/// on a libc that lacks the version.
+/// Repro: `ld.lld -shared --pack-dyn-relocs=relr t.o libc.so.6` (libc.so.6
+/// defining GLIBC_2.2.5 and GLIBC_ABI_DT_RELR) → bald needs GLIBC_ABI_DT_RELR.
+/// Offender: `bald-layout-dyn/src/lib.rs` `RelrPolicy::determine` (one flag
+/// for both spellings).
+#[test]
+fn lld_mode_pack_dyn_relocs_relr_does_not_need_glibc_abi_dt_relr() {
+    let dir = scratch("relrver");
+    assemble(&dir, "x86_64-linux-gnu", "libc", ".text\n.globl puts\n.type puts,@function\nputs: ret\n");
+    std::fs::write(
+        dir.join("libc.ver"),
+        "GLIBC_2.2.5 { global: puts; local: *; };\nGLIBC_ABI_DT_RELR { } GLIBC_2.2.5;\n",
+    )
+    .unwrap();
+    linked(
+        &dir,
+        "ld.lld",
+        &["-shared", "-soname", "libc.so.6", "--version-script", "libc.ver", "libc.o", "-o", "libc.so.6"],
+    );
+    assemble(&dir, "x86_64-linux-gnu", "t", &format!("{RELATIVE_DATA}.text\ng: jmp puts@PLT\n"));
+    linked(&dir, "ld.lld", &["-shared", "--pack-dyn-relocs=relr", "t.o", "libc.so.6", "-o", "relr.so"]);
+    linked(&dir, "ld.lld", &["-shared", "-z", "pack-relative-relocs", "t.o", "libc.so.6", "-o", "z.so"]);
+    assert!(has_relr(&dir.join("relr.so")));
+    assert!(readelf(&["-V"], &dir.join("z.so")).contains("GLIBC_ABI_DT_RELR"), "control: -z pack-relative-relocs");
+    let versions = readelf(&["-V"], &dir.join("relr.so"));
+    assert!(
+        !versions.contains("GLIBC_ABI_DT_RELR"),
+        "--pack-dyn-relocs=relr must not need GLIBC_ABI_DT_RELR:\n{versions}"
+    );
+}
+
+/// Severity: wrong-output (resolver ordering at load time).
+/// Reference: with `--pack-dyn-relocs=android[+relr]` LLD 23 puts the
+/// IRELATIVE records in `.rela.plt` (`relaIplt` takes `.rela.plt`'s name),
+/// so bionic, which applies the APS2 table, then RELR, then DT_RELA, then
+/// DT_JMPREL, runs IFUNC resolvers after every other relocation.
+/// Repro: x86-64 `-pie --pack-dyn-relocs=android` with a non-preemptible
+/// IFUNC called through its PLT → bald packs `R_X86_64_IRELATIVE` into the
+/// APS2 `.rela.dyn`, which bionic applies first (before RELR in
+/// `android+relr`).
+/// Offender: IRELATIVE routing to the packed `.rela.dyn`
+/// (`bald-output-dyn-relocs`; `bald-android-relocs` packs whatever it gets).
+#[test]
+fn lld_mode_android_packing_keeps_irelative_in_rela_plt() {
+    let dir = scratch("iplt");
+    assemble(
+        &dir,
+        "x86_64-linux-gnu",
+        "t",
+        ".text\n.globl lf\n.type lf,@gnu_indirect_function\nlf: ret\n.globl _start\n_start: call lf@PLT\nret\n\
+         .data\n.p2align 3\nq: .quad q\n",
+    );
+    for mode in ["--pack-dyn-relocs=android", "--pack-dyn-relocs=android+relr"] {
+        linked(&dir, "ld.lld", &["-pie", mode, "t.o", "-o", "t"]);
+        let relocs = relocations(&dir.join("t"));
+        let irelative: Vec<_> = relocs.iter().filter(|(_, kind)| kind == "R_X86_64_IRELATIVE").collect();
+        assert_eq!(irelative.len(), 1, "{mode}: {relocs:?}");
+        assert_eq!(irelative[0].0, ".rela.plt", "{mode}: IRELATIVE must stay out of the APS2 table: {relocs:?}");
+    }
+}
+
+/// Severity: wrong-output (GNU emulation compatibility).
+/// Reference: GNU ld 2.42 and 2.44 support DT_RELR only in some back ends
+/// (x86, AArch64 (2.44), PowerPC64, LoongArch (2.44)); for arm, RISC-V,
+/// 32-bit PowerPC, s390x, SPARC and m68k they print
+/// "warning: -z pack-relative-relocs ignored" and write ordinary relative
+/// relocations (no `.relr.dyn`, no GLIBC_ABI_DT_RELR need), so the output
+/// keeps loading on a pre-2.36 glibc.
+/// Repro: `ld -m armelf_linux_eabi -shared -z pack-relative-relocs t.o` →
+/// bald writes `.relr.dyn`/DT_RELR.
+/// Offender: `bald-layout-dyn/src/lib.rs` `RelrPolicy::determine` (no
+/// per-emulation gate in the GNU personality).
+#[test]
+fn gnu_mode_pack_relative_relocs_is_ignored_where_gnu_ld_lacks_relr() {
+    let dir = scratch("gnuarch");
+    for (triple, emulation, word) in [
+        ("armv7a-linux-gnueabihf", "armelf_linux_eabi", ".long"),
+        ("riscv64-linux-gnu", "elf64lriscv", ".quad"),
+        ("powerpc-linux-gnu", "elf32ppclinux", ".long"),
+    ] {
+        assemble(&dir, triple, "t", &format!(".data\n.p2align 3\nx: {word} x\n{word} x\n"));
+        let out = link(&dir, "ld", &["-m", emulation, "-shared", "-z", "pack-relative-relocs", "t.o", "-o", "t.so"]);
+        assert!(out.status.success(), "{emulation}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!has_relr(&dir.join("t.so")), "{emulation}: GNU ld ignores -z pack-relative-relocs here");
+    }
+}
+
+/// Severity: wrong-output (low: larger `.rela.dyn`, different DT_RELACOUNT).
+/// Reference: LLD 23 (`addRelativeReloc`: `isec.addralign >= 2 &&
+/// offsetInSec % 2 == 0`) and GNU ld 2.42 (x86) put every even-addressed
+/// relative relocation in `.relr.dyn`; RELR only needs even addresses (an
+/// address entry may start at any even offset). Only odd addresses stay in
+/// `.rela.dyn`.
+/// Repro: x86-64 `-shared -z pack-relative-relocs` with `.quad sym` at
+/// `.data+10` → bald keeps an `R_X86_64_RELATIVE` in `.rela.dyn`.
+/// Offender: relative-relocation routing (word-aligned test before
+/// `bald-elf-relr` `encode_relr_words`, which asserts word alignment).
+#[test]
+fn even_unaligned_relative_relocations_are_packed_as_relr() {
+    let dir = scratch("even");
+    assemble(&dir, "x86_64-linux-gnu", "t", ".data\n.p2align 3\np: .quad p\n.byte 0, 0\n.quad p\n.byte 0\n.quad p\n");
+    for flavor in ["ld.lld", "ld"] {
+        linked(&dir, flavor, &["-shared", "-z", "pack-relative-relocs", "t.o", "-o", "t.so"]);
+        let relocs = relocations(&dir.join("t.so"));
+        let rela: Vec<_> = relocs.iter().filter(|(section, _)| section == ".rela.dyn").collect();
+        // Only the odd-addressed record at .data+0x13 stays unpacked.
+        assert_eq!(rela.len(), 1, "{flavor}: {relocs:?}");
+    }
+}
+
+/// Severity: wrong-output (`--emit-relocs` metadata vs LLD).
+/// Reference: LLD 23 copies `--emit-relocs` records with their input types
+/// even where it relaxed the instruction (`movq foo@GOTPCREL(%rip)` → `lea`
+/// keeps `R_X86_64_REX_GOTPCRELX`; AArch64 TLS IE→LE keeps
+/// `R_AARCH64_TLSIE_*`); GNU ld rewrites them, and bald does so in both
+/// personalities.
+/// Repro: `ld.lld --emit-relocs` of `movq foo@GOTPCREL(%rip), %rax` → bald
+/// emits `R_X86_64_PC32`.
+/// Offender: `bald-layout-assign-relocs/src/lib.rs` (`x86_relax` GOTPCREL
+/// retyping is not gated on `!lld`; the AArch64 TLSIE retyping is
+/// `lld || x86_relax`).
+#[test]
+fn lld_mode_emit_relocs_keeps_input_types_of_relaxed_sites() {
+    let dir = scratch("emit");
+    assemble(
+        &dir,
+        "x86_64-linux-gnu",
+        "x",
+        ".text\n.globl _start\n_start:\nmovq foo@GOTPCREL(%rip), %rax\nret\n.globl foo\nfoo: ret\n",
+    );
+    linked(&dir, "ld.lld", &["--emit-relocs", "x.o", "-o", "x"]);
+    let x86 = relocations(&dir.join("x"));
+    assert_eq!(
+        x86.iter().find(|(section, _)| section == ".rela.text").map(|(_, kind)| kind.as_str()),
+        Some("R_X86_64_REX_GOTPCRELX"),
+        "{x86:?}"
+    );
+    assemble(
+        &dir,
+        "aarch64-linux-gnu",
+        "a",
+        ".text\n.globl _start\n_start:\nadrp x0, :gottprel:tv\nldr x0, [x0, :gottprel_lo12:tv]\nret\n\
+         .section .tbss,\"awT\",@nobits\n.globl tv\ntv: .zero 4\n",
+    );
+    linked(&dir, "ld.lld", &["--emit-relocs", "a.o", "-o", "a"]);
+    let a64: Vec<_> = relocations(&dir.join("a")).into_iter().map(|(_, kind)| kind).collect();
+    assert_eq!(a64, ["R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21", "R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC"]);
+}
