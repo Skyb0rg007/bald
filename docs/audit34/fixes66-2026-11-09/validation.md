@@ -114,3 +114,6 @@ The publication merge also preserves later upstream `07bb9e944b`, which reads
 `--wrap` symbol names using their existing parse-time lengths in three crates.
 That later change is outside the frozen `c172c4a513d8` performance and original
 36-suite receipts; those receipts do not claim to qualify the later revision.
+Focused post-merge wrap coverage passes **5 tests across two suites**,
+with no failures or ignored methods; source governance also passes.
+[publication.json](publication.json) records that narrower check and its log hash.
