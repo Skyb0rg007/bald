@@ -119,6 +119,17 @@ pub fn check(
     explicitly_versioned: &FxHashMap<bald_input_types::GlobalId, (Vec<u8>, bool)>,
     diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
 ) -> anyhow::Result<()> {
+    let report_missing = |name: &[u8]| -> anyhow::Result<()> {
+        let error = missing(name);
+        if script.lld
+            && let Some(diagnostics) = diagnostics.filter(|d| d.recovering_errors())
+        {
+            diagnostics.warn(format_args!("{error}"));
+            Ok(())
+        } else {
+            Err(error)
+        }
+    };
     // The checks below ask about each exact global and its versioned
     // spellings: answer those from one parallel scan, which finds them by
     // length instead of hashing and sorting every lazy definition.
@@ -228,7 +239,7 @@ pub fn check(
             && !versioned(b"@")
             && !versioned(b"@@")
         {
-            return Err(missing(name));
+            report_missing(name)?;
         }
     }
     // Exact C++ checks index definitions once, rather than rescanning all
@@ -368,7 +379,7 @@ pub fn check(
                     }
                     continue;
                 }
-                return Err(missing(name));
+                report_missing(name)?;
             }
         }
         if script.lld {
@@ -397,7 +408,7 @@ pub fn check(
                     ));
                 }
                 if strict && !has(name) && !versioned_local(script, node, name, &has) {
-                    return Err(missing(name));
+                    report_missing(name)?;
                 }
             }
         }
@@ -406,7 +417,7 @@ pub fn check(
                 if let Some(name) = pattern.exact_name()
                     && !all_cpp.contains(name)
                 {
-                    return Err(missing(name));
+                    report_missing(name)?;
                 }
             }
         }

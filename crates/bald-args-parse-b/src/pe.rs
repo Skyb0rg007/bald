@@ -44,6 +44,13 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
             _ => {}
         }
     }
+    if !lld {
+        pe.gnu_emulation_options |= match arg {
+            "--high-entropy-va" | "--disable-high-entropy-va" | "--no-high-entropy-va" => 1,
+            "--large-address-aware" | "--disable-large-address-aware" => 2,
+            _ => 0,
+        };
+    }
     if bald_args_pe_gnu::header_switch(arg, pe) {
         return Ok(true);
     }

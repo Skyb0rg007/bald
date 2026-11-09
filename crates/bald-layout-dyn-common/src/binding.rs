@@ -124,10 +124,10 @@ impl<'a> BindingPolicy<'a> {
         let protected_address = matches!(sym_type, Some(STT_FUNC | STT_OBJECT | STT_GNU_IFUNC));
         if !self.lld
             && global.visibility() == 3
-            && matches!(sym_type, Some(STT_FUNC | STT_OBJECT))
+            && sym_type == Some(STT_OBJECT)
             && files
                 .first()
-                .is_some_and(|file| matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64))
+                .is_some_and(|file| matches!(file.e_machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64))
         {
             return false;
         }

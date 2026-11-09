@@ -23,7 +23,6 @@ pub(super) struct DynamicSectionPlan<'a> {
     pub relr_ok: bool,
     pub relr_hint: u64,
     pub has_dsos: bool,
-    /// Library `.interp` inputs, such as the executable glibc libc.so.6.
     pub interp_inputs: bool,
 }
 #[derive(Clone, Copy)]
@@ -53,7 +52,7 @@ struct RelocationSections {
     relative: Option<OutputSectionId>,
 }
 pub(super) fn configure_dynamic_sections(
-    metadata: DynamicMetadata,
+    mut metadata: DynamicMetadata,
     outsecs: &mut OutSecs,
     resolution: &Resolution,
     got: &GotTable,
@@ -61,6 +60,16 @@ pub(super) fn configure_dynamic_sections(
     plan: DynamicSectionPlan<'_>,
     opts: DynamicOutputOptions<'_>,
 ) -> DynInfo {
+    if plan.counts.unaligned_relative != 0 {
+        let index = bald_input_types::DynamicSymbolId::from_usize_unchecked(metadata.dynsym_len());
+        metadata.unaligned_base = Some(index);
+        if !metadata.dynsym_hashes.is_empty() {
+            metadata.dynsym_hashes.push(bald_layout_types::DynamicSymbolHash { elf: 0, gnu: 5381 });
+        }
+        if !metadata.versym.is_empty() {
+            metadata.versym.resize(index.index() + 1, 1);
+        }
+    }
     let nsym = metadata.dynsym_len() as u64;
     let word = opts.arch.word_size();
     let interp = configure_interpreter(
@@ -126,7 +135,6 @@ pub(super) fn configure_dynamic_sections(
             arm_got: opts.arch.is_arm() && !opts.lld,
         },
     );
-    // Adjacent RELA tables let glibc defer IRELATIVE after JUMP_SLOT; GNU puts RELR next.
     if use_relr && !opts.lld {
         relocations.relative = configure_relative_relocations(
             outsecs,
@@ -194,7 +202,6 @@ pub(super) fn configure_dynamic_sections(
             relacount,
             android_reloc_count: if opts.android_packed_relocs { dynamic_reloc_count } else { 0 },
             interp_sec: interp,
-            // GNU ld describes any `.interp` with PT_INTERP.
             interp_phdr: interp.or_else(|| {
                 let section = *outsecs.by_name.get(b".interp".as_slice())?;
                 plan.interp_inputs.then_some(section)
@@ -347,7 +354,6 @@ fn configure_relative_relocations(outsecs: &mut OutSecs, plan: DynamicRelocation
     }
 }
 
-/// Whether an output has inputs, including deferred `bald_layout_bin::hosted` contents.
 pub(super) fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
     let Some(&section) = outsecs.by_name.get(name) else {
         return false;
@@ -356,7 +362,6 @@ pub(super) fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], nam
         || placements.iter().any(|file| file.iter().any(|p| p.out_sec.output_section() == Some(section)))
 }
 
-/// LLD's explicit interpreter is independent of dynamic symbol/relocation tables.
 pub(super) fn configure_static_interpreter(
     outsecs: &mut OutSecs,
     opts: DynamicOutputOptions<'_>,

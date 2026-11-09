@@ -24,6 +24,7 @@ pub fn validate_lld(
     relocatable: bool,
     keep_text_prefix: bool,
     merge_sections: bool,
+    diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
 ) -> Result<()> {
     // Plain PROGBITS/NOBITS contributors are mutually compatible. Keep
     // ordinary links out of the indexed validation path entirely.
@@ -42,9 +43,6 @@ pub fn validate_lld(
     let mut seen = FxHashMap::default();
     for (fi, file) in files.iter().enumerate() {
         for (si, section) in file.sections.iter().enumerate() {
-            if section.sh_type >= 0x8000_0000 && section.sh_flags & SHF_ALLOC != 0 {
-                bail!("{}: unknown section type {:#x}", file.name, { section.sh_type });
-            }
             if discarded[fi].as_ref().is_some_and(|mask| mask[si])
                 || bald_layout_bin_names::name_irrelevant_type(section.sh_type)
             {
@@ -93,7 +91,16 @@ pub fn validate_lld(
                     bail!("{}: incompatible section flags for {}", file.name, String::from_utf8_lossy(name));
                 }
                 if kind != section.sh_type && !(can_merge(kind) && can_merge(section.sh_type)) {
-                    bail!("{}: section type mismatch for {}", file.name, String::from_utf8_lossy(name));
+                    if !diagnostics.is_none_or(bald_args_diagnostics::Diagnostics::recovering_errors) {
+                        bail!("{}: section type mismatch for {}", file.name, String::from_utf8_lossy(name));
+                    }
+                    if let Some(diagnostics) = diagnostics {
+                        diagnostics.warn(format_args!(
+                            "{}: section type mismatch for {}",
+                            file.name,
+                            String::from_utf8_lossy(name)
+                        ));
+                    }
                 }
             } else {
                 seen.insert(name, (section.sh_flags, section.sh_type));
@@ -170,9 +177,6 @@ pub fn contract<'a>(file: &ObjectFile<'a>, si: usize, discarded: bool, options: 
         }
     }
     let section = &file.sections[si];
-    if section.sh_type >= 0x8000_0000 && section.sh_flags & SHF_ALLOC != 0 {
-        return Contract::Reject;
-    }
     if discarded || bald_layout_bin_names::name_irrelevant_type(section.sh_type) {
         return Contract::Skip;
     }

@@ -160,7 +160,7 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 // GNU's per-function fragments (.pdata$, .xdata$, and the
                 // DWARF .eh_frame$ and .debug_frame$): their suffix names the
                 // function.
-                name if name.contains(&b'$') && !name.starts_with(b".text$")
+                name if name.starts_with(b".gnu.linkonce.") || name.contains(&b'$') && !name.starts_with(b".text$")
             ) {
                 o.section_name_at(sidx)
             } else {

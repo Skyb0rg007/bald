@@ -10,6 +10,7 @@ use bald_error::implementation::integer_context as int_context;
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;
+use bald_layout_script_types::ScriptWrite;
 use std::path::Path;
 
 /// One write: a load address and the staged ELF's bytes for it.
@@ -23,6 +24,15 @@ pub struct Piece {
 /// The writes BFD would see, in address order: each loaded output section
 /// split at its input sections, with the padding between them its own.
 pub fn pieces(files: &[FileRef<'_>], outsecs: &[OutputSection], placements: &[&mut [Placement]]) -> Vec<Piece> {
+    pieces_with_writes(files, outsecs, placements, &[])
+}
+
+fn pieces_with_writes(
+    files: &[FileRef<'_>],
+    outsecs: &[OutputSection],
+    placements: &[&mut [Placement]],
+    writes: &[ScriptWrite],
+) -> Vec<Piece> {
     let mut spans: Vec<Vec<(u64, u64)>> = vec![Vec::new(); outsecs.len()];
     for (file, file_placements) in files.iter().zip(placements) {
         for (index, placement) in file_placements.iter().enumerate() {
@@ -33,6 +43,11 @@ pub fn pieces(files: &[FileRef<'_>], outsecs: &[OutputSection], placements: &[&m
             if size > 0 {
                 spans[output.index()].push((placement.offset, size));
             }
+        }
+    }
+    for write in writes {
+        if write.len > 0 {
+            spans[write.out_sec.index()].push((write.offset, write.len));
         }
     }
     let mut pieces = Vec::new();
@@ -240,9 +255,10 @@ pub fn write(
     files: &[FileRef<'_>],
     outsecs: &[OutputSection],
     placements: &[&mut [Placement]],
+    writes: &[ScriptWrite],
 ) -> Result<()> {
     let elf = std::fs::read(path).with_context(|| format!("re-reading {}", path.display()))?;
-    let pieces = pieces(files, outsecs, placements);
+    let pieces = pieces_with_writes(files, outsecs, placements, writes);
     let entry = entry(&elf);
     let records = match srec_name {
         Some(name) => srec(&elf, &pieces, entry, name)?,
@@ -260,6 +276,7 @@ pub fn write_symbols(
     symbols: &bald_layout_types::SymtabPlan<'_>,
     order: &[bald_layout_merge_types::OutputSectionId],
     tls: Option<&bald_layout_types::TlsInfo>,
+    writes: &[ScriptWrite],
 ) -> Result<()> {
     use std::io::Write as _;
     let elf = std::fs::read(path)?;
@@ -297,7 +314,7 @@ pub fn write_symbols(
         }
     }
     records.extend_from_slice(b"$$ \r\n");
-    records.extend_from_slice(&srec(&elf, &pieces(files, outsecs, placements), entry(&elf), name)?);
+    records.extend_from_slice(&srec(&elf, &pieces_with_writes(files, outsecs, placements, writes), entry(&elf), name)?);
     std::fs::write(path, records)?;
     Ok(())
 }

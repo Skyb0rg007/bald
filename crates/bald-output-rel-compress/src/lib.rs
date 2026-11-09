@@ -84,15 +84,17 @@ pub fn cached(
     image: &[u8],
     scheme: &Scheme<'_>,
     cache: (bald_input_cache_state::CacheRead<'_>, bool, bool),
+    lld: bool,
 ) -> Result<Option<Vec<u8>>> {
     let compression = bald_debug_compress::reuse::Cache::new(cache.0, cache.1, "elf-partial-compression", cache.2);
-    compress_impl(image, scheme, &compression)
+    compress_impl(image, scheme, &compression, lld)
 }
 
 fn compress_impl(
     image: &[u8],
     scheme: &Scheme<'_>,
     compression: &bald_debug_compress::reuse::Cache<'_>,
+    lld: bool,
 ) -> Result<Option<Vec<u8>>> {
     if image.len() < 0x34 || image[..4] != *b"\x7fELF" {
         bail!("relocatable output is not an ELF file");
@@ -186,7 +188,7 @@ fn compress_impl(
     let mut sizes: Vec<u64> = sections.iter().map(|s| s.size).collect();
     for index in order {
         let section = &sections[index];
-        let align = (section.align.max(1)) as usize;
+        let align = if !lld && compressed[index].is_some() { word } else { section.align.max(1) as usize };
         out.resize(out.len().next_multiple_of(align), 0);
         offsets[index] = out.len() as u64;
         match &compressed[index] {
@@ -209,6 +211,9 @@ fn compress_impl(
         if compressed[index].is_some() {
             format.write(&mut out, at + fields[2], word, section.flags | SHF_COMPRESSED);
             format.write(&mut out, at + fields[4], word, sizes[index]);
+            if !lld {
+                format.write(&mut out, at + fields[6], word, word as u64);
+            }
         }
     }
     Ok(Some(out))
@@ -260,10 +265,10 @@ mod tests {
                     format.write(&mut image, at + fields[4], format.word(), size);
                     let scheme = |_: &[u8]| -> Option<u32> { panic!("ineligible section reached scheme") };
                     let cache = (CacheHandles::new(None).commit().read(), false, false);
-                    assert!(cached(&image, &scheme, cache).unwrap().is_none());
+                    assert!(cached(&image, &scheme, cache, false).unwrap().is_none());
                     image.pop();
                     assert_eq!(
-                        cached(&image, &scheme, cache).unwrap_err().to_string(),
+                        cached(&image, &scheme, cache, false).unwrap_err().to_string(),
                         "section-name table is out of range"
                     );
                 }

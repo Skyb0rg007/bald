@@ -121,7 +121,7 @@ pub fn report(
             diagnostics.warn(format_args!("orphan section `{name}' is not named by the script"));
         }
     }
-    if fatal && !names.is_empty() {
+    if fatal && !names.is_empty() && !(diagnostics.recovering_errors() && !opts.lld) {
         return Err(bald_error::invalid_invocation(format!(
             "{} orphan section(s) the script does not name (--orphan-handling=error)",
             names.len()
@@ -184,7 +184,7 @@ pub fn report_default(
             }
         }
     }
-    if handling == OrphanHandling::Error && count != 0 {
+    if handling == OrphanHandling::Error && count != 0 && !diagnostics.recovering_errors() {
         return Err(message(format!(
             "{count} orphan section(s) the default script does not name (--orphan-handling=error)"
         )));

@@ -345,7 +345,8 @@ impl RelocScan for I386<'_> {
                 // even when its data-word binding remains interposable.
                 if !s.cx.common.lld
                     && s.alloc
-                    && s.interposable().is_none()
+                    && s.flags() & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_RELAXABLE)
+                        != bald_reloc_scan::GF_INTERPOSABLE
                     && ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target()).is_none()
                     && bald_elf_i386::got32_relaxable(s.section_bytes()?, s.rela.r_offset)
                 {

@@ -6,7 +6,7 @@
 //! linkers' output for the same inputs.
 #![cfg(target_os = "linux")]
 
-use bald_test_support_pe::pe::{has, tools, P};
+use bald_test_support_pe::pe::{P, has, tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

@@ -184,6 +184,9 @@ pub fn define<'a>(
             .map(|id| prepared.outsecs[id.index()].rva)
             .or_else(|| {
                 prepared.dtor_list_out.map(|id| {
+                    // GNU's constructor lists live in .text. Empty CRT
+                    // bounds in .rdata must use their own section's cursor.
+                    let id = if prepared.canonical(id) == crt { id } else { crt };
                     let section = &prepared.outsecs[id.index()];
                     section.rva + section.size
                 })

@@ -40,8 +40,8 @@ pub fn complete_link(
         )
         .with_kind(ErrorKind::Environment)?;
     }
-    if args.common.fatal_warnings && diagnostics.warnings() > 0 {
-        let warnings = diagnostics.warnings();
+    if args.common.fatal_warnings && diagnostics.fatal_warnings() > 0 {
+        let warnings = diagnostics.fatal_warnings();
         return Err(bald_error::message(
             ErrorKind::MalformedInput,
             format!("{warnings} warning(s) treated as errors (--fatal-warnings)"),

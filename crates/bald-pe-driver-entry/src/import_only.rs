@@ -20,9 +20,13 @@ pub fn run(context: &InputContext<'_>, request: &LinkRequest<'_, '_>) -> Result<
     }
     let machine = args.machine.unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
     let mut requests = Vec::new();
+    let mut module_name = None;
     for path in &args.definitions {
         let data = mmap_input(context, path)?;
         let def = bald_pe_definition::parse_module_definition(&path.display().to_string(), data, false)?;
+        if def.name.is_some() {
+            module_name = def.name;
+        }
         requests.extend(def.exports);
     }
     for spec in &args.exports {
@@ -31,7 +35,15 @@ pub fn run(context: &InputContext<'_>, request: &LinkRequest<'_, '_>) -> Result<
     if requests.is_empty() {
         anyhow::bail!("no input files");
     }
-    let name = request.output.file_name().context("output has no file name")?.as_encoded_bytes();
+    let output_name = request.output.file_name().context("output has no file name")?;
+    let mut dll = module_name.map_or_else(
+        || std::path::PathBuf::from(output_name).with_extension("dll").as_os_str().as_encoded_bytes().to_vec(),
+        |name| name.to_vec(),
+    );
+    if !dll.contains(&b'.') {
+        dll.extend_from_slice(b".dll");
+    }
+    let name = dll.as_slice();
     let options = ExportOptions {
         requests: &requests,
         all_symbols: false,

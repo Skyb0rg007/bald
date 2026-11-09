@@ -130,7 +130,9 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
     let prefix = (rela_dyn.offset.get(), dynamic.relacount, stride);
     bald_output_record_copy::coverage::check_end(prefix, relative_offset)?;
     for (address, global_index, kind, addend) in symbolic {
-        let symbol = if global_index == u32::MAX {
+        let symbol = if global_index == u32::MAX - 1 {
+            dynamic.unaligned_base.internal_context("missing load-bias dynamic symbol")?.get()
+        } else if global_index == u32::MAX {
             0
         } else {
             let global = GlobalId::from_u32(global_index);
@@ -143,6 +145,7 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
                 })?
                 .get()
         };
+        let kind = unaligned_type(layout.arch, layout.lld, address, kind);
         let relocation = Rela { r_offset: address, r_info: ((symbol as u64) << 32) | kind as u64, r_addend: addend };
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
@@ -289,6 +292,19 @@ type Symbolic = (u64, u32, u32, i64);
 
 /// An i386 IRELATIVE record: the place and the resolver address plus addend.
 type Irelative = (u64, i64);
+
+/// Dynamic loaders use bytewise stores for the GNU unaligned word types.
+fn unaligned_type(arch: Arch, lld: bool, address: u64, kind: u32) -> u32 {
+    if lld || address.is_multiple_of(arch.word_size()) || kind != r_abs64(arch) {
+        return kind;
+    }
+    match arch {
+        Arch::Sparc64 => 54,                               // R_SPARC_UA64
+        Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 => 43, // R_PPC64_UADDR64
+        Arch::Ppc32 => 24,                                 // R_PPC_UADDR32
+        _ => kind,
+    }
+}
 
 /// The record type for an absolute site bound by the loader: the word
 /// relocation, except that a SIZE relocation stays one (the loader stores
@@ -474,7 +490,19 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
                     },
                 );
             }
-            if rela {
+            if bald_reloc::unaligned_dynamic_word(
+                layout.arch,
+                layout.lld,
+                object.sections[section_index].sh_addralign,
+                relocation.r_offset,
+            ) {
+                found.symbolic.push((
+                    address,
+                    u32::MAX - 1,
+                    unaligned_type(layout.arch, false, 1, r_abs64(layout.arch)),
+                    value as i64,
+                ));
+            } else if rela {
                 found.relative.push(Rela {
                     r_offset: address,
                     r_info: r_relative(layout.arch) as u64,

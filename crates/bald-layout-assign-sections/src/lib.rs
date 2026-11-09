@@ -179,7 +179,7 @@ fn order_sections(
         }
     }
     let tls_align = outsecs.iter().filter(|s| s.flags & SHF_TLS != 0).map(|s| s.align).max();
-    if !(opts.lld && script.is_some())
+    if !(opts.lld && script.is_some() || !opts.lld && opts.headerless)
         && let Some(align) = tls_align
         && let Some(&first) = order.iter().find(|section| outsecs[**section].flags & SHF_TLS != 0)
     {
@@ -328,11 +328,7 @@ pub fn prepare<'link>(
     if !opts.lld {
         for output in &mut outsecs {
             if output.name.as_ref() == b".text" {
-                if opts.magic == Magic::OMagic {
-                    output.flags |= bald_elf_types::SHF_WRITE;
-                } else {
-                    output.flags &= !bald_elf_types::SHF_WRITE;
-                }
+                output.flags &= !bald_elf_types::SHF_WRITE;
             }
         }
     }
@@ -414,6 +410,13 @@ pub fn prepare<'link>(
         });
     let (mut order, script_anchors) =
         order_sections(diagnostics, &mut outsecs, &placements, &merge, &opts, &input_types, &input_writable)?;
+    if !opts.lld && opts.magic == Magic::OMagic {
+        for output in &mut outsecs {
+            if output.name.as_ref() == b".text" {
+                output.flags |= SHF_WRITE;
+            }
+        }
+    }
     if opts.lld
         && opts.headerless
         && opts.script.is_none()
@@ -783,7 +786,7 @@ pub fn prepare<'link>(
             }
         }
     }
-    if !opts.lld && script.script_phdrs.is_none() {
+    if !opts.lld && !opts.headerless && script.script_phdrs.is_none() {
         bald_layout_segments::validate_tls_adjacent_in(&outsecs, &order, opts.script.is_some())?;
     }
     if opts.lld

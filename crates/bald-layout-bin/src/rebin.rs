@@ -67,6 +67,7 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             false,
         )?;
         let mut core = bin_core(
+            None,
             self.storage,
             self.cache,
             self.files,

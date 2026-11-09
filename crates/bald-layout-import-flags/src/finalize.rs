@@ -32,7 +32,11 @@ pub fn finalize_global_flags(
             let protected_object = global.visibility() == 3
                 && match global.def {
                     Definition::Section(r) => {
-                        _files[r.file.index()].symbols[r.sym.index()].sym_type() == bald_elf_types::STT_OBJECT
+                        let file = &_files[r.file.index()];
+                        let kind = file.symbols[r.sym.index()].sym_type();
+                        kind == bald_elf_types::STT_OBJECT
+                            || kind == bald_elf_types::STT_FUNC
+                                && matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64)
                     }
                     Definition::Common { .. }
                     | Definition::LinkerDefined

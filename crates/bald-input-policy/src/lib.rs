@@ -18,6 +18,7 @@ pub struct ParsePolicy {
     pub ifunc_definitions: AtomicBool,
     pub lld: AtomicBool,
     pub relocatable_lto: AtomicBool,
+    pub relocatable_output: AtomicBool,
     pub native_names: OnceLock<Mutex<Vec<bald_input_origin::native::Registration>>>,
     /// The link's name classifier (its version script's), applied to each
     /// defined global while parse has its name in cache.

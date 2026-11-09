@@ -21,6 +21,7 @@ struct Entry<'a> {
 pub struct Table<'a> {
     entries: Vec<Entry<'a>>,
     runtime_relocator_known: bool,
+    relocator_reference: Option<(OutputSectionId, u64)>,
     loader: Option<Box<bald_pe_auto_import_loader::Plan<'a>>>,
     record: Option<Box<record::Recorder<'a>>>,
 }
@@ -33,13 +34,14 @@ pub fn reserve<'a>(
     let mut table = Table {
         entries: Vec::new(),
         runtime_relocator_known: opts.runtime_relocator_known,
+        relocator_reference: None,
         loader: None,
         record: (opts.auto_import && record_candidate).then(Default::default),
     };
     if (!opts.gnu_ld && (!opts.stdcall.msvc || opts.stdcall.mingw))
         || opts.gnu_ld && opts.script_sections.as_ref().is_none_or(|script| !script.inserts.is_empty())
     {
-        let (out, offset) = bald_pe_write_prepare::reserve_rdata(prepared, u64::from(!opts.gnu_ld))?;
+        let (out, offset) = bald_pe_write_prepare::reserve_rdata(prepared, 0)?;
         prepared.runtime_pseudo_reloc = Some((out, offset, 0));
     }
     if !opts.auto_import {
@@ -186,6 +188,10 @@ pub fn reserve<'a>(
     if table.entries.is_empty() && !opts.gnu_ld && !opts.incremental {
         return Ok(table);
     }
+    if opts.gnu_ld && !table.entries.is_empty() {
+        table.relocator_reference =
+            Some(bald_pe_write_prepare::reserve_rdata(prepared, if prepared.i386 { 4 } else { 8 })?);
+    }
     let size = u64::try_from(table.entries.len())?
         .checked_add(1)
         .and_then(|count| count.checked_mul(12))
@@ -237,6 +243,15 @@ impl Table<'_> {
                     .any(|name| symbols.definitions.contains_key(name)),
             "auto-import requires the MinGW runtime function `_pei386_runtime_relocator`"
         );
+        if let Some((reference, offset)) = self.relocator_reference {
+            let name: &[u8] = if prepared.i386 { b"__pei386_runtime_relocator" } else { b"_pei386_runtime_relocator" };
+            let relocator = symbols.definitions.get(name).context("missing runtime relocator definition")?;
+            let at = usize::try_from(prepared.outsecs[reference.index()].file_off + offset)?;
+            let width = if prepared.i386 { 4 } else { 8 };
+            file.get_mut(at..at + width)
+                .context("runtime relocator reference extends past image")?
+                .copy_from_slice(&relocator.rva.to_le_bytes()[..width]);
+        }
         let start = usize::try_from(prepared.outsecs[out.index()].file_off + offset)?;
         let end =
             start.checked_add(usize::try_from(size)?).context("runtime pseudo-relocation table range overflows")?;

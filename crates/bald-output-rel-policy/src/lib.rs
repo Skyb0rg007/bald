@@ -4,7 +4,7 @@ use anyhow::Result;
 use bald_error::implementation::message;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_types::Bin;
-use bald_layout_placement::{DROPPED, Deletions};
+use bald_layout_placement::{DROPPED, Deletions, MERGE_SEC};
 use bald_output_rel_metadata::symbol_bounds::add_u64;
 
 pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> Result<()> {
@@ -28,6 +28,16 @@ pub fn validate(files: &[FileRef<'_>], bin: &Bin<'_>, deletions: &Deletions) -> 
         }
         for (section_index, placement) in object_placements.iter().enumerate() {
             if placement.out_sec == DROPPED {
+                continue;
+            }
+            if placement.out_sec == MERGE_SEC {
+                let map = bin
+                    .merge
+                    .get(placement.merge_map().index())
+                    .ok_or_else(|| message("missing partial merge map".to_owned()))?;
+                if map.outsec.index() >= outsecs.len() {
+                    return Err(message("partial merge map references a missing output section".to_owned()));
+                }
                 continue;
             }
             let output_index = placement.out_sec.output_index();

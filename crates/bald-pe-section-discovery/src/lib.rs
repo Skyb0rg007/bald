@@ -5,7 +5,7 @@ use bald_pe_section_plan::Discovered;
 use bald_pe_write_plan::{OutSec, Placement, canonical};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 fn output_section(name: &[u8]) -> OutSec {
     OutSec {
@@ -62,9 +62,24 @@ pub fn discover<'a>(
     comdat_kept: &[Vec<bool>],
     selected: Option<&[Vec<bool>]>,
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
-    DiscoveryOptions { guard_cf, lld_link, mingw_names, .. }: DiscoveryOptions,
+    DiscoveryOptions { gnu_ld, guard_cf, lld_link, mingw_names, .. }: DiscoveryOptions,
 ) -> Discovered<'a> {
     let split = lld_link || mingw_names;
+    // GNU pe.em excludes archive import trampolines if all references use
+    // their IAT slots. Index relocation demand once, only for that emulation.
+    let demanded: FxHashSet<&[u8]> = if gnu_ld && objects.first().is_some_and(|o| o.header.machine == 0x14c) {
+        objects
+            .iter()
+            .flat_map(|o| {
+                (0..o.sections.len()).flat_map(move |si| {
+                    o.relocs(si)
+                        .filter_map(move |r| o.symbols.get(r.symbol.index()).map(|symbol| o.symbol_name(symbol)))
+                })
+            })
+            .collect()
+    } else {
+        FxHashSet::default()
+    };
     // Classify contributions per object in parallel, then merge the handful of
     // output-section names per object in object order.
     let discovered: Vec<_> = objects
@@ -79,9 +94,23 @@ pub fn discover<'a>(
             let mut names = Vec::new();
             let mut contributions = Vec::new();
             let mut pl = vec![Placement::default(); o.sections.len()];
+            let import_member = !demanded.is_empty()
+                && o.sections.iter().enumerate().any(|(si, _)| o.section_name_at(si) == b".idata$5")
+                && o.origin.source(&o.name).with_native_parts(|_, member| member.is_some());
             for (si, sh) in o.sections.iter().enumerate() {
+                let import_stub = import_member
+                    && o.section_name_at(si) == b".text"
+                    && o.symbols.iter().any(|s| {
+                        s.section_number as usize == si + 1
+                            && s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                    })
+                    && !o.symbols.iter().any(|s| {
+                        s.section_number as usize == si + 1
+                            && s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                            && demanded.contains(o.symbol_name(s))
+                    });
                 let droppable = o.is_droppable_section(si) && !o.is_kept_dwarf(si);
-                if droppable || !comdat_kept[oi][si] {
+                if droppable || import_stub || !comdat_kept[oi][si] {
                     pl[si].dropped = true;
                     pl[si].collected = !droppable && selected.is_some_and(|s| s[oi][si]);
                     continue;
@@ -108,6 +137,25 @@ pub fn discover<'a>(
                 } else {
                     gnu_placement(name, lld_link).unwrap_or((canonical(name), bald_pe_section_order::name_key(name)))
                 };
+                if gnu_ld {
+                    if cn == b".xdata" {
+                        key = 1;
+                    }
+                    if name == b".tls$AAA" {
+                        key = 0;
+                    }
+                    if name.starts_with(b".CRT$") {
+                        let group = match name.get(6) {
+                            Some(b'C') => 1,
+                            Some(b'I') => 2,
+                            Some(b'L') => 3,
+                            Some(b'P') => 4,
+                            Some(b'T') => 5,
+                            _ => 6,
+                        };
+                        key = (key & 0x00ff_ffff_ffff_ffff) | (group << 56);
+                    }
+                }
                 // crtend's `.eh_frame` opens with the table's zero
                 // terminator: last, wherever its object falls among archive
                 // members (GNU ld keeps the command line's order).
@@ -255,7 +303,7 @@ fn gnu_placement(name: &[u8], lld_link: bool) -> Option<(&'static [u8], u64)> {
         return None;
     }
     Some(if prefixed(b".text.") || prefixed(b".gnu.linkonce.t.") {
-        (b".text", key())
+        (b".text", if lld_link { key() } else { bald_pe_section_order::name_key(b".text") })
     } else if prefixed(b".gcc_except_table") || name == b".gcc_exc" {
         (b".text", LAST)
     } else if name == b".ctor" || prefixed(b".ctors.") {
@@ -268,8 +316,16 @@ fn gnu_placement(name: &[u8], lld_link: bool) -> Option<(&'static [u8], u64)> {
         (b".pdata", key())
     } else if prefixed(b".xdata.") {
         (b".xdata", key())
+    } else if !lld_link && name == b".init" {
+        (b".text", 0)
+    } else if !lld_link && matches!(name, b".glue_7t" | b".glue_7") {
+        (b".text", LAST - 2)
+    } else if !lld_link && name == b".fini" {
+        (b".fini", LAST)
+    } else if !lld_link && name == b".data_cygwin_nocopy" {
+        (b".data", LAST)
     } else if name == b".data2" || name == b".jcr" {
-        (b".data", key())
+        (b".data", bald_pe_section_order::name_key(b".data"))
     } else {
         return None;
     })

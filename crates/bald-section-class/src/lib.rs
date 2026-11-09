@@ -348,3 +348,13 @@ mod stabs_payload {
         }
     }
 }
+
+/// Unknown object-section types that require frontend policy checks.
+#[inline]
+pub fn unknown_input_type(kind: u32, flags: u64, lld: bool) -> bool {
+    if kind < 0x6000_0000 {
+        return !matches!(kind, 0..=4 | 7..=10 | 14..=18 | bald_elf_types::SHT_CREL)
+            && (lld || !matches!(kind, 5 | 6 | 11 | 19));
+    }
+    if lld { kind >= 0x8000_0000 && flags & bald_elf_types::SHF_ALLOC != 0 } else { kind >= 0x7000_0100 }
+}

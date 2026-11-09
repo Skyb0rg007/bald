@@ -10,7 +10,7 @@ use bald_error::implementation::integer_context as integer;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, SectionId};
 use bald_layout_bin_types::Bin;
-use bald_layout_placement::DROPPED;
+use bald_layout_placement::{DROPPED, MERGE_SEC};
 use bald_layout_script_state::ScriptSymbols;
 use bald_output_rel_metadata::symbol_bounds::{add_u64, push_name, symbol_index};
 use bald_output_rel_metadata::{SymbolOptions, SymbolSection as SecIdx};
@@ -175,6 +175,9 @@ pub fn plan<'link>(
                 }
             }
         }
+        let mut file_name_needed = !options.lld
+            && !options.discard_locals
+            && !obj.symbols.iter().take(obj.first_global).any(|sym| sym.sym_type() == STT_FILE);
         let mut map = vec![0u32; obj.first_global];
         for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
             let ty = sym.sym_type();
@@ -227,6 +230,9 @@ pub fn plan<'link>(
                         continue;
                     };
                     (section as usize, offset)
+                } else if p.out_sec == MERGE_SEC {
+                    let map = &bin.merge[p.merge_map().index()];
+                    (map.outsec.index(), map.map_offset(sym.st_value)?)
                 } else {
                     (p.out_sec.output_index(), p.offset)
                 };
@@ -238,11 +244,31 @@ pub fn plan<'link>(
                     ),
                     add_u64(
                         offset,
-                        deletions.remap(InputSectionId::from_usize_unchecked(fi, input_section.index()), sym.st_value),
+                        if p.out_sec == MERGE_SEC {
+                            0
+                        } else {
+                            deletions
+                                .remap(InputSectionId::from_usize_unchecked(fi, input_section.index()), sym.st_value)
+                        },
                         "local symbol value",
                     )?,
                 )
             };
+            if file_name_needed {
+                let (path, member) = obj.origin.file_names(obj.name);
+                let name = member.unwrap_or(path);
+                let name = name.rsplit('/').next().unwrap_or(name);
+                syms.push(Sym {
+                    st_name: push_name(&mut strtab, name.as_bytes())?,
+                    st_info: STT_FILE,
+                    st_other: 0,
+                    st_shndx: 0,
+                    st_value: 0,
+                    st_size: 0,
+                });
+                sym_sec.push(SecIdx::Reserved(SHN_ABS));
+                file_name_needed = false;
+            }
             map[i] = symbol_index(syms.len())?;
             sym_sec.push(shndx);
             let name = obj.sym_name(sym);
@@ -414,7 +440,19 @@ pub fn plan<'link>(
                         }
                         (g.defined_info(sym.st_info), g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)
                     } else {
-                        let output_index = p.out_sec.output_index();
+                        let (output_index, mapped_value) = if p.out_sec == MERGE_SEC {
+                            let map = &bin.merge[p.merge_map().index()];
+                            (map.outsec.index(), map.map_offset(sym.st_value)?)
+                        } else {
+                            (
+                                p.out_sec.output_index(),
+                                add_u64(
+                                    p.offset,
+                                    deletions.remap(InputSectionId::new(r.file, input_section), sym.st_value),
+                                    "global symbol value",
+                                )?,
+                            )
+                        };
                         (
                             g.defined_info(sym.st_info),
                             (sym.st_other & !0x3) | g.visibility(),
@@ -423,11 +461,7 @@ pub fn plan<'link>(
                                     .get(output_index)
                                     .with_context(|| format!("{}: missing output section {output_index}", obj.name))?,
                             ),
-                            add_u64(
-                                p.offset,
-                                deletions.remap(InputSectionId::new(r.file, input_section), sym.st_value),
-                                "global symbol value",
-                            )?,
+                            mapped_value,
                             sym.st_size,
                         )
                     }
@@ -688,7 +722,9 @@ pub fn plan<'link>(
             .flatten()
             .unwrap_or(0);
         for (shndx, p) in placements[fi].iter().enumerate() {
-            if p.out_sec == DROPPED || p.out_sec.output_section().is_some_and(|s| noload.contains(&s)) {
+            if matches!(p.out_sec, DROPPED | MERGE_SEC)
+                || p.out_sec.output_section().is_some_and(|s| noload.contains(&s))
+            {
                 continue;
             }
             // The placement table was checked to match the section table.
@@ -734,6 +770,7 @@ pub fn plan<'link>(
                         String::from_utf8_lossy(obj.section_name(input_section))
                     );
                 }
+                let mut mapped_addend = rela.r_addend;
                 let target = if discarded_alloc {
                     None
                 } else if si == 0 {
@@ -773,6 +810,14 @@ pub fn plan<'link>(
                                 )),
                                 None => None,
                             }
+                        } else if tp.out_sec == MERGE_SEC {
+                            let map = &bin.merge[tp.merge_map().index()];
+                            let offset = sym
+                                .st_value
+                                .checked_add_signed(rela.r_addend)
+                                .context("merged section reference overflows")?;
+                            mapped_addend = 0;
+                            Some((section_symbol(map.outsec.get())?, i64::try_from(map.map_offset(offset)?)?))
                         } else if let Some(output_section) = tp.out_sec.output_section() {
                             Some((
                                 section_symbol(output_section.get())?,
@@ -815,6 +860,7 @@ pub fn plan<'link>(
                     );
                     tombstones.push((p.out_sec.output_index(), r_offset, rela.rtype(), value));
                 }
+                let rela = Rela { r_addend: mapped_addend, ..rela };
                 let (source, rewritten_target) = if options.lld && target.is_none() {
                     let section_symbol = sym.sym_type() == STT_SECTION;
                     (Rela { r_info: if section_symbol { 0 } else { u64::from(rela.rtype()) }, ..rela }, Some((0, 0)))

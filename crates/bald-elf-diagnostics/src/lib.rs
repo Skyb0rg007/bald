@@ -434,6 +434,27 @@ fn warn_unloaded_sections(
 
 /// Partial output has no post-layout checks, but still delivers GNU input
 /// warnings and applies the same fatal-warning policy before publication.
+/// GNU's relocatable output retains the executable-stack warning policy.
+pub fn check_partial_stack(
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+    files: &[FileRef<'_>],
+    (executable, missing): (Option<bool>, Option<&str>),
+    diagnostics: &Diagnostics,
+) -> Result<()> {
+    check_exec_stack(
+        files,
+        executable.unwrap_or(false),
+        ExecStackOptions {
+            requested: args.elf.layout.execstack,
+            missing,
+            explicit: args.elf.diagnostics.warn_execstack_explicit,
+            warn: !args.elf.linking.ld_lld && args.elf.diagnostics.warn_execstack,
+            error: args.elf.diagnostics.error_execstack,
+        },
+        diagnostics,
+    )
+}
+
 pub fn partial_warnings(
     args: &bald_args_elf::LinkArgs<'_, '_>,
     files: &[FileRef<'_>],
@@ -446,10 +467,10 @@ pub fn partial_warnings(
             if args.common.entry_explicit || args.common.entry_from_script { args.common.entry_name() } else { &[] };
         report_link_warnings(files, warnings, resolution, entry, args.elf.layout.gc_sections, diagnostics)?;
     }
-    if args.common.fatal_warnings && diagnostics.warnings() > 0 {
+    if args.common.fatal_warnings && diagnostics.fatal_warnings() > 0 {
         return Err(bald_error::message(
             bald_error::ErrorKind::MalformedInput,
-            format!("{} warning(s) treated as errors (--fatal-warnings)", diagnostics.warnings()),
+            format!("{} warning(s) treated as errors (--fatal-warnings)", diagnostics.fatal_warnings()),
         )
         .into());
     }
@@ -735,7 +756,7 @@ mod lazy_warning_tests {
         {
             let _flush = ScriptWarningFlush { source: Some(&warnings), diagnostics: &diagnostics };
         }
-        assert_eq!(diagnostics.warnings(), 1);
+        assert_eq!(diagnostics.fatal_warnings(), 1);
         assert_eq!(diagnostics.take_retained_warnings(), ["lazy missing-region diagnostic"]);
         assert!(warnings.take().is_empty());
     }
@@ -753,10 +774,10 @@ mod lazy_warning_tests {
             let flush = ScriptWarningFlush { source: Some(&warnings), diagnostics: &diagnostics };
             flush.flush();
             flush.flush();
-            assert_eq!(diagnostics.warnings(), u64::from(!silenced));
+            assert_eq!(diagnostics.fatal_warnings(), u64::from(!silenced));
             assert!(warnings.take().is_empty());
             drop(flush);
-            assert_eq!(diagnostics.warnings(), u64::from(!silenced));
+            assert_eq!(diagnostics.fatal_warnings(), u64::from(!silenced));
             assert_eq!(diagnostics.take_retained_warnings().len(), usize::from(!silenced));
         }
     }
@@ -771,7 +792,7 @@ mod lazy_warning_tests {
         {
             let _flush = ScriptWarningFlush { source: Some(&warnings), diagnostics: &diagnostics };
         }
-        assert_eq!(diagnostics.warnings(), 0);
+        assert_eq!(diagnostics.fatal_warnings(), 0);
         assert!(diagnostics.take_retained_warnings().is_empty());
     }
 }

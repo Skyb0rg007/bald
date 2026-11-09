@@ -618,7 +618,9 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
                 // rejects the whole file as "not recognized" if a SHT_RELR
                 // section has entsize 0, even though the kernel loads it fine.
                 SHT_RELR | SHT_ANDROID_RELR | bald_aarch64_pauth::SHT_AARCH64_AUTH_RELR => (0, 0, word),
-                bald_android_relocs::SHT_REL | bald_android_relocs::SHT_RELA => (dynsym_shndx, 0, 1),
+                bald_android_relocs::SHT_REL | bald_android_relocs::SHT_RELA if osec.backend_metadata.produced() => {
+                    (dynsym_shndx, 0, 1)
+                }
                 SHT_HASH => (dynsym_shndx, 0, layout.arch.sysv_hash_word()),
                 SHT_GNU_HASH => (dynsym_shndx, 0, 0),
                 SHT_DYNAMIC => (dynstr_shndx, 0, word * 2),

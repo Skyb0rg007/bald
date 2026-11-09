@@ -477,7 +477,9 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 } else {
                     0
                 };
-                let oname = if mbind {
+                let oname = if naming.relocatable {
+                    raw_name
+                } else if mbind {
                     bald_layout_mbind::output_name(shdr.sh_flags, shdr.sh_type)
                 } else {
                     match decompressed_debug_suffix(obj, index, raw_name) {

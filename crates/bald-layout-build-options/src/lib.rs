@@ -321,6 +321,7 @@ where
         },
         script: opts.script.sections,
         pack_relative_relocs: opts.dynamic.pack_relative_relocs,
+        pack_relative_relocs_glibc: opts.dynamic.pack_relative_relocs_glibc,
     }
 }
 

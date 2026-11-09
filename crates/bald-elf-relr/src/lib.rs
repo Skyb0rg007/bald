@@ -69,7 +69,7 @@ fn encode(addrs: &mut [u64], word: u64) -> Vec<u64> {
     let mut i = 0usize;
     while i < addrs.len() {
         let base = addrs[i];
-        debug_assert!(base.is_multiple_of(word), "RELR address {base:#x} not word-aligned");
+        debug_assert_eq!(base & 1, 0, "RELR address {base:#x} is odd");
         out.push(base);
         i += 1;
         // A repeated base would sit below the bitmap's first slot; every
@@ -77,13 +77,17 @@ fn encode(addrs: &mut [u64], word: u64) -> Vec<u64> {
         while addrs.get(i) == Some(&base) {
             i += 1;
         }
-        let mut cursor = base + word;
+        let Some(mut cursor) = base.checked_add(word) else { continue };
         loop {
             let mut bitmap: u64 = 0;
-            let window_end = cursor + bits * word;
+            let window_end = cursor.saturating_add(bits * word);
             while i < addrs.len() && addrs[i] < window_end {
                 let a = addrs[i];
-                debug_assert!(a.is_multiple_of(word), "RELR address {a:#x} not word-aligned");
+                // A direct address may have a different word residue. It
+                // starts the next run; bitmap slots retain the base residue.
+                if !a.wrapping_sub(cursor).is_multiple_of(word) {
+                    break;
+                }
                 let bit = (a - cursor) / word;
                 bitmap |= 1u64 << bit;
                 i += 1;
@@ -148,6 +152,17 @@ fn decode_relr(words: &[u64]) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn even_addresses_with_distinct_word_residues_roundtrip() {
+        let mut addresses = [0x1000, 0x1002, 0x100a, 0x1012, 0x1014, 0x1100];
+        for word in [4, 8] {
+            let encoded = encode_relr_words(&mut addresses, word);
+            let mut decoded = if word == 4 { super::decode_relr32(&encoded) } else { decode_relr(&encoded) };
+            decoded.sort_unstable();
+            assert_eq!(decoded, addresses);
+        }
+    }
 
     fn roundtrip(mut addrs: Vec<u64>) {
         let mut sorted = addrs.clone();

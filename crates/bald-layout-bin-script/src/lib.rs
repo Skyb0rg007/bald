@@ -517,6 +517,9 @@ pub fn apply_script_order(
         outsecs.by_command.insert(ci, idx);
         let memory_eligible = outsecs.secs[idx].flags & SHF_ALLOC != 0;
         bald_layout_script_flags::validate_type(&outsecs.secs[idx], os, lld).map_err(anyhow::Error::msg)?;
+        if !lld && writes_bytes && outsecs.secs[idx].sh_type == SHT_NOBITS && !os.noload {
+            sc.lazy_warnings.push_once_parts("section `", &outsecs.secs[idx].name, "' type changed to PROGBITS");
+        }
         bald_layout_script_flags::apply(&mut outsecs.secs[idx], os, writes_bytes, lld);
         let output = &outsecs.secs[idx];
         if fed.get(idx.index()) == Some(&true)

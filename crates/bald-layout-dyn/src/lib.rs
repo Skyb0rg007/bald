@@ -33,7 +33,6 @@ pub struct DynShape {
     pub got_sec: Option<OutputSectionId>,
 }
 impl DynShape {
-    /// Apply cold DSO demand corrections after parallel resolution readers finish.
     pub fn settle_provides(&self, resolution: &mut bald_resolve_types::Resolution<'_>) {
         if self.provide_overrides.is_empty() {
             return;
@@ -63,8 +62,6 @@ impl DynShape {
         Ok(!bald_reloc::relr_packability_changed(files, &self.abs64_sites, deletions, word)?)
     }
     pub fn duplicate(&self) -> Self {
-        // Sites and records are shared, never copied: neither changes once
-        // the shape is built.
         let (abs64_sites, frags) = (self.abs64_sites.clone(), self.eh.frags.clone());
         Self {
             provide_overrides: self.provide_overrides.clone(),
@@ -95,33 +92,17 @@ impl DynShape {
         }
     }
 }
+/// Effective RELR emission and the optional glibc loader requirement.
 struct RelrPolicy {
     provider: Option<DsoId>,
     enabled: bool,
     size_hint: u64,
 }
-impl RelrPolicy {
-    /// Opt-in RELR; GLIBC_ABI_DT_RELR needs another version to already require this libc.
-    fn determine(
-        dsos: &[bald_dynamic::SharedObject],
-        pack_relative_relocs: bool,
-        pic: bool,
-        lld: bool,
-        size_hint: u64,
-    ) -> Self {
-        let enabled = pack_relative_relocs && pic;
-        let provider = (pack_relative_relocs && (pic || lld))
-            .then(|| dsos.iter().position(|dso| dso.provides_relr_ver))
-            .flatten()
-            .map(DsoId::from_usize_unchecked);
-        Self { provider, enabled, size_hint }
-    }
-}
-/// Own preemption state once, preserving absence of dynamic metadata.
 #[expect(
     clippy::large_enum_variant,
     reason = "boxing would add a heap allocation to every dynamic link; this phase-local value is moved once and never collected"
 )]
+// Preserve absence of dynamic metadata without allocating a box on every link.
 enum DynamicMetadataState {
     Disabled(GlobalSet),
     Enabled(DynamicMetadata),
@@ -162,7 +143,14 @@ pub fn build_dynamic_shape(
     deletions: &Deletions,
 ) -> Result<DynShape> {
     let pic = opts.output.pie || opts.output.shared;
-    let relr = RelrPolicy::determine(dsos, opts.pack_relative_relocs, pic, opts.output.lld, relr_size_hint);
+    let relr = RelrPolicy {
+        enabled: opts.pack_relative_relocs && pic,
+        provider: (opts.pack_relative_relocs && opts.pack_relative_relocs_glibc && (pic || opts.output.lld))
+            .then(|| dsos.iter().position(|dso| dso.provides_relr_ver))
+            .flatten()
+            .map(DsoId::from_usize_unchecked),
+        size_hint: relr_size_hint,
+    };
     let DynamicInputs {
         direct_sites,
         mut exports,
@@ -442,6 +430,7 @@ pub fn build_dynamic_shape(
         !dsos.is_empty(),
         dynamic.metadata().is_some_and(|metadata| !metadata.plt_syms.is_empty()),
         opts.output.arch,
+        opts.output.lld && opts.output.android_packed_relocs,
     );
     let mut dyn_info = dynamic.into_metadata().map(|metadata| {
         if opts.output.arch.is_arm() && !opts.output.lld {
@@ -523,7 +512,6 @@ pub fn build_dynamic_shape(
         )?;
         outsecs.secs[section].size += words * opts.output.arch.reloc_entry_size();
     }
-    // GNU augmenting scripts use writable GOT orphans too.
     let writable = dyn_info.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
@@ -558,8 +546,6 @@ pub fn build_dynamic_shape(
         && !opts.output.lld
         && let Some(info) = dyn_info.as_mut()
     {
-        // Authenticated and tagged/packed GOT records retain their existing
-        // architecture-specific pool until their ownership can be counted separately.
         let got_counts = if !got.authenticated().is_empty() || relr.enabled && info.layout.memtag_globals.is_some() {
             (0, 0)
         } else {

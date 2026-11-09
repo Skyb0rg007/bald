@@ -64,6 +64,7 @@ pub fn build_section_names(
     relocations: &[Vec<Rela>],
     rel: bool,
     needs_extended_indices: bool,
+    crel: &[Vec<u8>],
 ) -> Result<SectionNames> {
     if relocations.len() != outsecs.len() {
         return Err(bald_error::implementation::message(format!(
@@ -92,7 +93,13 @@ pub fn build_section_names(
         relocation_names.push(name_offset(&table, "relocation section name")?);
         // The section name must advertise the table representation a reader
         // will decode: i386 uses REL, every other target RELA.
-        table.extend_from_slice(if is_rel(rel, section) { b".rel".as_slice() } else { b".rela" });
+        table.extend_from_slice(if crel.get(index).is_some_and(|b| !b.is_empty()) {
+            b".crel".as_slice()
+        } else if is_rel(rel, section) {
+            b".rel".as_slice()
+        } else {
+            b".rela"
+        });
         table.extend_from_slice(&section.name);
         table.push(0);
     }
@@ -117,4 +124,70 @@ pub fn build_section_names(
         section_names,
         extended_indices,
     })
+}
+
+/// Encode a CREL stream with explicit addends and byte-scaled offsets.
+pub fn encode_crel(records: &[Rela]) -> Vec<u8> {
+    fn uleb(out: &mut Vec<u8>, mut value: u64) {
+        loop {
+            let byte = (value & 127) as u8;
+            value >>= 7;
+            out.push(byte | if value != 0 { 128 } else { 0 });
+            if value == 0 {
+                break;
+            }
+        }
+    }
+    fn sleb(out: &mut Vec<u8>, mut value: i64) {
+        loop {
+            let byte = (value & 127) as u8;
+            value >>= 7;
+            let done = (value == 0 && byte & 64 == 0) || (value == -1 && byte & 64 != 0);
+            out.push(byte | if done { 0 } else { 128 });
+            if done {
+                break;
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    uleb(&mut bytes, (records.len() as u64) * 8 + 4);
+    let (mut offset, mut symbol, mut kind, mut addend) = (0u64, 0u32, 0u32, 0i64);
+    for record in records {
+        let delta = record.r_offset.wrapping_sub(offset);
+        let flags = u8::from(record.sym() != symbol)
+            | (u8::from(record.rtype() != kind) << 1)
+            | (u8::from(record.r_addend != addend) << 2);
+        bytes.push(((delta & 15) as u8) * 8 | flags | if delta >= 16 { 128 } else { 0 });
+        if delta >= 16 {
+            uleb(&mut bytes, delta >> 4);
+        }
+        if flags & 1 != 0 {
+            sleb(&mut bytes, i64::from(record.sym().wrapping_sub(symbol) as i32));
+        }
+        if flags & 2 != 0 {
+            sleb(&mut bytes, i64::from(record.rtype().wrapping_sub(kind) as i32));
+        }
+        if flags & 4 != 0 {
+            sleb(&mut bytes, record.r_addend.wrapping_sub(addend));
+        }
+        (offset, symbol, kind, addend) = (record.r_offset, record.sym(), record.rtype(), record.r_addend);
+    }
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn crel_round_trip_preserves_deltas_and_signed_addends() {
+        let records = [
+            bald_elf_abi::Rela { r_offset: 3, r_info: (9 << 32) | 4, r_addend: -17 },
+            bald_elf_abi::Rela { r_offset: 0x12345, r_info: (2 << 32) | 1, r_addend: i64::MAX },
+            bald_elf_abi::Rela { r_offset: 0x12349, r_info: (2 << 32) | 1, r_addend: i64::MIN },
+        ];
+        let bytes = super::encode_crel(&records);
+        let decoded = bald_elf_crel::decode(&bytes).unwrap();
+        for (a, b) in records.iter().zip(decoded) {
+            assert_eq!((a.r_offset, a.r_info, a.r_addend), (b.r_offset, b.r_info, b.r_addend));
+        }
+    }
 }

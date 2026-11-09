@@ -160,7 +160,7 @@ fn bin_impl<'link, const COMMON: bool, const ROUTING: bool>(
             } else {
                 None
             };
-            if !relocatable
+            if (!relocatable || opts.mode.lld() && !group_member[shndx])
                 && ordered.is_none()
                 && naming.merge_sections
                 && (script_place, naming.replacing_script) == (None, false)
@@ -189,7 +189,14 @@ fn bin_impl<'link, const COMMON: bool, const ROUTING: bool>(
             } else if !relocatable {
                 scripted_orphan_name(obj, in_name, shdr, naming)
             } else if !opts.relocatable_merge_sections {
-                in_name
+                if !opts.mode.lld()
+                    && (in_name == b".stub"
+                        || in_name.starts_with(b".gnu_extab") && shdr.sh_flags & bald_elf_types::SHF_WRITE == 0)
+                {
+                    bald_layout_default_names::gnu_extra_output_name(in_name)
+                } else {
+                    in_name
+                }
             } else if shdr.sh_flags & SHF_MERGE != 0 {
                 merge_class_name(storage, in_name, shdr.sh_flags, shdr.sh_entsize, shdr.sh_addralign)
             } else {

@@ -92,6 +92,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             "--symbol-ordering-file and --call-graph-ordering-file may not be used together",
         ));
     }
+    if args.elf.linking.ld_lld
+        && args.elf.optimization.emulation.is_none()
+        && files.iter().all(|f| f.e_machine == 0)
+        && dsos.is_empty()
+    {
+        anyhow::bail!("target emulation unknown: -m or at least one .o file required");
+    }
     // Infer the target from the first object, or DSO if there are no objects.
     // Every input must match it.
     let arch = files
@@ -203,6 +210,21 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
              place's contents to the relocation's addend",
         ));
     }
+    let recover = args.elf.linking.noinhibit_exec;
+    let silent = !args.elf.linking.ld_lld && args.elf.linking.z_flags.no_warn_mismatch;
+    if !args.elf.linking.z_flags.no_warn_mismatch {
+        for file in files.iter().filter(|file| file.unknown_alloc_type) {
+            for section in file.sections {
+                if bald_section_class::unknown_input_type(section.sh_type, section.sh_flags, args.elf.linking.ld_lld) {
+                    bald_elf_error_policy::report(
+                        recover.then_some(diagnostics),
+                        args.elf.linking.ld_lld,
+                        anyhow::anyhow!("{}: unknown section type {:#x}", file.name, { section.sh_type }),
+                    )?;
+                }
+            }
+        }
+    }
     if let Some(bad) = files
         .iter()
         // EM_NONE means the input has no architecture to disagree with —
@@ -213,7 +235,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 != Some(if arch == Arch::Ppc64Be { Arch::Ppc64V1 } else { arch })
         })
     {
-        return Err(machine_mismatch("object", bad.name, bad.e_machine, bad.elf32, bad.big_endian, arch));
+        if !silent {
+            bald_elf_error_policy::report(
+                recover.then_some(diagnostics),
+                args.elf.linking.ld_lld,
+                machine_mismatch("object", bad.name, bad.e_machine, bad.elf32, bad.big_endian, arch),
+            )?;
+        }
     }
     // Events select the first declaration and its endian alternative before validation.
     if let Some(want) = args.elf.script.script_targets.first() {
@@ -236,7 +264,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)
             != Some(if arch == Arch::Ppc64Be { Arch::Ppc64V1 } else { arch })
     }) {
-        return Err(machine_mismatch("shared object", &bad.name, bad.e_machine, bad.elf32, bad.big_endian, arch));
+        if !silent {
+            bald_elf_error_policy::report(
+                recover.then_some(diagnostics),
+                args.elf.linking.ld_lld,
+                machine_mismatch("shared object", &bad.name, bad.e_machine, bad.elf32, bad.big_endian, arch),
+            )?;
+        }
     }
     // RISC-V capability flags accumulate; ABI selectors must agree.
     // GNU includes DSO flags; LLD and partial links use regular objects only.
@@ -600,7 +634,20 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         rodynamic: args.elf.linking.z_flags.rodynamic,
         relro: args.elf.layout.relro,
         now: args.elf.layout.now,
-        pack_relative_relocs: args.elf.layout.pack_relative_relocs,
+        pack_relative_relocs: args.elf.layout.pack_relative_relocs
+            && (args.elf.linking.ld_lld
+                || matches!(
+                    arch,
+                    Arch::X86
+                        | Arch::X86_64
+                        | Arch::Aarch64
+                        | Arch::Aarch64Be
+                        | Arch::Ppc64
+                        | Arch::Ppc64V1
+                        | Arch::Ppc64Be
+                        | Arch::LoongArch64
+                )),
+        pack_relative_relocs_glibc: args.elf.layout.pack_relative_relocs_glibc,
         android_packed_relocs: args.elf.layout.android_packed_relocs,
         mark_plt: args.elf.layout.mark_plt,
         hash_style: args.elf.layout.hash_style,
@@ -740,6 +787,22 @@ fn validate_target_options(
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<()> {
     use bald_args_spelling::targets::Family;
+    if args.elf.layout.pack_relative_relocs
+        && !args.elf.linking.ld_lld
+        && !matches!(
+            arch,
+            Arch::X86
+                | Arch::X86_64
+                | Arch::Aarch64
+                | Arch::Aarch64Be
+                | Arch::Ppc64
+                | Arch::Ppc64V1
+                | Arch::Ppc64Be
+                | Arch::LoongArch64
+        )
+    {
+        diagnostics.warn(format_args!("-z pack-relative-relocs ignored"));
+    }
     for &name in &args.elf.linking.target_options {
         if args.elf.linking.ld_lld
             && args.elf.output_kind.is_relocatable()

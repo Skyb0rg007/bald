@@ -6,12 +6,18 @@ use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
 
 /// Warn, as ld does, where a common symbol met another common symbol or was
-/// overridden by a real definition. Runs only when asked for.
+/// overridden by a real definition. GNU also warns about incompatible metadata.
 pub fn warn_common(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef<'_>],
     resolution: &Resolution<'_>,
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    lld: bool,
+    requested: bool,
 ) {
+    if !resolution.has_common || (lld && !requested) {
+        return;
+    }
     let mut commons: Vec<GlobalId> = files
         .par_iter()
         .enumerate()
@@ -26,17 +32,87 @@ pub fn warn_common(
         })
         .collect();
     commons.par_sort_unstable();
+    let weak_definitions: rustc_hash::FxHashSet<GlobalId> = if lld {
+        files
+            .iter()
+            .enumerate()
+            .flat_map(|(file, object)| {
+                object.symbols[object.first_global.min(object.symbols.len())..]
+                    .iter()
+                    .zip(resolution.file_globals[file].iter())
+                    .filter(|(symbol, _)| {
+                        !symbol.is_undef() && !symbol.is_common() && symbol.binding() == bald_elf_types::STB_WEAK
+                    })
+                    .map(|(_, &id)| id)
+            })
+            .collect()
+    } else {
+        rustc_hash::FxHashSet::default()
+    };
     let mut messages = Vec::new();
     for run in commons.chunk_by(|a, b| a == b) {
         let global = &resolution.globals[run[0].index()];
         let name = diagnostics.symbol(global.name);
-        if matches!(global.def, Definition::Section(_)) {
+        let dynamic =
+            (!lld).then(|| dsos.iter().find_map(|dso| dso.definition(global.name).map(|sym| (*sym, dso)))).flatten();
+        if requested
+            && (matches!(global.def, Definition::Section(_) | Definition::Dynamic { .. })
+                || dynamic.is_some()
+                || weak_definitions.contains(&run[0]))
+        {
             messages.push(format!("common of `{name}' overridden by definition"));
-        } else if run.len() > 1 {
+        } else if requested && run.len() > 1 {
             messages.push(format!("multiple common of `{name}'"));
         }
     }
+    if !lld {
+        for (file_index, object) in files.iter().enumerate() {
+            for (symbol, &id) in object.symbols[object.first_global.min(object.symbols.len())..]
+                .iter()
+                .zip(resolution.file_globals[file_index].iter())
+            {
+                if !symbol.is_common() {
+                    continue;
+                }
+                let global = &resolution.globals[id.index()];
+                let name = diagnostics.symbol(global.name);
+                let definition = if let Definition::Section(def) = global.def {
+                    let owner = files[def.file.index()];
+                    let selected = &owner.symbols[def.sym.index()];
+                    let alignment = owner.sym_real_section(def.sym.index()).map_or(0, |sec| {
+                        let section = &owner.sections[sec.index()];
+                        let align = section.sh_addralign.max(1);
+                        if selected.st_value == 0 {
+                            align
+                        } else {
+                            align.min(1u64 << selected.st_value.trailing_zeros())
+                        }
+                    });
+                    Some((selected.st_size, alignment, owner.name))
+                } else {
+                    dsos.iter().find_map(|dso| {
+                        dso.definition(global.name)
+                            .map(|selected| (selected.size, dso.copy_alignment(selected), dso.name.as_str()))
+                    })
+                };
+                if let Some((size, alignment, owner)) = definition {
+                    let common_alignment = symbol.st_value;
+                    let common_size = symbol.st_size;
+                    if alignment < common_alignment {
+                        messages.push(format!("alignment {alignment} of normal symbol `{name}' in {owner} is smaller than {} used by the common definition in {}", common_alignment, object.name));
+                    }
+                    if size != 0 && size != common_size {
+                        messages.push(format!(
+                            "size of symbol `{name}' changed from {} in {} to {size} in {owner}",
+                            common_size, object.name
+                        ));
+                    }
+                }
+            }
+        }
+    }
     messages.sort_unstable();
+    messages.dedup();
     for message in messages {
         diagnostics.warn(format_args!("{message}"));
     }

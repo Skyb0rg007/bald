@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-section-class = { path = "../bald-section-class" }
+bald-elf-error-policy = { path = "../bald-elf-error-policy" }
 rayon.workspace = true
 bald-elf-common-policy = { path = "../bald-elf-common-policy" }
 bald-elf-target-defaults = { path = "../bald-elf-target-defaults" }

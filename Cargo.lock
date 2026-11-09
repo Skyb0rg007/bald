@@ -2340,6 +2340,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-arm",
  "bald-elf-common-policy",
+ "bald-elf-error-policy",
  "bald-elf-loongarch",
  "bald-elf-m68k",
  "bald-elf-ppc64-abi",
@@ -2359,6 +2360,7 @@ dependencies = [
  "bald-rayon",
  "bald-script-early",
  "bald-script-targets",
+ "bald-section-class",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -3084,6 +3086,7 @@ name = "bald-elf-section-contracts"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-bin-names",
@@ -4814,6 +4817,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-arithmetic",
  "bald-elf-types",
  "bald-folded-sections",
  "bald-input-storage",
@@ -4824,6 +4828,7 @@ dependencies = [
  "bald-layout-bin-ordering",
  "bald-layout-bin-types",
  "bald-layout-dyn",
+ "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-relink-reuse",
  "bald-resolve-types",
@@ -5152,6 +5157,7 @@ name = "bald-layout-bin-core"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-arithmetic",
  "bald-elf-section-contracts",
  "bald-elf-types",
@@ -10981,6 +10987,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-types",
  "bald-layout-types",
 ]
 
@@ -11138,6 +11145,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-abi",
+ "bald-elf-crel",
  "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",

@@ -314,6 +314,7 @@ fn link_full<'arg: 'link, 'link>(
             .hint_sections(args.elf.layout.control.keep_text_section_prefix, bald_section_hints::hint);
     }
     input_context.storage().validate_lld_inputs(args.elf.linking.ld_lld);
+    input_context.storage().set_relocatable_output(args.elf.output_kind.is_relocatable());
     let _compact_arena = compact_wide_arena
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
         .flatten();

@@ -100,9 +100,18 @@ fn place_sections_impl<const EXPLICIT: bool>(
     let section_count = if prepared.gnu_ld {
         prepared.order.len()
     } else {
-        (0..prepared.outsecs.len())
-            .map(OutputSectionId::from_usize_unchecked)
-            .filter(|&id| prepared.canonical(id) == id)
+        let mut chunks = vec![false; prepared.outsecs.len()];
+        for placement in prepared.placements.iter().flatten().filter(|p| !p.dropped && !p.folded) {
+            chunks[prepared.canonical(placement.out).index()] = true;
+        }
+        prepared
+            .outsecs
+            .iter()
+            .enumerate()
+            .filter(|(i, section)| {
+                prepared.canonical(OutputSectionId::from_usize_unchecked(*i)).index() == *i
+                    && (chunks[*i] || section.size != 0)
+            })
             .count()
     };
     let nsec_hint = section_count

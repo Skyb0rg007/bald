@@ -239,11 +239,16 @@ fn diagnose_undefined<'link>(
             continue;
         }
         if visibility != 0 {
-            errors.push(format!(
+            let text = format!(
                 "{} symbol `{}` isn't defined",
                 visibility_name(visibility),
                 String::from_utf8_lossy(global.name)
-            ));
+            );
+            if inputs.ld_lld && inputs.undef_action == UndefAction::ReportOnly {
+                warnings.push(text);
+            } else {
+                errors.push(text);
+            }
             continue;
         }
         let referenced_by = match reference {
@@ -285,7 +290,7 @@ fn diagnose_undefined<'link>(
             diagnostics.warn(format_args!("{text}"));
             continue;
         }
-        eprintln!("bald: error: {text} (--noinhibit-exec: writing the output anyway)");
+        diagnostics.recovered_error(format_args!("{text} (--noinhibit-exec: writing the output anyway)"));
     }
 }
 /// Merge shards, rebase file indices, install explicit definitions and classify imports.
@@ -583,7 +588,10 @@ pub fn resolve_finish<'link>(
         errors.sort();
         if noinhibit_exec {
             errors.retain(|error| {
-                if error.starts_with("duplicate symbol:") || error.starts_with("multiple definition of") {
+                if error.starts_with("duplicate symbol:")
+                    || error.starts_with("multiple definition of")
+                    || symbols.ld_lld && error.contains("mismatches non-TLS")
+                {
                     let _ =
                         bald_elf_error_policy::report(Some(diagnostics), symbols.ld_lld, anyhow::anyhow!("{error}"));
                     false

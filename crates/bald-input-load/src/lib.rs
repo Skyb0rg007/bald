@@ -695,14 +695,14 @@ fn transcode_staged<'link>(
     let hash = context.cache_recorder().is_enabled().then(|| bald_input_fingerprint::probe_hash(buf));
     let len = buf.len();
     if job.room() == 0 {
-        job.apply(buf, len);
+        job.apply_for(buf, len, !context.storage().relocatable_output());
         return (buf, hash);
     }
     // SAFETY: buf is the complete latest allocation; the decoder has no
     // surviving borrows into it and writes only the returned used prefix.
     match unsafe { arena.grow_last(buf, len + job.room()) } {
         Ok(buf) => {
-            let used = job.apply(buf, len);
+            let used = job.apply_for(buf, len, !context.storage().relocatable_output());
             (unsafe { arena.shrink_last(buf, used, used) }, hash)
         }
         Err(buf) => (buf, None),

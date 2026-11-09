@@ -37,30 +37,22 @@ fn bytes_for(count: usize, extra: u64, width: u64) -> DiagnosticResult<u64> {
 }
 use rustc_hash::FxHashMap;
 
-/// One referenced import, grouped under its DLL.
 #[derive(Clone)]
 pub struct Needed {
     pub dll: BString,
-    /// Public COFF symbol used to resolve relocations and index the IAT slot.
     pub symbol: BString,
-    /// Actual DLL export name. Empty when `by_ordinal` is true.
     pub name: BString,
     pub hint: u16,
     pub by_ordinal: bool,
 }
 
-/// The offset layout of a planned `.idata`, all offsets relative to the
-/// section's own base (RVA-independent). Turned into bytes by `write` once the
-/// section RVA is known.
 pub struct Idata {
     pub size: u64,
     pub dir_off: u64,
     pub dir_size: u64,
     pub iat_off: u64,
     pub iat_size: u64,
-    /// Imported symbol name → its IAT slot offset within `.idata`.
     pub slot_off: FxHashMap<BString, u64>,
-    /// Bytes per lookup and address entry: 8 in a PE32+ image, 4 in PE32.
     pub entry: u64,
     dlls: Vec<DllPlan>,
 }
@@ -107,7 +99,7 @@ impl std::hash::Hash for DllKey<'_> {
         }
     }
 }
-fn group(needed: &[Needed]) -> Vec<(&BStr, Vec<&Needed>)> {
+fn group(needed: &[Needed], gnu: bool) -> Vec<(&BStr, Vec<&Needed>)> {
     let mut indices = FxHashMap::default();
     let mut groups: Vec<(&BStr, Vec<&Needed>)> = Vec::new();
     for n in needed {
@@ -119,7 +111,9 @@ fn group(needed: &[Needed]) -> Vec<(&BStr, Vec<&Needed>)> {
         groups[index].1.push(n);
     }
     for (_, imports) in &mut groups {
-        imports.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+        if !gnu {
+            imports.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+        }
     }
     groups
 }
@@ -190,17 +184,21 @@ fn plan_at(
 /// IATs contiguously (so the IAT data directory can span them), then the
 /// hint/name entries and DLL-name strings.
 pub fn plan(needed: &[Needed], entry: u64) -> bald_error::Result<Idata> {
-    plan_inner(needed, entry).map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
+    plan_inner(needed, entry, false).map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
 }
 
-fn plan_inner(needed: &[Needed], entry: u64) -> DiagnosticResult<Idata> {
-    // A zero descriptor terminates a non-empty table. An import-free image
-    // has no directory or IAT; do not advertise a non-zero RVA with zero size.
+pub fn plan_gnu(needed: &[Needed], entry: u64) -> bald_error::Result<Idata> {
+    plan_inner(needed, entry, true).map_err(|diagnostic| bald_error::categorize(ErrorKind::MalformedInput, diagnostic))
+}
+
+fn plan_inner(needed: &[Needed], entry: u64, gnu: bool) -> DiagnosticResult<Idata> {
+    // GNU scripts retain the null descriptor and align its end even without imports.
+    // Other personalities elide the empty directory.
     if needed.is_empty() {
         return Ok(Idata {
-            size: 0,
+            size: if gnu { align_up(20, entry)? } else { 0 },
             dir_off: 0,
-            dir_size: 0,
+            dir_size: if gnu { align_up(20, entry)? } else { 0 },
             iat_off: 0,
             iat_size: 0,
             slot_off: FxHashMap::default(),
@@ -208,7 +206,7 @@ fn plan_inner(needed: &[Needed], entry: u64) -> DiagnosticResult<Idata> {
             dlls: Vec::new(),
         });
     }
-    let groups = group(needed);
+    let groups = group(needed, gnu);
 
     let dir_size = bytes_for(groups.len(), 1, 20)?;
     // Lookup and address entries are naturally aligned, as lld-link lays
@@ -243,7 +241,7 @@ fn plan_mixed_inner(
     body_off: u64,
     entry: u64,
 ) -> DiagnosticResult<Idata> {
-    let groups = group(needed);
+    let groups = group(needed, false);
     let dir_size = bytes_for(groups.len(), 1, 20)?;
     plan_at(&groups, dir_off, dir_size, body_off, iat_off, entry)
 }

@@ -762,6 +762,9 @@ impl PassInputs<'_> {
         unused: impl Fn(AssignId) -> bool,
     ) -> bool {
         !(self.lld && output.inputs.any())
+            && (self.lld
+                || bald_layout_script_types::output_description(self.layout.sections, output)
+                    .is_none_or(|o| o.addr.is_none()))
             && self.can_strip_empty(output)
             && self.stripped_empty_plan(section, output, plan)
             && plan.is_none_or(|plan| {
@@ -784,6 +787,8 @@ impl PassInputs<'_> {
     pub fn resume_empty_output(&self, output: &OutputSection, plan: Option<&ScriptSecPlan>) -> bool {
         !self.lld
             && output.size == 0
+            && bald_layout_script_types::output_description(self.layout.sections, output)
+                .is_none_or(|o| o.addr.is_none())
             && !self.retained_empty_output(output)
             && plan.is_some_and(|p| {
                 p.items.iter().all(|item| item.assignment_only_or_absent(self.linker_made))

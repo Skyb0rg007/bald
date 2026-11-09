@@ -77,6 +77,7 @@ pub fn bin_sections<'link>(
     pre: Option<PreClass<'link>>,
 ) -> Result<Bin<'link>> {
     let core = bin_core(
+        Some(inputs.diagnostics),
         inputs.storage,
         inputs.cache,
         inputs.files,

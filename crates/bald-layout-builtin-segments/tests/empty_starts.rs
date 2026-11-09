@@ -116,7 +116,7 @@ fn readonly_physical_alignment_keeps_magic_headerless_and_other_arch_controls() 
         (Arch::X86, Magic::Normal, false, 0x20001020),
         (Arch::X86_64, Magic::NMagic, false, 0x20000020),
         (Arch::X86_64, Magic::OMagic, false, 0x20000020),
-        (Arch::X86_64, Magic::Normal, true, 0x20000020),
+        (Arch::X86_64, Magic::Normal, true, 0x20001020),
         (Arch::Aarch64, Magic::Normal, false, 0x20000020),
     ] {
         let mut section = output(b".bss", 64, SHF_ALLOC | SHF_WRITE);

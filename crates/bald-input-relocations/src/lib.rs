@@ -243,14 +243,20 @@ fn parse_impl<'link, const LLD: bool>(
                         .with_context(|| format!("{name}: bad CREL section"))?;
                     let invalid = || format!("{name}: invalid CREL relocation table");
                     let count = bald_elf_crel::count(bytes).with_context(invalid)?;
-                    if count > 0 && !graph_source {
+                    let elf32 = data.get(bald_elf_types::EI_WIDENED_ELF32) == Some(&bald_elf_types::ELFCLASS32);
+                    if count > 0 && !graph_source && !elf32 {
                         // Non-allocated targets skip symbol validation (see
                         // above), so nothing needs the records before use.
                         tables.install(slots, target, Relocations::Full(&[]));
                         lazy.push(LazyRelocations::new(target as u32, bytes, count));
                         continue;
                     }
-                    let (decoded, max_symbol) = decoded::retained(storage, bytes, count).with_context(invalid)?;
+                    let (decoded, max_symbol) = if elf32 {
+                        decoded::retained32(storage, bytes)
+                    } else {
+                        decoded::retained(storage, bytes, count)
+                    }
+                    .with_context(invalid)?;
                     if count > 0 && max_symbol >= nsyms && target_header.sh_flags & SHF_ALLOC != 0 {
                         return Err(msg(format!(
                             "{name}: relocation references symbol {} but the table has {}",
