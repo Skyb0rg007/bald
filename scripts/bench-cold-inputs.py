@@ -16,7 +16,9 @@ the linker's default (forking) mode. Nothing outside the workload directory is
 evicted; the linker binaries and system libraries stay warm.
 
 BENCH_ROOT is the Mold README corpus: each workload directory holds an `rsp`
-response file whose paths are relative to it. The first --linker is the
+response file whose paths are relative to it. An arm whose binary is named
+`bald` runs under the driver name the capture was written for (`ld.lld` for
+Chrome), as `bench-large-cpp.py` runs it. The first --linker is the
 reference A; every other arm is reported as B/A, the paired geometric-mean
 ratio with a Student-t 95% interval on log ratios, per workload and as an
 equal-workload geometric mean. --fail-above R exits 1 when any arm is
@@ -40,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench_env  # noqa: E402
 import bench_exec  # noqa: E402
 import bench_stats  # noqa: E402
+from large_cpp_corpus import captured_flavor  # noqa: E402
 
 DEFAULT_WORKLOADS = ("clang-debug", "firefox-release", "chrome-release-x86_64")
 # Eviction can fail silently, for instance while another process maps the
@@ -171,6 +174,18 @@ def main() -> int:
             return 2
         files = input_files(cwd)
         output = output_root / f"cold-{workload}.out"
+        # argv[0] selects Bald's archive and DT_NEEDED policy.
+        flavor, _ = captured_flavor(cwd / "rsp")
+        commands = dict(args.arms)
+        for name, path in args.arms.items():
+            if flavor != "ld" and Path(path).name == "bald":
+                link_dir = output_root / f"cold-as-{name}"
+                link_dir.mkdir(exist_ok=True)
+                driver = link_dir / flavor
+                if not driver.is_symlink() or driver.resolve() != Path(path):
+                    driver.unlink(missing_ok=True)
+                    driver.symlink_to(path)
+                commands[name] = str(driver)
         times = {name: [] for name in names}
         residency = []
 
@@ -184,7 +199,7 @@ def main() -> int:
                     f"{workload}: {cached / total:.1%} of inputs still cached after eviction"
                 )
             elapsed_ms, code, drained, diagnostic = bench_exec.run(
-                [args.arms[name], "@rsp", "-o", str(output)],
+                [commands[name], "@rsp", "-o", str(output)],
                 cwd=cwd, environment=environment, timeout=300,
             )
             if code or not drained or not output.is_file() or output.stat().st_size == 0:
