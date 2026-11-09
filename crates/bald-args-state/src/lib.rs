@@ -313,7 +313,7 @@ pub struct ElfLinkState {
     pub default_symver: bool,
     pub dependent_libraries: bool,
     pub gnu_unique: bool,
-    pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
+    pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>, usize)>,
     pub plugins: Vec<(String, Vec<String>)>,
     pub plugin: Option<String>,
     pub plugin_opts: Vec<String>,
@@ -459,6 +459,11 @@ impl ElfLayoutState {
             }
             self.section_start_short[index] |= short;
         }
+        if (short || lld)
+            && let Some(index) = [".text", ".data", ".bss"].iter().position(|&s| s == request.0)
+        {
+            self.control.named_section_segments[index] = Some(request.1);
+        }
         if let Some(existing) = self.section_start.iter_mut().find(|(name, _)| *name == request.0) {
             existing.1 = request.1;
         } else {
@@ -543,6 +548,8 @@ pub struct DiagnosticsState {
 
 #[derive(Default)]
 pub struct ScriptState {
+    /// Replayed explicit scripts known not to open any INPUT/GROUP files.
+    pub no_input_scripts: usize,
     pub file_remap: Option<bald_args_elf::InputRemap>,
     pub default_script: Option<String>,
     pub explicit_script: bool,

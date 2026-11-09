@@ -84,6 +84,11 @@ impl CieEncoding {
     }
 }
 pub fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
+    parse_cie_for(cie_bytes, absptr, false)
+}
+
+/// LLD stops its FDE-encoding scan at the first R augmentation.
+pub fn parse_cie_for(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncoding> {
     // The ubiquitous version-1 zR prefix has two single-byte alignment LEBs
     // and exactly one augmentation byte. These checks prove every read the
     // full decoder would perform; CFA instructions remain untouched.
@@ -95,9 +100,9 @@ pub fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
     {
         return Ok(CieEncoding(if prefix[8] == 0 { 16 << 8 } else { u64::from(prefix[8]) }));
     }
-    parse_cie_full(cie_bytes, absptr)
+    parse_cie_full(cie_bytes, absptr, lld)
 }
-fn parse_cie_full(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
+fn parse_cie_full(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncoding> {
     // Skip length (4) + CIE id (4).
     let body = cie_bytes.get(8..).ok_or_else(|| missing("eh_frame: CIE is shorter than its header"))?;
     let mut r = Reader::new(body);
@@ -142,6 +147,9 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
                 } else {
                     None
                 };
+                if lld {
+                    break;
+                }
             }
             b'S' | b'B' | b'G' => {}
             c => {
@@ -166,7 +174,7 @@ mod tests {
                     let mut cie = vec![0; 8];
                     cie.extend_from_slice(&[1, b'z', b'R', 0, code, data, 16, 1, encoding]);
                     for word in [4, 8] {
-                        assert_eq!(parse_cie(&cie, word).unwrap().0, parse_cie_full(&cie, word).unwrap().0);
+                        assert_eq!(parse_cie(&cie, word).unwrap().0, parse_cie_full(&cie, word, false).unwrap().0);
                     }
                 }
             }
@@ -185,6 +193,25 @@ mod tests {
         }
         cie[15] = 0; // An empty augmentation cannot borrow the CFA byte as R.
         assert!(parse_cie(&cie, 8).is_err());
+    }
+    #[test]
+    fn lld_stops_augmentation_validation_only_after_the_encoding() {
+        for sized in [false, true] {
+            let mut bytes = vec![0; 8];
+            bytes.push(1);
+            if sized {
+                bytes.push(b'z');
+            }
+            bytes.extend_from_slice(&[b'R', b'X', 0, 1, 0x78, 16]);
+            if sized {
+                bytes.push(1);
+            }
+            bytes.push(0x1b);
+            assert_eq!(parse_cie_for(&bytes, 8, true).unwrap().fde(), 0x1b);
+            assert!(parse_cie(&bytes, 8).is_err());
+            bytes[if sized { 10 } else { 9 }] = b'X';
+            assert!(parse_cie_for(&bytes, 8, true).is_err());
+        }
     }
     #[test]
     fn absolute_encoding_site_tracks_sized_and_inline_augmentations() {

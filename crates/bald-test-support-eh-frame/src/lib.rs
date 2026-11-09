@@ -37,6 +37,7 @@ impl Fixture {
             frame.extend_from_slice(&20u32.to_le_bytes());
             frame.extend_from_slice(&(at + 4 - owner).to_le_bytes());
             frame.extend_from_slice(&[0; 16]);
+            frame[at as usize + 12..at as usize + 16].copy_from_slice(&1u32.to_le_bytes());
         };
         if shape == "grouped" {
             let mut emitted = 0;

@@ -218,7 +218,7 @@ fn copy_alignments(history: &[PositionalHistory]) -> FxHashMap<GlobalId, u64> {
     history
         .iter()
         .filter_map(|entry| match *entry {
-            PositionalHistory::CommonDefinition { global, copy_alignment } => {
+            PositionalHistory::CommonDefinition { global, copy_alignment, .. } => {
                 (copy_alignment != 0).then(|| (global, 1u64 << (copy_alignment - 1)))
             }
             PositionalHistory::Demand { .. } | PositionalHistory::WeakDefinition { .. } => None,
@@ -235,7 +235,11 @@ mod common_alignment_tests {
     fn common_copy_alignment_uses_existing_history_padding() {
         let ids = [0, 1, 2, 3].map(GlobalId::from_usize_unchecked);
         let history = std::iter::zip(ids, [0, 1, 7, 64])
-            .map(|(global, copy_alignment)| PositionalHistory::CommonDefinition { global, copy_alignment })
+            .map(|(global, copy_alignment)| PositionalHistory::CommonDefinition {
+                global,
+                copy_alignment,
+                stt_common: false,
+            })
             .collect::<Vec<_>>();
         let overrides = copy_alignments(&history);
         assert_eq!(overrides.get(&ids[0]), None);

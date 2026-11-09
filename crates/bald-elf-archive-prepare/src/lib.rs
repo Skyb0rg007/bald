@@ -51,6 +51,7 @@ pub struct Roots<'a> {
 
 #[derive(Clone, Copy)]
 pub struct PreparationOptions<'a> {
+    pub cross_ref_openings: bool,
     pub reads: Option<&'a bald_lto_extraction_history::reads::ReadOrder<'a>>,
     pub history: Option<&'a bald_lto_extraction_history::History<'a>>,
     pub trace_symbols: &'a [String],
@@ -468,7 +469,12 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     let mut loaded_at: Vec<usize> = Vec::new();
     // A monotone forward closure already has population order. Only actual
     // reordering or backward loads need archive identities and placement keys.
-    if retained_reorder || options.roots.ld_lld && !order.is_empty() || !load_at.is_empty() || !order.is_sorted() {
+    if options.cross_ref_openings
+        || retained_reorder
+        || options.roots.ld_lld && !order.is_empty()
+        || !load_at.is_empty()
+        || !order.is_sorted()
+    {
         loaded_at.reserve(live.len());
         let mut previous = None;
         for (input, unit) in population.units().iter().enumerate() {
@@ -569,6 +575,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         archive_counts,
         excluded_lto_symbols,
         files,
+        cross_ref_positions: options.cross_ref_openings.then(|| file_indices.iter().map(|&i| loaded_at[i]).collect()),
         file_indices,
         dsos,
         dso_indices,

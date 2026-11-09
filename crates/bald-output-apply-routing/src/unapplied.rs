@@ -42,11 +42,13 @@ fn clear<const SPARC: bool, const M68K: bool>(
     let relas = obj.relas_for(section.index())?;
     let placement = layout.placements[file.index()][section.index()];
     let output = &layout.outsecs[placement.out_sec.output_index()];
-    let align = bald_reloc::relr_input_alignment(output, obj.sections[section.index()].sh_addralign);
     let deleted = layout.deletions.section(job.section);
     for site in sites {
         let rela = &relas.at(site.relocation().index());
         let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
+        let address = output.addr
+            + placement.offset
+            + bald_layout_placement::legacy::offset(obj, section.index(), &output.name, offset)?;
         let target = bald_input_types::InputSymbolId::new(file, bald_input_types::SymbolId::from_u32(rela.sym()));
         let recorded = if unapplied.apply_relative {
             !bald_reloc::base_relative_target_cached(obj, resolution, layout.global_flags, target)
@@ -70,7 +72,8 @@ fn clear<const SPARC: bool, const M68K: bool>(
             layout.pie
                 && !(unapplied.relr
                     && bald_reloc::relr_word_site(layout.arch, rela.rtype())
-                    && bald_reloc::relr_packable(align, offset, layout.arch.word_size()))
+                    && !bald_reloc::unaligned_dynamic_word(layout.arch, layout.lld, 1, address)
+                    && bald_reloc::relr_input_packable(output, offset, address, layout.arch.word_size()))
         } else {
             bald_reloc::symbolic_word_gidx(
                 obj,

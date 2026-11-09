@@ -17,7 +17,7 @@ fn merged_snapshot(workers: usize) -> Vec<String> {
             let mut global = Global::undefined(name.as_bytes());
             if ordinal % 2 != 0 {
                 global.rank = RANK_COMMON;
-                global.def = Definition::Common { size: ordinal as u64, align: 8 };
+                global.def = Definition::Common { size: ordinal as u64, align: 8, stt_common: false };
             }
             groups[shard].push(global);
         }

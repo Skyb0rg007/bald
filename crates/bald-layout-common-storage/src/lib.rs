@@ -220,7 +220,7 @@ fn materialize_owned<'link>(
         let mut block_size = 0u64;
         for id in &ids {
             let global = &mut resolution.globals[id.index()];
-            let Definition::Common { size, align } = global.def else { unreachable!() };
+            let Definition::Common { size, align, .. } = global.def else { unreachable!() };
             let align = align.max(1);
             block_size = block_size
                 .checked_add(align - 1)

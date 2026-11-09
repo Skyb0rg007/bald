@@ -100,9 +100,7 @@ enum Entry {
     Orphan(usize),
 }
 
-/// What ld knows about an output section statement while placing orphans:
-/// its flags, its ELF type once it has an output section (`SHT_NULL` for
-/// one only data commands made), and whether input sections went into it.
+/// Placement-time flags, first input type, and whether inputs supplied them.
 #[derive(Clone, Copy)]
 struct Statement {
     flags: u32,
@@ -147,8 +145,31 @@ pub fn positions(
     if orphans.is_empty() {
         return vec![None; outsecs.len()];
     }
-    // BFD creates .dynamic before its backend's GOT tables. Placeholder
-    // sections must not reverse that order within the writable orphan class.
+    let mut ranks = vec![usize::MAX; outsecs.len()];
+    for (rank, &(section, _)) in input_types.iter().enumerate() {
+        ranks[section.index()] = rank;
+    }
+    // GNU creates its read-only dynamic tables before visiting input orphans,
+    // independently of when an output kind lets us determine their sizes.
+    orphans.sort_by_key(|&(index, output)| {
+        let made = output
+            .backend_metadata
+            .produced()
+            .then(|| match output.name.as_ref() {
+                b".interp" => 0,
+                b".dynsym" => 1,
+                b".dynstr" => 2,
+                b".hash" => 3,
+                b".gnu.hash" => 4,
+                b".gnu.version" => 5,
+                b".gnu.version_d" => 6,
+                b".gnu.version_r" => 7,
+                _ => usize::MAX,
+            })
+            .filter(|rank| *rank != usize::MAX);
+        (usize::from(made.is_none()), made.unwrap_or(ranks[index]))
+    });
+    // BFD creates .dynamic before GOT tables, including placeholders.
     if let (Some(dynamic), Some(got)) = (
         orphans.iter().position(|(_, o)| o.name.as_ref() == b".dynamic"),
         orphans.iter().position(|(_, o)| matches!(o.name.as_ref(), b".got" | b".got.plt")),
@@ -274,7 +295,6 @@ pub fn positions(
         }
         Some(unplaced)
     };
-
     let mut list: Vec<Entry> = (0..commands.len()).map(Entry::Command).collect();
     let mut class_anchor: [Option<Entry>; 7] = [None; 7];
     let mut class_last: [Option<Entry>; 7] = [None; 7];
@@ -289,6 +309,7 @@ pub fn positions(
     let has_orphan_rodata = orphans.iter().any(|(_, output)| output.name.as_ref() == b".rodata");
     for (oi, o) in orphans {
         let flags = flags_of(o);
+        let sh_type = input_type(oi).unwrap_or(o.sh_type);
         let class = if o.sh_type == SHT_NOTE && flags & LOAD != 0 && !script_names(b".interp") {
             if script_names(b".rodata") || has_orphan_rodata { Class::Rodata } else { Class::Text }
         } else {
@@ -304,18 +325,15 @@ pub fn positions(
                         && statement_of(*entry).is_some_and(|s| !s.inputs && s.sh_type.is_none())
                 })
             }).flatten();
-            let found = empty_hold.or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, class != Class::Bss))
-                .or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, false))?;
+            let found = empty_hold.or_else(|| find_by_flags(&list, &statement_of, flags, sh_type, class != Class::Bss))
+                .or_else(|| find_by_flags(&list, &statement_of, flags, sh_type, false))?;
             Some(found)
         });
-        // Classes sharing an anchor append after the orphans already attached
-        // there, as GNU's per-anchor insertion cursor does.
-        if let Some(index) = class_anchor.iter().position(|anchor| anchor.is_some() && *anchor == after) {
-            after = class_last[index].or(after);
-        }
+        // A flags-based fallback does not borrow another class's cursor:
+        // a PROGBITS orphan following .text precedes NOTE orphans there.
         if o.sh_type == SHT_NOTE && flags & LOAD != 0 {
             if o.name.as_ref() == b".note.gnu.build-id" && class_last[ci].is_none() {
-                after = class_anchor[ci].or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, true));
+                after = class_anchor[ci].or_else(|| find_by_flags(&list, &statement_of, flags, sh_type, true));
             }
             if let Some(anchor) = note_anchor(&list, &statement_of, outsecs, command_sections, o.align) {
                 note_group = true;
@@ -339,7 +357,6 @@ pub fn positions(
             });
             at = at.min(insert_after(&list, commands, previous, &statement_of));
         }
-
         // The named rodata hold precedes notes already orphaned into its
         // class, independently of which input object supplied them first.
         if o.name.as_ref() == b".rodata"
@@ -350,9 +367,7 @@ pub fn positions(
         {
             at = at.min(first_note);
         }
-        // GNU records this cursor only after placing a note among existing
-        // notes. A later non-note skips every remaining note, even across a
-        // script separator, if its insertion cursor points into that group.
+        // After a grouped note, a non-note skips the remaining notes.
         let is_note = |entry| statement_of(entry).is_some_and(|s| s.sh_type == Some(SHT_NOTE) && s.flags & LOAD != 0);
         if note_group
             && o.name.as_ref() != b".rodata"
@@ -365,7 +380,6 @@ pub fn positions(
         list.insert(at, entry);
         class_last[ci] = Some(entry);
     }
-
     let mut out = vec![None; outsecs.len()];
     let mut anchor: i64 = -1;
     let mut position = 0u32;
@@ -383,8 +397,7 @@ pub fn positions(
     }
     out
 }
-
-// GNU ld's lang_insert_orphan groups loaded notes by descending alignment.
+// Loaded notes group by descending alignment.
 fn note_anchor(
     list: &[Entry],
     statement_of: &impl Fn(Entry) -> Option<Statement>,
@@ -434,7 +447,7 @@ fn find_by_flags(
         list.iter().filter_map(move |&entry| {
             let statement = statement_of(entry)?;
             if typed
-                && (statement.sh_type.is_some_and(|t| t != sh_type)
+                && (statement.sh_type.map_or(matches!(sh_type, SHT_REL | SHT_RELA), |t| t != sh_type)
                     || flags & (CONTENTS | LOAD | TLS) == 0 && (statement.flags ^ flags) & READONLY != 0)
             {
                 return None;

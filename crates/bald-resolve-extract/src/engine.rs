@@ -326,7 +326,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         && (!group_libraries.passes.is_empty()
             || load_order
             || !reads.tracked.is_empty()
-            || !expressions.is_none_or(|p| p.externs.is_empty())
+            || expressions.is_some_and(|p| p.observe_loads || !p.externs.is_empty())
             || conditional_providers
             || !forced.is_empty()
             || lazy.is_partitioned()

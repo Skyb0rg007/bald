@@ -108,6 +108,18 @@ pub fn may_discard_relocations(script: &Sections) -> bool {
             .any(|(index, command)| !script.dropped(index) && matches!(command, Command::Discard(_)))
 }
 
+/// Decide section exclusion once before inspecting each exported symbol.
+pub fn discarded_input_sections(script: &Sections, object: bald_input_types::FileRef<'_>) -> Vec<bool> {
+    object
+        .sections
+        .iter()
+        .map(|header| {
+            script.place(object.origin.source(object.name), object.section_name(header), header.sh_flags)
+                == Some(Place::Discard)
+        })
+        .collect()
+}
+
 /// Does the script suppress the relocations in this input section?
 pub fn input_relocations_discarded(
     script: &Sections,

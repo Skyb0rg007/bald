@@ -22,6 +22,8 @@ pub struct Provide {
 #[derive(Clone, Default, Hash)]
 pub struct Plan {
     pub lld: bool,
+    /// Positional diagnostics need actual archive-opening frontiers.
+    pub observe_loads: bool,
     pub late_names: Vec<Name>,
     pub reads: Vec<Read>,
     pub externs: Vec<Read>,

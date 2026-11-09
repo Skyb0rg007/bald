@@ -108,17 +108,15 @@ impl<'a> CoffObject<'a> {
             if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
                 && sh.size_of_raw_data != 0
                 && sh.pointer_to_raw_data != 0
-            {
-                if bald_binary_read::range_end(data, sh.pointer_to_raw_data as usize, sh.size_of_raw_data as usize)
+                && bald_binary_read::range_end(data, sh.pointer_to_raw_data as usize, sh.size_of_raw_data as usize)
                     .is_none()
-                {
-                    bail!(
-                        "{name}: section {i} claims {} bytes of raw data at {:#x}, past the {:#x}-byte object",
-                        sh.size_of_raw_data,
-                        sh.pointer_to_raw_data,
-                        data.len()
-                    );
-                }
+            {
+                bail!(
+                    "{name}: section {i} claims {} bytes of raw data at {:#x}, past the {:#x}-byte object",
+                    sh.size_of_raw_data,
+                    sh.pointer_to_raw_data,
+                    data.len()
+                );
             }
             let relocation_table = match RelocationTable::parse(data, &sh) {
                 Ok(table) => table,

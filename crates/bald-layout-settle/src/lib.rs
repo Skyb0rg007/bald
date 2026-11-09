@@ -7,18 +7,20 @@ use anyhow::{Result, bail};
 mod unwind;
 use bald_elf_types::SHF_ALLOC;
 use bald_input_types::FileRef;
-use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::FragKind;
 use bald_layout_types::Layout;
 use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
+pub mod relocations;
 pub mod scans;
 
 /// What a layout pass sizes from the pass before.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SizeHints {
     /// `.relr.dyn`'s size, or zero to estimate it.
     pub relr: u64,
+    /// Final output-base residues used by the next dynamic relocation prepass.
+    pub relocation_bases: Vec<u8>,
     /// `.eh_frame_hdr` holds 8-byte (sdata8) pointers.
     pub wide_eh_frame_hdr: bool,
     pub auth_relr: bald_aarch64_auth_relr::Hints,
@@ -30,6 +32,7 @@ impl SizeHints {
     /// A first pass: estimate `.relr.dyn`, narrow `.eh_frame_hdr`.
     pub const NONE: Self = Self {
         relr: 0,
+        relocation_bases: Vec::new(),
         wide_eh_frame_hdr: false,
         auth_relr: bald_aarch64_auth_relr::Hints { bytes: 0, packed: 0, fallback: false },
         eh_count: None,
@@ -46,8 +49,8 @@ pub fn settle<'link>(
     files: &[FileRef<'link>],
     resolution: &mut Resolution<'link>,
     mut layout: Layout<'link>,
-    (relr, word): (Option<OutputSectionId>, u64),
-    mut relayout: impl FnMut(&mut Resolution<'link>, SizeHints) -> Result<Layout<'link>>,
+    (relr_enabled, word): (bool, u64),
+    mut relayout: impl FnMut(&mut Resolution<'link>, &SizeHints) -> Result<Layout<'link>>,
 ) -> Result<Layout<'link>> {
     let mut hints = SizeHints::NONE;
     for _ in 0..PASSES {
@@ -61,6 +64,9 @@ pub fn settle<'link>(
         } else {
             true
         };
+        let bases = relocation_bases(&layout, word, relr_enabled);
+        let relr = relr_enabled.then(|| layout.dynamic.info.as_ref().and_then(|d| d.layout.relr_dyn_sec)).flatten();
+        let bases_fit = bases == hints.relocation_bases;
         let mut relr_fits = true;
         let words = match relr {
             Some(relr) => {
@@ -94,7 +100,13 @@ pub fn settle<'link>(
         } else {
             hints.plt_unwind
         };
-        if relr_fits && auth_fits && eh_fits && wide == hints.wide_eh_frame_hdr && plt_unwind == hints.plt_unwind {
+        if relr_fits
+            && auth_fits
+            && eh_fits
+            && bases_fit
+            && wide == hints.wide_eh_frame_hdr
+            && plt_unwind == hints.plt_unwind
+        {
             // Only the settled image's ASSERTs count.
             if let Some(message) = &layout.script.assertion_failure {
                 return Err(bald_error::message_bytes(
@@ -113,7 +125,8 @@ pub fn settle<'link>(
         hints.plt_unwind = plt_unwind;
         hints.wide_eh_frame_hdr = wide;
         hints.eh_count = count;
-        layout = relayout(resolution, hints)?;
+        hints.relocation_bases = bases;
+        layout = relayout(resolution, &hints)?;
     }
     bail!("internal error: .relr.dyn and .eh_frame_hdr sizes did not converge after {PASSES} layouts")
 }
@@ -136,15 +149,21 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
     if fits(low) && fits(high.saturating_sub(1)) {
         return Ok(false);
     }
+    let wide = || -> Result<bool> {
+        if !layout.target.lld {
+            bail!(".eh_frame_hdr entry overflow");
+        }
+        Ok(true)
+    };
     let eh = &synthetic.eh;
     let eh_addr = outsecs[eh_sec].addr + eh.base;
     if !fits(eh_addr.wrapping_sub(4)) {
-        return Ok(true);
+        return wide();
     }
     let mut current = eh.generated.as_deref();
     while let Some(plan) = current {
         if !fits(outsecs[plan.section].addr.wrapping_add(plan.code_offset)) || !fits(eh_addr + plan.fde_offset()) {
-            return Ok(true);
+            return wide();
         }
         current = plan.next.as_deref();
     }
@@ -154,7 +173,7 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
             continue;
         };
         if !fits(eh_addr + frag.out_off) {
-            return Ok(true);
+            return wide();
         }
         let (file, shndx) = (frag.section.file().index(), frag.section.section().index());
         let obj = &files[file];
@@ -182,8 +201,41 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
             });
         // An FDE whose function this cannot place is assumed out of reach.
         if !pc.is_some_and(fits) {
-            return Ok(true);
+            return wide();
         }
     }
     Ok(false)
+}
+
+/// Usually every dynamic word's output base is ABI-aligned. Keep that path
+/// allocation-free; an odd script VMA carries only its low address bits into
+/// the next prepass, including GNU per-input relocation ownership counts.
+fn relocation_bases(layout: &Layout<'_>, word: u64, relr_enabled: bool) -> Vec<u8> {
+    let unaligned = bald_reloc::unaligned_dynamic_word(layout.target.arch, layout.target.lld, 1, 1);
+    if !layout.image.pie || !unaligned && !relr_enabled {
+        return Vec::new();
+    }
+    let mask = if unaligned { word - 1 } else { 1 };
+    let sections = &layout.sections.outsecs;
+    if sections.iter().all(|section| section.addr & mask == 0) {
+        return Vec::new();
+    }
+    let mut residues = Vec::new();
+    for (file, placements) in layout.sections.placements.iter().enumerate() {
+        let sites = &layout.relocations.abs64_sites[file];
+        for (input, placement) in placements.iter().enumerate() {
+            let Some(output) = placement.out_sec.output_section() else { continue };
+            let residue = (sections[output].addr & mask) as u8;
+            if residue != 0 && sites.binary_search_by_key(&input, |site| site.section().index()).is_ok() {
+                if residues.is_empty() {
+                    residues.resize(sections.len(), 0);
+                }
+                residues[output.index()] = residue;
+            }
+        }
+    }
+    while residues.last() == Some(&0) {
+        residues.pop();
+    }
+    residues
 }

@@ -25,7 +25,7 @@ pub fn direct_zero(
         {
             flags[id.index()] = GF_UNDEFINED_WEAK;
             // Publish the requested name while settling its data word locally.
-            pie && dynamic_weak
+            dynamic_weak
         } else {
             true
         }

@@ -43,7 +43,7 @@ pub fn lookup_global<'a, 'link>(
 pub enum UnrebasedPositionalHistory {
     Demand { global: ShardGlobalId, file: FileId },
     WeakDefinition { global: ShardGlobalId, file: FileId },
-    CommonDefinition { global: ShardGlobalId },
+    CommonDefinition { global: ShardGlobalId, stt_common: bool },
 }
 
 impl UnrebasedPositionalHistory {
@@ -53,8 +53,8 @@ impl UnrebasedPositionalHistory {
             Self::WeakDefinition { global, file } => {
                 PositionalHistory::WeakDefinition { global: global.rebase(base), file }
             }
-            Self::CommonDefinition { global } => {
-                PositionalHistory::CommonDefinition { global: global.rebase(base), copy_alignment: 0 }
+            Self::CommonDefinition { global, stt_common } => {
+                PositionalHistory::CommonDefinition { global: global.rebase(base), copy_alignment: 0, stt_common }
             }
         }
     }
@@ -200,23 +200,7 @@ pub fn unique_sources<'a>(
     sources
 }
 
-/// LLD accepts glibc's i386 x86 linkonce thunk against any other body.
-pub fn glibc_thunk_duplicate(
-    files: &[FileRef<'_>],
-    previous: bald_resolve_types::Definition,
-    current: &FileRef<'_>,
-    symbol: usize,
-) -> bool {
-    let named = |object: &FileRef<'_>, symbol: usize| {
-        object.e_machine == bald_elf_types::EM_386
-            && object.sym_real_section(symbol).is_some_and(|section| {
-                matches!(
-                    object.section_name(&object.sections[section.index()]),
-                    b".gnu.linkonce.t.__x86.get_pc_thunk.bx"
-                )
-            })
-    };
-    named(current, symbol)
-        || matches!(previous, bald_resolve_types::Definition::Section(reference)
-            if named(&files[reference.file.index()], reference.sym.index()))
+/// LLD permits glibc's historical thunk name on every input machine/section.
+pub fn glibc_thunk_duplicate(current: &FileRef<'_>, symbol: usize) -> bool {
+    current.sym_name(&current.symbols[symbol]) == b"__x86.get_pc_thunk.bx"
 }

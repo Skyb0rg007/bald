@@ -283,12 +283,19 @@ pub fn check_script_discarded_references(
                         && let Some(target) = file.sym_real_section(symbol)
                         && gone[fi].get(target.index()) == Some(&true)
                     {
+                        let sym = &file.symbols[symbol];
+                        let symbol_name = if sym.sym_type() == bald_elf_types::STT_SECTION {
+                            file.section_name(&file.sections[target.index()])
+                        } else {
+                            file.sym_name(sym)
+                        };
                         let text = format!(
-                            "`{}' referenced in section `{}' of {}: defined in discarded section `{}'",
-                            diagnostics.symbol(file.sym_name(&file.symbols[symbol])),
+                            "`{}' referenced in section `{}' of {}: defined in discarded section `{}' of {}",
+                            diagnostics.symbol(symbol_name),
                             String::from_utf8_lossy(name),
                             file.name,
                             String::from_utf8_lossy(file.section_name(&file.sections[target.index()])),
+                            file.name,
                         );
                         if !report_only {
                             return Err(bald_error::invalid_invocation(text));

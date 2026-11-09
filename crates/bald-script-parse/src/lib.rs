@@ -62,7 +62,7 @@ pub fn parse_linking_bytes_with_memory(
         lld,
         pages,
         default_max_page_size,
-        Context { memory, classes: None, defer_classes: false, defer_inserts: false, search_dirs: None },
+        Context { memory, ..Default::default() },
     )
 }
 
@@ -74,6 +74,8 @@ pub struct Context<'a> {
     pub classes: Option<&'a bald_script_sections::Classes>,
     pub defer_classes: bool,
     pub defer_inserts: bool,
+    /// Validate PHDRS after this fragment joins the other input scripts.
+    pub defer_phdrs: bool,
 }
 
 impl<'a> Context<'a> {
@@ -82,7 +84,7 @@ impl<'a> Context<'a> {
         memory: Option<&'a bald_script_types::memory::Memory>,
         classes: Option<&'a bald_script_sections::Classes>,
     ) -> Self {
-        Self { search_dirs, memory, classes, defer_classes: true, defer_inserts: true }
+        Self { search_dirs, memory, classes, defer_classes: true, defer_inserts: true, defer_phdrs: true }
     }
 }
 
@@ -128,12 +130,13 @@ fn parse_with_inner(
     default_max_page_size: u64,
     context: Context<'_>,
 ) -> std::result::Result<Script, bald_error::Diagnostic> {
-    let Context { memory, classes, defer_classes, defer_inserts, search_dirs } = context;
+    let Context { memory, classes, defer_classes, defer_inserts, defer_phdrs, search_dirs } = context;
     let mut state = State {
         search_dirs,
         classes: classes.cloned().unwrap_or_default(),
         defer_classes,
         defer_inserts,
+        defer_phdrs,
         pages,
         validate_memory_regions: lld,
         default_max_page_size,

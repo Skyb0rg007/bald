@@ -126,6 +126,8 @@ struct Run {
     coordinate: Coordinate,
     first: i64,
     last: i64,
+    end: i64,
+    ranges: bool,
     count: usize,
     unordered: bool,
     exact: bool,
@@ -182,6 +184,8 @@ impl Tracker {
                             coordinate,
                             first: addend,
                             last: addend,
+                            end: addend,
+                            ranges: !context.policy.lld,
                             count: 0,
                             unordered: false,
                             exact: false,
@@ -205,15 +209,32 @@ impl Tracker {
         }
         let width = run.coordinate.width;
         let range = at + width as u64;
+        let extent = match width {
+            4 => bald_binary_read::read_u32_le(context.data, range as usize).map(u64::from),
+            8 => bald_binary_read::read_u64_le(context.data, range as usize),
+            _ => None,
+        };
+        let extent = extent.map(|value| {
+            if !context.files[context.section.file().index()].big_endian {
+                value
+            } else if width == 4 {
+                u64::from((value as u32).swap_bytes())
+            } else {
+                value.swap_bytes()
+            }
+        });
+        if run.ranges {
+            run.exact |= run.count > 1 && relocation.r_addend < run.end;
+            match extent.and_then(|size| relocation.r_addend.checked_add_unsigned(size)) {
+                Some(end) => run.end = end,
+                None => run.exact = true,
+            }
+        }
         run.exact |= (relas.len() > 1
             && (relas.iter().any(|row| {
                 row.r_offset >= at && row.r_offset < range + width as u64 && row.r_offset != relocation.r_offset
             }) || relas.iter().filter(|row| row.r_offset == at).take(2).count() > 1))
-            || match width {
-                4 => bald_binary_read::read_u32_le(context.data, range as usize).is_none_or(|v| v == 0),
-                8 => bald_binary_read::read_u64_le(context.data, range as usize).is_none_or(|v| v == 0),
-                _ => true,
-            };
+            || extent.is_none_or(|v| v == 0);
         if run.exact {
             self.flush();
         }
@@ -234,14 +255,19 @@ impl Tracker {
                 .checked_add_signed(addend)
                 .is_none_or(|offset| offset >= coordinate.size || coordinate.base.checked_add(offset).is_none())
         };
-        let exact = run.exact || run.unordered || outside(run.first) || outside(run.last);
+        let end_outside = coordinate.value.checked_add_signed(run.end).is_none_or(|end| end > coordinate.size);
+        let exact = run.exact || run.unordered || outside(run.first) || outside(run.last) || end_outside;
         self.uncertain |= exact;
         self.builder.push_span(
             run.count,
             bald_eh_frame_policy::Span {
                 section: coordinate.output,
                 low: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(run.first),
-                high: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(run.last),
+                high: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(if run.ranges {
+                    run.end.wrapping_sub(1)
+                } else {
+                    run.last
+                }),
             },
             exact,
             run.unordered,

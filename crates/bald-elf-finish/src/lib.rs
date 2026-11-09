@@ -41,6 +41,7 @@ pub fn finish_link_expanded<'link>(
         mut files,
         excluded_lto_symbols,
         mut file_indices,
+        mut cross_ref_positions,
         mut dsos,
         mut dso_indices,
         load_order,
@@ -438,6 +439,9 @@ pub fn finish_link_expanded<'link>(
         }
         for owner in added {
             file_indices.push(file_indices[owner]);
+            if let Some(positions) = &mut cross_ref_positions {
+                positions.push(positions[owner]);
+            }
         }
         build_link_options(LinkOptionsInputs {
             diagnostics,
@@ -524,7 +528,7 @@ pub fn finish_link_expanded<'link>(
                 script,
                 lld: args.elf.linking.ld_lld,
                 page: opts.target.page_size,
-                groups: &args.elf.linking.no_cross_refs,
+                groups: (&args.elf.linking.no_cross_refs, cross_ref_positions.as_deref().unwrap_or_default()),
             },
         )?;
         timer.phase("layout");
@@ -751,7 +755,7 @@ pub fn finish_link_expanded<'link>(
                     output: &args.common.output_name,
                 },
                 shared_objects: SharedObjectOptions::from_args(args.elf, opts.dynamic.interp, ir, lto.is_some()),
-                no_cross_refs: &args.elf.linking.no_cross_refs,
+                no_cross_refs: (&args.elf.linking.no_cross_refs, cross_ref_positions.as_deref().unwrap_or_default()),
                 map: bald_elf_diagnostics::MapOptions {
                     lld: args.elf.linking.ld_lld,
                     path: args.common.map_file.as_deref(),

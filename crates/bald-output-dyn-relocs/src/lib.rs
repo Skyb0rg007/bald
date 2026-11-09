@@ -488,12 +488,7 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
             let rela = !relr_active
                 || TAGGED && tags.size(files, resolution, target).is_some()
                 || !bald_reloc::relr_word_site(layout.arch, relocation.rtype())
-                || !bald_reloc::relr_input_packable(
-                    output_section,
-                    object.sections[section_index].sh_addralign,
-                    r_offset,
-                    layout.arch.word_size(),
-                );
+                || !bald_reloc::relr_input_packable(output_section, r_offset, address, layout.arch.word_size());
             if C::ENABLED && relocation.rtype() == bald_elf_types::R_X86_64_64 {
                 C::add(
                     &mut found.cet,
@@ -509,7 +504,7 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
                 layout.arch,
                 layout.lld,
                 object.sections[section_index].sh_addralign,
-                relocation.r_offset,
+                address,
             ) {
                 found.symbolic.push((
                     address,

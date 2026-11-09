@@ -598,6 +598,7 @@ pub struct RelrLayout<'view, 'link> {
     pub global_flags: &'view [u8],
     pub glob_dat: &'view [GlobalId],
     pub pie: bool,
+    pub lld: bool,
     pub arch: Arch,
     /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
     pub word: u64,
@@ -613,26 +614,20 @@ pub fn relr_word_site(arch: Arch, rtype: u32) -> bool {
 
 /// GNU loaders require bytewise stores for misaligned SPARC/PowerPC words.
 #[inline]
-pub fn unaligned_dynamic_word(arch: Arch, lld: bool, align: u64, offset: u64) -> bool {
+pub fn unaligned_dynamic_word(arch: Arch, lld: bool, _align: u64, address: u64) -> bool {
     !lld && matches!(arch, Arch::Sparc64 | Arch::Ppc32 | Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1)
-        && (align < arch.word_size() || !offset.is_multiple_of(arch.word_size()))
+        && !address.is_multiple_of(arch.word_size())
 }
 
-/// Whether a RELATIVE site `r_offset` bytes into an input section aligned to
-/// `align` can go in `.relr.dyn`, which describes even-addressed places.
-/// Decided from the input section alone, as lld and mold do, so the
-/// `.rela.dyn` sizing sees the same split before addresses exist; the rest
-/// stay ordinary R_*_RELATIVE records.
+/// RELR entries describe even final addresses, including non-word-aligned ones.
 #[inline]
-pub fn relr_packable(_align: u64, r_offset: u64, _word: u64) -> bool {
-    r_offset & 1 == 0
+pub fn relr_packable(_align: u64, address: u64, _word: u64) -> bool {
+    address & 1 == 0
 }
-/// SUBALIGN can override the input's alignment even when the output header
-/// retains a larger natural alignment. Use that guarantee consistently before
-/// and after address assignment so ordinary and packed table sizes agree.
+/// Explicit SUBALIGN retains the script's word-alignment packing restriction.
 #[inline]
-pub fn relr_input_packable(output: &OutputSection, align: u64, offset: u64, word: u64) -> bool {
-    relr_packable(relr_input_alignment(output, align), offset, word)
+pub fn relr_input_packable(output: &OutputSection, offset: u64, address: u64, word: u64) -> bool {
+    output.script_input_policy.subalign().is_none_or(|cap| cap >= word) && relr_packable(1, offset | address, word)
 }
 /// The input alignment guaranteed after script placement.
 #[inline]
@@ -696,6 +691,7 @@ pub fn relr_words(
             global_flags: &layout.relocations.global_flags,
             glob_dat: &dynamic.metadata.glob_dat,
             pie: layout.image.pie,
+            lld: layout.target.lld,
             arch: layout.target.arch,
             word,
             memtag: dynamic.layout.memtag_globals.as_ref().map(|state| &state.tags),
@@ -733,8 +729,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
                 }
                 let osec = &layout.outsecs[pl.out_sec.output_index()];
                 let relas = obj.relas_for(shndx)?;
-                let align = obj.sections[shndx].sh_addralign;
-                let align = if CAPPED { relr_input_alignment(osec, align) } else { align };
+                let pack = !CAPPED || osec.script_input_policy.subalign().is_none_or(|cap| cap >= layout.word);
                 let legacy = if matches!(osec.name.as_ref(), b".init_array" | b".fini_array") {
                     bald_layout_placement::legacy::Array::for_section(obj, shndx, &osec.name)?
                 } else {
@@ -749,8 +744,10 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
                 for site in run {
                     let rela = &relas.at(site.relocation().index());
                     let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
-                    if relr_site::<TAGGED>(fi, files, resolution, layout, tags, rela, align, offset) {
-                        addrs.push(base + legacy.as_ref().map_or(offset, |array| array.offset(offset)));
+                    let address = base + legacy.as_ref().map_or(offset, |array| array.offset(offset));
+                    if relr_site::<TAGGED>(fi, files, resolution, layout, tags, rela, pack && offset & 1 == 0, address)
+                    {
+                        addrs.push(address);
                     }
                 }
             }
@@ -770,14 +767,16 @@ fn relr_site<const TAGGED: bool>(
     layout: RelrLayout<'_, '_>,
     tags: &bald_aarch64_memtag::relocations::Tags,
     rela: &bald_elf_abi::Rela,
-    align: u64,
-    offset: u64,
+    pack: bool,
+    address: u64,
 ) -> bool {
     let (rtype, target) =
         (rela.rtype(), InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())));
     (!TAGGED || tags.size(files, resolution, target).is_none())
         && relr_word_site(layout.arch, rtype)
-        && relr_packable(align, offset, layout.word)
+        && pack
+        && relr_packable(1, address, layout.word)
+        && !unaligned_dynamic_word(layout.arch, layout.lld, 1, address)
         && base_relative_site(
             files[fi],
             resolution,
@@ -806,20 +805,20 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: 
         }
         let output = &layout.outsecs[pl.out_sec.output_index()];
         let rela = &obj.relas_for(shndx)?.at(site.relocation().index());
-        let align = obj.sections[shndx].sh_addralign;
-        let align = if CAPPED { relr_input_alignment(output, align) } else { align };
+        let pack = !CAPPED || output.script_input_policy.subalign().is_none_or(|cap| cap >= layout.word);
         let offset = if RELAXED {
             layout.deletions.remap(InputSectionId::new(FileId::from_usize_unchecked(fi), section), rela.r_offset)
         } else {
             rela.r_offset
         };
-        if relr_site::<TAGGED>(fi, files, resolution, layout, tags, rela, align, offset) {
-            let offset = if matches!(output.name.as_ref(), b".init_array" | b".fini_array") {
-                bald_layout_placement::legacy::offset(obj, shndx, &output.name, offset)?
-            } else {
-                offset
-            };
-            addrs.push(output.addr + pl.offset + offset);
+        let offset = if matches!(output.name.as_ref(), b".init_array" | b".fini_array") {
+            bald_layout_placement::legacy::offset(obj, shndx, &output.name, offset)?
+        } else {
+            offset
+        };
+        let address = output.addr + pl.offset + offset;
+        if relr_site::<TAGGED>(fi, files, resolution, layout, tags, rela, pack && offset & 1 == 0, address) {
+            addrs.push(address);
         }
     }
     Ok(addrs)

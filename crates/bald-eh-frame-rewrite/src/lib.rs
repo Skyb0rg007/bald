@@ -294,7 +294,7 @@ pub fn fields(section: &[u8], word: usize, big: bool) -> Result<Vec<u64>> {
             section.get(at..end).ok_or_else(|| bald_error::implementation::missing("EH record exceeds section"))?;
         let id = read(at + 4).ok_or_else(|| bald_error::implementation::missing("EH record lacks id"))?;
         if id == 0 {
-            let parsed = cie(bytes, word, big)?;
+            let parsed = cie(bytes, word, big)?.filter(|cie| cie.width == word);
             if let Some(parsed) = &parsed {
                 fields.extend(parsed.record.fields.iter().map(|&field| (at + field) as u64));
             }

@@ -213,6 +213,15 @@ impl<'a> LibrarySearch<'a> {
     pub fn new(dirs: &'a [PathBuf]) -> Self {
         Self::from_dirs(Cow::Borrowed(dirs))
     }
+    pub fn owned(dirs: Vec<PathBuf>) -> LibrarySearch<'static> {
+        LibrarySearch::from_dirs(Cow::Owned(dirs))
+    }
+    /// Append a parser-discovered directory without invalidating earlier caches.
+    pub fn push_dir(&mut self, dir: PathBuf) {
+        self.dirs.to_mut().push(dir);
+        self.listings.push(OnceLock::new());
+        self.probes.push(AtomicUsize::new(0));
+    }
     fn from_dirs(dirs: Cow<'a, [PathBuf]>) -> Self {
         Self {
             listings: dirs.iter().map(|_| OnceLock::new()).collect(),

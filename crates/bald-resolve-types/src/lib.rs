@@ -70,7 +70,7 @@ pub enum Definition {
     /// Defined relative to a section (or SHN_ABS) in an input file.
     Section(InputSymbolId),
     /// Tentative definition; allocated in .bss during layout.
-    Common { size: u64, align: u64 },
+    Common { size: u64, align: u64, stt_common: bool },
     /// Provided by the linker itself (e.g. __bss_start); value set after layout.
     LinkerDefined,
     /// An absolute value with ELF metadata, from --defsym or --just-symbols.
@@ -250,6 +250,7 @@ pub enum PositionalHistory {
         /// A displaced COMMON copy's alignment: log2 + 1, or zero when its
         /// initialized provider determines alignment. Fits existing padding.
         copy_alignment: u8,
+        stt_common: bool,
     },
 }
 
@@ -317,6 +318,17 @@ impl<'link> Global<'link> {
     }
 
     /// ELF type carried by an unresolved regular-object declaration.
+    /// The frontend's final allocated COMMON type, with TLS taking precedence.
+    #[inline]
+    pub fn common_type(&self, lld: bool) -> u8 {
+        if self.tls & TLS_COMMON != 0 {
+            bald_elf_types::STT_TLS
+        } else if lld && matches!(self.def, Definition::Common { stt_common: true, .. }) {
+            bald_elf_types::STT_COMMON
+        } else {
+            bald_elf_types::STT_OBJECT
+        }
+    }
     pub fn unresolved_type(&self) -> u8 {
         self.undef_type
     }

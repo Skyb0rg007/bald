@@ -179,6 +179,24 @@ pub fn scan_prepare(
             ifunc_exports.lock().unwrap().push(origin);
         }
     };
+    let discarded_sections: Option<Vec<Vec<bool>>> = script
+        .filter(|script| {
+            lld_exports
+                && (shared || export_dynamic || list_only_exports || !dsos.is_empty())
+                && (script.discards_orphans() || bald_layout_script_flags::may_discard_relocations(script))
+        })
+        .map(|script| {
+            files.par_iter().map(|obj| bald_layout_script_flags::discarded_input_sections(script, obj)).collect()
+        });
+    let discarded = |g: &Global| {
+        discarded_sections.as_ref().is_some_and(|discarded| {
+            g.def.section().is_some_and(|r| {
+                files[r.file.index()]
+                    .sym_real_section(r.sym.index())
+                    .is_some_and(|section| discarded[r.file.index()][section.index()])
+            })
+        })
+    };
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
     let mut exports: Vec<GlobalId> = Vec::new();
     let mut dso_name_globals = Vec::new();
@@ -209,7 +227,7 @@ pub fn scan_prepare(
             }
         };
         let exported_vis = |g: &Global| {
-            if g.version_alias {
+            if g.version_alias || discarded(g) {
                 return false;
             }
             if list_only_exports
@@ -413,6 +431,9 @@ pub fn scan_prepare(
                 return;
             }
             let g = &resolution.globals[gidx.index()];
+            if discarded(g) {
+                return;
+            }
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];

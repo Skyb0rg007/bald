@@ -48,9 +48,11 @@ pub fn apply(
         bail!("{}: INHIBIT_COMMON_ALLOCATION requires -shared", script.path);
     }
     for group in std::mem::take(&mut script.no_cross_refs) {
-        elf.linking
-            .no_cross_refs
-            .push((group.to_only, group.sections.into_iter().map(|name| name.into_bytes()).collect()));
+        elf.linking.no_cross_refs.push((
+            group.to_only,
+            group.sections.into_iter().map(|name| name.into_bytes()).collect(),
+            if elf.linking.ld_lld { 0 } else { script.load_position },
+        ));
     }
     if !script.version.is_empty() {
         let text = std::mem::take(&mut script.version);

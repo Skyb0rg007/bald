@@ -26,7 +26,7 @@ impl<'a> Plan<'a> {
             return Ok(());
         }
         let original = prepared.traditional_import.map_or(prepared.idata_plan.dir_size, |i| i.dir_size);
-        ensure!(original >= 20 && original.is_multiple_of(20), "invalid auto-import directory size");
+        ensure!(original >= 20, "invalid auto-import directory size");
         let count = self.entries.len() as u64;
         let width = if prepared.i386 { 4 } else { 8 };
         let lookup = count
@@ -74,6 +74,17 @@ impl<'a> Plan<'a> {
             .get(start..start.checked_add(size).context("import directory overflow")?)
             .context("truncated import directory")?
             .to_vec();
+        // GNU's directory extent may include lookup/name payload after its
+        // terminator. Copy only descriptors: their payload RVAs still refer
+        // to the original section and need no relocation.
+        let null = descriptors
+            .as_chunks::<20>()
+            .0
+            .iter()
+            .position(|descriptor| *descriptor == [0; 20])
+            .context("auto-import directory has no null descriptor")?
+            * 20;
+        let descriptors = &descriptors[..null + 20];
         let mut fixes = Vec::with_capacity(self.entries.len());
         for &(name, out, offset) in &self.entries {
             let indirect = [b"__imp_".as_slice(), name].concat();
@@ -117,13 +128,16 @@ impl<'a> Plan<'a> {
         let output = &prepared.outsecs[section.index()];
         let table_rva = output.rva + offset;
         let table_at = usize::try_from(output.file_off + offset)?;
-        let directory_size = size + self.entries.len() * 20;
+        let directory_size = descriptors.len() + self.entries.len() * 20;
         let lookup_offset =
             directory_size.checked_add(width - 1).context("auto-import directory overflow")? & !(width - 1);
-        file[table_at..table_at + size - 20].copy_from_slice(&descriptors[..size - 20]);
-        // The existing null descriptor moves after the new singleton ones.
+        file[table_at..table_at + null].copy_from_slice(&descriptors[..null]);
+        let added = self.entries.len() * 20;
+        file[table_at + null + added..table_at + directory_size].copy_from_slice(&descriptors[null..]);
+        // Keep the null descriptor after the new entries.
         for (i, (dll, entry, site)) in fixes.into_iter().enumerate() {
-            let at = table_at + size - 20 + i * 20;
+            let at = table_at + null + i * 20;
+            file[at..at + 20].fill(0);
             let ilt = table_at + lookup_offset + i * width * 2;
             let ilt_rva = table_rva + lookup_offset as u64 + i as u64 * width as u64 * 2;
             file[at..at + 4].copy_from_slice(&u32::try_from(ilt_rva)?.to_le_bytes());

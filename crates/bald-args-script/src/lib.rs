@@ -107,8 +107,9 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub linker_version: bool,
     pub inhibit_common: &'a mut bool,
     pub version_text: &'a mut Vec<Vec<u8>>,
-    pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>)>,
+    pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>, usize)>,
     pub inputs: &'a mut Vec<Input<'arg>>,
+    pub no_input_scripts: &'a mut usize,
     /// The link's `--chroot`, under which absolute names are read.
     pub root: Option<&'a Path>,
     /// Warnings the scripts raised, reported once the command line is read.
@@ -291,9 +292,12 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         }
         *state.sections = None;
     }
-    let initial_output = script.take_initial_output(state.lld, !state.inputs.is_empty());
+    let initial_output = script.take_initial_output(state.lld, state.inputs.len() > *state.no_input_scripts);
+    let replay_input_directives = state.lld && (!script.inputs.is_empty() || !script.search_dirs.is_empty());
     for dir in script.search_dirs {
-        state.lib_dirs.push(PathBuf::from(&dir));
+        if !state.lld {
+            state.lib_dirs.push(PathBuf::from(&dir));
+        }
         state.search_dirs.0.push(dir);
     }
     let has_sections = script.sections.is_some();
@@ -312,16 +316,14 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.inputs.len(),
         state.sections.as_ref(),
         &script.input_command_ends,
-        script.output.is_some(),
+        script.output.is_some() || replay_input_directives,
         replay_memory.as_ref(),
     );
     if let Some(e) = script.entry {
         let keep = bald_script_clause_policy::Repeated::Entry.keep(state.lld);
         let _discarded = keep.offer(state.entry, e);
     }
-    if !state.lld
-        && let Some(binary) = script.input_target
-    {
+    if let Some(binary) = script.input_target {
         *state.target_output = Some((state.inputs.len(), binary));
     }
     state.targets.extend(script.target_constraints);
@@ -336,7 +338,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     *state.force_group_allocation |= script.force_group_allocation;
     *state.inhibit_common |= script.inhibit_common;
     for group in script.no_cross_refs {
-        state.no_cross_refs.push((group.to_only, group.sections.into_iter().map(|s| s.into_bytes()).collect()));
+        state.no_cross_refs.push((group.to_only, group.sections.into_iter().map(|s| s.into_bytes()).collect(), 0));
     }
     for text in script.version {
         // Same grammar as --version-script, and it merges with one.
@@ -347,7 +349,8 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     if let Some(file) = script.startup {
         bald_args_startup::declare(state.startup, file)?;
     }
-    if state.lld && script.output.is_some() {
+    if state.lld && (script.output.is_some() || replay_input_directives) {
+        *state.no_input_scripts += usize::from(script.inputs.is_empty());
         return Ok(ScriptInputs::WholeScript(found));
     }
     let inputs = match (has_sections, script.inputs.is_empty()) {
@@ -721,6 +724,11 @@ fn replace_layout(
     path: &str,
     mut layout: Sections,
 ) -> Result<()> {
+    if !elf.linking.ld_lld
+        && let Some(insert) = layout.inserts.iter().find(|insert| !insert.section.is_empty())
+    {
+        return Err(message(format!("`{}' not found for insert", insert.section)));
+    }
     if bald_script_overwrite::warns_positional(layout.commands()) {
         eprintln!("bald: warning: {path} contains output sections; did you forget -T?");
     }
@@ -850,9 +858,10 @@ pub fn set_address_overrides(
         ("rodata-segment", control.rodata_segment),
         ("ldata-segment", control.ldata_segment),
     ];
-    let segments = (starts.iter())
-        .filter(|(name, _)| matches!(name.as_str(), ".text" | ".data" | ".bss"))
-        .map(|(name, address)| (name[1..].to_string(), *address))
+    let segments = ["text", "data", "bss"]
+        .into_iter()
+        .zip(control.named_section_segments)
+        .filter_map(|(name, address)| Some((name.to_string(), address?)))
         .chain((named.into_iter()).filter_map(|(name, address)| Some((name.to_string(), address?))))
         .collect();
     sections.set_overrides(bald_script_decls::AddressOverrides {

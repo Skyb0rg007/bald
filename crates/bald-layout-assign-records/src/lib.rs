@@ -265,7 +265,7 @@ pub fn canonical_ifunc_records(
     for target in context.layout().synthetic.iplt.canonical.iter().copied().filter(|_| context.lld()).chain(canonical) {
         if let GotTarget::Global(global) = target
             && let Some(record) = record_mut(records, global.index())
-            && record.sym_type() == STT_GNU_IFUNC
+            && (record.sym_type() == STT_GNU_IFUNC || context.lld() && record.sym_type() == STT_FUNC)
         {
             let value = resolution.globals[global.index()].value.resolved_value();
             if !context.layout().synthetic.iplt.canonical.contains(&target) && value == record.st_value {
@@ -298,6 +298,9 @@ pub fn symtab_record_unless(
 ) -> (Sym, &[u8]) {
     if local {
         symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
+        if !lld {
+            symbol.st_other &= !3;
+        }
     }
     let name = if lld
         && symbol.st_shndx != SHN_UNDEF

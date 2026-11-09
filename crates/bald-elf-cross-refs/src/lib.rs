@@ -35,17 +35,20 @@ pub fn check<'link>(
     placements: &[&'link mut [Placement]],
     outsecs: &[OutputSection],
     base: u64,
-    groups: &[(bool, Vec<Vec<u8>>)],
+    (groups, positions): (&[(bool, Vec<Vec<u8>>, usize)], &[usize]),
     bounds: BoundPolicy,
 ) -> Result<()> {
     let outsec_name = |id: OutputSectionId| outsecs[id].name.as_ref();
-    for (to_only, sections) in groups {
+    for (to_only, sections, minimum) in groups {
         // Output section indices in this group, by their position in it.
         let member = |osec: OutputSectionId| -> Option<usize> {
             let name = outsec_name(osec);
             sections.iter().position(|s| s.as_slice() == name)
         };
         for (fi, obj) in files.iter().enumerate() {
+            if *minimum != 0 && positions.get(fi).is_none_or(|position| position < minimum) {
+                continue;
+            }
             let file_globals = &resolution.file_globals[fi];
             for (shndx, placement) in placements[fi].iter().enumerate() {
                 let Some(from_section) = placement.out_sec.output_section() else {
@@ -244,7 +247,7 @@ pub struct PartialPolicy<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub lld: bool,
     pub page: u64,
-    pub groups: &'a [(bool, Vec<Vec<u8>>)],
+    pub groups: (&'a [(bool, Vec<Vec<u8>>, usize)], &'a [usize]),
 }
 
 pub fn partial<'link>(
@@ -254,7 +257,7 @@ pub fn partial<'link>(
     symbols: Option<bald_layout_script_state::ScriptSymbols<'_>>,
     policy: PartialPolicy<'_>,
 ) -> Result<()> {
-    if policy.groups.is_empty() {
+    if policy.groups.0.is_empty() {
         return Ok(());
     }
     record(

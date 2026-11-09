@@ -224,7 +224,7 @@ fn missing_raw_metadata_script_types_and_start_stop_keep_their_binding() {
     let excluded = FxHashSet::default();
     let id = GlobalId::from_usize_unchecked(0);
     for definition in [
-        Definition::Common { size: 4, align: 4 },
+        Definition::Common { size: 4, align: 4, stt_common: false },
         Definition::Absolute { value: 7, size: 4, sym_type: STT_FUNC, version_name: false },
         Definition::LinkerDefined,
         Definition::WeakUndef,

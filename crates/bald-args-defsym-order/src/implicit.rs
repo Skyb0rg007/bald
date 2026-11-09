@@ -297,6 +297,9 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
             let base = layout_bases.get(&(script.path.as_str(), script.position)).copied();
             ordered.extend(commands, base.is_some(), base.unwrap_or(0) + start, script.position);
         } else if let Some(layout) = &script.sections {
+            if !ordered.lld && original_len != 0 {
+                continue;
+            }
             if !ordered.lld
                 && layout.insert().is_some_and(|i| i.section.is_empty())
                 && layout.names().next().is_none()
@@ -325,6 +328,18 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
         ordered.event(event, original, &numbers, &mut start, true, position)?;
     }
     ordered.extend(&original[start..], true, start, usize::MAX);
+    if !ordered.lld && original_len != 0 {
+        for script in scripts {
+            if let Some(layout) = &script.sections {
+                ordered.extend(
+                    layout.commands(),
+                    true,
+                    layout_bases[&(script.path.as_str(), script.position)],
+                    script.position,
+                );
+            }
+        }
+    }
     Ok(Some(ordered))
 }
 

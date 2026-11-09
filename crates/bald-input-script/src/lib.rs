@@ -124,7 +124,7 @@ pub fn parse_with_memory_and_dirs(
         lld,
         pages,
         0x1000,
-        bald_script_parse::Context { memory, search_dirs, ..Default::default() },
+        bald_script_parse::Context { memory, search_dirs, defer_phdrs: true, ..Default::default() },
     )
     .map_err(bald_error::Error::into_anyhow)?;
     if !lld && script.has_invalid_characters {

@@ -85,12 +85,14 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                     (rela.rtype(), rela.r_addend),
                 );
                 let dynamic = if pic && base_relative {
-                    let unaligned = bald_reloc::unaligned_dynamic_word(
-                        arch,
-                        lld,
-                        object.sections[site.section().index()].sh_addralign,
+                    let placement = &placed.1[file_idx][site.section().index()];
+                    let output = &placed.0[placement.out_sec.output_index()];
+                    let offset = deletions.remap(
+                        InputSectionId::new(FileId::from_usize_unchecked(file_idx), site.section()),
                         rela.r_offset,
                     );
+                    let address = output.addr + placement.offset + offset;
+                    let unaligned = bald_reloc::unaligned_dynamic_word(arch, lld, 1, address);
                     if unaligned {
                         counts.symbolic += 1;
                         counts.unaligned_relative += 1;
@@ -101,22 +103,11 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                         counts.relative_unpackable += u64::from(
                             TAGGED && tags.size(files, resolution, target).is_some()
                                 || !bald_reloc::relr_word_site(arch, rela.rtype())
-                                || !bald_reloc::relr_packable(
-                                    if SCRIPTED {
-                                        bald_reloc::relr_input_alignment(
-                                            &placed.0
-                                                [placed.1[file_idx][site.section().index()].out_sec.output_index()],
-                                            object.sections[site.section().index()].sh_addralign,
-                                        )
-                                    } else {
-                                        object.sections[site.section().index()].sh_addralign
-                                    },
-                                    deletions.remap(
-                                        InputSectionId::new(FileId::from_usize_unchecked(file_idx), site.section()),
-                                        rela.r_offset,
-                                    ),
-                                    word,
-                                ),
+                                || !(if SCRIPTED {
+                                    bald_reloc::relr_input_packable(output, offset, address, word)
+                                } else {
+                                    bald_reloc::relr_packable(1, offset | address, word)
+                                }),
                         );
                     }
                     true

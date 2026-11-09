@@ -472,6 +472,10 @@ fn a34_elfin_15_gnu_i386_pie_got32x_of_absolute_symbol_is_not_gotoff() {
         .trim()
         .to_string();
     assert_eq!(load, "c7 c0 34 12 00 00", "{text}");
+    gas(&t, &["--32"], "hidden", ".globl ab\n.hidden ab\nab = 0x1234\n");
+    linked(&t, "ld", &["-m", "elf_i386", "-shared", "m.o", "hidden.o", "-o", "m.so"]);
+    let out = Command::new("objdump").arg("-d").arg(t.join("m.so")).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("c7 c0 34 12 00 00"), "hidden SHN_ABS must be immediate");
 }
 
 /// Severity: wrong-output (low; a weak name missing from `.dynsym`).
@@ -502,4 +506,62 @@ fn a34_elfin_16_gnu_dynamic_undefined_weak_exports_data_only_weak() {
     let image = t.join("a.out");
     let names: Vec<&str> = ["w", "wc", "wg"].into_iter().filter(|name| symbol(&image, true, name).is_some()).collect();
     assert_eq!(names, ["w", "wc", "wg"]);
+    linked(&t, "ld", &["--gc-sections", "-z", "dynamic-undefined-weak", "a.o", "libdso.so", "-o", "dead.out"]);
+    assert!(symbol(&t.join("dead.out"), true, "w").is_none(), "collected data must not publish its weak reference");
+    gas(
+        &t,
+        &[],
+        "live",
+        ".weak w, wc, wg\n.data\nlive_slot: .quad w\n.text\n.globl _start\n\
+        _start: lea live_slot(%rip),%rcx\ncall wc@PLT\nmovq wg@GOTPCREL(%rip),%rax\nret\n",
+    );
+    linked(&t, "ld", &["--gc-sections", "-z", "dynamic-undefined-weak", "live.o", "libdso.so", "-o", "live.out"]);
+    assert!(symbol(&t.join("live.out"), true, "w").is_some(), "live data retains the explicitly requested weak export");
+}
+
+/// Common size/alignment merge independently of the first declaration's type;
+/// explicit GNU -z controls override that type, unlike an unspecified option.
+#[test]
+fn a34_elfin_05_common_type_order_and_explicit_overrides() {
+    let t = scratch("05-matrix");
+    gas(&t, &["--elf-stt-common=yes"], "typed", ".comm cc,8,8\n");
+    gas(&t, &[], "plain", ".comm cc,16,16\n");
+    for personality in ["ld", "ld.lld"] {
+        for (first, second, expected) in [("typed.o", "plain.o", "COMMON"), ("plain.o", "typed.o", "OBJECT")] {
+            linked(&t, personality, &["-r", first, second, "-o", "out.o"]);
+            assert_eq!(symbol(&t.join("out.o"), false, "cc").unwrap().0, expected);
+        }
+    }
+    for (input, options, expected) in [
+        ("typed.o", &["-z", "nocommon"][..], "OBJECT"),
+        ("plain.o", &["-z", "common"][..], "COMMON"),
+        ("typed.o", &["-z", "common", "-z", "nocommon"][..], "OBJECT"),
+        ("plain.o", &["-z", "nocommon", "-z", "common"][..], "COMMON"),
+    ] {
+        let mut args = vec!["-r", input, "-o", "out.o"];
+        args.extend_from_slice(options);
+        linked(&t, "ld", &args);
+        assert_eq!(symbol(&t.join("out.o"), false, "cc").unwrap().0, expected);
+    }
+}
+
+/// Non-dynamic GNU executables retain hidden globals even with -E; dynamic
+/// PIE -E and shared output force local binding and clear ELF visibility.
+#[test]
+fn a34_elfin_04_gnu_hidden_export_modes() {
+    let t = scratch("04-matrix");
+    gas(&t, &[], "hidden", &format!(".data\n.globl hd\n.hidden hd\nhd: .quad 1\n{START}"));
+    for (options, expected) in [
+        (&[][..], ("GLOBAL", "HIDDEN")),
+        (&["-E"][..], ("GLOBAL", "HIDDEN")),
+        (&["-pie"][..], ("GLOBAL", "HIDDEN")),
+        (&["-pie", "-E"][..], ("LOCAL", "DEFAULT")),
+        (&["-shared"][..], ("LOCAL", "DEFAULT")),
+    ] {
+        let mut args = vec!["hidden.o", "-o", "out"];
+        args.extend_from_slice(options);
+        linked(&t, "ld", &args);
+        let (_, bind, visibility) = symbol(&t.join("out"), false, "hd").unwrap();
+        assert_eq!((bind.as_str(), visibility.as_str()), expected, "{options:?}");
+    }
 }

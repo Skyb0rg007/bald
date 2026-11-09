@@ -327,6 +327,15 @@ impl<'a> InputContext<'a> {
     /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there. Explicit `=` and `$SYSROOT` names request this even in outside scripts.
     pub fn script_input_path(&self, script: &Path, input: &Path) -> PathBuf {
         if self.lld
+            && let Some(tail) = input.as_os_str().as_encoded_bytes().strip_prefix(b"=")
+        {
+            let mut path = self.sysroot.as_deref().unwrap_or(Path::new("")).as_os_str().to_os_string();
+            path.push("/");
+            // ASCII syntax splits the native encoded path at a valid boundary.
+            path.push(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(tail) });
+            return path.into();
+        }
+        if self.lld
             && (input.as_os_str().as_encoded_bytes().starts_with(b"$SYSROOT")
                 || input.as_os_str().as_encoded_bytes().starts_with(b"${SYSROOT}"))
         {

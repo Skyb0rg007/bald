@@ -104,11 +104,10 @@ fn gnu_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
     let name = if i386 { symbol.strip_prefix(b"_").unwrap_or(symbol) } else { symbol };
     if (i386 && name == b"cygwin_attach_dll")
         || (!i386 && name == b"DllEntryPoint")
+        || (!i386 && matches!(name, b"DllMain" | b"DllMainCRTStartup"))
         || name == b"DllEntryPoint@0"
         || [
-            b"DllMain".as_slice(),
-            b"DllMain@12",
-            b"DllMainCRTStartup",
+            b"DllMain@12".as_slice(),
             b"DllMainCRTStartup@12",
             b"cygwin_crt0",
             b"cygwin_premain0",
@@ -118,6 +117,7 @@ fn gnu_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
             b"_NULL_IMPORT_DESCRIPTOR",
         ]
         .contains(&name)
+        || [b"__rtti_".as_slice(), b"__builtin_", b"__nm_"].iter().any(|prefix| symbol.starts_with(prefix))
         || [b"_head_".as_slice(), b"_IMPORT_DESCRIPTOR_", b".weak."].iter().any(|prefix| name.starts_with(prefix))
         || name.ends_with(b"_iname")
     {

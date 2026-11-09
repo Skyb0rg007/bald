@@ -28,6 +28,18 @@ pub fn prepare_link_expanded<'link>(
     (raw, input_positions): (Vec<input_types::RawInput<'link>>, &[u32]),
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
+    let cross_ref_original = positions::capture(&raw, args.elf.linking.no_cross_refs.iter().any(|group| group.2 != 0));
+    if !args.elf.linking.ld_lld
+        && args.elf.script.script_sections.as_ref().is_some_and(|script| {
+            !script.phdrs().is_empty()
+                && !script
+                    .commands()
+                    .iter()
+                    .any(|command| command.output().is_some_and(|output| !output.phdrs.is_empty()))
+        })
+    {
+        bail!("no sections assigned to phdrs");
+    }
     let (raw, shifted_positions) = bald_elf_driver_inputs::donors::insert(input_context, args, raw, input_positions)?;
     let input_positions = shifted_positions.as_ref();
     // No archive member upgrades a common: lld's default, or asked for.
@@ -80,10 +92,9 @@ pub fn prepare_link_expanded<'link>(
             bald_input_types::RawInput::Dso(dso) => dso.has_ifunc_definitions,
             bald_input_types::RawInput::Object(_) | bald_input_types::RawInput::Member(_) => false,
         });
-    // Both local and imported ifunc resolvers can observe relocation order.
-    // Capture cheap input views now; materialize DSO names only if resolution
-    // actually imports an ifunc. Links without either keep input order
-    // (docs/output-order-policy.md). Bitcode hides symbol types: keep it.
+    // Local/imported ifuncs observe relocation order; bitcode hides symbol
+    // types. Capture their views now, materializing DSO names only if used
+    // (docs/output-order-policy.md); other links retain input order.
     let mut lld_symbol_names = if linking.ld_lld && ranks_observable {
         bald_symbol_insertion_names::deferred::capture(input_context.storage(), &raw)
     } else {
@@ -383,6 +394,7 @@ pub fn prepare_link_expanded<'link>(
     timer.phase("lto");
     let trace_inputs = input_context.trace_inputs();
     let archive_options = bald_elf_archive_prepare::PreparationOptions {
+        cross_ref_openings: args.elf.linking.no_cross_refs.iter().any(|group| group.2 != 0),
         reads: lto_objects.metadata.as_ref().and_then(|m| m.reads.as_deref()),
         history: history.as_deref(),
         trace_symbols: &args.elf.diagnostics.trace_symbols,
@@ -434,12 +446,9 @@ pub fn prepare_link_expanded<'link>(
             backrefs: diagnostics.backrefs_exclude().map(|_| diagnostics),
         },
     };
-    // A huge sparse archive otherwise pays a serial wide-enum repack for
-    // every member before the resolver discards almost all of them. RawInput
-    // already implements the exact same extraction view, so keep the compact
-    // table through the fixpoint and materialize only selected members. The
-    // route is deliberately narrow: below this size the ordinary conversion
-    // is cheap, while LTO units need the plugin/fallback materialization path.
+    // Keep RawInput compact through huge sparse archive extraction and
+    // materialize only selected members. Smaller populations use ordinary
+    // conversion; LTO requires plugin/fallback materialization.
     // LLD's exact version-name checks consider lazy definitions present,
     // without extracting their members or exporting the definitions.
     let wanted = |name: &&[u8]| args.elf.dynamic.version_script.is_some() || provide_names.contains(name);
@@ -492,6 +501,7 @@ pub fn prepare_link_expanded<'link>(
             input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) => {}
         }
     }
+    let cross_ref_origins = cross_ref_original.as_deref().map(|original| positions::openings(original, &raw));
     let mut prepared = if bald_performance_policy::extraction::PRODUCTION.direct_raw_members(raw_members, has_lto) {
         timer.phase("parse");
         bald_elf_archive_prepare::prepare_raw(
@@ -526,6 +536,11 @@ pub fn prepare_link_expanded<'link>(
         prepared.unclaimed_ir = unclaimed_ir;
         prepared
     };
+    if let (Some(origins), Some(frontiers)) = (cross_ref_origins, &mut prepared.cross_ref_positions) {
+        for frontier in frontiers {
+            *frontier = origins[*frontier];
+        }
+    }
     if let Some(metadata) = lto_objects.metadata {
         prepared.script_provided = metadata.script_provided;
         prepared.lto_ir = metadata.ir;

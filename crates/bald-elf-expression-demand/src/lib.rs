@@ -7,7 +7,11 @@ use bald_script_sections::{Command, SecCommand};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
-    let mut plan = Plan { openings: opening_positions(args, positions, end), ..Default::default() };
+    let mut plan = Plan {
+        openings: opening_positions(args, positions, end),
+        observe_loads: args.elf.linking.no_cross_refs.iter().any(|group| group.2 != 0),
+        ..Default::default()
+    };
     if !args.elf.linking.ld_lld
         && let Some(opening) = args.elf.script.cli_script_order.as_ref().and_then(|o| o.opening.as_ref())
     {

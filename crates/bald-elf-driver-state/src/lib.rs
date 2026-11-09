@@ -39,6 +39,8 @@ pub struct PreparedLink<'link> {
     pub unclaimed_ir: Option<Box<Vec<usize>>>,
     pub files: Vec<input::FileRef<'link>>,
     pub file_indices: Vec<usize>,
+    /// Actual input-opening frontiers, only for positional NOCROSSREFS.
+    pub cross_ref_positions: Option<Vec<usize>>,
     pub dsos: Vec<bald_dynamic::SharedObject<'link>>,
     pub dso_indices: Vec<usize>,
     /// Exact selected-unit load ranks for delayed native ownership shapes.
@@ -77,6 +79,7 @@ impl<'link> PreparedLink<'link> {
             unclaimed_ir: None,
             files,
             file_indices,
+            cross_ref_positions: None,
             dsos: Vec::new(),
             dso_indices: Vec::new(),
             load_order: None,

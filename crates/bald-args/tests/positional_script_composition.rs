@@ -117,7 +117,12 @@ fn explicit_and_positional_insert_groups_keep_independent_source_ranges() {
                     script
                 })
                 .collect();
-        bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, scripts).unwrap();
+        let result = bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, scripts);
+        if program == "ld" {
+            assert!(result.unwrap_err().to_string().contains("not found for insert"));
+            continue;
+        }
+        result.unwrap();
         let layout = args.elf.script.script_sections.as_ref().unwrap();
         assert_eq!(layout.names().collect::<Vec<_>>(), [b".new".as_slice(), b".text", b".old"]);
         assert!(matches!(layout.commands().first(), Some(bald_script_sections::Command::Assign(a))

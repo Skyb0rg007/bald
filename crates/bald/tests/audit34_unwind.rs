@@ -316,3 +316,36 @@ fn gnu_gc_does_not_root_functions_named_by_fdes() {
     assemble(&dir, "g", &source);
     linked(&dir, "ld", &["g.o", "-o", "out", "--gc-sections"]);
 }
+
+#[test]
+fn gnu_overlap_validation_includes_local_section_symbol_ranges() {
+    let dir = scratch("local-overlap");
+    let source = format!(
+        ".text\n.globl _start\n_start: .fill 8,1,0x90\n{}",
+        raw_eh_frame(1, "zR", 0x1b, ".long", &[(".text-.", 4), (".text+2-.", 4)])
+    );
+    assemble(&dir, "a", &source);
+    let out = link(&dir, "ld", &["a.o", "-o", "out", "--eh-frame-hdr"]);
+    assert!(!out.status.success(), "GNU also refuses overlapping local-symbol FDE ranges");
+    linked(&dir, "ld.lld", &["a.o", "-o", "out.lld", "--eh-frame-hdr"]);
+}
+
+#[test]
+fn gnu_zero_range_pruning_preserves_riscv_relocation_computed_ranges() {
+    let dir = scratch("relocated-range");
+    let frames = raw_eh_frame(1, "zR", 0x1b, ".long", &[("_start-.", 0)]).replace("@unwind", "@progbits").replace(
+        "\t.long 0\n\t.uleb128 0",
+        "\t.long 0\n\t.reloc .-4, R_RISCV_ADD32, .Lend\n\t.reloc .-4, R_RISCV_SUB32, _start\n\t.uleb128 0",
+    );
+    std::fs::write(dir.join("r.s"), format!(".text\n.globl _start\n_start: ret\n.Lend:\n{frames}")).unwrap();
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", "riscv64-linux-gnu", "r.s", "-o", "r.o"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let relocations = Command::new("readelf").args(["-rW", "r.o"]).current_dir(&dir).output().unwrap();
+    assert!(String::from_utf8_lossy(&relocations.stdout).contains("R_RISCV_ADD32"));
+    linked(&dir, "ld", &["r.o", "-o", "out", "--eh-frame-hdr"]);
+    assert_eq!(fdes(&dir.join("out")).len(), 1, "relocated nonempty range must remain");
+}

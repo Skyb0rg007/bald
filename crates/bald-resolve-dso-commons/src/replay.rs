@@ -152,6 +152,8 @@ pub fn bind(
     for mut candidate in candidates {
         candidate.events.sort_by_key(|&(at, within, _)| (at, within));
         let name = resolution.globals[candidate.global.index()].name;
+        let stt_common =
+            matches!(resolution.globals[candidate.global.index()].def, Definition::Common { stt_common: true, .. });
         let mut state = Binding::Empty;
         let mut first_provider = None;
         let mut bound_common = false;
@@ -322,6 +324,7 @@ pub fn bind(
         if (bound_common || copy_provider.is_some()) && historical_commons.insert(candidate.global) {
             resolution.positional_history.push(PositionalHistory::CommonDefinition {
                 global: candidate.global,
+                stt_common,
                 copy_alignment: if copy_provider
                     .is_some_and(|provider| !dsos[provider].displaces_common(dsos[provider].defs[name]))
                 {
@@ -342,7 +345,7 @@ pub fn bind(
         let global = &mut resolution.globals[candidate.global.index()];
         match state {
             Binding::Common { size, align, .. } => {
-                global.def = Definition::Common { size, align };
+                global.def = Definition::Common { size, align, stt_common };
                 global.rank = RANK_COMMON;
             }
             Binding::Weak(reference) => {

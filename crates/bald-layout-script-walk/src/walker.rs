@@ -213,6 +213,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
                 let output = &self.outsecs[index];
                 let stripped = inputs.stripped_output(index, output);
+                if stripped && inputs.ignored_empty_address(output, stripped) {
+                    self.ignored_dot = ignored.or(Some(before));
+                }
                 if inputs.lld {
                     if !bald_layout_script_segments::lld::absent(output, script, &inputs.empty_retention)
                         && (output.inputs.any() || output.inputs.boundary() || !stripped)

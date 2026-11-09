@@ -353,8 +353,12 @@ impl RelocScan for I386<'_> {
                     && s.flags() & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_RELAXABLE)
                         != bald_reloc_scan::GF_INTERPOSABLE
                     && ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target()).is_none()
-                    && bald_elf_i386::got32_use(s.section_bytes()?, s.rela.r_offset, s.cx.common.pic, rtype)
-                        != bald_elf_i386::Got32Use::Slot
+                    && bald_elf_i386::got32_use(
+                        s.section_bytes()?,
+                        s.rela.r_offset,
+                        s.cx.common.pic && bald_reloc_scan::target_moves(s.cx.obj, s.cx.global_flags, s.gidx(), s.si()),
+                        rtype,
+                    ) != bald_elf_i386::Got32Use::Slot
                 {
                     return Ok(0);
                 }

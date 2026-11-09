@@ -76,7 +76,7 @@ pub fn after_gc(
     let mut candidates = None;
     let mut restored = FxHashSet::default();
     for event in &resolution.positional_history {
-        let PositionalHistory::CommonDefinition { global, copy_alignment } = *event else {
+        let PositionalHistory::CommonDefinition { global, copy_alignment, stt_common } = *event else {
             continue;
         };
         if copy_alignment == 0 {
@@ -105,7 +105,7 @@ pub fn after_gc(
             continue;
         }
         let symbol = &mut resolution.globals[global.index()];
-        symbol.def = Definition::Common { size, align: 1u64 << (copy_alignment - 1) };
+        symbol.def = Definition::Common { size, align: 1u64 << (copy_alignment - 1), stt_common };
         symbol.rank = RANK_COMMON;
         restored.insert(global);
     }

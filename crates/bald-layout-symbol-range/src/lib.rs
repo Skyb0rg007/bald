@@ -26,11 +26,10 @@ pub fn bound_suffix(name: &[u8]) -> Option<&[u8]> {
 }
 
 #[inline]
-pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
+pub fn is_local_record(symbol: &Sym, name: &[u8], localize_hidden: bool) -> bool {
     // Cheapest tests first: this runs for every global record of a link.
     let visibility = symbol.st_other & 3;
-    visibility == 1
-        || visibility == 2
+    (localize_hidden && (visibility == 1 || visibility == 2))
         || ((symbol.st_info >> 4 == STB_LOCAL || (name.len() == 21 && name == b"_GLOBAL_OFFSET_TABLE_"))
             && !symbol.is_undef())
 }

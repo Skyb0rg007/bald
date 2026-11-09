@@ -419,7 +419,7 @@ pub fn section_disposition_in<'link>(
     if shdr.sh_flags & SHF_EXCLUDE != 0 {
         return SectionDisposition::Dropped;
     }
-    if warnings != WarningSections::Absent
+    if warnings == WarningSections::Gnu
         && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice())
     {
         return SectionDisposition::LinkWarning(symbol);

@@ -60,6 +60,7 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
         .and_then(|script| script.symbol_assignments().map(|assign| assign.id.get()).max())
         .map_or(0, |id| id + 1);
 
+    let previous_target = if state.common.lld { state.script.target_output.take() } else { None };
     apply_linker_script(
         path,
         LinkerScriptState {
@@ -89,6 +90,7 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
             version_text: &mut state.elf_dynamic.version_text,
             no_cross_refs: &mut state.elf_link.no_cross_refs,
             inputs: &mut state.input.inputs,
+            no_input_scripts: &mut state.script.no_input_scripts,
             root: state.common.chroot.as_deref(),
             warnings: &mut state.script.warnings,
         },
@@ -101,6 +103,14 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
             lazy: state.input.lazy_objects,
         },
     )?;
+    if state.common.lld {
+        if let Some((_, binary)) = state.script.target_output {
+            state.input.binary_format = binary;
+            state.script.input_format_events.push((state.input.inputs.len(), binary));
+        } else {
+            state.script.target_output = previous_target;
+        }
+    }
     if !state.common.lld && state.script.search_dirs.1 {
         let sections = state.script.script_sections.get_or_insert_with(|| {
             bald_script_sections::Sections::from_parsed(

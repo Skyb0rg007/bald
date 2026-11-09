@@ -144,7 +144,7 @@ pub fn collect(
     if largest_got.len() >= 64 {
         got.reserve(largest_got, resolution.globals.len());
     }
-    let (import_flags, mut import_order) =
+    let (mut import_flags, mut import_order) =
         dense_imports(&per_file_got, resolution.globals.len()).unwrap_or_else(|| {
             let mut flags: FxHashMap<GlobalId, RefFlags> = FxHashMap::default();
             let mut order = Vec::new();
@@ -351,6 +351,29 @@ pub fn collect(
     // A --defsym reference that became regular is no longer a naked import.
     if !resolution.defsym_aliases.is_empty() {
         naked_dynamic_imports.retain(|id| matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. }));
+    }
+    if !scan_options.prepare.lld_exports
+        && !scan_options.prepare.shared
+        && scan_options.prepare.dynamic_undefined_weak == Some(true)
+        && matches!(scan_options.arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
+    {
+        for id in bald_reloc_recovery::weak::referenced(
+            files,
+            placements,
+            resolution,
+            &global_flags,
+            scan_options.prepare.gc_sections,
+        )? {
+            if !import_flags.contains_key(&id) {
+                import_order.push(id);
+                match &mut import_flags {
+                    ImportFlags::Sparse(flags) => {
+                        flags.insert(id, RefFlags(RefFlags::ABS_REF));
+                    }
+                    ImportFlags::Dense(flags) => flags[id.index()].set(RefFlags::ABS_REF),
+                }
+            }
+        }
     }
     // Outside x86, settle only data-only words; GOT/call/TLS uses stay loader-bound.
     let x86 = matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86);

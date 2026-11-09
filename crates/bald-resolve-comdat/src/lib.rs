@@ -307,6 +307,7 @@ fn dedup_linkonce<'link>(
                 .filter_map(|(shndx, shdr)| {
                     let name = obj.section_name(shdr);
                     (name.starts_with(LINKONCE)
+                        && (lld || shdr.sh_flags & bald_elf_types::SHF_GROUP == 0)
                         && (!lld
                             || matches!(
                                 name,

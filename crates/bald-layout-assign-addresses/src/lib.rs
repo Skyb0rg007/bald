@@ -48,7 +48,6 @@ pub struct AddressInputs<'a, 'opts, 'link> {
     pub relro_enabled: bool,
 }
 pub struct AssignedAddresses {
-    /// Where the headers ended up, when not at the base asked for.
     pub headers_addr: Option<u64>,
     pub adjusted_phnum: Option<u64>,
     pub segments: Vec<Segment>,
@@ -73,7 +72,7 @@ pub fn assign_addresses(
 ) -> Result<AssignedAddresses> {
     if script_plan.is_none()
         && inputs.script.is_some_and(|script| {
-            script.insert().is_some()
+            script.insert().is_some_and(|_| !script.default_precedes)
                 && (!script.phdrs().is_empty() || insert::reflow_needed(script, inputs.script_plans, outsecs))
         })
     {
@@ -142,11 +141,12 @@ pub fn assign_addresses(
         block_bases = plan.replayed.bases;
         (plan.symbols, plan.symbol_sections)
     } else {
+        let default_layout = script.is_none_or(|script| script.default_precedes);
         let regroup =
-            !control.ld_lld && script.is_none() && !headerless && magic != Magic::Normal && !section_start.is_empty();
+            !control.ld_lld && default_layout && !headerless && magic != Magic::Normal && !section_start.is_empty();
         let original = regroup.then(|| segments.iter().map(|s| (s.first, s.last, s.flags)).collect::<Vec<_>>());
         let recount = (!control.ld_lld
-            && script.is_none()
+            && default_layout
             && magic == Magic::Normal
             && !headerless
             && !headers_apart
@@ -173,11 +173,12 @@ pub fn assign_addresses(
                     now,
                     got_plt_header: arch.got_plt_reserved() * arch.word_size(),
                     script_addresses: None,
-                    scriptless: script.is_none_or(|sc| sc.insert().is_some()),
-                    gnu_insert: script.filter(|script| !script.lld && script.insert().is_some()),
+                    scriptless: default_layout || script.is_some_and(|sc| sc.insert().is_some()),
+                    gnu_insert: script
+                        .filter(|script| !script.lld && !script.default_precedes && script.insert().is_some()),
                     base: &mut base,
                     page,
-                    bss_word: if control.ld_lld || script.is_some_and(|s| s.insert().is_none()) {
+                    bss_word: if control.ld_lld || !default_layout && script.is_some_and(|s| s.insert().is_none()) {
                         0
                     } else {
                         arch.word_size()
@@ -231,7 +232,7 @@ pub fn assign_addresses(
             relro_start = None;
             relro_end = 0;
         }
-        if !control.ld_lld && script.is_none() {
+        if !control.ld_lld && default_layout {
             bald_layout_segments::omit_empty_loads(&mut segments, outsecs, order, &mut off, current_headers);
         }
         match script {

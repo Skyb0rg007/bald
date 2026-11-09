@@ -229,12 +229,53 @@ fn lld_input_library_before_search_dir_is_not_found() {
     case.assemble("B/f.o", ".globl f\n.text\nf: ret\n");
     let out = Command::new("ar").args(["rcs", "B/libf.a", "B/f.o"]).current_dir(&case.dir).output().unwrap();
     assert!(out.status.success());
-    case.write("s.ld", "INPUT(-lf)\nSEARCH_DIR(B)\n");
-    let out = case.run("ld.lld", &["m.o", "s.ld", "-o", "out"]);
-    assert!(!out.status.success(), "linked: {}", case.tool("nm", &["out"]));
-    // The same lines in the other order are fine.
-    case.write("s.ld", "SEARCH_DIR(B)\nINPUT(-lf)\n");
-    case.link("ld.lld", &["m.o", "s.ld", "-o", "out"]);
+    for script in [&["s.ld"][..], &["-T", "s.ld"], &["-dT", "s.ld"]] {
+        case.write("s.ld", "INPUT(-lf)\nSEARCH_DIR(B)\n");
+        let args = [&["m.o"][..], script, &["-o", "out"]].concat();
+        let out = case.run("ld.lld", &args);
+        assert!(!out.status.success(), "{args:?}: linked with a later SEARCH_DIR");
+        // Command-line -L paths are gathered before script parsing.
+        case.link("ld.lld", &[&args[..], &["-LB"]].concat());
+        case.write("s.ld", "SEARCH_DIR(B)\nINPUT(-lf)\n");
+        case.link("ld.lld", &args);
+    }
+    // A later explicit script must not leak its directories into an earlier one.
+    case.write("read.ld", "INPUT(-lf)\n");
+    case.write("search.ld", "SEARCH_DIR(B)\n");
+    let out = case.run("ld.lld", &["m.o", "-T", "read.ld", "-T", "search.ld", "-o", "out"]);
+    assert!(!out.status.success(), "a later script supplied an earlier INPUT directory");
+    case.link("ld.lld", &["m.o", "-T", "search.ld", "-T", "read.ld", "-o", "out"]);
+    // Nested INPUT scripts mutate the same search path in actual parse order.
+    for (dir, marker) in [("B", "winner_b"), ("C", "winner_c")] {
+        let object = format!("{dir}/f.o");
+        case.assemble(&object, &format!(".text\n.globl f,{marker}\nf: ret\n{marker}: ret\n"));
+        let library = format!("{dir}/libf.a");
+        assert!(Command::new("ar").args(["rcs", &library, &object]).current_dir(&case.dir).status().unwrap().success());
+    }
+    case.write("grand.ld", "SEARCH_DIR(B)\n");
+    for script in [&["s.ld"][..], &["-T", "s.ld"]] {
+        for (outer, child, success) in [
+            ("INPUT(child.ld) INPUT(-lf)", "SEARCH_DIR(B)", true),
+            ("INPUT(child.ld) SEARCH_DIR(B)", "INPUT(-lf)", false),
+            ("INPUT(child.ld) SEARCH_DIR(C) INPUT(-lf)", "SEARCH_DIR(B)", true),
+            ("INPUT(child.ld) INPUT(-lf)", "INPUT(grand.ld)", true),
+        ] {
+            case.write("s.ld", outer);
+            case.write("child.ld", child);
+            let args = [&["m.o"][..], script, &["-o", "out"]].concat();
+            let out = case.run("ld.lld", &args);
+            assert_eq!(
+                out.status.success(),
+                success,
+                "{args:?}, {outer}, {child}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if success {
+                let nm = case.tool("nm", &["out"]);
+                assert!(nm.contains(" winner_b") && !nm.contains(" winner_c"), "{nm}");
+            }
+        }
+    }
 }
 
 /// Severity: wrong-output (low).
@@ -326,6 +367,16 @@ fn gnu_section_start_does_not_name_a_segment() {
     case.link("ld", &["a.o", "-T", "ss.ld", "-Tdata=0x123000", "-o", "out"]);
     let nm = case.tool("nm", &["out"]);
     assert!(nm.lines().any(|line| line.starts_with("0000000000123000 ") && line.ends_with(" s1")), "{nm}");
+    for overrides in
+        [["--section-start=.data=0x123000", "-Tdata=0x124000"], ["-Tdata=0x124000", "--section-start=.data=0x123000"]]
+    {
+        case.link("ld", &[&["a.o", "-T", "ss.ld"][..], &overrides, &["-o", "out"]].concat());
+        let nm = case.tool("nm", &["out"]);
+        assert!(
+            nm.lines().any(|line| line.starts_with("0000000000124000 ") && line.ends_with(" s1")),
+            "{overrides:?}: {nm}"
+        );
+    }
 }
 
 /// Severity: wrong-output.
@@ -378,6 +429,29 @@ fn gnu_positional_nocrossrefs_skip_earlier_objects() {
     let out = case.run("ld", &["nx.ld", "n.o", "-o", "out"]);
     assert!(!out.status.success(), "a script before the object is enforced");
     case.link("ld", &["n.o", "nx.ld", "-o", "out"]);
+    case.link("ld", &["-r", "n.o", "nx.ld", "-o", "partial.o"]);
+    for args in [&["-r", "nx.ld", "n.o"][..], &["n.o", "-T", "nx.ld"], &["n.o", "-dT", "nx.ld"]] {
+        assert!(!case.run("ld", &[args, &["-o", "out"]].concat()).status.success(), "{args:?}");
+    }
+    case.assemble("q.o", ".section .ta,\"ax\"\n.globl later\nlater: call fb\n");
+    let out = case.run("ld", &["n.o", "nx.ld", "q.o", "-o", "out"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && error.contains("q.o") && !error.contains("n.o:"), "{error}");
+    case.assemble("donor.o", ".globl extra\n.set extra, 1\n");
+    case.link("ld", &["-R", "donor.o", "n.o", "nx.ld", "-o", "out"]);
+    assert!(!case.run("ld", &["-R", "donor.o", "nx.ld", "n.o", "-o", "out"]).status.success());
+
+    // An archive's command-line position is insufficient: a group can
+    // extract one of its members after the positional script was opened.
+    case.assemble("entry.o", ".text\n.globl _start\n_start: call later\n");
+    case.assemble(
+        "a.o",
+        ".section .ta,\"ax\"\n.globl later\nlater: call fb\n.section .tb,\"ax\"\n.globl fb\nfb: ret\n",
+    );
+    case.tool("ar", &["rcs", "liba.a", "a.o"]);
+    case.link("ld", &["--start-group", "entry.o", "liba.a", "nx.ld", "--end-group", "-o", "out"]);
+    let out = case.run("ld", &["--start-group", "liba.a", "nx.ld", "entry.o", "--end-group", "-o", "out"]);
+    assert!(!out.status.success(), "a member extracted after the script is checked");
 }
 
 /// Severity: rejects-valid.
@@ -422,11 +496,23 @@ fn phdrs_and_sections_may_come_from_separate_scripts() {
     case.write("s.ld", "SECTIONS { .text : { *(.text) } :text }\n");
     case.write("p.ld", "PHDRS { text PT_LOAD; }\n");
     for linker in ["ld", "ld.lld"] {
-        for args in [["a.o", "-T", "s.ld", "-T", "p.ld"], ["a.o", "-T", "p.ld", "-T", "s.ld"]] {
-            case.link(linker, &[&args[..], &["-o", "out"]].concat());
+        for args in [
+            &["a.o", "-T", "s.ld", "-T", "p.ld"][..],
+            &["a.o", "-T", "p.ld", "-T", "s.ld"],
+            &["a.o", "p.ld", "s.ld"],
+            &["a.o", "s.ld", "p.ld"],
+            &["a.o", "-T", "s.ld", "p.ld"],
+            &["a.o", "-T", "p.ld", "s.ld"],
+        ] {
+            case.link(linker, &[args, &["-o", "out"]].concat());
             let loads = case.tool("readelf", &["-lW", "out"]);
             assert_eq!(loads.lines().filter(|line| line.trim_start().starts_with("LOAD")).count(), 1, "{loads}");
         }
+    }
+    for args in [&["a.o", "p.ld"][..], &["a.o", "-T", "p.ld"], &["-r", "a.o", "-T", "p.ld"]] {
+        let out = case.run("ld", &[args, &["-o", "out"]].concat());
+        assert!(!out.status.success(), "PHDRS alone must be rejected: {args:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("no sections assigned to phdrs"));
     }
 }
 
@@ -517,5 +603,23 @@ fn gnu_dynamic_orphans_follow_interp_description() {
             .filter(|name| expected.contains(&name.as_str()))
             .collect();
         assert_eq!(order, expected, "{mode:?}: {:?}", case.sections("out"));
+    }
+}
+
+#[test]
+fn lld_input_replay_preserves_symbol_and_output_history() {
+    let case = Case::new();
+    case.assemble("a.o", ".globl _start\n.text\n_start: ret\n");
+    case.write("search.ld", "SEARCH_DIR(unused)\n");
+    case.write("first.ld", "x = 0x1234;\n");
+    case.write("second.ld", "x = 0x7777;\n");
+    case.write(
+        "main.ld",
+        "x = 1; a = x; INPUT(first.ld) b = x; INPUT(second.ld) c = x; OUTPUT(history.out) SECTIONS { . = 0x10000; .text : { *(.text) } }\n",
+    );
+    case.link("ld.lld", &["a.o", "-T", "search.ld", "-T", "main.ld", "--defsym=x=0x5678"]);
+    let symbols = case.tool("nm", &["-P", "history.out"]);
+    for (name, value) in [("a", "1"), ("b", "1234"), ("c", "7777"), ("x", "5678")] {
+        assert!(symbols.lines().any(|line| line.split_whitespace().eq([name, "A", value])), "{name}: {symbols}");
     }
 }

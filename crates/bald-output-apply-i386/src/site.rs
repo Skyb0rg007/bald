@@ -46,7 +46,7 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     .map(|ifunc| ifunc_slot(&site, ifunc))
     .transpose()?;
     let imported = || layout.tls_loader_bound(obj, resolution, target);
-    if matches!(rtype, R_386_GOT32 | R_386_GOT32X)
+    let form = if matches!(rtype, R_386_GOT32 | R_386_GOT32X)
         && !layout.lld
         && !target
             .sym
@@ -59,11 +59,19 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
             })
         && ifunc.is_none()
         && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0
-        && bald_elf_i386::got32_use(dst, rela.r_offset, layout.pie || layout.shared, rtype)
-            != bald_elf_i386::Got32Use::Slot
     {
+        bald_elf_i386::got32_use(
+            dst,
+            rela.r_offset,
+            (layout.pie || layout.shared)
+                && bald_reloc::base_relative_target_cached(obj, resolution, layout.global_flags, target),
+            rtype,
+        )
+    } else {
+        bald_elf_i386::Got32Use::Slot
+    };
+    if form != bald_elf_i386::Got32Use::Slot {
         use bald_elf_i386::Got32Use;
-        let form = bald_elf_i386::got32_use(dst, rela.r_offset, layout.pie || layout.shared, rtype);
         let target = site.symbol.wrapping_add(site.addend);
         let mut field = offset;
         let value = match form {

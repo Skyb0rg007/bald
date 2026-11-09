@@ -6,6 +6,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-bin-types = { path = "../bald-layout-bin-types" }
+bald-layout-bin-script = { path = "../bald-layout-bin-script" }
+bald-layout-script-replay = { path = "../bald-layout-script-replay" }
 bald-plt-unwind-types = { path = "../bald-plt-unwind-types" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-output-apply-eh = { path = "../bald-output-apply-eh" }

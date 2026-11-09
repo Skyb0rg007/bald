@@ -110,6 +110,9 @@ impl<'a> TopParser for Parser<'a> {
                 "INPUT" => {
                     self.file_group(&mut acc.script.inputs, false)?;
                     acc.script.input_command_ends.resize(acc.script.inputs.len(), acc.commands.len());
+                    if self.st.lld && !acc.script.search_dirs.is_empty() {
+                        acc.script.input_search_dirs.resize(acc.script.inputs.len(), acc.script.search_dirs.len());
+                    }
                 }
                 "GROUP" => {
                     let inputs = &mut acc.script.inputs;
@@ -118,12 +121,18 @@ impl<'a> TopParser for Parser<'a> {
                     self.file_group(inputs, false)?;
                     inputs[start..].iter_mut().for_each(|input| input.group = group + 1);
                     acc.script.input_command_ends.resize(acc.script.inputs.len(), acc.commands.len());
+                    if self.st.lld && !acc.script.search_dirs.is_empty() {
+                        acc.script.input_search_dirs.resize(acc.script.inputs.len(), acc.script.search_dirs.len());
+                    }
                 }
                 "SEARCH_DIR" => {
                     self.expect("(")?;
                     let dir = self.script_filename()?;
                     if let Some(dirs) = &self.st.search_dirs {
                         dirs.borrow_mut().push(dir.clone());
+                    }
+                    if self.st.lld {
+                        acc.script.input_search_dirs.resize(acc.script.inputs.len(), acc.script.search_dirs.len());
                     }
                     acc.script.search_dirs.push(dir);
                     self.expect(")")?;
