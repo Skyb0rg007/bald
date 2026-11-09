@@ -94,8 +94,8 @@ fn lazy_scanned_unit_at<'link>(
                     | bald_input_types::LazySym::Common(_)
             )
         };
-        // Only failed pending proofs and unusual archive members reach here.
-        {
+        // Avoid sorting when the index lists every definition in native order.
+        if !scan.symbols.iter().filter(definition).map(|symbol| symbol.name()).eq(names.iter().copied()) {
             let mut names = names.to_vec();
             names.sort_unstable();
             let unindexed = |symbol: &bald_input_types::LazySym<'_>| {

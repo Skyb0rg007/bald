@@ -91,3 +91,41 @@ fn eager_names_preserve_all_alignments_high_bytes_and_truncation() {
         }
     }
 }
+
+#[test]
+fn repeated_offsets_stop_at_every_chunk_boundary_and_preserve_reappearing_members() {
+    use bald_input_archive::index::Index;
+    for wide in [false, true] {
+        for first in [1, 2, 3, 4, 5, 7, 8, 15, 16, 17] {
+            for second in [1, 2, 3, 4, 5, 7, 8, 15, 16, 17] {
+                let offsets: Vec<_> =
+                    std::iter::repeat_n(64u64, first).chain(std::iter::repeat_n(128, second)).chain([64]).collect();
+                let mut bytes = Vec::new();
+                for word in std::iter::once(offsets.len() as u64).chain(offsets.iter().copied()) {
+                    if wide {
+                        bytes.extend(word.to_be_bytes());
+                    } else {
+                        bytes.extend((word as u32).to_be_bytes());
+                    }
+                }
+                let names: Vec<_> = (0..offsets.len()).map(|i| format!("symbol{i}").into_bytes()).collect();
+                for name in &names {
+                    bytes.extend(name);
+                    bytes.push(0);
+                }
+                let index = Index::parse(&bytes, wide).unwrap();
+                for offset in [64, 128] {
+                    let expected: Vec<_> = offsets
+                        .iter()
+                        .zip(&names)
+                        .filter(|(at, _)| **at == offset)
+                        .map(|(_, name)| name.as_slice())
+                        .collect();
+                    assert_eq!(index.names(offset as usize), expected);
+                }
+                bytes.pop();
+                assert!(Index::parse(&bytes, wide).is_none());
+            }
+        }
+    }
+}

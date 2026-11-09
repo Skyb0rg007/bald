@@ -187,7 +187,7 @@ fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
 /// word. Once the complete input is at least one word long, an overlapping
 /// load ending at `bytes.len()` is in bounds; shifting away the preceding
 /// bytes avoids rebuilding the tail one byte at a time.
-#[inline]
+#[inline(always)]
 fn load_partial_word(bytes: &[u8], start: usize) -> u64 {
     let n = bytes.len() - start;
     debug_assert!(n > 0 && n < 8);
@@ -657,7 +657,7 @@ fn generate_nh_keys(context_address: u64) -> [u64; NH_KEY_WORDS] {
 /// pending half of the next pair. Shared by `nh_chunk` and the direct
 /// `c_str_hash2` so their accumulation is the same code, not two copies
 /// that must be kept bit-identical by hand.
-#[inline]
+#[inline(always)]
 fn nh_push(w: u64, wi: &mut usize, pending: &mut Option<u64>, acc: &mut u128, keys: &NameHashKeys) {
     match pending.take() {
         None => *pending = Some(w.wrapping_add(keys.0[*wi])),
