@@ -118,31 +118,31 @@ pub fn record(
         .max()
         .unwrap_or(0);
     let mut first: rustc_hash::FxHashMap<Vec<u8>, (usize, bool)> = rustc_hash::FxHashMap::default();
-    // Native absolute definitions remain visible after input resolution, like
-    // section definitions. Record their native origin separately from CLI and
-    // script absolutes, which must retain their command order.
+    // Native absolute and COMMON definitions remain visible after resolution.
+    // COMMON may already have been replaced by a script assignment, so retain
+    // its native origin separately from CLI and script definitions.
     if !queries.is_empty() {
         for (file, &at) in prepared.files.iter().zip(&prepared.file_indices) {
             for (index, symbol) in file.symbols.iter().enumerate().skip(file.first_global) {
                 let section = file.sym_shndx(index);
-                let absolute = section == u32::from(bald_elf_types::SHN_ABS);
+                let native = matches!(section, n if n == u32::from(bald_elf_types::SHN_ABS)
+                    || n == u32::from(bald_elf_types::SHN_COMMON));
                 let name = file.sym_name(symbol);
-                if section != 0 && (absolute || args.elf.linking.ld_lld || at < boundary) && queries.contains(name) {
+                if section != 0 && (native || args.elf.linking.ld_lld || at < boundary) && queries.contains(name) {
                     first
                         .entry(name.to_vec())
                         .and_modify(|prior| {
                             prior.0 = prior.0.min(at);
-                            prior.1 |= absolute;
+                            prior.1 |= native;
                         })
-                        .or_insert((at, absolute));
+                        .or_insert((at, native));
                 }
             }
         }
     }
     for fact in facts.iter_mut().filter(|f| f.kind == bald_script_early::FactKind::Defined) {
-        fact.value |= first
-            .get(&fact.name)
-            .is_some_and(|&(at, absolute)| absolute || args.elf.linking.ld_lld || at < fact.boundary);
+        fact.value |=
+            first.get(&fact.name).is_some_and(|&(at, native)| native || args.elf.linking.ld_lld || at < fact.boundary);
     }
     if !facts.is_empty() {
         facts.sort_unstable_by(|a, b| {

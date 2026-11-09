@@ -23,6 +23,7 @@ pub struct IcfOptions<'a> {
     pub mode: IcfArg,
     pub relocatable: bool,
     pub keep_unique: &'a [String],
+    pub keep_text_prefix: bool,
     pub print_sections: bool,
     pub ignore_data_address_equality: bool,
     /// -shared or --export-dynamic: every eligible definition is exported.
@@ -166,6 +167,7 @@ fn compute_icf(
         ignore_data_address_equality: options.ignore_data_address_equality,
         diagnostics,
         script: options.script,
+        keep_text_prefix: options.keep_text_prefix,
         prescan: options.prescan,
     };
     let folds = bald_icf::compute(files, discarded, resolution, mode, arch, &policy)?;

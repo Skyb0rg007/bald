@@ -23,6 +23,8 @@ pub struct ParsePolicy {
     /// The link's name classifier (its version script's), applied to each
     /// defined global while parse has its name in cache.
     pub name_classes: OnceLock<NameClassifier>,
+    /// An implicit VERSION block changed the classifier after input parsing.
+    pub stale_name_classes: AtomicBool,
     /// The link's section placement classifier, applied to each named
     /// section while parse has its header and name in cache, with the
     /// keep-text-prefix setting it was built for.

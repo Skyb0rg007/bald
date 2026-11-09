@@ -533,7 +533,6 @@ pub fn apply_section<'link>(
             }
             R_LARCH_TLS_IE_PC_HI20
                 if layout.lld
-                    && layout.x86_relax
                     && !layout.shared
                     && !layout.tls_loader_bound(
                         obj,

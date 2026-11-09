@@ -291,7 +291,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         // -z nocopyreloc, as in GNU ld.
         "indirect-extern-access" => {
             z.flags.cet.indirect_extern_access = Some(true);
-            z.flags.no_copy_reloc = true;
+            z.flags.indirect_extern_no_copy = true;
         }
         "noindirect-extern-access" => z.flags.cet.indirect_extern_access = Some(false),
         // GNU ld 2.39 and later bind protected data locally already.

@@ -115,7 +115,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         if pe_gnu && lld && pe_lld::handle(arg, original_arg, &mut mingw_build_id)? {
             continue;
         }
-        if let Some((name, _)) = bald_args_spelling::targets::option(arg) {
+        if arg.starts_with("--")
+            && let Some((name, _)) = bald_args_spelling::targets::option(arg)
+        {
             state.elf_link.target_options.push(name);
         }
         if let Some(name) = bald_args_spelling::targets::negative_option(arg) {

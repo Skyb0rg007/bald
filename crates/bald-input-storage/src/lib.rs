@@ -39,7 +39,13 @@ impl LinkStorage {
         let _ = self.parse.name_classes.set(classifier);
     }
     pub fn name_classifier(&self) -> Option<&bald_input_policy::NameClassifier> {
-        self.parse.name_classes.get()
+        self.parse.name_classes.get().filter(|_| self.name_classes_current())
+    }
+    pub fn invalidate_name_classes(&self) {
+        self.parse.stale_name_classes.store(true, Ordering::Relaxed);
+    }
+    pub fn name_classes_current(&self) -> bool {
+        !self.parse.stale_name_classes.load(Ordering::Relaxed)
     }
     /// Hint each named section's placement at parse, passing the stored
     /// keep-text-prefix mode to its stateless callback; see `ParsePolicy::section_hints`.

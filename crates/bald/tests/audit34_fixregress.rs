@@ -962,6 +962,10 @@ fn version_script_beside_an_implicit_script_version_block_links() {
     assert!(out.status.success(), "GNU ld links: {}", String::from_utf8_lossy(&out.stderr));
     let exported = case.readelf(&["--dyn-syms", "-W"], "out.so");
     assert!(exported.contains("alpha@@BASE") && exported.contains("beta@@NEXT"), "{exported}");
+    assert!(!exported.contains(" hidden"), "implicit VERSION localizes hidden: {exported}");
+    let symbols = case.readelf(&["--symbols", "-W"], "out.so");
+    let hidden = symbols.lines().find(|line| line.ends_with(" hidden")).unwrap();
+    assert!(hidden.contains("LOCAL"), "implicit VERSION localizes .symtab too: {hidden}");
 }
 
 /// Severity: crash at run time (an IFUNC resolver reads a GOT slot the

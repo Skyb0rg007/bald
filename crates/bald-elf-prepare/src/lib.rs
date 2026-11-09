@@ -75,10 +75,14 @@ pub fn prepare_link_expanded<'link>(
     let mut expression_plan = bald_elf_expression_demand::plan(args, input_positions, raw.len());
     let (extract_only, entry_root) = extraction_roots(args);
     let ranks_observable = input_context.storage().has_ifunc_definitions()
-        || raw.iter().any(|input| matches!(input, bald_input_types::RawInput::Lto(_)));
-    // lld's insertion ranks order IRELATIVE, which an ifunc resolver can
-    // observe; other tables, alias order included, only follow them
-    // cosmetically, so a link that defines no ifunc keeps input order
+        || raw.iter().any(|input| match input {
+            bald_input_types::RawInput::Lto(_) => true,
+            bald_input_types::RawInput::Dso(dso) => dso.has_ifunc_definitions,
+            bald_input_types::RawInput::Object(_) | bald_input_types::RawInput::Member(_) => false,
+        });
+    // Both local and imported ifunc resolvers can observe relocation order.
+    // Capture cheap input views now; materialize DSO names only if resolution
+    // actually imports an ifunc. Links without either keep input order
     // (docs/output-order-policy.md). Bitcode hides symbol types: keep it.
     let mut lld_symbol_names = if linking.ld_lld && ranks_observable {
         bald_symbol_insertion_names::deferred::capture(input_context.storage(), &raw)

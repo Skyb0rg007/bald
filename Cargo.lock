@@ -3573,6 +3573,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-classify",
  "bald-layout-bin-merge-dedup",
+ "bald-layout-bin-names",
  "bald-layout-dyn-common",
  "bald-rayon",
  "bald-relink-reuse",
@@ -16306,9 +16307,11 @@ name = "bald-symbol-insertion-names"
 version = "1.0.0"
 dependencies = [
  "bald-dynamic",
+ "bald-elf-types",
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
+ "bald-resolve-types",
  "rustc-hash",
 ]
 

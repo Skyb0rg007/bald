@@ -6,6 +6,8 @@ pub enum Family {
     Riscv,
     Ppc64,
     S390,
+    X86,
+    X86_64,
 }
 
 impl Family {
@@ -16,6 +18,8 @@ impl Family {
             Self::Riscv => "riscv",
             Self::Ppc64 => "ppc64",
             Self::S390 => "s390x",
+            Self::X86 => "x86",
+            Self::X86_64 => "x86-64",
         }
     }
 }
@@ -60,4 +64,27 @@ target_options! {
     "gcs-report" => Aarch64,
     "gcs-report-dynamic" => Aarch64,
     "zicfilp" => Riscv,
+    "ibt" => X86,
+    "ibtplt" => X86,
+    "shstk" => X86,
+    "cet-report" => X86,
+    "mark-plt" => X86,
+    "nomark-plt" => X86,
+    "call-nop" => X86,
+    "x86-64-baseline" => X86,
+    "x86-64-v2" => X86,
+    "x86-64-v3" => X86,
+    "x86-64-v4" => X86,
+    "isa-level-report" => X86,
+    "rewrite-endbr" => X86_64,
+    "norewrite-endbr" => X86_64,
+    "indirect-extern-access" => X86,
+    "noindirect-extern-access" => X86,
+    "noextern-protected-data" => X86,
+    "noreloc-overflow" => X86_64,
+    "lam-u48" => X86_64,
+    "lam-u57" => X86_64,
+    "lam-report" => X86_64,
+    "lam-u48-report" => X86_64,
+    "lam-u57-report" => X86_64,
 }

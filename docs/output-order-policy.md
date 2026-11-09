@@ -88,8 +88,12 @@ Each step lands separately, with its determinism test and a measurement.
 ## Adopted rules
 
 - **Symbol-table insertion order (step 2, 2026-11-08).** In the `ld.lld`
-  personality, lld's insertion ranks are computed only when an input defines
-  a global ifunc, or when a link has LTO inputs, whose bitcode hides symbol
+  personality, lld's insertion ranks are computed when an input defines
+  a global ifunc or the link imports one. Imported IFUNCs also observe dynamic
+  relocation order when their resolver calls back into the consumer
+  (`ifunc_order.rs::sysv_imported_ifunc_observes_initialized_export`). DSO
+  names remain deferred until resolution proves an IFUNC import; LTO inputs
+  retain their original symbol views until code generation reveals their
   types. IRELATIVE order follows those ranks, and a resolver that calls
   another ifunc depends on it (`audit13_symrank.rs`: the wrong order prints
   wrong results or crashes). Every other link orders `.dynsym`, PLT and

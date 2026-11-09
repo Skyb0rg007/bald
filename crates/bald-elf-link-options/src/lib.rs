@@ -182,6 +182,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         _ => {}
     }
     validate_target_options(args, arch, diagnostics)?;
+    let cet = flags::cet(args.elf.linking.z_flags.cet, arch, args.elf.linking.ld_lld);
     // LLD rejects a dynamic relocation format other than the target's own.
     // GNU ignores both -z rel and -z rela with a warning in the driver.
     if let Some(rela) = args.elf.linking.z_flags.dynamic_rela
@@ -234,14 +235,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             Arch::from_ident(f.e_machine, f.elf32, f.big_endian)
                 != Some(if arch == Arch::Ppc64Be { Arch::Ppc64V1 } else { arch })
         })
+        && !silent
     {
-        if !silent {
-            bald_elf_error_policy::report(
-                recover.then_some(diagnostics),
-                args.elf.linking.ld_lld,
-                machine_mismatch("object", bad.name, bad.e_machine, bad.elf32, bad.big_endian, arch),
-            )?;
-        }
+        bald_elf_error_policy::report(
+            recover.then_some(diagnostics),
+            args.elf.linking.ld_lld,
+            machine_mismatch("object", bad.name, bad.e_machine, bad.elf32, bad.big_endian, arch),
+        )?;
     }
     // Events select the first declaration and its endian alternative before validation.
     if let Some(want) = args.elf.script.script_targets.first() {
@@ -263,14 +263,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     if let Some(bad) = dsos.iter().find(|dso| {
         Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)
             != Some(if arch == Arch::Ppc64Be { Arch::Ppc64V1 } else { arch })
-    }) {
-        if !silent {
-            bald_elf_error_policy::report(
-                recover.then_some(diagnostics),
-                args.elf.linking.ld_lld,
-                machine_mismatch("shared object", &bad.name, bad.e_machine, bad.elf32, bad.big_endian, arch),
-            )?;
-        }
+    }) && !silent
+    {
+        bald_elf_error_policy::report(
+            recover.then_some(diagnostics),
+            args.elf.linking.ld_lld,
+            machine_mismatch("shared object", &bad.name, bad.e_machine, bad.elf32, bad.big_endian, arch),
+        )?;
     }
     // RISC-V capability flags accumulate; ABI selectors must agree.
     // GNU includes DSO flags; LLD and partial links use regular objects only.
@@ -535,7 +534,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         }),
         headerless: args.elf.optimization.oformat.is_some() || bare_image,
         memtag: args.elf.optimization.memtag,
-        cet: args.elf.linking.z_flags.cet,
+        cet,
         property_stack_size: args.elf.linking.z_flags.stack_size.unwrap_or(0),
         memory_seal: args.elf.linking.z_flags.memory_seal,
         execute_only: args.elf.optimization.execute_only,
@@ -629,7 +628,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .z_flags
             .notext
             .unwrap_or(!args.elf.linking.ld_lld || matches!(arch, Arch::Sh4 | Arch::Sh4Be)),
-        no_copy_reloc: args.elf.linking.z_flags.no_copy_reloc
+        no_copy_reloc: (args.elf.linking.z_flags.no_copy_reloc
+            || args.elf.linking.z_flags.indirect_extern_no_copy
+                && (args.elf.linking.ld_lld || matches!(arch, Arch::X86 | Arch::X86_64)))
             && (args.elf.linking.ld_lld || !matches!(arch, Arch::M68k | Arch::Sh4 | Arch::Sh4Be)),
         rodynamic: args.elf.linking.z_flags.rodynamic,
         relro: args.elf.layout.relro,
@@ -649,7 +650,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 )),
         pack_relative_relocs_glibc: args.elf.layout.pack_relative_relocs_glibc,
         android_packed_relocs: args.elf.layout.android_packed_relocs,
-        mark_plt: args.elf.layout.mark_plt,
+        mark_plt: args.elf.layout.mark_plt && (args.elf.linking.ld_lld || matches!(arch, Arch::X86 | Arch::X86_64)),
         hash_style: args.elf.layout.hash_style,
         file_input_indices: file_indices,
         dso_input_indices: dso_indices,
@@ -813,6 +814,8 @@ fn validate_target_options(
         let (_, family) = bald_args_spelling::targets::option(name).unwrap();
         let supported = match family {
             Family::S390 => arch == Arch::S390x,
+            Family::X86 => matches!(arch, Arch::X86 | Arch::X86_64),
+            Family::X86_64 => arch == Arch::X86_64,
             Family::Arm => matches!(arch, Arch::Arm | Arch::ArmBe),
             Family::Aarch64 => arch.is_aarch64(),
             Family::Riscv => arch.is_riscv(),

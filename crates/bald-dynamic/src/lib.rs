@@ -89,6 +89,7 @@ pub struct SharedObject<'link> {
     pub grouped: bool,
     pub has_variant_cc: bool,
     pub has_tls_definitions: bool,
+    pub has_ifunc_definitions: bool,
     /// No definition can carry a version without a parsed version-definition table.
     pub has_version_definitions: bool,
     pub name: String,
@@ -155,6 +156,7 @@ impl<'link> SharedObject<'link> {
             grouped,
             has_variant_cc,
             has_tls_definitions,
+            has_ifunc_definitions,
             has_version_definitions,
             name,
             soname,
@@ -185,6 +187,7 @@ impl<'link> SharedObject<'link> {
             grouped: *grouped,
             has_variant_cc: *has_variant_cc,
             has_tls_definitions: *has_tls_definitions,
+            has_ifunc_definitions: *has_ifunc_definitions,
             has_version_definitions: *has_version_definitions,
             name: name.clone(),
             soname: soname.clone(),
@@ -364,6 +367,7 @@ impl<'link> SharedObject<'link> {
         };
         let mut dynsym_base = 0;
         let mut tls_definition = false;
+        let mut ifunc_definition = false;
         let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
         let mut strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)> = Vec::new();
         // The versions references ask for, read once one does.
@@ -474,6 +478,7 @@ impl<'link> SharedObject<'link> {
                             });
                             continue;
                         }
+                        ifunc_definition |= sym.sym_type() == STT_GNU_IFUNC;
                         tls_definition |= sym.sym_type() == STT_TLS;
                         // versym index: strip the hidden bit; a hidden entry
                         // is a non-default (compat) version, not the default
@@ -636,6 +641,7 @@ impl<'link> SharedObject<'link> {
             has_variant_cc,
             has_tls_definitions: tls_definition
                 || sections.iter().any(|header| header.sh_flags & bald_elf_types::SHF_TLS != 0),
+            has_ifunc_definitions: ifunc_definition,
             has_version_definitions: !verdef_names.is_empty(),
             name,
             soname,

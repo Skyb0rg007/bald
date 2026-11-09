@@ -516,3 +516,51 @@ fn lld_loongarch_tls_ie_becomes_le_under_no_relax() {
     let text = tool("llvm-objdump", &["-d", "--no-show-raw-insn"], &dir.join("t"));
     assert!(!text.contains("ld.d"), "IE GOT load kept under --no-relax:\n{text}");
 }
+
+/// Keeping hot/cold outputs must still fold clones within each output,
+/// and disabling the option must preserve ordinary cross-prefix folding.
+#[test]
+fn lld_icf_text_prefixes_fold_only_within_their_output() {
+    let dir = scratch("icfprefixgroups");
+    let groups =
+        [".text", ".text.hot", ".text.unknown", ".text.unlikely", ".text.startup", ".text.exit", ".text.split"];
+    let mut source = String::from(".globl _start\n_start: ret\n");
+    for (group, prefix) in groups.iter().enumerate() {
+        for clone in 0..2 {
+            source.push_str(&format!(
+                ".section {prefix}.g{group}c{clone},\"ax\"\n.globl g{group}c{clone}\ng{group}c{clone}: mov $42, %eax\nret\n"
+            ));
+        }
+    }
+    assemble(&dir, "t", &source);
+    for (keep, expected) in [(false, 1), (true, groups.len())] {
+        let mut args = vec!["--icf=all", "t.o", "-o", "t"];
+        if keep {
+            args.extend_from_slice(&["-z", "keep-text-section-prefix"]);
+        }
+        linked(&dir, &args);
+        let symbols = symbols_by_address(&dir.join("t"));
+        let survivors: Vec<_> = symbols.iter().filter(|name| name.starts_with('g')).collect();
+        assert_eq!(survivors.len(), expected, "keep={keep}: {survivors:?}");
+        if keep {
+            for group in 0..groups.len() {
+                assert!(survivors.iter().any(|name| *name == &format!("g{group}c0")), "{survivors:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn lld_loongarch_ie_rewrite_preserves_shared_library_accesses() {
+    let dir = scratch("larchie-modes");
+    let source = ".globl _start\n_start: la.tls.ie $a0, tv\nret\n\
+                  .section .tbss,\"awT\",@nobits\n.globl tv\ntv: .zero 8\n";
+    for markers in ["+relax", "-relax"] {
+        assemble_with(&dir, "loongarch64-linux-gnu", &[&format!("-mattr={markers}")], "t", source);
+        for mode in ["-pie", "-no-pie", "-shared"] {
+            linked(&dir, &[mode, "--no-relax", "t.o", "-o", "t"]);
+            let text = tool("llvm-objdump", &["-d", "--no-show-raw-insn"], &dir.join("t"));
+            assert_eq!(text.contains("ld.d"), mode == "-shared", "{markers} {mode}:\n{text}");
+        }
+    }
+}
