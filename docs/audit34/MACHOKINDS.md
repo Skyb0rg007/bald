@@ -1,0 +1,16 @@
+# Audit 34 — MACHOKINDS (less common Mach-O output kinds, platforms and deployment-target choices vs ld64.lld 23 / ld64)
+
+References: ld64.lld 23 (`target/reference-lld/*/ld64.lld`); for options
+ld64.lld does not implement (`-static`, `-init`), ld64 source
+(`apple-oss-distributions/ld64` main: Options.cpp, InputFiles.cpp,
+OutputFile.cpp, ld.hpp).
+
+| ID | Title | Severity | Location | Test | Status |
+|----|-------|----------|----------|------|--------|
+| A34-MACHOKINDS-01 | arm64 iOS 13.4–14.x, tvOS 14.x and watchOS 7.x device images get LC_DYLD_INFO_ONLY; ld64 (`supportsChainedFixups`, back-deployed to iOS 13.4) and ld64.lld 23 both write chained fixups | wrong-output (low) | `crates/bald-macho-core/src/lib.rs` `chained_fixups_by_default` | `crates/bald/tests/audit34_machokinds.rs::chained_fixups_default_follows_backdeployed_device_minimums` | failing |
+| A34-MACHOKINDS-02 | `-static` with a dylib/.tbd on the command line produces a dynamic executable (MH_DYLDLINK, LC_LOAD_DYLINKER, LC_MAIN, `_main` entry); ld64 ignores the dylib with a warning and keeps a static image entered at `start` | wrong-output | `crates/bald-macho-prepare/src/lib.rs` / `bald-macho-core` `OutputMode::resolve` (mode from `!dylibs.is_empty()`) | `crates/bald/tests/audit34_machokinds.rs::static_executable_ignores_dylib_inputs` | failing |
+| A34-MACHOKINDS-03 | With __DATA_CONST off by default (macOS < 10.15, iOS/tvOS < 13, watchOS < 6, x86_64 `-no_pie`), `__got`/`__auth_got` still go to a `__DATA_CONST` segment; ld64 and ld64.lld keep them in `__DATA` | wrong-output (low) | `crates/bald-macho-section-renames/src/lib.rs` `const_data` | `crates/bald-macho-section-renames/tests/audit34_machokinds.rs::got_stays_in_data_when_data_const_is_off_by_default` | failing |
+| A34-MACHOKINDS-04 | Chained fixups always use DYLD_CHAINED_PTR_64_OFFSET (arm64e: ARM64E_USERLAND24) whatever the deployment target; for macOS 11 `-fixup_chains` ld64 and ld64.lld write DYLD_CHAINED_PTR_64 | wrong-output (low) | `crates/bald-macho-chained/src/lib.rs` (fixed pointer format) | `crates/bald/tests/audit34_machokinds.rs::chained_pointer_format_follows_deployment_target` | failing |
+| A34-MACHOKINDS-05 | `-init` is accepted for executables and bundles (LC_ROUTINES_64 written, never run for a main executable); ld64: "-init can only be used with -dynamiclib" | accepts-invalid (low) | `crates/bald-macho-link-image/src/image.rs` `init_address` / arg handling | `crates/bald/tests/audit34_machokinds.rs::init_routine_requires_a_dylib` | failing |
+| A34-MACHOKINDS-06 | `-static` accepts `-rpath` (dropped), `-dyld_env` (writes LC_DYLD_ENVIRONMENT) and `-fixup_chains` (dropped); ld64 rejects each for a static executable | accepts-invalid (low) | `crates/bald-macho-driver-ld64/src/lib.rs` `apply` | `crates/bald/tests/audit34_machokinds.rs::static_executable_rejects_dyld_only_options` | failing |
+| A34-MACHOKINDS-07 | A binary dylib whose LC_BUILD_VERSION minos is newer than the link's minimum gives no warning (ld64.lld: "has version 13.0.0, which is newer than target minimum of 12"; ld64 warns too); objects do warn | missing-diagnostic (low) | `crates/bald-macho-driver-load/src/lib.rs` (dylibs skip the check) | `crates/bald/tests/audit34_machokinds.rs::newer_dylib_deployment_target_warns` | failing |
