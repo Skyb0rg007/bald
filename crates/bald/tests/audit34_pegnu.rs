@@ -714,3 +714,42 @@ fn gnu_output_def_matches_gnu_text() {
          fwd = kernel32.Sleep @4\n"
     );
 }
+
+/// Severity: wrong-output (export table); same root cause as
+/// `gnu_auto_export_uses_gnu_exclusions` (A34-PEGNU-11): GNU ld's
+/// `autofilter_liblist`/`autofilter_objlist` are not LLD's. GNU never
+/// auto-exports from libgcc, libgcc_s, libstdc++ (also `libstdc++.dll.a`),
+/// libmingw32, libmingwex, libg2c, libsupc++, libobjc, libgcj, libmsvcrt,
+/// libmsvcrt-os, libucrt, libucrtbase, libcygwin, or crt0/1/2, dllcrt1/2,
+/// gcrt0/1/2, crtbegin, crtend; it does export from libpthread,
+/// libwinpthread, libunwind, libc++, libc++abi, libucrtapp, libmsys-2.0,
+/// libclang_rt.*, crt1u.o and crt2u.o, which only LLD filters. Repro: one
+/// global per whole-archive library / object, `x86_64-w64-mingw32-ld
+/// -shared` -> GNU exports `libwinpthread.a`'s, `libc++.a`'s and
+/// `crt2u.o`'s symbols and not `libstdc++.dll.a`'s; bald the opposite.
+/// Offending code: EXCLUDED_LIBRARIES / EXCLUDED_OBJECTS in
+/// crates/bald-pe-auto-export (exclusions.tsv), applied to GNU links.
+#[test]
+fn gnu_auto_export_library_filter_is_gnus() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(&t, "x86_64", "k", ".text\n.globl keep\nkeep: ret\n");
+    let mut args = vec!["-shared".to_string(), "-e".into(), "keep".into(), "-o".into(), "x.dll".into(), "k.o".into()];
+    args.push("--whole-archive".into());
+    for (index, library) in ["libwinpthread", "libc++", "libstdc++.dll"].iter().enumerate() {
+        gas(&t, "x86_64", &format!("l{index}"), &format!(".text\n.globl lib{index}\nlib{index}: ret\n"));
+        let archive = format!("{library}.a");
+        let output =
+            Command::new("ar").arg("rc").arg(t.path(&archive)).arg(t.path(&format!("l{index}.o"))).output().unwrap();
+        assert!(output.status.success());
+        args.push(archive);
+    }
+    args.push("--no-whole-archive".into());
+    gas(&t, "x86_64", "crt2u", ".text\n.globl startup\nstartup: ret\n");
+    args.push("crt2u.o".into());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    gnu_link(&t, "x86_64", &args);
+    assert_eq!(Image::read(&t.path("x.dll")).export_names(), ["keep", "lib0", "lib1", "startup"]);
+}
