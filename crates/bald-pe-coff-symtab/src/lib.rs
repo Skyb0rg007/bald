@@ -13,7 +13,7 @@ use bald_coff_types::{
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, OutSec, Placement};
 use bald_pe_write_types::{OutputSectionId, RangeThunk, RelocationSite};
-use bstr::BString;
+use bstr::{BString, ByteSlice};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
@@ -195,14 +195,16 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
 
 // Adjacent names in descending reversed-byte order expose every suffix match.
 fn merge_strings(bytes: &[u8]) -> (Vec<u8>, Vec<u32>) {
-    if bytes.len() == 4 { return (bytes.to_vec(), Vec::new()); }
+    if bytes.len() == 4 {
+        return (bytes.to_vec(), Vec::new());
+    }
     // Table appends one nonempty string per long name, sections before symbols.
     // Reverse once into contiguous comparison keys, preserving each name's ordinal.
     let mut reversed = bytes[4..].to_vec();
     reversed.reverse();
     let mut names = Vec::new();
     let mut end = bytes.len() - 1;
-    for key in reversed[1..].split(|&b| b == 0) {
+    for key in reversed[1..].split_byte(0) {
         let start = end - key.len();
         names.push((key, start as u32, names.len() as u32));
         end = start - 1;
