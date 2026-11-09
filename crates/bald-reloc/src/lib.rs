@@ -769,25 +769,16 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
                 for site in run {
                     let rela = &relas.at(site.relocation().index());
                     let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
-                    if (!TAGGED
-                        || tags
-                            .size(
-                                files,
-                                resolution,
-                                InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())),
-                            )
-                            .is_none())
-                        && relr_word_site(layout.arch, rela.rtype())
-                        && relr_packable(align, offset, layout.word)
-                        && base_relative_site(
-                            obj,
-                            resolution,
-                            (layout.global_flags, Some(&layout.synthetic.iplt)),
-                            InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())),
-                            layout.arch,
-                            (rela.rtype(), rela.r_addend),
-                        )
-                    {
+                    if relr_site::<TAGGED>(
+                        fi,
+                        files,
+                        resolution,
+                        layout,
+                        tags,
+                        (rela.sym(), rela.rtype(), rela.r_addend),
+                        align,
+                        offset,
+                    ) {
                         addrs.push(base + legacy.as_ref().map_or(offset, |array| array.offset(offset)));
                     }
                 }
@@ -796,6 +787,33 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(per_file.concat())
+}
+// Whether one ABS64 site `offset` bytes into an input section aligned to
+// `align` becomes a RELR entry. Tagged globals keep their RELA records.
+#[inline(always)]
+#[expect(clippy::too_many_arguments)]
+fn relr_site<const TAGGED: bool>(
+    fi: usize,
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: RelrLayout<'_, '_>,
+    tags: &bald_aarch64_memtag::relocations::Tags,
+    (sym, rtype, addend): (u32, u32, i64),
+    align: u64,
+    offset: u64,
+) -> bool {
+    let target = InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(sym));
+    (!TAGGED || tags.size(files, resolution, target).is_none())
+        && relr_word_site(layout.arch, rtype)
+        && relr_packable(align, offset, layout.word)
+        && base_relative_site(
+            files[fi],
+            resolution,
+            (layout.global_flags, Some(&layout.synthetic.iplt)),
+            target,
+            layout.arch,
+            (rtype, addend),
+        )
 }
 // A direct scan for objects with few relocation sites per input section.
 fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: bool>(
@@ -823,25 +841,16 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: 
         } else {
             rela.r_offset
         };
-        if (!TAGGED
-            || tags
-                .size(
-                    files,
-                    resolution,
-                    InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())),
-                )
-                .is_none())
-            && relr_word_site(layout.arch, rela.rtype())
-            && relr_packable(align, offset, layout.word)
-            && base_relative_site(
-                obj,
-                resolution,
-                (layout.global_flags, Some(&layout.synthetic.iplt)),
-                InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())),
-                layout.arch,
-                (rela.rtype(), rela.r_addend),
-            )
-        {
+        if relr_site::<TAGGED>(
+            fi,
+            files,
+            resolution,
+            layout,
+            tags,
+            (rela.sym(), rela.rtype(), rela.r_addend),
+            align,
+            offset,
+        ) {
             let offset = if matches!(output.name.as_ref(), b".init_array" | b".fini_array") {
                 bald_layout_placement::legacy::offset(obj, shndx, &output.name, offset)?
             } else {

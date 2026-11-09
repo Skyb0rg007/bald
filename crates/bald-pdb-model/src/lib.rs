@@ -98,6 +98,7 @@ pub struct ImportModule {
     pub characteristics: u32,
 }
 
+#[derive(Default)]
 pub struct Module<'a> {
     pub name: String,
     /// The DBI module and object file names, when not `name` for both: an

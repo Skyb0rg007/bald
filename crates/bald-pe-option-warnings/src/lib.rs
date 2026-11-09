@@ -21,7 +21,8 @@ pub fn collect(objects: &[CoffObject<'_>], pe: &PeArgs, ld_lld: bool, warnings: 
                 break;
             };
             let name = &rest[..end];
-            if !matches!(name, "_PDB" | "_EXT") {
+            // lld-link compares the variable names case-insensitively.
+            if !name.eq_ignore_ascii_case("_PDB") && !name.eq_ignore_ascii_case("_EXT") {
                 warnings.push(format!("only %_PDB% and %_EXT% supported in /pdbaltpath:, keeping %{name}% as literal"));
             }
             rest = &rest[end + 1..];
