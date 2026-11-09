@@ -6,7 +6,7 @@
 //! linkers' output for the same inputs.
 #![cfg(target_os = "linux")]
 
-use bald_test_support_pe::pe::{P, has, tools};
+use bald_test_support_pe::pe::{has, tools, P};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -157,15 +157,15 @@ impl Image {
         let end = self.bytes[at..].iter().position(|&byte| byte == 0).unwrap();
         String::from_utf8_lossy(&self.bytes[at..at + end]).into_owned()
     }
-    /// The import descriptors: (descriptor RVA, DLL name RVA, DLL name,
-    /// ILT RVA, IAT RVA, [(hint/name RVA, symbol)]).
+    /// The import descriptors, with each lookup-table entry's hint/name RVA
+    /// and symbol.
     fn imports(&self) -> Vec<Import> {
         let (mut at, _) = self.directory(1);
         let width = if self.wide { 8 } else { 4 };
         let mut imports = Vec::new();
         loop {
-            let (ilt, name, iat) = (self.u32(at), self.u32(at + 12), self.u32(at + 16));
-            if ilt == 0 && name == 0 && iat == 0 {
+            let (ilt, name) = (self.u32(at), self.u32(at + 12));
+            if ilt == 0 && name == 0 {
                 return imports;
             }
             let mut entries = Vec::new();
@@ -179,7 +179,7 @@ impl Image {
                 entries.push((rva, self.cstr(rva + 2)));
                 slot += width;
             }
-            imports.push(Import { descriptor: at, name_rva: name, dll: self.cstr(name), ilt, iat, entries });
+            imports.push(Import { descriptor: at, name_rva: name, dll: self.cstr(name), ilt, entries });
             at += 20;
         }
     }
@@ -191,7 +191,6 @@ struct Import {
     name_rva: u32,
     dll: String,
     ilt: u32,
-    iat: u32,
     entries: Vec<(u32, String)>,
 }
 
@@ -355,4 +354,331 @@ fn gnu_pe_import_directory_spans_idata() {
     let image = Image::read(&t.path("s.exe"));
     let idata = image.section(".idata").expect("GNU always emits the terminator in .idata");
     assert_eq!((idata.vsize, image.directory(1)), (0x18, (idata.rva, 0x18)));
+}
+
+impl Image {
+    /// The export name table, in table order.
+    fn export_names(&self) -> Vec<String> {
+        let (at, _) = self.directory(0);
+        if at == 0 {
+            return Vec::new();
+        }
+        let (count, names) = (self.u32(at + 24), self.u32(at + 32));
+        (0..count).map(|index| self.cstr(self.u32(names + 4 * index))).collect()
+    }
+}
+
+/// The external symbols an archive's members define, per `nm`.
+fn archive_symbols(arch: &str, archive: &Path) -> Vec<String> {
+    let output = Command::new(format!("{arch}-w64-mingw32-nm")).arg(archive).output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            (fields.len() == 3 && fields[1].chars().all(|c| c.is_ascii_uppercase())).then(|| fields[2].to_string())
+        })
+        .collect()
+}
+
+/// Severity: wrong-output (import order). GNU ld turns each short-import
+/// member (llvm-dlltool, lib.exe) into a full import object and places it
+/// with `SORT(*)(.idata$N)`: by archive name, then member name, and every
+/// short member of one archive has the same name (the DLL's), so the
+/// lookup table keeps archive (load) order. Only LLD sorts a DLL's imports
+/// by symbol name. Repro: `llvm-dlltool -m i386:x86-64` for alpha.dll
+/// exporting zeta, beta, mid (archive order), object calling mid, beta,
+/// zeta through `__imp_`, `x86_64-w64-mingw32-ld -lalpha` -> GNU ILT/IAT
+/// order zeta, beta, mid; ld.lld 23: beta, mid, zeta; bald GNU: beta, mid,
+/// zeta. Offending code: `group` in crates/bald-pe-import/src/lib.rs sorts
+/// every DLL's imports by symbol whatever the personality.
+#[test]
+fn gnu_short_imports_keep_archive_order() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    let Some(lib) = t.import_lib("alpha", &["zeta", "beta", "mid"]) else {
+        return;
+    };
+    gas(
+        &t,
+        "x86_64",
+        "m",
+        ".text\n.globl start\nstart:\n call *__imp_mid(%rip)\n call *__imp_beta(%rip)\n call *__imp_zeta(%rip)\n ret\n",
+    );
+    gnu_link(&t, "x86_64", &["-e", "start", "-o", "a.exe", "m.o", lib.to_str().unwrap()]);
+    let imports = Image::read(&t.path("a.exe")).imports();
+    let names: Vec<_> = imports[0].entries.iter().map(|entry| entry.1.as_str()).collect();
+    assert_eq!(names, ["zeta", "beta", "mid"]);
+}
+
+/// Severity: wrong-output (layout). LLD's MinGW mode always creates the
+/// `__CTOR_LIST__`/`__DTOR_LIST__` sentinel tables in `.rdata`
+/// (`Writer::insertCtorDtorSymbols`, ld.lld 18 and 23 alike), referenced or
+/// not. Repro: `.text; start: ret`, `ld.lld -m i386pep -e start` -> LLD 23:
+/// `.rdata` 0x20 bytes, `-1, 0, -1, 0`; bald: a 1-byte `.rdata` and no
+/// lists (only a referenced list is synthesized). Offending code:
+/// `ctor_needed`/`dtor_needed` in crates/bald-pe-write-symbols/src/symbols.rs.
+#[test]
+fn ld_lld_mingw_always_emits_constructor_lists() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(&t, "x86_64", "s", ".text\n.globl start\nstart: ret\n");
+    ld_lld(&t, &["-e", "start", "-o", "s.exe", "s.o"]);
+    let image = Image::read(&t.path("s.exe"));
+    let rdata = image.section(".rdata").unwrap();
+    assert_eq!(rdata.vsize, 0x20, "the two sentinel lists");
+    assert_eq!((image.word(rdata.rva), image.word(rdata.rva + 0x10)), (u64::MAX, u64::MAX));
+}
+
+/// Severity: wrong-output (layout). LLD's `PseudoRelocTableChunk` is
+/// empty when no runtime pseudo-relocation is needed, so
+/// `__RUNTIME_PSEUDO_RELOC_LIST__`, its `_END__` and the following
+/// `__CTOR_LIST__` share one address. Repro: `.data` holding
+/// `.quad __RUNTIME_PSEUDO_RELOC_LIST__, __RUNTIME_PSEUDO_RELOC_LIST_END__,
+/// __CTOR_LIST__`, `ld.lld -m i386pep` -> LLD 23: all three 0x140002000;
+/// bald: the list is a reserved 1-byte chunk, so `__CTOR_LIST__` is 8
+/// bytes later. Offending code: `reserve` in
+/// crates/bald-pe-image-relocations/src/pseudo_reloc.rs reserves
+/// `u64::from(!opts.gnu_ld)` bytes for non-GNU MinGW links.
+#[test]
+fn ld_lld_mingw_empty_pseudo_reloc_list_takes_no_space() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(
+        &t,
+        "x86_64",
+        "r",
+        ".text\n.globl start\nstart: ret\n.data\n.quad __RUNTIME_PSEUDO_RELOC_LIST__\n\
+         .quad __RUNTIME_PSEUDO_RELOC_LIST_END__\n.quad __CTOR_LIST__\n",
+    );
+    ld_lld(&t, &["-e", "start", "-o", "r.exe", "r.o"]);
+    let image = Image::read(&t.path("r.exe"));
+    let data = image.section(".data").unwrap().rva;
+    let values = [image.word(data), image.word(data + 8), image.word(data + 16)];
+    assert_eq!(values, [values[0]; 3], "list start, list end, __CTOR_LIST__: {values:x?}");
+}
+
+/// Severity: wrong-output (link failure with GNU ld). GNU ld's
+/// `--out-implib` (`pe-dll.c` `make_one`) gives every DATA export an
+/// `__nm_<name>` symbol on its `.idata$6`, which GNU's v1 auto-import
+/// (`--enable-runtime-pseudo-reloc-v1`, `make_import_fixup_entry`) looks
+/// up. Repro: i686 `d.dll` exporting `int var` (auto-exported data),
+/// `--out-implib libd.a` -> GNU members define `__imp__var` and
+/// `__nm__var`; bald's define only `__imp__var`, and `i686-w64-mingw32-gcc
+/// main.o -L. -ld -Wl,--enable-runtime-pseudo-reloc-v1` then fails with
+/// "undefined reference to `var'" against bald's library (links and runs
+/// against GNU's). Offending code: the GNU-style member writer in
+/// crates/bald-pe-implib/src/compat.rs.
+#[test]
+fn gnu_out_implib_names_data_exports_for_auto_import() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(
+        &t,
+        "i686",
+        "d",
+        ".text\n.globl _f\n.def _f; .scl 2; .type 32; .endef\n_f: ret\n.data\n.globl _var\n_var: .long 42\n",
+    );
+    gnu_link(&t, "i686", &["-shared", "-e", "_f", "-o", "d.dll", "d.o", "--out-implib", "libd.a"]);
+    let symbols = archive_symbols("i686", &t.path("libd.a"));
+    assert!(symbols.iter().any(|symbol| symbol == "__imp__var"), "{symbols:?}");
+    assert!(symbols.iter().any(|symbol| symbol == "__nm__var"), "GNU's auto-import name symbol: {symbols:?}");
+}
+
+/// Severity: wrong-output (missing import, runtime failure). GNU ld names
+/// an `--out-implib` library's descriptor and DLL-name symbols after the
+/// whole DLL file name (`pe-dll.c`: `dll_symname`, every non-alphanumeric
+/// byte `_`): `_head_x_dll`/`x_dll_iname` for x.dll, `_head_x_ocx` for
+/// x.ocx, with the target's underscore on i386 (`__head_d_dll`,
+/// `_d_dll_iname`). Bald uses the stem only (`_head_x_iname`, `x_iname`,
+/// no i386 underscore), so libraries for two DLLs with one stem define the
+/// same symbols and the second DLL's imports silently vanish. Repro:
+/// `-shared a.o -o x.dll --out-implib libxa.a`, `-shared b.o -o x.ocx
+/// --out-implib libxb.a`, then an exe calling `*__imp_fa` and `*__imp_fb`
+/// with `-lxa -lxb`: with GNU's libraries both GNU ld and bald import fa
+/// from x.dll and fb from x.ocx; with bald's, both linkers write one
+/// descriptor (x.dll, fa only) and fb is not imported at all. Offending
+/// code: `members`/`descriptor_name` in crates/bald-pe-implib/src/descriptor.rs.
+#[test]
+fn gnu_out_implib_symbols_name_the_whole_dll() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(&t, "x86_64", "a", ".text\n.globl fa\nfa: ret\n");
+    gas(&t, "x86_64", "b", ".text\n.globl fb\nfb: ret\n");
+    gas(&t, "x86_64", "m", ".text\n.globl start\nstart: call *__imp_fa(%rip)\n call *__imp_fb(%rip)\n ret\n");
+    gnu_link(&t, "x86_64", &["-shared", "-o", "x.dll", "a.o", "--out-implib", "libxa.a"]);
+    gnu_link(&t, "x86_64", &["-shared", "-o", "x.ocx", "b.o", "--out-implib", "libxb.a"]);
+    gnu_link(&t, "x86_64", &["-e", "start", "-o", "m.exe", "m.o", "-L.", "-lxa", "-lxb"]);
+    let imports = Image::read(&t.path("m.exe")).imports();
+    let found: Vec<_> = imports
+        .iter()
+        .map(|import| (import.dll.as_str(), import.entries.iter().map(|e| e.1.as_str()).collect::<Vec<_>>()))
+        .collect();
+    assert_eq!(found, [("x.dll", vec!["fa"]), ("x.ocx", vec!["fb"])]);
+    let symbols = archive_symbols("x86_64", &t.path("libxa.a"));
+    assert!(symbols.iter().any(|symbol| symbol == "_head_x_dll"), "{symbols:?}");
+}
+
+/// Severity: wrong-output (export table). GNU ld's automatic export filter
+/// (`pe-dll.c` `auto_export`) is not LLD's: it compares names after
+/// dropping i386's leading underscore, its i386 entry-point list is
+/// `DllMain@12`, `DllEntryPoint@0`, `DllMainCRTStartup@12`, ..., and it
+/// also drops `cygwin_crt0`, `cygwin_premain0..3` (and on i386
+/// `cygwin_attach_dll`), the `_IMPORT_DESCRIPTOR_` prefix and
+/// `_NULL_IMPORT_DESCRIPTOR`. Repro (one `ret`, all names global):
+/// i686 `_DllMain@12 _DllEntryPoint@12 __nm_x _.weak.foo _cygwin_crt0
+/// _cygwin_attach_dll _cygwin_premain0 _keep`, `-shared -e _DllMain@12` ->
+/// GNU exports `DllEntryPoint@12 _nm_x keep`; bald `.weak.foo
+/// cygwin_attach_dll cygwin_crt0 cygwin_premain0 keep`. x86-64 `DllMain
+/// DllEntryPoint _IMPORT_DESCRIPTOR_x _NULL_IMPORT_DESCRIPTOR cygwin_crt0
+/// cygwin_attach_dll cygwin_premain0 keep` -> GNU `cygwin_attach_dll keep`;
+/// bald also `_IMPORT_DESCRIPTOR_x _NULL_IMPORT_DESCRIPTOR cygwin_crt0
+/// cygwin_premain0`. Offending code: crates/bald-pe-auto-export (LLD's
+/// `AutoExporter` lists in exclusions.tsv / `default_allows_for`, used for
+/// GNU links too).
+#[test]
+fn gnu_auto_export_uses_gnu_exclusions() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(
+        &t,
+        "i686",
+        "x32",
+        ".text\n.globl _DllMain@12, _DllEntryPoint@12, __nm_x, _.weak.foo, _cygwin_crt0, _cygwin_attach_dll, \
+         _cygwin_premain0, _keep\n_DllMain@12: _DllEntryPoint@12: __nm_x: _.weak.foo: _cygwin_crt0: \
+         _cygwin_attach_dll: _cygwin_premain0: _keep: ret\n",
+    );
+    gnu_link(&t, "i686", &["-shared", "-e", "_DllMain@12", "-o", "x32.dll", "x32.o"]);
+    assert_eq!(Image::read(&t.path("x32.dll")).export_names(), ["DllEntryPoint@12", "_nm_x", "keep"]);
+    gas(
+        &t,
+        "x86_64",
+        "x64",
+        ".text\n.globl DllMain, DllEntryPoint, _IMPORT_DESCRIPTOR_x, _NULL_IMPORT_DESCRIPTOR, cygwin_crt0, \
+         cygwin_attach_dll, cygwin_premain0, keep\nDllMain: DllEntryPoint: _IMPORT_DESCRIPTOR_x: \
+         _NULL_IMPORT_DESCRIPTOR: cygwin_crt0: cygwin_attach_dll: cygwin_premain0: keep: ret\n",
+    );
+    gnu_link(&t, "x86_64", &["-shared", "-e", "DllMain", "-o", "x64.dll", "x64.o"]);
+    assert_eq!(Image::read(&t.path("x64.dll")).export_names(), ["cygwin_attach_dll", "keep"]);
+}
+
+/// Severity: wrong-output (layout of the CRT tables). GNU ld's default
+/// script fills `.CRT` with `SORT(.CRT$XC*)`, `SORT(.CRT$XI*)`,
+/// `SORT(.CRT$XL*)`, `SORT(.CRT$XP*)`, `SORT(.CRT$XT*)` in that order; any
+/// other `.CRT$` input (mingw-w64's `tlssup.o` has `.CRT$XDA`/`$XDZ`) goes
+/// after them, sorted by name. Repro: sections .CRT$XTA XDZ XPA XLA XIA XCA
+/// XDA XAB XZZ holding 1..9 -> GNU `.CRT` 6 5 4 3 1 8 7 2 9; bald sorts all
+/// of them by name: 8 6 7 2 5 4 3 1 9 (and with the CRT, `__xd_a` lands
+/// between XC and XI, moving the TLS callback array). Offending code: the
+/// GNU `.CRT` grouping in crates/bald-pe-section-discovery /
+/// crates/bald-pe-section-order (plain `$` name sort).
+#[test]
+fn gnu_pe_crt_groups_follow_the_default_script() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    let mut source = String::from(".text\n.globl start\nstart: ret\n");
+    for (value, suffix) in ["XTA", "XDZ", "XPA", "XLA", "XIA", "XCA", "XDA", "XAB", "XZZ"].iter().enumerate() {
+        source.push_str(&format!(".section .CRT${suffix},\"dw\"\n.quad {}\n", value + 1));
+    }
+    gas(&t, "x86_64", "c", &source);
+    gnu_link(&t, "x86_64", &["-e", "start", "-o", "c.exe", "c.o"]);
+    let image = Image::read(&t.path("c.exe"));
+    let crt = image.section(".CRT").unwrap().rva;
+    let values: Vec<_> = (0..9).map(|index| image.word(crt + 8 * index)).collect();
+    assert_eq!(values, [6, 5, 4, 3, 1, 8, 7, 2, 9]);
+}
+
+/// Severity: wrong-output (TLS directory bytes). GNU ld leaves the TLS
+/// directory `_tls_used` as its object defines it (mingw-w64's tlssup.c:
+/// Characteristics 0); only LLD (`Writer::fixTlsAlignment`) writes the
+/// `.tls` alignment into Characteristics. Repro: `.tls` aligned 16 and an
+/// all-zero 40-byte `_tls_used` in `.rdata` -> GNU Characteristics 0x0;
+/// bald 0x500000 (IMAGE_SCN_ALIGN_16BYTES); with the real CRT (`gcc
+/// tls.c`) GNU 0 and bald 0x400000 (x86-64) / 0x300000 (i686). Offending
+/// code: `tls` in crates/bald-pe-image-metadata/src/metadata.rs calls
+/// `set_tls_alignment` for every personality (from
+/// crates/bald-pe-write-link/src/lib.rs).
+#[test]
+fn gnu_pe_tls_directory_characteristics_are_left_alone() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(
+        &t,
+        "x86_64",
+        "tls",
+        ".text\n.globl start\nstart: ret\n.section .tls,\"dw\"\n.p2align 4\n.quad 1\n.section .rdata,\"dr\"\n\
+         .globl _tls_used\n_tls_used: .quad 0,0,0,0\n.long 0,0\n",
+    );
+    gnu_link(&t, "x86_64", &["-e", "start", "-o", "t.exe", "tls.o"]);
+    let image = Image::read(&t.path("t.exe"));
+    let (directory, size) = image.directory(9);
+    assert_eq!(size, 0x28);
+    assert_eq!(image.u32(directory + 36), 0, "TLS Characteristics");
+}
+
+/// Severity: wrong-output (dead code). GNU ld's i386pe emulation
+/// (`ld/emultempl/pe.em`) excludes an import-library member's jump stub
+/// (`.text`) when nothing references the stub symbol, only its `__imp_`
+/// slot; i386pep keeps them. GCC calls Win32 APIs through `__imp__`, so a
+/// MinGW i686 program carries one stub per kernel32 import with bald.
+/// Repro: i686 dlltool library for z.dll exporting `zz@4`, object `call
+/// *__imp__zz@4` -> GNU: the member's `.text` is listed under "Discarded
+/// input sections" and the image's `.text` holds no `jmp *[__imp__zz@4]`
+/// (`ff 25`); bald keeps the 8-byte `_zz@4` stub. Offending code: GNU-mode
+/// import member placement keeps every member section
+/// (crates/bald-pe-section-discovery / bald-pe-section-gc have no i386pe
+/// stub rule).
+#[test]
+fn gnu_i386pe_drops_unreferenced_import_stubs() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    dlltool(&t, "i686", "z", &["zz@4"]);
+    gas(&t, "i686", "a", ".text\n.globl _start\n_start: call *__imp__zz@4\n ret\n");
+    gnu_link(&t, "i686", &["-e", "_start", "-o", "a.exe", "a.o", "-L.", "-lz"]);
+    let image = Image::read(&t.path("a.exe"));
+    let text = image.section(".text").unwrap();
+    let code = &image.bytes[text.raw as usize..(text.raw + text.vsize) as usize];
+    assert!(!code.windows(2).any(|pair| pair == [0xff, 0x25]), "no `_zz@4` jump stub in .text: {code:02x?}");
+}
+
+/// Severity: wrong-output (invalid command accepted). GNU ld's two PE
+/// emulations take different options: `--high-entropy-va` (and its
+/// `--disable-` form) exist only in i386pep (`pep.em`), and
+/// `--large-address-aware` / `--disable-large-address-aware` only in
+/// i386pe (`pe.em`); each rejects the other's ("unrecognized option").
+/// Repro: `i686-w64-mingw32-ld --high-entropy-va a.o` and
+/// `x86_64-w64-mingw32-ld --large-address-aware a.o` -> GNU errors; bald
+/// links (silently ignoring `--high-entropy-va` on i386). Offending code:
+/// crates/bald-args-pe-gnu (one union of `pe.em` and `pep.em` long options
+/// for both emulations; `header_switch`).
+#[test]
+fn gnu_pe_emulations_reject_each_others_options() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(&t, "i686", "a32", ".text\n.globl _start\n_start: ret\n");
+    gas(&t, "x86_64", "a64", ".text\n.globl start\nstart: ret\n");
+    let output = gnu_ld(&t, "i686", &["-e", "_start", "--high-entropy-va", "-o", "a32.exe", "a32.o"]);
+    assert!(!output.status.success(), "i386pe has no --high-entropy-va");
+    let output = gnu_ld(&t, "x86_64", &["-e", "start", "--large-address-aware", "-o", "a64.exe", "a64.o"]);
+    assert!(!output.status.success(), "i386pep has no --large-address-aware");
 }
