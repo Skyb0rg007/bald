@@ -183,3 +183,64 @@ fn lld_shared_link_warns_about_a_missing_script_entry() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Severity: wrong-output (low; `.symtab` of the `-r` output, and `.dynsym`
+/// of a shared library linked from it).
+///
+/// Reference: GNU ld 2.44 (`plugin.c` `get_symbols`: `is_visible_from_outside`
+/// is true for `bfd_link_relocatable`, so an IR definition no native input
+/// references gets `LDPR_PREVAILING_DEF_IRONLY_EXP`) lets LLVMgold drop an
+/// omittable `linkonce_odr` copy from a partial link's symbol table: for
+/// `inline __attribute__((noinline)) int ilf(int)` used by `keep()`,
+/// `clang++ -flto -r t.o` with GNU ld 2.44 writes `_Z3ilfi` LOCAL (`t`;
+/// LLVMgold's resolution file shows `-r=t.o,_Z3ilfi,p`) and `_Z4keepi`
+/// GLOBAL.
+///
+/// bald's GNU personality answers `LDPR_PREVAILING_DEF` for every prevailing
+/// IR definition of a relocatable link (`preserve_all`), as ld.lld does
+/// (`px`), so `_Z3ilfi` stays a WEAK global. In the option matrix
+/// (`-r` then `-shared` with clang ThinLTO) this exports libstdc++'s
+/// `std::operator+<char>` instantiation from the final library, where GNU ld
+/// 2.44 exports none.
+///
+/// Repro: `clang++ -O2 -fPIC -flto -c t.cc`; `clang++ -flto -r -nostdlib t.o
+/// -o tr.o --ld-path=<ld>`; `nm tr.o`.
+///
+/// Offending code: crates/bald-lto-resolution/src/lib.rs `resolve_one`
+/// (`options.preserve_all` gives `LDPR_PREVAILING_DEF` in GNU mode too;
+/// set from crates/bald-link-lto/src/lib.rs `preserve_all:
+/// options.plugin.kind.is_relocatable()`).
+#[test]
+fn gnu_partial_lto_link_lets_llvm_localize_an_omittable_inline_copy() {
+    let dir = scratch("partial-lto-inline");
+    std::fs::write(
+        dir.join("t.cc"),
+        "inline __attribute__((noinline)) int ilf(int x) { return x * 3 + 1; }\nint keep(int x) { return ilf(x); }\n",
+    )
+    .unwrap();
+    let compiled = Command::new("clang++")
+        .args(["-O2", "-fPIC", "-flto", "-c", "t.cc", "-o", "t.o"])
+        .current_dir(&dir)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !compiled {
+        eprintln!("skipping: clang -flto / LLVMgold unavailable");
+        return;
+    }
+    let ld = driver(&dir, "ld");
+    let out = Command::new("clang++")
+        .args(["-flto", "-r", "-nostdlib", "t.o", "-o", "tr.o"])
+        .arg(format!("--ld-path={}", ld.display()))
+        .env("BALD_CACHE", "0")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "bald -r: {}", String::from_utf8_lossy(&out.stderr));
+    let nm = Command::new("nm").arg("tr.o").current_dir(&dir).output().unwrap();
+    let nm = String::from_utf8_lossy(&nm.stdout).into_owned();
+    let binding =
+        |name: &str| nm.lines().find(|line| line.ends_with(name)).and_then(|line| line.split_whitespace().nth(1));
+    assert_eq!(binding(" _Z4keepi"), Some("T"), "{nm}");
+    assert_eq!(binding(" _Z3ilfi"), Some("t"), "GNU ld 2.44 lets LLVMgold localize the inline copy:\n{nm}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
