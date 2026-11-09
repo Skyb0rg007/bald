@@ -421,3 +421,66 @@ fn a34_elfin_09_gnu_excluded_section_reference_names_the_section_symbol() {
         "{stderr}"
     );
 }
+
+/// The first instruction bytes at `_start` (`objdump -d` hex column).
+fn start_bytes(image: &Path, count: usize) -> Vec<String> {
+    let out = Command::new("objdump").arg("-d").arg(image).output().unwrap();
+    assert!(out.status.success(), "objdump: {}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let body = text.split("<_start>:\n").nth(1).expect("no _start");
+    body.lines().take(count).map(|line| line.split('\t').nth(1).unwrap_or("").trim().to_string()).collect()
+}
+
+const ABSOLUTES: &str = ".globl ab\nab = 0x1234\n.globl ahid\n.hidden ahid\nahid = 0x99\n";
+const ABS_LOADS: &str = ".text\n.globl _start\n_start: movq ab@GOTPCREL(%rip), %rcx\nmovq ahid@GOTPCREL(%rip), %rcx\n";
+
+/// Severity: wrong-output (instruction bytes and GOT differ from LLD).
+/// Reference: LLD 23 relaxes `R_X86_64_[REX_]GOTPCRELX` only for a
+/// non-preemptible symbol whose value is not absolute (`isAbsoluteValue`
+/// excluded in `RelocationScanner::process`), so even a non-PIE keeps
+/// `mov ab@GOTPCREL(%rip), %rcx` (48 8b 0d ..) and `add ..(%rip)` loading
+/// the GOT for `ab = 0x1234` (LLD 18 the same). The immediate rewrite
+/// (`mov $0x1234`) is GNU ld's.
+/// Repro: `ab`/`ahid` absolute (SHN_ABS) in another object; `_start` loads
+/// them through GOTPCRELX; `ld.lld a.o abs.o`. bald: `48 c7 c1 34 12 00 00`.
+/// Offending function: crates/bald-x86-got-relax/src/lib.rs `gotpcrel_reach`
+/// (`imm && (absolute || !pc)` regardless of personality) and its callers.
+#[test]
+fn a34_elfin_10_lld_keeps_got_loads_of_absolute_symbols() {
+    let t = scratch("10");
+    gas(&t, &["-mrelax-relocations=yes"], "a", &format!("{ABS_LOADS}addq ahid@GOTPCREL(%rip), %rcx\n"));
+    gas(&t, &[], "abs", ABSOLUTES);
+    linked(&t, "ld.lld", &["a.o", "abs.o", "-o", "a.out"]);
+    let bytes = start_bytes(&t.join("a.out"), 3);
+    let opcodes: Vec<&str> = bytes.iter().map(|b| &b[..b.len().min(5)]).collect();
+    assert_eq!(opcodes, ["48 8b", "48 8b", "48 03"], "{bytes:?}");
+}
+
+/// Severity: wrong-output (GOT load where GNU ld writes the constant).
+/// Reference: GNU ld (`elf_x86_64_convert_load_reloc`, 2.42 and 2.44)
+/// rewrites a GOTPCRELX `mov` of a non-preemptible absolute symbol to
+/// `mov $imm32, %reg` in PIE and shared outputs too, since its value is a
+/// link-time constant: `-pie` gives `mov $0x1234,%rcx` and `mov $0x99,%rcx`,
+/// `-shared` `mov $0x99,%rcx` for the hidden `ahid` (`ab` stays a GOT load,
+/// being preemptible there).
+/// (GNU 2.44 asserts in elflink.c on an `add` of `ahid@GOTPCREL` in
+/// `-shared`, so only `mov` is used.)
+/// Repro: as A34-ELFIN-10 without the `add`; `ld -pie` and `ld -shared`. bald keeps
+/// `48 8b 0d` GOT loads for both.
+/// Offending function: crates/bald-x86-got-relax/src/lib.rs `gotpcrel_reach`
+/// (`imm` requires `!pic`) and the GOT-slot decision built on it.
+#[test]
+fn a34_elfin_11_gnu_pic_absolute_got_load_becomes_immediate() {
+    let t = scratch("11");
+    gas(&t, &["-mrelax-relocations=yes"], "a", ABS_LOADS);
+    gas(&t, &[], "abs", ABSOLUTES);
+    linked(&t, "ld", &["-pie", "a.o", "abs.o", "-o", "a.pie"]);
+    linked(&t, "ld", &["-shared", "a.o", "abs.o", "-o", "a.so"]);
+    let pie = start_bytes(&t.join("a.pie"), 2);
+    let so = start_bytes(&t.join("a.so"), 2);
+    assert_eq!(
+        [pie[0].as_str(), pie[1].as_str(), &so[1][..8]],
+        ["48 c7 c1 34 12 00 00", "48 c7 c1 99 00 00 00", "48 c7 c1"],
+        "pie {pie:?} so {so:?}"
+    );
+}
