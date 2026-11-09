@@ -65,9 +65,7 @@ percentage gate is enabled while the existing findings are being assessed.
 
 All 121 findings from the initial exact scan have been reviewed: 103 were
 refactored and 18 were retained with specific reasons. The final exact scan
-reports those 18 retained matches. See the [review record](duplicate-code-exact-review.md)
-and its [per-finding audit](duplicate-code-exact-review.json) for the decisions,
-original locations and implementation commits.
+reports those 18 retained matches.
 
 ## Near-match review
 
@@ -76,6 +74,4 @@ All **813 pairs** in the resumed near baseline have decisions: **39 refactored**
 integrated scan reports 718 candidates; overlapping windows, explicit ABI data
 and independent test oracles account for intentional retained matches.
 
-See the [near-review record](duplicate-code-near-review.md) and
-[per-finding ledger](duplicate-code-near-review.json) for implementation commits,
-retained reasons and validation. Scan thresholds and exclusions are unchanged.
+Scan thresholds and exclusions are unchanged.
