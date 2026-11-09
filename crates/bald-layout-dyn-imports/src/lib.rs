@@ -164,6 +164,17 @@ pub fn classify(
                     | Definition::DiscardedCommon { .. } => return Ok(Outcome::Skip),
                 },
             };
+            if !policy.lld
+                && is_import
+                && symbol_type == STT_NOTYPE
+                && size == 0
+                && let Some(diagnostics) = policy.diagnostics
+            {
+                diagnostics.warn(format_args!(
+                    "type and size of dynamic symbol `{}' are not defined",
+                    String::from_utf8_lossy(global.name)
+                ));
+            }
             if canonical_function_word && is_import && symbol_type == STT_FUNC && flags.abs_ref() {
                 flags.set(RefFlags::DIRECT);
             }
