@@ -7,7 +7,7 @@ use bald_args_elf::ElfArgs;
 use bald_args_state::ElfDynamicState;
 use bald_args_values::DefsymRhs;
 use bald_input_script::{CliScriptEvent, ImplicitScript};
-use bald_script_expr::{Assign, AssignId, Expr};
+use bald_script_expr::{Assign, AssignId, DataCommandId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 
 /// Counts used by the existing direct-script definition finalization.
@@ -493,6 +493,7 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
     }
     let mut next = 0;
     let mut flags = Vec::new();
+    let mut next_data = 0;
     let mut renumber_input = |input: &mut bald_script_sections::InputSpec| {
         input.rank = bald_script_sections::InputSpecId::from_usize_unchecked(flags.len());
         flags.push((input.keep, input.sort, input.file_sort));
@@ -510,6 +511,9 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
                         renumber(assign);
                     } else if let SecCommand::Input(input) = command {
                         renumber_input(input);
+                    } else if let SecCommand::Data(data) = command {
+                        data.id = DataCommandId::from_u32(next_data);
+                        next_data += 1;
                     }
                 }
             }

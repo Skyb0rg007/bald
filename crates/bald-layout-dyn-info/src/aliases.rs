@@ -50,7 +50,7 @@ pub(super) fn build_copy_aliases<'link>(
     type AliasRecord<'link> = (&'link [u8], &'link DsoSym<'link>, Option<Option<GlobalId>>);
     #[derive(Default)]
     struct AddressAliases<'link> {
-        copied_names: Vec<(&'link [u8], Option<&'link [u8]>)>,
+        copied_names: Vec<(&'link [u8], Option<&'link [u8]>, &'link DsoSym<'link>)>,
         records: Vec<AliasRecord<'link>>,
         led: bool,
         strong: bool,
@@ -95,7 +95,7 @@ pub(super) fn build_copy_aliases<'link>(
         let address = by_dso.entry(dso).or_default().entry(original.value).or_default();
         address.strong |= !original.weak;
         address.weak |= original.weak;
-        address.copied_names.push((split_symver(global.name).0, original.version));
+        address.copied_names.push((split_symver(global.name).0, original.version, original));
         if !address.led && !policy.displaced.contains(&copy.global) {
             address.led = true;
             sources.push((copy_index, dso, global.name, original.value));
@@ -114,6 +114,7 @@ pub(super) fn build_copy_aliases<'link>(
                     && !policy.allow_protected
                     && !symbol.weak
                     && aliases.weak
+                    && aliases.copied_names.iter().any(|&(_, _, copied)| copied.weak && copied.same_location(*symbol))
                     && aliases.strong_alias.is_none_or(|(_, previous)| {
                         (symbol.size, source.definition_index(symbol))
                             >= (previous.size, source.definition_index(previous))
@@ -125,7 +126,7 @@ pub(super) fn build_copy_aliases<'link>(
                     && !aliases
                         .copied_names
                         .iter()
-                        .any(|&(copied, version)| copied == name && (!policy.lld || version == symbol.version))
+                        .any(|&(copied, version, _)| copied == name && (!policy.lld || version == symbol.version))
                 {
                     aliases.records.push((name, symbol, policy.dso_name_globals.get(offset + ordinal).copied()));
                 }

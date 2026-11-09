@@ -164,29 +164,25 @@ fn check_assertions(failures: &[Vec<u8>]) -> Result<()> {
     }
 }
 fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
-    let discards = |name: &[u8]| sc.claim_linker_made(name) == Some(bald_script_sections::Place::Discard);
-    let dynamic = !discards(b".dynsym") || !discards(b".dynstr");
+    let dynstr = !sc.lld && sc.claim_linker_made(b".dynstr") != Some(bald_script_sections::Place::Discard);
+    let required_table = |section: &&OutputSection| {
+        !sc.lld
+            && section.backend_metadata.produced()
+            && (dynstr && matches!(section.name.as_ref(), b".dynsym" | b".hash" | b".gnu.hash")
+                || matches!(section.name.as_ref(), b".gnu.version" | b".gnu.version_d" | b".gnu.version_r"))
+    };
     let discarded = |o: &&OutputSection| {
-        (matches!(o.name.as_ref(), b".plt" | b".iplt" | b".glink" | b".text.iplt")
-            || !sc.lld
-                && (o.name.as_ref() == b".got.plt"
-                    || dynamic
-                        && matches!(
-                            o.name.as_ref(),
-                            b".dynsym"
-                                | b".dynstr"
-                                | b".hash"
-                                | b".gnu.hash"
-                                | b".gnu.version"
-                                | b".gnu.version_r"
-                                | b".gnu.version_d"
-                        )))
-            && (o.size > 0
-                || o.backend_metadata.produced() && !o.backend_metadata.empty_payload()
-                || !sc.lld && dynamic && o.name.as_ref() == b".dynsym")
-            && discards(&o.name)
+        (required_table(o)
+            || o.size > 0
+                && (matches!(o.name.as_ref(), b".plt" | b".iplt" | b".glink" | b".text.iplt")
+                    || !sc.lld && o.name.as_ref() == b".got.plt"))
+            && sc.claim_linker_made(&o.name) == Some(bald_script_sections::Place::Discard)
     };
     match outsecs.iter().find(discarded) {
+        Some(section) if required_table(&section) => Err(bald_error::invalid_invocation(format!(
+            "could not find section {}",
+            String::from_utf8_lossy(&section.name)
+        ))),
         Some(o) => Err(bald_error::invalid_invocation(format!(
             "discarded output section: `{}'",
             String::from_utf8_lossy(&o.name)

@@ -22,7 +22,7 @@ fn files(args: &Args<'_>) -> Vec<String> {
         .iter()
         .filter_map(|input| match &input.kind {
             InputKind::File(path) => Some(path.to_string()),
-            _ => None,
+            InputKind::NativeFile(_) | InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => None,
         })
         .collect()
 }

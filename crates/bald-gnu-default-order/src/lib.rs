@@ -94,6 +94,10 @@ const STATEMENTS: &[&[u8]] = &[
     b".debug_sup",
     b".gnu.attributes",
 ];
+/// Virtual descriptions used when a positional INSERT moves the default prefix.
+pub fn statements() -> &'static [&'static [u8]] {
+    STATEMENTS
+}
 
 // Derive the hot boundary constants from the same statement vocabulary.
 const fn statement_order(name: &[u8]) -> u16 {

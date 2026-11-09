@@ -1,16 +1,17 @@
 # Repairs for 66 confirmed audit failures
 
-The authorized scope contains exactly **66 findings that failed on untouched
-main `28416f0f90`**. Existing repairs and stale failing ledger labels are
-excluded. The six baseline suites fail 19 COFFIN, 11 ELFIN, 8 FIXREGRESS2, 2 OBJC,
-17 SCRIPT3 and 9 UNWIND methods, one per selected finding.
+All **66 findings that failed on untouched main `28416f0f90` are repaired**.
+Their exact regressions pass on frozen production
+`c172c4a513d8f4347b90e0aea4ffab883aa10b2a`. Already repaired findings and
+stale ledger labels were excluded from this count.
 
-All **66 selected regressions pass** on production `890a84fb2d` after their
-repairs. The final integrated run passes **394 methods across 36 audit-34
-suites**, with zero failures and zero ignored methods. It includes the final
-weak-symbol corner repair and resolves the preliminary PE debug-alignment and
-export-prefix regressions. Only independent performance qualification remains
-pending.
+The final integrated run passes **395 methods across the original 36 audit-34
+suites**, with zero failures, ignored methods or explicit skip notices. The
+suite list is frozen at the baseline; newer incoming suites do not silently
+expand the qualification. Final checks pass for **135 clippy packages**, all
+**217 changed Rust files** and repository governance across **1,157 crates**.
+The broad clippy run uses repository lint settings; stricter scoped worker
+checks retain their own flags.
 
 | Finding | Baseline | Candidate | Regression |
 |---|---|---|---|
@@ -81,17 +82,38 @@ pending.
 | A34-COFFIN-20 | failed | passed | `crates/bald/tests/audit34_coffin.rs::a34_coffin_20_arm64_thunks_only_for_branches_out_of_range` |
 | A34-UNWIND-09 | failed | passed | `crates/bald/tests/audit34_unwind.rs::gnu_gc_does_not_root_functions_named_by_fdes` |
 
-[validation.json](validation.json) retains exact method names, source paths,
-first-report commits, baseline failure mapping, candidate PASS lines and log
-hashes. [functional-logs.tar.gz](functional-logs.tar.gz) retains the baseline,
-used candidate logs and worker reference/validation summaries. Added boundary
-and neighbouring regressions are separate coverage and do not increase the 66.
-Performance evidence is maintained separately. No full-workspace, shipping
-ThinLTO or hardware wall-time parity claim is made. No CI was dispatched.
+[validation.json](validation.json) retains all 66 baseline failure/current PASS
+proofs, source and binary hashes, earlier rejected candidates and reference
+boundaries. [checks.json](checks.json) records the final scoped checks.
+[functional-logs.tar.gz](functional-logs.tar.gz) preserves exact transcripts,
+worker summaries, reference comparisons and historical rejected runs.
 
-Incoming `A34-UNWIND-10` was repaired separately and is included in the broad
-394-method run; it is **outside the selected 66**. The archive retains its
-GNU 2.44/LLD 18 reference comparisons, 42 adjacent tests and the five-test
-incoming-preservation check. Cross-target relative-word evidence preserves
-16 GNU 2.44/LLD 23 comparisons and explicitly lists four unsupported reference
-cases. Additional neighbouring tests do not increase the selected count.
+Six related regressions were repaired separately: FIXREGRESS3-01 through -05
+and SCRIPTDYN-04. Their evidence is outside the selected count of 66.
+SYMVAL-01 was already repaired and receives verification only. The related
+closeout run passes 12 neighbouring methods, plus the dynamic-table discard
+and hidden-visibility methods. The partial-CFI and loader-free weak-symbol
+follow-ups retain GNU 2.44/LLD 23 reference matrices and their strict scoped
+checks. Incoming UNWIND-10 is also outside the selected count.
+
+The known unselected GNU mixed-INSERT gap remains open; no repair is claimed.
+Its witness is retained separately. Relative-word references preserve the
+natural-alignment/SUBALIGN rules and 22 native comparisons; cross-target
+records identify unsupported oracle cases. Geometry and hidden fast-path
+follow-ups are additional coverage, not extra counted fixes.
+
+All **28 performance controls pass** on this exact frozen source. The largest
+paired median instruction increase is **0.878%**, within the strict 1% budget.
+All 24 ordinary controls produce identical bytes; four intentional geometry
+changes match GNU semantic references. See [performance.md](performance.md)
+for exact counters, binary hashes and the complete source guard. No
+full-workspace, shipping ThinLTO or hardware wall-time parity claim is made.
+No CI workflow was dispatched or rerun.
+
+The publication merge also preserves later upstream `07bb9e944b`, which reads
+`--wrap` symbol names using their existing parse-time lengths in three crates.
+That later change is outside the frozen `c172c4a513d8` performance and original
+36-suite receipts; those receipts do not claim to qualify the later revision.
+Focused post-merge wrap coverage passes **5 tests across two suites**,
+with no failures or ignored methods; source governance also passes.
+[publication.json](publication.json) records that narrower check and its log hash.

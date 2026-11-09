@@ -1,0 +1,25 @@
+elf-small +0.081076% equal
+elf-symbols4000 +0.524821% equal
+elf-common64 +0.663909% equal
+elf-common32 +0.651688% equal
+elf-cfi-gnu +1.243742% equal
+elf-cfi-gc-gnu +0.998761% equal
+elf-cfi-lld +0.815511% equal
+elf-icf-reuse +0.074996% equal
+elf-script128 +0.335007% equal
+elf-nocross4000 +0.647707% equal
+elf32-gotoff4000 +0.042769% equal
+elf-aarch64-tls1024 +0.054788% equal
+pe-functions256 -0.221713% equal
+pe-coff-symtab1024 +1.169613% equal
+pe-cfg256 -0.186096% equal
+pe-commons512 +0.570991% equal
+pe-arm64-short4000 +0.121146% equal
+macho-got2000 +0.109453% equal
+macho-objc-x64 +0.465853% equal
+macho-objc-arm64 +0.575767% equal
+Traceback (most recent call last):
+  File "/workspace/bald/docs/audit34/open100-2026-11-09/measure.py", line 186, in <module>
+    assert len(report['cases']) == len(cases) and all(case['pass'] for case in report['cases'].values()), [name for name, case in report['cases'].items() if not case['pass']]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ['elf-cfi-gnu', 'pe-coff-symtab1024']

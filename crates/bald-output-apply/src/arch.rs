@@ -186,6 +186,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
                 .flatten(),
             symbolic,
             fix_v4bx: layout.arm.fix_v4bx == bald_args_elf::FixV4bx::Rewrite,
+            v4bx_interworking: layout.arm.fix_v4bx == bald_args_elf::FixV4bx::Interworking,
             cpu_arch: layout.arm_cpu_arch,
             no_blx: branch::BranchContext::no_blx(layout.arm_cpu_arch, layout.arm.fix_arm1176),
             lld: layout.lld,

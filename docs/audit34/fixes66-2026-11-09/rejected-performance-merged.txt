@@ -1,0 +1,33 @@
+elf-relr4000 -2.045631% equal
+elf-cfi-gnu +0.828255% equal
+elf-cfi-gc-gnu +0.715733% equal
+elf-cfi-lld +0.313860% equal
+pe-coff-symtab1024 +0.417969% equal
+elf-small +0.154971% equal
+elf-symbols4000 +1.392946% equal
+elf-common64 +0.911319% equal
+elf-common32 +0.872408% equal
+elf-null-relink +0.142439% equal
+elf-icf-proof-reuse +0.176151% equal
+elf-script128 +0.918251% equal
+elf-nocross4000 +0.393200% equal
+elf32-gotoff4000 +0.210244% equal
+elf-aarch64-tls1024 +0.110835% equal
+pe-functions256 -0.185095% equal
+pe-cfg256 -0.150976% equal
+pe-commons512 +0.587189% equal
+pe-arm64-short4000 +0.176635% equal
+macho-got2000 +0.154754% equal
+macho-objc-x64 +0.752326% equal
+macho-objc-arm64 +0.559986% equal
+elf-native-archive4096 +0.980940% equal
+geometry-empty-positional +0.128236% OUTPUT DIFFERENCE
+geometry-duplicate-text +0.150393% OUTPUT DIFFERENCE
+Traceback (most recent call last):
+  File "/workspace/bald/docs/audit34/open100-2026-11-09/measure.py", line 258, in <module>
+    sha, warnings, layout_ok = link(name, arm, log)
+                               ^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/bald/docs/audit34/open100-2026-11-09/measure.py", line 230, in link
+    assert layout_ok, (name, normalized_layout(image), spec['gnu_reference_layout'])
+           ^^^^^^^^^
+AssertionError: ('geometry-ordering-fragment', {'allocated_sections': [{'name': '.text', 'type': 1, 'flags': 6, 'address': 4198632, 'size': 9, 'alignment': 4}, {'name': '.data', 'type': 1, 'flags': 3, 'address': 4198641, 'size': 4, 'alignment': 1}, {'name': '.bss', 'type': 8, 'flags': 3, 'address': 4198645, 'size': 11, 'alignment': 1}], 'symbols': {'slow_fn': 4198632, '_start': 4198636}}, {'allocated_sections': [{'name': '.text', 'type': 1, 'flags': 6, 'address': 4198400, 'size': 9, 'alignment': 4}, {'name': '.data', 'type': 1, 'flags': 3, 'address': 4202496, 'size': 4, 'alignment': 1}, {'name': '.bss', 'type': 8, 'flags': 3, 'address': 4202500, 'size': 4, 'alignment': 1}], 'symbols': {'_start': 4198404, 'slow_fn': 4198400}})

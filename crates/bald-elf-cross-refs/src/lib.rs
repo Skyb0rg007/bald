@@ -77,12 +77,13 @@ pub fn check_after<'link>(
                 }
                 for rela in obj.relas_for(shndx)? {
                     let si = SymbolId::from_u32(rela.sym()).index();
-                    if earlier && si >= obj.first_global {
+                    let global = mapped_global(file_globals, obj.first_global, si);
+                    if earlier && global.is_some() {
                         continue;
                     }
                     // Where the target lives: a global's definition, or the
                     // local symbol's own section.
-                    let target_section = match mapped_global(file_globals, obj.first_global, si) {
+                    let target_section = match global {
                         Some(global) => match resolution.globals[global.index()].def.section() {
                             Some(reference) => files[reference.file.index()]
                                 .sym_real_section(reference.sym.index())

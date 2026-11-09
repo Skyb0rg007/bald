@@ -300,7 +300,12 @@ fn gnu_positional_layout_keeps_default_with_interleaved_assignments() {
             .filter(|arg| !arg.starts_with('-'))
             .enumerate()
             .map(|(position, name)| {
-                script(position, if *name == "pm.ld" { b"SECTIONS { .mine : { *(.tag) } }" } else { b"yy = 4;" })
+                let text: &[u8] = if *name == "pm.ld" { b"SECTIONS { .mine : { *(.tag) } }" } else { b"yy = 4;" };
+                // GNU parsing carries the default-layout policy into replay.
+                let mut parsed = bald_input_script::parse_for(text, None, false).unwrap().unwrap();
+                let mut input = bald_input_script::directives(name, &mut parsed).unwrap();
+                input.position = position;
+                input
             })
             .collect();
         scripts.reverse(); // Input expansion can discover assignment scripts first.

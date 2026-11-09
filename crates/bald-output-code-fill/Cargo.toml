@@ -13,6 +13,7 @@ bald-output-section-bits = { path = "../bald-output-section-bits" }
 bald-elf-code-fill = { path = "../bald-elf-code-fill" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 rayon.workspace = true
+rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

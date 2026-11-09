@@ -25,7 +25,7 @@ pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: Globa
     }
     gidx
 }
-/// LLD redirects a shared spelling through the matching declared output version.
+/// A declared output version alone does not bind an unloaded provider's reference.
 pub fn lookup_export(
     resolution: &Resolution<'_>,
     name: &[u8],

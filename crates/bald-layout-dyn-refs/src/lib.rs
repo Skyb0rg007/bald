@@ -9,7 +9,7 @@ use bald_input_types::{DsoId, FileRef};
 use bald_layout_dyn_scan::ScanPrepareOptions;
 use bald_layout_placement::{DROPPED, Placement};
 use bald_resolve_types::{Definition, Resolution};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Run as GNU ld, a shared library's strong reference that no shared
 /// library answers cannot bind to what --exclude-libs keeps out of an
@@ -219,12 +219,50 @@ pub fn warn_missing_needed(
     let kept = bald_layout_dyn_common::needed::closure(dsos, kept_at, opts.needed);
     // A relink repeats only what this link showed: none under -w.
     let replay = replay.filter(|_| !diagnostics.silenced());
-    for (order, text) in
-        kept.missing_warnings().into_iter().chain(kept.conflict_warnings(dsos, opts.needed)).enumerate()
-    {
+    let mut warnings = kept.missing_warnings();
+    warnings.extend(version_conflicts(dsos, opts.needed, &kept));
+    for (order, text) in warnings.iter().enumerate() {
         diagnostics.warn(format_args!("{text}"));
         if let Some(replay) = replay {
-            replay(order, &text);
+            replay(order, text);
         }
     }
+}
+
+/// Compare loaded SONAME families once, rather than searching all libraries
+/// separately for each dependency. No dependency walk means no extra work.
+fn version_conflicts(
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    needed: &bald_layout_dyn_common::needed::NeededLibraries<'_>,
+    kept: &bald_layout_dyn_common::needed::Kept<'_>,
+) -> Vec<String> {
+    let libraries = kept.libraries(dsos, needed);
+    let family = |name: &[u8]| name.windows(4).position(|part| part == b".so.").map(|at| at + 4);
+    let mut versions: FxHashMap<&[u8], FxHashSet<&[u8]>> = FxHashMap::default();
+    for library in &libraries {
+        let name = library.soname.as_slice();
+        if let Some(end) = family(name) {
+            versions.entry(&name[..end]).or_default().insert(name);
+        }
+    }
+    let mut warnings = Vec::new();
+    for library in libraries {
+        for &name in &library.needed {
+            if let Some(end) = family(name)
+                && let Some(others) = versions.get(&name[..end])
+            {
+                let mut others: Vec<_> = others.iter().copied().filter(|&other| other != name).collect();
+                others.sort_unstable();
+                for other in others {
+                    warnings.push(format!(
+                        "{}, needed by {}, may conflict with {}",
+                        String::from_utf8_lossy(name),
+                        library.name,
+                        String::from_utf8_lossy(other)
+                    ));
+                }
+            }
+        }
+    }
+    warnings
 }

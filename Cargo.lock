@@ -5521,6 +5521,7 @@ dependencies = [
  "bald-layout-segments",
  "bald-output-section-bits",
  "bald-relink-reuse",
+ "bald-script-sections",
  "serde_json",
 ]
 
@@ -10311,6 +10312,7 @@ dependencies = [
  "bald-output-synthetic",
  "bald-parallel-write",
  "bald-rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -15842,6 +15844,7 @@ name = "bald-script-inserts"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-gnu-default-order",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-parse",

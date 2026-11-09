@@ -554,6 +554,7 @@ pub fn prepare<'link>(
                 Some((
                     diagnostics,
                     bald_layout_builtin_reuse::SnapshotOptions {
+                        gnu_insert: sc.inserts.iter().any(|insert| !insert.section.is_empty()).then_some(sc),
                         minimum_headers: 0,
                         lld: opts.lld,
                         arch,

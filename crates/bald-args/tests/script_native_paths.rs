@@ -5,7 +5,7 @@ use bald_args_diagnostics::Diagnostics;
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[test]
 fn script_input_kinds_keep_native_byte_identity() {
@@ -28,7 +28,15 @@ fn script_input_kinds_keep_native_byte_identity() {
                 panic!()
             };
             let native = std::str::from_utf8(name).is_err();
-            assert!(
+            if program == "ld.lld" {
+                // Lexical replay preserves the complete source, including the
+                // native INCLUDE path, until input expansion opens its files.
+                // explicit_script_input_paths covers all four filename encodings
+                // end-to-end against the pinned LLD reference.
+                assert!(args.common.inputs.iter().any(|input| input.script_applied
+                    && matches!(&input.kind, InputKind::File(path) if Path::new(path.as_ref()) == top)));
+            } else {
+                assert!(
                 args.common.inputs.iter().any(|input| match &input.kind {
                     InputKind::NativeFile(path) => native && path == &PathBuf::from(OsStr::from_bytes(name)),
                     InputKind::File(path) => !native && path.as_bytes() == name,
@@ -38,6 +46,7 @@ fn script_input_kinds_keep_native_byte_identity() {
                 }),
                 "{program}: {name:?}"
             );
+            }
             assert!(args.common.aux_files.contains(&include));
         }
     }

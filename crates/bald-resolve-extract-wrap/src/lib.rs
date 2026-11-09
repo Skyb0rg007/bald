@@ -270,11 +270,20 @@ impl RealRoots {
         let facts = read.iter().zip(live).filter(|(_, live)| **live).filter_map(|(facts, _)| facts.as_ref());
         let mut roots = late_roots_from(wrap, facts, |index| {
             real.get_or_insert_with(|| {
+                use rayon::prelude::*;
                 let slots = slots(wrap);
-                let mut stats = vec![BindingStats::default(); wrap.len()];
-                for file in files {
-                    observe(file, &slots, &mut stats);
-                }
+                let empty = || vec![BindingStats::default(); wrap.len()];
+                // `absorb` folds a later input in as noting it after would,
+                // and rayon reduces adjacent runs in order.
+                let stats = (files.par_iter().with_min_len(64))
+                    .fold(empty, |mut stats, file| {
+                        observe(file, &slots, &mut stats);
+                        stats
+                    })
+                    .reduce(empty, |mut earlier, later| {
+                        earlier.iter_mut().zip(&later).for_each(|(earlier, later)| earlier.absorb(later));
+                        earlier
+                    });
                 wrap.iter().map(|name| stats[slots[name.as_bytes()]].real_root()).collect()
             })[index]
         });

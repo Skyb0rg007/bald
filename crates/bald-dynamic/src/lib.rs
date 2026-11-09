@@ -50,6 +50,10 @@ impl DsoSym<'_> {
     pub fn is_common(self) -> bool {
         self.shndx == bald_elf_types::SHN_COMMON
     }
+    /// COPY aliases must designate the same storage, not merely equal values.
+    pub fn same_location(self, other: Self) -> bool {
+        self.shndx == other.shndx && self.value == other.value
+    }
     /// Consumers import IFUNCs as FUNC; the loader reads provider semantics.
     #[inline]
     pub fn import_type(self) -> u8 {

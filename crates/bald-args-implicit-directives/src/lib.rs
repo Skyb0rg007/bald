@@ -47,7 +47,11 @@ pub fn apply(
     if elf.linking.no_define_common && !common.shared {
         bail!("{}: INHIBIT_COMMON_ALLOCATION requires -shared", script.path);
     }
-    if !elf.linking.ld_lld && elf.linking.no_cross_refs.is_empty() && !script.no_cross_refs.is_empty() {
+    if !elf.linking.ld_lld
+        && !elf.diagnostics.cref
+        && elf.linking.no_cross_refs.is_empty()
+        && !script.no_cross_refs.is_empty()
+    {
         elf.linking.no_cross_refs_from = Some(script.load_position);
     }
     for group in std::mem::take(&mut script.no_cross_refs) {

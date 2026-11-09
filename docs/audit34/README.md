@@ -97,19 +97,31 @@ scope-boundary record, not an exhaustive current-open inventory.
 
 ## Round 5
 
-| Area | Ledger entries | Counted | Fixed | Notes |
-|---|---|---|---|---|
-| Unusual COFF inputs (COFFIN) | 20 | 19 | 1 | A34-COFFIN-17 panics; A34-COFFIN-20 (ARM64 thunk overestimate) is documented and not counted; 18/19 checked only against MinGW binutils 2.41.90 |
-| Script commands (SCRIPT3) | 17 | 15 | 0 | 03/15 may share a root; 01 follows bald's documented LLD ordering and is not counted |
-| Special ELF input kinds (ELFIN) | 11 | 11 | 0 | A34-ELFIN-15: wrong value at run time (i386 PIE absolute via GOT32X) |
-| Unwind tables (UNWIND) | 10 | 10 | 0 | A34-UNWIND-07: ICF reuse cache shared across personalities |
-| Regressions in fixes since round 4 (FIXREGRESS2) | 8 | 8 | 0 | A34-FIXREGRESS2-05 panics / corrupt RELR; -04 breaks MinGW pseudo-relocs at run time |
-| ObjC/Swift metadata (OBJC) | 2 | 2 | 0 | A34-OBJC-01: classes in a second same-named section are never registered |
-| **Total** | **68** | **65** | **1** | |
+| Area | Ledger entries | Original audit count | Passing regressions |
+|---|---:|---:|---:|
+| Unusual COFF inputs (COFFIN) | 20 | 19 | 20 |
+| Script commands (SCRIPT3) | 17 | 15 | 17 |
+| Special ELF input kinds (ELFIN) | 11 | 11 | 11 |
+| Unwind tables (UNWIND) | 10 | 10 | 10 |
+| Regressions in fixes since round 4 (FIXREGRESS2) | 8 | 8 | 8 |
+| ObjC/Swift metadata (OBJC) | 2 | 2 | 2 |
+| **Total** | **68** | **65** | **68** |
 
-A34-UNWIND-10 was committed while the disk was full; it was compiled and run
-afterwards and fails for the stated reason. Running total: **479 distinct
-bugs** across five rounds.
+The original audit count retains its original deduplication and scope policy:
+COFFIN-20 was documented but not counted, SCRIPT3-01 was excluded, and
+SCRIPT3-03/15 may share a cause. The audit's historical running total was
+**479 reported bugs** across five rounds; it is not a current-open count.
+
+The [repair evidence](fixes66-2026-11-09/validation.md) separately identifies
+**66 findings that failed on untouched main `28416f0f90` and now pass**.
+COFFIN-03 already passed and is excluded from that repair selection. UNWIND-10
+arrived after the baseline, was reproduced and repaired separately, and is
+also excluded from the selected 66. The selected findings and incoming
+UNWIND-10 pass within the integrated
+36-suite, 395-method audit run; already fixed COFFIN-03 passes its separate
+header-test matrix. Reference and adjacent coverage, qualifications, and
+performance results are retained in the repair report rather than inferred
+from the historical audit counts.
 
 ## Round 6
 
@@ -140,3 +152,30 @@ Running total: **531 distinct bugs** across six rounds.
 | **Total** | **54** | **53** | **10** | |
 
 Running total: **584 distinct bugs** across seven rounds.
+
+## Confirmed 66-finding repair closeout — 2026-11-09
+
+Exactly 66 findings failed on baseline `28416f0f90`; all are repaired on
+frozen production `c172c4a513d8`. The original 36 audit suites pass 395 methods,
+with no failures, ignored methods or explicit skip notices. Six related
+FIXREGRESS3/SCRIPTDYN follow-ups were also repaired without enlarging that
+count; SYMVAL-01 is verification of an existing repair. The unselected GNU
+mixed-INSERT gap is not claimed fixed. Scoped clippy, formatting and source
+guards pass. All 28 performance controls pass the strict 1% instruction budget; the
+largest paired median increase is 0.878%.
+See [the functional record](fixes66-2026-11-09/validation.md) and
+[checks](fixes66-2026-11-09/checks.json) for exact boundaries and receipts.
+
+## Round 8
+
+| Area | Ledger entries | Counted | Fixed | Notes |
+|---|---|---|---|---|
+| AArch64 (AARCH64) | 12 | 10 | 0 | -01 (adrp+add→adr) and -10 (thunk form) are code-byte-only missed optimisations, not counted |
+| LoongArch/m68k/SH-4 (MINORARCH) | 8 | 8 | 1 | -08 LoongArch weak call branches to itself (hang); -06 m68k valid `-fpic` link refused |
+| RISC-V without relaxation (RISCV) | 8 | 7 | 0 | -06 shares A34-RAWFMT-14's root; -08 GNU `-shared` TLSDESC loads past the descriptor |
+| s390x / sparc64 (S390SPARC) | 5 | 5 | 0 | -05 s390x `&weak` is the load base at run time |
+| ARM32 core (ARM32) | 5 | 5 | 2 | -01 `bx pc` kept on ARMv4 (fixed) |
+| Regressions since round 7 + new leads (FIXREGRESS5) | 0 | 0 | 0 | five fix commits checked; no regressions |
+| **Total** | **38** | **35** | **3** | |
+
+Running total: **619 distinct bugs** across eight rounds.

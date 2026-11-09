@@ -29,6 +29,7 @@ fn section(name: &[u8], flags: u64) -> OutputSection {
 }
 fn options<'a>(control: &'a LayoutControl, starts: &'a [(String, u64)], relro: bool) -> SnapshotOptions<'a> {
     SnapshotOptions {
+        gnu_insert: None,
         minimum_headers: 0,
         lld: false,
         arch: Arch::X86_64,

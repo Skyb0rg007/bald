@@ -457,6 +457,7 @@ fn apply(
                             continue;
                         }
                         if let Some(warning) = warning
+                            && !libraries[provider].as_needed
                             && conflict(kind, symbol.sym_type)
                         {
                             warning(&format!(

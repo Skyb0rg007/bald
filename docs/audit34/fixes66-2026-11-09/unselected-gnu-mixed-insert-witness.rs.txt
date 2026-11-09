@@ -1,0 +1,88 @@
+//! Replayed script fragments keep separate data identities and their dialect's output.
+#![cfg(target_os = "linux")]
+use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::available;
+use bald_test_support_lld::{Flavor, reference_lld};
+use std::path::Path;
+use std::process::Command;
+
+fn allocated(image: &Path) -> Vec<(String, u64, Vec<u8>)> {
+    let bytes = std::fs::read(image).unwrap();
+    let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;
+    let u64_at = |at| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let headers = u64_at(40) as usize;
+    let width = u16_at(58);
+    let names = headers + width * u16_at(62);
+    let strings = u64_at(names + 24) as usize;
+    (0..u16_at(60))
+        .filter_map(|i| {
+            let header = headers + width * i;
+            if u64_at(header + 8) & 2 == 0 {
+                return None;
+            }
+            let name = u32::from_le_bytes(bytes[header..header + 4].try_into().unwrap()) as usize + strings;
+            let tail = &bytes[name..];
+            let name = String::from_utf8(tail[..tail.iter().position(|&byte| byte == 0).unwrap()].to_vec()).unwrap();
+            let start = u64_at(header + 24) as usize;
+            let size = u64_at(header + 32) as usize;
+            Some((name, u64_at(header + 16), bytes[start..start + size].to_vec()))
+        })
+        .collect()
+}
+
+#[test]
+fn mixed_insert_replay_preserves_both_byte_commands_and_gnu_projection() {
+    if !available("llvm-mc") || !available("ld") {
+        return;
+    }
+    let t = tempfile::tempdir().unwrap();
+    for (name, text) in [
+        ("old.ld", "SECTIONS { .old : { old = .; BYTE(1); } } INSERT AFTER .text;"),
+        ("new.ld", "SECTIONS { .new : { new = .; BYTE(2); } } INSERT BEFORE .text;"),
+        ("base.ld", "SECTIONS { .text : { *(.text) } }"),
+        ("input.s", ".text\n.globl _start\n_start: ret\n"),
+    ] {
+        std::fs::write(t.path().join(name), text).unwrap();
+    }
+    output_ok(
+        Command::new("llvm-mc")
+            .args(["-filetype=obj", "-triple", "x86_64-linux-gnu", "input.s", "-o", "input.o"])
+            .current_dir(t.path()),
+        "assemble mixed INSERT replay fixture",
+    );
+    for program in ["ld", "ld.lld"] {
+        let link = t.path().join(program);
+        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+        let options = ["-T", "old.ld", "--defsym=seam=1", "new.ld", "base.ld", "input.o"];
+        output_ok(
+            Command::new(link)
+                .arg("--no-fork")
+                .args(options)
+                .args(["-o", "actual"])
+                .current_dir(t.path())
+                .env("BALD_CACHE", "0"),
+            "link mixed INSERT replay",
+        );
+        let mut reference = if program == "ld" { Command::new("ld") } else { reference_lld(Flavor::LdLld) };
+        output_ok(
+            reference.args(options).args(["-o", "reference"]).current_dir(t.path()),
+            "reference mixed INSERT replay",
+        );
+        let actual = allocated(&t.path().join("actual"));
+        let expected = allocated(&t.path().join("reference"));
+        if program == "ld" {
+            assert!(expected.is_empty(), "GNU2.44's mixed INSERTs leave no allocated sections: {expected:?}");
+        } else {
+            assert_eq!(
+                expected,
+                [
+                    (".new".to_string(), 0, vec![2]),
+                    (".text".to_string(), 4, vec![0xc3]),
+                    (".old".to_string(), 5, vec![1])
+                ]
+            );
+        }
+        assert_eq!(actual, expected, "{program}");
+    }
+}

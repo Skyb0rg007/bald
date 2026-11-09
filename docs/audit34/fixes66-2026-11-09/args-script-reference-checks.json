@@ -1,0 +1,388 @@
+{
+  "gnu_version": "GNU ld (GNU Binutils for Debian) 2.44",
+  "lld_version": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145) (compatible with GNU linkers)",
+  "gnu_positional_layout_orders": [
+    {
+      "options": [
+        "pm.ld",
+        "a.ld",
+        "--defsym=zz=."
+      ],
+      "gnu": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      },
+      "bald": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      }
+    },
+    {
+      "options": [
+        "pm.ld",
+        "--defsym=zz=.",
+        "a.ld"
+      ],
+      "gnu": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      },
+      "bald": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      }
+    },
+    {
+      "options": [
+        "a.ld",
+        "pm.ld",
+        "--defsym=zz=."
+      ],
+      "gnu": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      },
+      "bald": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      }
+    },
+    {
+      "options": [
+        "a.ld",
+        "--defsym=zz=.",
+        "pm.ld"
+      ],
+      "gnu": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      },
+      "bald": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      }
+    },
+    {
+      "options": [
+        "--defsym=zz=.",
+        "pm.ld",
+        "a.ld"
+      ],
+      "gnu": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      },
+      "bald": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      }
+    },
+    {
+      "options": [
+        "--defsym=zz=.",
+        "a.ld",
+        "pm.ld"
+      ],
+      "gnu": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      },
+      "bald": {
+        "sections": {
+          ".text": 4198400,
+          ".data": 4202496,
+          ".mine": 4210696
+        },
+        "symbols": {
+          "yy": 4,
+          "zz": 0
+        }
+      }
+    }
+  ],
+  "input_lookup": [
+    {
+      "filename_hex": "756e697175652d663333302e6f",
+      "included": false,
+      "cwd_has_matching_input": false,
+      "linker": "gnu",
+      "chosen": 2
+    },
+    {
+      "filename_hex": "756e697175652d663333302e6f",
+      "included": false,
+      "cwd_has_matching_input": false,
+      "linker": "lld",
+      "chosen": 1
+    },
+    {
+      "filename_hex": "756e697175652d663333302e6f",
+      "included": false,
+      "cwd_has_matching_input": true,
+      "linker": "gnu",
+      "chosen": 3
+    },
+    {
+      "filename_hex": "756e697175652d663333302e6f",
+      "included": false,
+      "cwd_has_matching_input": true,
+      "linker": "lld",
+      "chosen": 1
+    },
+    {
+      "filename_hex": "756e697175652d663333302e6f",
+      "included": true,
+      "cwd_has_matching_input": false,
+      "linker": "gnu",
+      "chosen": 2
+    },
+    {
+      "filename_hex": "756e697175652d663333302e6f",
+      "included": true,
+      "cwd_has_matching_input": false,
+      "linker": "lld",
+      "chosen": 2
+    },
+    {
+      "filename_hex": "756e697175652d663333302e6f",
+      "included": true,
+      "cwd_has_matching_input": true,
+      "linker": "gnu",
+      "chosen": 3
+    },
+    {
+      "filename_hex": "756e697175652d663333302e6f",
+      "included": true,
+      "cwd_has_matching_input": true,
+      "linker": "lld",
+      "chosen": 2
+    },
+    {
+      "filename_hex": "756e697175652d663333302dff2e6f",
+      "included": false,
+      "cwd_has_matching_input": false,
+      "linker": "gnu",
+      "chosen": 2
+    },
+    {
+      "filename_hex": "756e697175652d663333302dff2e6f",
+      "included": false,
+      "cwd_has_matching_input": false,
+      "linker": "lld",
+      "chosen": 1
+    },
+    {
+      "filename_hex": "756e697175652d663333302dff2e6f",
+      "included": false,
+      "cwd_has_matching_input": true,
+      "linker": "gnu",
+      "chosen": 3
+    },
+    {
+      "filename_hex": "756e697175652d663333302dff2e6f",
+      "included": false,
+      "cwd_has_matching_input": true,
+      "linker": "lld",
+      "chosen": 1
+    },
+    {
+      "filename_hex": "756e697175652d663333302dff2e6f",
+      "included": true,
+      "cwd_has_matching_input": false,
+      "linker": "gnu",
+      "chosen": 2
+    },
+    {
+      "filename_hex": "756e697175652d663333302dff2e6f",
+      "included": true,
+      "cwd_has_matching_input": false,
+      "linker": "lld",
+      "chosen": 2
+    },
+    {
+      "filename_hex": "756e697175652d663333302dff2e6f",
+      "included": true,
+      "cwd_has_matching_input": true,
+      "linker": "gnu",
+      "chosen": 3
+    },
+    {
+      "filename_hex": "756e697175652d663333302dff2e6f",
+      "included": true,
+      "cwd_has_matching_input": true,
+      "linker": "lld",
+      "chosen": 2
+    }
+  ],
+  "lld_input_without_output": {
+    "before": "panic at bald-args-defsym-order/src/implicit.rs:303 (missing DeferredScript record)",
+    "reference_symbols": {
+      "a": 1,
+      "b": 4660,
+      "c": 30583,
+      "x": 22136
+    }
+  },
+  "source_tests": [
+    "crates/bald-args/tests/positional_defsym_order.rs",
+    "crates/bald-args/tests/input_opening_paths.rs",
+    "crates/bald/tests/explicit_script_input_paths.rs",
+    "crates/bald-args/tests/positional_script_composition.rs",
+    "crates/bald-args/tests/script_native_paths.rs"
+  ],
+  "mixed_insert_composition": [
+    {
+      "linker": "gnu",
+      "command": [
+        "/usr/bin/ld",
+        "-T",
+        "old.ld",
+        "--defsym=seam=1",
+        "new.ld",
+        "base.ld",
+        "input.o",
+        "-o",
+        "gnu.out"
+      ],
+      "status": 0,
+      "stderr": "/usr/bin/ld: warning: new.ld contains output sections; did you forget -T?\n/usr/bin/ld: warning: base.ld contains output sections; did you forget -T?\n",
+      "section_order": [],
+      "symbols": "__bss_start A 400000 \n_edata A 400000 \n_end A 400000 \n_start A 0 \nseam A 1 \n"
+    },
+    {
+      "linker": "lld",
+      "command": [
+        "/workspace/bald/target/reference-lld/a4af03bf3aa012ec/ld.lld",
+        "-T",
+        "old.ld",
+        "--defsym=seam=1",
+        "new.ld",
+        "base.ld",
+        "input.o",
+        "-o",
+        "lld.out"
+      ],
+      "status": 0,
+      "stderr": "",
+      "section_order": [
+        ".new",
+        ".text",
+        ".old"
+      ],
+      "symbols": "_start T 4 \nnew R 0 \nold R 5 \nseam A 1 \n"
+    }
+  ],
+  "mixed_insert_composition_current": {
+    "before_data_id_fix": "internal error: linker-script data-command ID DataCommandId(0) occurs twice",
+    "after_data_id_fix": {
+      "sections": [
+        {
+          "name": ".new",
+          "address": 0,
+          "bytes_hex": "02"
+        },
+        {
+          "name": ".text",
+          "address": 4,
+          "bytes_hex": "c3"
+        },
+        {
+          "name": ".old",
+          "address": 5,
+          "bytes_hex": "01"
+        }
+      ]
+    },
+    "gnu_projection_gap": "GNU2.44 BEFORE-first-visible-output/default-scope behavior differs; not counted as an additional selected repair",
+    "witness": "docs/audit34/fixes66-2026-11-09/unselected-gnu-mixed-insert-witness.rs.txt",
+    "fixed": false,
+    "counted_in_selected_repairs": false
+  },
+  "validation": {
+    "bald_args_package_passed": 273,
+    "input_lookup_matrix_current_links": 32,
+    "input_lookup_pinned_lld_comparisons": 16,
+    "no_output_lld_history": "a=1,b=0x1234,c=0x7777,x=0x5678",
+    "args_and_defsym_order_clippy_all_targets": "passed with -D warnings",
+    "data_command_identity_fix": "fresh sequential IDs for every retained BYTE/SHORT/LONG/QUAD command; no commands deduplicated",
+    "selected_repair_count_change": 0
+  },
+  "production_helper": "crates/bald-args-defsym-order/src/implicit.rs:finish"
+}

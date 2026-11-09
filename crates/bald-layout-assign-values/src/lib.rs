@@ -827,10 +827,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 } else {
                     self.script_symbol_shndx(global.name, value)
                 };
-                // Resolve ownership using the full layout address, then publish
-                // linker-defined values in the target's modular address space.
+                // Resolve full-width ownership before publishing the target-width value.
                 let value = if self.prep.arch.is_32bit() { u64::from(value as u32) } else { value };
                 global.value = SymbolValue::resolved(value);
+                // GNU's default-script `PROVIDE_HIDDEN` bounds: local, default visibility.
+                let gnu_local = !(self.lld || explicit || original.is_some())
+                    && bald_elf_reserved_symbols::local_symbol(global.name);
                 let emit = shndx != SHN_UNDEF
                     || original.is_some_and(|o| {
                         (!o.hidden && o.original.is_some() && self.shared)
@@ -849,8 +851,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                     || global.name == b"_TLS_MODULE_BASE_"
                                     || toc
                                     || ehdr
+                                    || gnu_local
                                     || anchor.is_some()
-                                    || !self.lld && global.name == b"__GNU_EH_FRAME_HDR" && !explicit
                                 {
                                     STB_LOCAL
                                 } else {
@@ -879,7 +881,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 visibility
                             } else if ehdr && self.lld {
                                 2
-                            } else if original.is_some_and(|o| o.hidden) || script_hidden {
+                            } else if original.is_some_and(|o| o.hidden) || script_hidden || gnu_local {
                                 0
                             } else {
                                 global.visibility()
@@ -945,8 +947,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .map(|record| record.map(|record| FastGlobalOut { symbol: record.symbol, name: record.name }))
     }
 }
-// Script expression values remain instruction addresses. Only assignments
-// carrying a function's metadata acquire its interworking bit on publication.
+// Script values stay instruction addresses; function-metadata aliases alone publish the interworking bit.
 fn thumb_aliases(files: &[FileRef], resolution: &Resolution<'_>) -> FxHashSet<GlobalId> {
     let aliases: FxHashMap<_, _> = resolution
         .script_symbols

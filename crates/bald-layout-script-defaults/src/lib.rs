@@ -30,6 +30,7 @@ struct EntryPlan {
 }
 #[derive(Clone, Copy)]
 enum EntryCommand {
+    Insert,
     Leading,
     Cli,
     Dot,
@@ -44,23 +45,28 @@ impl DefaultCursor {
             .commands()
             .iter()
             .enumerate()
-            .map(|(index, command)| match command {
-                Command::Output(output) => {
-                    self.entry.has_output = true;
-                    EntryCommand::Output {
-                        zero: leading || output.addr.is_some(),
-                        unobserved: output.addr.is_none()
-                            && output.body.iter().all(|c| matches!(c, SecCommand::Input(_))),
+            .map(|(index, command)| {
+                if script.insert_groups().any(|(insert, range)| !insert.section.is_empty() && range.contains(&index)) {
+                    return EntryCommand::Insert;
+                }
+                match command {
+                    Command::Output(output) => {
+                        self.entry.has_output = true;
+                        EntryCommand::Output {
+                            zero: leading || output.addr.is_some(),
+                            unobserved: output.addr.is_none()
+                                && output.body.iter().all(|c| matches!(c, SecCommand::Input(_))),
+                        }
                     }
-                }
-                Command::Assign(_) if script.cli_defined.is_command(index) => EntryCommand::Cli,
-                Command::Assign(a) if a.is_dot() => {
-                    leading = true;
-                    EntryCommand::Dot
-                }
-                Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {
-                    leading = true;
-                    EntryCommand::Leading
+                    Command::Assign(_) if script.cli_defined.is_command(index) => EntryCommand::Cli,
+                    Command::Assign(a) if a.is_dot() => {
+                        leading = true;
+                        EntryCommand::Dot
+                    }
+                    Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => {
+                        leading = true;
+                        EntryCommand::Leading
+                    }
                 }
             })
             .collect();
@@ -85,6 +91,9 @@ impl DefaultCursor {
             dots.previous = None;
             return (index == 0).then_some(0);
         }
+        if matches!(self.entry.commands[index], EntryCommand::Insert) {
+            return None;
+        }
         if !*pending {
             return None;
         }
@@ -103,7 +112,7 @@ impl DefaultCursor {
                 0
             }
             EntryCommand::Leading => self.image.value,
-            EntryCommand::Cli => 0,
+            EntryCommand::Cli | EntryCommand::Insert => 0,
         })
     }
 }

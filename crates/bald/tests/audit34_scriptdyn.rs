@@ -223,6 +223,32 @@ fn gnu_discarding_hash_or_version_tables_fails() {
         );
         assert!(!out.status.success(), "{section}: GNU fails \"could not find section {section}\"; bald linked");
     }
+    // Uncreated version/hash tables have no dynamic tag to resolve.
+    for section in [".hash", ".gnu.version", ".gnu.version_d", ".gnu.version_r"] {
+        case.write("d.ld", &format!("SECTIONS {{ /DISCARD/ : {{ *({section}) }} }}\n"));
+        case.link("ld", &["-shared", "v.o", "--hash-style=gnu", "-T", "d.ld", "-o", "out.so"]);
+    }
+    // Hash and symbol-table tags disappear with dynstr. Version tags
+    // remain needed, and dropping .dynamic itself does not suppress checks.
+    for section in [".dynsym", ".gnu.hash", ".hash"] {
+        case.write("d.ld", &format!("SECTIONS {{ /DISCARD/ : {{ *(.dynstr {section}) }} }}\n"));
+        case.link("ld", &["-shared", "v.o", "--hash-style=both", "-T", "d.ld", "-o", "out.so"]);
+    }
+    for (section, companion) in
+        [(".gnu.hash", ".dynamic"), (".hash", ".dynamic"), (".gnu.version", ".dynstr"), (".gnu.version_d", ".dynstr")]
+    {
+        case.write("d.ld", &format!("SECTIONS {{ /DISCARD/ : {{ *({companion} {section}) }} }}\n"));
+        let out = case.run(
+            "ld",
+            &["-shared", "v.o", "--version-script", "v.map", "--hash-style=both", "-T", "d.ld", "-o", "out.so"],
+        );
+        assert!(!out.status.success(), "{section} is still needed after discarding {companion}");
+    }
+    case.link("ld", &["-shared", "v.o", "--version-script", "v.map", "-o", "libv.so"]);
+    case.assemble("m.o", ".globl _start\n.text\n_start: call f@PLT\n ret\n");
+    case.write("d.ld", "SECTIONS { /DISCARD/ : { *(.gnu.version_r) } }\n");
+    let out = case.run("ld", &["-pie", "m.o", "./libv.so", "-T", "d.ld", "-o", "out"]);
+    assert!(!out.status.success(), "a referenced library version requires VERNEED");
 }
 
 /// Severity: accepts-invalid (low).

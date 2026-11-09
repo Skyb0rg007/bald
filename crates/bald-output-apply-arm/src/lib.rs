@@ -88,6 +88,9 @@ pub struct ApplyInput {
     pub symbolic: bool,
     /// `--fix-v4bx`: an R_ARM_V4BX `bx rn` becomes `mov pc, rn`.
     pub fix_v4bx: bool,
+    /// `--fix-v4bx-interworking`: the glue takes every R_ARM_V4BX but
+    /// `bx pc`, which becomes `mov pc, pc` as under `--fix-v4bx`.
+    pub v4bx_interworking: bool,
     pub cpu_arch: u64,
     pub no_blx: bool,
     pub lld: bool,
@@ -139,10 +142,10 @@ pub fn apply<const BE: bool>(dst: &mut [u8], mut input: ApplyInput, err: &dyn Fn
     let ApplyInput { offset: off, rtype, symbol: s, addend: a, place: p, .. } = input;
     // `--fix-v4bx`, as GNU ld rewrites it: keep the condition and Rm, make
     // the rest MOV PC, Rm, which an ARMv4 core without BX runs.
-    if rtype == R_ARM_V4BX {
-        if input.fix_v4bx {
-            let insn = dst.get(off..off + 4).ok_or_else(|| err("has out-of-bounds offset"))?;
-            let word = load::<BE>(insn, Field::Word);
+    if rtype == R_ARM_V4BX && (input.fix_v4bx || input.v4bx_interworking) {
+        let insn = dst.get(off..off + 4).ok_or_else(|| err("has out-of-bounds offset"))?;
+        let word = load::<BE>(insn, Field::Word);
+        if input.fix_v4bx || word & 0x0fff_ffff == 0x012f_ff1f {
             if word & 0x0fff_fff0 != 0x012f_ff10 {
                 return Err(err("does not mark a BX instruction"));
             }

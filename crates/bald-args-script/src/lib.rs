@@ -321,7 +321,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.inputs.len(),
         state.sections.as_ref(),
         &script.input_command_ends,
-        script.output.is_some(),
+        script.output.is_some() || replay_input_directives,
         replay_memory.as_ref(),
     );
     if let Some(e) = script.entry {
@@ -709,11 +709,13 @@ pub fn apply_implicit_scripts(
         // Keep their opening observations even when their AST nodes disappear.
         capture.finish(elf.script.script_sections.as_deref(), &mut elf.script.cli_script_order)?;
     }
-    if let Some(layout) = elf.script.script_sections.as_mut().map(std::sync::Arc::make_mut)
-        && layout.pending_inserts
-    {
+    if let Some(layout) = elf.script.script_sections.as_mut().map(std::sync::Arc::make_mut) {
         // Argument-order replay must finish before these ranges move.
-        bald_script_inserts::apply(layout)?;
+        if !layout.lld && layout.default_precedes && layout.inserts.iter().any(|i| !i.section.is_empty()) {
+            bald_script_inserts::default_prefix::apply(layout)?;
+        } else if layout.pending_inserts {
+            bald_script_inserts::apply(layout)?;
+        }
         layout.pending_inserts = false;
     }
     if let (Some(bindings), Some(sections)) = (literal_bindings, &mut elf.script.script_sections) {
@@ -729,12 +731,6 @@ fn replace_layout(
     path: &str,
     mut layout: Sections,
 ) -> Result<()> {
-    if !elf.linking.ld_lld
-        && (elf.script.script_sections.is_none() || elf.script.defsyms_only)
-        && let Some(insert) = layout.inserts.iter().find(|insert| !insert.section.is_empty())
-    {
-        return Err(message(format!("{} not found for insert", insert.section)));
-    }
     if bald_script_overwrite::warns_positional(layout.commands()) {
         eprintln!("bald: warning: {path} contains output sections; did you forget -T?");
     }

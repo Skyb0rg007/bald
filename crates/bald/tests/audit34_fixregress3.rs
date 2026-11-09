@@ -142,6 +142,8 @@ fn gnu_positional_insert_scripts_beside_a_t_script_still_link() {
         case.ok("ld", &[&args[..], &[&obj, "-o", "out"]].concat());
         assert_eq!(case.symbol_value("out", "foo"), Some(0x100001), "{args:?}: GNU ld 2.44");
     }
+    let out = case.run("ld", &["-T", "base.ld", "later.ld", &obj, "-o", "out"]);
+    assert!(!out.status.success(), "the first INSERT cannot anchor in its own preceding prefix");
 }
 
 /// Severity: wrong-output (low: a dead record in a partial link's
@@ -203,6 +205,10 @@ fn gnu_positional_nocrossrefs_still_checks_earlier_local_references() {
             "{reference}: GNU ld 2.44 reports the local cross reference: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+        case.write("to.ld", "NOCROSSREFS_TO(.data .text)\n");
+        assert!(!case.run("ld", &[&obj, "to.ld", "-o", "out"]).status.success());
+        case.write("reverse.ld", "NOCROSSREFS_TO(.text .data)\n");
+        case.ok("ld", &[&obj, "reverse.ld", "-o", "out"]);
     }
 }
 
