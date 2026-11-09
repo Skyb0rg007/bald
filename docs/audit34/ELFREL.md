@@ -1,0 +1,21 @@
+# Audit 34 — ELFREL (ELF relocatable output, `-r`)
+
+References: GNU ld 2.42 (x86-64 host, aarch64/riscv64 cross) and 2.44
+(`GNUDEFAULT/b244` cross set for arm, i386, ppc64, s390x, sparc64,
+loongarch64), ld.lld 23.1.1. Each entry names the reference it was compared
+against.
+
+| ID | Title | Severity | Location | Test | Status |
+|----|-------|----------|----------|------|--------|
+| A34-ELFREL-01 | GNU `-r` writes no `STT_FILE` for an input that has locals but no `STT_FILE` (GNU ld 2.42 names it after the input, as bald does in final links), so its locals are attributed to the previous input's source file | wrong-output (low) | `bald-output-rel-plan/src/lib.rs` `plan` (per-file local loop) | `crates/bald/tests/audit34_elfrel.rs::gnu_partial_link_names_inputs_without_a_file_symbol` | failing |
+| A34-ELFREL-02 | ld.lld mode accepts `-r --export-dynamic`/`-E`; LLD 23 refuses "-r and --export-dynamic may not be used together" | accepts-invalid (low) | `bald-args-state/src/lib.rs` `ParseState::finish_options` | `crates/bald-args/tests/audit34_elfrel.rs::a34_elfrel_02_lld_refuses_relocatable_export_dynamic` | fixed |
+| A34-ELFREL-03 | ld.lld mode `-r` concatenates `SHF_MERGE` sections; LLD 23 deduplicates them in `-r` (also at `-O0`), e.g. `.rodata.str1.1`, `.debug_line_str` | wrong-output (low) | relocatable path never builds merge sections (`bald-layout-bin-classify` `PreSec::Merge` is final-link only; `bald-output-rel`) | `crates/bald/tests/audit34_elfrel.rs::lld_partial_link_merges_mergeable_strings` | failing |
+| A34-ELFREL-04 | ppc64 ELFv1 `-r` (both personalities) writes the synthetic HIDDEN `.f` code-entry aliases into the partial object; GNU ld 2.44 does not, and a GNU `-shared` link of the result with an object defining `f`/`.f` then exports neither | wrong-output | `bald-input-ppc64-opd/src/lib.rs` `dot_entries` (runs for `-r`) | `crates/bald/tests/audit34_elfrel.rs::ppc64_elfv1_partial_link_adds_no_synthetic_dot_symbols` | failing |
+
+Notes:
+
+- A34-ELFREL-01: a candidate repair (push a `STT_FILE` named after
+  `obj.origin.file_names(obj.name)`'s basename before the first kept local of
+  a file without one, GNU mode only) is in the audit scratchpad as
+  `ELFREL/file-symbol.patch`; it compiles but was not run against a rebuilt
+  binary, so it is not applied.

@@ -445,6 +445,10 @@ impl ParseState<'_> {
         if self.common.relocatable {
             if self.common.lld {
                 self.common.icf.check_partial(self.diagnostics.gdb_index)?;
+                // LLD's checkOptions refuses -r with --export-dynamic too.
+                if self.elf_link.export_dynamic && !self.macho.ld64_syntax {
+                    return Err("-r and --export-dynamic may not be used together");
+                }
                 (self.common.strip_all, self.common.strip_debug) = (false, false);
             }
             self.diagnostics.gdb_index = false;
