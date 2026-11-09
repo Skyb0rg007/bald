@@ -486,7 +486,12 @@ fn arm64_effective_targets_cross_both_branch_limits_after_edits() {
         let limit = 1i64 << (bits - 1);
         for backwards in [false, true] {
             for addend in [-8i64, 8] {
-                let goals = if backwards { [-limit, -limit - 4] } else { [limit - 4, limit] };
+                // An on-demand forward island itself moves the target. The
+                // first out-of-range offsets can therefore be unattainable:
+                // LLD 23 also oscillates around +limit while tuning padding.
+                // Keep the exact encodable boundary, then choose an overflow
+                // beyond the island/alignment gap. Backward limits stay exact.
+                let goals = if backwards { [-limit, -limit - 4] } else { [limit - 4, limit + 64] };
                 for goal in goals {
                     let mut padding = goal.unsigned_abs() as i64 - 64;
                     let image = t.path("boundary.exe");
