@@ -399,3 +399,33 @@ fn section_start_keeps_input_alignment_inside_the_section() {
     case.link("ld", &["-Tdata=0x600004", "al.o"]);
     assert_eq!(symbol(&case, "d"), 0x600008, "GNU ld 2.42/2.44 -Tdata=0x600004");
 }
+
+/// Severity: wrong-output.
+/// Rule: an orphan placed below the image with `--section-start` gets a
+/// LOAD of its own in GNU ld, and the rest of the image stays where it
+/// would be without it (docs/compatibility.md says the same). GNU ld
+/// 2.42/2.44 x86-64 `ld n.o -z max-page-size=0x200000
+/// --section-start=.foo=0x7c00` (a `.note.x` SHT_NOTE, `.text`, `.data`):
+/// `.note.x` 0x400158, `.text` 0x600000, `.data` 0x800000 — as without the
+/// option. AArch64 shows it with the default 64 KiB max page:
+/// `aarch64-linux-gnu-ld a.o --section-start=.foo=0x7c00` keeps `.note.x`
+/// 0x400120 / `.text` 0x400134.
+/// bald moves the note to the next max page and the whole image after it:
+/// `.note.x` 0x600000, `.text` 0x800000, `.data` 0xa00000 (AArch64:
+/// 0x410120 / 0x410134). With a 4 KiB max page, or without a leading note,
+/// it matches.
+/// Offender: GNU built-in layout for a below-image orphan that takes the
+/// headers' LOAD (bald-layout-builtin-segments): the leading note segment
+/// is re-aligned to the max page size.
+#[test]
+fn orphan_below_the_image_keeps_a_leading_note_in_place() {
+    let case = Case::new();
+    case.assemble(
+        "n",
+        ".globl _start\n.text\n_start: nop\n.section .note.x,\"a\",@note\n.long 4,4,1\n.ascii \"abc\\0\"\n\
+         .long 7\n.section .foo,\"a\"\n.long 9\n.data\n.byte 1\n",
+    );
+    case.link("ld", &["n.o", "-z", "max-page-size=0x200000", "--section-start=.foo=0x7c00"]);
+    assert_eq!(case.addr(".text"), 0x600000, "GNU ld 2.42/2.44");
+    assert_eq!(case.addr(".note.x"), 0x400158, "GNU ld 2.42/2.44");
+}
