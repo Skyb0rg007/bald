@@ -356,3 +356,101 @@ fn a34_pearm64_07_import_directory_is_four_byte_aligned() {
     }
     assert!(misplaced.is_empty(), "(export name length, export end, ImportTableRVA): {misplaced:#x?}");
 }
+
+/// Severity: wrong-output (code layout: missing range-extension thunk).
+/// Reference: once any branch of an output section is out of range, LLD
+/// 23's `Writer::createThunks` treats every ARM64 branch within `margin`
+/// (100 KiB on the first pass, doubled on each further pass) of its range
+/// limit as out of range, so a TBZ/TBNZ (±32 KiB) always goes through a
+/// thunk then, and an existing thunk is reused only when it is in range
+/// with that margin. Repro: one object, `.text` `main: tbz x0, #1, near;
+/// cbz x1, far; ret`, `.text$b` `near: ret`, `.text$c` 0x110000 bytes,
+/// `.text$d` `far: ret`; `lld-link /entry:main m.obj`: LLD 23 `tbz` to a
+/// thunk at 0x100c (`adrp/add/br` to `near` at 0x1024), `cbz` to a thunk
+/// at 0x1018; bald branches straight to `near` at 0x1018 (`.text` 0x110024
+/// vs LLD's 0x110030).
+/// Offender: crates/bald-pe-range-thunks/src/lib.rs `sites`/`place`
+/// (only branches out of range get thunks).
+#[test]
+fn a34_pearm64_08_range_thunk_pass_uses_lld_margin() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("08");
+    let object = assemble(
+        &dir,
+        "m",
+        "
+.text
+.globl main
+.p2align 2
+main:
+  tbz x0, #1, near
+  cbz x1, far
+  ret
+.section .text$b,\"xr\"
+.globl near
+.p2align 2
+near: ret
+.section .text$c,\"xr\"
+.p2align 2
+  ret
+  .space 0x110000
+.section .text$d,\"xr\"
+.globl far
+.p2align 2
+far: ret
+",
+    );
+    let image = linked(&dir, &["/entry:main", &object, "/out:m.exe"]);
+    let code = disassembly(&image);
+    let tbz = &code.iter().find(|(_, insn)| insn.starts_with("tbz ")).expect("tbz").1;
+    let target = u64::from_str_radix(tbz.split(", 0x").nth(1).unwrap().split_whitespace().next().unwrap(), 16).unwrap();
+    let at = code.iter().find(|(address, _)| *address == target).map(|(_, insn)| insn.as_str());
+    assert!(
+        at.is_some_and(|insn| insn.starts_with("adrp x16,")),
+        "LLD 23 sends the in-range tbz through a thunk; bald's goes to {at:?}:\n{code:#?}"
+    );
+}
+
+fn ld_lld(dir: &Path, args: &[&str]) -> Output {
+    let link = dir.join("ld.lld");
+    if !link.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    }
+    Command::new(link).current_dir(dir).env("BALD_CACHE", "0").args(["-m", "arm64pe"]).args(args).output().unwrap()
+}
+
+/// Severity: wrong-output (diagnostic text).
+/// Reference: LLD 23 (`ld.lld -m arm64pe`, MinGW auto-import) warns
+/// "runtime pseudo relocation in ai.o against symbol dat is too narrow
+/// (only 32 bits wide); this can fail at runtime depending on memory
+/// layout" for an ADDR32/REL32 auto-import; bald's warning stopped after
+/// "wide)". Machine-independent (x64 likewise).
+/// Repro: `ai.o` `.data` `.word dat` against an import library's `dat`,
+/// `ld.lld -m arm64pe ai.o rt.o libd.a`.
+/// Offender: crates/bald-pe-image-relocations/src/pseudo_reloc.rs.
+#[test]
+fn a34_pearm64_09_narrow_pseudo_relocation_warning_is_lld_text() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("09");
+    let object = assemble(
+        &dir,
+        "ai",
+        ".text\n.globl mainCRTStartup\n.p2align 2\nmainCRTStartup: ret\n.globl _pei386_runtime_relocator\n\
+         _pei386_runtime_relocator: ret\n.data\n.p2align 2\n.word dat\n",
+    );
+    let lib = import_lib(&dir, "d.dll", &["dat DATA"]);
+    let out = ld_lld(&dir, &[&object, &lib, "-o", "ai.exe"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "runtime pseudo relocation in ai.obj against symbol dat is too narrow (only 32 bits wide); \
+             this can fail at runtime depending on memory layout"
+        ),
+        "{stderr}"
+    );
+}
