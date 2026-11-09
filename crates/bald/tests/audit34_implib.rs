@@ -85,3 +85,31 @@ fn a34_implib_02_lld_output_def_marks_data_by_section_not_keyword() {
     lld_link(&t, &["/dll", "/noentry", &object, "/def:x.def", "/out:x.dll", "/output-def:o.def"]);
     assert_eq!(std::fs::read_to_string(t.path("o.def")).unwrap(), "EXPORTS\n    fn @1\n    var1 @2 DATA\n");
 }
+
+/// Severity: wrong-output (build behavior: an unchanged import library is
+/// rewritten on every incremental relink, so restat-aware build systems
+/// relink every dependent of the DLL). Reference: lld-link 23's
+/// `createImportLibrary` writes an incremental link's (`/debug`, which
+/// enables `/incremental`) import library to a temporary file and replaces
+/// the existing one only when the bytes differ, as link.exe does, so its
+/// modification time is kept. Repro: `lld-link /dll /noentry /debug a.obj
+/// /out:x.dll` twice, a second apart -> LLD 23: `x.lib`'s mtime unchanged;
+/// bald: updated. Offending code: the `out_implib` write in
+/// crates/bald-pe-driver-finish/src/lib.rs (`write_artifact` regardless of
+/// the existing file's contents).
+#[test]
+fn a34_implib_07_incremental_relink_keeps_an_unchanged_import_library() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("a.c", "__declspec(dllexport) int f1(int x){return x+1;}\n");
+    let object = object.display().to_string();
+    let args = ["/dll", "/noentry", "/debug", &object, "/out:x.dll"];
+    lld_link(&t, &args);
+    let before = std::fs::metadata(t.path("x.lib")).unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    lld_link(&t, &args);
+    let after = std::fs::metadata(t.path("x.lib")).unwrap().modified().unwrap();
+    assert_eq!(before, after, "the unchanged import library was rewritten");
+}
