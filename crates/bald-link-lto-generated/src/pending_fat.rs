@@ -37,31 +37,8 @@ fn demanded(
     {
         return true;
     }
-    // A retained member's weak reference becomes a rescan demand when a
-    // later DSO defines it. Pending fat providers must be restored before
-    // weak_member_references can see their native symbol summaries.
-    if let Some(weak) = native.and_then(|native| native.rescan_weak.as_deref()) {
-        for member in pending {
-            for symbol in member.unit.syms.unwrap_or_default() {
-                let (LazySym::StrongDef(name) | LazySym::Def(name) | LazySym::Common(name)) = symbol else { continue };
-                let Some(&(file, rank)) = weak.get(name) else { continue };
-                if member.unit.rank > rank {
-                    continue;
-                }
-                let Some(at) = files.iter().position(|input| {
-                    matches!(input, RawInput::Object(object)
-                    if object.name == file && object.origin.rank() == rank)
-                }) else {
-                    continue;
-                };
-                if files[at + 1..]
-                    .iter()
-                    .any(|input| matches!(input, RawInput::Dso(dso) if dso.definition(name).is_some()))
-                {
-                    return true;
-                }
-            }
-        }
+    if weak_pending_demand(files, pending, native) {
+        return true;
     }
     let mut wanted: Vec<_> = roots
         .undefined
@@ -137,6 +114,70 @@ fn demanded(
                         .is_some_and(|symbol| query.tls.is_none_or(|tls| tls == (symbol.sym_type == STT_TLS)))
                 }))
     })
+}
+
+/// Preindex native referrers once, then probe the smaller side of each DSO.
+/// Ordinary links, and pending providers unrelated to native weak references,
+/// allocate no index and never traverse a DSO symbol table.
+fn weak_pending_demand(files: &[RawInput<'_>], pending: &[Pending<'_>], native: Option<&NativeSymbols<'_>>) -> bool {
+    let Some(weak) = native.and_then(|native| native.rescan_weak.as_deref()) else { return false };
+    if weak.is_empty() || !files.iter().any(|input| matches!(input, RawInput::Dso(_))) {
+        return false;
+    }
+    let mut candidates = FxHashMap::default();
+    for member in pending {
+        for symbol in member.unit.syms.unwrap_or_default() {
+            let (LazySym::StrongDef(name) | LazySym::Def(name) | LazySym::Common(name)) = symbol else { continue };
+            if let Some(&(file, rank)) = weak.get(name)
+                && member.unit.rank <= rank
+            {
+                candidates.insert(*name, (file, rank));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return false;
+    }
+    let mut positions: FxHashMap<_, _> = candidates.values().copied().map(|key| (key, usize::MAX)).collect();
+    for (index, input) in files.iter().enumerate() {
+        if let RawInput::Object(object) = input
+            && let Some(at) = positions.get_mut(&(object.name, object.origin.rank()))
+        {
+            *at = (*at).min(index);
+        }
+    }
+    let wanted: FxHashMap<_, _> = candidates
+        .into_iter()
+        .filter_map(|(name, key)| {
+            let at = positions[&key];
+            (at != usize::MAX).then_some((name, at))
+        })
+        .collect();
+    if wanted.is_empty() {
+        return false;
+    }
+    // definition() also accepts foo@@VER through the unversioned default.
+    let defaults: FxHashMap<_, _> = wanted
+        .iter()
+        .filter_map(|(&name, &at)| {
+            let split = name.windows(2).position(|part| part == b"@@")?;
+            Some(((&name[..split], &name[split + 2..]), at))
+        })
+        .collect();
+    for (index, input) in files.iter().enumerate() {
+        let RawInput::Dso(dso) = input else { continue };
+        if wanted.len() <= dso.defs.len() {
+            if wanted.iter().any(|(&name, &at)| at < index && dso.definition(name).is_some()) {
+                return true;
+            }
+        } else if dso.defs.iter().any(|(&name, symbol)| {
+            wanted.get(name).is_some_and(|&at| at < index)
+                || symbol.version.is_some_and(|version| defaults.get(&(name, version)).is_some_and(|&at| at < index))
+        }) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Reinsert native providers at their original gaps, keeping the generated
