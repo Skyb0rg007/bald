@@ -403,7 +403,7 @@ pub fn resolve_finish<'link>(
     // Explicit definitions and versioned input names need version folding.
     let may_version = !defsyms.is_empty()
         || !just_symbols.0.is_empty()
-        || !script_symbols.is_empty()
+        || script_symbols.iter().any(|(name, ..)| name.contains(&b'@'))
         || files.iter().any(|file| file.versioned_globals)
         || symbols.ld_lld && !lazy_default_versions.is_empty();
     let injected = bald_resolve_defsym::explicit::inject(
