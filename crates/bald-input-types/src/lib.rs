@@ -670,6 +670,21 @@ impl<'link> ObjectFile<'link> {
         c_str(self.strtab, sym.st_name)
     }
 
+    /// Global symbol `sym_idx`'s name, measured by parse when it could be.
+    #[inline]
+    pub fn global_name(&self, sym_idx: usize) -> &'link [u8] {
+        let sym = &self.symbols[sym_idx];
+        match sym_idx.checked_sub(self.first_global).and_then(|global| self.gsym_meta.get(global)) {
+            Some(meta) => {
+                let start = sym.st_name as usize;
+                let name = self.strtab.get(start..start + meta.len as usize).unwrap_or(b"");
+                debug_assert_eq!(name, self.sym_name(sym));
+                name
+            }
+            None => self.sym_name(sym),
+        }
+    }
+
     /// Symbol `si`'s name for diagnostics. A section symbol has none of its
     /// own; GNU ld names it by its section (`.rodata.str1.8`).
     #[cold]
