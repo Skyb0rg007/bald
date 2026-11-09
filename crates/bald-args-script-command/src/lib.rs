@@ -101,6 +101,11 @@ fn apply_now(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()>
             lazy: state.input.lazy_objects,
         },
     )?;
+    if state.common.lld
+        && let Some((_, binary)) = state.script.target_output.take()
+    {
+        state.input.binary_format = binary;
+    }
     if !state.common.lld && state.script.search_dirs.1 {
         let sections = state.script.script_sections.get_or_insert_with(|| {
             bald_script_sections::Sections::from_parsed(

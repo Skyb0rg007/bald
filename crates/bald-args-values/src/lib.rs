@@ -169,7 +169,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         }
         "report-relative-reloc" => z.flags.report_relative = true,
         "noreloc-overflow" => z.flags.no_reloc_overflow = true,
-        "common" | "nocommon" => z.flags.common_type = kw == "common",
+        "common" | "nocommon" => z.flags.common_type = Some(kw == "common"),
         "unique-symbol" | "nounique-symbol" => z.flags.unique_locals = kw == "unique-symbol",
         "nounique" => z.flags.gnu_flags_1 &= !1,
         "initfirst" => z.flags.dt_flags_1 |= DF_1_INITFIRST,

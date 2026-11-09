@@ -620,6 +620,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                         _ => {
                             record_displaced(&mut positional_history, g, gidx);
                             g.def = Definition::Common { size: sym.st_size, align: common_align(sym.st_value) };
+                            g.undef_type = sym.sym_type();
                             g.rank = RANK_COMMON;
                         }
                     }

@@ -203,7 +203,7 @@ fn compute_inner<'link>(
         && retry.loongarch.is_none()
         && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps);
     let (inputs, options) = (&plan.build_inputs, &plan.build_options);
-    let same_base = |old: &Hints| Hints { eh_count: None, ..*old } == Hints { eh_count: None, ..hints };
+    let same_base = |old: &Hints| Hints { eh_count: None, ..old.clone() } == Hints { eh_count: None, ..hints.clone() };
     let prepared = match reuse.as_ref().filter(|(old, _)| direct && same_base(old)) {
         Some((_, base)) => {
             let base = replayable_copy(base, inputs.storage);
@@ -212,9 +212,9 @@ fn compute_inner<'link>(
         None => {
             *reuse = None;
             let deletions = Deletions::default();
-            let base = prepare_base(diagnostics, cache, inputs, options, resolution, &deletions, pre, hints)?;
+            let base = prepare_base(diagnostics, cache, inputs, options, resolution, &deletions, pre, hints.clone())?;
             if direct && !bald_input_cache_state::incremental_enabled(cache.read()) && may_recount(&base) {
-                *reuse = Some((hints, replayable_copy(&base, inputs.storage)));
+                *reuse = Some((hints.clone(), replayable_copy(&base, inputs.storage)));
             }
             prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)?
         }
@@ -299,7 +299,7 @@ fn compute_retry<'link>(
             &plan.build_options,
             resolution,
             layout,
-            hints,
+            hints.clone(),
             retained.prepared.take().zip(rebin),
             |layout, resolution| {
                 let plt = bald_veneer_calls::SharedPlt::of(resolution, layout);
@@ -323,7 +323,7 @@ fn compute_retry<'link>(
             &plan.build_options,
             resolution,
             layout,
-            hints,
+            hints.clone(),
             retained.prepared.take().zip(rebin),
             |layout, resolution| {
                 bald_layout_relax_loongarch64::plan_layout(files, resolution, layout, relax, retry.pinned)
@@ -342,7 +342,7 @@ fn compute_retry<'link>(
     }
     let mut patches = errata::Patches::default();
     let mut layout =
-        thunk_layout(diagnostics, cache, plan, resolution, (layout, long), &mut retained, &patches, hints)?;
+        thunk_layout(diagnostics, cache, plan, resolution, (layout, long), &mut retained, &patches, hints.clone())?;
     let errata = errata::settled(errata, retry.cortex_a8, layout.target.arm_v7a);
     if !errata.any() {
         bald_arm_mapping::map_stubs(
@@ -364,7 +364,7 @@ fn compute_retry<'link>(
                 resolution,
                 &Deletions::default(),
                 None,
-                hints,
+                hints.clone(),
             )?,
         };
         let range = errata::stub_range(errata, retry.aarch64_branch_range);
@@ -379,8 +379,17 @@ fn compute_retry<'link>(
                 plan.build_options.eh_frame_hdr,
             )),
         };
-        let planning = island_build(diagnostics, cache, plan, resolution, Some(prepared), stubs, long, hints)?;
-        layout = thunk_layout(diagnostics, cache, plan, resolution, (planning, long), &mut retained, &patches, hints)?;
+        let planning = island_build(diagnostics, cache, plan, resolution, Some(prepared), stubs, long, hints.clone())?;
+        layout = thunk_layout(
+            diagnostics,
+            cache,
+            plan,
+            resolution,
+            (planning, long),
+            &mut retained,
+            &patches,
+            hints.clone(),
+        )?;
     }
     let view = ErrataLayout::of(&layout, resolution);
     layout.relocations.erratum_patches = patches.resolve(files, view, errata.a53_843419_adr)?;
@@ -448,7 +457,7 @@ fn thunk_layout<'link>(
             )),
         };
         let prepared = retained.take(&mut planning, storage);
-        let layout = island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints)?;
+        let layout = island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints.clone())?;
         let view = bald_layout_veneer_view::of(&layout, resolution);
         if let Some(route) = veneer::route(files, view, range, &veneer_plan, &islands)? {
             break (veneer_plan, islands, layout, route);
@@ -475,7 +484,7 @@ fn thunk_layout<'link>(
             )),
         };
         let prepared = retained.take(&mut layout, storage);
-        layout = island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints)?;
+        layout = island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints.clone())?;
         let view = bald_layout_veneer_view::of(&layout, resolution);
         route = veneer::route(files, view, range, &veneer_plan, &islands)?
             .ok_or_else(|| bald_error::internal("shrinking aarch64 thunks lengthened a branch"))?;
@@ -521,7 +530,7 @@ fn island_build<'link>(
             resolution,
             &Deletions::default(),
             None,
-            hints,
+            hints.clone(),
         )?,
     };
     finish(
@@ -566,7 +575,7 @@ fn relax_basic_blocks<'link>(
             resolution,
             next.deletions,
             None,
-            hints,
+            hints.clone(),
         )?;
     }
 }
@@ -628,7 +637,7 @@ fn prepare<'link>(
     pre: Option<PreLayout<'link>>,
     hints: Hints,
 ) -> Result<Prepared<'link>> {
-    let base = prepare_base(diagnostics, cache, inputs, options, resolution, deletions, pre, hints)?;
+    let base = prepare_base(diagnostics, cache, inputs, options, resolution, deletions, pre, hints.clone())?;
     prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)
 }
 /// `prepare` up to the `.eh_frame_hdr` row count, which it leaves unapplied.
@@ -699,7 +708,7 @@ fn prepare_base<'link>(
             options,
             resolution,
             deletions,
-            hints,
+            hints.clone(),
             (bin, scanned?),
             dynamic_options,
         );
@@ -828,6 +837,7 @@ fn prepare_shape<'d, 'link>(
             dynamic_options,
             hints.relr,
             hints.auth_relr,
+            hints.absolute.as_deref(),
             shape_pre,
             deletions,
         )

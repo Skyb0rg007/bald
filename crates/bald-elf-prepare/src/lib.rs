@@ -95,6 +95,7 @@ pub fn prepare_link_expanded<'link>(
         input_context,
         args,
         bald_resolve_extract_types::Roots {
+            record_load_order: args.elf.linking.no_cross_refs_from.is_some(),
             excluded_libraries: &args.elf.dynamic.exclude_libs,
             expressions: Some(&expression_plan),
             undefined: &extract_only,
@@ -240,6 +241,7 @@ pub fn prepare_link_expanded<'link>(
                         dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, has_dsos),
                         needed: &needed.libraries,
                         extraction: bald_resolve_extract_types::Roots {
+                            record_load_order: args.elf.linking.no_cross_refs_from.is_some(),
                             excluded_libraries: &args.elf.dynamic.exclude_libs,
                             expressions: Some(&expression_plan),
                             undefined: &lto_roots,
@@ -272,6 +274,7 @@ pub fn prepare_link_expanded<'link>(
                     input_context,
                     args,
                     bald_resolve_extract_types::Roots {
+                        record_load_order: args.elf.linking.no_cross_refs_from.is_some(),
                         excluded_libraries: &args.elf.dynamic.exclude_libs,
                         expressions: Some(&expression_plan),
                         undefined: &extract_only,
@@ -398,6 +401,7 @@ pub fn prepare_link_expanded<'link>(
             gc: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
         },
         roots: bald_elf_archive_prepare::Roots {
+            cross_ref_frontiers: args.elf.linking.no_cross_refs_from.is_some(),
             excluded_libraries: &args.elf.dynamic.exclude_libs,
             expressions: Some(&expression_plan),
             undefined: &args.elf.dynamic.undefined,

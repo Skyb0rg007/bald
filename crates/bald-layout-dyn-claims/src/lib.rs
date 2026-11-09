@@ -25,6 +25,7 @@ pub struct Context<'a, 'link> {
     pub iplt: &'a IpltTable,
     pub deletions: &'a Deletions,
     pub got_counts: (u64, u64),
+    pub addresses: Option<&'a [u64]>,
 }
 
 #[cold]
@@ -109,6 +110,7 @@ pub fn configure<'link>(
             (cx.arch, false),
             cx.deletions,
             tags,
+            cx.addresses,
         )?;
         let relative = if cx.relr_word.is_some() { counts.relative_unpackable } else { counts.relative };
         let mut count = relative + counts.symbolic;

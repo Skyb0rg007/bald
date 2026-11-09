@@ -28,9 +28,7 @@ impl<'a> Routing<'a> {
 
     /// Classify ordinary inputs before merging, without explicit-rename lookups.
     pub fn unrouted<'b>(&self, segment: &'b str, section: &'b str) -> (&'b str, &'b str) {
-        if segment == "__DATA"
-            && const_data(self.header.data_const, self.header.data_const_default, segment, section)
-        {
+        if segment == "__DATA" && const_data(self.header.data_const, self.header.data_const_default, segment, section) {
             ("__DATA_CONST", section)
         } else {
             (segment, section)

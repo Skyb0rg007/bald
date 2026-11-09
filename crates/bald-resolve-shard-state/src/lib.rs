@@ -200,23 +200,12 @@ pub fn unique_sources<'a>(
     sources
 }
 
-/// LLD accepts glibc's i386 x86 linkonce thunk against any other body.
+/// LLD exempts this glibc thunk name from duplicate checks on every target.
 pub fn glibc_thunk_duplicate(
-    files: &[FileRef<'_>],
-    previous: bald_resolve_types::Definition,
+    _files: &[FileRef<'_>],
+    _previous: bald_resolve_types::Definition,
     current: &FileRef<'_>,
     symbol: usize,
 ) -> bool {
-    let named = |object: &FileRef<'_>, symbol: usize| {
-        object.e_machine == bald_elf_types::EM_386
-            && object.sym_real_section(symbol).is_some_and(|section| {
-                matches!(
-                    object.section_name(&object.sections[section.index()]),
-                    b".gnu.linkonce.t.__x86.get_pc_thunk.bx"
-                )
-            })
-    };
-    named(current, symbol)
-        || matches!(previous, bald_resolve_types::Definition::Section(reference)
-            if named(&files[reference.file.index()], reference.sym.index()))
+    current.sym_name(&current.symbols[symbol]) == b"__x86.get_pc_thunk.bx"
 }

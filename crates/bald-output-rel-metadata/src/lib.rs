@@ -16,7 +16,7 @@ pub struct SymbolOptions<'a> {
     /// Address width of the relocatable output, set by its writer.
     pub elf32: bool,
     /// `-z common`: common symbols are STT_COMMON rather than STT_OBJECT.
-    pub common_type: bool,
+    pub common_type: Option<bool>,
     /// `-z unique-symbol`: each local's name gets a `.N` suffix counting
     /// the locals of that name, so no two share one (kernel livepatch).
     pub unique_locals: bool,
@@ -358,7 +358,7 @@ pub fn common_symbol(
     shndx: &[u32],
     offset: Option<u64>,
     tls_bytes: u64,
-    common_type: bool,
+    common_type: Option<bool>,
     large: bool,
 ) -> Result<(u8, u8, SymbolSection, u64, u64)> {
     let bald_resolve_types::Definition::Common { size, align } = g.def else {
@@ -368,7 +368,7 @@ pub fn common_symbol(
     let section = if tls { bin.tls_common_sec } else { bin.common_sec };
     let ty = if tls {
         bald_elf_types::STT_TLS
-    } else if section.is_none() && common_type {
+    } else if section.is_none() && common_type.unwrap_or(g.undef_type == bald_elf_types::STT_COMMON) {
         bald_elf_types::STT_COMMON
     } else {
         bald_elf_types::STT_OBJECT

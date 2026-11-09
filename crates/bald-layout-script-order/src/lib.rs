@@ -350,6 +350,14 @@ pub fn insert_order(
     for &group in group_order.iter() {
         let (ins, commands) =
             if groups.is_empty() { sc.insert_groups().next().unwrap() } else { groups[group].clone() };
+        if !sc.lld
+            && ins.section.is_empty()
+            && commands.clone().filter_map(|ci| sc.commands()[ci].output()).all(|output| output.ordering_fragment)
+        {
+            // An ordering fragment changes a builtin description's contents,
+            // not its place in the default statement list.
+            continue;
+        }
         let (anchor, after) = insert::effective_anchor(sc, ins.section.as_bytes(), ins.after, |ci| {
             order.iter().any(|section| outsecs[*section].script_index() == Some(ci))
         });
@@ -512,7 +520,7 @@ pub fn owns_addresses(script: &Sections, outputs: &[OutputSection]) -> bool {
     let address = |command: usize| {
         script.command_owns_address(command)
             || matches!(&script.commands()[command], Command::Output(output)
-                if !output.overwrite_orphan && (output.addr.is_some() || !bald_script_decls::default_script_section(output.name.as_bytes())))
+                if !output.overwrite_orphan)
     };
     (cursor
         || script.has_output_addresses()

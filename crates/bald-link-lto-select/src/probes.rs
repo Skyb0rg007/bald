@@ -13,6 +13,21 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
     }) {
         return FxHashSet::default();
     }
+    // Repeated archive arguments can expose another view of an already
+    // selected IR member. COMMON probing must not claim that member twice.
+    let claimed: FxHashMap<_, _> = raw
+        .iter()
+        .zip(live)
+        .filter_map(|(unit, &live)| match unit {
+            RawInput::Lto(unit) if live && unit.archive_name_len != 0 => {
+                Some(((unit.name, unit.archive_offset), unit.data))
+            }
+            RawInput::Lto(_) | RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
+        })
+        .collect();
+    let already_claimed = |unit: &bald_input_types::LtoUnit<'_>| {
+        claimed.get(&(unit.name, unit.archive_offset)).is_some_and(|data| *data == unit.data)
+    };
     let mut commons = FxHashMap::default();
     let mut defined = FxHashSet::default();
     let mut probed = FxHashSet::default();
@@ -20,6 +35,7 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
         if !live {
             if let RawInput::Lto(unit) = unit
                 && unit.lazy
+                && !already_claimed(unit)
                 && unit.syms.is_some_and(|symbols| {
                     symbols.iter().any(|symbol| match symbol {
                         LazySym::Def(name) | LazySym::Common(name) | LazySym::StrongDef(name) => {
@@ -57,6 +73,7 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
         if let RawInput::Lto(unit) = unit
             && !live[index]
             && unit.lazy
+            && !already_claimed(unit)
             && unit.grouped.load(Ordering::Relaxed)
             && unit.syms.is_some_and(|symbols| {
                 symbols.iter().any(|symbol| match symbol {

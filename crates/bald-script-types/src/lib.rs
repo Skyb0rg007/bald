@@ -13,6 +13,8 @@ pub struct ScriptInput {
     pub group: u32,
     /// Named under `TARGET(binary)`: a data file, as `-b binary` reads it.
     pub binary: bool,
+    /// Number of this script's SEARCH_DIR entries visible at this input.
+    pub search_dirs: usize,
 }
 
 /// One `NOCROSSREFS` / `NOCROSSREFS_TO` command.

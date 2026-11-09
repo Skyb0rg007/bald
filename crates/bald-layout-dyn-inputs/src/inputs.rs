@@ -144,7 +144,7 @@ pub fn collect(
     if largest_got.len() >= 64 {
         got.reserve(largest_got, resolution.globals.len());
     }
-    let (import_flags, mut import_order) =
+    let (mut import_flags, mut import_order) =
         dense_imports(&per_file_got, resolution.globals.len()).unwrap_or_else(|| {
             let mut flags: FxHashMap<GlobalId, RefFlags> = FxHashMap::default();
             let mut order = Vec::new();
@@ -301,7 +301,7 @@ pub fn collect(
     let mut naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
         true => {
             let mut seen = rustc_hash::FxHashSet::default();
-            (relaxed_imports.into_iter())
+            (relaxed_imports.iter().copied())
                 .filter(|gidx| !import_flags.contains_key(gidx) && seen.insert(*gidx))
                 .collect()
         }
@@ -354,6 +354,20 @@ pub fn collect(
     }
     // Outside x86, settle only data-only words; GOT/call/TLS uses stay loader-bound.
     let x86 = matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86);
+    if x86 && !scan_options.prepare.lld_exports && scan_options.prepare.dynamic_undefined_weak == Some(true) {
+        for id in relaxed_imports {
+            if global_flags[id.index()] & bald_reloc_scan::GF_UNDEFINED_WEAK != 0 && !import_flags.contains_key(&id) {
+                let flags = RefFlags(RefFlags::ABS_REF);
+                match &mut import_flags {
+                    bald_layout_dyn_select::ImportFlags::Sparse(table) => {
+                        table.insert(id, flags);
+                    }
+                    bald_layout_dyn_select::ImportFlags::Dense(table) => table[id.index()] = flags,
+                }
+                import_order.push(id);
+            }
+        }
+    }
     let data_zero = !scan_options.pie || scan_options.arch == bald_elf_types::Arch::Sparc64;
     if !scan_options.prepare.shared
         && !scan_options.prepare.lld_exports

@@ -375,6 +375,9 @@ fn dedup_linkonce<'link>(
         };
         for hit in found.sections {
             let shndx = hit.section.index();
+            if !lld && files[fi].sections[shndx].sh_flags & bald_elf_types::SHF_GROUP != 0 {
+                continue;
+            }
             if masks[fi].as_ref().is_some_and(|m| m[shndx]) {
                 continue;
             }

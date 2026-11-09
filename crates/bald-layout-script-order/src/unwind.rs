@@ -2,7 +2,13 @@
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::{LinkerMade, ScriptItem, ScriptSecPlan};
 
-pub fn input_types(plans: &[ScriptSecPlan], made: &[LinkerMade], frame_type: u32) -> Vec<(OutputSectionId, u32)> {
+pub fn input_types(
+    plans: &[ScriptSecPlan],
+    made: &[LinkerMade],
+    frame_type: u32,
+    files: &[bald_input_types::FileRef<'_>],
+    placements: &[&mut [bald_layout_placement::Placement]],
+) -> Vec<(OutputSectionId, u32)> {
     let kind = |name: &[u8]| match name {
         b".eh_frame" => Some(frame_type),
         b".eh_frame_hdr" => Some(0),
@@ -36,5 +42,28 @@ pub fn input_types(plans: &[ScriptSecPlan], made: &[LinkerMade], frame_type: u32
             types.push((plan.out_sec, kind));
         }
     }
-    types
+    // Backend reconstruction must not move an input's first appearance to
+    // the end of GNU's orphan visitation order (notably .eh_frame).
+    let frame = made.iter().find(|input| input.name == b".eh_frame").and_then(|input| input.id);
+    let Some(frame) = frame else {
+        return types;
+    };
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut ordered = Vec::new();
+    for (file, placements) in files.iter().zip(placements) {
+        for (section, placement) in file.sections.iter().zip(placements.iter()) {
+            let id = placement
+                .out_sec
+                .output_section()
+                .or_else(|| (placement.out_sec == bald_layout_placement::EH_FRAME_SEC).then_some(frame));
+            if let Some(id) = id
+                && seen.insert(id)
+            {
+                let kind = types.iter().find(|(output, _)| *output == id).map_or(section.sh_type, |(_, kind)| *kind);
+                ordered.push((id, kind));
+            }
+        }
+    }
+    ordered.extend(types.into_iter().filter(|(id, _)| seen.insert(*id)));
+    ordered
 }

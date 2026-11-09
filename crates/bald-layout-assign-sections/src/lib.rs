@@ -406,6 +406,8 @@ pub fn prepare<'link>(
             &script_plans,
             &bald_layout_bin_script::linker_made(&outsecs),
             eh.input_type,
+            files,
+            &placements,
         )
     } else {
         Vec::new()

@@ -4,6 +4,7 @@
 //! until both fit. A script's ASSERTs are checked against the last.
 
 use anyhow::{Result, bail};
+mod absolute;
 mod unwind;
 use bald_elf_types::SHF_ALLOC;
 use bald_input_types::FileRef;
@@ -15,7 +16,7 @@ use bald_resolve_types::Resolution;
 pub mod scans;
 
 /// What a layout pass sizes from the pass before.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SizeHints {
     /// `.relr.dyn`'s size, or zero to estimate it.
     pub relr: u64,
@@ -24,6 +25,7 @@ pub struct SizeHints {
     pub auth_relr: bald_aarch64_auth_relr::Hints,
     pub eh_count: Option<usize>,
     pub plt_unwind: bald_plt_unwind_types::Hints,
+    pub absolute: Option<std::sync::Arc<[u64]>>,
 }
 
 impl SizeHints {
@@ -34,6 +36,7 @@ impl SizeHints {
         auth_relr: bald_aarch64_auth_relr::Hints { bytes: 0, packed: 0, fallback: false },
         eh_count: None,
         plt_unwind: bald_plt_unwind_types::Hints::NONE,
+        absolute: None,
     };
 }
 
@@ -46,11 +49,13 @@ pub fn settle<'link>(
     files: &[FileRef<'link>],
     resolution: &mut Resolution<'link>,
     mut layout: Layout<'link>,
-    (relr, word): (Option<OutputSectionId>, u64),
+    (_relr, word): (Option<OutputSectionId>, u64),
     mut relayout: impl FnMut(&mut Resolution<'link>, SizeHints) -> Result<Layout<'link>>,
 ) -> Result<Layout<'link>> {
     let mut hints = SizeHints::NONE;
     for _ in 0..PASSES {
+        let absolute = absolute::addresses(&layout);
+        let absolute_fits = absolute == hints.absolute;
         let auth = bald_pauth_relr::plan(files, resolution, &layout)?;
         let auth_fits = if let Some(plan) = &auth {
             let state = layout.dynamic.info.as_ref().unwrap().layout.auth_relr.as_ref().unwrap();
@@ -62,6 +67,7 @@ pub fn settle<'link>(
             true
         };
         let mut relr_fits = true;
+        let relr = layout.dynamic.info.as_ref().and_then(|info| info.layout.relr_dyn_sec);
         let words = match relr {
             Some(relr) => {
                 let words = bald_reloc::relr_words(files, resolution, &layout, word)?;
@@ -97,7 +103,13 @@ pub fn settle<'link>(
         } else {
             hints.plt_unwind
         };
-        if relr_fits && auth_fits && eh_fits && wide == hints.wide_eh_frame_hdr && plt_unwind == hints.plt_unwind {
+        if relr_fits
+            && auth_fits
+            && eh_fits
+            && absolute_fits
+            && wide == hints.wide_eh_frame_hdr
+            && plt_unwind == hints.plt_unwind
+        {
             // Only the settled image's ASSERTs count.
             if let Some(message) = &layout.script.assertion_failure {
                 return Err(bald_error::message_bytes(
@@ -116,7 +128,8 @@ pub fn settle<'link>(
         hints.plt_unwind = plt_unwind;
         hints.wide_eh_frame_hdr = wide;
         hints.eh_count = count;
-        layout = relayout(resolution, hints)?;
+        hints.absolute = absolute;
+        layout = relayout(resolution, hints.clone())?;
     }
     bail!("internal error: .relr.dyn and .eh_frame_hdr sizes did not converge after {PASSES} layouts")
 }

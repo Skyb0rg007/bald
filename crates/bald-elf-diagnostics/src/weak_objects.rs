@@ -68,7 +68,11 @@ pub fn check_imports(
             Definition::WeakUndef | Definition::DeferredUndef => {
                 (bald_resolve_types::DynamicSource::UNRESOLVED, global.strong_reference().is_some())
             }
-            _ => continue,
+            Definition::Section(_)
+            | Definition::Common { .. }
+            | Definition::LinkerDefined
+            | Definition::Absolute { .. }
+            | Definition::DiscardedCommon { .. } => continue,
         };
         if source.dso().and_then(|id| dsos.get(id.index())).is_some_and(|provider| !provider.as_needed)
             || kept.iter().any(|dso| dso.definition(global.name).is_some())

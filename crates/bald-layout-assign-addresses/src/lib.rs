@@ -174,7 +174,7 @@ pub fn assign_addresses(
                     got_plt_header: arch.got_plt_reserved() * arch.word_size(),
                     script_addresses: None,
                     scriptless: script.is_none_or(|sc| sc.insert().is_some()),
-                    gnu_insert: script.filter(|script| !script.lld && script.insert().is_some()),
+                    gnu_insert: script.filter(|s| !s.lld && s.insert().is_some_and(|i| !i.section.is_empty())),
                     base: &mut base,
                     page,
                     bss_word: if control.ld_lld || script.is_some_and(|s| s.insert().is_none()) {

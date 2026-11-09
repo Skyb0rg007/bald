@@ -147,6 +147,13 @@ pub fn positions(
     if orphans.is_empty() {
         return vec![None; outsecs.len()];
     }
+    // The side table retains the first contributing input's order, including
+    // inputs rebuilt as backend sections after the ordinary output list.
+    let mut input_order = vec![usize::MAX; outsecs.len()];
+    for (rank, (id, _)) in input_types.iter().enumerate() {
+        input_order[id.index()] = rank;
+    }
+    orphans.sort_by_key(|(id, _)| input_order[*id]);
     // BFD creates .dynamic before its backend's GOT tables. Placeholder
     // sections must not reverse that order within the writable orphan class.
     if let (Some(dynamic), Some(got)) = (
@@ -286,14 +293,10 @@ pub fn positions(
         }
     }
     let mut note_group = false;
-    let has_orphan_rodata = orphans.iter().any(|(_, output)| output.name.as_ref() == b".rodata");
+    let mut dynamic_last = None;
     for (oi, o) in orphans {
         let flags = flags_of(o);
-        let class = if o.sh_type == SHT_NOTE && flags & LOAD != 0 && !script_names(b".interp") {
-            if script_names(b".rodata") || has_orphan_rodata { Class::Rodata } else { Class::Text }
-        } else {
-            Class::of(o, flags)
-        };
+        let class = Class::of(o, flags);
         let ci = CLASSES.iter().position(|c| *c == class).unwrap_or(0);
         let entry = Entry::Orphan(oi);
         let mut after = class_last[ci].or(class_anchor[ci]).or_else(|| {
@@ -308,6 +311,19 @@ pub fn positions(
                 .or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, false))?;
             Some(found)
         });
+        let dynamic_header = matches!(
+            o.name.as_ref(),
+            b".dynsym" | b".dynstr" | b".hash" | b".gnu.hash" | b".gnu.version" | b".gnu.version_d" | b".gnu.version_r"
+        );
+        if dynamic_header && class_anchor[6].is_some() {
+            after = dynamic_last.or(class_anchor[6]);
+        }
+        if class == Class::Rel
+            && class_anchor[6].is_some()
+            && matches!(o.name.as_ref(), b".rela.dyn" | b".rel.dyn" | b".relr.dyn" | b".relr.auth.dyn")
+        {
+            after = class_last[0].or(class_anchor[0]).or(after);
+        }
         // Classes sharing an anchor append after the orphans already attached
         // there, as GNU's per-anchor insertion cursor does.
         if let Some(index) = class_anchor.iter().position(|anchor| anchor.is_some() && *anchor == after) {
@@ -363,6 +379,9 @@ pub fn positions(
             at = insert_after(&list, commands, Some(last), &statement_of);
         }
         list.insert(at, entry);
+        if dynamic_header {
+            dynamic_last = Some(entry);
+        }
         class_last[ci] = Some(entry);
     }
 
@@ -430,66 +449,13 @@ fn find_by_flags(
     sh_type: u32,
     typed: bool,
 ) -> Option<Entry> {
-    let candidates = || {
-        list.iter().filter_map(move |&entry| {
-            let statement = statement_of(entry)?;
-            if typed
-                && (statement.sh_type.is_some_and(|t| t != sh_type)
-                    || flags & (CONTENTS | LOAD | TLS) == 0 && (statement.flags ^ flags) & READONLY != 0)
-            {
-                return None;
-            }
-            Some((entry, statement.flags))
-        })
-    };
-    let last = |mask: u32| candidates().filter(|&(_, look)| (look ^ flags) & mask == 0).map(|(entry, _)| entry).last();
-    if !typed && flags & READONLY != 0 && matches!(sh_type, SHT_REL | SHT_RELA) {
-        // Relocation orphans follow all read-only contents, including code.
-        // Preferring an earlier non-code match inserts empty relocations too
-        // early and changes the inherited AT history of later code outputs.
-        return last(CONTENTS | ALLOC | LOAD | READONLY | TLS);
-    }
-    if flags & (ALLOC | CONTENTS | LOAD | TLS) == ALLOC {
-        return last(CONTENTS | ALLOC | LOAD | READONLY | CODE | TLS).or_else(|| last(ALLOC));
-    }
-    if let Some(found) = last(CONTENTS | ALLOC | LOAD | READONLY | CODE | TLS) {
-        return Some(found);
-    }
-    if flags & CODE != 0 && flags & ALLOC != 0 {
-        // A writable code section will do.
-        last(CONTENTS | ALLOC | LOAD | CODE | TLS)
-    } else if flags & READONLY != 0 && flags & ALLOC != 0 {
-        // `.rodata` can go after `.text`.
-        last(CONTENTS | ALLOC | LOAD | READONLY)
-    } else if flags & TLS != 0 && flags & ALLOC != 0 {
-        // `.tdata` after `.data`, `.tbss` after `.tdata`, and the two stay
-        // together in that order.
-        let mut found = None;
-        let mut seen_tls = false;
-        for (entry, look) in list.iter().filter_map(|&entry| Some((entry, statement_of(entry)?.flags))) {
-            let differ = look ^ (flags | LOAD | CONTENTS);
-            if differ & (TLS | ALLOC) == 0 {
-                if look & LOAD == 0 && flags & LOAD != 0 {
-                    break;
-                }
-                found = Some(entry);
-                seen_tls = true;
-            } else if seen_tls {
-                break;
-            } else if differ & (CONTENTS | ALLOC | LOAD) == 0 {
-                found = Some(entry);
-            }
-        }
-        found
-    } else if flags & CONTENTS != 0 && flags & ALLOC != 0 {
-        // `.data` after `.rodata`.
-        last(CONTENTS | ALLOC | LOAD | TLS)
-    } else if flags & ALLOC != 0 {
-        // `.bss` after any allocated section.
-        last(ALLOC)
-    } else {
-        None
-    }
+    bald_layout_script_flags::placement::find(
+        list,
+        &|entry| statement_of(entry).map(|statement| (statement.flags, statement.sh_type)),
+        flags,
+        sh_type,
+        typed,
+    )
 }
 
 /// ld's `insert_os_after`: the list position just past `after` (the start

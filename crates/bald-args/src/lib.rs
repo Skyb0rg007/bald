@@ -327,7 +327,11 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if state.elf_link.inhibit_common && !state.common.shared {
         bail!("--no-define-common may not be used without -shared");
     }
-    bald_args_script::expand_sysroot_inputs(&mut state.input.inputs, state.elf_link.sysroot.as_deref());
+    bald_args_script::expand_sysroot_inputs(
+        &mut state.input.inputs,
+        state.elf_link.sysroot.as_deref(),
+        state.common.lld,
+    );
     for directory in &mut state.input.lib_dirs {
         if !state.common.lld || directory.as_os_str().as_encoded_bytes().starts_with(b"=") {
             *directory = expand_sysroot_path(directory, state.elf_link.sysroot.as_deref());

@@ -734,8 +734,45 @@ pub fn add_pdb_states(state: &mut State, pdb_states: &[Vec<u8>]) {
     }
 }
 
-/// Admit generated directories tracked by image coordinates, and ordered
-/// namespaces renamed into empty storage. Input-owned directories stay guarded.
+// A native data registry has an ordered-group proof even when several such
+// namespaces share an output. Loader-owned tables and executable storage do
+// not gain admission through this path.
+fn ordered_registry(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], name: &[u8], target: usize) -> bool {
+    if matches!(name, b".idata" | b".didat" | b".edata" | b".00cfg" | b".pdata" | b".tls" | b".CRT")
+        || prepared.outsecs[target].chars & IMAGE_SCN_MEM_EXECUTE != 0
+    {
+        return false;
+    }
+    let mut first = None;
+    let mut joined = false;
+    for (object, placements) in objects.iter().zip(&prepared.placements) {
+        for (si, placement) in placements.iter().enumerate() {
+            if placement.dropped || placement.folded {
+                continue;
+            }
+            let section = object.section_name_at(si);
+            if bald_pe_write_plan::canonical(section) != name {
+                continue;
+            }
+            if placement.out.index() != target
+                || object.sections[si].characteristics & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE) != 0
+                || bald_pe_incr_refs::policy::group_of(section) != Some(name)
+            {
+                return false;
+            }
+            if let Some(previous) = first {
+                joined |= previous != section;
+            } else {
+                first = Some(section);
+            }
+        }
+    }
+    joined
+}
+
+/// Admit generated directories tracked by image coordinates, native ordered
+/// registries, and special namespaces renamed into empty storage.
+/// Input-owned loader directories stay guarded.
 pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_tables: bool) -> bool {
     let mut targets = std::collections::BTreeSet::new();
     for (source, merged) in prepared.merged.iter().enumerate() {
@@ -769,6 +806,9 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
                 (0..object.sections.len()).all(|si| bald_pe_write_plan::canonical(object.section_name_at(si)) != name)
             })
         {
+            continue;
+        }
+        if ordered_registry(prepared, objects, name, merged.target.index()) {
             continue;
         }
         if !matches!(name, b".tls" | b".CRT")

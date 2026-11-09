@@ -164,9 +164,16 @@ fn check_assertions(failures: &[Vec<u8>]) -> Result<()> {
     }
 }
 fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
+    if !sc.lld
+        && !sc.phdrs().is_empty()
+        && !sc.commands().iter().any(|command| matches!(command, bald_script_sections::Command::Output(_)))
+    {
+        return Err(bald_error::invalid_invocation("no sections assigned to phdrs"));
+    }
     let discarded = |o: &&OutputSection| {
-        matches!(o.name.as_ref(), b".plt" | b".iplt" | b".glink" | b".text.iplt")
-            && o.size > 0
+        (matches!(o.name.as_ref(), b".plt" | b".iplt" | b".glink" | b".text.iplt")
+            || !sc.lld && matches!(o.name.as_ref(), b".got.plt" | b".dynsym"))
+            && (o.size > 0 || !sc.lld && o.name.as_ref() == b".dynsym")
             && sc.claim_linker_made(&o.name) == Some(bald_script_sections::Place::Discard)
     };
     match outsecs.iter().find(discarded) {
@@ -608,7 +615,9 @@ pub fn symbols(
     }
     let bss = geometry
         .filter(|_| !inputs.sections.lld)
-        .and_then(|_| outsecs.iter().position(|s| s.name.as_ref() == b".bss" && s.script_index().is_none()))
+        .and_then(|_| {
+            outsecs.iter().position(|s| s.name.as_ref() == b".bss" && s.script_index().is_none() && s.size != 0)
+        })
         .map(|i| (i, outsecs[i].size));
     let mut previous: Option<PassResult> = None;
     let mut placed = snapshots(outsecs);

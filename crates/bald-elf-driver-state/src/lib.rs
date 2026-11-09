@@ -43,6 +43,7 @@ pub struct PreparedLink<'link> {
     pub dso_indices: Vec<usize>,
     /// Exact selected-unit load ranks for delayed native ownership shapes.
     pub load_order: Option<Vec<u32>>,
+    pub cross_ref_indices: Option<Vec<usize>>,
     /// What GNU ld loads for the DT_NEEDED of `dsos`.
     pub needed: bald_layout_dyn_common::needed::NeededLibraries<'link>,
     pub merge_pipeline: Option<bald_layout_bin_merge_scan::MergePipeline<'link>>,
@@ -57,6 +58,10 @@ pub struct PreparedLink<'link> {
 }
 
 impl<'link> PreparedLink<'link> {
+    pub fn cross_refs(&mut self, from: Option<usize>) -> Option<Vec<usize>> {
+        self.cross_ref_indices.take().or_else(|| from.map(|_| self.file_indices.clone()))
+    }
+
     /// The GNU object-only pass reuses selected native inputs without LTO,
     /// extraction reports, or speculative work from the outer link.
     pub fn native(files: Vec<input::FileRef<'link>>) -> Self {
@@ -80,6 +85,7 @@ impl<'link> PreparedLink<'link> {
             dsos: Vec::new(),
             dso_indices: Vec::new(),
             load_order: None,
+            cross_ref_indices: None,
             needed: Default::default(),
             merge_pipeline: None,
             gc_pipeline: None,

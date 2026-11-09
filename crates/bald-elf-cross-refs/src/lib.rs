@@ -38,6 +38,20 @@ pub fn check<'link>(
     groups: &[(bool, Vec<Vec<u8>>)],
     bounds: BoundPolicy,
 ) -> Result<()> {
+    check_after(files, resolution, placements, outsecs, base, groups, bounds, None)
+}
+
+#[expect(clippy::too_many_arguments)]
+pub fn check_after<'link>(
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    placements: &[&'link mut [Placement]],
+    outsecs: &[OutputSection],
+    base: u64,
+    groups: &[(bool, Vec<Vec<u8>>)],
+    bounds: BoundPolicy,
+    from: Option<(usize, &[usize])>,
+) -> Result<()> {
     let outsec_name = |id: OutputSectionId| outsecs[id].name.as_ref();
     for (to_only, sections) in groups {
         // Output section indices in this group, by their position in it.
@@ -46,6 +60,9 @@ pub fn check<'link>(
             sections.iter().position(|s| s.as_slice() == name)
         };
         for (fi, obj) in files.iter().enumerate() {
+            if from.is_some_and(|(start, positions)| positions.get(fi).is_some_and(|position| *position < start)) {
+                continue;
+            }
             let file_globals = &resolution.file_globals[fi];
             for (shndx, placement) in placements[fi].iter().enumerate() {
                 let Some(from_section) = placement.out_sec.output_section() else {
@@ -245,6 +262,7 @@ pub struct PartialPolicy<'a> {
     pub lld: bool,
     pub page: u64,
     pub groups: &'a [(bool, Vec<Vec<u8>>)],
+    pub from: Option<(usize, &'a [usize])>,
 }
 
 pub fn partial<'link>(
@@ -274,5 +292,14 @@ pub fn partial<'link>(
             dynamic: None,
         },
     )?;
-    check(files, resolution, &bin.placements, &bin.outsecs.secs, 0, policy.groups, BoundPolicy::Deferred)
+    check_after(
+        files,
+        resolution,
+        &bin.placements,
+        &bin.outsecs.secs,
+        0,
+        policy.groups,
+        BoundPolicy::Deferred,
+        policy.from,
+    )
 }

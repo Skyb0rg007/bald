@@ -397,18 +397,19 @@ fn dependent_library_inputs<'link>(
         .collect())
 }
 
-/// Where a `.deplibs` specifier leads, in lld's order: a path that exists,
-/// then that exact file name in a `-L` directory (`-l:name`), then `-lname`.
+/// LLD tries `-lname`, then the exact name in a search directory, then a path.
 fn dependent_library_kind(
     name: String,
     exists: impl Fn(&str) -> bool,
     searches: impl Fn(&str) -> bool,
 ) -> InputKind<'static> {
     let exact = format!(":{name}");
-    if exists(&name) {
-        InputKind::File(name.into())
+    if searches(&name) {
+        InputKind::Lib(name)
     } else if searches(&exact) {
         InputKind::Lib(exact)
+    } else if exists(&name) {
+        InputKind::File(name.into())
     } else if name.contains('/') {
         // Not a library name; fail as the missing file it names.
         InputKind::File(name.into())
@@ -699,8 +700,10 @@ mod tests {
     }
 
     #[test]
-    fn deplibs_try_a_path_then_an_exact_name_then_a_library() {
-        assert_eq!(kind("foo.lib", &["foo.lib"], &[":foo.lib"]), "file foo.lib");
+    fn deplibs_try_a_library_then_an_exact_name_then_a_path() {
+        assert_eq!(kind("foo.lib", &["foo.lib"], &["foo.lib", ":foo.lib"]), "-lfoo.lib");
+        assert_eq!(kind("foo.lib", &["foo.lib"], &[":foo.lib"]), "-l:foo.lib");
+        assert_eq!(kind("foo.lib", &["foo.lib"], &[]), "file foo.lib");
         assert_eq!(kind("foo.lib", &[], &[":foo.lib"]), "-l:foo.lib");
         assert_eq!(kind("m", &[], &[]), "-lm");
         assert_eq!(kind("sub/x.a", &[], &[]), "file sub/x.a");

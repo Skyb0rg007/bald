@@ -462,6 +462,7 @@ pub struct LinkingArgs {
     pub no_define_common: bool,
     /// `NOCROSSREFS` groups from a script: (to_only, output section names).
     pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
+    pub no_cross_refs_from: Option<usize>,
     /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
     /// or LLVM's LLVMgold.so).
     pub plugins: Vec<(String, Vec<String>)>,
@@ -970,7 +971,7 @@ pub struct ZFlags {
     /// makes the stack executable, without the warning it otherwise earns.
     pub execstack_if_needed: bool,
     /// `-z common`: a relocatable link's common symbols are STT_COMMON.
-    pub common_type: bool,
+    pub common_type: Option<bool>,
     /// `-z unique-symbol`: a relocatable link numbers every local's name.
     pub unique_locals: bool,
     pub call_nop: CallNop,

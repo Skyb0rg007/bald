@@ -4892,6 +4892,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-assign-values",
  "bald-layout-placement",
+ "bald-layout-symbol-range",
  "bald-layout-types",
  "bald-rayon",
  "bald-resolve-types",
@@ -5763,6 +5764,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "bald-x86-retpoline",
 ]
@@ -6554,6 +6556,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
+ "bald-layout-script-flags",
  "bald-script-empty-policy",
  "bald-script-relro-types",
  "bald-script-sections",

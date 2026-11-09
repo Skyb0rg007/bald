@@ -355,7 +355,6 @@ impl DynamicMetadata {
             .max(self.unaligned_base.map_or(0, |index| index.index() + 1))
     }
 }
-
 /// Synthetic output sections and loader flags assigned after dynamic metadata
 /// is complete. Required section ids are plain values because this type cannot
 /// be constructed before those sections exist.
@@ -369,6 +368,7 @@ pub struct DynamicLayout {
     pub gnu_flags_1: u64,
     /// How many R_*_RELATIVE entries lead `.rela.dyn` (DT_RELACOUNT).
     pub relacount: u64,
+    pub address_dependent: bool,
     pub android_reloc_count: u64,
     pub interp_sec: Option<OutputSectionId>,
     /// What PT_INTERP describes: `interp_sec`, or a shared library's own

@@ -126,6 +126,7 @@ impl<'a> TopParser for Parser<'a> {
                         dirs.borrow_mut().push(dir.clone());
                     }
                     acc.script.search_dirs.push(dir);
+                    self.st.search_dir_count += 1;
                     self.expect(")")?;
                 }
                 "HLL" | "SYSLIB" if !self.st.lld => {
@@ -331,6 +332,7 @@ impl<'a> TopParser for Parser<'a> {
                 as_needed,
                 group: 0,
                 binary: self.st.input_target == InputTarget::Binary,
+                search_dirs: self.st.search_dir_count,
             });
         }
     }

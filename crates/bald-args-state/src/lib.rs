@@ -453,6 +453,9 @@ impl ParseState<'_> {
 
 impl ElfLayoutState {
     pub fn set_section_start(&mut self, request: (String, u64), short: bool, lld: bool) {
+        if short && let Some(index) = [".text", ".data", ".bss"].iter().position(|&name| name == request.0) {
+            self.control.short_segment_starts[index] = Some(request.1);
+        }
         if lld && let Some(index) = [".text", ".data", ".bss"].iter().position(|&s| s == request.0) {
             if !short && self.section_start_short[index] {
                 return;

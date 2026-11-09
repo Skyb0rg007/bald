@@ -1,13 +1,11 @@
 use anyhow::Result;
 use bald_elf_types::SHF_WRITE;
-use bald_got_types::{GotTable, GotTarget};
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId};
+use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::GlobalSet;
 use bald_reloc::{base_relative_site, irelative_site, symbolic_word_gidx};
-use bald_reloc_scan::GF_BASE_REL;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 #[derive(Clone, Copy, Default)]
@@ -18,6 +16,7 @@ pub struct DynamicRelocCounts {
     /// [`bald_reloc::relr_packable`]): they stay in `.rela.dyn` under RELR.
     pub relative_unpackable: u64,
     pub symbolic: u64,
+    pub address_dependent: bool,
     /// The first dynamic relocation aimed at a section without SHF_WRITE:
     /// the output needs DT_TEXTREL, or `-z text` rejects it.
     pub first_textrel: Option<(usize, SectionRelocationId)>,
@@ -36,6 +35,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
     (arch, lld): (bald_elf_types::Arch, bool),
     deletions: &Deletions,
     tags: &bald_aarch64_memtag::relocations::Tags,
+    addresses: Option<&[u64]>,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
         return Ok(DynamicRelocCounts::default());
@@ -43,6 +43,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
     // Fixed x86-64 words need an extra resolver record only in IFUNC images.
     // Ordinary images keep the existing early rejection without another flag lookup.
     let fixed_ifunc64 = arch == bald_elf_types::Arch::X86_64 && !iplt.keys.is_empty();
+    let unaligned_target = bald_reloc::unaligned_dynamic_word(arch, lld, 1);
     // The scan already collected precisely the placed, allocated abs64 sites.
     // Count both possible dynamic forms while that compact list is hot.
     let per_file: Vec<DynamicRelocCounts> =
@@ -85,12 +86,31 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                     (rela.rtype(), rela.r_addend),
                 );
                 let dynamic = if pic && base_relative {
-                    let unaligned = bald_reloc::unaligned_dynamic_word(
-                        arch,
-                        lld,
-                        object.sections[site.section().index()].sh_addralign,
-                        rela.r_offset,
-                    );
+                    if unaligned_target
+                        && bald_reloc::relr_input_alignment(
+                            &placed.0[placed.1[file_idx][site.section().index()].out_sec.output_index()],
+                            object.sections[site.section().index()].sh_addralign,
+                        ) < arch.word_size()
+                    {
+                        counts.address_dependent = true;
+                    }
+                    let unaligned = unaligned_target
+                        && bald_reloc::unaligned_dynamic_word(
+                            arch,
+                            lld,
+                            addresses
+                                .map_or_else(
+                                    || placed.0[placed.1[file_idx][site.section().index()].out_sec.output_index()].addr,
+                                    |residues| {
+                                        residues[placed.1[file_idx][site.section().index()].out_sec.output_index()]
+                                    },
+                                )
+                                .wrapping_add(placed.1[file_idx][site.section().index()].offset)
+                                .wrapping_add(deletions.remap(
+                                    InputSectionId::new(FileId::from_usize_unchecked(file_idx), site.section()),
+                                    rela.r_offset,
+                                )),
+                        );
                     if unaligned {
                         counts.symbolic += 1;
                         counts.unaligned_relative += 1;
@@ -180,44 +200,12 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
         counts.unaligned_relative += file.unaligned_relative;
         counts.relative_unpackable += file.relative_unpackable;
         counts.symbolic += file.symbolic;
+        counts.address_dependent |= file.address_dependent;
         if counts.first_textrel.is_none() {
             counts.first_textrel = file.first_textrel;
         }
     }
     Ok(counts)
-}
-pub fn count_got_relative_relocations(
-    files: &[FileRef],
-    glob_dat: Option<&[GlobalId]>,
-    global_flags: &[u8],
-    got: &GotTable,
-    pic: bool,
-) -> u64 {
-    if !pic {
-        return 0;
-    }
-    // Build membership once: large DSOs can have an import for every GOT slot.
-    let loader_slots = glob_dat
-        .filter(|imports| !imports.is_empty())
-        .map(|imports| GlobalSet::from_slice(imports, global_flags.len()));
-    got.entries
-        .iter()
-        .filter(|&&(entry, _)| {
-            let Some((target, _)) = got.address_entry(entry) else {
-                return false;
-            };
-            match target {
-                GotTarget::Global(gidx) => {
-                    let loader_fills_slot = loader_slots.as_ref().is_some_and(|slots| slots.contains(&gidx));
-                    !loader_fills_slot && global_flags[gidx.index()] & GF_BASE_REL != 0
-                }
-                GotTarget::Local(file, symbol) => {
-                    let symbol = &files[file.index()].symbols[symbol.index()];
-                    !symbol.is_abs() && !symbol.is_undef()
-                }
-            }
-        })
-        .count() as u64
 }
 /// Recount LLD's inspection image after it discards forbidden text relocations.
 #[expect(clippy::too_many_arguments)]
@@ -256,5 +244,6 @@ pub fn without_textrel(
         (arch, true),
         deletions,
         &bald_aarch64_memtag::relocations::Tags::default(),
+        None,
     )
 }

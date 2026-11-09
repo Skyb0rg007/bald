@@ -265,7 +265,7 @@ pub fn canonical_ifunc_records(
     for target in context.layout().synthetic.iplt.canonical.iter().copied().filter(|_| context.lld()).chain(canonical) {
         if let GotTarget::Global(global) = target
             && let Some(record) = record_mut(records, global.index())
-            && record.sym_type() == STT_GNU_IFUNC
+            && (record.sym_type() == STT_GNU_IFUNC || (context.lld() && record.sym_type() == STT_FUNC))
         {
             let value = resolution.globals[global.index()].value.resolved_value();
             if !context.layout().synthetic.iplt.canonical.contains(&target) && value == record.st_value {
@@ -285,6 +285,30 @@ pub fn canonical_ifunc_records(
 #[inline]
 pub fn symtab_record(symbol: Sym, name: &[u8], local: bool, lld: bool) -> (Sym, &[u8]) {
     symtab_record_unless(symbol, name, local, lld, || false)
+}
+
+/// GNU executables keep non-local hidden definitions global in .symtab.
+#[inline]
+pub fn symtab_local(symbol: &Sym, name: &[u8], lld: bool, shared: bool) -> bool {
+    if !lld
+        && !shared
+        && matches!(symbol.st_other & 3, 1 | 2)
+        && symbol.binding() != STB_LOCAL
+        && name != b"_GLOBAL_OFFSET_TABLE_"
+    {
+        false
+    } else {
+        bald_layout_symbol_range::is_local_record(symbol, name)
+    }
+}
+
+/// BFD clears ELF visibility when a definition is made local.
+#[inline]
+pub fn symtab_visibility(mut symbol: Sym, lld: bool, local: bool) -> Sym {
+    if !lld && local {
+        symbol.st_other &= !3;
+    }
+    symbol
 }
 
 /// Preserve a synthetic literal name; ask its identity only after finding `@`.

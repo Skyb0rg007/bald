@@ -697,6 +697,21 @@ pub fn add_backend_symbols(
     }
 }
 impl PassInputs<'_> {
+    pub fn default_owned_section(&self, command: Option<usize>, output: &OutputSection) -> bool {
+        !self.lld
+            && self.layout.sections.default_precedes
+            && (command.is_none() && output.script_index().is_none()
+                || command
+                    .and_then(|ci| self.layout.sections.commands()[ci].output())
+                    .is_some_and(|description| description.ordering_fragment))
+    }
+    pub fn removed_addressed_output(&self, section: usize, output: &OutputSection) -> bool {
+        !self.lld
+            && output.size == 0
+            && self.stripped_output(section, output)
+            && bald_layout_script_types::output_description(self.layout.sections, output)
+                .is_some_and(|description| description.addr.is_some())
+    }
     pub fn definition_facts(&self, id: Option<AssignId>) -> Option<(AssignId, &[bald_script_early::Defined])> {
         self.layout.early_defined.zip(id).map(|(facts, id)| (id, facts.as_slice()))
     }

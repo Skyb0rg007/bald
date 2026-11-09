@@ -206,9 +206,10 @@ impl RelocScan for X86<'_> {
                 && s.flags() & GF_UNDEFINED_WEAK != 0
                 && matches!(kind, RK_DIRECT | RK_ABSREF | RK_ABSDIRECT)
             {
-                if s.cx.common.lld {
+                if s.cx.common.lld || self.options.publish_weak {
                     out.relaxed_imports.push(global);
-                } else if section.executable {
+                }
+                if !s.cx.common.lld && section.executable {
                     out.import(global, ImportKind::WeakCodeZero);
                 }
                 return Ok(0);

@@ -158,7 +158,7 @@ pub struct Global<'link> {
     pub rank: u8,
     /// Origin of a non-weak undefined reference, if one was seen.
     pub strong_ref: Option<StrongReference>,
-    /// ELF type preserved from the unresolved input declaration.
+    /// ELF type preserved from an unresolved declaration or selected COMMON.
     pub undef_type: u8,
     /// Merged ELF visibility; non-default undefined symbols cannot bind dynamically.
     pub visibility: u8,
@@ -319,6 +319,18 @@ impl<'link> Global<'link> {
     /// ELF type carried by an unresolved regular-object declaration.
     pub fn unresolved_type(&self) -> u8 {
         self.undef_type
+    }
+
+    /// LLD preserves STT_COMMON even after allocating the tentative definition.
+    #[inline]
+    pub fn common_type(&self, lld: bool) -> u8 {
+        if self.tls & TLS_COMMON != 0 {
+            bald_elf_types::STT_TLS
+        } else if lld && self.undef_type == bald_elf_types::STT_COMMON {
+            bald_elf_types::STT_COMMON
+        } else {
+            bald_elf_types::STT_OBJECT
+        }
     }
 
     pub fn visibility(&self) -> u8 {

@@ -63,7 +63,20 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
             != bald_elf_i386::Got32Use::Slot
     {
         use bald_elf_i386::Got32Use;
-        let form = bald_elf_i386::got32_use(dst, rela.r_offset, layout.pie || layout.shared, rtype);
+        let mut form = bald_elf_i386::got32_use(dst, rela.r_offset, layout.pie || layout.shared, rtype);
+        if form == Got32Use::Lea && rtype == R_386_GOT32X {
+            let absolute = target.sym.index().checked_sub(obj.first_global).map_or_else(
+                || obj.symbols[target.sym.index()].is_abs(),
+                |index| {
+                    bald_reloc_scan::absolute_global(
+                        layout.global_flags[resolution.file_globals[target.file.index()][index].index()],
+                    )
+                },
+            );
+            if absolute {
+                form = Got32Use::Immediate;
+            }
+        }
         let target = site.symbol.wrapping_add(site.addend);
         let mut field = offset;
         let value = match form {

@@ -73,6 +73,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         skip_backward,
         skip_backward_from_dsos,
         excluded_libraries,
+        record_load_order,
     } = roots;
     let wrap_rename = build_wrap_rename(storage, if ld_lld { &[] } else { wrap });
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
@@ -268,7 +269,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => 0,
         })
     });
-    let load_order = bald_resolve_load_order::needed(files, !ld_lld, lazy.order());
+    let load_order = record_load_order || bald_resolve_load_order::needed(files, !ld_lld, lazy.order());
     let link = Link {
         globs: globs.map(|(patterns, _)| patterns),
         wrap: if ld_lld { wrap } else { &[] },
@@ -307,8 +308,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .iter()
             .any(|seed| !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty());
     let seeded_groups = std::cell::OnceCell::new();
-    // Seeding reads the inputs as the library passes show them, so replays
-    // share one seed until the passes change.
     let library_groups = std::cell::RefCell::new((Vec::new(), std::cell::OnceCell::new()));
     let ordered_gnu = |libraries: &crate::group_libraries::Libraries| {
         if libraries.passes.is_empty() {

@@ -333,7 +333,7 @@ pub fn write_symbols<'link>(
                     common_shndx
                 };
                 (
-                    (STB_GLOBAL << 4) | if tls { STT_TLS } else { STT_OBJECT },
+                    (STB_GLOBAL << 4) | g.common_type(layout.lld),
                     section,
                     size,
                     g.value.resolved_value().wrapping_sub(if tls { layout.tls_vaddr } else { 0 }),

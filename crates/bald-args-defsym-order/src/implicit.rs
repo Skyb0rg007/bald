@@ -276,6 +276,17 @@ pub fn prepare(elf: &mut ElfArgs, scripts: &[ImplicitScript]) -> Result<Option<O
     for event in leading {
         ordered.event(event, original, &numbers, &mut start, false, 0)?;
     }
+    if !ordered.lld && original.iter().any(|command| matches!(command, Command::Output(_))) {
+        // GNU reads every explicit/default script while parsing options,
+        // before it opens positional input scripts. Keep recorded source
+        // positions for DEFINED/provide observations, but append those
+        // positional layouts after the complete explicit statement list.
+        for (position, event) in events.by_ref() {
+            ordered.event(event, original, &numbers, &mut start, true, position)?;
+        }
+        ordered.extend(&original[start..], true, start, usize::MAX);
+        start = original.len();
+    }
     let mut layout_bases = rustc_hash::FxHashMap::default();
     let mut layout_base = original_len;
     for script in scripts {

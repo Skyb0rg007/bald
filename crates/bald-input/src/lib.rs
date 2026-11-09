@@ -166,7 +166,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
     let mut target = None;
     let mut mode_events = input_context.script_format.modes().iter().peekable();
     for (index, group) in groups.iter_mut().enumerate() {
-        if !input_context.lld() && after.is_none() {
+        if after.is_none() {
             while mode_events.peek().is_some_and(|event| event.0 <= index) {
                 mode_events.next();
                 target = None;
@@ -443,6 +443,16 @@ fn expand_input_script<'link>(
     else {
         bail!("{}: unrecognized file type", path.as_path().display());
     };
+    if !input.script_applied
+        && (depth != 0 || checks_entries || input.dso_name.is_some())
+        && !context.input.lld()
+        && script
+            .sections
+            .as_ref()
+            .is_some_and(|sections| sections.commands().iter().any(|command| command.output().is_some()))
+    {
+        bail!("{}: file format not recognized", path.as_path().display());
+    }
     if !input.script_applied && (depth != 0 || checks_entries || input.dso_name.is_some()) {
         bald_input_libsearch::check_input_format(
             &script,
@@ -503,6 +513,7 @@ fn expand_input_script<'link>(
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
     let mut nested_scripts = false;
+    let initial_context = context;
     let (dirs, libraries, searched);
     context.input.note_search_dirs(rank, context.dependency_group.1, &script.search_dirs);
     let context = match script.search_dirs.is_empty() {
@@ -541,6 +552,21 @@ fn expand_input_script<'link>(
     }
     let mut last = 0;
     for (index, mut entry) in script.inputs.into_iter().enumerate() {
+        let (lexical_dirs, lexical_libraries, lexical_context);
+        let context = if context.input.lld() && entry.search_dirs < script.search_dirs.len() {
+            lexical_dirs = initial_context
+                .libraries
+                .dirs()
+                .iter()
+                .cloned()
+                .chain(script.search_dirs[..entry.search_dirs].iter().map(|dir| context.input.expand_search_dir(dir)))
+                .collect::<Vec<_>>();
+            lexical_libraries = LibrarySearch::new(&lexical_dirs).with_target(context.libraries.target());
+            lexical_context = ExpansionContext { libraries: &lexical_libraries, ..*context };
+            &lexical_context
+        } else {
+            context
+        };
         if !context.input.lld()
             && (entry.quoted || !entry.path.as_os_str().as_encoded_bytes().starts_with(b"-l"))
             && let Cow::Owned(mapped) = context.input.remap_path_at(&entry.path, context.remap_position)

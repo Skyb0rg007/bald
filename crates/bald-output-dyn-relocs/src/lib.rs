@@ -505,12 +505,7 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
                     },
                 );
             }
-            if bald_reloc::unaligned_dynamic_word(
-                layout.arch,
-                layout.lld,
-                object.sections[section_index].sh_addralign,
-                relocation.r_offset,
-            ) {
+            if bald_reloc::unaligned_dynamic_word(layout.arch, layout.lld, address) {
                 found.symbolic.push((
                     address,
                     u32::MAX - 1,
