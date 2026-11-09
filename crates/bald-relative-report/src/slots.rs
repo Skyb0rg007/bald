@@ -18,9 +18,14 @@ pub fn report(
 ) -> Result<()> {
     let arch = layout.target.arch;
     let mut records: FxHashMap<GotTarget, Vec<(u64, u64, bool)>> = FxHashMap::default();
-    let dynamic = layout.dynamic.info.as_ref().unwrap();
-    let imports = GlobalSet::from_slice(&dynamic.metadata.glob_dat, resolution.globals.len());
+    let imports = GlobalSet::from_slice(
+        layout.dynamic.info.as_ref().map_or(&[], |dynamic| dynamic.metadata.glob_dat.as_slice()),
+        resolution.globals.len(),
+    );
     for &(entry, offset) in &layout.synthetic.got.entries {
+        if !(layout.image.pie || layout.dynamic.shared) {
+            break;
+        }
         let Some((target, addend)) = layout.synthetic.got.address_entry(entry) else {
             continue;
         };
@@ -74,12 +79,14 @@ pub fn report(
                     continue;
                 };
                 for (offset, value, ifunc) in rows {
-                    let (name, info) = match (arch, ifunc) {
-                        (Arch::X86_64, false) => ("R_X86_64_RELATIVE", r_relative(arch)),
-                        (Arch::X86_64, true) => ("R_X86_64_IRELATIVE", r_irelative(arch)),
-                        (_, false) => ("R_386_RELATIVE", r_relative(arch)),
-                        (_, true) => ("R_386_IRELATIVE", r_irelative(arch)),
+                    let name = if arch == Arch::X86_64 {
+                        if ifunc { "R_X86_64_IRELATIVE" } else { "R_X86_64_RELATIVE" }
+                    } else if ifunc {
+                        "R_386_IRELATIVE"
+                    } else {
+                        "R_386_RELATIVE"
                     };
+                    let info = if ifunc { r_irelative(arch) } else { r_relative(arch) };
                     let addend = if arch.uses_rela() { format!(", addend: {value:#x}") } else { String::new() };
                     lines.push(format!("{output}: {name} (offset: {offset:#x}, info: {info:#x}{addend}) against '{}' for section '{}' in {}", String::from_utf8_lossy(file.sym_name(&file.symbols[symbol.index()])), String::from_utf8_lossy(file.section_name(section)), file.name));
                 }

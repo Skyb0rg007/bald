@@ -22,17 +22,14 @@ pub fn report(
     layout: &Layout<'_>,
 ) -> Result<Vec<String>> {
     let arch = layout.target.arch;
-    let Some(_) = layout.dynamic.info.as_ref() else {
+    if layout.dynamic.info.is_none() && layout.synthetic.iplt.keys.is_empty() {
         return Ok(Vec::new());
-    };
+    }
     let name = match arch {
         Arch::X86_64 => "R_X86_64_RELATIVE",
         Arch::X86 => "R_386_RELATIVE",
         _ => return Ok(Vec::new()),
     };
-    if !(layout.image.pie || layout.dynamic.shared) {
-        return Ok(Vec::new());
-    }
     let mut lines = Vec::new();
     for (file_index, object) in files.iter().enumerate() {
         for &site in &layout.relocations.abs64_sites[file_index] {
@@ -42,17 +39,18 @@ pub fn report(
             let relocation = &object.relas_for(section)?.at(site.relocation().index());
             let target =
                 InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
-            // The writer's own test: a SIZE site, and an i386 word naming an
-            // IFUNC (R_386_IRELATIVE), take no RELATIVE record.
+            // Use the writers' distinction between base-relative words and
+            // resolver-filled IFUNC words (IRELATIVE).
             let flags = &layout.relocations.global_flags;
-            let relative = bald_reloc::base_relative_site(
-                object,
-                resolution,
-                (flags, Some(&layout.synthetic.iplt)),
-                target,
-                arch,
-                (relocation.rtype(), relocation.r_addend),
-            );
+            let relative = (layout.image.pie || layout.dynamic.shared)
+                && bald_reloc::base_relative_site(
+                    object,
+                    resolution,
+                    (flags, Some(&layout.synthetic.iplt)),
+                    target,
+                    arch,
+                    (relocation.rtype(), relocation.r_addend),
+                );
             let ifunc = (!relative)
                 .then(|| bald_reloc::irelative_site(object, resolution, (flags, Some(&layout.synthetic.iplt)), target))
                 .flatten();
