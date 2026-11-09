@@ -28,3 +28,31 @@ GNU ld 2.42 (system and cross), GNU ld 2.44 (cross) and ld.lld 23, bald run as
 Notes. A34-RAWFMT-01 has a likely few-line repair (set `.text`'s SHF_WRITE for
 `-N` after `order_sections` instead of before it); it was not applied because it
 could not be checked against the whole-linker suite from this worktree.
+
+The patch suggested for -01 is in the round's scratch notes. A34-RAWFMT-05 and
+-08 were fixed in the argument parser and checked with `cargo test -p bald-args`.
+
+These areas agreed with the references. Raw `binary`/`ihex`/`srec` images from
+SECTIONS scripts with AT()/LMA gaps, NOBITS, empty and NOLOAD sections, and
+MEMORY/`AT>` firmware layouts (random-script differential, about 250 seeds against
+GNU 2.42 and 150 against LLD 23; ARM Cortex-M script equal to `objcopy -O binary`).
+Also: `-pie`/`-shared`/`--build-id` raw images on x86-64 and i386; ihex extended
+segment/linear records and srec S1/S2/S3 selection; and `-r --oformat binary`
+refused when the inputs have relocations.
+
+On `-b binary`: symbol mangling of relative, `./`, absolute, `//` and space paths,
+`-l:`/`-l` lookups, script `INPUT`, `TARGET(binary)`, archives read as blobs, and
+`-b` persistence up to the next `-b`. Also `-b default`/`elf64-x86-64`, empty
+files, duplicates, `--gc-sections`/`-s`, `-r -b binary`, and LLD's `--format`
+value set.
+
+On the ELF side: `--oformat` ELF names against GNU (class and machine conversions
+are refused as documented), `OUTPUT_FORMAT` against `--oformat` precedence in
+both personalities, and `--image-base` with raw output against GNU 2.44.
+
+Not filed: GNU 2.42's "cannot change output format" refusal on AArch64, RISC-V
+and ARM (bald accepts, an extension) and GNU `-r --oformat binary` with
+relocation-free inputs (bald refuses, deliberately). Also not filed: `-T script
+-EB` order sensitivity for three-name `OUTPUT_FORMAT` (GNU only honours `-EB`/`-EL`
+given before `-T`; only contrived scripts show it) and the documented ld.lld-mode
+page-separated layout.
