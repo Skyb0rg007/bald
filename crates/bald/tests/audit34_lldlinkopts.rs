@@ -392,3 +392,121 @@ fn a34_lldlinkopts_13_directive_entry_is_a_root_even_when_overridden() {
     let image = link(&t, "e.exe", &[&main, &directive, &lib], &[]);
     assert!(pe_has_section(&image, b".data"), "the member defining the directive's entry is linked");
 }
+
+/// Severity: wrong-output (code bytes and layout). LLD 23 (`DLL.cpp`)
+/// emits each x64 `__imp_load_<name>` thunk (`lea rax, [rip+slot]; jmp
+/// __tailMerge_<dll>`, 12 bytes, unaligned) right after the import thunks
+/// and then `__tailMerge_<dll>` as `tailMergeX64`: `mov [rsp+8], rcx; mov
+/// [rsp+10h], rdx; mov [rsp+18h], r8; mov [rsp+20h], r9; sub rsp, 68h; ...`.
+/// Repro: `call kf1; call kf2` with `__delayLoadHelper2` defined, `lld-link
+/// a.obj k.lib /delayload:k.dll` -> LLD 23 load thunks at 0x1036/0x1042 and
+/// the helper at 0x104e; bald writes its own helper (`sub rsp, 88h; mov
+/// [rsp+20h], rcx; ...`) first and then the load thunks 16-aligned
+/// (0x10b0/0x10c0). Offender: crates/bald-pe-import/src/delay.rs (x64
+/// tail-merge code and chunk order).
+#[test]
+fn a34_lldlinkopts_14_delay_load_code_is_lld_tail_merge() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    std::fs::write(t.path("k.def"), "LIBRARY k.dll\nEXPORTS\n  kf1\n  kf2\n").unwrap();
+    let lib = t.path("k.lib");
+    let status = std::process::Command::new("llvm-lib")
+        .arg(format!("/def:{}", t.path("k.def").display()))
+        .arg("/machine:x64")
+        .arg(format!("/out:{}", lib.display()))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let object = x64(
+        &t,
+        "a",
+        ".text\n.globl mainCRTStartup\nmainCRTStartup: call kf1\ncall kf2\nret\n.globl __delayLoadHelper2\n__delayLoadHelper2: ret\n",
+    );
+    let image = link(&t, "d.exe", &[&object, &lib], &["/delayload:k.dll"]);
+    let (_, text) = pe_section(&image, b".text");
+    const TAIL_MERGE: [u8; 24] = [
+        0x48, 0x89, 0x4C, 0x24, 0x08, 0x48, 0x89, 0x54, 0x24, 0x10, 0x4C, 0x89, 0x44, 0x24, 0x18, 0x4C, 0x89, 0x4C,
+        0x24, 0x20, 0x48, 0x83, 0xEC, 0x68,
+    ];
+    let helper = text.windows(TAIL_MERGE.len()).position(|w| w == TAIL_MERGE);
+    let load_thunk = text.windows(3).position(|w| w == [0x48, 0x8d, 0x05]);
+    assert!(helper.is_some(), "LLD's tailMergeX64 in .text");
+    assert!(load_thunk < helper, "load thunks precede the helper");
+}
+
+/// An import library for `k.dll` exporting kf1 and kf2, for `machine`.
+fn k_lib(t: &P, machine: &str) -> PathBuf {
+    let def = t.path("k.def");
+    std::fs::write(&def, "LIBRARY k.dll\nEXPORTS\n  kf1\n  kf2\n").unwrap();
+    let lib = t.path(&format!("k_{machine}.lib"));
+    let status = std::process::Command::new("llvm-lib")
+        .arg(format!("/def:{}", def.display()))
+        .arg(format!("/machine:{machine}"))
+        .arg(format!("/out:{}", lib.display()))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    lib
+}
+
+/// Severity: wrong-output (delay-import data layout). LLD's
+/// `DelayLoadContents::create` makes each module handle a `NullChunk(8)`
+/// and ends the delay IAT and name table with 8-byte null chunks, on every
+/// machine (LLD 18 and 23). Repro: i386 `call _kf1; call _kf2` with
+/// `___delayLoadHelper2@8` defined, `lld-link a.obj k.lib /delayload:k.dll
+/// /safeseh:no` -> LLD 23 ModuleHandle 0x3000, ImportAddressTable 0x3008,
+/// `.data` 0x18; bald uses 4-byte handle and terminators (IAT 0x3004,
+/// `.data` 0x10). Offender: crates/bald-pe-import/src/delay.rs (PE32 slot
+/// sizes).
+#[test]
+fn a34_lldlinkopts_15_i386_delay_handles_and_terminators_are_8_bytes() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let lib = k_lib(&t, "x86");
+    let object = t.assemble(
+        "a",
+        "i686-pc-windows-msvc",
+        ".text\n.globl _mainCRTStartup\n_mainCRTStartup: call _kf1\ncall _kf2\nret\n.globl ___delayLoadHelper2@8\n___delayLoadHelper2@8: ret $8\n",
+    );
+    let image = link(&t, "d.exe", &[&object, &lib], &["/delayload:k.dll", "/safeseh:no"]);
+    let (delay, _) = pe_data_directory_32(&image, 13);
+    let descriptor = bald_test_support_pe::pe::read_at_rva(&image, u64::from(delay), 32);
+    let (handle, iat) = (read_u32(&descriptor, 8), read_u32(&descriptor, 12));
+    assert_eq!(iat - handle, 8, "module handle is 8 bytes");
+}
+
+/// PE32 data directory `index` as `(rva, size)`.
+fn pe_data_directory_32(image: &Path, index: usize) -> (u32, u32) {
+    let file = std::fs::read(image).unwrap();
+    let optional = read_u32(&file, 0x3c) as usize + 24;
+    assert_eq!(&file[optional..optional + 2], &0x10bu16.to_le_bytes());
+    let at = optional + 96 + index * 8;
+    (read_u32(&file, at), read_u32(&file, at + 4))
+}
+
+/// Severity: wrong-output (extra section). LLD 23 gives the x64
+/// `__tailMerge_<dll>` a `.pdata` record but writes none for the ARM64
+/// helper. Repro: ARM64 `bl kf1; bl kf2` with `__delayLoadHelper2` defined,
+/// `lld-link a.obj k.lib /delayload:k.dll` -> LLD 23 image has `.text
+/// .rdata .data .reloc` and no exception directory; bald adds an 8-byte
+/// `.pdata` (and its unwind data in `.rdata`). Offender:
+/// crates/bald-pe-import/src/delay.rs (`unwind_size`/`pdata` for ARM64).
+#[test]
+fn a34_lldlinkopts_16_arm64_delay_helper_has_no_pdata() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let lib = k_lib(&t, "arm64");
+    let object = t.assemble(
+        "a",
+        "aarch64-pc-windows-msvc",
+        ".text\n.globl mainCRTStartup\nmainCRTStartup: bl kf1\nbl kf2\nret\n.globl __delayLoadHelper2\n__delayLoadHelper2: ret\n",
+    );
+    let image = link(&t, "d.exe", &[&object, &lib], &["/delayload:k.dll"]);
+    assert!(!pe_has_section(&image, b".pdata"), "no unwind record for the ARM64 tail-merge helper");
+}
