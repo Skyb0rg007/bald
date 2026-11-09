@@ -196,3 +196,54 @@ fn a34_x86_64_04_report_relative_reloc_lists_got_slots_and_irelative() {
     assert!(report.contains("R_X86_64_RELATIVE") && report.contains("'foo'"), "{report}");
     assert!(report.contains("R_X86_64_IRELATIVE") && report.contains("'li'"), "{report}");
 }
+
+/// Severity: wrong-output (low: an extra RW `LOAD` segment holding an
+/// unused `.got.plt`).
+/// Reference: GNU ld 2.44 and 2.42 size the x86-64 `.got.plt` away when no
+/// PLT entry, GOT slot or `_GLOBAL_OFFSET_TABLE_` reference survives: a
+/// static link whose only GOT-type references are `R_X86_64_GOTPCRELX`/
+/// `REX_GOTPCRELX` loads and calls that were all relaxed (`mov $foo`,
+/// `addr32 call foo`) has no `.got`, no `.got.plt`, no
+/// `_GLOBAL_OFFSET_TABLE_` and two `LOAD` segments. (A34-SCRIPTLAYOUT-04's
+/// repair covers the TLS-only case; `tls_only_empty_got` bails out as soon
+/// as relaxable GOT addresses exist.)
+/// Repro: `_start: mov foo@GOTPCREL(%rip), %rax; call *foo@GOTPCREL(%rip)`
+/// with `foo` defined in another object; `ld a.o b.o` → GNU: no `.got.plt`;
+/// bald: a 24-byte `.got.plt` in a third (RW) `LOAD` and a local
+/// `_GLOBAL_OFFSET_TABLE_`.
+/// Offender: crates/bald-layout-dyn-got/src/lib.rs `tls_only_empty_got`
+/// (`!got.no_relaxable_addresses` keeps the GNU-mode `.got.plt`).
+#[test]
+fn a34_x86_64_05_gnu_fully_relaxed_gotpcrelx_link_has_no_got_plt() {
+    let dir = scratch("emptygotplt");
+    assemble(&dir, "a", ".globl _start\n_start: mov foo@GOTPCREL(%rip), %rax\n call *foo@GOTPCREL(%rip)\n ret\n");
+    assemble(&dir, "b", ".globl foo\nfoo: ret\n");
+    linked_as(&dir, "ld", &["a.o", "b.o", "-o", "out"]);
+    let sections = tool("readelf", &["-SW"], &dir.join("out"));
+    assert!(!sections.contains(".got"), "{sections}");
+    let code = function_bytes(&dir.join("out"), "_start");
+    assert!(code[0].starts_with("48 c7 c0"), "{code:?}");
+}
+
+/// Severity: crash (internal invariant failure; valid link refused).
+/// Reference: GNU ld 2.44 links a GOT load of a symbol defined by an
+/// expression (`--defsym ab=_start+16`, or `ab = _start + 16;` in an
+/// implicit script) and relaxes it (`mov $0x401010, %rax`); LLD 23 and
+/// bald's ld.lld mode link it too.
+/// Repro: `_start: mov ab@GOTPCREL(%rip), %rax; ret`; `ld a.o --defsym
+/// ab=_start+16` (non-PIE; also `_start+0`, `ADDR(.text)+1`, any of the
+/// GOTPCRELX forms) → bald "internal error: planned and emitted real
+/// program-header counts differ". A plain alias (`ab=_start`), an absolute
+/// number and `-pie` link.
+/// Offender: GNU-mode x86-64 GOT planning for script-defined symbols: the
+/// layout plans a GOT (and its segment) that relaxation of the
+/// expression symbol later removes (crates/bald-layout-dyn-got,
+/// segment planning in the built-in layout).
+#[test]
+fn a34_x86_64_06_gnu_gotpcrel_to_an_expression_symbol_links() {
+    let dir = scratch("defsymexpr");
+    assemble(&dir, "a", ".globl _start\n_start:\n mov ab@GOTPCREL(%rip), %rax\n ret\n");
+    linked_as(&dir, "ld", &["a.o", "--defsym", "ab=_start+16", "-o", "out"]);
+    let code = function_bytes(&dir.join("out"), "_start");
+    assert_eq!(code[0], "48 c7 c0 10 10 40 00", "{code:?}");
+}
