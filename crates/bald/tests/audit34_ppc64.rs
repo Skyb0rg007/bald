@@ -170,3 +170,74 @@ fn a34_ppc64_03_gnu_mode_pic_absolute_halves_become_text_relocations() {
         assert!(readelf(&["-d"], &image).contains("TEXTREL"), "{triple}: DT_TEXTREL");
     }
 }
+
+/// Severity: wrong-output (run time: function-pointer equality).
+///
+/// A34-PPC64-04. ELFv1 non-PIE executable with a local IFUNC whose address
+/// is taken both TOC-relatively (`addis 3,2,f@toc@ha; addi 3,3,f@toc@l`,
+/// what clang emits for `return f;`) and in a data word (`.quad f`). bald
+/// (both personalities) points the TOC-relative halves at the `.igot`
+/// descriptor (filled by `R_PPC64_JMP_IREL`) but gives the data word an
+/// `R_PPC64_IRELATIVE` record (the A34-ARCHDYN-08 repair), so at run time
+/// the word holds the resolver's result and `f == ptr` is false (clang
+/// program under qemu-ppc64 + glibc 2.39: `0`; bald's own `-static` link of
+/// the same object prints `1`, its data word being the `.igot` descriptor's
+/// address). GNU ld 2.44 refuses the link ("R_PPC64_TOC16_HA for indirect
+/// function `exe_ifn' unsupported"); LLD 23 has no ELFv1. Either refusing,
+/// or giving the data word the same canonical `.igot` address as the
+/// TOC-relative reference, keeps the program correct. Offending code:
+/// `bald-output-dyn-relocs/src/lib.rs` (non-PIE `abs64_sites` IFUNC words
+/// use `r_irelative`) combined with `bald-reloc-scan-ppc64` accepting
+/// TOC-relative references to an IFUNC.
+#[test]
+fn a34_ppc64_04_elfv1_ifunc_toc_relative_address_matches_data_pointers() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        return;
+    }
+    let dir = scratch("v1-ifunc-equality");
+    let triple = "powerpc64-linux-gnu";
+    assemble(
+        &dir,
+        triple,
+        "lib",
+        ".abiversion 1\n.section .opd,\"aw\",@progbits\n.p2align 3\n.globl ext\n.type ext,@function\next: .quad .Lx, .TOC.@tocbase, 0\n.text\n.Lx: blr\n",
+    );
+    assemble(
+        &dir,
+        triple,
+        "main",
+        ".abiversion 1\n.section .opd,\"aw\",@progbits\n.p2align 3\n.globl resolve_e\n.type resolve_e,@function\n\
+         resolve_e: .quad .Lr, .TOC.@tocbase, 0\ne_a: .quad .Le, .TOC.@tocbase, 0\n.globl _start\n.type _start,@function\n\
+         _start: .quad .Ls, .TOC.@tocbase, 0\n.text\n.Lr: addis 3,2,e_a@toc@ha\n addi 3,3,e_a@toc@l\n blr\n\
+         .Le: addi 3,3,10\n blr\n.Ls: addis 3,2,exe_ifn@toc@ha\n addi 3,3,exe_ifn@toc@l\n bl ext\n nop\n blr\n\
+         .globl exe_ifn\n.type exe_ifn,@gnu_indirect_function\n.set exe_ifn, resolve_e\n\
+         .data\n.p2align 3\n.globl exe_ifnptr\nexe_ifnptr: .quad exe_ifn\n",
+    );
+    for flavor in ["ld", "ld.lld"] {
+        let lib = format!("lib-{flavor}.so");
+        linked(&dir, flavor, &["-shared", "-soname", &lib, "lib.o", "-o", &lib]);
+        let exe = format!("main-{flavor}");
+        let out = link(&dir, flavor, &["main.o", &lib, "-o", &exe]);
+        if !out.status.success() {
+            // GNU ld 2.44's answer: the TOC-relative IFUNC reference is refused.
+            continue;
+        }
+        let image = dir.join(&exe);
+        let word = symbol_lines(&image, "-s", "exe_ifnptr")
+            .first()
+            .and_then(|l| l.split_whitespace().nth(1).map(|v| u64::from_str_radix(v, 16).unwrap()))
+            .expect("exe_ifnptr");
+        let relocs = readelf(&["-r", "-W"], &image);
+        let irelative_on_word = relocs.lines().any(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            f.len() >= 3
+                && u64::from_str_radix(f[0], 16).is_ok_and(|o| o == word)
+                && (f[2] == "R_PPC64_IRELATIVE" || f[2] == "R_PPC64_JMP_IREL")
+        });
+        assert!(
+            !irelative_on_word,
+            "{flavor}: the data word gets the resolver's result while `addis/addi exe_ifn@toc` yields the .igot \
+             descriptor, so `exe_ifn == exe_ifnptr` is false at run time:\n{relocs}"
+        );
+    }
+}
