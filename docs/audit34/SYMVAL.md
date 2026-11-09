@@ -11,7 +11,7 @@ builds; 2.42 checked where stated) and LLD 23.1.1
 
 | ID | Title | Severity | Location | Test | Status |
 |---|---|---|---|---|---|
-| A34-SYMVAL-01 | ld.lld mode: demoted hidden/internal definitions lose their visibility in `.symtab` (`LOCAL DEFAULT`; LLD 23 keeps `LOCAL HIDDEN`/`INTERNAL`) unless some input has versioned globals; regression from 3e1eb466e3 (A34-ELFIN-04 repair) | wrong-output (low, metadata) | `crates/bald-layout-assign/src/lib.rs` (passes `versions`/`false` as the `lld` argument of `bald-layout-assign-records` `symtab_record_unless`) | `a34_symval_01_lld_demoted_hidden_symbols_keep_visibility` | failing |
+| A34-SYMVAL-01 | ld.lld mode: demoted hidden/internal definitions lose their visibility in `.symtab` (`LOCAL DEFAULT`; LLD 23 keeps `LOCAL HIDDEN`/`INTERNAL`) unless some input has versioned globals; regression from 3e1eb466e3 (A34-ELFIN-04 repair) | wrong-output (low, metadata) | `crates/bald-layout-assign/src/lib.rs` (passes `versions`/`false` as the `lld` argument of `bald-layout-assign-records` `symtab_record_unless`) | `a34_symval_01_lld_demoted_hidden_symbols_keep_visibility` | fixed (verified on b788456d48) |
 | A34-SYMVAL-02 | GNU mode: `__executable_start` is `SHN_ABS` in `.symtab` and, under `-pie -E`, in `.dynsym`; GNU 2.42/2.44 make it image-relative (first section's index, like `__ehdr_start`) | wrong-output (low, loader-visible `st_shndx`) | `crates/bald-layout-assign-values/src/lib.rs` `resolve_general` (only `__ehdr_start` takes the first allocated section) | `a34_symval_02_gnu_executable_start_is_image_relative` | failing |
 | A34-SYMVAL-03 | ld.lld mode: `__executable_start`, `__dso_handle` and the init/fini/preinit array bounds are `GLOBAL DEFAULT` (and `ABS` when header-relative); LLD 23 `addOptionalRegular` makes them `STV_HIDDEN` (`LOCAL HIDDEN`), relative to the ELF header | wrong-output (low, metadata) | `crates/bald-layout-assign-values/src/lib.rs` `resolve_general` (`LinkerDefined` binding/visibility, `script_symbol_shndx`) | `a34_symval_03_lld_reserved_symbols_are_local_hidden_and_relative` | failing |
 | A34-SYMVAL-04 | ld.lld mode static non-PIE without IRELATIVE: `__rela_iplt_start`/`__rela_iplt_end` are 0 (`ABS`); LLD 23 defines both at the ELF header (image base 0x200000) | wrong-output (low; equal bounds) | `crates/bald-layout-assign-values/src/lib.rs` `linker_value` (`rela_iplt_bounds` `(0, 0)`) | `a34_symval_04_lld_empty_rela_iplt_bounds_are_the_image_base` | failing |
@@ -24,10 +24,11 @@ builds; 2.42 checked where stated) and LLD 23.1.1
 | A34-SYMVAL-11 | GNU mode `-shared --no-define-common`: the commons left undefined are `NOTYPE UND` in `.dynsym`/`.symtab`; GNU 2.42/2.44 keep `OBJECT UND` | wrong-output (low, metadata) | `crates/bald-elf-finish-resolution/src/post_resolution.rs` `apply` (type set on the definition; records use the reference's `undef_type`) | `a34_symval_11_gnu_no_define_common_imports_stay_objects` | failing |
 | A34-SYMVAL-12 | GNU mode static non-PIE executable (no dynamic sections): a version script's `local: *` makes `.symtab` globals `LOCAL`; GNU 2.42/2.44 keep them `GLOBAL` (lead from FIXREGRESS3) | wrong-output (low, `.symtab` binding) | `crates/bald-layout-assign/src/lib.rs` (`localize_script_records` called whenever a version script is given; gate on `dyn_info.is_some()` for GNU) | `a34_symval_12_gnu_static_executable_ignores_version_script_locals` | failing |
 
-A34-SYMVAL-01 fix (not applied; e2e could not be rebuilt here, the patch
-compiles under `cargo check -p bald-layout-assign`): give
-`symtab_record_unless` separate `lld` (keep visibility) and
-`strip_versions` arguments and pass `options.sections.lld` for the first
-at both `.symtab` compaction call sites. That probably also restores
-`HIDDEN` on `__ehdr_start` and unreferenced `__start_`/`__stop_` with
-`-z start-stop-visibility=hidden` in ld.lld mode.
+A34-SYMVAL-01 was already repaired before the qualified source point
+`b788456d48`. Visibility conversion now uses `symtab_visibility` with the
+actual linker personality before compaction; the remaining boolean in
+`symtab_record_unless` controls version-name spelling only. The new regression
+test passes against the immutable B788 optimized binary. All three output
+modes (static, PIE and shared) also match pinned LLD 23 for hidden, internal
+and hidden absolute symbols. This is verification of an existing repair,
+not another finding counted toward the 66 baseline-failing repairs.

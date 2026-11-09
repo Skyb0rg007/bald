@@ -116,8 +116,24 @@ The [repair evidence](fixes66-2026-11-09/validation.md) separately identifies
 **66 findings that failed on untouched main `28416f0f90` and now pass**.
 COFFIN-03 already passed and is excluded from that repair selection. UNWIND-10
 arrived after the baseline, was reproduced and repaired separately, and is
-also excluded from the selected 66. The 66 selected findings and incoming UNWIND-10 pass within the integrated
+also excluded from the selected 66. The selected findings and incoming
+UNWIND-10 pass within the integrated
 36-suite, 395-method audit run; already fixed COFFIN-03 passes its separate
 header-test matrix. Reference and adjacent coverage, qualifications, and
 performance results are retained in the repair report rather than inferred
 from the historical audit counts.
+
+## Round 6
+
+| Area | Ledger entries | Counted | Fixed | Notes |
+|---|---|---|---|---|
+| Scripts with dynamic outputs (SCRIPTDYN) | 15 | 13 | 0 | -04 is an incomplete repair of A34-SCRIPT3-05; -14/-15 are one operation; -01 panics; -02/-03 crash at run time |
+| Output symbol values/attributes (SYMVAL) | 12 | 12 | 0 | metadata only; -01 is a regression from 3e1eb466e3 |
+| Unusual shared-library inputs (DSOIN) | 12 | 12 | 3 | -04 segfaults before `main`; -06 withdrawn (documented) |
+| Library search (LIBSEARCH) | 7 | 7 | 0 | GNU mode never reads the archive index |
+| Regressions since round 5 (FIXREGRESS3) | 5 | 4 | 0 | -03 is the `-r` half already named in A34-UNWIND-01 |
+| RISC-V/LoongArch relaxation (RELAX) | 4 | 4 | 0 | two valid links refused |
+| **Total** | **55** | **52** | **3** | |
+
+Running total: **531 distinct bugs** across six rounds.
+

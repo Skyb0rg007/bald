@@ -480,3 +480,123 @@ fn lld_insert_goes_next_to_the_named_section() {
     case.link("ld.lld", &["ib.o", "-T", "m.ld", "-T", "before.ld", "-o", "before"]);
     assert_eq!(section(&case, "before", ".c").0, 0x1102, "LLD: .c directly ahead of .b, after the gap");
 }
+
+/// Severity: wrong-output (LLD mode) / accepts-invalid (GNU mode).
+/// Rule: `__start_SEC`/`__stop_SEC` are defined only for an output section
+/// named `SEC`. When a script folds the `foo` inputs into `.data`, nothing
+/// defines `__start_foo`: ld.lld 23 `-shared` leaves it undefined (UND in
+/// `.dynsym`, GLOB_DAT against it); GNU ld 2.44 fails "undefined reference
+/// to `__start_foo'" (AArch64; the x86-64 back end asserts and crashes on
+/// the same input). Both reject the executable link, as bald does.
+/// Repro: `ld.lld -shared ss.o -T ss.ld` / `ld -shared ss.o -T ss.ld` with
+/// ss.o loading `__start_foo@GOTPCREL` and holding a writable `foo`, and
+/// ss.ld = `SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } .data : {
+/// *(.data) *(foo) } .dynamic : { *(.dynamic) } .got : { *(.got) } }`: bald
+/// defines and exports `__start_foo` as SHN_ABS 0 in both personalities.
+/// Offender: crates/bald-resolve-bind-undefined/src/lib.rs (start/stop
+/// symbols bound by input section name before the script renames the
+/// output) and their value lookup when no output `foo` exists.
+#[test]
+fn start_symbol_of_a_renamed_output_is_not_defined_in_shared() {
+    let case = Case::new();
+    case.assemble(
+        "ss.o",
+        ".text\n.globl f\nf: mov __start_foo@GOTPCREL(%rip),%rax\n ret\n.section foo,\"aw\"\n.quad 1\n",
+    );
+    case.write(
+        "ss.ld",
+        "SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) *(foo) } .dynamic : { *(.dynamic) } .got : { *(.got) } }\n",
+    );
+    case.link("ld.lld", &["-shared", "ss.o", "-T", "ss.ld", "-o", "lld.so"]);
+    let symbols = case.tool("readelf", &["--dyn-syms", "-W", "lld.so"]);
+    let start = symbols.lines().find(|line| line.ends_with(" __start_foo")).unwrap_or_default();
+    assert!(start.contains(" UND "), "LLD leaves __start_foo undefined: {start:?}");
+    let out = case.run("ld", &["-shared", "ss.o", "-T", "ss.ld", "-o", "gnu.so"]);
+    assert!(!out.status.success(), "GNU fails \"undefined reference to `__start_foo'\"");
+}
+
+/// Severity: wrong-output (low: PT_NOTE spans non-note bytes).
+/// Rule (ld.lld 23, `OutputSection::commitSection`): sections of different
+/// types that can merge into PROGBITS (SHT_NOTE among them) make a
+/// PROGBITS output section, and only SHT_NOTE outputs get a PT_NOTE. bald
+/// applies this to input notes, but the linker-made `.note.gnu.build-id`
+/// keeps its SHT_NOTE type for the whole output.
+/// Repro: `ld.lld -shared --build-id=sha1 tm.o -T t.ld` with tm.o holding
+/// one byte of `.rodata`, t.ld = `SECTIONS { . = SIZEOF_HEADERS; .rodata : {
+/// *(.note.gnu.build-id) *(.rodata) } .text : { *(.text) } .dynamic : {
+/// *(.dynamic) } }`: LLD's `.rodata` is PROGBITS with no PT_NOTE; bald's is
+/// SHT_NOTE and a PT_NOTE covers the build-id note plus the `.rodata` byte.
+/// Offender: ld.lld-mode output-section type of hosts of linker-made notes.
+#[test]
+fn lld_build_id_merged_with_progbits_makes_progbits() {
+    let case = Case::new();
+    case.assemble("tm.o", ".text\n.globl f\nf: ret\n.section .rodata,\"a\"\n.byte 1\n");
+    case.write(
+        "t.ld",
+        "SECTIONS { . = SIZEOF_HEADERS; .rodata : { *(.note.gnu.build-id) *(.rodata) } .text : { *(.text) } .dynamic : { *(.dynamic) } }\n",
+    );
+    case.link("ld.lld", &["-shared", "--build-id=sha1", "tm.o", "-T", "t.ld", "-o", "b.so"]);
+    let headers = case.tool("readelf", &["-SW", "b.so"]);
+    let rodata = headers.lines().find(|line| line.contains(" .rodata ")).unwrap_or_default();
+    assert!(rodata.contains("PROGBITS"), "LLD's .rodata is PROGBITS: {rodata}");
+    assert!(!case.segment_types("b.so").iter().any(|t| t == "NOTE"), "LLD writes no PT_NOTE");
+}
+
+/// Severity: wrong-output (pointers in the PIE are never relocated).
+/// Rule (ld.lld 23): with `-z pack-relative-relocs`, a discarded `.relr.dyn`
+/// is not live, so relative relocations are written to `.rela.dyn` as
+/// R_X86_64_RELATIVE instead (`RelrSection` only takes them while alive).
+/// Repro: `ld.lld -pie -z pack-relative-relocs rl.o -T rl.ld` with rl.o's
+/// `.data` holding two `.quad _start`, rl.ld = `SECTIONS { . =
+/// SIZEOF_HEADERS; /DISCARD/ : { *(.relr.dyn) } .text : { *(.text) } .data :
+/// { *(.data) } .dynamic : { *(.dynamic) } }`: LLD writes 2 RELATIVE records
+/// (DT_RELA/DT_RELACOUNT 2); bald writes no relocation at all and no DT_RELR.
+/// Offender: ld.lld-mode RELR routing when `.relr.dyn` is discarded.
+#[test]
+fn lld_discarded_relr_falls_back_to_rela() {
+    let case = Case::new();
+    case.assemble("rl.o", ".text\n.globl _start\n_start: ret\n.data\n.quad _start\n.quad _start\n");
+    case.write(
+        "rl.ld",
+        "SECTIONS { . = SIZEOF_HEADERS; /DISCARD/ : { *(.relr.dyn) } .text : { *(.text) } .data : { *(.data) } .dynamic : { *(.dynamic) } }\n",
+    );
+    case.link("ld.lld", &["-pie", "-z", "pack-relative-relocs", "rl.o", "-T", "rl.ld", "-o", "out"]);
+    let relative = case.reloc_types("out").iter().filter(|t| *t == "R_X86_64_RELATIVE").count();
+    assert_eq!(relative, 2, "LLD writes the relative relocations as RELA");
+}
+
+/// Severity: internal error (rejects-valid) / wrong-output (low).
+/// Rule (GNU ld 2.44): `/DISCARD/ : { *(.relr.dyn) }` under `-z
+/// pack-relative-relocs` drops the packed table and BFD emits the relative
+/// relocations as R_X86_64_RELATIVE in `.rela.dyn` (no DT_RELR).
+/// Repro: `ld -pie -z pack-relative-relocs rx.o libfl.so -T rx.ld` with
+/// rx.o loading `main@GOTPCREL` and `__libc_start_main@GOTPCREL` and holding
+/// `.quad main` in `.data.rel.ro.local`, rx.ld's `/DISCARD/ : { *(.relr.dyn)
+/// }` and `.rela.dyn : { *(.rela.data.rel.ro .rela.data.rel.ro.*)
+/// *(.rela.got) }`: GNU links (RELATIVE + GLOB_DAT); bald fails
+/// "error[internal-invariant]: relative prefix writer ended at 0x18,
+/// expected 0x0" (GNU's own default script plus the discard gives the same,
+/// or "relative relocations overrun .rela.dyn"). Without script-selected
+/// `.rela.*` pieces bald ignores the discard and keeps `.relr.dyn`/DT_RELR.
+/// Offender: GNU-mode RELR routing for a discarded `.relr.dyn`
+/// (bald_layout_dyn_claims relative-prefix writer).
+#[test]
+fn gnu_discarded_relr_falls_back_to_rela() {
+    let case = Case::new();
+    case.assemble(
+        "fl.o",
+        ".text\n.globl __libc_start_main\n.type __libc_start_main,@function\n__libc_start_main: ret\n",
+    );
+    case.link("ld", &["-shared", "fl.o", "-o", "libfl.so"]);
+    case.assemble(
+        "rx.o",
+        ".text\n.globl _start\n_start: mov main@GOTPCREL(%rip),%rdi\n call *__libc_start_main@GOTPCREL(%rip)\n.globl main\nmain: ret\n.section .data.rel.ro.local,\"aw\"\n.quad main\n",
+    );
+    case.write(
+        "rx.ld",
+        "SECTIONS { . = SIZEOF_HEADERS; /DISCARD/ : { *(.relr.dyn) } .rela.dyn : { *(.rela.data.rel.ro .rela.data.rel.ro.*) *(.rela.got) } .text : { *(.text) } .data.rel.ro : { *(.data.rel.ro*) } .got : { *(.got) } .dynamic : { *(.dynamic) } }\n",
+    );
+    case.link("ld", &["-pie", "-z", "pack-relative-relocs", "rx.o", "./libfl.so", "-T", "rx.ld", "-o", "out"]);
+    assert!(case.reloc_types("out").iter().any(|t| t == "R_X86_64_RELATIVE"), "GNU writes RELATIVE in .rela.dyn");
+    assert!(!case.tool("readelf", &["-dW", "out"]).contains("(RELR)"), "GNU writes no DT_RELR");
+}
