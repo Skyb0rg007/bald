@@ -1,4 +1,3 @@
-use bald_gc_edges::merge::MergeRoot;
 use bald_layout_bin_order::write_symbol_order;
 use bald_layout_bin_ordering as ordering;
 pub mod hosted;
@@ -69,7 +68,6 @@ pub struct BinInputs<'a, 'link> {
     pub core_options: bald_layout_bin_types::options::BinOptions<'a>,
     pub finish_options: BinFinishOptions<'a>,
     pub deletions: &'a Deletions,
-    pub merge_roots: Option<&'a [MergeRoot]>,
 }
 pub fn bin_sections<'link>(
     inputs: BinInputs<'_, 'link>,
@@ -101,7 +99,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         core_options,
         finish_options: opts,
         deletions,
-        merge_roots,
     } = inputs;
     let BinCore {
         mut outsecs,
@@ -118,7 +115,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         has_eh_frame,
         gnu_text_groups,
         prescanned,
-        merge_gc,
     } = core;
     if !opts.lld
         && opts.script.is_none()
@@ -337,19 +333,15 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         let context = MergeDedupContext {
             storage,
             files,
-            resolution,
             naming: core_options.naming(),
             gc_sections: opts.gc_sections,
-            lld: core_options.mode.lld(),
             script: opts.script,
             merge_inputs: &merge_inputs,
-            merge_roots,
         };
         (many_merge_frags, merge_writes) = match pd {
             PreDedup::Small(pd) => finish_merge_dedup::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
                 pd,
                 context,
-                merge_gc,
                 &mut outsecs,
                 &mut placements,
                 &mut merge,
@@ -357,7 +349,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             PreDedup::Large(pd) => finish_merge_dedup::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
                 pd,
                 context,
-                merge_gc,
                 &mut outsecs,
                 &mut placements,
                 &mut merge,
@@ -692,10 +683,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut script_plans,
         &mut placements,
         merge.len(),
-        script_merge::Policy {
-            script: opts.script.filter(|_| !relocatable && core_options.mode.merge_sections()),
-            gc: opts.gc_sections.then_some((resolution, merge_roots.unwrap_or(&[]))),
-        },
+        script_merge::Policy { script: opts.script.filter(|_| !relocatable && core_options.mode.merge_sections()) },
     )?;
     let own = hosted::own_contents(&outsecs, &script_plans);
     let rebase_commons =

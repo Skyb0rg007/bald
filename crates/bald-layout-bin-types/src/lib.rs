@@ -335,7 +335,4 @@ pub struct BinCore<'link> {
     /// GNU implicit text groups seen while classifying bounded input names.
     pub gnu_text_groups: u8,
     pub prescanned: Option<PreDedup<'link>>,
-    /// Fragment liveness `bald_layout_bin_merge_finish::gc_prescanned`
-    /// computed for `prescanned` beside packing, when it ran.
-    pub merge_gc: Option<Option<Vec<bool>>>,
 }

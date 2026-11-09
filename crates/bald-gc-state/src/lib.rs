@@ -1,10 +1,8 @@
 mod debug;
-pub mod global_merge;
 pub mod script_frames;
 use bald_gc_pre::GcPre;
 use bald_resolve_types::Definition;
 pub mod report;
-use bald_gc_edges::merge::MergeRoot;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -257,47 +255,6 @@ fn relocation_target(
     }
 }
 
-/// Reuse the compact relocation graph as fragment-GC roots. Local merge
-/// references carry their target offset directly in the edge word. A global
-/// references are collected separately from the compact resolved graph.
-/// This stream contains local roots only, with offsets preserved by precompute.
-/// Binning later filters the source section against final placements, after
-/// ICF has added its own discard decisions.
-pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
-    merge_roots_from_pre_if(pre, discarded, |_, _| true)
-}
-
-/// Filter exceptional graph sources without adding work to the ordinary loop.
-pub fn merge_roots_from_pre_if(
-    pre: &GcPre,
-    discarded: &[Option<Vec<bool>>],
-    keep_source: impl Fn(usize, SectionId) -> bool + Sync,
-) -> Vec<MergeRoot> {
-    // Per file in parallel (a large link has millions), flattened in file
-    // order.
-    let per_file: Vec<Vec<MergeRoot>> = pre
-        .merge_refs
-        .par_iter()
-        .enumerate()
-        .map(|(fi, refs)| {
-            let mask = discarded[fi].as_deref();
-            refs.iter()
-                .filter(|merge_ref| keep_source(fi, merge_ref.source))
-                .filter(|merge_ref| !mask.is_some_and(|mask| mask[merge_ref.source.index()]))
-                .map(|merge_ref| {
-                    MergeRoot::local(
-                        FileId::from_usize_unchecked(fi),
-                        merge_ref.source,
-                        merge_ref.target_section,
-                        merge_ref.offset,
-                    )
-                })
-                .collect()
-        })
-        .collect();
-    bald_parallel_write::par_flatten(per_file)
-}
-
 /// Non-allocated link-order records inherit their owner's final discard state.
 /// Resolve chains iteratively: every section is visited at most once.
 pub fn sweep_link_order(files: &[FileRef<'_>], discarded: &mut [Option<Vec<bool>>]) {
@@ -379,56 +336,6 @@ pub fn gnu_frame_roots(
                 && live.mark(section)
             {
                 work.push(section);
-            }
-        }
-    }
-}
-
-/// Partial links emit unsplit merge inputs; any live piece retains its container.
-pub fn sweep_partial_merge(
-    files: &[FileRef<'_>],
-    resolution: &bald_resolve_types::Resolution<'_>,
-    live: &Live,
-    roots: &[MergeRoot],
-    discarded: &mut [Option<Vec<bool>>],
-) {
-    let mut retained = std::collections::HashSet::new();
-    for root in roots {
-        if root.needs_global_scan() {
-            let file = files[root.file.index()];
-            for (si, header) in file.sections.iter().enumerate() {
-                let name = file.section_name(header);
-                let unwind = name == b".eh_frame" || name.starts_with(b".eh_frame.") || name == b".sframe";
-                if !unwind && !live.get(InputSectionId::new(root.file, SectionId::from_usize_unchecked(si))) {
-                    continue;
-                }
-                if let Ok(relocations) = file.relas_for(si) {
-                    for relocation in relocations {
-                        if let Some(local) = (relocation.sym() as usize).checked_sub(file.first_global)
-                            && let Some(id) = resolution.file_globals[root.file.index()].get(local)
-                            && let Some(target) = definition_section(files, resolution.globals[id.index()].def)
-                        {
-                            retained.insert(target);
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-        let target = if let Some(id) = root.global_symbol() {
-            definition_section(files, resolution.globals[id.index()].def)
-        } else {
-            Some(InputSectionId::new(root.file, root.target_section))
-        };
-        if let Some(target) = target {
-            retained.insert(target);
-        }
-    }
-    for (fi, file) in files.iter().enumerate() {
-        for (si, class) in file.sec_class.iter().enumerate() {
-            let section = InputSectionId::from_usize_unchecked(fi, si);
-            if class.alloc() && class.merge() && !live.get(section) && !retained.contains(&section) {
-                discarded[fi].get_or_insert_with(|| vec![false; file.sections.len()])[si] = true;
             }
         }
     }

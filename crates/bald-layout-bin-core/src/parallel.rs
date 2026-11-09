@@ -173,10 +173,10 @@ pub(super) fn bin<'link>(
             fold()?;
             None
         }
-        Some(MergePreparation::Deduplicated(ps, _)) => {
-            debug_assert_eq!(ps.merge_inputs, merge_inputs);
+        Some(MergePreparation::Deduplicated(ps)) => {
+            // GC may have swept prescanned merge sections since.
             fold()?;
-            Some(ps.dedup)
+            Some(ps.reconcile(storage, cache, files, &merge_inputs, opts.naming())?)
         }
         pipeline => {
             let (folded, r) = rayon::join(fold, || match pipeline {
@@ -338,6 +338,5 @@ pub(super) fn bin<'link>(
         has_eh_frame,
         gnu_text_groups,
         prescanned,
-        merge_gc: None,
     })
 }

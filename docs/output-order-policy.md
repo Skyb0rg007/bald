@@ -55,8 +55,11 @@ across runs and between 16 and 4 threads, as is bald's today.
      rule exists;
    - merged-string pool order.
 
-   Size optimisations stay: ICF, string-fragment GC, CIE and `.eh_frame_hdr`
-   deduplication.
+   Size optimisations stay: ICF, CIE and `.eh_frame_hdr` deduplication.
+   String-fragment GC was dropped on 2026-11-09. Under `--gc-sections`, a live
+   merge section keeps all of its strings, as with GNU ld, rather than only the
+   fragments a live reference reaches, as with LLD. On Chrome release that
+   costs 0.25% of output size and saves 3.6% of link time.
 
 ## Verification
 

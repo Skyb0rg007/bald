@@ -1,10 +1,9 @@
 //! Staged ELF section-liveness marking and sweeping.
-use bald_gc_edges::merge::MergeRoot;
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_gc_start_stop::StartStop;
 use bald_gc_start_stop::exports::{dynamic_list_roots, dynamic_reference_roots, exported_section_roots};
-use bald_gc_state::{Live, definition_section, group_ring, merge_roots_from_pre, sweep_pre};
+use bald_gc_state::{Live, definition_section, group_ring, sweep_pre};
 use bald_gc_unwind::{
     ArmedFdeGroup, ArmedFdes, Fde, append_link_order_edges, arm_fdes, expand_live_dependents, live_dependents,
 };
@@ -13,7 +12,6 @@ use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, Sym
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 /// Mark state carried across the staged (resolve-overlapped) gc:
 /// `gc_early` builds it at the phase2/merge boundary, `gc_drain` runs the
@@ -25,7 +23,6 @@ pub struct GcEarly<'link> {
     live: Live,
     worklist: Vec<InputSectionId>,
     targets: Vec<&'link [GcTarget]>,
-    merge_slots: Vec<Vec<(usize, usize)>>,
     rings: Vec<Vec<u32>>,
     fdes: ArmedFdes,
     lld: bool,
@@ -192,12 +189,6 @@ where
     let live = Live::new(files);
     let mut worklist = Vec::new();
     let cache = TargetCache::new(keys);
-    let merge_files: Vec<bool> = if files.iter().any(|file| file.has_merge_symbol) {
-        files.iter().map(|file| file.sec_class.iter().any(|class| class.merge())).collect()
-    } else {
-        Vec::new()
-    };
-    let merge_slots = (!merge_files.is_empty()).then(|| (0..files.len()).map(|_| OnceLock::new()).collect::<Vec<_>>());
     // DENSE packed table (one slot per referenced global, in bit order —
     // matching the dense indices the edge words carry). A couple of MB total,
     // so the drain's random lookups stay cache-resident.
@@ -238,38 +229,17 @@ where
                 *slot = ahead.next().and_then(lookup);
             }
             let mut di = 0usize;
-            if let Some(merge_slots) = &merge_slots {
-                let mut found = Vec::new();
-                for input in referenced() {
-                    let next = ahead.next().and_then(lookup);
-                    if let Some((key, def)) = std::mem::replace(&mut ring[di % AHEAD], next) {
-                        t[di] = cache.get(key, || definition_section(files, *def));
-                        if t[di].section().is_some_and(|section| {
-                            merge_files[section.file().index()]
-                                && files[section.file().index()].sec_class[section.section().index()].merge()
-                        }) {
-                            found.push((di, input));
-                        }
-                    }
-                    di += 1;
+            for _ in referenced() {
+                let next = ahead.next().and_then(lookup);
+                if let Some((key, def)) = std::mem::replace(&mut ring[di % AHEAD], next) {
+                    t[di] = cache.get(key, || definition_section(files, *def));
                 }
-                merge_slots[fi].set(found).expect("one GC target worker per input");
-            } else {
-                // Keep ordinary links' original symbol loop unchanged.
-                for _ in referenced() {
-                    let next = ahead.next().and_then(lookup);
-                    if let Some((key, def)) = std::mem::replace(&mut ring[di % AHEAD], next) {
-                        t[di] = cache.get(key, || definition_section(files, *def));
-                    }
-                    di += 1;
-                }
+                di += 1;
             }
             debug_assert_eq!(di, nref);
             &*t
         })
         .collect();
-    let merge_slots = merge_slots
-        .map_or_else(Vec::new, |slots| slots.into_iter().map(|slot| slot.into_inner().unwrap_or_default()).collect());
     if lld {
         for &(file, symbol) in &pre.personalities {
             let index = bald_gc_pre::dense_idx(pre.referenced[file.index()], pre.rank[file.index()], symbol.index());
@@ -330,7 +300,7 @@ where
             worklist.push(section);
         }
     }
-    GcEarly { storage, pre, live, worklist, targets, merge_slots, rings, fdes: ArmedFdes::default(), lld }
+    GcEarly { storage, pre, live, worklist, targets, rings, fdes: ArmedFdes::default(), lld }
 }
 
 /// Stage 1 of the staged gc, between resolve's phase 2 and its merge:
@@ -497,7 +467,7 @@ fn fde_fixpoint(graph: GcGraphView<'_, '_>, live: &Live, fdes: &ArmedFdes, workl
 
 /// Run the FDE fixpoint on GC-owned targets, concurrently with resolution finish.
 pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
-    let GcEarly { storage: _, pre, live, worklist, targets, merge_slots: _, rings, fdes, lld } = early;
+    let GcEarly { storage: _, pre, live, worklist, targets, rings, fdes, lld } = early;
     let pre: &GcPre = pre;
     let graph = GcGraphView::new(pre, targets, rings, files);
     let (armed, ()) = rayon::join(|| arm(pre, targets, files, *lld), || drain_pre(graph, live, worklist));
@@ -557,7 +527,7 @@ pub fn collect_after_resolve<'link>(
     pre: GcPre<'link>,
     inputs: GcInputs<'_, 'link>,
     lld: bool,
-) -> Option<Vec<MergeRoot>> {
+) {
     if lld && !inputs.resolution.rejected_symbols.is_empty() {
         collect_resolved::<true>(storage, pre, inputs, lld)
     } else {
@@ -570,7 +540,7 @@ fn collect_resolved<'link, const CONDITIONAL: bool>(
     pre: GcPre<'link>,
     inputs: GcInputs<'_, 'link>,
     lld: bool,
-) -> Option<Vec<MergeRoot>> {
+) {
     let files = inputs.files;
     let resolution = inputs.resolution;
     let keys = resolution.globals.len();
@@ -604,7 +574,7 @@ fn collect_resolved<'link, const CONDITIONAL: bool>(
 /// an entry defined via alias), re-drain — monotone marking makes the late
 /// application converge to the same fixpoint — and sweep dead sections
 /// into the discard masks.
-pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> Option<Vec<MergeRoot>> {
+pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) {
     let GcInputs {
         lld,
         relocatable,
@@ -630,11 +600,9 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
     let start_stop = (!relocatable
         && (!start_stop_gc || !undefined.is_empty() || !resolution.start_stop_defined.is_empty()))
     .then(|| StartStop::with_policy(files, resolution, if lld { None } else { script }, !lld && !start_stop_gc));
-    let mut unrooted_merge_targets = Vec::new();
     let start_stop = start_stop
         .map(|mut markers| {
             if lld && start_stop_gc {
-                unrooted_merge_targets.extend(markers.targets.iter().flatten().copied());
                 markers.libc_only();
             }
             markers
@@ -653,15 +621,6 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
         late_roots.extend(script_keep_roots(files, sc));
     }
     let mut start_stop_edges = None;
-    let mut whole_marker_targets = Vec::new();
-    let mut explicit_merge_roots: Vec<_> = late_roots
-        .iter()
-        .copied()
-        .filter(|section| files[section.file().index()].sec_class[section.section().index()].merge())
-        .map(MergeRoot::whole)
-        .collect();
-    let marker_root_start = late_roots.len();
-    let mut marker_references = Vec::new();
     if let Some(markers) = &start_stop
         && (!start_stop_gc || lld)
         && !if keep_exported {
@@ -676,14 +635,12 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
             starts.push(group.lsdas.len() as u32);
             group.lsdas.extend(targets);
         }
-        marker_references = markers.referrers(files, resolution, &early.pre);
-        for &(func, name) in &marker_references {
+        for (func, name) in markers.referrers(files, resolution, &early.pre) {
             let name = name as usize;
             group.fdes.push(Fde { func, lsda_start: starts[name], lsda_len: markers.targets[name].len() as u32 });
         }
         start_stop_edges = Some(group);
     }
-    whole_marker_targets.extend_from_slice(&late_roots[marker_root_start..]);
     // The entry may have been defined by the finish tail (e.g. a --defsym
     // alias copying a section definition) — cheap to re-check.
     // -u/--undefined/--require-defined is both an archive-extraction request
@@ -698,28 +655,19 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
             && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
         {
             late_roots.push(InputSectionId::new(r.file, x));
-            if files[r.file.index()].sec_class[x.index()].merge() {
-                explicit_merge_roots.push(MergeRoot::local(
-                    r.file,
-                    x,
-                    x,
-                    files[r.file.index()].symbols[r.sym.index()].st_value as u32,
-                ));
-            }
         }
         // A marker named so (`--defsym a=__start_foo`) keeps its sections.
         if let Some(markers) = &start_stop
             && let Some(at) = resolution.lookup_idx(name).and_then(|g| markers.marker(g))
         {
             late_roots.extend(&markers.targets[at as usize]);
-            whole_marker_targets.extend(&markers.targets[at as usize]);
         }
     }
     let mut repeated = start_stop
         .as_ref()
         .filter(|_| !lld && start_stop_gc)
         .map(|markers| bald_gc_start_stop::repeated::References::new(markers, files, resolution, &early.pre));
-    let GcEarly { storage, pre, live, mut worklist, mut targets, mut merge_slots, rings, mut fdes, lld: _ } = early;
+    let GcEarly { storage, pre, live, mut worklist, mut targets, rings, mut fdes, lld: _ } = early;
     let alias_edges = bald_script_gc_roots::edges(script, resolution, files);
     for name in std::iter::once(entry)
         .chain(undefined.iter().map(|name| name.as_bytes()))
@@ -742,20 +690,10 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
                         let table = rewritten.get_or_insert_with(|| targets[fi].to_vec());
                         let index = dense_idx(pre.referenced[fi], pre.rank[fi], symbol) as usize;
                         table[index] = GcTarget::resolved(target);
-                        if files[target.file().index()].sec_class[target.section().index()].merge() {
-                            if merge_slots.is_empty() {
-                                merge_slots.resize_with(files.len(), Vec::new);
-                            }
-                            merge_slots[fi].push((index, symbol));
-                        }
                     }
                 }
             }
             if let Some(table) = rewritten {
-                if let Some(slots) = merge_slots.get_mut(fi) {
-                    slots.sort_unstable();
-                    slots.dedup();
-                }
                 targets[fi] = storage.with_arena(|arena| &*arena.copy_slice(&table));
                 for si in 0..file.sections.len() {
                     let section = InputSectionId::from_usize_unchecked(fi, si);
@@ -797,9 +735,6 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
         drain_pre(graph, &live, &mut worklist);
         fde_fixpoint(graph, &live, &fdes, &mut worklist);
     }
-    if let Some(repeated) = &repeated {
-        whole_marker_targets.extend_from_slice(repeated.retained());
-    }
     if !lld {
         bald_gc_state::sweep_metadata(&pre, &live, files, resolution, discarded);
     }
@@ -808,57 +743,4 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
         bald_gc_state::script_frames::sweep(&live, files, discarded);
     }
     bald_gc_state::sweep_link_order(files, discarded);
-    let mut roots = if pre.pinned.iter().any(|s| !files[s.file().index()].sec_class[s.section().index()].alloc()) {
-        bald_gc_state::merge_roots_from_pre_if(&pre, discarded, |fi, section| {
-            files[fi].sec_class[section.index()].alloc()
-        })
-    } else {
-        merge_roots_from_pre(&pre, discarded)
-    };
-    roots.extend(bald_gc_state::global_merge::collect(&pre, files, resolution, discarded, &merge_slots));
-
-    roots.extend(explicit_merge_roots);
-
-    for section in
-        start_stop.iter().flat_map(|markers| markers.targets.iter().flatten().copied()).chain(unrooted_merge_targets)
-    {
-        if files[section.file().index()].sec_class[section.section().index()].merge()
-            && !live.get(section)
-            && !roots.iter().any(|root| {
-                root.global_symbol().is_none()
-                    && !root.needs_global_scan()
-                    && root.file == section.file()
-                    && root.target_section == section.section()
-            })
-        {
-            let fi = section.file().index();
-            discarded[fi].get_or_insert_with(|| vec![false; files[fi].sections.len()])[section.section().index()] =
-                true;
-        }
-    }
-    if let Some(markers) = &start_stop {
-        for (source, name) in marker_references {
-            if !discarded[source.file().index()].as_ref().is_some_and(|mask| mask[source.section().index()]) {
-                whole_marker_targets.extend(&markers.targets[name as usize]);
-            }
-        }
-    }
-    whole_marker_targets.sort_unstable();
-    whole_marker_targets.dedup();
-    // Pinned LLD 23 retains the encapsulation bounds but no otherwise-dead
-    // merge pieces. LLD 18 rooted offset zero; GNU retains the whole input.
-    roots.extend(
-        whole_marker_targets
-            .into_iter()
-            .filter(|section| {
-                !lld && files[section.file().index()].sections[section.section().index()].sh_flags
-                    & bald_elf_types::SHF_MERGE
-                    != 0
-            })
-            .map(MergeRoot::whole),
-    );
-    if relocatable {
-        bald_gc_state::sweep_partial_merge(files, resolution, &live, &roots, discarded);
-    }
-    Some(roots)
 }

@@ -365,6 +365,5 @@ fn bin_impl<'link, const COMMON: bool, const ROUTING: bool>(
         has_eh_frame,
         gnu_text_groups,
         prescanned: None,
-        merge_gc: None,
     })
 }

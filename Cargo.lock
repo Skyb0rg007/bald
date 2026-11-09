@@ -5280,7 +5280,6 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-section-init",
- "bald-merge-fragment-live",
  "bald-parallel-write",
  "bald-rayon",
  "bald-resolve-types",
@@ -6519,7 +6518,6 @@ dependencies = [
  "bald-output-section-bits",
  "bald-rayon",
  "bald-resolve-types",
- "bald-script-merge-live",
  "bald-script-sections",
  "hashbrown 0.15.5",
  "memchr",
@@ -9534,10 +9532,6 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
 ]
-
-[[package]]
-name = "bald-merge-fragment-live"
-version = "1.0.0"
 
 [[package]]
 name = "bald-merge-radix"
@@ -15841,19 +15835,6 @@ dependencies = [
  "bald-script-expr",
  "bald-script-operators",
  "bald-script-sections",
- "rustc-hash",
-]
-
-[[package]]
-name = "bald-script-merge-live"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-elf-types",
- "bald-gc-edges",
- "bald-input-types",
- "bald-layout-placement",
- "bald-resolve-types",
  "rustc-hash",
 ]
 

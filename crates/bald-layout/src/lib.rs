@@ -30,7 +30,6 @@ pub struct LayoutInputs<'a, 'opts, 'link> {
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
     pub options: &'a Options<'opts>,
-    pub merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
     pub folds: &'a [SectionFold],
 }
 type KeptBin<'link> = std::sync::Mutex<Option<bald_layout_bin_types::Bin<'link>>>;
@@ -42,7 +41,6 @@ struct BuildInputs<'a, 'link> {
     files: &'a [FileRef<'link>],
     dsos: &'a [bald_dynamic::SharedObject<'link>],
     discarded: &'a [Option<Vec<bool>>],
-    merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
     folds: &'a [SectionFold],
 }
 struct LayoutPlan<'a, 'link> {
@@ -62,7 +60,6 @@ where
             files: inputs.files,
             dsos: inputs.dsos,
             discarded: inputs.discarded,
-            merge_roots: inputs.merge_roots,
             folds: inputs.folds,
         },
         build_options: build_options(inputs.options),
@@ -647,7 +644,7 @@ fn prepare_base<'link>(
     hints: Hints,
 ) -> Result<Prepared<'link>> {
     bald_layout_dyn_version_nodes::reset(resolution);
-    let BuildInputs { kept_bin, storage, output_transaction, files, dsos, discarded, merge_roots, .. } = *inputs;
+    let BuildInputs { kept_bin, storage, output_transaction, files, dsos, discarded, .. } = *inputs;
     let bin_core = options.bin_core;
     let bin_finish = options.bin_finish;
     let mut scan_options = options.scan;
@@ -671,7 +668,6 @@ fn prepare_base<'link>(
         finish_options: bin_finish,
         folds: inputs.folds,
         deletions,
-        merge_roots,
     };
     let serial = rayon::current_num_threads() == 1;
     // A far-target relayout bins exactly as the first layout did.
@@ -723,11 +719,7 @@ fn prepare_base<'link>(
                     bin_core,
                     deletions,
                     Some(class),
-                    Some(bald_layout_bin_core::MergePreparation::Deduplicated(
-                        merge,
-                        (options.bin_finish.gc_sections)
-                            .then_some(bald_layout_bin_core::MergeGc { resolution, merge_roots }),
-                    )),
+                    Some(bald_layout_bin_core::MergePreparation::Deduplicated(merge)),
                 )
             }
             None => bald_layout_bin_core::bin_core(

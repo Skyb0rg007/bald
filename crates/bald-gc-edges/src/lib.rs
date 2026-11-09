@@ -1,4 +1,3 @@
-pub mod merge;
 use bald_input_types::{SectionId, SymbolId};
 
 /// One edge in GC's compact relocation graph.

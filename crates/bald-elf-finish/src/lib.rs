@@ -228,7 +228,7 @@ pub fn finish_link_expanded<'link>(
         [args.common.init.as_deref().unwrap_or("_init"), args.elf.linking.fini.as_deref().unwrap_or("_fini")];
     let archive_visibility =
         bald_elf_common_policy::ArchiveVisibility::new(&args.elf.dynamic.exclude_libs, &excluded_lto_symbols);
-    let resolution::ResolutionOutput { mut discarded, mut resolution, merge_roots, mut pre_core } = resolution::run(
+    let resolution::ResolutionOutput { mut discarded, mut resolution, mut pre_core } = resolution::run(
         input_context,
         diagnostics,
         resolution::ResolutionRequest {
@@ -483,7 +483,6 @@ pub fn finish_link_expanded<'link>(
                 finish_options: bald_layout_build_options::bin_finish_options(&opts),
                 folds: &icf_folds,
                 deletions: &deletions,
-                merge_roots: None,
             },
             &discarded,
             None,
@@ -700,7 +699,6 @@ pub fn finish_link_expanded<'link>(
             dsos: &dsos,
             discarded: &discarded,
             options: &opts,
-            merge_roots: merge_roots.as_deref(),
             folds: &icf_folds,
         },
         &mut resolution,

@@ -6,7 +6,6 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_classify::PreClass;
 use bald_layout_bin_merge_dedup::Prescanned;
-use bald_layout_bin_merge_finish::gc_prescanned;
 use bald_layout_bin_types::{BinCore, options::BinOptions};
 use bald_layout_placement::Deletions;
 #[expect(
@@ -14,15 +13,10 @@ use bald_layout_placement::Deletions;
     reason = "single-use phase handoff preserves inline ownership; this enum is never collected"
 )]
 pub enum MergePreparation<'a, 'link> {
-    Deduplicated(Prescanned<'link>, Option<MergeGc<'a, 'link>>),
+    Deduplicated(Prescanned<'link>),
     Deferred,
     Pipeline { loaded_indices: &'a [usize], scans: &'a bald_layout_bin_merge_scan::MergePipeline<'link> },
     Skip,
-}
-#[derive(Clone, Copy)]
-pub struct MergeGc<'a, 'link> {
-    pub resolution: &'a bald_resolve_types::Resolution<'link>,
-    pub merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
 }
 #[expect(clippy::too_many_arguments, reason = "the binning phase boundary has eight independent narrow inputs")]
 pub fn bin_core<'link>(
@@ -67,36 +61,6 @@ pub fn bin_core<'link>(
     let mbind = !opts.mode.lld() && files.iter().any(|file| file.section_features.has_gnu_mbind());
     let mut core = if !opts.mode.relocatable() && parallel && !unique && !mbind {
         match (prescanned, pre) {
-            (Some(MergePreparation::Deduplicated(mut ps, Some(gc))), Some(pre)) => {
-                let placed = bald_layout_bin_classify::placed_sections(files, discarded, &pre);
-                let context = bald_layout_bin_merge_finish::MergeDedupContext {
-                    storage,
-                    files,
-                    naming: opts.naming(),
-                    resolution: gc.resolution,
-                    gc_sections: true,
-                    lld: opts.mode.lld(),
-                    script: opts.script,
-                    merge_inputs: &ps.merge_inputs,
-                    merge_roots: gc.merge_roots,
-                };
-                let dropped = |file: usize, section: usize| !placed[file][section];
-                let (core, live) = rayon::join(
-                    || {
-                        let prescanned = Some(MergePreparation::Deferred);
-                        parallel::bin(storage, cache, files, discarded, opts, deletions, Some(&pre), prescanned)
-                    },
-                    || gc_prescanned(&mut ps.dedup, context, &dropped),
-                );
-                let mut core = core?;
-                let live = live?;
-                let inputs = &core.merge_inputs;
-                if *inputs == ps.merge_inputs {
-                    core.merge_gc = Some(live);
-                }
-                core.prescanned = Some(ps.reconcile(storage, cache, files, inputs, opts.naming())?);
-                Ok(core)
-            }
             (prescanned @ (None | Some(MergePreparation::Pipeline { .. })), Some(pre)) => {
                 let pipeline = match prescanned {
                     Some(MergePreparation::Pipeline { loaded_indices, scans }) => Some((loaded_indices, scans)),
@@ -123,7 +87,7 @@ pub fn bin_core<'link>(
         } else {
             serial::bin::<false>(storage, files, discarded, opts, deletions)?
         };
-        if let Some(MergePreparation::Deduplicated(ps, _)) = prescanned {
+        if let Some(MergePreparation::Deduplicated(ps)) = prescanned {
             core.prescanned = Some(ps.reconcile(storage, cache, files, &core.merge_inputs, opts.naming())?);
         }
         Ok(core)

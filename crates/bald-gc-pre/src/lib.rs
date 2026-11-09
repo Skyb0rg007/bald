@@ -8,7 +8,7 @@ use rayon::prelude::*;
 
 use bald_cache_gc_codec::GcPreParts;
 use bald_elf_abi::Sym;
-use bald_elf_types::{SHF_ALLOC, SHF_MERGE, STT_SECTION};
+use bald_elf_types::{SHF_ALLOC, STT_SECTION};
 use bald_gc_edges::{GcEdge, GcFileEdges, MergeOffset, edge_words, gc_edges};
 use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_store::{gcpre, record_gcpre};
@@ -24,7 +24,7 @@ fn collectable_sections<'link>(arena: &mut LinkArena<'_, 'link>, obj: &ObjectFil
     // SAFETY: one u64 covers 64 entries of the already-valid section slice.
     let out = unsafe { arena.slice_zeroed_trusted_len::<u64>(obj.sections.len().div_ceil(64)) };
     for (si, shdr) in obj.sections.iter().enumerate() {
-        if shdr.sh_flags & (SHF_ALLOC | SHF_MERGE) != SHF_ALLOC {
+        if shdr.sh_flags & SHF_ALLOC == 0 {
             continue;
         }
         let name = obj.section_name(shdr);
@@ -127,9 +127,6 @@ pub struct GcPre<'link> {
     /// Per file, a compact bitmap of sections the sweep is allowed to drop.
     /// Built while precompute already has section flags/names hot.
     pub collectable: Vec<&'link [u64]>,
-    /// Per file, local SHF_MERGE relocation roots extracted from the edge
-    /// table while precompute is already off the critical path.
-    pub merge_refs: Vec<Vec<MergeRef>>,
 }
 
 /// Per-loaded-file GC analyses completed while archive members are parsed.
@@ -155,13 +152,6 @@ impl<'link> GcPipeline<'link> {
     ) {
         self.slots[idx].get_or_init(|| precompute(storage, cache_session, std::slice::from_ref(&obj)).ok());
     }
-}
-
-#[derive(Clone, Copy)]
-pub struct MergeRef {
-    pub source: SectionId,
-    pub target_section: SectionId,
-    pub offset: u32,
 }
 
 /// One parallel slice of a file's decoded FDE descriptors: three compact
@@ -225,24 +215,6 @@ fn symbol_ids(words: &[u32]) -> &[SymbolId] {
     // SAFETY: `SymbolId` is `repr(transparent)` over u32, with identical
     // size/alignment, and this immutable view cannot manufacture new values.
     unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len()) }
-}
-
-fn extract_merge_refs(edges: &[GcEdge], offsets: &[u32]) -> Vec<MergeRef> {
-    let mut refs = Vec::new();
-    for source in 0..offsets.len().saturating_sub(1) {
-        let lo = offsets[source] as usize;
-        let hi = offsets[source + 1] as usize;
-        for &edge in &edges[lo..hi] {
-            if let Some((target_section, offset)) = edge.merge_parts() {
-                refs.push(MergeRef {
-                    source: SectionId::from_usize_unchecked(source),
-                    target_section,
-                    offset: offset.get(),
-                });
-            }
-        }
-    }
-    refs
 }
 
 /// Cursor-only writer for a preallocated edge table. The allocation is sized
@@ -472,7 +444,6 @@ pub fn precompute<'link>(
         pinned: &'link [u32],
         /// Bitmap of sections eligible for the final dead-section sweep.
         collectable: &'link [u64],
-        merge_refs: Vec<MergeRef>,
     }
     let decode = |arena: &mut LinkArena<'_, 'link>, obj: &ObjectFile<'link>| -> Option<FilePre<'link>> {
         let blob = gcpre(cache_session.read(), obj.name)?;
@@ -488,7 +459,6 @@ pub fn precompute<'link>(
             return None;
         }
         let edges = GcFileEdges::validated(gc_edges(p.edges), p.offsets, obj.sections.len())?;
-        let merge_refs = extract_merge_refs(edges.edges(), edges.offsets());
         Some(FilePre {
             edges,
             referenced: p.referenced,
@@ -497,7 +467,6 @@ pub fn precompute<'link>(
             personalities: p.personalities,
             pinned: p.pinned,
             collectable: collectable_sections(arena, obj),
-            merge_refs,
         })
     };
     let record = |obj: &ObjectFile<'link>, fp: &FilePre<'link>, hit: bool| {
@@ -532,7 +501,6 @@ pub fn precompute<'link>(
             // SAFETY: the parser derives this aggregate from disjoint Rela
             // slices in one already-valid input buffer; GcEdge is smaller.
             let edges = unsafe { arena.slice_zeroed_trusted_len::<GcEdge>(total) };
-            let mut merge_refs: Vec<MergeRef> = Vec::new();
             let mut fdes: Vec<u32> = Vec::new();
             let mut personalities: Vec<u32> = Vec::new();
             let mut pinned: Vec<u32> = Vec::new();
@@ -569,7 +537,9 @@ pub fn precompute<'link>(
                     if is_sframe {
                         continue;
                     }
-                    if class.alloc() && !class.merge() && !is_eh_frame {
+                    // Merge sections are swept whole, like any section; a
+                    // live one keeps all its strings (no fragment GC).
+                    if class.alloc() && !is_eh_frame {
                         collectable_bits.mark(si);
                     }
                     if is_eh_frame {
@@ -602,14 +572,7 @@ pub fn precompute<'link>(
                             let Some(offset) = merge_offset(sym, rela.r_addend) else {
                                 continue;
                             };
-                            let edge = GcEdge::merge(target_section, offset);
-                            merge_refs.push(MergeRef {
-                                source: SectionId::from_usize_unchecked(si),
-                                target_section,
-                                offset: offset.get(),
-                            });
-                            // Keep the metadata in the cached edge table too.
-                            edge_writer.push(edge);
+                            edge_writer.push(GcEdge::merge(target_section, offset));
                         }
                         // A tool may reorder relocations. Sort that rare
                         // stream once: partitioning an unsorted view can
@@ -731,13 +694,6 @@ pub fn precompute<'link>(
                                 if global {
                                     referenced_bits.mark(sym_idx);
                                 }
-                                if let Some((target_section, offset)) = edge.merge_parts() {
-                                    merge_refs.push(MergeRef {
-                                        source: SectionId::from_usize_unchecked(si),
-                                        target_section,
-                                        offset: offset.get(),
-                                    });
-                                }
                                 edge_writer.push(edge);
                             }
                         };
@@ -775,7 +731,6 @@ pub fn precompute<'link>(
                 personalities: arena_copy(arena, &personalities),
                 pinned: pinned_flat,
                 collectable,
-                merge_refs,
             };
             record(obj, &fp, false);
             Ok(fp)
@@ -790,7 +745,6 @@ pub fn precompute<'link>(
         pinned: Vec::new(),
         personalities: Vec::new(),
         collectable: Vec::with_capacity(files.len()),
-        merge_refs: Vec::with_capacity(files.len()),
     };
     for (fi, fp) in per_file.into_iter().enumerate() {
         pre.per_file.push(fp.edges);
@@ -821,7 +775,6 @@ pub fn precompute<'link>(
         pre.personalities
             .extend(fp.personalities.iter().map(|&sym| (FileId::from_usize_unchecked(fi), SymbolId::from_u32(sym))));
         pre.collectable.push(fp.collectable);
-        pre.merge_refs.push(fp.merge_refs);
     }
     Ok(pre)
 }
@@ -879,7 +832,6 @@ pub fn precompute_pipelined<'link>(
         pinned: Vec::with_capacity(pinned_count),
         personalities: Vec::new(),
         collectable: Vec::with_capacity(files.len()),
-        merge_refs: Vec::with_capacity(files.len()),
     };
     for (fi, mut pre) in pieces.into_iter().enumerate() {
         debug_assert_eq!(pre.per_file.len(), 1);
@@ -900,7 +852,6 @@ pub fn precompute_pipelined<'link>(
         }
         out.pinned.append(&mut pre.pinned);
         out.collectable.extend(pre.collectable);
-        out.merge_refs.extend(pre.merge_refs);
     }
     Ok(out)
 }

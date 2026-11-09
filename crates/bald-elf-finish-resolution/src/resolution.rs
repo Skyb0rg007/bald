@@ -65,13 +65,6 @@ pub struct ResolutionRequest<'a, 'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
     pub gc_work: GcWork<'link>,
 }
-#[cfg_attr(
-    target_pointer_width = "64",
-    expect(
-        clippy::large_enum_variant,
-        reason = "single-use GC handoff stays inline to preserve allocation-free ownership transfer"
-    )
-)]
 pub enum GcWork<'link> {
     Disabled,
     Ready(GcPre<'link>),
@@ -87,7 +80,6 @@ enum ResolveArm<'link> {
 pub struct ResolutionOutput<'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
     pub resolution: Resolution<'link>,
-    pub merge_roots: Option<Vec<bald_gc_edges::merge::MergeRoot>>,
     pub pre_core: Option<PreLayout<'link>>,
 }
 pub fn run<'link>(
@@ -365,7 +357,7 @@ pub fn run<'link>(
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
     let mut with_roots = None;
     let mut exports = bald_elf_common_policy::gc_exports::Roots { keep_exported: gc.keep_exported, dynamic_list: None };
-    let (mut resolution, merge_roots) = match resolve_arm {
+    let mut resolution = match resolve_arm {
         ResolveArm::GcOverlapped { mut resolution, early } => {
             with_roots = bald_script_gc_roots::roots(
                 undefined,
@@ -389,7 +381,7 @@ pub fn run<'link>(
                 gc.needed,
                 (gc.lld, gc.enabled, gc.keep_exported),
             );
-            let merge_roots = bald_gc_mark::gc_finish(
+            bald_gc_mark::gc_finish(
                 early,
                 bald_elf_common_policy::gc_exports::mark_inputs(
                     gc,
@@ -403,7 +395,7 @@ pub fn run<'link>(
             );
             let mut resolution = *resolution;
             resolution.dso_name_globals = dynamic_globals.cache;
-            (resolution, merge_roots)
+            resolution
         }
         ResolveArm::GcAfterResolve(mid, gc_pre) => {
             let mut resolution = finish(mid)?;
@@ -429,7 +421,7 @@ pub fn run<'link>(
                 gc.needed,
                 (gc.lld, gc.enabled, gc.keep_exported),
             );
-            let merge_roots = bald_gc_mark::collect_after_resolve(
+            bald_gc_mark::collect_after_resolve(
                 input_context.storage(),
                 gc_pre,
                 bald_elf_common_policy::gc_exports::mark_inputs(
@@ -444,12 +436,12 @@ pub fn run<'link>(
                 resolve.symbols.ld_lld,
             );
             resolution.dso_name_globals = dynamic_globals.cache;
-            (resolution, merge_roots)
+            resolution
         }
         ResolveArm::WithoutGc(mid) => {
             let resolution = finish(mid)?;
             timer.phase("resolve");
-            (resolution, None)
+            resolution
         }
     };
     if gc.enabled {
@@ -616,5 +608,5 @@ pub fn run<'link>(
         resolve.symbols.ld_lld,
         resolve.warn_common,
     );
-    Ok(ResolutionOutput { discarded, resolution, merge_roots, pre_core })
+    Ok(ResolutionOutput { discarded, resolution, pre_core })
 }
