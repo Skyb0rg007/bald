@@ -7,6 +7,8 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_resolve_types::{CrossRefOwners, CrossRefTarget, Definition, Resolution, SCRIPT_ABSOLUTE};
 
+pub type Groups<'a> = (&'a [(bool, Vec<Vec<u8>>, usize)], &'a [usize]);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BoundPolicy {
     Final,
@@ -35,7 +37,7 @@ pub fn check<'link>(
     placements: &[&'link mut [Placement]],
     outsecs: &[OutputSection],
     base: u64,
-    (groups, positions): (&[(bool, Vec<Vec<u8>>, usize)], &[usize]),
+    (groups, positions): Groups<'_>,
     bounds: BoundPolicy,
 ) -> Result<()> {
     let outsec_name = |id: OutputSectionId| outsecs[id].name.as_ref();
@@ -247,7 +249,7 @@ pub struct PartialPolicy<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub lld: bool,
     pub page: u64,
-    pub groups: (&'a [(bool, Vec<Vec<u8>>, usize)], &'a [usize]),
+    pub groups: Groups<'a>,
 }
 
 pub fn partial<'link>(

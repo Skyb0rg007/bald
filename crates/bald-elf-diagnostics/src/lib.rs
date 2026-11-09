@@ -134,7 +134,7 @@ pub struct PostLayoutOptions<'a> {
     /// `--warn-textrel`: report an output that carries DT_TEXTREL.
     pub warn_textrel: bool,
     pub shared_objects: SharedObjectOptions<'a>,
-    pub no_cross_refs: (&'a [(bool, Vec<Vec<u8>>, usize)], &'a [usize]),
+    pub no_cross_refs: bald_elf_cross_refs::Groups<'a>,
     pub map: MapOptions<'a>,
     pub warning_entry: &'a [u8],
 }
@@ -705,7 +705,7 @@ fn check_cross_references<'link>(
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
     outsecs: &[OutputSection],
-    rules: (&[(bool, Vec<Vec<u8>>, usize)], &[usize]),
+    rules: bald_elf_cross_refs::Groups<'_>,
     base: u64,
 ) -> Result<()> {
     if rules.0.is_empty() {

@@ -14,8 +14,10 @@ pub fn referenced(
     flags: &[u8],
     gc: bool,
 ) -> anyhow::Result<Vec<GlobalId>> {
-    let wanted =
-        |id: GlobalId| flags[id.index()] & GF_UNDEFINED_WEAK != 0 && resolution.globals[id.index()].visibility() == 0;
+    let wanted = |id: GlobalId| {
+        let global = &resolution.globals[id.index()];
+        flags[id.index()] & GF_UNDEFINED_WEAK != 0 && global.visibility() == 0 && global.strong_reference().is_none()
+    };
     if !gc {
         return Ok(resolution
             .undefined
