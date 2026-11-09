@@ -293,3 +293,47 @@ fn raw_output_does_not_require_adjacent_tls_sections() {
     );
     case.link("ld", &["tl.o", "--section-start=.tbss=0x700000", "--oformat", "binary"]);
 }
+
+/// Severity: wrong-output.
+/// Rule: `--section-start=SEC=ADDR` gives the default script's `SEC`
+/// statement an address expression; when no input feeds `SEC` the section
+/// is removed, but GNU ld still evaluates the address and the sections
+/// after it continue from there. GNU ld 2.42/2.44 `ld s.o
+/// --section-start=.init_array=0x500100` (no `.init_array` input): `.data`
+/// 0x500100, ELF and `--oformat binary` alike; also for `.tdata`, `.tbss`,
+/// `.got`, `.data.rel.ro` (0x500100) and `.eh_frame` (0x501100).
+/// bald ignores the option for these names: `.data` stays at 0x402000
+/// (raw: 0x401000). Only `.text`, `.rodata` and `.data` are handled.
+/// Offender: crates/bald-layout-builtin-segments/src/lib.rs
+/// `empty_starts_with_cursor` (fixed list `.text`/`.rodata`/`.data`).
+#[test]
+fn section_start_of_an_absent_default_section_moves_the_layout() {
+    let case = Case::new();
+    case.assemble("s", ".globl _start\n.text\n_start: nop\n.data\n.long 5\n");
+    for name in [".init_array", ".tdata", ".got", ".data.rel.ro"] {
+        let option = format!("--section-start={name}=0x500100");
+        case.link("ld", &["s.o", &option]);
+        assert_eq!(case.addr(".data"), 0x500100, "GNU ld 2.42/2.44 {option}");
+    }
+}
+
+/// Severity: wrong-output.
+/// Rule: after an empty `.rodata` given an address with `--section-start`,
+/// GNU's `DATA_SEGMENT_ALIGN` still starts the data segment on the next
+/// page at the same page offset: GNU ld 2.42/2.44 `ld s.o
+/// --section-start=.rodata=0x500100 --oformat binary`: `.data` 0x501100
+/// (the ELF output too, and bald's ELF output agrees). bald's raw image
+/// puts `.data` at 0x500100.
+/// Offender: GNU raw-output (headerless) handling of an inherited empty
+/// `.rodata` start (crates/bald-layout-builtin-segments/src/lib.rs
+/// `empty_starts_with_cursor` / `empty_rodata_start_ignored`, which
+/// returns false for headerless output).
+#[test]
+fn raw_output_keeps_data_segment_align_after_an_empty_rodata_start() {
+    let case = Case::new();
+    case.assemble("s", ".globl _start\n.text\n_start: nop\n.data\n.long 5\n");
+    case.link("ld", &["s.o", "--section-start=.rodata=0x500100", "--oformat", "binary"]);
+    let image = case.out();
+    assert_eq!(image.len(), 0x101104, "GNU ld 2.42/2.44: .text 0x400000, .data 0x501100");
+    assert_eq!(image[0x101100..], [5, 0, 0, 0]);
+}
