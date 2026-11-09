@@ -47,8 +47,8 @@ pub fn expand<'link>(
         .zip(member_spans.into_par_iter())
         .with_min_len(min_len)
         .map(|(member, (offset, _))| {
-            let indexed = index.as_ref().map(|index| index.names(offset));
-            if indexed.is_some_and(<[_]>::is_empty) {
+            let indexed = index.as_ref().map(|index| (index, offset));
+            if indexed.is_some_and(|(index, offset)| index.is_empty(offset)) {
                 return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
                     arena.boxed_borrowed(MemberUnit {
                         grouped: grouped.into(),
@@ -115,7 +115,7 @@ pub fn expand<'link>(
                 );
             }
             if missing {
-                let names = indexed.unwrap();
+                let names = index.as_ref().unwrap().names(offset);
                 let (syms, meta) = bald_input_scan::retain_summary(
                     storage,
                     storage.name_hash().keys(),

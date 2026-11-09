@@ -36,3 +36,21 @@ pub(super) fn checked_name<'a>(strings: &'a [u8], offset: u32, expected: &[u8]) 
     };
     equal.then_some(actual)
 }
+
+#[inline(always)]
+pub(super) fn next(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    #[cfg(target_arch = "x86_64")]
+    if bytes.len() >= 16 {
+        use core::arch::x86_64::{_mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_setzero_si128};
+        // SAFETY: SSE2 is baseline and the branch bounds the complete load.
+        let zeros =
+            unsafe { _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_loadu_si128(bytes.as_ptr().cast()), _mm_setzero_si128())) }
+                as u32;
+        if zeros != 0 {
+            let length = zeros.trailing_zeros() as usize;
+            return Some((&bytes[..length], &bytes[length + 1..]));
+        }
+    }
+    let length = bald_input_name::find_nul(bytes)?;
+    Some((&bytes[..length], &bytes[length + 1..]))
+}

@@ -250,3 +250,23 @@ fn indexed_native_walk_preserves_complete_rows_and_metadata() {
         }
     }
 }
+
+#[test]
+fn raw_index_requires_exact_count_terminators_and_exhaustion() {
+    let bytes = object(b"f", 0x12, 1, b".text", 1, 6);
+    let storage = LinkStorage::new();
+    for (names, count, expected) in [
+        (b"f\0".as_slice(), 1, true),
+        (b"f\0", 2, false),
+        (b"f\0extra\0", 1, false),
+        (b"f", 1, false),
+        (b"", 1, false),
+        (b"g\0", 1, false),
+    ] {
+        let (scan, matched) =
+            bald_input_scan::scan_raw_indexed_member(&storage, "raw.o", &bytes, names, count).unwrap();
+        assert_eq!(matched, expected, "{names:?} count {count}");
+        assert!(matches!(scan.symbols, [LazySym::StrongDef(b"f")]));
+        assert_ne!(scan.metadata[0].flags & GsymMeta::PLAIN_NATIVE_MEMBER, 0);
+    }
+}

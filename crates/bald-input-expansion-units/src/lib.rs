@@ -70,13 +70,14 @@ fn lazy_indexed_unit_at<'link>(
     data: &'link [u8],
     (archive_name_len, rank): (u32, u32),
     archive_offset: Option<usize>,
-    indexed: Option<&[&'link [u8]]>,
+    indexed: Option<(&bald_input_archive::index::Index<'link>, usize)>,
 ) -> Result<RawInput<'link>> {
-    let (mut scan, matched) = match indexed {
-        Some(names) => bald_input_scan::scan_indexed_member(storage, name, data, names)?,
-        None => (scan_member_retained(storage, name, data)?, true),
+    let (mut scan, matched) = match indexed.and_then(|(index, offset)| index.raw_names(offset)) {
+        Some((bytes, count)) => bald_input_scan::scan_raw_indexed_member(storage, name, data, bytes, count)?,
+        None => (scan_member_retained(storage, name, data)?, indexed.is_none()),
     };
-    if let Some(names) = indexed.filter(|_| !matched) {
+    if let Some((index, offset)) = indexed.filter(|_| !matched) {
+        let names = index.names(offset);
         let definition = |symbol: &&bald_input_types::LazySym<'_>| {
             matches!(
                 symbol,

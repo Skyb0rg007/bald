@@ -1,86 +1,77 @@
-//! Counted GNU name publication; no second per-name libc feature dispatch.
-pub(super) fn parse(bytes: &[u8], count: usize) -> Option<Vec<&[u8]>> {
-    if count > bytes.len() {
+//! Find only member boundaries in the GNU name stream, without publishing rows.
+struct State<'a, I> {
+    counts: I,
+    remaining: usize,
+    start: usize,
+    spans: Vec<&'a [u8]>,
+}
+impl<'a, I: Iterator<Item = usize>> State<'a, I> {
+    #[inline(always)]
+    fn zero(&mut self, bytes: &'a [u8], base: usize, mask: u32) -> Option<bool> {
+        self.remaining -= 1;
+        if self.remaining != 0 {
+            return Some(false);
+        }
+        let end = base + mask.trailing_zeros() as usize + 1;
+        self.spans.push(&bytes[self.start..end]);
+        self.start = end;
+        match self.counts.next() {
+            Some(0) => None,
+            Some(count) => {
+                self.remaining = count;
+                Some(false)
+            }
+            None => Some(true),
+        }
+    }
+}
+pub(super) fn runs(bytes: &[u8], mut counts: impl Iterator<Item = usize>) -> Option<Vec<&[u8]>> {
+    let Some(remaining) = counts.next() else {
+        return Some(Vec::new());
+    };
+    if remaining == 0 {
         return None;
     }
-    let names = Vec::with_capacity(count);
-    if count == 0 {
-        return Some(names);
-    }
+    let state = State { spans: Vec::with_capacity(counts.size_hint().0 + 1), counts, remaining, start: 0 };
     #[cfg(target_arch = "x86_64")]
-    let (mut names, mut written, mut start, mut base) = (names, 0, 0, 0);
+    let (mut state, mut base) = (state, 0);
     #[cfg(not(target_arch = "x86_64"))]
-    let (written, start, base) = (0, 0, 0);
+    let base = 0;
     #[cfg(target_arch = "x86_64")]
     {
         use core::arch::x86_64::{_mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_setzero_si128};
         while bytes.len() - base >= 16 {
-            // SAFETY: SSE2 is mandatory on x86-64, and the loop bounds the
-            // entire unaligned load. Every set bit names an in-bounds NUL.
+            // SAFETY: SSE2 is mandatory on x86-64; the loop bounds all16 bytes.
             let mut zeros = unsafe {
                 _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_loadu_si128(bytes.as_ptr().add(base).cast()), _mm_setzero_si128()))
             } as u32;
             while zeros != 0 {
-                let end = base + zeros.trailing_zeros() as usize;
-                // SAFETY: previous matches precede this one, and capacity is
-                // count. Return immediately when the last slot is written.
-                unsafe {
-                    names.as_mut_ptr().add(written).write(bytes.get_unchecked(start..end));
+                if state.zero(bytes, base, zeros)? {
+                    return Some(state.spans);
                 }
-                written += 1;
-                if written == count {
-                    // SAFETY: exactly count initialized slice entries.
-                    unsafe {
-                        names.set_len(count);
-                    }
-                    return Some(names);
-                }
-                start = end + 1;
                 zeros &= zeros - 1;
             }
             base += 16;
         }
     }
-    scalar(bytes, count, names, written, start, base)
+    scalar(bytes, state, base)
 }
-
 #[inline(always)]
 fn scalar<'a>(
     bytes: &'a [u8],
-    count: usize,
-    mut names: Vec<&'a [u8]>,
-    mut written: usize,
-    mut start: usize,
+    mut state: State<'a, impl Iterator<Item = usize>>,
     base: usize,
 ) -> Option<Vec<&'a [u8]>> {
-    if count == 0 {
-        return Some(names);
-    }
     for (at, &byte) in bytes[base..].iter().enumerate() {
-        if byte == 0 {
-            let end = base + at;
-            // SAFETY: the iterator bounds end, matches are ordered, and
-            // written remains strictly below the allocated count.
-            unsafe {
-                names.as_mut_ptr().add(written).write(bytes.get_unchecked(start..end));
-            }
-            written += 1;
-            if written == count {
-                // SAFETY: exactly count initialized slice entries.
-                unsafe {
-                    names.set_len(count);
-                }
-                return Some(names);
-            }
-            start = end + 1;
+        if byte == 0 && state.zero(bytes, base + at, 1)? {
+            return Some(state.spans);
         }
     }
     None
 }
-
 #[cfg(test)]
 mod tests {
-    use super::{parse, scalar};
+    use super::{State, runs, scalar};
     #[test]
     fn every_alignment_name_length_and_truncated_terminator() {
         let expected: Vec<Vec<u8>> =
@@ -93,19 +84,19 @@ mod tests {
             }
             let end = data.len();
             data.extend(b"unterminated");
-            let portable = |bytes: &[u8], count| {
-                scalar(bytes, count, Vec::with_capacity(count), 0, 0, 0)
-                    .map(|names| names.into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>())
-            };
-            assert_eq!(portable(&data[padding..], expected.len()).unwrap(), expected);
-            assert!(portable(&data[padding..end - 1], expected.len()).is_none());
-            assert!(portable(&data[padding..], expected.len() + 1).is_none());
-            assert!(portable(&data[padding..], 0).unwrap().is_empty());
-            let names = parse(&data[padding..], expected.len()).unwrap();
-            assert!(names.iter().zip(&expected).all(|(actual, expected)| *actual == expected.as_slice()));
-            assert!(parse(&data[padding..end - 1], expected.len()).is_none());
-            assert!(parse(&data[padding..], expected.len() + 1).is_none());
-            assert!(parse(&data[padding..], 0).unwrap().is_empty());
+            for group in [1, 2, 8, 16, 40, 80] {
+                let counts = vec![group; 80 / group];
+                let found = runs(&data[padding..], counts.clone().into_iter()).unwrap();
+                let state =
+                    State { counts: counts[1..].iter().copied(), remaining: counts[0], start: 0, spans: Vec::new() };
+                assert_eq!(scalar(&data[padding..], state, 0).unwrap(), found);
+                let decoded: Vec<_> =
+                    found.iter().flat_map(|run| run[..run.len() - 1].split(|&byte| byte == 0)).collect();
+                assert_eq!(decoded, expected.iter().map(Vec::as_slice).collect::<Vec<_>>());
+                assert!(runs(&data[padding..end - 1], counts.into_iter()).is_none());
+            }
+            assert!(runs(&data[padding..], [81].into_iter()).is_none());
+            assert!(runs(&data[padding..], [].into_iter()).unwrap().is_empty());
         }
     }
 }

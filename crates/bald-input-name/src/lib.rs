@@ -149,7 +149,7 @@ fn name_hash_finish(h: u64, len: usize) -> u64 {
 /// length instead of hashing every word. The keyed hash still establishes
 /// identity and hash-table bucket placement, so deliberately equal route
 /// samples cause filter false positives rather than a collision chain.
-#[inline]
+#[inline(always)]
 fn name_route_hash(name: &[u8]) -> u64 {
     let len = name.len();
     let (head, middle, tail) = if len >= 8 {
@@ -187,7 +187,7 @@ fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
 /// word. Once the complete input is at least one word long, an overlapping
 /// load ending at `bytes.len()` is in bounds; shifting away the preceding
 /// bytes avoids rebuilding the tail one byte at a time.
-#[inline]
+#[inline(always)]
 fn load_partial_word(bytes: &[u8], start: usize) -> u64 {
     let n = bytes.len() - start;
     debug_assert!(n > 0 && n < 8);
@@ -257,6 +257,16 @@ pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&
     // length is known instead of multiplying every word a second time.
     let len = nul_len(rest);
     let name = &rest[..len];
+    let (route, confirm) = name_hash_pair(keys, name);
+    (name, route, confirm)
+}
+
+/// Both existing hash lanes for an exactly bounded name. The same optimized
+/// NH walk serves C strings and already validated GNU index names.
+#[inline(always)]
+pub fn name_hash_pair(keys: &NameHashKeys, name: &[u8]) -> (u64, u64) {
+    let len = name.len();
+    let rest = name;
     let confirm = if len < 16 {
         short_confirm(keys, name)
     } else if len <= NH_CHUNK_WORDS * 8 {
@@ -317,14 +327,6 @@ pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&
     } else {
         name_confirm(keys, name)
     };
-    (name, name_route_hash(name), confirm)
-}
-
-/// Both existing hash lanes for an exactly bounded name, without another
-/// NUL search or out-of-line short-name dispatch.
-#[inline(always)]
-pub fn name_hash_pair(keys: &NameHashKeys, name: &[u8]) -> (u64, u64) {
-    let confirm = if name.len() < 16 { short_confirm(keys, name) } else { name_confirm(keys, name) };
     (name_route_hash(name), confirm)
 }
 
