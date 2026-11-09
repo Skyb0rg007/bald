@@ -15,8 +15,7 @@ pub fn plan_with_security_timed<'a>(
     discovery: bald_pe_section_discovery::DiscoveryOptions,
     slotted: Option<&rustc_hash::FxHashSet<String>>,
     call_graph: CallGraphOptions<'_>,
-    phase: &mut dyn FnMut(&str),
-    roots: &[&[u8]],
+    (phase, roots): (&mut dyn FnMut(&str), &[&[u8]]),
 ) -> Result<SectionPlan<'a>> {
     let total_sections: usize = objects.iter().map(|object| object.sections.len()).sum();
     let mut comdat_info: Vec<_> = if total_sections >= PARALLEL_COMDAT_MIN_SECTIONS && rayon::current_num_threads() > 1
@@ -103,14 +102,13 @@ pub fn plan_with_security_timed<'a>(
         discovered,
         comdat_info,
         folds,
-        discovery.guard_cf,
+        (discovery.guard_cf, roots),
         match (discovery.lld_link, discovery.mingw_names) {
             (_, true) => DefaultMerges::MinGw,
             (true, false) => DefaultMerges::Msvc,
             (false, false) => DefaultMerges::None,
         },
         slotted,
-        roots,
     )?;
     if discovery.warn_multiple {
         // Ahead of what placement reported (`/MERGE` conflicts).

@@ -253,8 +253,7 @@ pub fn prepare_timed<'a>(
         opts.discovery,
         opts.slotted,
         call_graph,
-        phase,
-        &roots,
+        (phase, &roots),
     )?;
     if let Some(script) = opts.script_sections {
         bald_pe_script_plan::apply(objects, script, &mut sections, sect_align, opts.image_base)?;
