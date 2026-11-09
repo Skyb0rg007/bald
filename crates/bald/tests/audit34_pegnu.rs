@@ -879,3 +879,30 @@ fn gnu_pe_init_fini_glue_and_nocopy_join_text_and_data() {
     assert_eq!(names, [".text", ".data"]);
     assert_eq!((markers(&image, ".text", 4), markers(&image, ".data", 4)), (vec![1, 3, 2], vec![4]));
 }
+
+/// Severity: wrong-output (layout). GNU ld's default script has no SORT for
+/// unwind data: `.xdata BLOCK(...) : { KEEP(*(.xdata*)) }` keeps GCC's
+/// per-COMDAT `.xdata$<function>` sections in input order (so with GCC's
+/// C++ runtime the `.pdata` unwind-info RVAs are not monotonic in GNU's
+/// image). Repro: `.xdata$b` (1), `.xdata` (2), `.xdata$a` (3) -> GNU
+/// `.xdata` 1 2 3; bald 2 3 1 (`$` name sort). `g++ -static e.cpp`: GNU's
+/// 810 `.pdata` entries reference `.xdata` out of order, bald's in order.
+/// Offending code: the GNU-mode `$` grouping (crates/bald-pe-section-
+/// discovery `discover` / crates/bald-pe-section-order `order`), which
+/// sorts `.xdata$*` like `.text$*`.
+#[test]
+fn gnu_pe_xdata_keeps_input_order() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gas(
+        &t,
+        "x86_64",
+        "x",
+        ".text\n.globl start\nstart: ret\n.section .xdata$b,\"dr\"\n.quad 1\n.section .xdata,\"dr\"\n.quad 2\n\
+         .section .xdata$a,\"dr\"\n.quad 3\n",
+    );
+    gnu_link(&t, "x86_64", &["-e", "start", "-o", "x.exe", "x.o"]);
+    assert_eq!(markers(&Image::read(&t.path("x.exe")), ".xdata", 3), [1, 2, 3]);
+}
