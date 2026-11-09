@@ -223,3 +223,77 @@ fn a34_i386_04_got32x_with_an_addend_is_not_relaxed() {
         assert!(load.is_some_and(|insn| insn.starts_with("8b 83")), "{mode}: {code:?}");
     }
 }
+
+/// Severity: wrong-output (metadata: `--emit-relocs` records describe
+/// instructions that are no longer there).
+/// Reference: GNU ld's i386 GOT32X relaxation retypes the relocation it
+/// rewrites (bfd `elf_i386_convert_load_reloc` stores the new `r_info`), so
+/// `--emit-relocs` keeps the record of what was written: `leal x@GOTOFF`
+/// → `R_386_GOTOFF` (PIE), `movl $x` → `R_386_32` (non-PIE), `addr32 call
+/// f` → `R_386_PC32` (GNU ld 2.44). bald's GNU mode retypes the x86-64
+/// GOTPCRELX relaxations (bald-layout-assign-relocs) but not i386's.
+/// Repro: `movl x@GOT(%ebx), %eax; call *f@GOT(%ebx)` (GOT32X), local `x` and
+/// `f`; `ld -m elf_i386 -pie --emit-relocs` → GNU `R_386_GOTOFF x`,
+/// `R_386_PC32 f`; bald `R_386_GOT32X x`, `R_386_GOT32X f`.
+/// Offender: crates/bald-layout-assign-relocs/src/lib.rs (retyping only for
+/// `EM_X86_64`).
+#[test]
+fn a34_i386_05_emit_relocs_retypes_relaxed_got32x() {
+    let dir = scratch("emitrel");
+    assemble(
+        &dir,
+        "e",
+        &format!(
+            ".globl _start\n_start:\n {GOT_SETUP} movl x@GOT(%ebx), %eax\n call *f@GOT(%ebx)\n ret\n.globl f\nf: ret\n\
+             .data\n.globl x\nx: .long 1\n"
+        ),
+    );
+    for (mode, load) in [("-pie", "R_386_GOTOFF"), ("-no-pie", "R_386_32")] {
+        linked(&dir, &[mode, "--emit-relocs", "e.o", "-o", "out"]);
+        let relocs: Vec<String> = tool("readelf", &["-r", "-W"], &dir.join("out"))
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                (fields.len() >= 5 && fields[2].starts_with("R_386_")).then(|| format!("{} {}", fields[2], fields[4]))
+            })
+            .collect();
+        assert!(relocs.contains(&format!("{load} x")), "{mode}: {relocs:?}");
+        assert!(relocs.contains(&"R_386_PC32 f".to_owned()), "{mode}: {relocs:?}");
+    }
+}
+
+/// Severity: wrong-output (runtime under CET: an indirect branch to an
+/// IFUNC's canonical address faults when IBT is enforced).
+/// Reference: GNU ld's IBT PLT (`-z ibtplt`, `-z ibt`, or all inputs IBT
+/// marked) gives the IFUNC stubs (`.iplt`, in `.plt` in the default script)
+/// the IBT layout too, starting with `endbr32` (bfd elf32-i386
+/// `elf_i386_lazy_ibt_plt`'s `non_lazy_ibt_plt_entry`): GNU ld 2.44 `-static
+/// -z ibtplt` writes `f3 0f 1e fb ff 25 <slot>`. bald's x86-64 `.iplt` has
+/// `endbr64` under `-z ibtplt`; its i386 `.iplt` starts with `ff 25`.
+/// Repro: an STT_GNU_IFUNC `g` and `movl $g, %ecx; call *%ecx` in `_start`;
+/// `ld -m elf_i386 -static -z ibtplt` → the address in the `movl` (the
+/// canonical stub) holds `ff 25 ...`.
+/// Offender: the i386 `.iplt` writer (bald-output-plt / bald-layout-dyn-plt
+/// i386 IFUNC stub; no IBT variant).
+#[test]
+fn a34_i386_06_ibt_iplt_entries_start_with_endbr32() {
+    let dir = scratch("ibtiplt");
+    assemble(
+        &dir,
+        "f",
+        ".globl _start\n_start:\n movl $g, %ecx\n call *%ecx\n ret\nimpl: ret\n.type g, @gnu_indirect_function\n.globl g\n\
+         g: movl $impl, %eax\n ret\n",
+    );
+    linked(&dir, &["-static", "-z", "ibtplt", "f.o", "-o", "out"]);
+    let start = function_bytes(&dir.join("out"), "_start");
+    let mov = start.first().expect("_start disassembles");
+    let imm: Vec<u8> = mov.split(' ').skip(1).map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
+    assert_eq!(mov.split(' ').next(), Some("b9"), "{start:?}");
+    let stub = u32::from_le_bytes(imm.try_into().unwrap());
+    let dump = tool(
+        "objdump",
+        &["-d", "-w", &format!("--start-address={stub:#x}"), &format!("--stop-address={:#x}", stub + 8)],
+        &dir.join("out"),
+    );
+    assert!(dump.contains("f3 0f 1e fb"), "stub at {stub:#x}:\n{dump}");
+}
