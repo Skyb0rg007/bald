@@ -374,3 +374,27 @@ fn gnu_positional_nocrossrefs_skip_earlier_objects() {
     assert!(!out.status.success(), "a script before the object is enforced");
     case.link("ld", &["n.o", "nx.ld", "-o", "out"]);
 }
+
+/// Severity: rejects-valid.
+/// Rule (ld.lld 23, ScriptParser::readTarget): `TARGET(binary)` sets the
+/// driver's `formatBinary` flag, which governs every file added afterwards,
+/// command-line inputs included (as `-b binary` / `--format=binary` would),
+/// until a `TARGET(elf...)` clears it. `ld.lld m.o f.o t.ld blob` and
+/// `ld.lld m.o f.o -T t.ld blob` (t.ld = `TARGET(binary)`) link `blob` as raw
+/// data (`_binary_blob_start`); bald, run as ld.lld, applies the target only
+/// to the script's own `INPUT`s and fails reading `blob` as a linker script.
+/// (GNU mode already switches later inputs after a positional script.)
+/// Offender: ld.lld-mode `TARGET` handling (crates/bald-args-script /
+/// bald-args-implicit-directives: target not carried to later inputs).
+#[test]
+fn lld_target_binary_applies_to_later_inputs() {
+    let case = Case::new();
+    case.assemble("m.o", ".globl _start\n.text\n_start: ret\n");
+    case.write("blob", "hello\n");
+    case.write("t.ld", "TARGET(binary)\n");
+    for args in [&["m.o", "t.ld", "blob"][..], &["m.o", "-T", "t.ld", "blob"]] {
+        case.link("ld.lld", &[args, &["-o", "out"]].concat());
+        let nm = case.tool("nm", &["out"]);
+        assert!(nm.contains(" _binary_blob_start"), "{args:?}: {nm}");
+    }
+}
