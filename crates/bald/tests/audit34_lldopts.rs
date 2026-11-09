@@ -394,3 +394,27 @@ fn lld_trace_symbol_reports_lazy_and_command_line_references() {
     let text = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(text.contains("<internal>: reference to foo"), "-y foo:\n{text}");
 }
+
+/// Severity: wrong-output (option ignored under a linker script).
+/// Reference: LLD 23 applies `--shuffle-sections` with a `SECTIONS` script
+/// too: each input-section description takes its matches in the shuffled
+/// (`-1`: reversed) order, so `.text : { *(.text._start) *(.text.f*) }`
+/// with `--shuffle-sections='*=-1'` places `_start f5 f4 f3 f2 f1 f0`.
+/// Repro: that script, `ld.lld -T s.t --shuffle-sections='*=-1' t.o` →
+/// LLD `_start f5 ... f0`; bald warns "the script's order governs, leaving
+/// it alone" and keeps `_start f0 ... f5`.
+/// Offender: `bald-layout-bin-ordering/src/lib.rs` (the `scripted` branch
+/// of the `--reverse-sections`/`--shuffle-sections` pass).
+#[test]
+fn lld_shuffle_sections_applies_under_a_script() {
+    let dir = scratch("shufflescript");
+    let mut source = String::from(".globl _start\n.section .text._start,\"ax\"\n_start: ret\n");
+    for i in 0..6 {
+        source.push_str(&format!(".section .text.f{i},\"ax\"\n.globl f{i}\nf{i}: ret\n"));
+    }
+    assemble(&dir, "t", &source);
+    std::fs::write(dir.join("s.t"), "SECTIONS { .text : { *(.text._start) *(.text.f*) } }\n").unwrap();
+    linked(&dir, &["-T", "s.t", "--shuffle-sections=*=-1", "t.o", "-o", "t"]);
+    let order = symbols_by_address(&dir.join("t"));
+    assert_eq!(order, ["_start", "f5", "f4", "f3", "f2", "f1", "f0"], "order {order:?}");
+}
