@@ -293,3 +293,26 @@ fn gnu_writes_no_eh_frame_hdr_for_a_renamed_eh_frame() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(!text.contains(".eh_frame_hdr") && !text.contains("GNU_EH_FRAME"), "{text}");
 }
+
+/// Severity: wrong-output (keeps dead code; can fail a link GNU ld completes).
+/// Reference: GNU ld 2.42 and 2.44 never keep a code section alive because
+/// `.eh_frame` refers to it (`bfd_elf_gc_sections`: "Don't keep code
+/// sections referenced by .eh_frame"), whatever the relocation's symbol:
+/// an unreferenced global `f` whose FDE's pc_begin names `f` itself (not
+/// the section symbol) is collected. LLD 23 collects it too.
+/// Repro: `.text.f` with global `f: call missing`, FDE `.long f-.`;
+/// `ld --gc-sections` → GNU: links, `f` gone; bald GNU mode: "undefined
+/// symbol: missing" (and without the call, `f` is kept).
+/// Offender: `crates/bald-gc-unwind/src/lib.rs` `arm_fdes_mode` (GNU mode
+/// pushes the target of every FDE naming a global symbol as a GC root).
+#[test]
+fn gnu_gc_does_not_root_functions_named_by_fdes() {
+    let dir = scratch("fderoot");
+    let source = format!(
+        ".section .text._start,\"ax\",@progbits\n.globl _start\n_start: ret\n\
+         .section .text.f,\"ax\",@progbits\n.globl f\nf: call missing\nret\n{}",
+        raw_eh_frame(1, "zR", 0x1b, ".long", &[("f-.", 6)])
+    );
+    assemble(&dir, "g", &source);
+    linked(&dir, "ld", &["g.o", "-o", "out", "--gc-sections"]);
+}
