@@ -25,3 +25,46 @@ section contents of both images.
 | A34-LLDLINKOPTS-15 | i386 `/delayload`: module handle and IAT/name-table terminators are 4 bytes; LLD makes them `NullChunk(8)` on every machine (IAT 0x3008 vs 0x3004) | wrong-output (delay-import layout) | crates/bald-pe-import/src/delay.rs (PE32 slot sizes) | crates/bald/tests/audit34_lldlinkopts.rs::a34_lldlinkopts_15_i386_delay_handles_and_terminators_are_8_bytes | failing |
 | A34-LLDLINKOPTS-16 | ARM64 `/delayload` adds a `.pdata` record (and unwind data) for the tail-merge helper; LLD 23 writes none for ARM64 | wrong-output (extra section) | crates/bald-pe-import/src/delay.rs (`unwind_size`/`pdata`) | crates/bald/tests/audit34_lldlinkopts.rs::a34_lldlinkopts_16_arm64_delay_helper_has_no_pdata | failing |
 | A34-LLDLINKOPTS-17 | `/OPT:ICF` never folds read-only COMDAT data; LLD folds any non-writable section no `.llvm_addrsig` entry names (`!keepUnique`), so equal `.rdata` COMDATs share one copy | wrong-output (identical data not folded) | crates/bald-pe-icf-candidates/src/lib.rs `eligible` | crates/bald/tests/audit34_lldlinkopts.rs::a34_lldlinkopts_17_icf_folds_read_only_data_without_address_significance | failing |
+
+Tests 01–08 and 11–17 need clang/llvm-mc/llvm-readobj/llvm-lib (skipped
+otherwise) and fail on main as of this round; 09 and 10 are unit tests in
+their crates and pass with the fixes in this commit range.
+
+## Checked and matching LLD 23
+
+Header options: `/version`, `/osversion`, `/subsystem` (all names, versions,
+errors), `/heap`, `/stack`, `/base` (rounding, `@file` refusal), `/filealign`,
+`/align` (warning), `/fixed`, `/dynamicbase:no`, `/highentropyva:no`,
+`/largeaddressaware:no` (x64, i386, ARM64 refusals), `/release` checksums,
+`/swaprun`, `/driver[:wdm|:uponly]`, `/appcontainer`, `/integritycheck`,
+`/cetcompat`, `/tsaware`, `/nxcompat`, `/noentry`, `/dll` defaults and entry
+inference (incl. main/wmain/WinMain/wWinMain), `/stub` (sizes, signature
+checks, e_lfanew), `/timestamp`, `/Brepro` placement of the repro entry,
+`/pdbaltpath` substitutions. Section options: `/merge` chains, cycles,
+`.rsrc`/`.reloc` refusals, user merges in name order, `/section` attribute
+letters and errors. Symbol options: `/include`, `/includeoptional`,
+`/alternatename` precedence (weak externals, archives, conflicts), `/force`,
+`/force:multiple`, `/force:unresolved`, `/wrap`, `/export` on undefined,
+`/failifmismatch` (directives, archives, command line), `/aligncomm`.
+Library search: `/defaultlib`/`/nodefaultlib` ordering on the command line and
+in `.drectve`, `/libpath` order, `LIB` (`;`-separated), case sensitivity,
+`/wholearchive[:lib]`. Ordering: `/order` (COMDAT-only, `$` groups, missing
+symbols), `/call-graph-ordering-file`, `.llvm.call-graph-profile`,
+`/call-graph-profile-sort:no`, `/print-symbol-order`. `/opt:ref`/`noref`/
+`icf`/`noicf`/`safeicf` on functions, `/guard:cf,longjmp,ehcont` flags and
+table contents, `/dependentloadflag`, `/functionpadmin` on inputs (x64 hot
+patch objects, ARM64), `.drectve` option allow/deny list, `/thinlto-index-only`,
+`/thinlto-emit-imports-files`, `/thinlto-prefix-replace`,
+`/thinlto-object-suffix-replace`, `/lldsavetemps`, `/lldemit`, `/lldmap`,
+`/map` (apart from A34-LLDLINKOPTS-11 addresses), `/safeseh` on i386.
+
+Not filed: lld-link's clock timestamp and debug-directory stamps (bald
+defaults to zero, documented); the CodeView GUID scheme (content hash,
+documented); tail merging (`/opt:lldtailmerge`, documented as not done);
+missing diagnostics only (`/call-graph-ordering-file` "no such symbol",
+`.drectve` `/aligncomm` "not found", `_load_config_used` misalignment and
+"not set correctly" warnings, `/merge` "already merged" warning);
+`/wholearchive` of an llvm-lib import library (LLD writes an empty import
+descriptor); an exe's NONAME-only export table (LLD points the ordinal table
+past `.rdata`). SizeOfHeaders over-estimates are A34-PEGNU-23; `/lldmingw`
+constructor lists and pseudo-relocation list are A34-PEGNU-07/08.
