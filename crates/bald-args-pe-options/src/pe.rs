@@ -145,6 +145,11 @@ pub fn handle(
         "largeaddressaware" => state.pe.large_address_aware = Some(boolean(value)?),
         "cetcompat" => state.pe.cet_compat = boolean(value)?,
         "guard" => {
+            // As lld-link (`args.getLastArg(OPT_guard)`), only the last
+            // /guard: counts: each one starts again from guard off.
+            state.pe.guard_cf = false;
+            state.pe.guard_longjmp = false;
+            state.pe.guard_ehcont = false;
             for mode in required()?.to_ascii_lowercase().split(',') {
                 match mode {
                     "cf" | "longjmp" => {
