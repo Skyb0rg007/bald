@@ -193,7 +193,8 @@ fn resolve_eagerly<'r, 'link, 'table, T: ExtractionInput<'link>>(
         total += metadata.len();
     }
     starts.push(total);
-    let mut entries = vec![None; total];
+    // Filled in parallel: on one thread this faulted 40 MB for Chrome.
+    let mut entries: Vec<_> = (0..total).into_par_iter().map(|_| None).collect();
     let mut rest = entries.as_mut_slice();
     let mut slots = Vec::with_capacity(files.len());
     for &(metadata, _) in resolver.lazy_metadata {

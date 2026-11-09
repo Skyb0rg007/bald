@@ -185,6 +185,7 @@ pub fn lld_end_section(
         }
         _ => return None,
     };
+    // `indices` is empty when no `.symtab` is written (`-s`): no index then.
     order.iter().find(|&&id| outsecs[id].name.as_ref() == section_name).and_then(|id| indices.get(id.index()).copied())
 }
 

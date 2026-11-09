@@ -36,18 +36,15 @@ impl<'a> Index<'a> {
         let bytes = data.get(start..)?;
         let mut runs: Vec<(usize, Range<usize>)> = Vec::new();
         let mut monotonic = true;
-        for (slot, bytes) in offsets.as_chunks::<WIDTH>().0.iter().enumerate() {
-            let offset = word(bytes)?;
+        let mut slot = 0;
+        while slot < count {
+            let first = slot;
+            let offset = word(&offsets[slot * WIDTH..(slot + 1) * WIDTH])?;
             if let Some((last, _)) = runs.last() {
-                if offset == *last {
-                    continue;
-                }
                 monotonic &= offset > *last;
             }
-            if let Some((_, range)) = runs.last_mut() {
-                range.end = slot;
-            }
-            runs.push((offset, slot..count));
+            slot = super::index_offsets::end::<WIDTH>(offsets, first);
+            runs.push((offset, first..slot));
         }
         Some(Self { data, bytes, wide: WIDTH == 8, runs, monotonic, names: OnceLock::new() })
     }

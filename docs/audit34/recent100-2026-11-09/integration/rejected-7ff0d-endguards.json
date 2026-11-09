@@ -1,0 +1,15 @@
+{
+  "source": "7ff0d4192962a1d8a44fd3bd0ce5f021a7873464",
+  "status": "all diagnostic end guards passed; rejected attempts preserved; source release permitted",
+  "production_path_count": 237,
+  "production_manifest_sha256": "9732420381e1fc2cf5e2b92fa405743864921d4c5afafc102cd05f3f0d73f427",
+  "guards": {
+    "/workspace/bald": "complete path set and all237 digests passed",
+    "/tmp/recent100-perf-build": "complete path set and all237 digests passed"
+  },
+  "git_blob_digests_verified": true,
+  "binary_digests_verified": true,
+  "all230_primary_and262_supplemental_input_hashes_verified": true,
+  "no_full38_run_started": true,
+  "recorded_utc": "2026-11-09T22:56:07.035866+00:00"
+}

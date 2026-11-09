@@ -1,89 +1,88 @@
-# Most recent 100 confirmed failures — 2026-11-09
+# Post-merge functional preservation
 
-All **100 selected findings are repaired** on frozen production
-`f1e5940d4b5d572d163befd2e202aa6652508e9d`. Every selected regression
-passes. The prior campaign’s exact 36-suite set also passes **395 methods**
-with zero failures or ignored methods, including the repaired RAWFMT
-leading-note collateral.
+Frozen source: `15e53a1287db8943203a0333402ac1974db674c8`. Optimized linker SHA-256:
+`22dcc179757322cdb555d2b3a32dcd65840c1c0982696b1ba6a5070b59804f16`. Debug linker SHA-256:
+`e285fa6afcea0c0d5c3ba50c021ea9bc69b5db352257133c20fb0a8db8ff72a9`.
 
-The selection contains exactly 100 findings that failed untouched latest
-main `37a1fd8053c9`, ranked by first-report recency. SCRIPTDYN-14/15 and
-SYMVAL-11 already passed that baseline and are verification only. They do not
-count as repairs. Related SCRIPTDYN-06 is repaired separately, outside the
-selected hundred. Historical audit totals remain unchanged.
+This run **passes**. It supplements the [historical f1 qualification](historical-f1e59/validation.md),
+which remains unchanged.
 
-| Area | Baseline failed | Final passed |
+The [publication check](integration/publication.json) confirms that the later
+upstream merge adds only tests and documentation. All 237 qualified production
+paths and their contents remain unchanged.
+
+| Packet | Passed | Failed |
 |---|---:|---:|
-| ARM32 | 3 | 3 |
-| MINORARCH | 7 | 7 |
-| AARCH64 | 12 | 12 |
-| S390SPARC | 5 | 5 |
-| RISCV | 8 | 8 |
-| SCALE | 6 | 6 |
-| I386 | 10 | 10 |
-| PPC64 | 3 | 3 |
-| LEADS | 9 | 9 |
-| TLSLAYOUT | 6 | 6 |
-| FIXREGRESS4 | 4 | 4 |
-| PERES | 5 | 5 |
-| PANICHUNT | 1 | 1 |
-| RELAX | 4 | 4 |
-| SCRIPTDYN | 6 | 6 |
-| DSOIN | 5 | 5 |
-| SYMVAL | 6 | 6 |
+| Selected 100 | 100 | 0 |
+| Additional incoming methods | 35 | 0 |
+| Prior 36 suites | 36 | 0 |
+| FIXREGRESS6 checks | 5 | 0 |
+| Runtime/header neighbours | 5 | 0 |
+| Selected 100 repeat (95 debug CLI; 5 static tests) | 100 | 0 |
 
-[selection.json](selection.json) freezes every selected ID, exact method and
-first-report commit. [baseline.json](baseline.json) and
-[baseline-logs.tar.gz](baseline-logs.tar.gz) retain untouched-baseline evidence.
-[validation.json](validation.json) maps all 100 final PASS lines and source
-boundaries to log hashes. Its debug linker SHA-256 is
-`c9d78cb4d2775b059a75b736ab9c0e50819e01e3c35189e7c966d32403dce633`. Five PE methods use merged static package executables; the
-PE package source is unchanged at the final frozen revision.
+The union contains 135 distinct methods: the selected100 plus 35 additional
+incoming methods. The incoming campaign overlaps the selected100 in 64
+methods. Repeated coverage and neighbour completions do not enlarge the
+selected repair count. The prior packet retains
+**395 of 395 frozen methods** and passes
+395 current methods in total; extra methods are listed separately.
 
-[functional-logs.tar.gz](functional-logs.tar.gz) preserves reference matrices,
-scripts, worker summaries and historical rejected runs. The complete file
-receipt is [functional-evidence.json](functional-evidence.json). Preliminary
-90-pass and pre-integration 100-pass checkpoints remain historical evidence;
-the final f1 receipts supersede their pending notes.
+CLI cases use the exact optimized candidate, with PANICHUNT using the exact
+debug candidate. The selected repeat uses that debug CLI for 95 methods;
+its five PE resource methods repeat the explicit static package artifact.
+Package-level tests use their explicit fresh artifacts.
+Independent incremental PE lifecycle cases run with four workers and the
+unchanged 600-second allowance; SCALE runs alone. Libtest captures successful
+output and shows it after stable PASS lines, preserving skip notices without
+changing assertions. Source, both immutable linkers and every test artifact
+are checked at start and end. Build receipts are retained when supplied.
+The archived QEMU wrapper forwards every argument while redirecting the
+default AArch64 helper sysroot to the installed QEMU/glibc runtime toolchain.
+The wrapper does not modify linker output.
 
-Clippy passes in overlapping packets of 124 merged packages, four final
-header packages and nine optimization packages. All three new crates also
-pass strict all-targets Clippy with warnings denied. Affected package tests
-pass 197 methods with one pre-existing ignored component geometry benchmark;
-a separate overlapping optimization packet passes 14 methods. Added boundary
-coverage passes 25 methods at its earlier checkpoint, and the final header
-packet passes 13 methods, superseding its shared earlier header tests.
-Those packet counts are not sums of distinct tests. Formatting passes for
-all 167 changed Rust files. Source governance passes for 1,160 first-party
-crates, including crate size, path attributes, wildcard imports and diff checks.
+All four whole-linker FIXREGRESS6 methods and the existing argument05 check
+receive coverage. The additional packet checks no-PLT IFUNC routing through
+LOADERSEM-01/CCFLAGS-01, lazy descriptor placement through FIXREGRESS7-01,
+the paired SYMRUN-04 TLS-module-base/DTPOFF completion and the upstream LLD script-header sizing repair. FIXREGRESS7-01 verifies existing TLS placement structurally; no old-glibc runtime claim is made. Unrelated LOADERSEM-02,
+FIXREGRESS7-02 Thumb semantics and other new SYMRUN/PERUN findings are excluded
+explicitly; none is counted as passing. Historical unselected GNU orphan-order
+and PIC/reference parity gaps are not claimed repaired here.
 
-Fresh GNU low-header comparisons match all 14 geometry cases. The rejected
-preliminary 394-pass/one-failure broader run remains archived; its actual
-RAWFMT collateral is resolved. FIXREGRESS4-01’s expected GNU PHDR membership
-was corrected to `.text .b` using actual GNU output; untouched baseline
-still failed the rule. Neither correction enlarges the selected count.
+An initial attempt lacked the pinned LLVM tools and was rejected for
+missing executables and skip notices. The complete unchanged packet was
+replayed with the pinned LLVM 18 environment, explicit GNU ld 2.44 and
+the QEMU wrapper. Only replay results contribute to accepted counts;
+all rejected raw logs and source guards remain archived under
+`history/environment-rejected/`. No environment failure is attributed
+to the production source.
 
-The final hot-path checks preserve DSO type-category and versioned IFUNC
-semantics, 37 i386 boundary cases, 18 LLD exclusion/visibility references,
-and 27 conservative TLS bounds cases (15 GOT and nine eligible text oracles).
-Empty FILE scope symbols retain their original string offsets; only truly
-unnamed section units use zero `st_name`. Performance byte-equality oracles
-were not weakened. LEADS-05 uses surviving-FDE personality edges, GC codec
-revision 5 and output-proof namespace v2 to reject stale cached proofs.
+The attached source-specific check receipt records
+225 passing package unit methods across 167 packages, strict
+all-targets Clippy for 167 packages, and formatting for 283
+changed Rust files. The pre-existing ignored geometry component benchmark
+is recorded separately. Package packets overlap the functional suites and
+are not added as distinct bugs. Governance and GNU header comparisons are
+retained with their exact transcripts and hashes.
 
-TLS runtime evidence records 88 successful executions (44 candidate and 44
-reference), including 32-byte BTI resolver geometry. Its exact source is
-recorded separately in validation.json. PAC probes fault in both reference
-and candidate and are excluded from success claims. The earlier layout
-matrix retains 16 matches out of 24 supported cases, eight unchanged
-baseline PIC differences and eight additional unsupported reference cases.
-No parity claim covers all 24 cases. The known unselected GNU orphan `.text`
-ordering gap and resource duplicate-case canonicalization boundary remain.
+Fresh final supplements also pass 27 conservative TLS bounds cases (15
+GOT and nine eligible text-byte oracles), 37 i386 cases, 29 protected-alias
+architecture checks plus six alias-choice checks, and 52 x86-64 paired
+DTPOFF/TLSLD checks, including 22 real TLSLD runtime executions. Existing
+reference limitations remain explicit in the receipts. The six late-main
+preservation methods, three archive byte comparisons across one and four
+threads, the static-version negative check, and the stripped-init-array
+regression are retained separately; overlapping packets do not enlarge the
+selected repair count. No claim covers all later audit findings.
 
-**All 38 performance controls passed on frozen f1.** Across 228 instrumented
-links, the maximum paired median instruction increase was 0.834612%, below
-the strict 1% limit. Thirty-three controls produced identical bytes; five
-passed their predeclared semantic oracles. The historical rejected 7ae run
-remains archived. See [performance evidence](performance.md) for exact
-build, input and source boundaries. Later production integrations require
-separate qualification. No CI workflow was dispatched.
+[validation.json](validation.json) retains commands, results, source guards,
+profile choices and scope boundaries. GNU ld 2.44 is required before the
+run begins; no reference-unavailable short-circuit qualifies as passing.
+[functional-logs.tar.gz](functional-logs.tar.gz)
+contains transcripts, the plan, explicit artifact map, executed runner and
+small supplemental proofs; [functional-evidence.json](functional-evidence.json)
+records every file hash.
+
+Separate [performance qualification](performance.md) accepts all 38
+controls for this same frozen source: 228 instrumented links, maximum paired
+median instruction increase 0.984469%, below the strict 1% limit. Historical
+f1 and rejected checkpoints retain their own source boundaries.

@@ -1,0 +1,7 @@
+0 baseline 10525782
+0 candidate 10990824
+1 candidate 10984849
+1 baseline 10526954
+2 baseline 10538950
+2 candidate 10986433
+recent100-longname-archive-diagnostic diagnostic-rejected +4.349739% byteequal True

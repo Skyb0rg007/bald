@@ -2636,6 +2636,7 @@ dependencies = [
  "bald-lto-extraction-history",
  "bald-output-io",
  "bald-output-prepopulate",
+ "bald-parallel-write",
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-extract",
@@ -6987,6 +6988,7 @@ dependencies = [
 name = "bald-layout-symbol-range"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-types",

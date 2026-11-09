@@ -448,16 +448,15 @@ pub fn prepare_link_expanded<'link>(
     // LLD's exact version-name checks consider lazy definitions present,
     // without extracting their members or exporting the definitions.
     let wanted = |name: &&[u8]| args.elf.dynamic.version_script.is_some() || provide_names.contains(name);
-    let mut lazy_definitions: Vec<&[u8]> = if args.elf.linking.ld_lld && needs_lazy {
+    let mut lazy_definitions: Vec<&[u8]> = Vec::new();
+    if args.elf.linking.ld_lld && needs_lazy {
         use rayon::prelude::*;
-        // Every member's lazy definitions, in input order, gathered in parallel.
-        raw.par_iter()
-            .filter_map(lazy_unit_symbols)
-            .flat_map_iter(|syms| (syms.iter()).filter_map(lazy_definition).filter(wanted))
-            .collect()
-    } else {
-        Vec::new()
-    };
+        // Every member's lazy definitions, in input order, gathered and joined
+        // in parallel: joining Chrome's 1.5 million serially took 10 ms.
+        let unit = |unit| lazy_unit_symbols(unit).into_iter().flatten().filter_map(lazy_definition).filter(wanted);
+        let runs: Vec<Vec<&[u8]>> = raw.par_chunks(256).map(|units| units.iter().flat_map(unit).collect()).collect();
+        bald_parallel_write::append_runs(None, &mut lazy_definitions, runs.iter().map(Vec::as_slice));
+    }
     let members_end = lazy_definitions.len();
     lazy_definitions.extend(lazy_ir_definitions);
     lazy_definitions.extend_from_slice(lto_objects.version_definitions());

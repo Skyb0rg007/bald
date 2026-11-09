@@ -1,8 +1,8 @@
 {
-  "status": "ACCEPTED: all38freshthree-pair controls pass strict<1% at frozenf1e5940d; allinputhashes unchanged; full162pathset+digests verified atstart/end. No workload/threshold/oracle relaxation.",
+  "status": "ACCEPTED: all38 fresh three-pair controls pass strict<1% at frozen 15e53a1287db8943203a0333402ac1974db674c8; all230 input hashes unchanged; complete 237-path set and digests verified at start/end. No workload/threshold/oracle relaxation.",
   "baseline_source": "37a1fd8053c9a6f6ee604e9ec93483e5eebc88a5",
   "inherited_control_count": 28,
-  "source_harness": "docs/audit34/fixes66-2026-11-09/measure.py",
+  "source_harness": "historical-f1e59/measure.py",
   "measurement_policy": {
     "pairs": 3,
     "order": [
@@ -76,7 +76,7 @@
     }
   ],
   "baseline_controls_report": "baseline-controls.json",
-  "harness_sha256": "956a8595678fc4a4d63ec4ee760b0483f053c602eeeafcdc1fd1ff4b2b615931",
+  "harness_sha256": "87e65c5e92f300d0635455697645b02f6ce4bf4b3085eebe0e5e6ee9854ae762",
   "control_count": 38,
   "control_order": [
     "elf-cfi-partial-nonzero",
@@ -203,7 +203,7 @@
     "instrumented": false,
     "plan": "On a corrected referenced _DYNAMIC/_GLOBAL_OFFSET_TABLE_ metadata fixture, candidate fresh output must match independent GNU attrs; baseline must demonstrably hold old attrs and prove old null reuse; candidate same-driver/same-argv/shared-cache first run must rebuild unforced and match candidate fresh hash; next candidate run must prove new null reuse. Run only after frozen candidate available.",
     "boundary": "Proves actual cross-version upgrade correctness; executable identity/ctime and namespace guards may both reject stale output. Does not isolate salt-only causality.",
-    "status": "passed on finalf1e5940d binary",
+    "status": "passed on final integrated binary",
     "report": "cross-version-cache-proof.json"
   },
   "oracle_negative_checks": "oracle-negative-checks.json",
@@ -454,7 +454,16 @@
       "history": "rejected-7ae72-first-report.json and rejected-performance-7ae72.json"
     }
   ],
-  "qualified_source_commit": "f1e5940d4b5d572d163befd2e202aa6652508e9d",
+  "original_f1e_acceptance": "historical-f1e59/performance.json",
+  "qualification_scope": "Final merged source15e53a1287db8943203a0333402ac1974db674c8; complete237 changed production paths and digests verified against qualified Git/main/isolated tree. Untouched37a baseline; all38 original workload/argument/oracle specifications and230 input hashes preserved.",
+  "planned_source_guard": "Derive completeproductionset dynamically from gitdiff --no-renames baseline37a..frozenmergecommit, then comparequalifiedGit/main/scratch sets+digests before/after. No fixed162pathcount reused.",
+  "preparation_no_build": false,
+  "qualified_source_commit": "15e53a1287db8943203a0333402ac1974db674c8",
+  "diagnostic_preflight_policy": "Five original controls plus128-byte-name and C++ weak/COMDAT archives all passed exact bytes and unchanged strict<1% budget with three alternating pairs before full38; all diagnostic counters were then discarded from acceptance.",
+  "benchmark_definitions_sha256": "4e700d443296af965fa39ab59f1f3d6cf86400fe777e13aef7b0f8bd5cfdf69c",
+  "runtime_link_function_sha256": "dd718f327949bace2a3dccb1a77253eb268bfa06b20a7e61de756a0ecb3e6ff9",
   "accepted_report": "performance.json",
-  "maximum_paired_median_increase_percent": 0.8346120649029842
+  "maximum_paired_median_increase_percent": 0.9844687093220061,
+  "initial_preparation_no_build": true,
+  "canonical_evidence": "integration/performance-plan.json"
 }

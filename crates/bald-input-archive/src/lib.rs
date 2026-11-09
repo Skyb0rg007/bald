@@ -9,6 +9,7 @@
 //! references (see resolve::select_live).
 
 pub mod index;
+mod index_offsets;
 mod insertion;
 pub mod lto;
 use anyhow::{Context, Result, anyhow};

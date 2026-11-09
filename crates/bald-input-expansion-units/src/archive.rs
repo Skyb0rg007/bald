@@ -45,9 +45,10 @@ pub fn expand<'link>(
     let construct = |member: archive::Member<'link>,
                      offset: usize,
                      scan: Option<bald_input_scan::MemberScan<'link>>,
-                     proven: bool| {
+                     proven: bool,
+                     included: bool| {
         let indexed = index.as_ref().filter(|_| !proven).map(|index| (index, offset));
-        if index.as_ref().is_some_and(|index| index.is_empty(offset)) {
+        if !included {
             return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
                 arena.boxed_borrowed(MemberUnit {
                     grouped: grouped.into(),
@@ -179,13 +180,13 @@ pub fn expand<'link>(
         if rayon::current_num_threads() == 1 {
             pending
                 .into_iter()
-                .map(|pending| construct(pending.member, pending.offset, pending.scan, proven))
+                .map(|pending| construct(pending.member, pending.offset, pending.scan, proven, pending.included))
                 .collect::<Result<_>>()?
         } else {
             pending
                 .into_par_iter()
                 .with_min_len(min_len)
-                .map(|pending| construct(pending.member, pending.offset, pending.scan, proven))
+                .map(|pending| construct(pending.member, pending.offset, pending.scan, proven, pending.included))
                 .collect::<Result<_>>()?
         }
     } else {
@@ -193,7 +194,7 @@ pub fn expand<'link>(
             .into_par_iter()
             .zip(member_spans.into_par_iter())
             .with_min_len(min_len)
-            .map(|(member, (offset, _))| construct(member, offset, None, true))
+            .map(|(member, (offset, _))| construct(member, offset, None, true, true))
             .collect::<Result<_>>()?
     };
     Ok(RawGroup::Many(units, member_bytes))

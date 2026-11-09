@@ -3,6 +3,8 @@
 #[cfg(target_os = "linux")]
 mod available;
 pub mod pages;
+#[cfg(target_os = "linux")]
+pub mod pressure;
 pub mod process_heap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -43,6 +45,8 @@ pub fn configure(input_bytes: u64) {
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         if page > 0 {
             let bytes = free_huge_bytes(&buddy, page as usize);
+            // This snapshot goes stale as the link runs.
+            pressure::watch(bytes);
             // Large debug links can require roughly half their input size in
             // anonymous metadata. Leave the ordinary policy alone when that
             // working set fits in a quarter of high-order memory. Beyond that,
@@ -164,6 +168,8 @@ pub unsafe fn heap(address: *mut libc::c_void, bytes: usize) {
 /// # Safety
 /// The range must be a page-aligned part of a live heap allocation.
 pub unsafe fn large_heap(address: *mut libc::c_void, bytes: usize) {
+    #[cfg(target_os = "linux")]
+    pressure::poll();
     unsafe {
         advise(address, bytes, &LARGE);
     }
@@ -172,9 +178,24 @@ pub unsafe fn large_heap(address: *mut libc::c_void, bytes: usize) {
 /// # Safety
 /// The range must be a retained page-aligned anonymous mapping.
 pub unsafe fn arena(address: *mut libc::c_void, bytes: usize) {
+    #[cfg(target_os = "linux")]
+    pressure::poll();
     unsafe {
         advise(address, bytes, &ARENA);
     }
+}
+
+/// Grant no more huge-page advice from any budget.
+#[cfg(target_os = "linux")]
+fn withdraw_budgets() {
+    for budget in [&HEAP, &ARENA, &LARGE] {
+        budget.store(0, Ordering::Relaxed);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+fn granted_after_withdrawal() -> usize {
+    claim(&HEAP, HUGE) + claim(&ARENA, HUGE) + claim(&LARGE, HUGE)
 }
 
 unsafe fn advise(address: *mut libc::c_void, bytes: usize, budget: &AtomicUsize) {

@@ -1,22 +1,26 @@
 {
-  "qualified_source": "f1e5940d4b5d572d163befd2e202aa6652508e9d",
+  "status": "passed",
+  "qualified_source_commit": "15e53a1287db8943203a0333402ac1974db674c8",
+  "production_path_count": 237,
+  "harness_sha256": "87e65c5e92f300d0635455697645b02f6ce4bf4b3085eebe0e5e6ee9854ae762",
+  "method": "Execute the actual three source-guard AST functions read-only. Alter receipt or observations in memory; never change production files, HEAD or input bytes.",
   "checks": {
-    "omitted-receipt-path": {
-      "status": "rejected as required",
-      "path": "Cargo.lock",
-      "exit_code": 1,
-      "log": "/tmp/recent100-source-guard-negatives-ku0rcx3d/omitted-receipt-path.log",
-      "log_sha256": "aa0323ee3fb7288750767a5be41029d47a3d100abf8142e16f912dddec5ebb7b",
-      "candidate_links_started": false
+    "omitted_receipt_path": {
+      "rejected": true,
+      "reason": "('receipt path set differs from qualified Git source', ['Cargo.lock'], [])"
     },
-    "unexpected-receipt-path": {
-      "status": "rejected as required",
-      "path": "crates/bald/src/__unqualified_receipt_path.rs",
-      "exit_code": 1,
-      "log": "/tmp/recent100-source-guard-negatives-ku0rcx3d/unexpected-receipt-path.log",
-      "log_sha256": "4d7d3dd30ab0c2302d4e89533b1b29e94ad96f30191d7ad8098e211acaabc8bc",
-      "candidate_links_started": false
+    "unexpected_receipt_path": {
+      "rejected": true,
+      "reason": "('receipt path set differs from qualified Git source', [], ['crates/fabricated/src/lib.rs'])"
+    },
+    "unexpected_working_tree_production_path": {
+      "rejected": true,
+      "reason": "('production path set changed', '/tmp/recent100-perf-build', ['crates/fabricated/src/lib.rs'], [])"
+    },
+    "working_tree_byte_digest_change": {
+      "rejected": true,
+      "reason": "('candidate source changed', '/tmp/recent100-perf-build', 'Cargo.lock')"
     }
   },
-  "boundary": "Only copied receipt data were modified. Qualified Git/main/scratch sources stayed unchanged; negative runners rejected before any baseline/candidate link or instrumented measurement. This tests omitted and unexpected receipt paths, not a fabricated production edit."
+  "recorded_utc": "2026-11-09T23:00:05.557381+00:00"
 }

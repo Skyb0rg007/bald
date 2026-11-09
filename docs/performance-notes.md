@@ -490,3 +490,93 @@ output; the adjusted change interval is −2.46% to −0.86%. LLVM without GC an
 both A/A equivalence controls pass the 1% budget. All 14 development scorecard
 outputs remain correct and byte-identical. Rival screens favor Bald on the
 affected case, but no new canonical aggregate score is claimed.
+
+## LLD-order archive extraction on Chrome (2026-11-09)
+
+Chrome's links run as `ld.lld`, whose archive members load in input order,
+depth first. Bald replays that order on one thread (`lld_order::settle`),
+and the rest of the extract phase had several serial stretches beside it.
+On Chrome release x86-64 (devbox, plain builds, ten interleaved rounds) the
+extract phase fell from 158 to 118 ms and the link from 763 to 712 ms
+(0.927 ± 0.029); Chrome release arm64 0.965 [0.936, 0.995]. Outputs of all 21
+Mold README links are byte-identical.
+
+| Change | Before | After |
+|---|---:|---:|
+| Skip repeats of a pending plain reference to a name one archive provides (661,000 of 818,000 queued references) | drain 97-124 ms | 68-76 ms |
+| Test a 4,096-bit address filter before the DSO binding map (2.8M lookups for 143 bound names) | 14 ms | about 2 ms |
+| Join the lazy definitions LLD's version checks read (1.5M names) in parallel | parse phase 7-24 ms | 3-4 ms |
+| Append file seeds to the queue in place instead of extending from a flattened copy (24 MB) | 6-10 ms | 3-6 ms |
+| Fill the name table's 1.5M state and provider slots in parallel; key each shard's provider lists (41,590 names) on its own worker | 13 ms of 30 | about 2 ms |
+| Fill the 40 MB of resolved-symbol slots in parallel | 4-6 ms | under 1 ms |
+| Stamp the 23,821 extracted members' load order (a copy of each object record) in parallel | 10 ms | about 1 ms |
+| After ICF, find the folds stricter than their kept member in parallel (two cold section headers a fold) | 10 ms | about 1 ms |
+
+What remains of the drain is `append_references`: 2.78M symbols of the
+23,821 extracted members, 30-43 ms, about 11 ns a symbol. Nearly every
+symbol does work (1.45M definitions raise a state, 1.1M strong references
+read one, 305,000 queue a reference). Tried on it and not kept:
+
+| Candidate | Observation |
+|---|---|
+| Prefetch the state of the symbol eight ahead | 30-37 ms either way; the 3 MB of states stay in L2 |
+| Prefetch the provider record eight ahead | 31-45 against 31-40 ms |
+| Skip the unused-definition check for unresolved definitions | no change; Chrome release resolves every definition |
+
+Branch misses are about 0.46 a symbol (two jump tables on the symbol kind).
+A per-member list of resolved definitions and references, built in parallel
+before the drain, would shorten the walk but costs 8 bytes a symbol for
+every lazy member, extracted or not; it was not built.
+
+Serial stretches that remain in that link, found by counting busy threads
+in 5 ms slices of a profile (times include about 40% profiling overhead):
+
+| Where | Time | Why it is left |
+|---|---:|---|
+| Digest and discard of the output's last chunks (`write_parallel`) | 45-50 ms | Bound by the page-cache lock every discarded page takes; executable chunks cannot be hashed before code fill ends |
+| `gc_pre::precompute_pipelined` assembling per-file pieces | 10-15 ms | The other side of its join finishes first. Moving 43,000 pieces written by other workers costs a cache miss each; a parallel version must scatter the per-file FDE vectors by file |
+| `append_references` in the ordered drain | 30-43 ms | See above; parsing overlaps it |
+| Building the drain's read list (512,000 seeds, one pass) | 5 ms | Order-dependent |
+| ICF's own serial steps, `got_reach::extend_far_targets`, `build_jobs` | about 5 ms each | Not examined |
+
+Profiles taken while other jobs load the machine mislead here: the driver
+thread then waits 8-27 ms at a time in `folio_wait_bit_common` under
+`filemap_fault` (the linker's own text and mapped inputs, evicted and read
+back), and allocating threads spin in direct reclaim (`ext4_es_scan`). Both
+look like serial stretches of the link and are not.
+
+## Huge-page advice when free huge memory runs out (2026-11-09)
+
+Advice budgets come from one `/proc/buddyinfo` snapshot at startup. With
+about 4 GiB in free huge-page blocks and a test suite running beside the
+link, Chrome release's budget (half of what was free) outlived the blocks:
+the write phase took 844 ms instead of 127 ms, and a profile showed 5.3
+CPU-seconds in `__alloc_pages_direct_compact` under
+`do_huge_pmd_anonymous_page`, for about 120 MB that the write phase
+allocates. The link took 1.58 s against 0.74 s, and lost to Mold in
+`bench-cold-inputs.py` (Mold/Bald 0.646).
+
+`bald_memory_advice::pressure` now samples the free blocks again where a
+priced link claims huge-page-backed memory (arena blocks, large buffers,
+allocator chunks), at most every 8 ms, and below 128 MiB grants no more
+advice and marks the uncarved part of the allocator's reservation
+`MADV_NOHUGEPAGE`. With blocks to spare the links are unchanged (write 114
+against 116 ms). With none at startup they are unchanged too: the budget was
+already small, and the mark is then a quarter of what the link started with.
+
+In that last state Chrome release takes about 1.05 s instead of 0.75 s: its
+2 GiB of input copies fault 600,000 small pages. Mapping more inputs instead
+of reading them does not help there either: read cutoffs of 64, 16 and 4 KiB
+measured 1.33 (noisy), 1.05 and 1.14 against 256 KiB.
+
+## Fully cold inputs (2026-11-09)
+
+`bench-cold-inputs.py` evicts file data, but dentries and inodes stay
+cached. A copy of Chrome release's inputs on a loop-mounted ext4 image
+(`losetup --direct-io=on`, remounted before every link) makes all three
+cold without touching the host's caches. There the link takes 1.26-1.91 s
+against Mold's 3.96-4.27 s: startup 88-206 ms (the input-size sweep) and
+expand 428-843 ms. Reading every file with 48 `cat` processes takes 0.54 s,
+so the input phases are near what the device allows. Without direct I/O the
+loop device itself serializes reads (3.9 s for the same `cat`), which says
+nothing about a disk.

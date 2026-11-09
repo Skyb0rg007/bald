@@ -183,12 +183,20 @@ Running total: **619 distinct bugs** across eight rounds.
 ## Most recent 100-finding repair closeout — 2026-11-09
 
 Exactly 100 findings failed on untouched latest main `37a1fd8053c9`; all
-selected regressions now pass on frozen production `f1e5940d4b`. The prior
-36-suite campaign passes 395 methods with no failures or ignored methods.
-SCRIPTDYN-14/15 and SYMVAL-11 were already passing and are excluded from the
-repair count. Related SCRIPTDYN-06 is repaired separately. Historical report
-counts above are preserved. All 38 performance controls pass on that frozen source (maximum instruction
-increase 0.834612%, below 1%); the rejected 7ae run remains historical evidence. See the [functional record](recent100-2026-11-09/validation.md) for exact source and validation boundaries.
+selected regressions pass on current qualified frozen production
+`15e53a1287db8943203a0333402ac1974db674c8`. The selected 100, 35 incoming
+methods, 395 prior-suite methods and the declared neighbour checks pass;
+repeated and overlapping coverage does not enlarge the repair count. All
+38 performance controls pass on that same source (228 instrumented links;
+maximum paired median instruction increase 0.984469%, below 1%).
+
+SCRIPTDYN-14/15 and SYMVAL-11 already passed the baseline and remain excluded
+from the repair count. Related SCRIPTDYN-06 and later validated neighbour
+completions are separate. Historical report totals above remain unchanged.
+See the [current functional record](recent100-2026-11-09/validation.md),
+[performance record](recent100-2026-11-09/performance.md), and
+[self-contained historical f1 qualification](recent100-2026-11-09/historical-f1e59/README.md)
+for exact source boundaries and retained rejected evidence.
 
 ## Round 9
 
@@ -253,3 +261,32 @@ relocation programs on 14 targets).
 
 Round 11 adds **15 distinct strict-criteria bugs** (6 A, 1 B, 8 D). Running
 total: **674 distinct bugs**.
+
+## Round 12 — strict correctness criteria
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-SCRIPTRUN2-02 | A | ld.lld-mode `-z separate-code` + script: segments sharing a page get different file pages, loader maps the wrong bytes over code, SIGSEGV |
+| A34-SCRIPTRUN2-01 | A | ld.lld-mode INSERTed SUBALIGN section placed past its PT_LOAD: program reads 0 / faults |
+| A34-SCRIPTRUN2-03 | A | ld.lld mode reverses `.ctors` folded into `.init_array` (GNU rule): constructors/destructors run in the opposite order to LLD |
+| A34-SCRIPTRUN2-04 | A | GNU-mode ppc64(le) `-z now` + INSERT BEFORE .data: `.toc`/`.plt`/inserted data inside RELRO, stores segfault |
+| A34-DYNRUNARCH-04 | A | GNU-mode sparc64/LoongArch `-shared`: protected IFUNC GOT slot unrelocated, calling `&g` segfaults |
+| A34-DYNRUNARCH-01, -02, -03 | A | GNU-mode ppc64le/ppc64 ELFv1/LoongArch `-Bsymbolic-functions`: exported IFUNC bound locally or symbolically against GNU's rule, the wrong definition runs |
+| A34-SYMRUN2-03 | A | ld.lld-mode ppc64 ELFv1: call through a script alias enters the `.opd` descriptor, SIGSEGV |
+| A34-SYMRUN2-01 | A | GNU mode: `--defsym` alias of an IFUNC gets a different address than the IFUNC (s390x, sparc64, ppc32, LoongArch, ppc64 ELFv1) |
+| A34-DEFSCRIPTT-01, -02 | A | GNU mode: `__bss_start`/`_edata` misplaced around `.sbss`/`.sdata` (LoongArch, ppc32 built-in layout; any INSERT on x86-64/LoongArch): `.bss` walkers miss objects |
+| A34-DYNRUNARCH-05 | B | big-endian ppc64 inputs ≥ 1 MiB: arena `shrink_last` panic from a parallel transcode race |
+| A34-FARRUN-01 | B | AArch64 `-z force-bti`: veneer to a far PLT entry, overflow panic (debug) |
+| A34-FARRUN-02 / A34-FIXREGRESS9-01 | B | ld.lld mode: `lld_end_section` indexes an empty table (`-s`, or a far-call static link referencing `__init_array_end`) — every `-fuse-ld=lld -static -s` program; fixed in 15b73060ea |
+| A34-SYMRUN2-02, -04 | D | RV32 PIC pointer word to a linker-defined symbol refused; GNU-mode `INHIBIT_COMMON_ALLOCATION` input script refused |
+
+Repaired since round 11 and confirmed by running: A34-LOADERSEM-01 / CCFLAGS-01,
+A34-SYMRUN-04, A34-FIXREGRESS7-01, A34-RELOCRUN-01 / LTORUN-01.
+
+Clean under strict criteria: GNU default scripts fed back with `-T` (≈2,700
+configurations on 10 targets) apart from DEFSCRIPTT-01/02; far-distance
+thunk/stub programs on 7 targets apart from the two panics; multi-DSO loader
+semantics on 10 non-x86 targets apart from the IFUNC binding rules above.
+
+Round 12 adds **17 distinct strict-criteria bugs** (12 A, 3 B, 2 D). Running
+total: **691 distinct bugs**.

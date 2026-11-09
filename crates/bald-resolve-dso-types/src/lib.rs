@@ -29,7 +29,6 @@ fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
 }
 /// A uniform concrete type needs no name lookups: no possible pair can warn.
 /// NOTYPE is compatible with every type; FUNC and IFUNC share GNU's category.
-#[cold]
 fn may_change_type(files: &[FileRef<'_>], libraries: &[&SharedObject<'_>]) -> bool {
     #[inline]
     fn bit(kind: u8) -> u16 {
@@ -53,9 +52,29 @@ fn may_change_type(files: &[FileRef<'_>], libraries: &[&SharedObject<'_>]) -> bo
     if native == 0 {
         return false;
     }
-    let shared =
-        libraries.iter().flat_map(|library| library.defs.values()).fold(0, |mask, symbol| mask | bit(symbol.sym_type));
-    shared != 0 && !(native | shared).is_power_of_two()
+    for library in libraries {
+        if incompatible_types(native, library.defs.values().map(|symbol| symbol.sym_type)) {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline(always)]
+fn incompatible_types(native: u16, mut shared: impl Iterator<Item = u8>) -> bool {
+    if native == 0 {
+        return false;
+    }
+    if !native.is_power_of_two() {
+        return shared.any(|kind| kind != STT_NOTYPE);
+    }
+    if native == 1 << STT_FUNC {
+        return shared.any(|kind| !matches!(kind, STT_NOTYPE | STT_FUNC | STT_GNU_IFUNC));
+    }
+    // The native bit producer maps IFUNC into FUNC, so this concrete kind
+    // is never IFUNC. No variable shift or aggregate shared mask is needed.
+    let concrete = native.trailing_zeros() as u8;
+    shared.any(|kind| kind != STT_NOTYPE && kind != concrete)
 }
 fn kind(files: &[FileRef<'_>], resolution: &Resolution<'_>, id: GlobalId) -> Option<u8> {
     let global = &resolution.globals[id.index()];
@@ -581,6 +600,37 @@ pub fn apply_common_provides(result: &mut Resolution<'_>, script_symbols: &[(&[u
 mod tests {
     use super::{conflict, version_type_conflict};
     use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS};
+    #[test]
+    fn category_summary_matches_the_original_mask_rule() {
+        let types =
+            [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_GNU_IFUNC, STT_TLS, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14, 15, 16, 255];
+        // This is the former aggregate rule, including its unknown-kind
+        // sentinel and function-category normalization.
+        let bit = |kind| match kind {
+            STT_NOTYPE => 0u16,
+            STT_FUNC | STT_GNU_IFUNC => 1 << STT_FUNC,
+            1..=15 => 1 << kind,
+            _ => u16::MAX,
+        };
+        for first in types {
+            for second in types {
+                let native = bit(first) | bit(second);
+                for a in types {
+                    for b in types {
+                        let mask = bit(a) | bit(b);
+                        let expected = native != 0 && mask != 0 && !(native | mask).is_power_of_two();
+                        assert_eq!(
+                            super::incompatible_types(native, [a, b].into_iter()),
+                            expected,
+                            "native {first},{second}, shared {a},{b}"
+                        );
+                    }
+                }
+                assert!(!super::incompatible_types(native, [].into_iter()));
+            }
+        }
+    }
+
     #[test]
     fn gnu_type_rule_keeps_notype_and_function_category_compatibility() {
         for kind in [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_GNU_IFUNC, STT_TLS] {

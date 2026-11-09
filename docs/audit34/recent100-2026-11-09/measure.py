@@ -20,6 +20,7 @@ root.mkdir(parents=True, exist_ok=True)
 prepare = '--prepare-only' in sys.argv[4:]
 resume = '--resume' in sys.argv[4:]
 assert not (prepare and resume)
+diagnostic_names = [name for arg in sys.argv[4:] if arg.startswith('--only=') for name in arg.split('=', 1)[1].split(',') if name]
 env = dict(os.environ, BALD_CACHE='0', RAYON_NUM_THREADS='1', LANG='C', LC_ALL='C', TZ='UTC')
 valgrind = shutil.which('valgrind') or '/workspace/tooling/valgrind/usr/bin/valgrind'
 env['VALGRIND_LIB'] = '/workspace/tooling/valgrind/usr/libexec/valgrind'
@@ -288,6 +289,13 @@ for name, spec in cases.items():
         spec['oracle_reference_sha256'] = digest(reference)
         spec['oracle_reference_tool'] = 'LLD23.1.1' if spec['driver'] == 'ld.lld' or spec['driver'] == 'ld64.lld' else 'GNU ld2.44'
 
+# Diagnostic filtering happens after preparing all unchanged fixtures/oracles.
+# A successful subset can never claim full performance acceptance.
+full_control_order = list(cases)
+if diagnostic_names:
+    assert set(diagnostic_names).issubset(cases), ('unknown diagnostic controls', diagnostic_names)
+    cases = {name: spec for name, spec in cases.items() if name in diagnostic_names}
+
 baseline_receipt = json.loads((records / 'baseline-build-receipt.json').read_text())
 bins = {'baseline': Path(sys.argv[1]).resolve()}
 assert digest(bins['baseline']) == baseline_receipt['baseline_binary_sha256']
@@ -330,6 +338,7 @@ if not prepare:
 
 report = {'status': 'preparing' if prepare else 'measuring', 'baseline_source': '37a1fd8053c9a6f6ee604e9ec93483e5eebc88a5',
           'harness_sha256': digest(Path(__file__).resolve()), 'oracle_helper_sha256': {name: digest(records / name) for name in ('elf_oracles.py', 'macho_oracles.py')}, 'fixture_metadata_sha256': {'coff-input-timestamps.json': digest(records / 'coff-input-timestamps.json')}, 'pairs': 3, 'strict_instruction_budget_percent': 1.0, 'control_order': list(cases),
+          'full_control_order': full_control_order, 'diagnostic_selection': diagnostic_names,
           'input_sha256': {p.name: digest(p) for p in root.iterdir() if p.is_file() and p.suffix in {'.o', '.a', '.so', '.s', '.c', '.m', '.ld'}},
           'binary_sha256': {name: digest(p) for name, p in bins.items()}, 'baseline_receipt': baseline_receipt, 'cases': {}}
 if not prepare:
@@ -471,7 +480,8 @@ if prepare:
     report['status'] = 'baseline controls validated; no performance acceptance claim'
 else:
     verify_snapshot()
-    report['status'] = 'accepted' if all(case['pass'] for case in report['cases'].values()) else 'rejected'
+    passed = all(case['pass'] for case in report['cases'].values())
+    report['status'] = ('diagnostic-passed' if passed else 'diagnostic-rejected') if diagnostic_names else ('accepted' if passed else 'rejected')
 save()
 if not prepare:
     assert len(report['cases']) == len(cases) and all(case['pass'] for case in report['cases'].values()), [name for name, case in report['cases'].items() if not case['pass']]

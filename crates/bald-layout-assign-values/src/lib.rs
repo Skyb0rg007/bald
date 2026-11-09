@@ -946,8 +946,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             {
                 let section = InputSectionId::from_usize_unchecked(reference.file.index(), shndx as usize);
                 let offset = if RELAXED { self.deletions.remap(section, symbol.st_value) } else { symbol.st_value };
-                let value =
-                    self.layout.sections.outsecs[placement.out_sec.output_index()].addr + placement.offset + offset;
+                let value = self.layout.sections.outsecs[placement.out_sec.output_index()]
+                    .addr
+                    .wrapping_add(placement.offset)
+                    .wrapping_add(offset);
                 let value = if object.elf32 { value as u32 as u64 } else { value };
                 global.value = SymbolValue::resolved(value);
                 let (out_shndx, index) = symbol_section(self.prep.sec_shndx[placement.out_sec.output_index()]);

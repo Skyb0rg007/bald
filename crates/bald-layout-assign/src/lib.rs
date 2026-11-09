@@ -366,10 +366,19 @@ pub fn assign_addresses<'link>(
         resolve_context.settle_alias_targets(resolution, bulk_copies.as_deref())?;
     }
     let relaxing = options.sections.arch.is_riscv() || options.sections.arch.is_loongarch();
+    // Static output without scripts needs no dynamic-symbol interpretation.
+    // Ordinary definitions can use the same direct record path as giant
+    // tables; special sections and definitions still use its general fallback.
+    let static_records = !options.sections.shared
+        && !options.sections.pie
+        && options.sections.script.is_none()
+        && options.version_script.is_none()
+        && layout.synthetic.dyn_info.is_none();
     let fast_regular_globals = prep.emit_symtab
         && !prep.record_origins
         && (relaxing
-            || (bald_performance_policy::symbols::PRODUCTION.fast_global_records(resolution.globals.len())
+            || ((static_records
+                || bald_performance_policy::symbols::PRODUCTION.fast_global_records(resolution.globals.len()))
                 && deletions.is_empty()));
     // Resolving a small run of RISC-V or LoongArch globals is cheaper than
     // scheduling a separate task for each subdivision, especially after GC
