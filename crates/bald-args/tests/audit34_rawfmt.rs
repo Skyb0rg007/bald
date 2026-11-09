@@ -55,3 +55,33 @@ fn a34_rawfmt_push_state_does_not_save_the_input_format() {
     let b = args.common.inputs.iter().find(|input| matches!(&input.kind, InputKind::File(path) if path == "b.o"));
     assert!(!b.unwrap().lazy, "ld.lld: --end-lib must survive --pop-state");
 }
+
+fn parse_error(program: &str, argv: &[&str]) -> Option<String> {
+    match parse_with_diagnostics_and_program(&Diagnostics::default(), argv.iter().copied(), Some(OsStr::new(program))) {
+        Ok(_) => None,
+        Err(error) => Some(error.to_string()),
+    }
+}
+
+/// Severity: wrong-decision (accepts-invalid and rejects-valid, low).
+/// Reference: ld.lld 23 (`Driver.cpp`, `OPT_oformat`) sets binary output
+/// for `binary`, ignores every value that starts with `elf`, and refuses
+/// anything else: `ld.lld --oformat elfxyz a.o` and `--oformat elf_x86_64`
+/// link; `ld.lld --oformat default a.o` fails "unknown --oformat value:
+/// default".
+/// bald run as ld.lld applies GNU's name check: it refuses `elfxyz` /
+/// `elf_x86_64` ("not a format bald writes") and accepts `default`.
+/// Offender: crates/bald-args-parse-c/src/optimization.rs `--oformat` arms
+/// (ld.lld mode calls bald-args-values `check_oformat`).
+#[test]
+fn a34_rawfmt_lld_oformat_accepts_any_elf_prefix_and_refuses_default() {
+    for name in ["elfxyz", "elf_x86_64", "elf", "elf64-bogus"] {
+        let joined = format!("--oformat={name}");
+        assert_eq!(parse_error("ld.lld", &[joined.as_str(), "a.o"]), None, "ld.lld --oformat {name}");
+    }
+    for name in ["default", "ihex", "Binary"] {
+        let joined = format!("--oformat={name}");
+        assert!(parse_error("ld.lld", &[joined.as_str(), "a.o"]).is_some(), "ld.lld --oformat {name} must fail");
+        assert!(parse_error("ld.lld", &["--oformat", name, "a.o"]).is_some(), "ld.lld --oformat {name} must fail");
+    }
+}

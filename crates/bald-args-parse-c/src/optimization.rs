@@ -130,25 +130,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         }
         "--oformat" => {
             let name = next("--oformat")?;
-            state.optimization.oformat =
-                check_oformat(if state.common.lld && name == "elf" { "default" } else { name })?;
-            if state.common.lld
-                && state.optimization.oformat.is_some_and(|format| format != bald_args_elf_formats::RawFormat::Binary)
-            {
-                return Err(message(format!("unknown output format: {name}")));
-            }
+            state.optimization.oformat = oformat(state.common.lld, name)?;
             state.optimization.oformat_explicit = true;
             state.common.information.output_format = Some(name.to_string());
         }
         s if s.starts_with("--oformat=") => {
             let name = &s["--oformat=".len()..];
-            state.optimization.oformat =
-                check_oformat(if state.common.lld && name == "elf" { "default" } else { name })?;
-            if state.common.lld
-                && state.optimization.oformat.is_some_and(|format| format != bald_args_elf_formats::RawFormat::Binary)
-            {
-                return Err(message(format!("unknown output format: {name}")));
-            }
+            state.optimization.oformat = oformat(state.common.lld, name)?;
             state.optimization.oformat_explicit = true;
             state.common.information.output_format = Some(name.to_string());
         }
@@ -244,4 +232,17 @@ fn profile_count(mut bytes: &[u8]) -> Option<u64> {
         (digit < radix).then_some(())?;
         value.checked_mul(radix)?.checked_add(digit)
     })
+}
+
+/// ld.lld 23 takes `binary` and ignores any name starting with `elf`;
+/// everything else (`default`, `ihex`, ...) is "unknown --oformat value".
+fn oformat(lld: bool, name: &str) -> Result<Option<bald_args_elf_formats::RawFormat>> {
+    if !lld {
+        return check_oformat(name);
+    }
+    match name {
+        "binary" => Ok(Some(bald_args_elf_formats::RawFormat::Binary)),
+        _ if name.starts_with("elf") => Ok(None),
+        _ => Err(message(format!("unknown --oformat value: {name}"))),
+    }
 }
