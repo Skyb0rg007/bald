@@ -56,7 +56,18 @@ fn an_oversized_candidate_rebuilds_without_bypassing_the_byte_limit() {
     link(true);
     assert_eq!(output, fs::read(dir.join("fresh")).unwrap());
     let unchanged = link(false);
-    assert!(unchanged.contains("exceeds the 67108864-byte budget"), "{unchanged}");
+    // The inspection budget bounds candidate bytes, not metadata-proved null
+    // reuse (docs/compatibility.md, "Parse cache and incremental relinking").
+    // A filesystem with coarse timestamps may still require inspection.
+    assert!(unchanged.contains("null-link:") || unchanged.contains("exceeds the 67108864-byte budget"), "{unchanged}");
     assert!(!unchanged.contains("patch-link"));
+    assert_eq!(output, fs::read(dir.join("out")).unwrap());
+    // Identical bytes with a new identity must still respect the independent
+    // inspection ceiling instead of hashing an oversized candidate for a null link.
+    fs::copy(dir.join("body.o"), dir.join("input.o")).unwrap();
+    let reinspected = link(false);
+    assert!(reinspected.contains("exceeds the 67108864-byte budget"), "{reinspected}");
+    assert!(!reinspected.contains("null-link:"), "{reinspected}");
+    assert!(!reinspected.contains("patch-link:"), "{reinspected}");
     assert_eq!(output, fs::read(dir.join("out")).unwrap());
 }

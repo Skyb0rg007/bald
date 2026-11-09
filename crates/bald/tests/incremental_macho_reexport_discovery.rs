@@ -79,7 +79,9 @@ fn inlined(reexported: bool) {
     let log = link(dir, &args(), false);
     assert!(log.contains("patch-link:"), "{log}");
     link(dir, &args(), true);
-    assert_eq!(ordinal(dir, true), 2);
+    // LLD 23.1.1 chooses the earlier eligible library, including a reexporter.
+    // An unrelated inline document still cannot provide this import.
+    assert_eq!(ordinal(dir, true), if reexported { 1 } else { 2 });
     assert_eq!(ordinal(dir, false), ordinal(dir, true));
 }
 

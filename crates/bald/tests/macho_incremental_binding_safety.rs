@@ -569,7 +569,9 @@ fn new_weak_copies_of_dead_archive_definitions_require_replanning() {
                         || log.contains("weak _foo may change its archive selection"),
                     "{log}"
                 );
-                let expected = if old_weak { 99 } else { 41 };
+                // LLD 23.1.1 keeps the earlier archive definition even when
+                // both definitions are weak; dead stripping does not change order.
+                let expected = 41;
                 assert_eq!(p.function_value(&fresh, "_foo"), expected);
                 assert_eq!(p.function_value(&cached, "_foo"), expected, "{log}");
                 if !old_weak {
