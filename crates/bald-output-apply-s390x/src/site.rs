@@ -132,6 +132,16 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
         && (rtype == bald_elf_s390x::R_390_PC64 && (layout.shared || layout.pie) || writable_import_pc)
         && interposable
         && global.is_none_or(|g| layout.global_flags[g.index()] & (bald_reloc_scan::GF_RELAXABLE | GF_BASE_REL) == 0);
+    if !layout.lld
+        && rtype == bald_elf_s390x::R_390_PC32DBL
+        && undef_weak
+        && (!layout.shared || !interposable)
+        && symbol == 0
+        && addend == 0
+        && crate::rewrite_undefined_weak(dst, offset)
+    {
+        return Ok(());
+    }
     apply(
         dst,
         ApplyInput {

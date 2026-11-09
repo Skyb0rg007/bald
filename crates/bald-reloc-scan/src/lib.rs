@@ -390,6 +390,7 @@ pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
                     | sparc::R_SPARC_HH22
                     | sparc::R_SPARC_HM10
                     | sparc::R_SPARC_LM22
+                    | sparc::R_SPARC_H34
                     | sparc::R_SPARC_H44
                     | sparc::R_SPARC_M44
                     | sparc::R_SPARC_L44
@@ -426,6 +427,8 @@ pub fn ppc64_absolute_field(rtype: u32) -> bool {
 pub fn tp_word(arch: Arch, rtype: u32) -> bool {
     rtype == bald_elf_ppc64::R_PPC64_TPREL64 && arch.is_ppc64()
         || rtype == bald_elf_ppc32::R_PPC_TPREL32 && arch == Arch::Ppc32
+        || arch == Arch::Sparc64
+            && matches!(rtype, bald_elf_sparc64::R_SPARC_TLS_LE_HIX22 | bald_elf_sparc64::R_SPARC_TLS_LE_LOX10)
 }
 
 /// GNU ld's policy for a narrow absolute field (no dynamic record fills it)

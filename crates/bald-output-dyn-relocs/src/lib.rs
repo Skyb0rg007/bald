@@ -524,6 +524,14 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
                     r_addend: value as i64,
                 });
             }
+        } else if layout.arch == Arch::Sparc64 && bald_reloc_scan::tp_word(layout.arch, relocation.rtype()) {
+            let value = layout.values[file_index][relocation.sym() as usize].resolved_value();
+            found.symbolic.push((
+                address,
+                u32::MAX,
+                relocation.rtype(),
+                value.wrapping_sub(layout.tls_base).wrapping_add_signed(relocation.r_addend) as i64,
+            ));
         } else if let Some(global_index) =
             bald_reloc::symbolic_word_gidx(object, resolution, words, section_index, target, true)
         {

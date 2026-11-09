@@ -17,16 +17,16 @@ use bald_elf_sparc64::{
     R_SPARC_5, R_SPARC_6, R_SPARC_7, R_SPARC_8, R_SPARC_10, R_SPARC_11, R_SPARC_13, R_SPARC_16, R_SPARC_22, R_SPARC_32,
     R_SPARC_64, R_SPARC_DISP8, R_SPARC_DISP16, R_SPARC_DISP32, R_SPARC_DISP64, R_SPARC_GOT10, R_SPARC_GOT13,
     R_SPARC_GOT22, R_SPARC_GOTDATA_HIX22, R_SPARC_GOTDATA_LOX10, R_SPARC_GOTDATA_OP, R_SPARC_GOTDATA_OP_HIX22,
-    R_SPARC_GOTDATA_OP_LOX10, R_SPARC_H44, R_SPARC_HH22, R_SPARC_HI22, R_SPARC_HIPLT22, R_SPARC_HIX22, R_SPARC_HM10,
-    R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10, R_SPARC_LOX10, R_SPARC_M44, R_SPARC_NONE, R_SPARC_OLO10,
-    R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22, R_SPARC_PC10, R_SPARC_PC22, R_SPARC_PCPLT10, R_SPARC_PCPLT22,
-    R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64, R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_SIZE64,
+    R_SPARC_GOTDATA_OP_LOX10, R_SPARC_H34, R_SPARC_H44, R_SPARC_HH22, R_SPARC_HI22, R_SPARC_HIPLT22, R_SPARC_HIX22,
+    R_SPARC_HM10, R_SPARC_L44, R_SPARC_LM22, R_SPARC_LO10, R_SPARC_LOPLT10, R_SPARC_LOX10, R_SPARC_M44, R_SPARC_NONE,
+    R_SPARC_OLO10, R_SPARC_PC_HH22, R_SPARC_PC_HM10, R_SPARC_PC_LM22, R_SPARC_PC10, R_SPARC_PC22, R_SPARC_PCPLT10,
+    R_SPARC_PCPLT22, R_SPARC_PCPLT32, R_SPARC_PLT32, R_SPARC_PLT64, R_SPARC_REGISTER, R_SPARC_SIZE32, R_SPARC_SIZE64,
     R_SPARC_TLS_DTPOFF32, R_SPARC_TLS_DTPOFF64, R_SPARC_TLS_GD_ADD, R_SPARC_TLS_GD_CALL, R_SPARC_TLS_GD_HI22,
     R_SPARC_TLS_GD_LO10, R_SPARC_TLS_IE_ADD, R_SPARC_TLS_IE_HI22, R_SPARC_TLS_IE_LD, R_SPARC_TLS_IE_LDX,
     R_SPARC_TLS_IE_LO10, R_SPARC_TLS_LDM_ADD, R_SPARC_TLS_LDM_CALL, R_SPARC_TLS_LDM_HI22, R_SPARC_TLS_LDM_LO10,
     R_SPARC_TLS_LDO_ADD, R_SPARC_TLS_LDO_HIX22, R_SPARC_TLS_LDO_LOX10, R_SPARC_TLS_LE_HIX22, R_SPARC_TLS_LE_LOX10,
-    R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64, R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22, R_SPARC_WDISP30,
-    R_SPARC_WPLT30, r_type, rtype_name,
+    R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64, R_SPARC_WDISP10, R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22,
+    R_SPARC_WDISP30, R_SPARC_WPLT30, r_type, rtype_name,
 };
 use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
@@ -78,12 +78,13 @@ pub fn scan_file_sparc64(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let mut scan = Sparc64 { pie, calls_tls_get_addr: false };
+    let mut scan = Sparc64 { pie, gnu_shared: context.common.shared && !context.common.lld, calls_tls_get_addr: false };
     scan_file(&mut scan, &context.common, file_idx, obj, placements)
 }
 
 struct Sparc64 {
     pie: bool,
+    gnu_shared: bool,
     /// Whether a kept general- or local-dynamic call needs `__tls_get_addr`.
     calls_tls_get_addr: bool,
 }
@@ -130,6 +131,7 @@ impl RelocScan for Sparc64 {
     #[inline(always)]
     fn absolute(&self, rtype: u32) -> bool {
         matches!(rtype, R_SPARC_64 | R_SPARC_UA64)
+            || self.gnu_shared && matches!(rtype, R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10)
     }
 
     #[inline(always)]
@@ -152,7 +154,7 @@ impl RelocScan for Sparc64 {
             R_SPARC_8 | R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11 | R_SPARC_13 | R_SPARC_16
             | R_SPARC_22 | R_SPARC_32 | R_SPARC_UA16 | R_SPARC_UA32 | R_SPARC_REGISTER | R_SPARC_OLO10
             | R_SPARC_LO10 | R_SPARC_HI22 | R_SPARC_LOX10 | R_SPARC_HIX22 | R_SPARC_HH22 | R_SPARC_HM10
-            | R_SPARC_LM22 | R_SPARC_H44 | R_SPARC_M44 | R_SPARC_L44 => {
+            | R_SPARC_LM22 | R_SPARC_H34 | R_SPARC_H44 | R_SPARC_M44 | R_SPARC_L44 => {
                 if !pic
                     && s.cx.common.no_copy_reloc
                     && !s.cx.common.lld
@@ -184,13 +186,14 @@ impl RelocScan for Sparc64 {
             | R_SPARC_PC_LM22
             | R_SPARC_PC_HH22
             | R_SPARC_PC_HM10
+            | R_SPARC_WDISP10
             | R_SPARC_WDISP16
             | R_SPARC_WDISP19
             | R_SPARC_WDISP22
             | R_SPARC_GOTDATA_HIX22
             | R_SPARC_GOTDATA_LOX10 => {
                 if let Some(global) = s.pc_relative_dso(rtype_name)? {
-                    if matches!(rtype, R_SPARC_WDISP16 | R_SPARC_WDISP19 | R_SPARC_WDISP22) {
+                    if matches!(rtype, R_SPARC_WDISP10 | R_SPARC_WDISP16 | R_SPARC_WDISP19 | R_SPARC_WDISP22) {
                         out.import(global, ImportKind::Direct);
                     } else {
                         out.address_import(global);
@@ -244,12 +247,16 @@ impl RelocScan for Sparc64 {
             }
             // Initial-exec: the TP offset from a GOT slot the loader
             // fills for a thread-local it places.
+            R_SPARC_TLS_IE_HI22 if !s.cx.common.lld && !shared && s.interposable().is_none() => {}
             R_SPARC_TLS_IE_HI22 => out.tp_offset(s),
             // A local-dynamic variable's offset in its module's block (its
             // sequence's first relocation answers for the rest). A library
             // may name an import, as GNU ld lets it; an executable may not.
             R_SPARC_TLS_LDO_HIX22 if !shared => s.module_tls_offset(|| rtype_name(rtype))?,
             R_SPARC_TLS_LDO_HIX22 => {}
+            R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if self.gnu_shared => {
+                s.module_tls_offset(|| rtype_name(rtype))?
+            }
             R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if shared => {
                 return Err(pic_error(rtype_name, s.cx.obj, s.rtype(), s.si(), "cannot be used in a shared library"));
             }
