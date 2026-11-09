@@ -134,7 +134,9 @@ fn a34_ppc64_02_undefined_symtab_entries_keep_the_library_local_entry_bits() {
 /// refuses the link ("R_PPC64_ADDR16_HA against `x` cannot be used in a
 /// position-independent output; recompile with -fPIC"). (LLD 23 refuses
 /// too, so ld.lld mode is right; A34-ARCHDYN-10 covered the executable
-/// case only.) Repro: `lis 3,x@ha; addi 3,3,x@l` in `.text`, `x` in
+/// case only.) Narrow data words (`.long x`, `.short x`: `R_PPC64_ADDR32`,
+/// `R_PPC64_ADDR16`) hit the same refusal; GNU ld 2.44 gives them
+/// `R_PPC64_ADDR32`/`ADDR16`/`UADDR32` records. Repro: `lis 3,x@ha; addi 3,3,x@l` in `.text`, `x` in
 /// `.data`, `ld -shared`. Offending code:
 /// `bald-reloc-scan-ppc64/src/lib.rs` (`address_form` arm of `scan`: the
 /// `pic && moves()` refusal also applies to GNU mode).
@@ -182,7 +184,8 @@ fn a34_ppc64_03_gnu_mode_pic_absolute_halves_become_text_relocations() {
 /// the word holds the resolver's result and `f == ptr` is false (clang
 /// program under qemu-ppc64 + glibc 2.39: `0`; bald's own `-static` link of
 /// the same object prints `1`, its data word being the `.igot` descriptor's
-/// address). GNU ld 2.44 refuses the link ("R_PPC64_TOC16_HA for indirect
+/// address; a PIE or `-shared` link with a hidden IFUNC shows the same
+/// inequality). GNU ld 2.44 refuses the non-PIE link ("R_PPC64_TOC16_HA for indirect
 /// function `exe_ifn' unsupported"); LLD 23 has no ELFv1. Either refusing,
 /// or giving the data word the same canonical `.igot` address as the
 /// TOC-relative reference, keeps the program correct. Offending code:
