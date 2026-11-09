@@ -324,3 +324,159 @@ fn gnu_script_selected_dynamic_relocations_are_sorted_together() {
         dynamic.lines().find(|line| line.contains("(RELACOUNT)")).and_then(|line| line.split_whitespace().last());
     assert_eq!(count, Some("2"), "GNU's DT_RELACOUNT:\n{dynamic}");
 }
+
+/// `(name, address, size)` of each section header of `file`.
+fn sections(case: &Case, file: &str) -> Vec<(String, u64, u64)> {
+    case.tool("readelf", &["-SW", file])
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix('[')?.split_once(']')?.1;
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            if fields.len() < 5 || fields[0] == "Name" || fields[0] == "NULL" {
+                return None;
+            }
+            let hex = |f: &str| u64::from_str_radix(f, 16).ok();
+            Some((fields[0].to_string(), hex(fields[2])?, hex(fields[4])?))
+        })
+        .collect()
+}
+
+fn section(case: &Case, file: &str, name: &str) -> (u64, u64) {
+    sections(case, file).into_iter().find(|(n, ..)| n == name).map(|(_, a, s)| (a, s)).expect(name)
+}
+
+/// `(p_vaddr, p_memsz)` of the first program header of type `kind`.
+fn segment(case: &Case, file: &str, kind: &str) -> Option<(u64, u64)> {
+    case.tool("readelf", &["-lW", file]).lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.first() != Some(&kind) {
+            return None;
+        }
+        let hex = |f: &str| u64::from_str_radix(f.trim_start_matches("0x"), 16).ok();
+        Some((hex(fields[2])?, hex(fields[5])?))
+    })
+}
+
+/// Severity: wrong-output (hardening: nothing is made read-only).
+/// Rule (ld.lld 23): with `DATA_SEGMENT_RELRO_END`, LLD's `.relro_padding`
+/// (a RELRO NOBITS section) runs from the last RELRO section to the page `.`
+/// moved to. Under PHDRS it is an orphan that inherits the previous
+/// section's `:data :relro`, so PT_GNU_RELRO ends on the page boundary.
+/// Repro: `ld.lld -shared h.o libq.so -T h2.ld` with h2.ld's PHDRS `relro
+/// PT_GNU_RELRO`, `.data.rel.ro`/`.dynamic`/`.got` assigned `:data :relro`
+/// after `DATA_SEGMENT_ALIGN`, then `DATA_SEGMENT_RELRO_END(0, .)` and
+/// `.data :data`: LLD's PT_GNU_RELRO is 0x1000+0x1000; bald's 0x1000+0x110
+/// (`.data` still starts at 0x2000). glibc rounds both ends of the region
+/// down to pages, so bald's protects nothing.
+/// Offender: ld.lld-mode PHDRS RELRO (crates/bald-layout-script-segments/
+/// src/relro.rs `Run::pad` is not applied to declared PT_GNU_RELRO headers).
+#[test]
+fn lld_phdrs_relro_extends_over_relro_padding() {
+    let case = Case::new();
+    library(&case);
+    case.assemble(
+        "h.o",
+        ".text\n.globl f\nf: mov ext@GOTPCREL(%rip),%rax\n ret\n.section .data.rel.ro,\"aw\"\n.quad f\n.data\n.quad 1\n",
+    );
+    case.write(
+        "h2.ld",
+        "PHDRS { text PT_LOAD FILEHDR PHDRS; data PT_LOAD; dyn PT_DYNAMIC; relro PT_GNU_RELRO; }\nSECTIONS {\n  . = SIZEOF_HEADERS;\n  .dynsym : { *(.dynsym) } :text\n  .dynstr : { *(.dynstr) } .hash : { *(.hash) } .gnu.hash : { *(.gnu.hash) } .rela.dyn : { *(.rela.dyn) }\n  .text : { *(.text) }\n  . = DATA_SEGMENT_ALIGN(0x1000, 0x1000);\n  .data.rel.ro : { *(.data.rel.ro) } :data :relro\n  .dynamic : { *(.dynamic) } :data :relro :dyn\n  .got : { *(.got) } :data :relro\n  . = DATA_SEGMENT_RELRO_END(0, .);\n  .data : { *(.data) } :data\n  . = DATA_SEGMENT_END(.);\n}\n",
+    );
+    case.link("ld.lld", &["-shared", "h.o", "./libq.so", "-T", "h2.ld", "-o", "h.so"]);
+    let (data, _) = section(&case, "h.so", ".data");
+    let (start, size) = segment(&case, "h.so", "GNU_RELRO").expect("PT_GNU_RELRO");
+    assert_eq!(start + size, data, "LLD's PT_GNU_RELRO ends at the page `.data` starts on ({data:#x})");
+}
+
+/// Severity: accepts-invalid (the TLS template is not loaded: PT_TLS is
+/// empty, so every TLS access reads garbage).
+/// Rule (ld.lld 23): an output with STT_TLS symbols needs a PT_TLS segment
+/// holding the TLS sections; a PHDRS `PT_TLS` that no section is assigned to
+/// does not count: "tl.o has an STT_TLS symbol but doesn't have a PT_TLS
+/// segment".
+/// Repro: `ld.lld tl.o -T tl.ld` with tl.ld = `PHDRS { text PT_LOAD
+/// FILEHDR PHDRS; data PT_LOAD; tls PT_TLS; } SECTIONS { ... .tdata : {
+/// *(.tdata) } :data }`: LLD fails; bald writes PT_TLS with p_memsz 0.
+/// Offender: crates/bald-elf-diagnostics/src/lib.rs:check (runs
+/// `check_tls_symbols` only when PHDRS declares no PT_TLS at all).
+#[test]
+fn lld_empty_declared_pt_tls_with_tls_symbols_fails() {
+    let case = Case::new();
+    case.assemble(
+        "tl.o",
+        ".text\n.globl _start\n_start: mov %fs:tv@tpoff,%eax\n ret\n.section .tdata,\"awT\",@progbits\n.globl tv\ntv: .long 7\n",
+    );
+    case.write(
+        "tl.ld",
+        "PHDRS { text PT_LOAD FILEHDR PHDRS; data PT_LOAD; tls PT_TLS; }\nSECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } :text . = ALIGN(0x1000); .tdata : { *(.tdata) } :data }\n",
+    );
+    let out = case.run("ld.lld", &["tl.o", "-T", "tl.ld", "-o", "out"]);
+    assert!(
+        !out.status.success(),
+        "LLD fails \"has an STT_TLS symbol but doesn't have a PT_TLS segment\"; bald wrote PT_TLS {:?}",
+        segment(&case, "out", "TLS")
+    );
+}
+
+/// Severity: wrong-output (layout and RELRO coverage).
+/// Rule (GNU ld 2.44): `INSERT BEFORE X` inserts after the output section
+/// statement preceding X (`process_insert_statements`), ahead of the first
+/// `.` assignment there (`insert_os_after`). In the built-in `-pie` script
+/// `.got.plt` follows `.got` and `. = DATA_SEGMENT_RELRO_END (...)`, so
+/// `SECTIONS { .foo : { *(.foo) } } INSERT BEFORE .got.plt;` puts `.foo`
+/// ahead of the RELRO end: `.foo` 0x2fe0, `.got.plt` 0x2fe8, PT_GNU_RELRO
+/// 0x2ec0..0x3000 covering `.foo`. bald puts `.foo` after the RELRO end
+/// (0x3000, `.got.plt` 0x3fe8), outside PT_GNU_RELRO. (With the same
+/// built-in script given by `-T`, bald's command-list INSERT agrees with GNU.)
+/// Repro: `ld -pie j.o libq.so -T j.ld -e main` with j.o calling
+/// `puts@PLT` and holding a writable `.foo`.
+/// Offender: INSERT against the built-in GNU layout
+/// (crates/bald-layout-assign-addresses/src/insert.rs and the built-in
+/// RELRO-end placement).
+#[test]
+fn gnu_insert_before_got_plt_precedes_builtin_relro_end() {
+    let case = Case::new();
+    library(&case);
+    case.assemble("j.o", ".text\n.globl main\nmain: call puts@PLT\n ret\n.section .foo,\"aw\"\n.long 3\n");
+    case.write("j.ld", "SECTIONS { .foo : { *(.foo) } } INSERT BEFORE .got.plt;\n");
+    case.link("ld", &["-pie", "j.o", "./libq.so", "-T", "j.ld", "-e", "main", "-o", "out"]);
+    let (foo, foo_size) = section(&case, "out", ".foo");
+    let (got_plt, _) = section(&case, "out", ".got.plt");
+    let (start, size) = segment(&case, "out", "GNU_RELRO").expect("PT_GNU_RELRO");
+    assert_eq!(foo + foo_size + 4, got_plt, "GNU: .foo directly ahead of .got.plt (8-aligned)");
+    assert!(start <= foo && foo + foo_size <= start + size, "GNU's PT_GNU_RELRO covers .foo");
+}
+
+/// Severity: wrong-output.
+/// Rule (ld.lld 23, `LinkerScript::processInsertCommands`): an INSERT's
+/// commands go immediately after (AFTER) or immediately before (BEFORE)
+/// the named output section command; assignments next to it stay where
+/// they are. GNU's `insert_os_after` rule (after the previous section,
+/// past symbol assignments, ahead of a `.` assignment) is BFD's alone.
+/// Repro: `ld.lld ib.o -T m.ld -T i.ld` with m.ld = `SECTIONS { .text
+/// 0x1000 : { *(.text) } .a : { *(.a) } a_end = .; . = . + 0x100; .b : {
+/// *(.b) } }` (1-byte `.a`/`.b`/`.c`): `INSERT AFTER .a` gives LLD a_end =
+/// 0x1003 (bald 0x1002); `INSERT BEFORE .b` gives LLD `.c` at 0x1102
+/// (bald 0x1002).
+/// Offender: crates/bald-script-inserts/src/lib.rs:insert_position (GNU's
+/// rule applied in both personalities).
+#[test]
+fn lld_insert_goes_next_to_the_named_section() {
+    let case = Case::new();
+    case.assemble(
+        "ib.o",
+        ".text\n.globl _start\n_start: ret\n.section .a,\"a\"\n.byte 1\n.section .b,\"a\"\n.byte 2\n.section .c,\"a\"\n.byte 3\n",
+    );
+    case.write(
+        "m.ld",
+        "SECTIONS { .text 0x1000 : { *(.text) } .a : { *(.a) } a_end = .; . = . + 0x100; .b : { *(.b) } }\n",
+    );
+    case.write("after.ld", "SECTIONS { .c : { *(.c) } } INSERT AFTER .a;\n");
+    case.write("before.ld", "SECTIONS { .c : { *(.c) } } INSERT BEFORE .b;\n");
+    case.link("ld.lld", &["ib.o", "-T", "m.ld", "-T", "after.ld", "-o", "after"]);
+    let symbols = case.tool("nm", &["after"]);
+    let a_end = symbols.lines().find(|line| line.ends_with(" a_end")).expect("a_end");
+    assert!(a_end.starts_with("0000000000001003"), "LLD: a_end follows the inserted .c: {a_end}");
+    case.link("ld.lld", &["ib.o", "-T", "m.ld", "-T", "before.ld", "-o", "before"]);
+    assert_eq!(section(&case, "before", ".c").0, 0x1102, "LLD: .c directly ahead of .b, after the gap");
+}

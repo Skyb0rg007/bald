@@ -2,7 +2,7 @@
 
 use bald_dynamic::SharedObject;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
-use bald_elf_types::{SHT_DYNSYM, SHT_STRTAB};
+use bald_elf_types::{DT_SONAME, SHT_DYNAMIC, SHT_DYNSYM, SHT_STRTAB};
 use bald_input_storage::LinkStorage;
 use bytemuck::Zeroable;
 
@@ -95,4 +95,57 @@ fn lld_refuses_dynsym_sh_info_zero() {
         SharedObject::parse_with_policy(&storage, "lib.so".into(), b"lib.so", &bytes, false, true).is_err(),
         "LLD 23 refuses .dynsym sh_info 0 (invalid sh_info in symbol table)"
     );
+}
+
+/// [`library`] plus a `.dynamic` holding `DT_SONAME` at `.dynstr` offset
+/// `soname` (0 is the empty string).
+fn library_with_soname(soname: u64) -> Vec<u8> {
+    let mut bytes = library(1);
+    let dynamic_at = bytes.len() as u64;
+    for (tag, value) in [(DT_SONAME, soname), (0, 0)] {
+        bytes.extend_from_slice(&tag.to_le_bytes());
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut section = Shdr::zeroed();
+    section.sh_type = SHT_DYNAMIC;
+    section.sh_offset = dynamic_at;
+    section.sh_size = 32;
+    section.sh_entsize = 16;
+    section.sh_link = 1;
+    let shoff = bytes.len() as u64;
+    let headers: Vec<u8> = bytes[64..64 + 3 * 64].to_vec();
+    bytes.extend_from_slice(&headers);
+    bytes.extend_from_slice(bytemuck::bytes_of(&section));
+    bytes[0x28..0x30].copy_from_slice(&shoff.to_le_bytes());
+    bytes[0x3c..0x3e].copy_from_slice(&4u16.to_le_bytes());
+    bytes
+}
+
+/// Severity: wrong-output (an empty `DT_NEEDED` the loader cannot open).
+///
+/// GNU ld 2.42/2.44 treat a shared library's empty `DT_SONAME` as no
+/// soname: the output's `DT_NEEDED` is the name the library was given by
+/// (`./libse.so`, or `libse.so` for `-lse`). bald's GNU personality records
+/// an empty `DT_NEEDED`. (LLD 23 records the empty string, which bald's
+/// ld.lld personality matches.)
+///
+/// Repro: patch a library's `DT_SONAME` to `.dynstr` offset 0;
+/// `ld c.o ./libse.so` → `DT_NEEDED [./libse.so]` in GNU ld, `[]` in bald.
+///
+/// Offending code: `crates/bald-dynamic/src/lib.rs`
+/// `SharedObject::parse_with_policy` (`DT_SONAME` arm keeps an empty value).
+#[test]
+fn gnu_empty_soname_falls_back_to_the_file_name() {
+    let bytes = library_with_soname(0);
+    let storage = LinkStorage::new();
+    let gnu =
+        SharedObject::parse_with_policy(&storage, "./libse.so".into(), b"./libse.so", &bytes, false, false).unwrap();
+    assert_eq!(gnu.soname, b"./libse.so", "GNU ld uses the file name for an empty DT_SONAME");
+    let lld =
+        SharedObject::parse_with_policy(&storage, "./libse.so".into(), b"./libse.so", &bytes, false, true).unwrap();
+    assert_eq!(lld.soname, b"", "LLD 23 keeps the empty DT_SONAME");
+    let named = library_with_soname(1);
+    let gnu =
+        SharedObject::parse_with_policy(&storage, "./libse.so".into(), b"./libse.so", &named, false, false).unwrap();
+    assert_eq!(gnu.soname, b"fa");
 }

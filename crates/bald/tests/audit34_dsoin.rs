@@ -300,3 +300,107 @@ fn gnu_warns_when_a_needed_library_version_may_conflict() {
         out.status.code()
     );
 }
+
+/// Severity: wrong-output (export set / run-time binding, low).
+///
+/// LLD 23 names a shared library's versioned undefined reference by its
+/// version (`fb@V1`, `SharedFile::parse`), a symbol apart from the
+/// executable's `fb` that a version script puts in `V1`: with the providing
+/// library absent (its DT_NEEDED is not loaded), nothing marks the
+/// executable's `fb` as referenced by a shared library, so `.dynsym` does not
+/// export it (an unversioned reference, or the provider on the line, does
+/// export it). bald's ld.lld personality exports `fb@@V1`, so at run time
+/// the library's `fb@V1` binds to the executable instead of its provider.
+///
+/// Repro: `libb.so` defines `fb@@V1`; `liba.so` calls `fb` (needs
+/// `fb@V1` from `libb.so`); executable defines `fb`;
+/// `ld.lld c.o ./liba.so --version-script v1.map` (`V1 { fb; };`).
+///
+/// Offending code: ld.lld-mode export of definitions named by shared
+/// libraries' undefined references (versioned references matched to the
+/// base name).
+#[test]
+fn lld_library_versioned_reference_does_not_export_an_unrelated_executable_definition() {
+    let Some(dir) = scratch("verref") else { return };
+    assemble(&dir, "b", ".globl fb\n.type fb,@function\nfb: ret\n");
+    assemble(&dir, "a", ".globl fa\n.type fa,@function\nfa: call fb@PLT\n ret\n");
+    assemble(&dir, "c", ".globl _start\n_start: call fa\n.globl fb\n.type fb,@function\nfb: ret\n");
+    std::fs::write(dir.join("v1.map"), "V1 { fb; };\n").unwrap();
+    linked(&dir, "ld.lld", &["-shared", "-soname", "libb.so", "--version-script", "v1.map", "b.o", "-o", "libb1.so"]);
+    linked(&dir, "ld.lld", &["-shared", "-soname", "liba.so", "a.o", "libb1.so", "-o", "liba.so"]);
+    assert!(readelf(&dir.join("liba.so"), &["--dyn-syms"]).contains("fb@V1"), "liba.so must need fb@V1");
+    linked(&dir, "ld.lld", &["c.o", "./liba.so", "--version-script", "v1.map", "-o", "c.out"]);
+    let exported = readelf(&dir.join("c.out"), &["--dyn-syms"]);
+    assert!(
+        !exported.lines().any(|line| line.contains(" fb@@V1") || line.ends_with(" fb")),
+        "LLD 23 does not export the executable's fb for liba.so's fb@V1:\n{exported}"
+    );
+}
+
+/// Severity: acceptance under `--fatal-warnings` (missing warning).
+///
+/// GNU ld 2.42/2.44 (`elf_link_add_object_symbols`) warn "type of symbol
+/// `foo' changed from 2 to 1 in c.o" when a regular definition of one type
+/// (`STT_OBJECT`) replaces a shared library's earlier definition of another
+/// (`STT_FUNC`), in executables and shared libraries, so `--fatal-warnings`
+/// fails the link (the warning is not given when the object comes first, or
+/// for an `--as-needed` library). bald's GNU personality links silently.
+///
+/// Repro: `libl.so` defines function `foo`; `c.o` defines object `foo`;
+/// `ld --fatal-warnings libl.so c.o`.
+///
+/// Offending code: no such warning in GNU-mode resolution of a regular
+/// definition over a shared one (`crates/bald-resolve-dso-types`).
+#[test]
+fn gnu_warns_when_a_definition_changes_a_library_symbol_type() {
+    let Some(dir) = scratch("typechange") else { return };
+    assemble(&dir, "l", ".globl foo\n.type foo,@function\nfoo: ret\n");
+    assemble(
+        &dir,
+        "c",
+        ".globl _start\n_start: ret\n.data\n.globl foo\n.type foo,@object\n.size foo,8\nfoo: .quad 2\n",
+    );
+    linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
+    let out = link(&dir, "ld", &["--fatal-warnings", "libl.so", "c.o", "-o", "c.out"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("type of symbol"),
+        "GNU ld warns that foo's type changed from 2 to 1 in c.o; bald rc {:?}: {stderr}",
+        out.status.code()
+    );
+}
+
+/// Severity: accepts-invalid (run-time: the copy and the library's own
+/// accesses split, `wv = 9` is not seen by the library's `pv`).
+///
+/// GNU ld 2.42/2.44 copy a weak library object through its strong alias at
+/// the same address (`weakdef`); when that alias is protected the copy is
+/// refused: "copy relocation against non-copyable protected symbol `pv'".
+/// bald's GNU personality checks only the referenced name, so it copies
+/// `wv` and the library keeps binding `pv` to its own storage. (LLD 23 links
+/// too, which bald's ld.lld personality matches.)
+///
+/// Repro: library `.globl pv; .protected pv; .weak wv; pv: wv: .quad 5`
+/// (both `.type @object`, `.size 8`); executable `mov wv(%rip),%rax`;
+/// `ld c.o libl.so`.
+///
+/// Offending code: GNU-mode protected-copy check (copy of a weak alias,
+/// `crates/bald-layout-dyn-copies` alias grouping vs the protected check in
+/// the import scan).
+#[test]
+fn gnu_refuses_to_copy_a_weak_alias_of_a_protected_object() {
+    let Some(dir) = scratch("protalias") else { return };
+    assemble(
+        &dir,
+        "l",
+        ".data\n.globl pv\n.protected pv\n.type pv,@object\n.size pv,8\n.weak wv\n.type wv,@object\n.size wv,8\npv: wv: .quad 5\n",
+    );
+    assemble(&dir, "c", ".globl _start\n_start: mov wv(%rip),%rax\n ret\n");
+    linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
+    let out = link(&dir, "ld", &["c.o", "libl.so", "-o", "c.out"]);
+    assert!(
+        !out.status.success(),
+        "GNU ld refuses the COPY of wv: its strong alias pv is protected; bald linked:\n{}",
+        readelf(&dir.join("c.out"), &["-r"])
+    );
+}
