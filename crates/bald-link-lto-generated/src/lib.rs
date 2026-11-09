@@ -1,3 +1,4 @@
+pub mod deferred;
 pub mod index_order;
 pub mod pending_fat;
 pub mod preemption;
