@@ -48,9 +48,10 @@ pub(super) fn build_copy_aliases<'link>(
     }
     let mut weak_copies = false;
     type AliasRecord<'link> = (&'link [u8], &'link DsoSym<'link>, Option<Option<GlobalId>>);
+    type CopiedName<'link> = (&'link [u8], Option<&'link [u8]>, &'link DsoSym<'link>);
     #[derive(Default)]
     struct AddressAliases<'link> {
-        copied_names: Vec<(&'link [u8], Option<&'link [u8]>, &'link DsoSym<'link>)>,
+        copied_names: Vec<CopiedName<'link>>,
         records: Vec<AliasRecord<'link>>,
         led: bool,
         strong: bool,
