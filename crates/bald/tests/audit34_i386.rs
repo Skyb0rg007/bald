@@ -297,3 +297,68 @@ fn a34_i386_06_ibt_iplt_entries_start_with_endbr32() {
     );
     assert!(dump.contains("f3 0f 1e fb"), "stub at {stub:#x}:\n{dump}");
 }
+
+/// Severity: accepts-invalid (low).
+/// Reference: GNU ld's x86 `elf_x86_valid_reloc_p` allows only `R_386_32`,
+/// `R_386_16`, `R_386_8` and the GOT loads against a non-dynamic absolute
+/// symbol in a position-independent output; anything else fails with
+/// "relocation R_386_SIZE32 against absolute symbol `ab' in section `.data'
+/// is disallowed" (GNU ld 2.44, `-pie` and `-shared` with a hidden `ab`;
+/// LLD 23 has no i386 SIZE32). bald's GNU mode applies this rule to
+/// `R_386_PC32`/`PLT32`/`PC16`/`PC8`/`GOTOFF` but links `.long ab@SIZE`.
+/// Repro: `.globl ab; .hidden ab; ab = 0x10; .size ab, 7; .data; .long
+/// ab@SIZE`; `ld -m elf_i386 -pie` → GNU error, bald links (writes 7).
+/// Offender: crates/bald-reloc-scan-i386/src/lib.rs (`R_386_SIZE32 =>
+/// out.size_word(s)`, no absolute-symbol check).
+#[test]
+fn a34_i386_07_size32_against_an_absolute_symbol_is_refused_in_pic_output() {
+    let dir = scratch("sizeabs");
+    assemble(
+        &dir,
+        "b",
+        ".globl _start\n_start: ret\n.data\n.long ab@SIZE\n.globl ab\n.hidden ab\nab = 0x10\n.size ab, 7\n",
+    );
+    for mode in ["-pie", "-shared"] {
+        let out = link_as(&dir, "ld", &[mode, "b.o", "-o", "out"]);
+        assert!(!out.status.success(), "{mode}: bald accepted R_386_SIZE32 against an absolute symbol");
+    }
+}
+
+/// Severity: wrong-output (low: an extra GOT slot and dynamic relocation).
+/// Reference: GNU ld relaxes an executable's GD access of an imported
+/// thread-local to IE through whichever IE slot the symbol already has
+/// (bfd elf32-i386 `relocate_section`, `GOT_TLS_IE_POS` vs `GOT_TLS_IE_NEG`):
+/// when the symbol is also read with `@gotntpoff` (an `R_386_TLS_TPOFF`
+/// slot), the GD sequence becomes `movl %gs:0, %eax; addl x@gotntpoff(%ebx),
+/// %eax` (`03 83`) sharing that slot; the negated `R_386_TLS_TPOFF32` slot and
+/// `subl` are used only without one (GNU ld 2.44, `-no-pie` and `-pie`: one
+/// `R_386_TLS_TPOFF`). bald always takes a second, negated slot.
+/// Repro: `leal dv@tlsgd(,%ebx,1), %eax; call ___tls_get_addr@PLT; movl
+/// dv@gotntpoff(%ebx), %eax`, `dv` from a shared library; `ld -m elf_i386`
+/// → bald `R_386_TLS_TPOFF32 dv` + `R_386_TLS_TPOFF dv`, `2b 83`.
+/// Offender: crates/bald-reloc-scan-i386/src/lib.rs (relaxable `R_386_TLS_GD`
+/// arm always pushes `GotEntry::NegTpOff`) and the matching apply rewrite.
+#[test]
+fn a34_i386_08_gd_to_ie_shares_an_existing_gotntpoff_slot() {
+    let dir = scratch("gdieslot");
+    assemble(
+        &dir,
+        "dso",
+        ".globl ___tls_get_addr\n.type ___tls_get_addr,@function\n___tls_get_addr: ret\n\
+         .section .tbss,\"awT\",@nobits\n.globl dv\n.type dv,@object\n.size dv,4\ndv: .zero 4\n",
+    );
+    linked(&dir, &["-shared", "dso.o", "-soname", "libdso.so", "-o", "libdso.so"]);
+    assemble(
+        &dir,
+        "h",
+        &format!(
+            ".globl _start\n_start:\n {GOT_SETUP} leal dv@tlsgd(,%ebx,1), %eax\n call ___tls_get_addr@PLT\n \
+             movl dv@gotntpoff(%ebx), %eax\n ret\n"
+        ),
+    );
+    for mode in ["-no-pie", "-pie"] {
+        linked(&dir, &[mode, "h.o", "libdso.so", "-o", "out"]);
+        let relocs = tool("readelf", &["-r", "-W"], &dir.join("out"));
+        assert!(relocs.contains("R_386_TLS_TPOFF ") && !relocs.contains("TPOFF32"), "{mode}: {relocs}");
+    }
+}
