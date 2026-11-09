@@ -29,7 +29,6 @@ fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
 }
 /// A uniform concrete type needs no name lookups: no possible pair can warn.
 /// NOTYPE is compatible with every type; FUNC and IFUNC share GNU's category.
-#[cold]
 fn may_change_type(files: &[FileRef<'_>], libraries: &[&SharedObject<'_>]) -> bool {
     #[inline]
     fn bit(kind: u8) -> u16 {
@@ -57,7 +56,7 @@ fn may_change_type(files: &[FileRef<'_>], libraries: &[&SharedObject<'_>]) -> bo
     incompatible_types(native, shared)
 }
 
-#[inline]
+#[inline(always)]
 fn incompatible_types(native: u16, mut shared: impl Iterator<Item = u8>) -> bool {
     if native == 0 {
         return false;
