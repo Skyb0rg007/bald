@@ -181,11 +181,12 @@ pub fn lld_end_section(
                 .iter()
                 .rev()
                 .find(|&&id| outsecs[id].flags & bald_elf_types::SHF_ALLOC != 0 && !outsecs[id].is_nobits())
-                .map(|id| indices[id.index()]);
+                .and_then(|id| indices.get(id.index()).copied());
         }
         _ => return None,
     };
-    order.iter().find(|&&id| outsecs[id].name.as_ref() == section_name).map(|id| indices[id.index()])
+    // `indices` is empty when no `.symtab` is written (`-s`): no index then.
+    order.iter().find(|&&id| outsecs[id].name.as_ref() == section_name).and_then(|id| indices.get(id.index()).copied())
 }
 
 pub fn thumb_aliases(files: &[FileRef], resolution: &Resolution<'_>) -> FxHashSet<GlobalId> {
