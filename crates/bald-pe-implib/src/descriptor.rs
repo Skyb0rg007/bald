@@ -101,15 +101,13 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
                     relocations: Vec::new(),
                     characteristics: ALIGN_2 | DATA,
                 },
-                anchor(b".idata$4"),
-                anchor(b".idata$5"),
             ],
             &[
                 (&descriptor, 1, IMAGE_SYM_CLASS_EXTERNAL),
                 (b".idata$2", 1, IMAGE_SYM_CLASS_SECTION),
                 (b".idata$6", 2, IMAGE_SYM_CLASS_STATIC),
-                (b".idata$4", 3, IMAGE_SYM_CLASS_STATIC),
-                (b".idata$5", 4, IMAGE_SYM_CLASS_STATIC),
+                (b".idata$4", 0, IMAGE_SYM_CLASS_SECTION),
+                (b".idata$5", 0, IMAGE_SYM_CLASS_SECTION),
                 (&null_descriptor, 0, IMAGE_SYM_CLASS_EXTERNAL),
                 (&null_thunk, 0, IMAGE_SYM_CLASS_EXTERNAL),
             ],
@@ -170,8 +168,8 @@ pub(crate) fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'
     header[2..4].copy_from_slice(&u16::try_from(sections.len())?.to_le_bytes());
     header[8..12].copy_from_slice(&u32_of(offset)?.to_le_bytes());
     header[12..16].copy_from_slice(&u32_of(symbol_count)?.to_le_bytes());
-    // LARGE_ADDRESS_AWARE for 64-bit machines, 32BIT_MACHINE otherwise.
-    header[18..20].copy_from_slice(&(if wide { 0x20u16 } else { 0x100 }).to_le_bytes());
+    // LLVM leaves 64-bit import objects unflagged; 32-bit objects use 32BIT_MACHINE.
+    header[18..20].copy_from_slice(&(if wide { 0u16 } else { 0x100 }).to_le_bytes());
     out.extend_from_slice(&header);
     for (section, &(data, relocations)) in sections.iter().zip(&placed) {
         let mut header = [0; 40];
