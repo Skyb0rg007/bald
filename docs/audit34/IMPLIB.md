@@ -1,0 +1,13 @@
+# Audit 34 round 3 — COFF import libraries (IMPLIB)
+
+lld-link `/implib`, definition-only `/def:` import libraries, `-output-def`,
+and the COFF archive container, compared with LLD 23.1.1 lld-link (and
+llvm-lib 18 for `/def:`), plus round trips (bald/LLD DLL × bald/LLD client,
+x64 and i386, under wine; GNU ld 2.42 clients of bald's lld-link libraries).
+
+| ID | Title | Severity | Location | Test | Status |
+|---|---|---|---|---|---|
+| A34-IMPLIB-01 | Definition-only (`/def:` without inputs) import library names the DLL after `/out:` verbatim (`other.lib`), ignoring `LIBRARY`/`NAME` and LLD's `.dll` extension | wrong-output (program fails to load) | crates/bald-pe-driver-entry/src/import_only.rs `run` | crates/bald/tests/audit34_implib.rs::a34_implib_01_definition_only_import_library_names_the_definitions_dll | failing |
+| A34-IMPLIB-02 | `-output-def` writes `DATA` for a function exported with the `DATA` keyword; LLD marks DATA by non-executable section only | wrong-output | crates/bald-pe-implib/src/lib.rs `lld_link_definition_file` | crates/bald/tests/audit34_implib.rs::a34_implib_02_lld_output_def_marks_data_by_section_not_keyword | failing |
+| A34-IMPLIB-03 | `/` linker members and `//` long-name member sizes exclude their even padding (LLVM and GNU BFD include it: `\0` / `\n` inside the size) | wrong-output (bytes, low) | crates/bald-pe-implib-archive/src/lib.rs `write_named` | crates/bald-pe-implib-archive/tests/audit34_implib.rs::a34_implib_03_special_members_include_their_padding_like_llvm | failing |
+| A34-IMPLIB-04 | First linker member lists `<name>` before `__imp_<name>` for each short import (LLVM: `__imp_` first, the member's symbol order) | wrong-output (bytes, low) | crates/bald-pe-implib/src/lib.rs `push_short_import` | crates/bald-pe-implib/tests/audit34_implib.rs::a34_implib_04_first_linker_member_lists_imp_slot_before_thunk | fixed |

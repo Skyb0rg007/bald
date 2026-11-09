@@ -353,10 +353,12 @@ fn push_short_import(
     (machine, dll_name, symbol, hint, import_type): (u16, &[u8], &ExportSymbol, u16, u16),
     (name, name_type, export_name): (&[u8], u16, Option<&BStr>),
 ) -> Result<()> {
+    // `__imp_` first: a short import's symbol 0, as LLVM's archive writer
+    // lists it in the first linker member.
+    index_symbols.push((bstr::concat([b"__imp_".as_slice(), name]), members.len()));
     if import_type != IMPORT_TYPE_DATA {
         index_symbols.push((name.as_bytes().to_vec(), members.len()));
     }
-    index_symbols.push((bstr::concat([b"__imp_".as_slice(), name]), members.len()));
     members.push(short_import((machine, dll_name, symbol, hint, import_type), (name, name_type, export_name))?);
     Ok(())
 }
