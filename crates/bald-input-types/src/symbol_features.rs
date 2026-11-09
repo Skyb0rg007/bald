@@ -1,4 +1,4 @@
-//! Cached symbol-wide facts sharing one byte in each object record.
+//! Cached symbol-wide facts and backend provenance share one byte per object.
 #[derive(Clone, Copy, Default)]
 pub struct SymbolFeatures(u8);
 impl SymbolFeatures {
@@ -24,6 +24,12 @@ impl SymbolFeatures {
     #[inline]
     pub fn tls_symbols(self) -> Option<bool> {
         (self.0 & 8 != 0).then_some(self.0 & 16 != 0)
+    }
+    pub fn mark_lto_generated(&mut self) {
+        self.0 |= 32;
+    }
+    pub const fn lto_generated(self) -> bool {
+        self.0 & 32 != 0
     }
     #[inline]
     pub const fn has_ifunc(self) -> bool {

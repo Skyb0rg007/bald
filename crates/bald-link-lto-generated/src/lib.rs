@@ -63,6 +63,7 @@ pub fn integrate_generated<'link>(
         } else {
             parse_object(storage, name, data)?
         };
+        object.symbol_features.mark_lto_generated();
         if let Some((output, names)) = report {
             object.name = storage.retain(names.generated(output, object, index, objects.len())).as_str();
         }

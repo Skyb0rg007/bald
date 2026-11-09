@@ -13,6 +13,9 @@ fn mark_native_payload(object: &mut ObjectFile<'_>) {
 
 /// Rewriting native bytes must retain their original archive-reference boundary.
 pub fn preserve_native_payload(parsed: &mut ObjectFile<'_>, original: &ObjectFile<'_>) {
+    if original.symbol_features.lto_generated() {
+        parsed.symbol_features.mark_lto_generated();
+    }
     if original.gsym_meta.first().is_some_and(|meta| meta.flags & GsymMeta::NATIVE_PLUGIN_OBJECT != 0) {
         mark_native_payload(parsed);
     }

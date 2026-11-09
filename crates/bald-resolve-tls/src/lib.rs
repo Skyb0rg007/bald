@@ -6,7 +6,7 @@
 //! already reads; this module only runs when it found any, to confirm
 //! them and name the files involved.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_elf_types::{SHF_TLS, SHN_ABS, STT_NOTYPE, STT_TLS};
@@ -18,6 +18,7 @@ struct Mismatch {
     definition_is_tls: bool,
     reference: Option<(usize, bool)>,
     common: Option<usize>,
+    ignored_lto_reference: bool,
 }
 
 /// Append one diagnostic per global in `candidates` whose definition's TLS
@@ -64,7 +65,10 @@ pub fn diagnose_tls_mismatches(
             | Definition::DiscardedCommon { .. } => continue,
         };
         if tls_mismatch(global.tls, definition_is_tls) {
-            pending.insert(id.get(), Mismatch { definition_is_tls, reference: None, common: None });
+            pending.insert(
+                id.get(),
+                Mismatch { definition_is_tls, reference: None, common: None, ignored_lto_reference: false },
+            );
         }
     }
     if pending.is_empty() {
@@ -73,12 +77,28 @@ pub fn diagnose_tls_mismatches(
     // Error path only: find the first conflicting reference or definition (and a COMMON
     // definition's file) in command-line order.
     for (file_index, (file, slots)) in files.iter().zip(file_globals).enumerate() {
+        let mut used = None;
         let first = file.first_global.min(file.symbols.len());
         for (offset, (symbol, id)) in file.symbols[first..].iter().zip(slots.iter()).enumerate() {
             let Some(mismatch) = pending.get_mut(&id.get()) else {
                 continue;
             };
             if lld && symbol.sym_type() == STT_NOTYPE {
+                continue;
+            }
+            // GNU still has the IR definition when an earlier backend
+            // partition contributes a leftover, unused undefined table row.
+            if !lld
+                && mismatch.definition_is_tls
+                && symbol.is_undef()
+                && symbol.sym_type() == STT_NOTYPE
+                && file.symbol_features.lto_generated()
+                && matches!(globals[id.index()].def, Definition::Section(definition)
+                    if file_index < definition.file.index()
+                        && files[definition.file.index()].symbol_features.lto_generated())
+                && unused_reference(file, first + offset, &mut used)
+            {
+                mismatch.ignored_lto_reference = true;
                 continue;
             }
             let is_tls = symbol.sym_type() == STT_TLS
@@ -101,19 +121,19 @@ pub fn diagnose_tls_mismatches(
     for id in ids {
         let mismatch = &pending[&id];
         let global = &globals[id as usize];
-        let dynamic_reference = (lld && mismatch.reference.is_none())
+        let dynamic_reference = ((lld || mismatch.ignored_lto_reference) && mismatch.reference.is_none())
             .then(|| {
                 dsos.iter().find(|dso| {
                     dso.refs.iter().any(|reference| {
                         reference.kind != DsoRefKind::Needed
                             && reference.name == global.name
-                            && reference.sym_type != STT_NOTYPE
+                            && (!lld || reference.sym_type != STT_NOTYPE)
                             && (reference.sym_type == STT_TLS) != mismatch.definition_is_tls
                     })
                 })
             })
             .flatten();
-        if lld && mismatch.reference.is_none() && dynamic_reference.is_none() {
+        if (lld || mismatch.ignored_lto_reference) && mismatch.reference.is_none() && dynamic_reference.is_none() {
             continue;
         }
         let file_name = |index: Option<usize>| index.map_or("<unknown>", |index| files[index].name);
@@ -152,6 +172,20 @@ pub fn diagnose_tls_mismatches(
             format!("{name}: TLS {kind} in {reference} mismatches non-TLS definition in {definition}")
         });
     }
+}
+
+/// Error-path only: check all candidates against one per-file relocation set.
+fn unused_reference(file: FileRef<'_>, symbol: usize, used: &mut Option<Option<FxHashSet<u32>>>) -> bool {
+    used.get_or_insert_with(|| {
+        let mut symbols = FxHashSet::default();
+        for section in 0..file.sections.len() {
+            let Ok(relocations) = file.relas_for(section) else { return None };
+            symbols.extend(relocations.into_iter().map(|relocation| relocation.sym()));
+        }
+        Some(symbols)
+    })
+    .as_ref()
+    .is_some_and(|symbols| !symbols.contains(&(symbol as u32)))
 }
 
 /// GNU checks conflicting shared definitions even when the later one loses.
