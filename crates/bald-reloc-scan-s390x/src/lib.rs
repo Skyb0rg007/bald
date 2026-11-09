@@ -40,17 +40,21 @@ pub fn scan_file_s390x(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    scan_file(&mut S390x { pie }, &context.common, file_idx, obj, placements)
+    if context.common.no_copy_reloc && !context.common.lld {
+        scan_file(&mut S390x::<true> { pie }, &context.common, file_idx, obj, placements)
+    } else {
+        scan_file(&mut S390x::<false> { pie }, &context.common, file_idx, obj, placements)
+    }
 }
 
 /// Debug sections resolve to link-time values only; the writer refuses
 /// anything there but absolute and DTP-relative fields, so the scan leaves
 /// them alone.
-struct S390x {
+struct S390x<const NOCOPY: bool> {
     pie: bool,
 }
 
-impl RelocScan for S390x {
+impl<const NOCOPY: bool> RelocScan for S390x<NOCOPY> {
     type Class = u32;
     type Section<'a> = ();
 
@@ -79,9 +83,8 @@ impl RelocScan for S390x {
         match rtype {
             R_390_8 | R_390_12 | R_390_16 | R_390_20 | R_390_32 | R_390_64 | R_390_PC12DBL | R_390_PC16
             | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32 | R_390_PC32DBL | R_390_PC64
-                if !pic
-                    && s.cx.common.no_copy_reloc
-                    && !s.cx.common.lld
+                if NOCOPY
+                    && !pic
                     && let Some(global) = s.dso()
                     && bald_reloc_scan::nocopy_object_word(s.cx.common, global) =>
             {

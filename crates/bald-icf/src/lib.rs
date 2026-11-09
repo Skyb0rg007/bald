@@ -124,6 +124,7 @@ pub fn compute(
     let proof = policy
         .reuse
         .map(|_| bald_icf_reuse::Proof::new(&context, locations.order.len(), !locations.fingerprints.is_empty()));
+    let builtin_prefixes = policy.script.is_none() && policy.binding.lld && policy.keep_text_prefix;
     let mut candidates: Vec<Option<Cand>> = locations
         .order
         .par_iter()
@@ -132,26 +133,32 @@ pub fn compute(
             if let Some((session, proof)) = policy.reuse.zip(proof.as_ref())
                 && let Some(candidate) = proof.load(session, section, files)
             {
-                return candidate;
+                return candidate.map(|mut candidate| {
+                    if builtin_prefixes {
+                        let file = &files[section.file().index()];
+                        let name = file.section_name(&file.sections[section.section().index()]);
+                        candidate.seed = bald_icf_types::h(candidate.seed, builtin_output_group(name));
+                    }
+                    candidate
+                });
             }
             let fingerprint = locations.fingerprints.get(index).copied().unwrap_or(0);
-            let candidate = build_candidate(&context, section, fingerprint);
-            if let Some((session, proof)) = policy.reuse.zip(proof.as_ref()) {
-                proof.record(session, section, candidate.as_ref());
+            let candidate = build_candidate(&context, section, fingerprint, |candidate, name| {
+                if let Some((session, proof)) = policy.reuse.zip(proof.as_ref()) {
+                    proof.record(session, section, Some(candidate));
+                }
+                if builtin_prefixes {
+                    candidate.seed = bald_icf_types::h(candidate.seed, builtin_output_group(name));
+                }
+            });
+            if candidate.is_none()
+                && let Some((session, proof)) = policy.reuse.zip(proof.as_ref())
+            {
+                proof.record(session, section, None);
             }
             candidate
         })
         .collect();
-    // Built-in hot/cold outputs are known before refinement. Mix ownership
-    // after recording script-neutral reuse proofs and partition just once.
-    if policy.script.is_none() && policy.binding.lld && policy.keep_text_prefix {
-        let owners = output_owners(files, None, true, policy.prescan, (&locations.order, &locations.counts));
-        for (candidate, owner) in candidates.iter_mut().zip(owners) {
-            if let Some(candidate) = candidate {
-                candidate.seed = bald_icf_types::h(candidate.seed, owner);
-            }
-        }
-    }
     let mut classes = refine_classes_reusing(files, &fde_indexes, &candidates, arch, policy.reuse, &target_context);
     if policy.script.is_some() {
         separate_outputs(
@@ -198,6 +205,27 @@ pub fn compute(
         .filter(|&(i, &representative)| i != leader(representative))
         .map(|(i, &representative)| SectionFold::new(locations.order[i], locations.order[leader(representative)]))
         .collect())
+}
+
+/// Candidate eligibility limits names to these built-in output families.
+/// Keep their identity in one small ordinal, without hashing section names.
+#[inline(always)]
+fn builtin_output_group(name: &[u8]) -> u64 {
+    if let Some(suffix) = name.strip_prefix(b".text.") {
+        u64::from(bald_layout_bin_names::kept_text_group(suffix))
+    } else if name == b".text" {
+        0
+    } else if let Some(suffix) = name.strip_prefix(b".ltext.") {
+        8 + u64::from(bald_layout_bin_names::kept_text_group(suffix))
+    } else if name == b".ltext" {
+        8
+    } else if name.starts_with(b".rodata") {
+        16
+    } else if name.starts_with(b".lrodata") {
+        17
+    } else {
+        18 // .data.rel.ro
+    }
 }
 
 /// Folding substitutes one section's definitions for another's, so it

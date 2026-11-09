@@ -248,11 +248,15 @@ impl RelocScan for I386<'_> {
                         let global = &s.cx.common.resolution.globals[g.index()];
                         match global.def {
                             bald_resolve_types::Definition::Section(origin) => {
-                                let file = &self.0[origin.file.index()];
-                                file.sym_shndx(origin.sym.index()) != u32::from(bald_elf_types::SHN_ABS)
+                                // The scan flags already distinguish SHN_ABS from
+                                // section-relative definitions without reading the file.
+                                s.cx.global_flags[g.index()]
+                                    & (bald_reloc_scan::GF_BASE_REL | bald_reloc_scan::GF_DYNAMIC)
+                                    != 0
                                     && (!shared
                                         || global.visibility() != 3
-                                        || file.symbols[origin.sym.index()].sym_type() != bald_elf_types::STT_FUNC)
+                                        || self.0[origin.file.index()].symbols[origin.sym.index()].sym_type()
+                                            != bald_elf_types::STT_FUNC)
                             }
                             bald_resolve_types::Definition::Common { .. } => true,
                             bald_resolve_types::Definition::WeakUndef => !shared,

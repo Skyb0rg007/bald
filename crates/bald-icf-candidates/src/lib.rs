@@ -721,7 +721,12 @@ fn hash_cfi(
     Some(lsda)
 }
 
-pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId, fingerprint: u64) -> Option<Cand> {
+pub fn build_candidate(
+    context: &CandidateContext<'_>,
+    section: InputSectionId,
+    fingerprint: u64,
+    finish: impl FnOnce(&mut Cand, &[u8]),
+) -> Option<Cand> {
     let relocations = &context.relocations;
     let file = section.file();
     let input = section.section();
@@ -766,5 +771,7 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId, 
     for target in targets.iter() {
         seed = h(seed, target.seed(relocations.target_context));
     }
-    Some(Cand { section, lsda, fdes, seed, targets: targets.into_vec() })
+    let mut candidate = Cand { section, lsda, fdes, seed, targets: targets.into_vec() };
+    finish(&mut candidate, name);
+    Some(candidate)
 }

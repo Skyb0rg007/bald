@@ -29,9 +29,19 @@ pub fn refine_classes_reusing(
     } else {
         bald_icf_partition::partition(candidates.len(), hash, equal)
     };
+    let dependencies = |i: usize| {
+        candidates[i].iter().flat_map(|c| c.targets.iter()).filter_map(|t| t.candidate().map(|(id, _)| id.index()))
+    };
+    // Initial equality already verifies code, CFI/LSDA and every static
+    // target exactly. Without candidate edges, none of those answers can
+    // change as classes split, so refinement would repeat the same proof.
+    // Retained sessions still run their normal component reporting path.
+    if reuse.is_none() && !(0..candidates.len()).any(|i| dependencies(i).next().is_some()) {
+        return initial;
+    }
     bald_icf_partition::retained::refine(
         initial,
-        |i| candidates[i].iter().flat_map(|c| c.targets.iter()).filter_map(|t| t.candidate().map(|(id, _)| id.index())),
+        dependencies,
         |i, classes| {
             candidates[i].iter().flat_map(|c| c.targets.iter()).fold(classes[i] as u64, |hash, target| {
                 target.candidate().map_or(hash, |(id, _)| h(hash, classes[id.index()] as u64))
