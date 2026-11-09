@@ -217,3 +217,34 @@ fn a34_arm32_04_gnu_provide_hidden_bounds_are_local() {
         assert_eq!(entry, ("LOCAL".to_owned(), "DEFAULT".to_owned()), "{name}");
     }
 }
+
+/// Severity: wrong-output (low: `--emit-relocs` records lose their symbol).
+/// Reference: GNU ld 2.44 (and LLD 23) keep a strong undefined symbol that
+/// `--warn-unresolved-symbols`, `--unresolved-symbols=ignore-*` or
+/// `--noinhibit-exec` let through in `.symtab` (`GLOBAL UND`) when
+/// `--emit-relocs` records name it, and those records keep its index.
+/// (Without `--emit-relocs` GNU ld leaves it out of a static `.symtab`, as
+/// bald does.)
+/// Repro: `bl undef_f; .word undef_d`, `ld --emit-relocs
+/// --unresolved-symbols=ignore-all a.o`: GNU `R_ARM_CALL undef_f`,
+/// `R_ARM_ABS32 undef_d`; bald writes both against symbol 0 and drops the
+/// names (GNU mode only; x86-64 likewise).
+/// Offender: crates/bald-layout-assign-values/src/lib.rs `resolve_general`
+/// (`Definition::WeakUndef` arm: a strong-referenced name is dropped from a
+/// GNU-mode `.symtab` unless a dynamic relocation needs it; emitted
+/// relocations are not considered).
+#[test]
+fn a34_arm32_05_emit_relocs_keep_allowed_undefined_symbols() {
+    let dir = scratch("emit-undef");
+    assemble(&dir, "a", " .text\n .globl _start\n_start: bl undef_f\n .word undef_d\n");
+    for option in ["--unresolved-symbols=ignore-all", "--warn-unresolved-symbols"] {
+        linked_as(&dir, "ld", &["--emit-relocs", option, "a.o", "-o", "a.out"]);
+        let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("a.out"));
+        for name in ["undef_f", "undef_d"] {
+            assert!(
+                relocs.lines().any(|line| line.contains("R_ARM_") && line.trim_end().ends_with(name)),
+                "{option}: no emitted relocation names {name}:\n{relocs}"
+            );
+        }
+    }
+}
