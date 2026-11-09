@@ -29,7 +29,11 @@ fn image_base(text: &str, state: &State<'_>) -> Result<u64> {
         parse_section_address(text, false).map_err(|_| anyhow::anyhow!("invalid address for --image-base"))
     }
 }
-pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, state: State<'_>) -> Result<bool> {
+pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
+    arg: &str,
+    argv: &mut I,
+    mut state: State<'_>,
+) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         "-soname" | "-h" | "--soname" => state.common.soname = Some(next(arg)?.to_string()),
@@ -45,23 +49,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         // not there yet) is an rpath. That is ld's own rule, decided by
         // one stat.
         // ld.lld's -R is always an rpath.
-        "-R" => {
-            let v = next(arg)?.to_string();
-            let root = state.common.chroot.as_deref();
-            if !state.common.lld && bald_args_script::r_is_just_symbols(root, &v, &mut state.common.aux_hash) {
-                state.elf_link.just_symbols.push(v);
-                state.elf_link.just_symbol_positions.push(state.input_position);
-            } else {
-                state.common.rpath.push(v);
-            }
-        }
-        "--just-symbols" => {
-            state.elf_link.just_symbols.push(next(arg)?.to_string());
-            state.elf_link.just_symbol_positions.push(state.input_position);
+        // GNU's `--just-symbols` is the same option code as `-R`, so a
+        // directory operand is an rpath there too.
+        "-R" | "--just-symbols" => {
+            let rpath = state.common.lld && arg == "-R";
+            just_symbols_or_rpath(next(arg)?.to_string(), rpath, &mut state)
         }
         s if s.starts_with("--just-symbols=") => {
-            state.elf_link.just_symbols.push(s["--just-symbols=".len()..].to_string());
-            state.elf_link.just_symbol_positions.push(state.input_position);
+            just_symbols_or_rpath(s["--just-symbols=".len()..].to_string(), false, &mut state)
         }
         "--version-script" => load_version_script(
             &mut state.common.aux_files,
@@ -250,4 +245,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// GNU's stat rule for `-R`/`--just-symbols`: an existing file is read for
+/// its symbols, anything else is an rpath. ld.lld's `-R` is always an rpath.
+fn just_symbols_or_rpath(v: String, rpath: bool, state: &mut State<'_>) {
+    let root = state.common.chroot.as_deref();
+    if rpath || !state.common.lld && !bald_args_script::r_is_just_symbols(root, &v, &mut state.common.aux_hash) {
+        state.common.rpath.push(v);
+    } else {
+        state.elf_link.just_symbols.push(v);
+        state.elf_link.just_symbol_positions.push(state.input_position);
+    }
 }

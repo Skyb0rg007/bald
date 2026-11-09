@@ -350,6 +350,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
     let hints = (naming.lld && script.is_none() && !naming.relocatable && obj.place_hints.len() == obj.sections.len())
         .then_some(obj.place_hints)
         .filter(|_| storage.section_hinter().is_some_and(|(keep, _)| *keep == naming.keep_text_prefix));
+    let walk = Walk { storage, strip_debug, naming, script, fragment };
     let unhinted = |shndx: usize| hints.is_none_or(|hints| hints.get(shndx).is_none_or(|&hint| hint == 0));
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         // The parse touched these headers and names long ago: fetch the
@@ -411,75 +412,22 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             }
             continue;
         }
-        if excluded_final_metadata(obj, shndx, naming.lld)?
-            || bald_elf_section_contracts::discard_build_id(obj, shndx, false)
-        {
-            continue;
-        }
-        let Some(in_name) =
-            classified_name(storage, obj, shndx, strip_debug, &mut stack_exec, (naming, script), &mut warning_secs)?
-        else {
-            continue;
-        };
-        if naming.discarded(obj, in_name) {
-            continue;
-        }
-        // Where a script sends this section, asked once. `/DISCARD/`
-        // outranks every special case below it, and a section a spec claims
-        // is placed whole rather than merge-deduplicated (see the serial
-        // walk for why).
-        let placed = script_placement::<COMMON>(script, obj, shndx, in_name)?;
-        if placed == Some(Place::Discard) {
-            continue;
-        }
-        let ordered = placed
-            .is_none()
-            .then(|| bald_layout_input_placement::ordering_fragment_name(fragment, obj, in_name, shdr.sh_flags))
-            .flatten();
-        let claimed = ordered.is_some() || matches!(placed, Some(bald_script_sections::Place::Into { .. }));
-        // Under a replacing script, an orphan keeps its own name, which the
-        // merge pipeline's built-in names would not: it is placed whole, as
-        // the sections the script names are.
-        let class = if !claimed
-            && naming.merge_sections
-            && !naming.replacing_script
-            && shdr.sh_flags & SHF_MERGE != 0
-            && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
-        {
-            PreSec::Merge
-        } else if is_gnu_property_section(in_name) {
-            PreSec::Property
-        } else if is_riscv_attributes_section(in_name, obj.e_machine) {
-            PreSec::RiscvAttrs
-        } else if is_eh_frame_section(in_name) {
-            PreSec::EhFrame
-        } else {
-            let (oname, rank) = match placed {
-                Some(bald_script_sections::Place::Into { name, rank, .. }) => {
-                    (retain_script_name(storage, &mut script_names, name), ContribRank::named(rank)?)
+        let class = match walk.decide::<COMMON>(obj, shndx, &mut stack_exec, &mut script_names, &mut warning_secs)? {
+            Decision::Skip => continue,
+            Decision::Merge => PreSec::Merge,
+            Decision::Property => PreSec::Property,
+            Decision::RiscvAttrs => PreSec::RiscvAttrs,
+            Decision::EhFrame => PreSec::EhFrame,
+            Decision::Place { name: oname, rank, priority } => {
+                if priority {
+                    priority_secs.push(SectionId::from_usize_unchecked(shndx));
                 }
-                _ if ordered.is_some() => {
-                    (retain_script_name(storage, &mut script_names, ordered.unwrap()), ContribRank::ORPHAN)
+                if shdr.sh_flags & SHF_LINK_ORDER != 0 {
+                    link_order_secs.push(SectionId::from_usize_unchecked(shndx));
                 }
-                _ => (
-                    scripted_orphan_name(obj, in_name, shdr, naming),
-                    gnu_text::rank(script.is_none(), naming.lld, in_name)?,
-                ),
-            };
-            // Replacing scripts own priority ordering. INSERT augmentation
-            // leaves unclaimed arrays under the built-in description.
-            if script.is_none_or(|script| !script.owns_addresses())
-                && placed.is_none()
-                && (matches!(oname, b".init_array" | b".fini_array")
-                    || naming.lld && matches!(oname, b".ctors" | b".dtors"))
-            {
-                priority_secs.push(SectionId::from_usize_unchecked(shndx));
+                let ni = oname_lookup.intern(&mut onames, oname, rank);
+                PreSec::Place(if ni >= PLACE_OVERFLOW as usize { PLACE_OVERFLOW } else { ni as u8 })
             }
-            if shdr.sh_flags & SHF_LINK_ORDER != 0 {
-                link_order_secs.push(SectionId::from_usize_unchecked(shndx));
-            }
-            let ni = oname_lookup.intern(&mut onames, oname, rank);
-            PreSec::Place(if ni >= PLACE_OVERFLOW as usize { PLACE_OVERFLOW } else { ni as u8 })
         };
         active_buf.push(&mut active_n, shndx, class);
     }
@@ -498,6 +446,111 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         ActiveBuffer::Wide(buf) => ActiveSet::Wide(unsafe { assume_init_prefix(buf, active_n) }),
     };
     Ok(PreFile { active, stack_exec, names, priority_secs, link_order_secs, warning_secs, naming, contracts })
+}
+
+/// The pre-pass's and serial walk's verdict on a named COMDAT survivor.
+enum Decision<'link> {
+    Skip,
+    Merge,
+    Property,
+    RiscvAttrs,
+    EhFrame,
+    /// Placed whole under `name` at `rank`; `priority` sorts by init priority.
+    Place {
+        name: &'link [u8],
+        rank: ContribRank,
+        priority: bool,
+    },
+}
+
+/// The inputs fixed for one file's walk.
+#[derive(Clone, Copy)]
+struct Walk<'script, 'link> {
+    storage: &'link LinkStorage,
+    strip_debug: DebugOutput,
+    naming: OrphanNaming,
+    script: Option<&'script bald_script_sections::Sections>,
+    fragment: Option<&'script bald_script_sections::Sections>,
+}
+
+impl<'script, 'link> Walk<'script, 'link> {
+    #[inline(always)]
+    fn decide<const COMMON: bool>(
+        self,
+        obj: &ObjectFile<'link>,
+        shndx: usize,
+        stack_exec: &mut bool,
+        script_names: &mut Vec<(&'script [u8], &'link [u8])>,
+        warning_secs: &mut Vec<(SectionId, LinkWarning<'link>)>,
+    ) -> Result<Decision<'link>> {
+        let Walk { storage, strip_debug, naming, script, fragment } = self;
+        let shdr = &obj.sections[shndx];
+        if excluded_final_metadata(obj, shndx, naming.lld)?
+            || bald_elf_section_contracts::discard_build_id(obj, shndx, false)
+        {
+            return Ok(Decision::Skip);
+        }
+        let Some(in_name) =
+            classified_name(storage, obj, shndx, strip_debug, stack_exec, (naming, script), warning_secs)?
+        else {
+            return Ok(Decision::Skip);
+        };
+        if naming.discarded(obj, in_name) {
+            return Ok(Decision::Skip);
+        }
+        // Where a script sends this section, asked once. `/DISCARD/`
+        // outranks every special case below it, and a section a spec claims
+        // is placed whole rather than merge-deduplicated (see the serial
+        // walk for why).
+        let placed = script_placement::<COMMON>(script, obj, shndx, in_name)?;
+        if placed == Some(Place::Discard) {
+            return Ok(Decision::Skip);
+        }
+        let ordered = placed
+            .is_none()
+            .then(|| bald_layout_input_placement::ordering_fragment_name(fragment, obj, in_name, shdr.sh_flags))
+            .flatten();
+        let claimed = ordered.is_some() || matches!(placed, Some(bald_script_sections::Place::Into { .. }));
+        // Under a replacing script, an orphan keeps its own name, which the
+        // merge pipeline's built-in names would not: it is placed whole, as
+        // the sections the script names are.
+        Ok(
+            if !claimed
+                && naming.merge_sections
+                && !naming.replacing_script
+                && shdr.sh_flags & SHF_MERGE != 0
+                && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
+            {
+                Decision::Merge
+            } else if is_gnu_property_section(in_name) {
+                Decision::Property
+            } else if is_riscv_attributes_section(in_name, obj.e_machine) {
+                Decision::RiscvAttrs
+            } else if is_eh_frame_section(in_name) {
+                Decision::EhFrame
+            } else {
+                let (oname, rank) = match placed {
+                    Some(bald_script_sections::Place::Into { name, rank, .. }) => {
+                        (retain_script_name(storage, script_names, name), ContribRank::named(rank)?)
+                    }
+                    _ if ordered.is_some() => {
+                        (retain_script_name(storage, script_names, ordered.unwrap()), ContribRank::ORPHAN)
+                    }
+                    _ => (
+                        scripted_orphan_name(obj, in_name, shdr, naming),
+                        gnu_text::rank(script.is_none(), naming.lld, in_name)?,
+                    ),
+                };
+                // Replacing scripts own priority ordering. INSERT augmentation
+                // leaves unclaimed arrays under the built-in description.
+                let priority = script.is_none_or(|script| !script.owns_addresses())
+                    && placed.is_none()
+                    && (matches!(oname, b".init_array" | b".fini_array")
+                        || naming.lld && matches!(oname, b".ctors" | b".dtors"));
+                Decision::Place { name: oname, rank, priority }
+            },
+        )
+    }
 }
 
 /// Whether the full classification decides `hinted`'s section as its hint.
@@ -769,6 +822,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
     let mut link_order_secs: Vec<SectionId> = Vec::new();
     let mut warning_secs: Vec<(SectionId, LinkWarning<'link>)> = Vec::new();
     let mut chunk_lookup = ChunkLookup::new(naming.lld, script.is_none());
+    let walk = Walk { storage, strip_debug, naming, script, fragment };
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         if !obj.sec_class[shndx].named() || bald_elf_section_contracts::empty_arm_exidx(obj, shndx) {
             continue;
@@ -779,75 +833,35 @@ fn classify_file_impl<'link, const COMMON: bool>(
             }
             continue;
         }
-        if excluded_final_metadata(obj, shndx, naming.lld)?
-            || bald_elf_section_contracts::discard_build_id(obj, shndx, false)
-        {
-            continue;
-        }
-        let Some(in_name) =
-            classified_name(storage, obj, shndx, strip_debug, &mut fb.stack_exec, (naming, script), &mut warning_secs)?
-        else {
-            continue;
-        };
-        if naming.discarded(obj, in_name) {
-            continue;
-        }
-        // Where a script sends this section (see `prepass_file`).
-        let placed = script_placement::<COMMON>(script, obj, shndx, in_name)?;
-        if placed == Some(Place::Discard) {
-            continue;
-        }
-        let ordered = placed
-            .is_none()
-            .then(|| bald_layout_input_placement::ordering_fragment_name(fragment, obj, in_name, shdr.sh_flags))
-            .flatten();
-        let claimed = ordered.is_some() || matches!(placed, Some(bald_script_sections::Place::Into { .. }));
-        if !claimed
-            && naming.merge_sections
-            && !naming.replacing_script
-            && shdr.sh_flags & SHF_MERGE != 0
-            && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
-        {
-            classes[shndx] = PackedClass::new(SecClass::Merge);
-            merge_buf[merge_n] = SectionId::from_usize_unchecked(shndx);
-            merge_n += 1;
-            continue;
-        }
-        if is_gnu_property_section(in_name) {
-            classes[shndx] = PackedClass::new(SecClass::Property);
-            special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
-            special_n += 1;
-            continue;
-        }
-        if is_riscv_attributes_section(in_name, obj.e_machine) {
-            classes[shndx] = PackedClass::new(SecClass::RiscvAttrs);
-            special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
-            special_n += 1;
-            continue;
-        }
-        if is_eh_frame_section(in_name) {
-            classes[shndx] = PackedClass::new(SecClass::EhFrame);
-            fb.has_eh_frame = true;
-            continue;
-        }
-        let (name, rank) = match placed {
-            Some(bald_script_sections::Place::Into { name, rank, .. }) => {
-                (retain_script_name(storage, &mut script_names, name), ContribRank::named(rank)?)
+        let decision = walk.decide::<COMMON>(obj, shndx, &mut fb.stack_exec, &mut script_names, &mut warning_secs)?;
+        let (name, rank) = match decision {
+            Decision::Skip => continue,
+            Decision::Merge => {
+                classes[shndx] = PackedClass::new(SecClass::Merge);
+                merge_buf[merge_n] = SectionId::from_usize_unchecked(shndx);
+                merge_n += 1;
+                continue;
             }
-            _ if ordered.is_some() => {
-                (retain_script_name(storage, &mut script_names, ordered.unwrap()), ContribRank::ORPHAN)
+            Decision::Property | Decision::RiscvAttrs => {
+                let class =
+                    if matches!(decision, Decision::Property) { SecClass::Property } else { SecClass::RiscvAttrs };
+                classes[shndx] = PackedClass::new(class);
+                special_buf[special_n] = SectionId::from_usize_unchecked(shndx);
+                special_n += 1;
+                continue;
             }
-            _ => (
-                scripted_orphan_name(obj, in_name, shdr, naming),
-                gnu_text::rank(script.is_none(), naming.lld, in_name)?,
-            ),
+            Decision::EhFrame => {
+                classes[shndx] = PackedClass::new(SecClass::EhFrame);
+                fb.has_eh_frame = true;
+                continue;
+            }
+            Decision::Place { name, rank, priority } => {
+                if priority {
+                    priority_secs.push(SectionId::from_usize_unchecked(shndx));
+                }
+                (name, rank)
+            }
         };
-        if script.is_none_or(|script| !script.owns_addresses())
-            && placed.is_none()
-            && (matches!(name, b".init_array" | b".fini_array") || naming.lld && matches!(name, b".ctors" | b".dtors"))
-        {
-            priority_secs.push(SectionId::from_usize_unchecked(shndx));
-        }
         if shdr.sh_flags & SHF_LINK_ORDER != 0 {
             link_order_secs.push(SectionId::from_usize_unchecked(shndx));
         }

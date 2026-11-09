@@ -81,16 +81,13 @@ fn a34_lldlinkopts_01_lld_link_writes_lld_dos_program() {
 /// Severity: wrong-output (code layout). Under `/guard:cf` LLD raises to 16
 /// bytes only the alignment of the chunks that hold an address-taken
 /// function (`Writer::createGuardCFTables`: "Ensure sections referenced in
-/// the gfid table are 16-byte aligned"), and import thunks keep their
-/// 6-byte size. Repro: a `/guard:cf`-compiled object (`@feat.00` 0x800)
-/// whose `.text`, `.text$b` (`q`, listed in `.gfids$y`) and `.text$c` (local
-/// `r`) are all byte aligned, `lld-link t2.obj /guard:cf /opt:noref` ->
-/// LLD 23: `q` at 0x10, `r` at 0x11, `.text` VirtualSize 0x12; bald aligns
-/// every executable input to 16 (`r` at 0x20, size 0x21; with an import
-/// thunk, `.text` also ends padded to 16). Offender:
-/// crates/bald-pe-section-placement/src/lib.rs `place` (`guard_cf &&
-/// IMAGE_SCN_MEM_EXECUTE` -> 16) and bald-pe-write-prepare `prepare_timed`
-/// (`thunk_size = 16`).
+/// the gfid table are 16-byte aligned"). Repro: a `/guard:cf`-compiled
+/// object (`@feat.00` 0x800) whose `.text`, `.text$b` (`q`, listed in
+/// `.gfids$y`) and `.text$c` (local `r`) are all byte aligned, `lld-link
+/// t2.obj /guard:cf /opt:noref` -> LLD 23: `q` at 0x10, `r` at 0x11, `.text`
+/// VirtualSize 0x12; bald aligns every executable input to 16 (`r` at 0x20,
+/// size 0x21). Offender: crates/bald-pe-section-placement/src/lib.rs `place`
+/// (`guard_cf && IMAGE_SCN_MEM_EXECUTE` -> 16).
 #[test]
 fn a34_lldlinkopts_02_guard_cf_aligns_only_address_taken_chunks() {
     if !tools() {
@@ -304,4 +301,69 @@ fn a34_lldlinkopts_08_export_dll_name_follows_the_directory() {
     let (edata, _) = pe_data_directory(&image, 0);
     let directory = bald_test_support_pe::pe::read_at_rva(&image, u64::from(edata), 40);
     assert_eq!(read_u32(&directory, 12), edata + 40, "Name RVA");
+}
+
+/// Severity: wrong-output (code layout). LLD gives each import thunk its
+/// machine's alignment: `ImportThunkChunkX64` 16 ("all branch targets should
+/// be 16-byte aligned. MSVC linker does this too"), ARM64 4, x86 1 (LLD 18
+/// and 23 agree). Repro: `call kf1; call kf2; ret` against an import library
+/// for kf1/kf2, `lld-link a.obj k.lib` -> LLD 23 x64 thunks at 0x10 and 0x20
+/// (`.text` 0x26), ARM64 at 0xc/0x18 (0x24), i386 at 0xb/0x11 (0x17); bald
+/// packs x64 thunks 6 bytes apart (0x10/0x16, 0x1c) and starts the ARM64 and
+/// i386 blocks 16-aligned (0x28, 0x1c); under `/guard:cf` the last x64 thunk
+/// is padded to 16 (`.text` 0x50 vs 0x46). Offender:
+/// crates/bald-pe-write-prepare/src/synthetics.rs (thunk block `alignment`)
+/// and lib.rs `prepare_timed` (`thunk_size`).
+#[test]
+fn a34_lldlinkopts_11_import_thunks_take_lld_alignment() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    std::fs::write(t.path("k.def"), "LIBRARY k.dll\nEXPORTS\n  kf1\n  kf2\n").unwrap();
+    let cases = [
+        ("x64", "x86_64-pc-windows-msvc", "mainCRTStartup", "call kf1\ncall kf2\nret", 0x26),
+        ("arm64", "aarch64-pc-windows-msvc", "mainCRTStartup", "bl kf1\nbl kf2\nret", 0x24),
+        ("x86", "i686-pc-windows-msvc", "_mainCRTStartup", "call _kf1\ncall _kf2\nret", 0x17),
+    ];
+    for (machine, triple, entry, body, size) in cases {
+        let lib = t.path(&format!("k_{machine}.lib"));
+        let status = std::process::Command::new("llvm-lib")
+            .arg(format!("/def:{}", t.path("k.def").display()))
+            .arg(format!("/machine:{machine}"))
+            .arg(format!("/out:{}", lib.display()))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let object = t.assemble(machine, triple, &format!(".text\n.globl {entry}\n{entry}:\n{body}\n"));
+        let image = link(&t, &format!("{machine}.exe"), &[&object, &lib], &["/safeseh:no"]);
+        assert_eq!(section_extent(&image, b".text").1, size, "{machine} .text VirtualSize");
+    }
+}
+
+/// Severity: wrong-output (string table layout). When lld-link writes a
+/// COFF symbol table (`/debug:dwarf`, MinGW), `Writer::createSymbolAndStringTable`
+/// adds the long output-section names to the string table first and the
+/// symbol names after them (LLD 18 and 23). Repro: an object with a
+/// `.debug_xyzzy` section and `mainCRTStartup`, `lld-link a.obj
+/// /debug:dwarf` -> LLD 23 string table `.debug_xyzzy\0mainCRTStartup\0`,
+/// section name `/4`; bald writes the symbol first (`/19`). Offender: the
+/// PE COFF symbol/string table writer (bald-pe-write-image).
+#[test]
+fn a34_lldlinkopts_12_section_names_lead_the_string_table() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object =
+        x64(&t, "st", ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.section .debug_xyzzy,\"dr\"\n.byte 2\n");
+    let image = std::fs::read(link(&t, "st.exe", &[&object], &["/debug:dwarf"])).unwrap();
+    let coff = read_u32(&image, 0x3c) as usize + 4;
+    let count = u16::from_le_bytes([image[coff + 2], image[coff + 3]]) as usize;
+    let optional = u16::from_le_bytes([image[coff + 16], image[coff + 17]]) as usize;
+    let names: Vec<&[u8]> = (0..count).map(|index| &image[coff + 20 + optional + index * 40..][..8]).collect();
+    assert!(
+        names.contains(&b"/4\0\0\0\0\0\0".as_slice()),
+        "`.debug_xyzzy` is the string table's first entry: {names:?}"
+    );
 }
