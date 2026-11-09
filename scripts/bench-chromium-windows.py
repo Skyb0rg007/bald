@@ -106,7 +106,7 @@ def run_probes(repo: Path, evidence: Path, build: Path, arms: list[str], logs: P
     allowed = {"bald", "rad", "rad-large-pages", "lld"}
     if not set(arms) <= allowed:
         raise ValueError("Unknown validation arm")
-    probes = repo / "scripts" / "results" / "windows-2026-09-05"
+    probes = repo / "scripts" / "windows-probes"
     arguments = "@(" + ",".join(f"'{arm}'" for arm in arms) + ")"
     for script in ("chromium-runtime-system-probe.ps1", "chromium-debug-probe.ps1"):
         path = str(probes / script).replace("'", "''")

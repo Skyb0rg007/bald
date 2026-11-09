@@ -31,14 +31,14 @@ def main():
     probe = work / 'probe'
     (probe / 'src').mkdir(parents=True, exist_ok=True)
     (probe / 'Cargo.toml').write_text('[package]\nname="temporal-repair-probe"\nversion="0.0.0"\nedition="2024"\n[dependencies]\nbald-temporal-profile={path=' + json.dumps(str(ROOT / 'crates/bald-temporal-profile')) + '}\n')
-    (probe / 'src/main.rs').write_bytes((ROOT / 'scripts/results/correctness-temporal-numbers-2026-10-25/probe.rs').read_bytes())
+    (probe / 'src/main.rs').write_bytes((ROOT / 'scripts/fixtures/temporal-profiles/probe.rs').read_bytes())
     checked(['cargo', 'build', '--release', '--offline', '--manifest-path', probe / 'Cargo.toml'])
     binary = probe / 'target/release/temporal-repair-probe'
     lld = reference_lld('ld.lld')
     profiles = []
     reports = ['numbers', 'filtering', 'blocks']
     for report in reports:
-        evidence = json.loads((ROOT / f'scripts/results/correctness-temporal-{report}-2026-10-25/evidence.json').read_text())
+        evidence = json.loads((ROOT / f'scripts/fixtures/temporal-profiles/{report}.json').read_text())
         for i, row in enumerate(evidence['cases']):
             data = bytes.fromhex(row['profile_hex']) if 'profile_hex' in row else row['profile'].encode()
             profiles.append((f'{report}-{i}', data))

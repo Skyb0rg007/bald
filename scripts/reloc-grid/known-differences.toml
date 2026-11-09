@@ -2809,7 +2809,7 @@ out = "nopie"
 sym = ["dso_d", "dso_if"]
 shape_diff = '^\+COPY:S@data -SYM:S@data$|^\+CANON_PLT:S \+JUMP_SLOT:S@got -SYM:S@data$'
 reason = "The non-PIE scanner intentionally chooses COPY/canonical PLT for a direct PC64 reference, while the reference may use a symbolic PC64. The repaired writer now stores S+A-P; both forms run correctly. Z2-s390x-4 still catches runtime regressions."
-ref = "scripts/results/correctness-z2-2026-10-23/README.md; repros/Z2-s390x-4-nopie-pc64-import.sh"
+ref = "repros/Z2-s390x-4-nopie-pc64-import.sh"
 
 [[rule]]
 id = "H-m68k-narrow-import-low-address"

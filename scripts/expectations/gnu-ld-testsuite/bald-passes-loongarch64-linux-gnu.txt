@@ -1,0 +1,448 @@
+ld-checks	check sections 1
+ld-checks	check sections 2
+ld-discard	ld-discard/extern
+ld-discard	ld-discard/start
+ld-discard	ld-discard/zero-range
+ld-discard	ld-discard/zero-rel
+ld-dynamic	--export-dynamic-symbol foo archive
+ld-dynamic	--export-dynamic-symbol-list foo archive
+ld-dynamic	-u --export-dynamic-symbol "f*" archive
+ld-dynamic	-u --export-dynamic-symbol foo archive
+ld-dynamic	-u --export-dynamic-symbol-list foo bar archive
+ld-dynamic	-u --export-dynamic-symbol-list fstar archive
+ld-dynamic	Build libpr25910.a
+ld-elf	--interleave test byte 0
+ld-elf	--interleave test byte 4
+ld-elf	--rosegment (pr30907-2) (has at least one RX, one R and one RW segments)
+ld-elf	--set-section-flags test 1 (sections)
+ld-elf	-Bsymbolic-functions
+ld-elf	Build eh-group1.o
+ld-elf	Build libretain5.a
+ld-elf	Build libretain6.a
+ld-elf	Build pr14170a.o
+ld-elf	Build pr17068.so
+ld-elf	Build pr17068a.a
+ld-elf	Build pr17068b.a
+ld-elf	Build pr20995-2.so
+ld-elf	Build pr20995.so
+ld-elf	Build pr22150
+ld-elf	Build pr22150.so
+ld-elf	Build pr22374 shared library
+ld-elf	Build pr22471
+ld-elf	Build pr22471a.so
+ld-elf	Build pr22471b.so
+ld-elf	Build pr22649-1.so
+ld-elf	Build pr22649-2a.so
+ld-elf	Build pr22649-2b.so
+ld-elf	Build shared library for broken linker script test
+ld-elf	Build shared library for pr14170
+ld-elf	Build symbol3.a
+ld-elf	Build symbol3w.a
+ld-elf	Common symbol override test
+ld-elf	Common symbol override test (auxiliary shared object build)
+ld-elf	Common symbol override test 3a
+ld-elf	Common symbol override test 3b
+ld-elf	Ensure that the RWX warning can be suppressed
+ld-elf	Generate undefweak-1.a
+ld-elf	Generate undefweak-1.o
+ld-elf	Guess the target size from eh-group1size.o
+ld-elf	Link eh-group.o to eh-group
+ld-elf	Linkonce sections with assembler generated notes
+ld-elf	PR ld/14170
+ld-elf	PR ld/20828 dynamic symbols with section GC (auxiliary shared library)
+ld-elf	PR ld/20828 dynamic symbols with section GC (plain)
+ld-elf	PR ld/20828 dynamic symbols with section GC (version script)
+ld-elf	PR ld/21233 dynamic symbols with section GC (auxiliary shared library)
+ld-elf	PR ld/21703
+ld-elf	PR ld/22269
+ld-elf	PR ld/29072 (ignore absent .note.GNU-stack)
+ld-elf	PR ld/29072 (suppress warnings about executable stack)
+ld-elf	PR ld/29072 (warn about an executable .note.GNU-stack)
+ld-elf	PROVIDE_HIDDEN test (auxiliary shared object)
+ld-elf	SHF_GNU_RETAIN 1a
+ld-elf	SHF_GNU_RETAIN 1b
+ld-elf	SHF_GNU_RETAIN 3 (keep sections referenced by retained sections)
+ld-elf	SHF_GNU_RETAIN 4 (keep orphaned sections when not discarding)
+ld-elf	SHF_GNU_RETAIN 5 (don't pull SHF_GNU_RETAIN section out of lib)
+ld-elf	SHF_GNU_RETAIN 6a (pull section out of lib required by SHF_GNU_RETAIN section)
+ld-elf	SHF_GNU_RETAIN 6b (pull section out of lib required by SHF_GNU_RETAIN section)
+ld-elf	SHF_GNU_RETAIN 7b
+ld-elf	Symbol export class test (auxiliary shared object)
+ld-elf	Symbol export class test (initial static object)
+ld-elf	Weak symbols in dynamic objects 1 (main test)
+ld-elf	Weak symbols in dynamic objects 1 (support)
+ld-elf	__patchable_function_entries section 2
+ld-elf	__patchable_function_entries section 3
+ld-elf	__patchable_function_entries section 5
+ld-elf	assignment of ELF sections to segments (adjacent pages)
+ld-elf	assignment of ELF sections to segments (disjoint pages)
+ld-elf	assignment of ELF sections to segments (same page)
+ld-elf	changelma (pr20659)
+ld-elf	ld don't exclude symbols from archive - --exclude-libs foo:bar
+ld-elf	ld exclude symbols from archive - --exclude-libs ALL
+ld-elf	ld exclude symbols from archive - --exclude-libs foo,libexclude.a
+ld-elf	ld exclude symbols from archive - --exclude-libs foo:libexclude.a
+ld-elf	ld exclude symbols from archive - --exclude-libs libexclude
+ld-elf	ld exclude symbols from archive - --exclude-libs libexclude.a
+ld-elf	ld export symbols from archive
+ld-elf	ld link shared library
+ld-elf	ld link shared library with --exclude-libs
+ld-elf	ld-elf/comm-data4
+ld-elf	ld-elf/comm-data5
+ld-elf	ld-elf/commonpage1
+ld-elf	ld-elf/compress1a
+ld-elf	ld-elf/compress1b
+ld-elf	ld-elf/compress1c
+ld-elf	ld-elf/compressed1a
+ld-elf	ld-elf/compressed1b
+ld-elf	ld-elf/compressed1c
+ld-elf	ld-elf/dt-relr-1a
+ld-elf	ld-elf/dt-relr-1b
+ld-elf	ld-elf/dt-relr-1c
+ld-elf	ld-elf/dt-relr-2a
+ld-elf	ld-elf/dt-relr-2b
+ld-elf	ld-elf/dt-relr-2d
+ld-elf	ld-elf/dt-relr-2f
+ld-elf	ld-elf/dt-relr-2g
+ld-elf	ld-elf/dt-relr-2h
+ld-elf	ld-elf/dt-relr-2i
+ld-elf	ld-elf/dt-relr-3a
+ld-elf	ld-elf/dt-relr-3b
+ld-elf	ld-elf/dynamic1
+ld-elf	ld-elf/dynsym1
+ld-elf	ld-elf/eh-frame-hdr
+ld-elf	ld-elf/ehdr_start
+ld-elf	ld-elf/ehdr_start-shared
+ld-elf	ld-elf/ehdr_start-userdef
+ld-elf	ld-elf/empty
+ld-elf	ld-elf/empty2
+ld-elf	ld-elf/exclude3a
+ld-elf	ld-elf/exclude3b
+ld-elf	ld-elf/exclude3c
+ld-elf	ld-elf/fatal-warnings-2a
+ld-elf	ld-elf/fatal-warnings-2b
+ld-elf	ld-elf/global1
+ld-elf	ld-elf/group10
+ld-elf	ld-elf/group11
+ld-elf	ld-elf/group12
+ld-elf	ld-elf/group2
+ld-elf	ld-elf/group4
+ld-elf	ld-elf/group5
+ld-elf	ld-elf/group6
+ld-elf	ld-elf/group7
+ld-elf	ld-elf/group8a
+ld-elf	ld-elf/group9a
+ld-elf	ld-elf/group9b
+ld-elf	ld-elf/hash-2
+ld-elf	ld-elf/header
+ld-elf	ld-elf/init-fini-arrays
+ld-elf	ld-elf/linkonce1
+ld-elf	ld-elf/linkonce2
+ld-elf	ld-elf/loadaddr1
+ld-elf	ld-elf/loadaddr2
+ld-elf	ld-elf/loadaddr3a
+ld-elf	ld-elf/loadaddr3b
+ld-elf	ld-elf/maxpage1
+ld-elf	ld-elf/maxpage2
+ld-elf	ld-elf/maxpage3a
+ld-elf	ld-elf/merge
+ld-elf	ld-elf/merge3
+ld-elf	ld-elf/multibss1
+ld-elf	ld-elf/nobits-1
+ld-elf	ld-elf/noload-1
+ld-elf	ld-elf/noload-2
+ld-elf	ld-elf/noload-3
+ld-elf	ld-elf/nosectionheader-1
+ld-elf	ld-elf/now-1
+ld-elf	ld-elf/now-2
+ld-elf	ld-elf/orphan
+ld-elf	ld-elf/orphan-11
+ld-elf	ld-elf/orphan-12
+ld-elf	ld-elf/orphan2
+ld-elf	ld-elf/orphan4
+ld-elf	ld-elf/pie
+ld-elf	ld-elf/pr11304
+ld-elf	ld-elf/pr12975
+ld-elf	ld-elf/pr13177
+ld-elf	ld-elf/pr13195
+ld-elf	ld-elf/pr13839
+ld-elf	ld-elf/pr14052
+ld-elf	ld-elf/pr14156a
+ld-elf	ld-elf/pr14156b
+ld-elf	ld-elf/pr14156c
+ld-elf	ld-elf/pr14926
+ld-elf	ld-elf/pr16322
+ld-elf	ld-elf/pr16498a
+ld-elf	ld-elf/pr16498b
+ld-elf	ld-elf/pr17550a
+ld-elf	ld-elf/pr17550b
+ld-elf	ld-elf/pr17550d
+ld-elf	ld-elf/pr17615
+ld-elf	ld-elf/pr19005
+ld-elf	ld-elf/pr19162
+ld-elf	ld-elf/pr19617c
+ld-elf	ld-elf/pr19789
+ld-elf	ld-elf/pr21389a
+ld-elf	ld-elf/pr21389b
+ld-elf	ld-elf/pr21389c
+ld-elf	ld-elf/pr21562a
+ld-elf	ld-elf/pr21562b
+ld-elf	ld-elf/pr21562c
+ld-elf	ld-elf/pr21562d
+ld-elf	ld-elf/pr21562e
+ld-elf	ld-elf/pr21562f
+ld-elf	ld-elf/pr21562g
+ld-elf	ld-elf/pr21562h
+ld-elf	ld-elf/pr21884
+ld-elf	ld-elf/pr21903b
+ld-elf	ld-elf/pr21903c
+ld-elf	ld-elf/pr21903d
+ld-elf	ld-elf/pr21903e
+ld-elf	ld-elf/pr21904
+ld-elf	ld-elf/pr22393-1a
+ld-elf	ld-elf/pr22393-1b
+ld-elf	ld-elf/pr22393-1c
+ld-elf	ld-elf/pr22393-1d
+ld-elf	ld-elf/pr22393-1e
+ld-elf	ld-elf/pr22393-1f
+ld-elf	ld-elf/pr22423
+ld-elf	ld-elf/pr22450
+ld-elf	ld-elf/pr22677
+ld-elf	ld-elf/pr22836-1a
+ld-elf	ld-elf/pr22836-1b
+ld-elf	ld-elf/pr22836-2
+ld-elf	ld-elf/pr23900-2a
+ld-elf	ld-elf/pr23900-2b
+ld-elf	ld-elf/pr24511
+ld-elf	ld-elf/pr24819
+ld-elf	ld-elf/pr25207
+ld-elf	ld-elf/pr26256-1b
+ld-elf	ld-elf/pr26907
+ld-elf	ld-elf/pr26979a
+ld-elf	ld-elf/pr26979b
+ld-elf	ld-elf/pr27825-1
+ld-elf	ld-elf/pr27825-2
+ld-elf	ld-elf/pr29435
+ld-elf	ld-elf/pr30791a
+ld-elf	ld-elf/property-1_needed-1a
+ld-elf	ld-elf/property-and-1
+ld-elf	ld-elf/property-and-2
+ld-elf	ld-elf/property-and-3
+ld-elf	ld-elf/property-and-4
+ld-elf	ld-elf/property-or-1
+ld-elf	ld-elf/property-or-2
+ld-elf	ld-elf/property-or-3
+ld-elf	ld-elf/property-or-4
+ld-elf	ld-elf/rpath-1
+ld-elf	ld-elf/rpath-2
+ld-elf	ld-elf/runpath-1
+ld-elf	ld-elf/runpath-2
+ld-elf	ld-elf/size-1
+ld-elf	ld-elf/sizeofb
+ld-elf	ld-elf/startofb
+ld-elf	ld-elf/strtab
+ld-elf	ld-elf/textaddr1
+ld-elf	ld-elf/textaddr4
+ld-elf	ld-elf/textaddr7
+ld-elf	ld-elf/unknown
+ld-elf	ld-elf/unknown2
+ld-elf	ld-elf/warn3
+ld-elf	libpr26580-1.so
+ld-elf	objcopy  (maxpage1)
+ld-elf	objcopy --strip-section-headers --hash-style=both (start)
+ld-elf	objcopy --strip-section-headers --hash-style=gnu (start)
+ld-elf	objcopy --strip-section-headers --hash-style=sysv (start)
+ld-elf	objcopy -shared (maxpage1)
+ld-elf	objcopy -shared -z noseparate-code (tdata1)
+ld-elf	objcopy -shared -z relro (tdata1)
+ld-elf	objcopy -shared -z separate-code (tdata1)
+ld-elf	objcopy -z max-page-size=0x100000 (tbss1)
+ld-elf	objcopy -z max-page-size=0x100000 (tbss2)
+ld-elf	objcopy -z max-page-size=0x100000 (tbss3)
+ld-elf	objcopy -z max-page-size=0x100000 (tdata1)
+ld-elf	objcopy -z max-page-size=0x100000 -z common-page-size=0x1000 (tbss1)
+ld-elf	objcopy -z max-page-size=0x100000 -z common-page-size=0x1000 (tbss2)
+ld-elf	objcopy -z max-page-size=0x100000 -z common-page-size=0x1000 (tbss3)
+ld-elf	objcopy -z max-page-size=0x100000 -z common-page-size=0x1000 (tdata1)
+ld-elf	objcopy -z noseparate-code (tbss1)
+ld-elf	objcopy -z noseparate-code (tbss2)
+ld-elf	objcopy -z noseparate-code (tdata1)
+ld-elf	objcopy -z relro (relro1)
+ld-elf	objcopy -z relro (tbss1)
+ld-elf	objcopy -z relro (tbss2)
+ld-elf	objcopy -z relro (tbss3)
+ld-elf	objcopy -z relro (tdata1)
+ld-elf	objcopy -z relro -shared (relro1)
+ld-elf	objcopy -z separate-code (tbss1)
+ld-elf	objcopy -z separate-code (tbss2)
+ld-elf	objcopy -z separate-code (tbss3)
+ld-elf	objcopy -z separate-code (tdata1)
+ld-elf	package-note.o
+ld-elf	pr17068 link --as-needed lib in group
+ld-elf	pr22374 function pointer initialization
+ld-elf	pr26580-1
+ld-elf	pr28639a
+ld-elf	pr28639a.o
+ld-elf	pr28639a.o deadbeef
+ld-elf	pr28639b.o
+ld-elf	read-only .eh_frame section -z noseparate-code
+ld-elf	read-only .eh_frame section -z separate-code
+ld-elf	read-only .gcc_except_table section -z noseparate-code
+ld-elf	read-only .gcc_except_table section -z separate-code
+ld-elf	relocatable with script
+ld-elf	strip  (maxpage1)
+ld-elf	strip --strip-section-headers --hash-style=both (start)
+ld-elf	strip --strip-section-headers --hash-style=gnu (start)
+ld-elf	strip --strip-section-headers --hash-style=sysv (start)
+ld-elf	strip -T lma.lnk
+ld-elf	strip -shared (maxpage1)
+ld-elf	strip -z max-page-size=0x100000 (maxpage1)
+ld-elf	strip -z max-page-size=0x100000 -z common-page-size=0x1000 (maxpage1)
+ld-elf	strip -z max-page-size=0x200000 (maxpage1)
+ld-elf	strip -z max-page-size=0x200000 -z common-page-size=0x100000 (maxpage1)
+ld-elf	strip -z relro (relro1)
+ld-elf	strip -z relro -shared (relro1)
+ld-elfcomm	--sort-common (ascending)
+ld-elfcomm	--sort-common (descending)
+ld-gc	--gc-sections removing __stop_
+ld-gc	--gc-sections with -z start-stop-gc
+ld-gc	--gc-sections with .text._init
+ld-gc	--gc-sections with __start_
+ld-gc	--gc-sections with groups and start/stop syms
+ld-gc	--gc-sections with note section
+ld-gc	--gc-sections with other syms and start/stop syms
+ld-gc	Check --no-print-map-discarded linker option (map file check)
+ld-gc	ld-gc/pr19167
+ld-gc	ld-gc/pr20022
+ld-ifunc	Reloc against IFUNC symbol in NOTE section
+ld-ifunc	ld-ifunc/ifunc-26
+ld-libs	-l: test
+ld-libs	-l: test (preparation)
+ld-linkonce	Build sym.a
+ld-linkonce	pr26103
+ld-loongarch-elf	binary output format
+ld-loongarch-elf	data plt
+ld-loongarch-elf	ld-loongarch-elf/abssym_pie
+ld-loongarch-elf	ld-loongarch-elf/desc-ie-reloc
+ld-loongarch-elf	ld-loongarch-elf/desc-le-relax
+ld-loongarch-elf	ld-loongarch-elf/disas-jirl
+ld-loongarch-elf	ld-loongarch-elf/ifunc-reloc
+ld-loongarch-elf	ld-loongarch-elf/jmp_op
+ld-loongarch-elf	ld-loongarch-elf/macro_op
+ld-loongarch-elf	ld-loongarch-elf/pcala64
+ld-loongarch-elf	ld-loongarch-elf/pie_discard
+ld-loongarch-elf	ld-loongarch-elf/protected-func
+ld-loongarch-elf	ld-loongarch-elf/provide_noabs
+ld-loongarch-elf	ld-loongarch-elf/tlsdesc-dso-reloc
+ld-loongarch-elf	loongarch relax align discard
+ld-loongarch-elf	loongarch uleb128
+ld-loongarch-elf	medium code model call
+ld-loongarch-elf	syscall
+ld-misc	Executable for --just-symbols test
+ld-misc	Executable with --just-symbols test
+ld-misc	Object for --just-symbols test
+ld-misc	Object with --just-symbols test
+ld-scripts	--sort-section alignment
+ld-scripts	--sort-section name
+ld-scripts	ASSERT
+ld-scripts	DEFINED (PRMS 5699)
+ld-scripts	PHDRS
+ld-scripts	PHDRS headers 3a
+ld-scripts	PHDRS2
+ld-scripts	SEGMENT_START expression not absolute (default)
+ld-scripts	SEGMENT_START expression not absolute (overridden)
+ld-scripts	SORT_BY_ALIGNMENT
+ld-scripts	SORT_BY_ALIGNMENT(SORT_BY_ALIGNMENT())
+ld-scripts	SORT_BY_ALIGNMENT(SORT_BY_ALIGNMENT()) --sort-section alignment
+ld-scripts	SORT_BY_ALIGNMENT(SORT_BY_ALIGNMENT()) --sort-section name
+ld-scripts	SORT_BY_ALIGNMENT(SORT_BY_NAME())
+ld-scripts	SORT_BY_ALIGNMENT(SORT_BY_NAME()) --sort-section alignment
+ld-scripts	SORT_BY_ALIGNMENT(SORT_BY_NAME()) --sort-section name
+ld-scripts	SORT_BY_NAME
+ld-scripts	SORT_BY_NAME(SORT_BY_ALIGNMENT())
+ld-scripts	SORT_BY_NAME(SORT_BY_ALIGNMENT()) --sort-section alignment
+ld-scripts	SORT_BY_NAME(SORT_BY_NAME())
+ld-scripts	SORT_BY_NAME(SORT_BY_NAME()) --sort-section alignment
+ld-scripts	SORT_BY_NAME(SORT_BY_NAME()) --sort-section name
+ld-scripts	align1
+ld-scripts	binary logarithm
+ld-scripts	dynamic sections
+ld-scripts	include-1
+ld-scripts	ld-scripts/asciz
+ld-scripts	ld-scripts/assert2
+ld-scripts	ld-scripts/assign-loc
+ld-scripts	ld-scripts/defined4
+ld-scripts	ld-scripts/empty-address-1
+ld-scripts	ld-scripts/empty-address-2a
+ld-scripts	ld-scripts/empty-address-3a
+ld-scripts	ld-scripts/empty-address-3c
+ld-scripts	ld-scripts/empty-aligned
+ld-scripts	ld-scripts/empty-orphan
+ld-scripts	ld-scripts/exclude-file-3 (map file check)
+ld-scripts	ld-scripts/expr1
+ld-scripts	ld-scripts/expr2
+ld-scripts	ld-scripts/fill
+ld-scripts	ld-scripts/fill16
+ld-scripts	ld-scripts/pr14962-2
+ld-scripts	ld-scripts/pr22267
+ld-scripts	ld-scripts/pr23571
+ld-scripts	ld-scripts/pr24008
+ld-scripts	ld-scripts/pr27100
+ld-scripts	ld-scripts/provide-1
+ld-scripts	ld-scripts/provide-2
+ld-scripts	ld-scripts/provide-4
+ld-scripts	ld-scripts/provide-5
+ld-scripts	ld-scripts/provide-6
+ld-scripts	ld-scripts/provide-7
+ld-scripts	ld-scripts/rgn-at7
+ld-scripts	ld-scripts/sane1
+ld-scripts	ld-scripts/section-match-1
+ld-scripts	ld-scripts/sort-file-reversed-1
+ld-scripts	ld-scripts/sort-file-reversed-2
+ld-scripts	ld-scripts/sort-sections-reversed-1
+ld-scripts	ld-scripts/sort-sections-reversed-2
+ld-scripts	ld-scripts/sort-sections-reversed-3
+ld-scripts	ld-scripts/subalign
+ld-scripts	no SORT_BY_NAME/SORT_BY_ALIGNMENT/SORT
+ld-scripts	overlay size
+ld-scripts	rgn-at2
+ld-scripts	rgn-at3
+ld-scripts	rgn-at5
+ld-scripts	rgn-over1 (map check)
+ld-scripts	rgn-over2 (map check)
+ld-scripts	rgn-over3 (map check)
+ld-scripts	rgn-over4 (map check)
+ld-scripts	rgn-over5 (map check)
+ld-scripts	rgn-over6 (map check)
+ld-scripts	rgn-over7 (map check)
+ld-scripts	rgn-over8
+ld-scripts	section-flags-1
+ld-scripts	section-flags-2
+ld-scripts	sysroot-prefix common full-path $SYSROOT-prefixed without, quoted
+ld-scripts	sysroot-prefix common full-path $SYSROOT-prefixed without, unquoted
+ld-scripts	sysroot-prefix common full-path =-prefixed without, quoted
+ld-scripts	sysroot-prefix common full-path =-prefixed without, unquoted
+ld-scripts	sysroot-prefix common full-path, quoted
+ld-scripts	sysroot-prefix common full-path, unquoted
+ld-scripts	sysroot-prefix common plain -Lpath, quoted
+ld-scripts	sysroot-prefix common plain -Lpath, unquoted
+ld-scripts	weak symbols
+ld-selective	Preserve default . = 0
+ld-selective	Preserve explicit . = 0
+ld-undefined	--entry foo
+ld-undefined	--entry foo -u foo
+ld-undefined	--entry foo -u foo archive
+ld-undefined	--entry foo archive
+ld-undefined	-shared --entry foo -u foo archive
+ld-undefined	-shared --entry foo archive
+ld-undefined	Build libentry.a
+ld-undefined	Build libfoo.a
+ld-undefined	Check require-defined can require a symbol from an archive
+ld-undefined	Check require-defined can require a symbol from an object
+ld-undefined	Check require-defined can require two symbols
+ld-undefined	Check require-defined does no error on a defined symbol
+ld-undefined	undefined symbols in shared lib (dyn reloc)
+ld-undefined	undefined symbols in shared lib (dyn sym)
+ld-undefined	weak undefined data symbols
+ld-unique	Linker setting GNU OSABI on STB_GNU_UNIQUE symbol (PR 10549)
+ld-unique	ld-unique/pr21529

@@ -3,8 +3,7 @@
 This is the decision register for consolidating benchmark workloads. It
 concerns which workloads are needed, not runner speed or sample budgets. It was
 last reviewed against main `a3c6d6f7` (2026-09-21). No new link timings were
-collected; the [reproducer and evidence](results/benchmark-overlap-2026-09-21/README.md)
-recompute the inputs to these decisions.
+collected.
 
 ## Decision standard
 
@@ -55,7 +54,7 @@ regression detection either: a regression can leave Bald faster than a rival.
 highest input overlap in the captured corpus. Overlap is shared bytes over
 union bytes of resolved `.o`, `.a`, `.rlib`, and `.bc` content hashes, weighted
 by file size, from
-[the ext4 qualification report](results/ext4-qualification-2026-09-20/mold-primary.json.gz):
+the ext4 qualification corpus (`fixtures/ext4-mold-primary.json.gz`):
 
 | Pair | Shared / union input bytes |
 | --- | ---: |
@@ -93,10 +92,3 @@ Mechanisms:
 - Generators: [showcase](bench-linker-showcase.py), [ELF](bench-setup.sh),
   [Wasm](prepare-wasm-benchmarks.py), [RISC-V](prepare-riscv-benchmarks.py).
 
-Recorded evidence:
-
-- [Wasm differential responses](results/wasm-2026-09-14/wild-all-workloads.md).
-- [Small RISC-V regressions](results/reuse-2026-09-15/summary.md).
-- [Many-core losses](results/many-core-2026-09-16/summary.md).
-- [RISC-V candidate rejections](results/many-core-fixes-2026-09-17/TRIALS.md).
-- [Large-C++ coverage and output-reuse reversal](results/article-gap-diagnosis-2026-09-20/README.md).

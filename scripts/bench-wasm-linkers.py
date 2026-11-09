@@ -4,7 +4,7 @@
 No flag guessing: each case supplies exact per-linker arguments and runtime
 checks. Unsupported commands and invalid outputs are recorded, never timed as
 wins. Reuses wasm_measure's balanced direct-execution measurements. Compile or
-capture inputs separately; see results/wasm-2026-09-13/wild-coverage.md.
+capture inputs separately.
 """
 import argparse
 import hashlib

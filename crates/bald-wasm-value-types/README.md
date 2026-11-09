@@ -27,5 +27,4 @@ cargo +nightly fuzz run wasm_values -- -max_total_time=60
 cargo bench -p bald-wasm-value-types --bench values
 ```
 
-[Measurements](../../scripts/results/wasm-2026-09-18/value-types/README.md)
-report the codec benchmark and whole application links separately.
+Measurements report the codec benchmark and whole application links separately.

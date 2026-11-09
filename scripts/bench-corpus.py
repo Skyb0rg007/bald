@@ -37,7 +37,7 @@ def main():
     parser.add_argument(
         "--invocations-from",
         type=Path,
-        default=ROOT / ("results/ext4-qualification-2026-09-20/mold-primary.json.gz"),
+        default=ROOT / "fixtures/ext4-mold-primary.json.gz",
     )
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--require-wins", action="store_true")

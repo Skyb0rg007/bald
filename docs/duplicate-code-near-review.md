@@ -113,9 +113,6 @@ is absent. Native integration runs use a stable no-fork linker adapter in this
 container; Cargo uses the cleanup target with incremental compilation and debug
 information disabled.
 
-Completion scan records and validation logs are in
-[`scripts/results/duplicate-code-near-review-2026-10-18/completion`](../scripts/results/duplicate-code-near-review-2026-10-18/completion/).
-Earlier batch evidence remains in the parent results directory.
 
 ```sh
 python3 scripts/check-duplicates.py --mode all

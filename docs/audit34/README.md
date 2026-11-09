@@ -1,8 +1,7 @@
 # Audit 34 — summary
 
 The original inventory below and the REPORTS, SCRIPTLAYOUT, VERSIONS,
-MACHODYLIB, ARMFEAT, ATTRS, ARCHDYN and GNUDEFAULT follow-ups have been repaired. Validation and performance evidence:
-[saved results](../../scripts/results/audit34-fixes-2026-11-08/README.md).
+MACHODYLIB, ARMFEAT, ATTRS, ARCHDYN and GNUDEFAULT follow-ups have been repaired.
 The counts and partial-fix notes below describe the original audit snapshots.
 
 Fourteen area audits (one agent each), every finding backed by a regression
@@ -91,8 +90,7 @@ entries plus FIXREGRESS 01–15, GNUOPTS 01–18, LLDOPTS 01–14,
 LLDLINKOPTS 01–17 and MACHOREL 01–03. The tested fix snapshot is
 `637a9f3ae1`; all 171 scoped end-to-end tests passed without skip messages.
 
-[Validation, timings and reproducible commands](../../scripts/results/audit34-round3-fixes-2026-11-09/README.md)
-are retained for that exact snapshot. Concurrent upstream qualification and
+Concurrent upstream qualification and
 later findings were preserved during integration. Their current status is
 recorded in these ledgers; the report's later-arrival list is a historical
 scope-boundary record, not an exhaustive current-open inventory.

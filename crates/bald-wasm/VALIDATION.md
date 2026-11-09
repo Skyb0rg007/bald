@@ -78,5 +78,4 @@ parser crates for differential tests and benchmarks, and a patched fork in
 - `.github/workflows/ci.yml` runs `scripts/test-wasmparser-fork.py`, the
   fork's differential oracle against checksummed upstream.
 
-The [validation-boundary audit](../../scripts/results/wasm-2026-09-18/validation-boundary/README.md)
-records the comparison with LLD. Commands are in [TESTING.md](TESTING.md).
+Commands are in [TESTING.md](TESTING.md).

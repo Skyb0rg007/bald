@@ -82,8 +82,7 @@ input scan and are disabled by explicit thread controls:
   256 MiB of object bytes.
 - `8 -> 12` becomes a fresh 16-worker pool when expansion finds at least 1,024
   units and 1 GiB of object bytes. This improves Godot and keeps the sub-GiB
-  Clang link at twelve workers
-  ([measurements](../scripts/results/article-improvements-2026-09-20/README.md)).
+  Clang link at twelve workers.
 - A single pool of at most four workers becomes a fresh 16-worker pool when the
   command has at least 96 inputs and expansion finds at least 512 units and
   64 MiB of object bytes.

@@ -36,8 +36,8 @@ rather than shrinking the benchmark.
 
 ## Current results
 
-The [2026-10-16 rebuilt-corpus baseline](results/wasm-corpus-2026-10-16/README.md)
-publishes the complete 49-workload matrix with standard 12/24-round sampling.
+The 2026-10-16 rebuilt-corpus baseline
+covers the complete 49-workload matrix with standard 12/24-round sampling.
 All 196 Bald cells and all 196 LLD cells pass in both stages; Wild passes 140,
 with rejected or output-incompatible cells retained in coverage. This is a
 shared Linux host with a dynamic governor, not isolated-host qualification.
@@ -45,12 +45,12 @@ The record includes timings, instruction counts, RSS, input/tool hashes and
 the external capture archive checksum.
 
 The previous complete historical Wasm campaign is the
-[2026-09-16 many-core scorecard](results/many-core-2026-09-16/wasm-summary.md),
+2026-09-16 many-core scorecard,
 which used the earlier 53-workload corpus; see
 [bench-many-core.md](bench-many-core.md) for that procedure. Do not pool
 53-workload results with 49-workload aggregates.
 
-The [2026-10-16 investigation](results/wasm-readiness-2026-10-16/validation.json)
+The 2026-10-16 investigation
 fixes Wasm ThinLTO contention caused by the one-shot glibc arena limit.
 Eight-thread confirmation improves from 683 ms to 120 ms, with about 9 MiB
 more peak RSS. The 34-workload before/after diagnostic passes instruction and

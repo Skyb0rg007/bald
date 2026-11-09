@@ -1,0 +1,846 @@
+{
+  "source_base": "00e5e18b2b6f0fcb7d15de91fbd699272a643e10",
+  "source_sha256": {
+    "crates/bald-temporal-profile/src/lib.rs": "2cb2a933f4f169ef83c44d25ad6d59c0872883ccfd69b470edc0e9802217da4d",
+    "crates/bald-args-parse-c/src/optimization.rs": "a021b7449e96805dc79a284846bbe2ee9b7b64425cf013f3d74e91d503abf59a"
+  },
+  "build": {
+    "argv": [
+      "cargo",
+      "build",
+      "--offline",
+      "--manifest-path",
+      "/tmp/bald-temporal-blocks/probe/Cargo.toml"
+    ],
+    "status": 0,
+    "stdout": "",
+    "stderr": "     Locking 12 packages to highest Rust 1.99.0 compatible versions\n   Compiling proc-macro2 v1.0.107\n   Compiling unicode-ident v1.0.24\n   Compiling quote v1.0.47\n   Compiling anyhow v1.0.104\n   Compiling adler2 v2.0.1\n   Compiling miniz_oxide v0.9.1\n   Compiling rustc-hash v2.1.3\n   Compiling syn v2.0.119\n   Compiling bytemuck_derive v1.11.0\n   Compiling bytemuck v1.25.1\n   Compiling bald-binary-read v1.0.0 (/workspace/bald/crates/bald-binary-read)\n   Compiling bald-temporal-profile v1.0.0 (/workspace/bald/crates/bald-temporal-profile)\n   Compiling temporal-blocks v0.0.0 (/tmp/bald-temporal-blocks/probe)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.05s\n"
+  },
+  "lld": {
+    "argv": [
+      "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+      "--version"
+    ],
+    "status": 0,
+    "stdout": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145) (compatible with GNU linkers)\n",
+    "stderr": ""
+  },
+  "profdata": {
+    "argv": [
+      "llvm-profdata",
+      "--version"
+    ],
+    "status": 0,
+    "stdout": "Debian LLVM version 22.1.8\n  Optimized build.\n",
+    "stderr": ""
+  },
+  "cases": [
+    {
+      "label": "empty-first",
+      "mismatch": true,
+      "profile": ":ir\n:temporal_prof_traces\n0\n0\n:temporal_prof_traces\n1\n1\n1\nbaz,foo\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+      "source": ".section .text.cold,\"ax\"\n.globl cold\ncold: ret\n.section .text.foo,\"ax\"\n.globl foo\nfoo: ret\n.section .text.bar,\"ax\"\n.globl bar\nbar: ret\n.section .text.baz,\"ax\"\n.globl baz\nbaz: ret\n.section .text._start,\"ax\"\n.globl _start\n_start: ret\n",
+      "compile": {
+        "argv": [
+          "clang",
+          "-c",
+          "/tmp/bald-temporal-blocks/empty-first/input.s",
+          "-o",
+          "/tmp/bald-temporal-blocks/empty-first/input.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-blocks/empty-first/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-blocks/empty-first/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/empty-first/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/empty-first/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "62617a,666f6f\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/empty-first/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/empty-first/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/empty-first/txt"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/empty-first/txt"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T baz\n0000000000201121 T foo\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/empty-first/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/empty-first/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/empty-first/profdata"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/empty-first/profdata"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T baz\n0000000000201121 T foo\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "replay": {
+        "profile": ":ir\n:temporal_prof_traces\n0\n0\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+        "link": {
+          "argv": [
+            "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+            "/tmp/bald-temporal-blocks/empty-first/input.o",
+            "--irpgo-profile=/tmp/bald-temporal-blocks/empty-first/replay.txt",
+            "--bp-startup-sort=function",
+            "-o",
+            "/tmp/bald-temporal-blocks/empty-first/replay"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "symbols": {
+          "argv": [
+            "nm",
+            "-n",
+            "/tmp/bald-temporal-blocks/empty-first/replay"
+          ],
+          "status": 0,
+          "stdout": "0000000000201120 T cold\n0000000000201121 T foo\n0000000000201122 T bar\n0000000000201123 T baz\n0000000000201124 T _start\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "label": "two-nonempty",
+      "mismatch": true,
+      "profile": ":ir\n:temporal_prof_traces\n1\n1\n1\nfoo,bar\n:temporal_prof_traces\n1\n2\n1\nbaz,cold\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+      "source": ".section .text.cold,\"ax\"\n.globl cold\ncold: ret\n.section .text.foo,\"ax\"\n.globl foo\nfoo: ret\n.section .text.bar,\"ax\"\n.globl bar\nbar: ret\n.section .text.baz,\"ax\"\n.globl baz\nbaz: ret\n.section .text._start,\"ax\"\n.globl _start\n_start: ret\n",
+      "compile": {
+        "argv": [
+          "clang",
+          "-c",
+          "/tmp/bald-temporal-blocks/two-nonempty/input.s",
+          "-o",
+          "/tmp/bald-temporal-blocks/two-nonempty/input.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-blocks/two-nonempty/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-blocks/two-nonempty/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/two-nonempty/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/two-nonempty/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n62617a,636f6c64\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/two-nonempty/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/two-nonempty/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/two-nonempty/txt"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/two-nonempty/txt"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T baz\n0000000000201121 T cold\n0000000000201122 T foo\n0000000000201123 T bar\n0000000000201124 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/two-nonempty/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/two-nonempty/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/two-nonempty/profdata"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/two-nonempty/profdata"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T baz\n0000000000201121 T cold\n0000000000201122 T foo\n0000000000201123 T bar\n0000000000201124 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "replay": {
+        "profile": ":ir\n:temporal_prof_traces\n1\n1\n1\nfoo,bar\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+        "link": {
+          "argv": [
+            "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+            "/tmp/bald-temporal-blocks/two-nonempty/input.o",
+            "--irpgo-profile=/tmp/bald-temporal-blocks/two-nonempty/replay.txt",
+            "--bp-startup-sort=function",
+            "-o",
+            "/tmp/bald-temporal-blocks/two-nonempty/replay"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "symbols": {
+          "argv": [
+            "nm",
+            "-n",
+            "/tmp/bald-temporal-blocks/two-nonempty/replay"
+          ],
+          "status": 0,
+          "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T baz\n0000000000201126 T _start\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "label": "single-name-blocks",
+      "mismatch": true,
+      "profile": ":ir\n:temporal_prof_traces\n1\n1\n1\nfoo\n:temporal_prof_traces\n1\n2\n1\nbaz\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+      "source": ".section .text.cold,\"ax\"\n.globl cold\ncold: ret\n.section .text.foo,\"ax\"\n.globl foo\nfoo: ret\n.section .text.bar,\"ax\"\n.globl bar\nbar: ret\n.section .text.baz,\"ax\"\n.globl baz\nbaz: ret\n.section .text._start,\"ax\"\n.globl _start\n_start: ret\n",
+      "compile": {
+        "argv": [
+          "clang",
+          "-c",
+          "/tmp/bald-temporal-blocks/single-name-blocks/input.s",
+          "-o",
+          "/tmp/bald-temporal-blocks/single-name-blocks/input.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-blocks/single-name-blocks/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-blocks/single-name-blocks/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/single-name-blocks/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/single-name-blocks/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f\n62617a\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/single-name-blocks/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/single-name-blocks/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/single-name-blocks/txt"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/single-name-blocks/txt"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201121 T baz\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/single-name-blocks/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/single-name-blocks/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/single-name-blocks/profdata"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/single-name-blocks/profdata"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201121 T baz\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "replay": {
+        "profile": ":ir\n:temporal_prof_traces\n1\n1\n1\nfoo\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+        "link": {
+          "argv": [
+            "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+            "/tmp/bald-temporal-blocks/single-name-blocks/input.o",
+            "--irpgo-profile=/tmp/bald-temporal-blocks/single-name-blocks/replay.txt",
+            "--bp-startup-sort=function",
+            "-o",
+            "/tmp/bald-temporal-blocks/single-name-blocks/replay"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "symbols": {
+          "argv": [
+            "nm",
+            "-n",
+            "/tmp/bald-temporal-blocks/single-name-blocks/replay"
+          ],
+          "status": 0,
+          "stdout": "0000000000201120 T foo\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T baz\n0000000000201127 T _start\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "label": "three-blocks",
+      "mismatch": true,
+      "profile": ":ir\n:temporal_prof_traces\n0\n0\n:temporal_prof_traces\n1\n1\n1\nfoo,bar\n:temporal_prof_traces\n1\n2\n1\nbaz,cold\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+      "source": ".section .text.cold,\"ax\"\n.globl cold\ncold: ret\n.section .text.foo,\"ax\"\n.globl foo\nfoo: ret\n.section .text.bar,\"ax\"\n.globl bar\nbar: ret\n.section .text.baz,\"ax\"\n.globl baz\nbaz: ret\n.section .text._start,\"ax\"\n.globl _start\n_start: ret\n",
+      "compile": {
+        "argv": [
+          "clang",
+          "-c",
+          "/tmp/bald-temporal-blocks/three-blocks/input.s",
+          "-o",
+          "/tmp/bald-temporal-blocks/three-blocks/input.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-blocks/three-blocks/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-blocks/three-blocks/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/three-blocks/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/three-blocks/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n62617a,636f6c64\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/three-blocks/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/three-blocks/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/three-blocks/txt"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/three-blocks/txt"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T baz\n0000000000201121 T cold\n0000000000201122 T foo\n0000000000201123 T bar\n0000000000201124 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/three-blocks/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/three-blocks/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/three-blocks/profdata"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/three-blocks/profdata"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T baz\n0000000000201121 T cold\n0000000000201122 T foo\n0000000000201123 T bar\n0000000000201124 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "replay": {
+        "profile": ":ir\n:temporal_prof_traces\n0\n0\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+        "link": {
+          "argv": [
+            "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+            "/tmp/bald-temporal-blocks/three-blocks/input.o",
+            "--irpgo-profile=/tmp/bald-temporal-blocks/three-blocks/replay.txt",
+            "--bp-startup-sort=function",
+            "-o",
+            "/tmp/bald-temporal-blocks/three-blocks/replay"
+          ],
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "symbols": {
+          "argv": [
+            "nm",
+            "-n",
+            "/tmp/bald-temporal-blocks/three-blocks/replay"
+          ],
+          "status": 0,
+          "stdout": "0000000000201120 T cold\n0000000000201121 T foo\n0000000000201122 T bar\n0000000000201123 T baz\n0000000000201124 T _start\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "label": "one-block",
+      "mismatch": false,
+      "profile": ":ir\n:temporal_prof_traces\n1\n1\n1\nfoo,bar\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+      "source": ".section .text.cold,\"ax\"\n.globl cold\ncold: ret\n.section .text.foo,\"ax\"\n.globl foo\nfoo: ret\n.section .text.bar,\"ax\"\n.globl bar\nbar: ret\n.section .text.baz,\"ax\"\n.globl baz\nbaz: ret\n.section .text._start,\"ax\"\n.globl _start\n_start: ret\n",
+      "compile": {
+        "argv": [
+          "clang",
+          "-c",
+          "/tmp/bald-temporal-blocks/one-block/input.s",
+          "-o",
+          "/tmp/bald-temporal-blocks/one-block/input.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-blocks/one-block/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-blocks/one-block/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/one-block/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/one-block/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/one-block/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/one-block/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/one-block/txt"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/one-block/txt"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T baz\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/one-block/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/one-block/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/one-block/profdata"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/one-block/profdata"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T baz\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "replay": null
+    },
+    {
+      "label": "combined-block",
+      "mismatch": false,
+      "profile": ":ir\n:temporal_prof_traces\n2\n2\n1\nfoo,bar\n1\nbaz,cold\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+      "source": ".section .text.cold,\"ax\"\n.globl cold\ncold: ret\n.section .text.foo,\"ax\"\n.globl foo\nfoo: ret\n.section .text.bar,\"ax\"\n.globl bar\nbar: ret\n.section .text.baz,\"ax\"\n.globl baz\nbaz: ret\n.section .text._start,\"ax\"\n.globl _start\n_start: ret\n",
+      "compile": {
+        "argv": [
+          "clang",
+          "-c",
+          "/tmp/bald-temporal-blocks/combined-block/input.s",
+          "-o",
+          "/tmp/bald-temporal-blocks/combined-block/input.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-blocks/combined-block/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-blocks/combined-block/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/combined-block/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n62617a,636f6c64\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/combined-block/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n62617a,636f6c64\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/combined-block/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/combined-block/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/combined-block/txt"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/combined-block/txt"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T baz\n0000000000201121 T cold\n0000000000201122 T foo\n0000000000201123 T bar\n0000000000201124 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/combined-block/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/combined-block/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/combined-block/profdata"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/combined-block/profdata"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T baz\n0000000000201121 T cold\n0000000000201122 T foo\n0000000000201123 T bar\n0000000000201124 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "replay": null
+    },
+    {
+      "label": "one-block-crlf",
+      "mismatch": false,
+      "profile": ":ir\r\n:temporal_prof_traces\r\n1\r\n1\r\n1\r\nfoo,bar\r\n\ncold\n0\n1\n1\n\nfoo\n0\n1\n1\n\nbar\n0\n1\n1\n\nbaz\n0\n1\n1\n\n_start\n0\n1\n1\n",
+      "source": ".section .text.cold,\"ax\"\n.globl cold\ncold: ret\n.section .text.foo,\"ax\"\n.globl foo\nfoo: ret\n.section .text.bar,\"ax\"\n.globl bar\nbar: ret\n.section .text.baz,\"ax\"\n.globl baz\nbaz: ret\n.section .text._start,\"ax\"\n.globl _start\n_start: ret\n",
+      "compile": {
+        "argv": [
+          "clang",
+          "-c",
+          "/tmp/bald-temporal-blocks/one-block-crlf/input.s",
+          "-o",
+          "/tmp/bald-temporal-blocks/one-block-crlf/input.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-blocks/one-block-crlf/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-blocks/one-block-crlf/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/one-block-crlf/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-blocks/probe/target/debug/temporal-blocks",
+          "/tmp/bald-temporal-blocks/one-block-crlf/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/one-block-crlf/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/one-block-crlf/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/one-block-crlf/txt"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/one-block-crlf/txt"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T baz\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-blocks/one-block-crlf/input.o",
+              "--irpgo-profile=/tmp/bald-temporal-blocks/one-block-crlf/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-blocks/one-block-crlf/profdata"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-blocks/one-block-crlf/profdata"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T baz\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "replay": null
+    }
+  ]
+}

@@ -1,8 +1,7 @@
 # Benchmarks
 
 This document defines how Bald is measured and summarizes the current
-results. Records under `scripts/results/` summarize provenance and losses;
-raw benchmark evidence stays outside Git. Older rounds are in Git history
+results. Raw benchmark evidence stays outside Git. Older rounds are in Git history
 (`git show fea4df2e:BENCHMARKS.md` for rounds 1-375,
 `git show 25de46c9:BENCHMARKS.md` for the macOS campaign).
 
@@ -111,14 +110,13 @@ in their runbooks under [scripts/](scripts/README.md).
   readahead or read-versus-map policy must also be timed with uncached inputs
   using `scripts/bench-cold-inputs.py`, which evicts the workload's files
   before every link and checks with `mincore` that they left the cache. Warm
-  harnesses hid a 5.5x cold regression for six weeks
-  ([record](scripts/results/cold-inputs-2026-09-27/README.md)).
+  harnesses hid a 5.5x cold regression for six weeks.
 - Every comparison writes its outputs to a disk-backed filesystem, as a
   build directory is (ext4 on both hosts); the scorecard writes under the
   checkout's `target/` and refuses tmpfs. Record the filesystem type; `/tmp`
   is a path, not a filesystem. tmpfs hides the filesystem work linkers differ
   on, and switching the output from ext4 to tmpfs alone reversed some
-  rankings ([record](scripts/results/loss-attribution-2026-09-19/README.md)),
+  rankings,
   so it is only a development diagnostic (`bench-large-cpp.py --filesystem
   tmpfs`). Scorecard runs before 2026-10-07 wrote to tmpfs.
 - Do not time outputs on a nearly full disk: at 94% full, fresh-output writes
@@ -209,8 +207,7 @@ non-Rust non-LTO outputs are much smaller than the large-C++ inputs. Broad
 performance claims need the captured-application corpus and the large-C++
 corpus together, including
 large C++ debug/release links with section GC disabled, dynamic exports, and
-fresh and reused ext4 outputs
-([why](scripts/results/article-gap-diagnosis-2026-09-20/README.md)).
+fresh and reused ext4 outputs.
 
 ## Current results
 
@@ -249,7 +246,7 @@ did not compare equal GC policy. Their raw observations remain historical;
 do not pool those Wild comparisons with the corrected no-GC row. The `w8-gc`
 response file already enables GC explicitly and is unchanged.
 
-The [2026-10-17 corrected-launcher check](scripts/results/archive100-launcher-2026-10-17/README.md)
+The 2026-10-17 corrected-launcher check
 completed the full plain-build matrix on EPYC 9V74 (five visible CPUs,
 four-CPU quota, 16 GiB RAM, disk-backed OverlayFS). Its measured source is
 `4f5bcab62`: **28 individual wins**, zero individual losses. Archive-100 now
@@ -271,12 +268,7 @@ benchmark accounting; no new Rust optimization from these follow-ups was retaine
 
 Earlier canonical runs replaced the Python driver image inside the timed
 interval. Their absolute times include that driver work and are not directly
-comparable with the corrected small-launcher method. A same-binary diagnostic
-and a failing-then-passing heap-boundary regression test are in the linked record.
-Historical family labels also need selected-look and joint-direction reanalysis.
-The earlier [recovery record](scripts/results/archive-recovery-2026-10-17-cloud/followup/README.md)
-and [rejected sparse-resolution screen](scripts/results/archive100-sparse-screen-2026-10-17/README.md)
-remain available with their original source, controls and protocol limits.
+comparable with the corrected small-launcher method. Historical family labels also need selected-look and joint-direction reanalysis.
 
 Wild `6a992814`, Reld `f9ca82ac` and Mold 3.0.0 `8de38c35` (all PGO; Mold
 with its default mimalloc and no LTO), against the PGO build of `2c2b86da` on
@@ -287,9 +279,9 @@ under their then-current Holm adjustment:
 
 | Host | Population | `Wild/Bald` | `Reld/Bald` | `Mold/Bald` |
 |---|---|---:|---:|---:|
-| [AMD EPYC 9454P](scripts/results/scorecard-2026-10-09-devbox/README.md), 96 threads | PGO-trained (6) | **1.543** [1.511, 1.577] | **1.711** [1.680, 1.745] | **1.464** [1.437, 1.494] |
+| AMD EPYC 9454P, 96 threads | PGO-trained (6) | **1.543** [1.511, 1.577] | **1.711** [1.680, 1.745] | **1.464** [1.437, 1.494] |
 | | Held out (8) | **1.565** [1.524, 1.607] | **1.695** [1.642, 1.747] | **1.532** [1.492, 1.574] |
-| [Intel i9-14900K](scripts/results/scorecard-2026-10-07-i9/README.md), 32 threads | PGO-trained (6) | **1.334** [1.292, 1.372] | **1.468** [1.426, 1.513] | **1.345** [1.302, 1.388] |
+| Intel i9-14900K, 32 threads | PGO-trained (6) | **1.334** [1.292, 1.372] | **1.468** [1.426, 1.513] | **1.345** [1.302, 1.388] |
 | | Held out (8) | **1.396** [1.359, 1.430] | **1.417** [1.373, 1.459] | **1.464** [1.423, 1.505] |
 
 The closest rows are cxx-release against Mold on the EPYC (lower bound 1.171)
@@ -300,8 +292,7 @@ Wild and Reld default to all CPUs without a jobserver, while Mold caps its
 default at 32 threads, so the native-default diagnostic is not aggregated into
 the headline.
 
-On a 4-vCPU Claude Code cloud VM (Xeon @ 2.10GHz, 2026-10-09,
-[record](scripts/results/scorecard-2026-10-09-cloud/README.md)), the same PGO
+On a 4-vCPU Claude Code cloud VM (Xeon @ 2.10GHz, 2026-10-09), the same PGO
 `2c2b86da` build against PGO rivals won 37 of 42 with no losses:
 1.410x/1.428x/2.529x trained and 1.418x/1.386x/2.605x held out. rust-release
 leaned to Wild and Reld at four threads (0.921x, 0.933x; inconclusive). That
@@ -309,12 +300,11 @@ run relaxed the free-space fraction to the session's allowance, measured
 memory by sampled RSS, and used its own ripgrep capture, so it is not a third
 reference host.
 A plain-build run on the same VM after PGO was switched off
-([record](scripts/results/scorecard-2026-10-09-cloud-plain/README.md),
-`cd3ea2d` against plain Wild and Mold) won 26 of 28 with no losses: Wild/Bald
+(`cd3ea2d` against plain Wild and Mold) won 26 of 28 with no losses: Wild/Bald
 1.380x trained and 1.418x held out, Mold/Bald 2.453x and 2.504x;
 w10-rust-dbg and rust-release against Wild were inconclusive.
 
-The [2026-10-11 ARM run](scripts/results/scorecard-2026-10-11-scaleway-arm/README.md)
+The 2026-10-11 ARM run
 on a Scaleway VM with 32 Neoverse-N1 vCPUs used native ARM inputs and plain
 builds of all three linkers. It won 27 of 28 comparisons: all 14 against Mold,
 13 against Wild, with a 2.9% loss to Wild on `w8-gc`. Wild/Bald geomeans were
@@ -328,25 +318,25 @@ linker: Bald's medians by 3.6% on the EPYC and 0.5% on the i9, the rivals' by
 2.5-6.2%; the margins moved by between -3% and +5%. The records keep both
 runs.
 
-The EPYC's [2026-10-07 run](scripts/results/scorecard-2026-10-07-devbox/README.md)
+The EPYC's 2026-10-07 run
 (`35949f297`, same rivals) was 1.541x/1.693x/1.440x trained and
 1.538x/1.711x/1.516x held out. Earlier runs, all on tmpfs and under the
-earlier statistics: [2026-10-03](scripts/results/scorecard-2026-10-03/README.md), Bald `4cea8a81`
+earlier statistics: 2026-10-03, Bald `4cea8a81`
 against Mold `b7d67b02` and the same Wild and Reld (1.547x/1.787x/1.450x
 trained, 1.542x/1.778x/1.476x held out; the i9
-[the same day](scripts/results/scorecard-2026-10-03-i9/README.md):
+the same day:
 1.406x/1.483x/1.465x and 1.396x/1.449x/1.437x),
-[2026-10-02](scripts/results/scorecard-2026-10-02/README.md)
+2026-10-02
 (1.536x/1.765x/1.459x trained, 1.564x/1.770x/1.468x held out),
-[2026-10-01, current pins](scripts/results/scorecard-2026-10-01-newpins/README.md)
+2026-10-01, current pins
 (1.507x/1.750x/1.445x trained, 1.583x/1.762x/1.499x held out),
-[2026-10-01, previous pins](scripts/results/scorecard-2026-10-01-final/README.md)
+2026-10-01, previous pins
 (1.523x/1.779x/1.444x trained, 1.564x/1.764x/1.473x held out),
-[2026-10-01](scripts/results/scorecard-2026-10-01/README.md)
+2026-10-01
 (before the small-link fix, with three single-thread rows at or below parity),
-[2026-09-30](scripts/results/scorecard-2026-09-30/README.md)
+2026-09-30
 (same rivals) was 1.498x/1.740x/1.445x trained and 1.544x/1.761x/1.469x held
-out; [2026-09-28](scripts/results/scorecard-2026-09-28/README.md), Bald
+out; 2026-09-28, Bald
 `34bdcc09` against Wild `dc695e66`, Reld `92436c0a` and Mold `99d79c42`, was
 1.431x/1.429x/1.420x trained and 1.533x/1.498x/1.457x held out.
 
@@ -358,7 +348,7 @@ single performance headline. The harness times the recovered direct linker
 invocation, validates every output, then runs 12 pairs per link and 30-pair
 confirmation of every row that does not establish a win.
 
-[2026-10-09](scripts/results/captured-qualification-2026-10-09/README.md),
+2026-10-09,
 the PGO build of `2c2b86da` on the EPYC devbox, ext4, default fork mode,
 against the scorecard's Mold 3.0.0 and Wild `6a992814` PGO builds, 95% t
 intervals with the 1% margin and Holm adjustment across all 288 comparisons:
@@ -375,18 +365,18 @@ favour Bald, none clears the margin. Wild fails its own Valkey full-LTO
 link. Outputs are verified structurally (valid ELF, application exports
 against GNU ld), and three are run.
 
-The [2026-09-27 run](scripts/results/captured-qualification-2026-09-27/README.md)
+The 2026-09-27 run
 (`4e1f2169`, the frozen 09-19 rivals, earlier statistics) was 143 of 144 won
 against each, 2.078 and 2.818 non-LTO.
 
 ### Large C++ (Mold README corpus)
 
-The [Oct 18 integrated-main Ryzen matrix](scripts/results/mold-readme-main-v3-2026-10-18-ryzen/report.txt)
+The Oct 18 integrated-main Ryzen matrix
 (source `15ccbb05`, plain release) passes A/A equivalence and establishes
 14 Bald wins, one Mold win and 69 not established across 84 cells. Chrome ARM
 debug reuse/fork is the remaining family-established loss.
 
-A [focused cloud confirmation of compact adaptive GDB batches](scripts/results/compact-gdb-batches-2026-10-18-cloud/report.md)
+A focused cloud confirmation of compact adaptive GDB batches
 compares main `925e36505` with the recorded source patch on a four-CPU-quota,
 16 GiB VM. LibreOffice debug fresh/no-fork and fresh/fork establish Mold/Bald
 ratios **1.088** and **1.104**, and main/Bald **1.135** and **1.106**.
@@ -395,7 +385,7 @@ equivalence. Cold-input and native correctness checks pass. The small-input
 guard remains statistically inconclusive. This is two modes of one workload,
 not an updated 84-cell ranking or a Chrome ARM debug fix.
 
-A [focused cloud confirmation of shared version-script searches](scripts/results/version-script-literal-set-2026-10-18-cloud/report.md)
+A focused cloud confirmation of shared version-script searches
 compares measured main `c25ad0349` with the frozen source patch. TensorFlow
 release fresh/no-fork and fresh/fork establish Mold/Bald ratios **1.128** and
 **1.176**, and baseline/Bald **1.025** and **1.034**. All four joint-family
@@ -403,7 +393,7 @@ comparisons win; 528 fixed A/A pairs establish +/-1% equivalence. Native
 loader and ELF checks pass. Cold-input and small-input guards are inconclusive.
 These two cases do not update the full suite or the deferred Chrome loss.
 
-A [Linux ARM prefetch follow-up](scripts/results/arm-prefetch-2026-10-12/README.md)
+A Linux ARM prefetch follow-up
 reduces LibreOffice release fresh/fork time another **2.7% against incumbent
 Bald**; the same-session Mold/Bald ratio is **1.225** (18.4% less time).
 A fixed 24-round, sixteen-case qualification establishes nine incumbent wins,
@@ -413,7 +403,7 @@ Applications were not executed. EPYC and Ryzen loaded code/data are identical;
 Apple ARM keeps its original path. This focused run does not replace the
 previous full-suite geomean.
 
-A [focused LibreOffice follow-up](scripts/results/arm-lo-2026-10-12/README.md)
+A focused LibreOffice follow-up
 closes the remaining Linux ARM fresh/fork case: **1.155 Mold/Bald**, or
 **13.4% less caller link time**, and **11.8% less time than incumbent Bald**.
 Both hold after Holm adjustment across the 24 comparisons in a fixed
@@ -426,7 +416,7 @@ Linux ARM outputs; existing outputs retain the previous width. EPYC and Ryzen
 executable code is identical, and Apple ARM retains its old call path.
 This focused run does not replace the full-suite geomean below.
 
-A [Linux ARM merge follow-up](scripts/results/arm-followup-2026-10-11/README.md)
+A Linux ARM merge follow-up
 completed 84 cases with twelve fixed rounds against both incumbent Bald and
 Mold: **83 Mold wins, zero losses, one not established**, at **1.410
 Mold/Bald**, or **29.1% less link time**. Against incumbent Bald in the same
@@ -439,7 +429,7 @@ existing precomputed hashes for giant merge scans; Apple ARM retains its old
 route, and independent EPYC and Ryzen builds retain identical x86 code.
 
 
-An [ARM AES follow-up on the same host](scripts/results/arm-aes-2026-10-11/README.md)
+An ARM AES follow-up on the same host
 completed all 84 cases: **81 wins, 0 losses, 3 not established**, at a
 Mold/Bald geometric mean of **1.325** after Holm adjustment. All three
 previous losses and 23 previous inconclusive cases became wins; all 55
@@ -450,7 +440,7 @@ checks passed, and all three A/A controls gave no false win or loss. The
 remaining inconclusive cases are fresh LibreOffice release (both fork modes)
 and fresh TensorFlow debug without fork. Application execution is not claimed.
 
-A [full 2026-10-11 session on the Scaleway ARM host](scripts/results/mold-readme-2026-10-11-scaleway-arm/README.md)
+A full 2026-10-11 session on the Scaleway ARM host
 completed all 21 workloads and 84 cases: 55 wins, 3 losses and 26 not
 established after Holm adjustment, at a Mold/Bald geometric mean of 1.203.
 The established losses are fresh Clang debug without fork and fresh Godot
@@ -460,7 +450,7 @@ ARM output workloads. All qualification checks passed, with no false A/A
 win or loss. Outputs received structural checks rather than application
 execution. The EPYC/i9 figures below use PGO Bald builds.
 
-A [2026-10-11 native ARM subset](scripts/results/large-cpp-2026-10-11-scaleway-arm/README.md)
+A 2026-10-11 native ARM subset
 on 32 Neoverse-N1 vCPUs covers Chromium debug/release and Firefox debug,
 with plain Bald and Mold builds. Of its 12 fork/reuse cases, 10 won after
 Holm adjustment, two were inconclusive and none lost. The two inconclusive
@@ -476,16 +466,16 @@ TensorFlow debug, whose reused-output links are swap-bound there.
 
 | Host | Session | Cases | Won | Lost | Inconclusive | `Mold/Bald` | Record |
 |---|---|---:|---:|---:|---:|---:|---|
-| AMD EPYC 9454P, Linux 6.8, 96 threads | 1 | 84 | 84 | 0 | 0 | 1.673 | [2026-10-09](scripts/results/mold-qualification-2026-10-09-devbox/README.md) |
+| AMD EPYC 9454P, Linux 6.8, 96 threads | 1 | 84 | 84 | 0 | 0 | 1.673 | 2026-10-09 |
 | | 2 | 84 | 84 | 0 | 0 | 1.632 | |
-| Intel Core i9-14900K, Linux 6.17 | 1 | 80 | 79 | 0 | 1 | 1.295 | [2026-10-07](scripts/results/mold-qualification-2026-10-07-i9/README.md) |
+| Intel Core i9-14900K, Linux 6.17 | 1 | 80 | 79 | 0 | 1 | 1.295 | 2026-10-07 |
 
-The [Oct 17 plain-release Ryzen run](scripts/results/mold-readme-2026-10-17-ryzen/report.txt)
+The Oct 17 plain-release Ryzen run
 completed 84 cells with descriptive labels of 19 wins, 35 losses, 18 unclear
 and 12 export-unqualified. Its A/A controls failed the current +/-1%
 equivalence requirement; the historical PGO runs above also did not establish
 that stronger control requirement. These are different source/build/host
-comparisons. The [loss investigation](scripts/results/mold-losses-2026-10-17-cloud/report.md)
+comparisons. The loss investigation
 maps all 35 losses, compares the older winning source with a plain build on
 the same cloud host, and links the accepted archive and mapping-overlap
 fixes. Their source confirmations do not replace the full 84-cell ranking.
@@ -505,52 +495,50 @@ The EPYC has 96 threads, while the i9 has 24 hybrid cores. These separate-source
 runs do not isolate topology as the cause of the difference. On the
 i9, Blender's missing `libjack.so.0` is supplied through
 `--runtime-library-dir`, and each link waits as long as the previous one ran,
-up to 1.5 s, against the clock drop that follows a wide Mold link there
-([investigation](scripts/results/mold-qualification-2026-10-06-i9/README.md)).
+up to 1.5 s, against the clock drop that follows a wide Mold link there.
 
-Mold 3.0.0 leaves the margin about where 2.42.1 had it: in the same i9 rounds
-([check](scripts/results/mold-v3-check-2026-10-05-i9/README.md)), Bald won 63
+Mold 3.0.0 leaves the margin about where 2.42.1 had it: in the same i9 rounds, Bald won 63
 of 72 cases against 3.0.0 and lost none, at 1.341 against 1.358 for 2.42.1.
 Mold 3.0.0's clear gain is Chrome release arm64 (5-7%). It also links
 `chrome-debug-arm64`, a valid input whose call to a static function needs a
 thunk to a section offset; Bald wins those four cases at 1.15-1.42. The Mold
 pinned from 10-01 refused that input, and the one used before it silently put
 one branch at the wrong address
-([2026-10-03](scripts/results/mold-qualification-2026-10-03/README.md) shows
+(2026-10-03 shows
 Bald and `ld.lld` linking it correctly), so the earlier 84-case runs compared
 Bald against one wrong branch in that workload.
 
 Earlier runs:
 
-- [2026-10-07, EPYC](scripts/results/mold-qualification-2026-10-07-devbox/README.md),
+- 2026-10-07, EPYC,
   PGO build of `35949f297`, current statistics: 84 of 84 in both sessions,
   1.666 and 1.623.
 
 Under the earlier statistics:
 
-- [2026-10-06](scripts/results/mold-qualification-2026-10-06-devbox/README.md),
+- 2026-10-06,
   PGO build of `34e06395` against Mold 3.0.0: 84 of 84 won, 1.706; the i9
-  [the same day](scripts/results/mold-qualification-2026-10-06-i9/README.md):
+  the same day:
   77 won, 7 inconclusive, 1.341 (its weakest case, ClickHouse debug reused
   with fork at 0.777, was the clock drop the settle pause now absorbs).
-- [2026-10-05, i9](scripts/results/mold-qualification-2026-10-05-i9/README.md),
+- 2026-10-05, i9,
   PGO build of `34c75483`: 64 of 72 won, none lost, 1.359.
-- [2026-10-04, i9](scripts/results/mold-qualification-2026-10-04-i9/README.md):
+- 2026-10-04, i9:
   51 won, 5 lost, 1.171.
-- [2026-10-03, i9](scripts/results/mold-qualification-2026-10-03-i9/README.md),
+- 2026-10-03, i9,
   before the hybrid-CPU fixes: 37 won, 31 lost, 1.043.
-- [2026-10-03](scripts/results/mold-qualification-2026-10-03/README.md), PGO
+- 2026-10-03, PGO
   build of `4cea8a81` against Mold `b7d67b02`: 80 of 80 completed cases won,
   1.676, lowest interval bound 1.106 (Chrome release x86-64, reused output, no
   fork).
-- [2026-10-02](scripts/results/mold-qualification-2026-10-02/README.md): 80 of 80, 1.525.
-- [2026-10-01, current Mold](scripts/results/mold-qualification-2026-10-01-newpins/README.md):
+- 2026-10-02: 80 of 80, 1.525.
+- 2026-10-01, current Mold:
   80 of 80, 1.491.
-- [2026-10-01, previous Mold](scripts/results/mold-qualification-2026-10-01-final/README.md):
+- 2026-10-01, previous Mold:
   84 of 84, 1.467 (1.476 over the same 80 cases).
-- [2026-10-01](scripts/results/mold-qualification-2026-10-01/README.md): 1.475.
-- [2026-09-30](scripts/results/mold-qualification-2026-09-30/README.md): 1.487.
-- [2026-09-27 evening](scripts/results/mold-qualification-2026-09-27-evening/README.md):
+- 2026-10-01: 1.475.
+- 2026-09-30: 1.487.
+- 2026-09-27 evening:
   1.470 against Mold 2.42.1 `99d79c42`.
 
 ### PE/COFF (Windows)
@@ -561,7 +549,7 @@ a full PDB, `BALD_CACHE=0` and warm inputs. Every output passed native runtime
 and LLDB debugger checks. Medians of eight balanced rounds; ratios are
 rival/Bald with 95% bootstrap intervals.
 
-[2026-09-30](scripts/results/windows-2026-09-30/README.md), Bald `6320add1`
+2026-09-30, Bald `6320add1`
 against RAD 0.9.28-alpha (ordinary and large pages) and LLD 22.1.8 on a Ryzen
 9 9900X (24 logical CPUs). "Fastest RAD" is RAD's faster configuration for
 each workload. Bald wins every row, and 47 of 48 rounds against the faster RAD:
@@ -577,7 +565,7 @@ each workload. Bald wins every row, and 47 of 48 rounds against the faster RAD:
 
 Blender's one lost round is a slow sample: both large-page linkers varied on
 that workload. Chromium is not in this run. In the
-[2026-09-09 comparison](scripts/results/windows-2026-09-09/final-full-link-summary.md)
+2026-09-09 comparison
 (Bald `b1594806`, Ryzen 9 7950X) it linked in 16.02 s against 28.29 s for RAD
 with large pages and 23.91 s for LLD. See the
 [Windows runbook](scripts/windows-perf.md) for workloads and rules.
@@ -626,7 +614,7 @@ with simultaneous 95% bounds and A/A equivalence controls.
 
 ### ELF cross-links on macOS
 
-A [2026-10-13 M4 screening refresh](scripts/results/elf-macos-m4-2026-10-13/README.md)
+A 2026-10-13 M4 screening refresh
 compares the current plain release Bald build with Homebrew Mold 2.41.0
 and LLD 23.1.0 on x86-64 and AArch64 synthetic corpora. Across static,
 PIE and shared links, Mold/Bald is 2.45–2.84 and LLD/Bald is 2.13–2.81.
@@ -666,8 +654,8 @@ standard 49-workload Wasm scorecard. The
 [many-core scorecards](scripts/bench-many-core.md) cover Wasm and RISC-V
 scaling at matched physical-core widths, all-logical-CPU SMT and automatic
 policy (1/4/8/16/32/48/96/auto on the EPYC host). The
-[2026-09-17 follow-up](scripts/results/many-core-fixes-2026-09-17/summary.md)
-supersedes the [2026-09-16 publication](scripts/results/many-core-2026-09-16/summary.md)'s
+2026-09-17 follow-up
+supersedes the 2026-09-16 publication's
 96-thread losses: Wasm candidate 30 wins every supported comparison against
 Wild and LLD, and RISC-V candidate 29 has no losses, with one inconclusive
 cell against Mold (96 threads with SMT).
@@ -722,7 +710,7 @@ setup. This is not a measured per-link minimum: a link can finish with less RAM
 while reclaiming input and output file pages. A successful constrained-memory
 link also does not establish warm-input timing conditions. The runner supports
 verified workload subsets, whose inputs can be removed after saving the report
-(see below). The [sequential 16 GiB resource audit](scripts/results/mold-readme-memory-2026-10-17-cloud/report.md)
+(see below). The sequential 16 GiB resource audit
 completed all 21 workloads with Bald, Mold and LLD using compressed inputs and
 one fresh output at a time on a 20 GiB scratch volume.
 
@@ -771,7 +759,7 @@ The runner:
   The report records the chosen policy and inference evidence in
   `linker_flavors`, and resume rejects a changed policy. GNU and LLD policies
   can select different implementations and export sets: the
-  [PyTorch and ClickHouse investigation](scripts/results/mold-readme-investigation-2026-10-17-ryzen/report.txt)
+  PyTorch and ClickHouse investigation
   explains the twelve original unqualified comparisons. Matching policies
   restores their required exports; the original timings remain unqualified;
 - uses the first case of each workload for the warm-up round, which is also
@@ -866,7 +854,7 @@ System V OSABI.
 
 ## Benchmark tools
 
-A [compact Codex Cloud diagnostic from 2026-10-11](scripts/results/codex-cloud-2026-10-11/README.md)
+A compact Codex Cloud diagnostic from 2026-10-11
 records 14 selected workloads at one and four threads, including real ripgrep
 debug and release links, on a four-core/16 GiB session. It preserves raw
 timings and reproduction scripts. All three identical-binary controls were
@@ -886,9 +874,7 @@ session; the compact inputs can be retained in a prepared environment snapshot.
 - `scripts/bench-ab.py`: focused interleaved A/B comparisons.
 - `scripts/bench-setup.sh`: reproducible local benchmark corpus setup.
 
-[scripts/README.md](scripts/README.md) catalogs the rest. Published summaries
-live under `scripts/results/`; keep large raw reports in external durable
-storage.
+[scripts/README.md](scripts/README.md) catalogs the rest.
 
 ## Incremental coverage and cold setup costs
 
@@ -952,9 +938,8 @@ is no blanket higher cold-link allowance.
 The relink fuzzers double as a latency screen over generated C programs:
 `BALD_RELINK_FUZZ_TIMING=FILE` records every step's cached and cache-disabled
 link, and `scripts/relink-fuzz-timing.py FILE` reports per-verdict ratios
-(see [scripts/README.md](scripts/README.md#relink-fuzzing)). The
-[cached full relink record](scripts/results/relink-cached-full-2026-10-26/README.md)
-also measures declined patches on Bald's own link.
+(see [scripts/README.md](scripts/README.md#relink-fuzzing)). A cached full
+relink measurement also covers declined patches on Bald's own link.
 
 `scripts/incremental_perf_policy.py REPORT.json` classifies measured candidate /
 baseline ratios without changing their raw values or prior verdicts. Each row

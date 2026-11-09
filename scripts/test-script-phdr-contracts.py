@@ -283,7 +283,7 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--source-commit', required=True)
     parser.add_argument('--reference-expectations', type=Path,
-                        default=Path(__file__).parent / 'results/correctness-phdr-all-open-repair-2026-10-26/reference-expectations.json.gz')
+                        default=Path(__file__).parent / 'fixtures/phdr-reference-expectations.json.gz')
     parser.add_argument('--family', choices=['all', 'flags', 'at', 'load-at', 'membership', 'names', 'decoy', 'quoted-collision', 'precedence', 'regions', 'membership-extra', 'archive', 'region-order', 'missing-sections', 'width'], default='all')
     parser.add_argument('--limit', type=int)
     parser.add_argument('--positional-only', action='store_true', help='run only the twelve bounded PHDR positional controls')

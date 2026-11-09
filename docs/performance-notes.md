@@ -277,16 +277,15 @@ before trying to remove it.
 Each was screened on the large-C++ matrix with matched fork modes and
 rejected; runtime source and PGO stayed unchanged.
 
-| Candidate | Observation | Record |
-|---|---|---|
-| Relocation prefetch; XXH3 merge hashing | All twelve plain-build comparisons inconclusive | [follow-up](../scripts/results/mold-followup-2026-09-21/README.md) |
-| Prefetch plus XXH3 together | 64 pairs per case: Godot reused output improves, Blender debug reused output regresses | [bundle](../scripts/results/mold-bundle-2026-09-21/README.md) |
-| Select that bundle for a 2–8 GiB input census | Both dispatch implementations regress Godot reuse | [dispatch](../scripts/results/mold-dispatch-2026-09-21/README.md) |
-| Archive-scan sharing, 48-worker placement and stored-string prefetch, all eight combinations | No bundle passes the no-regression rule. Wider workers regress Blender debug fresh/no-fork; archive sharing's ~0.9% aggregate gain hides a Blender release reuse/fork regression | [combinations](../scripts/results/inconclusive-combinations-2026-09-21/README.md) |
+| Candidate | Observation |
+|---|---|
+| Relocation prefetch; XXH3 merge hashing | All twelve plain-build comparisons inconclusive |
+| Prefetch plus XXH3 together | 64 pairs per case: Godot reused output improves, Blender debug reused output regresses |
+| Select that bundle for a 2–8 GiB input census | Both dispatch implementations regress Godot reuse |
+| Archive-scan sharing, 48-worker placement and stored-string prefetch, all eight combinations | No bundle passes the no-regression rule. Wider workers regress Blender debug fresh/no-fork; archive sharing's ~0.9% aggregate gain hides a Blender release reuse/fork regression |
 
 Selective distinct-count sizing of merge tables was kept: it saves 492 MiB
-(3.30%) peak RSS on Blender debug with no clear latency change
-([record](../scripts/results/merge-allocation-2026-09-21/README.md)).
+(3.30%) peak RSS on Blender debug with no clear latency change.
 
 ## Profile-tail campaign on the i9 (2026-10-08)
 
@@ -473,8 +472,7 @@ eight paired component rounds measure 1 MiB chunks at 0.767 times old runtime
 dispatch (95% interval 0.738–0.798), and 4 KiB at 0.689 (0.679–0.699).
 Buffers below 1 KiB retain AES-NI. Full-link screens remain inconclusive,
 including several slower point estimates; no whole-link gain is claimed.
-A repeated-discarded-symbol COMDAT cache was rejected. See
-[measurements and reproduction](../scripts/results/vector-aes-2026-10-25/README.md).
+A repeated-discarded-symbol COMDAT cache was rejected.
 
 ## Whole links: bound the packed output-name cache (2026-10-25)
 
@@ -485,7 +483,7 @@ independent-copy blocks on Ryzen 9 7950X3D confirm 2.70% lower whole-link
 latency on custom sections with one worker and fresh ext4 output; the adjusted
 upper change bound is −2.59%. Ordinary-object and A/A controls pass the 1%
 budget. Four-worker campaigns remain unqualified because their A/A parity
-checks fail. See [evidence and limits](../scripts/results/packed-name-cache-2026-10-25/README.md).
+checks fail.
 
 ## Whole links: medium debug-string merge strategy (2026-10-25)
 
@@ -496,5 +494,4 @@ maps. Thirty-two fixed independent-copy blocks on Ryzen 9 7950X3D confirm
 output; the adjusted change interval is −2.46% to −0.86%. LLVM without GC and
 both A/A equivalence controls pass the 1% budget. All 14 development scorecard
 outputs remain correct and byte-identical. Rival screens favor Bald on the
-affected case, but no new canonical aggregate score is claimed. See
-[raw records, bounds and reproduction](../scripts/results/medium-merge-2026-10-25/README.md).
+affected case, but no new canonical aggregate score is claimed.
