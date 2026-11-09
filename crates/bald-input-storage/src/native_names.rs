@@ -1,4 +1,7 @@
 use super::LinkStorage;
+
+/// An archive index's copied bytes and its names' `(offset, length)` spans.
+pub type ArchiveSpans<'a> = (&'a [u8], &'a [(u32, u32)]);
 impl LinkStorage {
     /// Register only native names; ordinary links never initialize this table.
     pub fn note_native_name(&self, name: &str, bytes: Vec<u8>, archive_len: usize) {
@@ -83,6 +86,23 @@ impl LinkStorage {
             [bytes.as_ptr() as usize, len as usize, spans.as_ptr() as usize, spans.len()]
         });
         self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(path.to_owned(), stored);
+    }
+    /// The copy of an archive's index and its non-empty names' spans in it,
+    /// when they were recorded.
+    pub fn archive_symbol_spans<'a>(&'a self, path: &str) -> Option<ArchiveSpans<'a>> {
+        let [address, len, spans, count] = *self.parse.archive_symbols.get()?.lock().unwrap().get(path)?;
+        if count == usize::MAX || len == 0 {
+            return None;
+        }
+        // SAFETY: `note_archive_symbols` or `note_archive_index` copied `len`
+        // bytes and `count` spans into this storage's arena, which keeps
+        // them in place, unchanged, until the storage is dropped.
+        unsafe {
+            Some((
+                std::slice::from_raw_parts(address as *const u8, len),
+                std::slice::from_raw_parts(spans as *const (u32, u32), count),
+            ))
+        }
     }
     /// Whether `archive_symbols(path)` has names to return.
     pub fn has_archive_symbols(&self, path: &str) -> bool {

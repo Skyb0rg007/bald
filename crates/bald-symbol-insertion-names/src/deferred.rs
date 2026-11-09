@@ -1,5 +1,5 @@
 //! Borrow input views; expand archive catalogs only once ranks are planned.
-use crate::{Insertion, Insertions, Name, Part, kind, push_names};
+use crate::{Insertion, Insertions, NAMES_PER_PART, Name, Part, kind, push_names};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym, RawInput};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -103,24 +103,89 @@ impl<'a> Insertions<'a> {
         for dso in dsos {
             dso_names.entry(dso.name.as_str()).or_insert(dso);
         }
-        // Each source's names are its own; build them in parallel and keep
-        // them in source order.
-        let built: Vec<_> = std::mem::take(&mut self.deferred)
-            .into_par_iter()
+        // Count each source's names, then let each write its own slice of
+        // one array in parallel, in source order.
+        let sources = std::mem::take(&mut self.deferred);
+        let counts: Vec<usize> =
+            sources.par_iter().with_max_len(1).map(|source| source_len(storage, source, &dso_names)).collect();
+        let total: usize = counts.iter().sum();
+        let start = self.names.len();
+        self.names.reserve(total);
+        let mut rest = &mut self.names.spare_capacity_mut()[..total];
+        let mut slots = Vec::with_capacity(counts.len());
+        for &count in &counts {
+            let (head, tail) = std::mem::take(&mut rest).split_at_mut(count);
+            slots.push(head);
+            rest = tail;
+        }
+        let rows: Vec<usize> = (sources.into_par_iter().zip(slots))
             .with_max_len(1)
-            .filter_map(|source| source_names(storage, source, &dso_names))
+            .map(|(source, slot)| fill(storage, source, &dso_names, slot))
             .collect();
-        self.names.reserve(built.iter().map(|(names, _)| names.len()).sum());
-        for (names, rows) in built {
-            let start = self.names.len();
-            self.names.extend(names);
-            push_names(&mut self.parts, start..self.names.len(), rows);
+        // SAFETY: the slots partition the `total` spare elements, and `fill`
+        // checked that it wrote every element of its slot.
+        unsafe { self.names.set_len(start + total) };
+        let mut at = start;
+        for (count, rows) in counts.into_iter().zip(rows) {
+            push_names(&mut self.parts, at..at + count, rows);
+            at += count;
         }
         self.parts.sort_by_key(|part| match part {
             Part::Object(position, _) => *position,
             Part::Names(range, _) => self.names[range.start].0,
         });
     }
+}
+
+/// How many names `source_names` gives `source`.
+fn source_len(
+    storage: &LinkStorage,
+    source: &Source<'_>,
+    dsos: &FxHashMap<&str, &bald_dynamic::SharedObject<'_>>,
+) -> usize {
+    match source {
+        Source::Opaque(..) => 0,
+        Source::Dso(_, name) => dsos.get(name.as_str()).map_or(0, |dso| {
+            dso.defs.len() + dso.refs.iter().filter(|r| r.kind != bald_dynamic::DsoRefKind::Needed).count()
+        }),
+        Source::Archive(_, name) => match storage.archive_symbol_spans(name) {
+            Some((_, spans)) => spans.len(),
+            None => storage.archive_symbols(name).map_or(0, |names| names.len()),
+        },
+        Source::Symbols(_, symbols, _, lazy) => symbols
+            .iter()
+            .filter(|symbol| !(*lazy && matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_))))
+            .count(),
+    }
+}
+
+/// Write `source`'s names into `slot`, which `source_len` sized; returns
+/// their metadata rows' address.
+fn fill<'a>(
+    storage: &'a LinkStorage,
+    source: Source<'a>,
+    dsos: &FxHashMap<&str, &bald_dynamic::SharedObject<'a>>,
+    slot: &mut [std::mem::MaybeUninit<Name<'a>>],
+) -> usize {
+    use rayon::prelude::*;
+    if let Source::Archive(position, name) = source
+        && let Some((bytes, spans)) = storage.archive_symbol_spans(name)
+    {
+        // One index can hold hundreds of thousands of names.
+        assert_eq!(spans.len(), slot.len(), "an archive's index changed while written");
+        (slot.par_chunks_mut(NAMES_PER_PART).zip(spans.par_chunks(NAMES_PER_PART))).for_each(|(slot, spans)| {
+            for (row, &(at, len)) in slot.iter_mut().zip(spans) {
+                row.write((position, &bytes[at as usize..at as usize + len as usize], Insertion::Lazy, None));
+            }
+        });
+        return 0;
+    }
+    let (names, rows) = source_names(storage, source, dsos).unwrap_or_default();
+    assert_eq!(names.len(), slot.len(), "an input's LLD insertion names changed while written");
+    for (row, name) in slot.iter_mut().zip(names) {
+        row.write(name);
+    }
+    rows
 }
 
 /// One source's names and their metadata rows' address (0 unless one member's).
