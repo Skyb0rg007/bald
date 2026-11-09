@@ -670,13 +670,7 @@ mod tests {
     fn metadata(keys: &NameHashKeys, syms: &[LazySym<'_>]) -> Vec<GsymMeta> {
         syms.iter()
             .map(|sym| {
-                let name = match sym {
-                    LazySym::Def(n)
-                    | LazySym::Common(n)
-                    | LazySym::StrongDef(n)
-                    | LazySym::StrongUndef(n)
-                    | LazySym::WeakUndef(n) => *n,
-                };
+                let name = sym.name();
                 GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) }
             })
             .collect()
@@ -740,13 +734,7 @@ mod tests {
             .map(|syms| {
                 syms.iter()
                     .map(|sym| {
-                        let name = match sym {
-                            LazySym::Def(n)
-                            | LazySym::Common(n)
-                            | LazySym::StrongDef(n)
-                            | LazySym::StrongUndef(n)
-                            | LazySym::WeakUndef(n) => *n,
-                        };
+                        let name = sym.name();
                         GsymMeta {
                             len: name.len() as u32,
                             flags: 0,

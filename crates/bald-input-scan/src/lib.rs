@@ -181,13 +181,7 @@ fn retain_summary_flags<'link>(
         .with_arena(|arena| (arena.slice_zeroed::<GsymMeta>(count), arena.slice_uninit::<LazySym<'link>>(count)));
     let mut written = 0;
     for ((row, slot), symbol) in meta.iter_mut().zip(syms.iter_mut()).zip(symbols) {
-        let name = match symbol {
-            LazySym::StrongDef(name)
-            | LazySym::Def(name)
-            | LazySym::Common(name)
-            | LazySym::StrongUndef(name)
-            | LazySym::WeakUndef(name) => name,
-        };
+        let name = symbol.name();
         *row = GsymMeta {
             len: name.len() as u32,
             flags: default_version_flag(matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_)), name)
@@ -284,11 +278,7 @@ pub fn is_slim_lto<'link>(storage: &'link LinkStorage, name: &str, data: &'link 
     is_bitcode(data)
         || scan_elf_member(storage, name, data).is_ok_and(|scan| {
             scan.symbols.iter().any(|symbol| {
-                let (LazySym::StrongUndef(name)
-                | LazySym::WeakUndef(name)
-                | LazySym::Def(name)
-                | LazySym::StrongDef(name)
-                | LazySym::Common(name)) = *symbol;
+                let name = symbol.name();
                 name == b"__gnu_lto_slim"
             })
         })

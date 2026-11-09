@@ -51,11 +51,7 @@ fn closed_queries_prune_unused_definitions_without_losing_renamed_weak_history()
     let metadata: Vec<_> = symbols
         .iter()
         .map(|symbol| {
-            let (LazySym::Def(name)
-            | LazySym::StrongDef(name)
-            | LazySym::Common(name)
-            | LazySym::StrongUndef(name)
-            | LazySym::WeakUndef(name)) = symbol;
+            let name = symbol.name();
             GsymMeta { len: name.len() as u32, h: name_bytes_hash(name), c: name_confirm(keys, name), flags: 0 }
         })
         .collect();
@@ -86,11 +82,7 @@ fn closed_queries_prune_unused_definitions_without_losing_renamed_weak_history()
     let entries: Vec<_> = symbols
         .iter()
         .map(|s| {
-            let (LazySym::Def(name)
-            | LazySym::StrongDef(name)
-            | LazySym::StrongUndef(name)
-            | LazySym::WeakUndef(name)
-            | LazySym::Common(name)) = s;
+            let name = s.name();
             let entry = lazy.entry_by_name(keys, name);
             if matches!(s, LazySym::Def(_) | LazySym::StrongDef(_))
                 && let Some(entry) = entry

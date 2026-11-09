@@ -358,11 +358,7 @@ fn real_facts<'link, T: ExtractionInput<'link>>(
         ExtractionView::Summary { syms, meta, .. } if meta.len() == syms.len() => {
             let routes = routes();
             for (symbol, meta) in syms.iter().zip(meta) {
-                let (LazySym::StrongUndef(name)
-                | LazySym::WeakUndef(name)
-                | LazySym::Def(name)
-                | LazySym::StrongDef(name)
-                | LazySym::Common(name)) = *symbol;
+                let name = symbol.name();
                 note(&routes, meta, matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_)), &|| name);
             }
             return facts;

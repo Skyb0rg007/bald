@@ -15,13 +15,7 @@ fn filtered_names_keep_latent_references_versions_and_provider_order() {
         symbols
             .iter()
             .map(|symbol| {
-                let name = match symbol {
-                    LazySym::StrongDef(n)
-                    | LazySym::Def(n)
-                    | LazySym::Common(n)
-                    | LazySym::StrongUndef(n)
-                    | LazySym::WeakUndef(n) => n,
-                };
+                let name = symbol.name();
                 GsymMeta {
                     h: name_hash(name),
                     c: name_confirm(keys, name),

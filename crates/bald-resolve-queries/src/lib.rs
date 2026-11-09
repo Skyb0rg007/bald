@@ -129,7 +129,7 @@ impl NameQueries {
                 for (symbol, meta) in syms.iter().zip(meta) {
                     match symbol {
                         LazySym::StrongUndef(name) => reference(name, meta.c, false),
-                        LazySym::Common(_) => reference(symbol_name(symbol), meta.c, true),
+                        LazySym::Common(_) => reference(symbol.name(), meta.c, true),
                         LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => {}
                     }
                 }
@@ -169,15 +169,6 @@ impl NameQueries {
                 }
             }
         }
-    }
-}
-fn symbol_name<'a>(symbol: &LazySym<'a>) -> &'a [u8] {
-    match symbol {
-        LazySym::Common(n)
-        | LazySym::StrongUndef(n)
-        | LazySym::WeakUndef(n)
-        | LazySym::Def(n)
-        | LazySym::StrongDef(n) => n,
     }
 }
 
