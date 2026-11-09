@@ -775,8 +775,7 @@ fn warn_dylib_minimum(
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<()> {
     use bald_macho_read::{command_iter, read_at};
-    let name = path.display().to_string();
-    let data = if is_fat(data) { fat_slice_for(&name, data, cpu.0, cpu.1)? } else { data };
+    let data = if is_fat(data) { fat_slice_for(&path.display().to_string(), data, cpu.0, cpu.1)? } else { data };
     let header = read_at::<macho::MachHeader64>(data, 0, "dylib header")?;
     for (_, command, bytes) in command_iter(data, &header)? {
         let (platform, offset) = match command.cmd {
@@ -791,7 +790,7 @@ fn warn_dylib_minimum(
         if platform == target.0 && minimum > target.1 {
             diagnostics.warn(format_args!(
                 "{} has version {}.{}.{}, which is newer than target minimum of {}.{}.{}",
-                name,
+                path.display(),
                 minimum >> 16,
                 minimum >> 8 & 255,
                 minimum & 255,

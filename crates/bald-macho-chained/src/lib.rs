@@ -54,6 +54,7 @@ pub fn build(
 }
 
 /// Select the pointer format understood by the deployment target's dyld.
+#[expect(clippy::too_many_arguments, reason = "encoding includes target deployment policy and image geometry")]
 pub fn build_for_target(
     image: &mut [u8],
     segments: &[SegmentSpan],
