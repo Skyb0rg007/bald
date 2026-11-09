@@ -172,6 +172,43 @@ fn a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_r
     }
 }
 
+/// Severity: wrong-output (run time: wrong value). Category A. Same root
+/// cause as `a34_symrun_01_...` (A34-SYMRUN-01), on the other targets whose
+/// GNU ld 2.44 back ends keep a numeric linker-assigned absolute's GOT slot
+/// unrelocated.
+///
+/// Reference rule: GNU ld 2.44 `-pie --defsym abs_ds=0x5678` writes 0x5678
+/// to the GOT slot with no dynamic relocation for ppc64le `pld 3,
+/// abs_ds@got@pcrel` (`R_PPC64_GOT_PCREL34`, POWER10 PC-relative code) and
+/// for ppc32 `lwz 3, abs_ds@got(30)` (`R_PPC_GOT16`); LLD 23 likewise for
+/// ppc64le. bald's GNU mode writes `R_PPC64_RELATIVE 0x5678` /
+/// `R_PPC_RELATIVE 0x5678`, so the program reads load base + 0x5678 (seen
+/// at run time in the glibc matrix as `abs_ds=<base>+678` for every
+/// `-mcpu=power10` GOT reference in a ppc64le PIE). The same happens on
+/// AArch64 under `-z pack-relative-relocs`, where GNU ld 2.44 also keeps
+/// the slot absolute.
+///
+/// Offender: as for A34-SYMRUN-01.
+#[test]
+fn a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skipping: llvm-mc/llvm-readelf not found");
+        return;
+    }
+    let case = Case::new();
+    let ppc64 =
+        case.asm("powerpc64le", "p64", ".text\n.globl _start\n_start:\n\tpld 3, abs_ds@got@pcrel(0), 1\n\tblr\n");
+    let ppc32 = case.asm("powerpc", "p32", ".text\n.globl _start\n_start:\n\tlwz 3, abs_ds@got(30)\n\tblr\n");
+    for (output, input) in [("p64.out", ppc64), ("p32.out", ppc32)] {
+        case.link("ld", &["-pie", "--no-dynamic-linker", "--defsym=abs_ds=0x5678", "-o", output, &input]);
+        let relocations = dynamic_relocations(&case.path(output));
+        assert!(
+            !relocations.contains("_RELATIVE"),
+            "{output}: GNU ld 2.44 leaves the absolute symbol's GOT slot unrelocated; got:\n{relocations}"
+        );
+    }
+}
+
 /// Severity: rejection of a valid link. Category D.
 ///
 /// Reference rule: an AArch64 position-dependent executable's data word
@@ -206,4 +243,53 @@ fn a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links
     case.link("ld", &["-shared", "-o", "libp.so", &lib]);
     case.link("ld.lld", &["-o", "lld.out", &main, "libp.so"]);
     case.link("ld", &["-o", "gnu.out", &main, "libp.so"]);
+}
+
+/// Severity: wrong-output (run time: the loader corrupts code). Category C
+/// (a dynamic relocation glibc's loader applies to the wrong field).
+///
+/// Reference rule: under `-z nocopyreloc`, GNU ld 2.44's s390x back end
+/// keeps an executable's PC-relative reference to a library object as a
+/// dynamic text relocation of the same type: `larl %r1, pv`, `lgrl %r2,
+/// pv` and `lgfrl %r3, pv+4` become `R_390_PC32DBL pv+2` / `pv+6`
+/// (`DT_TEXTREL`), which glibc's s390x `elf_machine_rela` resolves as a
+/// halfword-scaled 32-bit PC-relative immediate. (LLD 23 refuses the link.)
+///
+/// Repro: `l.so` defines object `pv`; `m.o` has the three instructions;
+/// `ld -z nocopyreloc -o m.out m.o l.so`. bald's GNU mode (the A34-
+/// FIXREGRESS-17 repair) writes `R_390_64 pv+2` at each immediate, so the
+/// loader stores an 8-byte absolute address over the 4-byte immediate and
+/// the next instruction's first bytes: a glibc 2.39 program built this way
+/// dies with SIGILL under qemu-s390x before printing anything (`lgfrl` then
+/// a corrupted `larl`).
+///
+/// Offender: `crates/bald-reloc-scan/src/lib.rs` `loader_type_word` has no
+/// s390x arm, so the `NOCOPY` sites `bald-reloc-scan-s390x` passes to
+/// `Demands::loader_word` are written with the target's pointer-sized
+/// record type.
+#[test]
+fn a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skipping: llvm-mc/llvm-readelf not found");
+        return;
+    }
+    let case = Case::new();
+    let lib = case.asm("s390x", "l", ".data\n.globl pv\n.type pv,@object\n.size pv,8\npv:\n\t.quad 5\n");
+    let main = case.asm(
+        "s390x",
+        "m",
+        ".text\n.globl _start\n_start:\n\tlarl %r1, pv\n\tlgrl %r2, pv\n\tlgfrl %r3, pv+4\n\tbr %r14\n",
+    );
+    case.link("ld", &["-shared", "-soname", "l.so", "-o", "l.so", &lib]);
+    case.link("ld", &["-z", "nocopyreloc", "-o", "m.out", &main, "l.so"]);
+    let relocations = dynamic_relocations(&case.path("m.out"));
+    let types: Vec<&str> = relocations
+        .lines()
+        .filter(|line| line.contains(" pv"))
+        .map(|line| line.split_whitespace().nth(2).unwrap_or(""))
+        .collect();
+    assert_eq!(
+        types, ["R_390_PC32DBL"; 3],
+        "GNU ld 2.44 keeps each larl/lgrl/lgfrl immediate as R_390_PC32DBL; got:\n{relocations}"
+    );
 }
