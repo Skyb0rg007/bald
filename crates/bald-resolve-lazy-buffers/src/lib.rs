@@ -11,6 +11,9 @@ pub struct StatePair {
     pub shared: AtomicU8,
 }
 
+/// Slots from which [`Slots::new`] fills its buffers in parallel.
+const PARALLEL_FILL: usize = 1 << 18;
+
 /// Immutable provider records and independently mutable, compact state pairs.
 /// Builders receive disjoint metadata slices; handles are published only after
 /// construction and alias insertion, so no address needs to survive growth.
@@ -20,9 +23,17 @@ pub struct Slots<T> {
 }
 impl<T: Copy + Send + Sync> Slots<T> {
     pub fn new(count: usize) -> Self {
-        // The two small global buffers are initialized before the shard jobs.
-        // Scheduling a parallel collect for each delays those jobs more than
-        // this linear fill; shard insertion touches its own records next.
+        // The two global buffers are initialized before the shard jobs. For
+        // small tables, scheduling a parallel collect for each delays those
+        // jobs more than a linear fill; shard insertion touches its own
+        // records next. Chrome's 1.5 million slots (15 MB) took 7 ms to fill
+        // and fault on one thread, so large tables fill in parallel.
+        if count >= PARALLEL_FILL {
+            return Self {
+                states: (0..count).into_par_iter().map(|_| StatePair::default()).collect(),
+                metadata: (0..count).into_par_iter().map(|_| None).collect(),
+            };
+        }
         Self {
             states: (0..count).map(|_| StatePair::default()).collect(),
             metadata: (0..count).map(|_| None).collect(),

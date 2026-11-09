@@ -502,16 +502,20 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         add_default_version_aliases(keys, files, &versioned, &mut shards, &bloom, &mut slots, (&order, &mut providers));
     }
     // Entries stay where they are from here on: key the lists by them.
-    let providers = (shards.iter().zip(providers))
-        .flat_map(|(shard, providers)| {
-            providers.into_iter().filter_map(|((confirm, name_len), list)| {
+    // Chrome has 41,590 such names: find and box each shard's in parallel.
+    let lists: Vec<Vec<(usize, Box<[Provider]>)>> = (shards.par_iter().zip(providers))
+        .map(|(shard, providers)| {
+            let keyed = providers.into_iter().filter_map(|((confirm, name_len), list)| {
                 let entry = shard.find(confirm, |entry| {
                     same_name(entry.confirm, entry.name_len as usize, confirm, name_len as usize)
                 })?;
                 Some((EntryRef::new(entry).key(), list.into_boxed_slice()))
-            })
+            });
+            keyed.collect()
         })
         .collect();
+    let mut providers = FxHashMap::with_capacity_and_hasher(lists.iter().map(Vec::len).sum(), Default::default());
+    providers.extend(lists.into_iter().flatten());
     let mut table = LazyTable {
         default_guards: FxHashMap::default(),
         default_plain: FxHashMap::default(),
