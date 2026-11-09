@@ -437,11 +437,9 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                             LazySym::StrongDef(_) => true,
                         }
                     };
-                    // GNU asks a plugin to claim an IR member even for a
-                    // weak/common probe. Keep its code without giving the
-                    // generated definition precedence over the native COMMON.
-                    let real = (real || (!order.is_lld() && meta.flags & GsymMeta::PLUGIN_IR_DEFINITION != 0))
-                        && (order.is_lld() || meta.flags & GsymMeta::NON_DATA_DEFINITION == 0);
+                    // Only a strong data definition upgrades COMMON. A
+                    // plugin claim of weak/common IR is not extraction.
+                    let real = real && (order.is_lld() || meta.flags & GsymMeta::NON_DATA_DEFINITION == 0);
                     if meta.flags & GsymMeta::DEFAULT_VERSION != 0 {
                         versioned.push((file_index, index, real));
                     }
@@ -771,7 +769,7 @@ mod tests {
                     table.state_and_members(name_hash(name), name_confirm(keys.keys(), name), name.len()).unwrap();
                 assert_eq!(state, Definition::None);
                 assert_eq!(any.index(), 0);
-                assert_eq!(real.unwrap().index(), usize::from(name == b"y"));
+                assert_eq!(real.unwrap().index(), 1);
                 // Each input is an archive of its own.
                 assert!(!table.entry_by_name(keys.keys(), name).unwrap().dup());
             }

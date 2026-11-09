@@ -333,11 +333,6 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
         for (symbol, meta) in syms.iter().zip(meta) {
             let name = match *symbol {
                 LazySym::StrongDef(name) => name,
-                LazySym::Def(name) | LazySym::Common(name)
-                    if !lazy.order().is_lld() && meta.flags & GsymMeta::PLUGIN_IR_DEFINITION != 0 =>
-                {
-                    name
-                }
                 LazySym::StrongUndef(_) | LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::Common(_) => continue,
             };
             for &index in wanted.get(&meta.c).into_iter().flatten() {
@@ -612,6 +607,7 @@ fn define<'table>(
         seed.shadows.push(target);
     }
 }
+
 /// COMMON upgrades accept native strong definitions or GNU plugin IR definitions.
 /// An earlier archive is eligible only if GNU scans it again after this input.
 #[inline(always)]
@@ -629,6 +625,7 @@ fn common<'link, 'table>(
     }
     upgrade_common(lazy, target, None, name, want_why, seed);
 }
+
 #[inline(always)]
 fn upgrade_common<'link, 'table>(
     lazy: &'table LazyTable,
