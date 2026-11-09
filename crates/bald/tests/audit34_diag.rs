@@ -500,3 +500,29 @@ fn lld_write_time_error_removes_the_previous_output() {
     assert!(!out.status.success(), "the link must fail: {}", String::from_utf8_lossy(&out.stderr));
     assert!(!dir.join("out").exists(), "LLD 23 has unlinked the previous output by the time the overflow is found");
 }
+
+/// Severity: acceptance under `--fatal-warnings` / missing warning (GNU mode, `-r`).
+/// Reference: GNU ld 2.42 gives "warning: fn.o: missing .note.GNU-stack
+/// section implies executable stack" (and the deprecation NOTE) in a
+/// relocatable link too, when another input has a `.note.GNU-stack`; the
+/// `-r` output's note becomes `X` in both linkers. bald gives the warning
+/// for final links only, so `ld -r s.o fn.o --fatal-warnings` passes.
+/// Repro: s.o with a non-exec note, fn.o without one (llvm-mc); `ld -r s.o fn.o --fatal-warnings -o y` → GNU rc 1; bald rc 0.
+/// Offending code: the missing-note executable-stack check (`bald-elf-diagnostics` exec-stack options,
+/// `opts.image.missing_stack_note`) is not reached for relocatable output.
+#[test]
+fn gnu_relocatable_link_warns_about_a_missing_stack_note() {
+    let dir = scratch("r-missing-note");
+    assemble(&dir, "s", START_STACK);
+    let src = dir.join("fn.s");
+    std::fs::write(&src, ".globl f\nf: ret\n").unwrap();
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", "x86_64-linux-gnu"])
+        .arg(&src)
+        .arg("-o")
+        .arg(dir.join("fn.o"))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_fails(&dir, "ld", &["-r", "s.o", "fn.o", "--fatal-warnings", "-o", "out"]);
+}
