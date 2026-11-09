@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-types = { path = "../bald-elf-types" }
+rustc-hash.workspace = true
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-got-types = { path = "../bald-got-types" }
 bald-reloc-records = { path = "../bald-reloc-records" }

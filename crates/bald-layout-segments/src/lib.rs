@@ -24,7 +24,7 @@ pub fn build_load_segments(
     page: u64,
     section_start: &[(String, u64)],
     (execute_only, lld, xosegment): (bool, bool, bool),
-    (scripted, gnu_insert, scriptless): (bool, Option<&bald_script_sections::Sections>, bool),
+    (scripted, gnu_insert, scriptless, base): (bool, Option<&bald_script_sections::Sections>, bool, u64),
 ) -> (Vec<Segment>, bool) {
     let filtered_starts = (!lld
         && scriptless
@@ -41,6 +41,11 @@ pub fn build_load_segments(
     } else {
         Vec::new()
     };
+    let text_at_base = !lld
+        && scriptless
+        && !headerless
+        && magic == bald_args_elf::Magic::Normal
+        && section_start.iter().any(|(name, at)| name == ".text" && *at == base);
     let mut segments: Vec<Segment> = Vec::new();
     let mut after_orphan = false;
     if !scripted {
@@ -72,6 +77,9 @@ pub fn build_load_segments(
             let name = &outsecs[i].name;
             let placed = section_start.iter().any(|(n, _)| n.as_bytes() == name.as_ref())
                 || inherited.iter().any(|&(position, _)| position == pos);
+            let coalesce_text = text_at_base
+                && name.as_ref() == b".text"
+                && bald_layout_user_placement::coalesce_text_prefix(&mut segments, outsecs, order, section_start);
             let resumes = std::mem::replace(
                 &mut after_orphan,
                 !lld && bald_layout_builtin_segments::orphan_placement(name, section_start),
@@ -111,7 +119,8 @@ pub fn build_load_segments(
             });
             match segments.last_mut() {
                 Some(seg)
-                    if (seg.flags == perm
+                    if (coalesce_text
+                        || seg.flags == perm
                         || !lld
                             && scriptless
                             && seg.flags & PF_W != 0
@@ -120,7 +129,7 @@ pub fn build_load_segments(
                         || !rosegment
                             && (!xosegment || segment_perm != PF_X && grouping_perm != PF_X)
                             && (segment_perm | grouping_perm) & PF_W == 0)
-                        && (!placed || lld && scriptless)
+                        && (!placed || lld && scriptless || coalesce_text)
                         && !resumes
                         && !after_bss =>
                 {
@@ -693,7 +702,10 @@ pub fn tls_layout_in(outsecs: &[OutputSection], arch: Arch, _page: u64, lld: boo
 /// PIE's load bias from its mapping or `_DYNAMIC`, and the kernel finds
 /// AT_PHDR from `e_phoff` in the LOAD that maps it.
 /// A nonempty TLS input or description reserves the TLS program header.
-pub fn has_tls_sections(outsecs: &[OutputSection], lld: bool) -> bool {
+pub fn has_tls_sections(outsecs: &[OutputSection]) -> bool {
+    has_tls_sections_in(outsecs, false)
+}
+pub fn has_tls_sections_in(outsecs: &[OutputSection], lld: bool) -> bool {
     outsecs.iter().any(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || lld && section.inputs.any()))
 }
 /// GNU emits its property header only for a mapped section of the ABI name.

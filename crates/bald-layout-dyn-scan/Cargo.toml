@@ -52,5 +52,7 @@ rustc-hash.workspace = true
 
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }
 
+bald-tls-ie-bounds = { path = "../bald-tls-ie-bounds" }
+
 [lints]
 workspace = true

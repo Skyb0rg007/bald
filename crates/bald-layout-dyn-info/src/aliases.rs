@@ -112,7 +112,6 @@ pub(super) fn build_copy_aliases<'link>(
                 }
                 let Some(aliases) = addresses.get_mut(&symbol.value) else { continue };
                 if !policy.lld
-                    && !policy.allow_protected
                     && !symbol.weak
                     && aliases.weak
                     && aliases.copied_names.iter().any(|&(_, _, copied)| copied.weak && copied.same_location(*symbol))
@@ -153,8 +152,12 @@ pub(super) fn build_copy_aliases<'link>(
                 dsos[dso.index()].name
             );
         }
-        let has_strong = group.strong || group.records.iter().any(|(_, s, _)| !s.weak);
-        for &(name, symbol, cached) in &group.records {
+        let has_strong = group.strong || group.strong_alias.is_some() || group.records.iter().any(|(_, s, _)| !s.weak);
+        let protected_alias = group
+            .strong_alias
+            .filter(|(_, symbol)| policy.allow_protected && symbol.protected)
+            .map(|(name, symbol)| (name, symbol, None));
+        for (name, symbol, cached) in group.records.iter().copied().chain(protected_alias) {
             let explicit_base =
                 name == copy_base && explicit_version.is_some_and(|(version, _)| symbol.version == Some(version));
             if (policy.lld || symbol.weak && has_strong || !symbol.weak && dsos[dso.index()].defs[copy_name].weak)

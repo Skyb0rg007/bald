@@ -6,7 +6,7 @@ use bald_layout_dyn_common::export_versions::exported_spelling;
 use bald_layout_dyn_common::split_symver;
 use bald_layout_types::GlobalSet;
 use bald_reloc_scan::ScanResult;
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::{Definition, Global, Resolution};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -231,15 +231,16 @@ fn executable_tls_backend(machine: u16) -> Option<bool> {
 
 /// Scan for exports; with `record`, also pass each exported global to it.
 /// Each choice keeps its own loop rather than testing `record` per global.
+#[inline]
 pub fn scan_exports<'g, T: Send>(
-    globals: &'g [bald_resolve_types::Global],
-    classify: impl Fn((usize, &'g bald_resolve_types::Global)) -> Option<T> + Sync + Send,
-    record: Option<&(impl Fn(&bald_resolve_types::Global) + Sync)>,
+    globals: &'g [Global],
+    classify: impl Fn((usize, &'g Global)) -> Option<T> + Sync + Send,
+    record: Option<&(impl Fn(&Global) + Sync)>,
 ) -> Vec<T> {
     let Some(record) = record else {
         return scan_globals(globals, classify);
     };
-    scan_globals(globals, |entry: (usize, &'g bald_resolve_types::Global)| {
+    scan_globals(globals, |entry: (usize, &'g Global)| {
         let result = classify(entry);
         if result.is_some() {
             record(entry.1);

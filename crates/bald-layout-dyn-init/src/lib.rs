@@ -79,7 +79,7 @@ pub fn configure_init_fini(
 /// DT_FLAGS and DT_FLAGS_1.
 pub fn configure_dynamic_flags(
     got: &GotTable,
-    (shared, pie, lld, static_tls): (bool, bool, bool, bool),
+    (shared, pie, lld, arch): (bool, bool, bool, bald_elf_types::Arch),
     bind_now: bool,
     symbolic: bool,
     dt_flags: u64,
@@ -92,8 +92,9 @@ pub fn configure_dynamic_flags(
     if symbolic {
         flags |= DF_SYMBOLIC;
     }
+    // GNU's AArch64 backend does not set DF_STATIC_TLS, even for IE slots.
     if shared
-        && static_tls
+        && (lld || !arch.is_aarch64())
         && !got.only_indexed_addresses()
         && got.entries.iter().any(|(entry, _)| matches!(entry, GotEntry::TpOff(_) | GotEntry::NegTpOff(_)))
     {
@@ -124,5 +125,22 @@ pub fn configure_interpreter(
         Some(section)
     } else {
         None
+    }
+}
+
+/// LLD's explicit interpreter is retained even without dynamic symbols.
+pub fn configure_static_interpreter(
+    outsecs: &mut bald_layout_script_types::OutSecs,
+    requested: bool,
+    interp: &str,
+    script: Option<&bald_script_sections::Sections>,
+) {
+    if requested
+        && !script.is_some_and(|script| {
+            script.place(script.linker_file(), b".interp", bald_elf_types::SHF_ALLOC)
+                == Some(bald_script_sections::Place::Discard)
+        })
+    {
+        configure_interpreter(outsecs, true, false, interp);
     }
 }

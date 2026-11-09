@@ -86,7 +86,7 @@ pub(super) fn assign(
             input.page,
             input.section_start,
             (input.execute_only, script.lld, input.control.xosegment),
-            (false, (!script.lld).then_some(script), false),
+            (false, (!script.lld).then_some(script), false, input.base),
         );
         split_addresses(&mut segments, input.order, outputs, &addresses, script);
         let (mut base, mut vaddr, mut off) = (

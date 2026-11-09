@@ -42,7 +42,7 @@ use bald_elf_ppc64::{
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::{SHF_WRITE, STT_FUNC, STT_GNU_IFUNC};
-use bald_input_types::{FileId, FileRef, ObjectFile};
+use bald_input_types::{FileId, FileRef, ObjectFile, SectionRelocationId};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
@@ -370,15 +370,19 @@ pub fn record_attributes(
     gnu_nopie: bool,
 ) {
     use rayon::prelude::*;
+    let aliases = bald_dso_aliases::StrongAliases::default();
     flags.par_iter_mut().zip(&resolution.globals).for_each(|(flag, global)| {
         if let Definition::Section(r) = global.def {
             *flag |= files[r.file.index()].symbols[r.sym.index()].st_other & STO_PPC64_LOCAL_MASK;
         } else if gnu_nopie
             && let Definition::Dynamic { source, sym_type: bald_elf_types::STT_OBJECT, .. } = global.def
-            && source
-                .dso()
-                .and_then(|id| dsos.get(id.index()))
-                .is_some_and(|dso| dso.definition(global.name).is_some_and(|symbol| dso.protected_storage(**symbol)))
+            && source.dso().is_some_and(|provider| {
+                dsos.get(provider.index()).and_then(|dso| dso.definition(global.name)).is_some_and(|symbol| {
+                    symbol.protected
+                        || symbol.weak
+                            && aliases.find(dsos, provider.index(), symbol).is_some_and(|(_, strong)| strong.protected)
+                })
+            })
         {
             // DYNAMIC+RELAXABLE marks an imported object that cannot be copied.
             *flag |= GF_RELAXABLE;
@@ -566,11 +570,17 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             }
             _ if address_form(rtype) => {
                 out.toc_base |= toc_relative(rtype);
-                if s.cx.common.pic && !s.cx.common.lld && bald_reloc_scan::ppc64_absolute_field(rtype) {
-                    out.absolute.push(bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index));
-                    if let Some(global) = s.interposable() {
-                        out.import(global, ImportKind::AbsRef);
-                    }
+                if !s.cx.common.lld
+                    && s.cx.common.pic
+                    && !image_relative(rtype)
+                    && s.alloc
+                    && (s.moves() || interposable)
+                    && !(s.cx.common.has_ifuncs
+                        && (s.flags() & bald_reloc_scan::GF_IFUNC != 0
+                            || s.cx.obj.symbols[s.si()].sym_type() == STT_GNU_IFUNC))
+                {
+                    out.absolute.push(SectionRelocationId::from_usize_unchecked(s.shndx, s.index));
+                    out.import_if(s.interposable(), ImportKind::AbsRef);
                     return Ok(0);
                 }
                 let dso = if image_relative(rtype) {

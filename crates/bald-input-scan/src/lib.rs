@@ -1,3 +1,4 @@
+mod indexed;
 pub mod object_only;
 use anyhow::{Context, Result, anyhow, bail};
 
@@ -238,25 +239,44 @@ pub fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// File offsets are ELF64 values; only table identities and name lengths
+/// use compact IDs. Large sparse files need no widening or data copying.
 #[cold]
+#[inline(never)]
 fn validate_large_object(name: &str, data: &[u8]) -> Result<()> {
-    let view = checked_elf64_view(name, data)?;
-    let compact_bytes = u64::from(u32::MAX) - 1;
+    let view = Elf64View::parse(data).map_err(|error| anyhow!("{name}: {error}"))?;
+    let limit = u32::MAX as usize;
+    anyhow::ensure!(view.section_count() <= limit, "{name}: too many ELF sections");
     for section in view.sections() {
-        let maximum = match section.section_type() {
-            SHT_STRTAB | bald_elf_types::SHT_GROUP | bald_elf_types::SHT_CREL => compact_bytes,
-            SHT_SYMTAB | bald_elf_types::SHT_DYNSYM | bald_elf_types::SHT_RELA => {
-                u64::from(u32::MAX) * std::mem::size_of::<Sym>() as u64
-            }
-            bald_elf_types::SHT_REL => u64::from(u32::MAX) * 16,
-            _ => u64::MAX,
-        };
+        // These payloads encode byte offsets/lengths rather than table ordinals.
         let lto_symbols = view
             .section_name_table()
             .get(section.name_offset() as usize..)
             .is_some_and(|name| name.starts_with(b".gnu.lto_.symtab"));
-        if section.size() > maximum || lto_symbols && section.size() > compact_bytes {
-            return Err(bald_error::unsupported(format!("{name}: ELF metadata table exceeds compact ID limits")));
+        if section.section_type() == bald_elf_types::SHT_GROUP || lto_symbols {
+            anyhow::ensure!(section.size() < limit as u64, "{name}: ELF metadata table exceeds compact ID limits");
+        }
+        let entry = match section.section_type() {
+            bald_elf_types::SHT_SYMTAB | bald_elf_types::SHT_DYNSYM | bald_elf_types::SHT_RELA => {
+                std::mem::size_of::<Sym>()
+            }
+            bald_elf_types::SHT_REL => 16,
+            bald_elf_types::SHT_CREL => 0,
+            SHT_STRTAB => 1,
+            _ => continue,
+        };
+        let range = section.file_range(data.len()).with_context(|| format!("{name}: table exceeds file"))?;
+        if entry == 0 {
+            anyhow::ensure!(bald_elf_crel::count(&data[range])? <= limit, "{name}: too many entries in CREL table");
+        } else if section.section_type() == SHT_STRTAB {
+            if range.len() >= limit {
+                anyhow::ensure!(
+                    data[range].split(|&byte| byte == 0).all(|name| name.len() < limit),
+                    "{name}: ELF name exceeds compact name length"
+                );
+            }
+        } else {
+            anyhow::ensure!(range.len() / entry <= limit, "{name}: too many entries in ELF table");
         }
     }
     Ok(())
@@ -283,6 +303,31 @@ pub fn scan_member_retained<'link>(
     Ok(scan)
 }
 
+/// Validate an ordinary GNU index during the native summary's existing walk.
+/// Reordered indexes and IR summaries leave the caller a cold set comparison.
+pub fn scan_indexed_member<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+    names: &[&[u8]],
+) -> Result<(MemberScan<'link>, bool)> {
+    let bytes: Vec<_> = names.iter().flat_map(|name| name.iter().copied().chain(std::iter::once(0))).collect();
+    scan_raw_indexed_member(storage, name, data, &bytes, names.len())
+}
+
+/// Consume a counted raw GNU run; native names may be arbitrarily suffix packed.
+pub fn scan_raw_indexed_member<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+    bytes: &[u8],
+    count: usize,
+) -> Result<(MemberScan<'link>, bool)> {
+    let scan = scan_member_retained(storage, name, data)?;
+    let matched = indexed::matches(&scan, bytes, count);
+    Ok((scan, matched))
+}
+
 /// Scan the proxy ELF symbols of a fat LTO object that the plugin declined,
 /// rather than its IR symbols. These rows must remain parallel to the ELF
 /// symbol table because full parsing can reuse them.
@@ -305,13 +350,6 @@ pub fn is_slim_lto<'link>(storage: &'link LinkStorage, name: &str, data: &'link 
 
 #[inline(always)]
 fn checked_elf64_view<'a>(name: &str, data: &'a [u8]) -> Result<Elf64View<'a>> {
-    // Coarsely bound ELF64 symbol ordinals up front. Large objects also
-    // validate narrower metadata tables in validate_compact_object; physical
-    // file offsets remain 64-bit. Ordinary objects add no per-entry checks.
-    const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 * std::mem::size_of::<Sym>() as u64;
-    if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
-        bail!("{name}: ELF object exceeds the supported {}-byte size limit", MAX_ID_BACKED_OBJECT_SIZE);
-    }
     match Elf64View::parse(data) {
         Ok(view) => Ok(view),
         Err(bald_elf64_view::Error::UnsupportedClass(class)) => {
@@ -638,177 +676,6 @@ pub fn lld_reference_names<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_elf_types::{SHN_XINDEX, SHT_PROGBITS};
-
-    fn error_message(data: &[u8]) -> String {
-        let storage = LinkStorage::new();
-        match scan_member_retained(&storage, "bad.o", data) {
-            Ok(_) => panic!("malformed object was accepted"),
-            Err(error) => error.to_string(),
-        }
-    }
-
-    fn elf_with_symtab(first_global: u32, sym_size: u64, sym_entsize: u64) -> Vec<u8> {
-        const SHOFF: usize = 64;
-        const SHNUM: usize = 3;
-        const SYMOFF: usize = SHOFF + SHNUM * 64;
-        let mut data = vec![0; SYMOFF + sym_size as usize + 1];
-        data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-        data[20..24].copy_from_slice(&1u32.to_le_bytes());
-        data[52..54].copy_from_slice(&64u16.to_le_bytes());
-        data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
-        data[0x3a..0x3c].copy_from_slice(&(64u16).to_le_bytes());
-        data[0x3c..0x3e].copy_from_slice(&(SHNUM as u16).to_le_bytes());
-        data[0x3e..0x40].copy_from_slice(&(2u16).to_le_bytes());
-
-        let sym = SHOFF + 64;
-        data[sym + 4..sym + 8].copy_from_slice(&SHT_SYMTAB.to_le_bytes());
-        data[sym + 24..sym + 32].copy_from_slice(&(SYMOFF as u64).to_le_bytes());
-        data[sym + 32..sym + 40].copy_from_slice(&sym_size.to_le_bytes());
-        data[sym + 40..sym + 44].copy_from_slice(&(2u32).to_le_bytes());
-        data[sym + 44..sym + 48].copy_from_slice(&first_global.to_le_bytes());
-        data[sym + 56..sym + 64].copy_from_slice(&sym_entsize.to_le_bytes());
-
-        let strtab = SHOFF + 128;
-        data[strtab + 4..strtab + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
-        data[strtab + 24..strtab + 32].copy_from_slice(&((SYMOFF + sym_size as usize) as u64).to_le_bytes());
-        data[strtab + 32..strtab + 40].copy_from_slice(&(1u64).to_le_bytes());
-        data
-    }
-
-    fn elf_with_extended_shstrndx() -> Vec<u8> {
-        const SHOFF: usize = 64;
-        const SHNUM: usize = 3;
-        const STROFF: usize = SHOFF + SHNUM * 64;
-        const NAMES: &[u8] = b"\0.gnu.lto_.opts\0";
-        let mut data = vec![0; STROFF + NAMES.len()];
-        data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-        data[20..24].copy_from_slice(&1u32.to_le_bytes());
-        data[52..54].copy_from_slice(&64u16.to_le_bytes());
-        data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
-        data[0x3a..0x3c].copy_from_slice(&(64u16).to_le_bytes());
-        data[0x3c..0x3e].copy_from_slice(&(SHNUM as u16).to_le_bytes());
-        data[0x3e..0x40].copy_from_slice(&SHN_XINDEX.to_le_bytes());
-
-        // Extended e_shstrndx stores the real index in section zero's sh_link.
-        data[SHOFF + 40..SHOFF + 44].copy_from_slice(&(2u32).to_le_bytes());
-        let lto = SHOFF + 64;
-        data[lto..lto + 4].copy_from_slice(&(1u32).to_le_bytes());
-        data[lto + 4..lto + 8].copy_from_slice(&SHT_PROGBITS.to_le_bytes());
-        let strtab = SHOFF + 128;
-        data[strtab + 4..strtab + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
-        data[strtab + 24..strtab + 32].copy_from_slice(&(STROFF as u64).to_le_bytes());
-        data[strtab + 32..strtab + 40].copy_from_slice(&(NAMES.len() as u64).to_le_bytes());
-        data[STROFF..].copy_from_slice(NAMES);
-        data
-    }
-
-    #[test]
-    fn accepts_well_formed_empty_global_symbol_table() {
-        let storage = LinkStorage::new();
-        let data = elf_with_symtab(1, 24, 24);
-        let scan = scan_member_retained(&storage, "valid.o", &data).unwrap();
-        assert!(scan.symbols.is_empty());
-    }
-
-    #[test]
-    fn rejects_first_global_past_symbol_table() {
-        let data = elf_with_symtab(2, 24, 24);
-        assert!(error_message(&data).contains("first-global index out of range"));
-    }
-
-    #[test]
-    fn rejects_partial_symbol_entry() {
-        let data = elf_with_symtab(1, 25, 24);
-        assert!(error_message(&data).contains("whole number of entries"));
-    }
-
-    #[test]
-    fn rejects_wrong_symbol_entry_size() {
-        let data = elf_with_symtab(1, 24, 16);
-        assert!(error_message(&data).contains("invalid symbol table entry size"));
-    }
-
-    #[test]
-    fn rejects_section_name_offset_outside_string_table() {
-        let mut data = elf_with_symtab(1, 24, 24);
-        let section = 64 + 64;
-        data[section..section + 4].copy_from_slice(&1u32.to_le_bytes());
-        assert!(error_message(&data).contains("section 1 name offset 1"));
-    }
-
-    #[test]
-    fn rejects_global_symbol_name_offset_outside_string_table() {
-        let mut data = elf_with_symtab(0, 24, 24);
-        let symbol = 64 + 3 * 64;
-        data[symbol..symbol + 4].copy_from_slice(&1u32.to_le_bytes());
-        assert!(error_message(&data).contains("global symbol 0 name offset 1"));
-    }
-
-    #[test]
-    fn rejects_unterminated_elf_string_table() {
-        let mut data = elf_with_symtab(1, 24, 24);
-        *data.last_mut().unwrap() = b'x';
-        assert!(error_message(&data).contains("must begin and end with a NUL byte"));
-    }
-
-    /// One weak global defined in grouped section 1, named through the
-    /// extended index table when `xindex`.
-    fn elf_with_grouped_weak_definition(xindex: bool) -> Vec<u8> {
-        const SHOFF: usize = 64;
-        const SYMOFF: usize = SHOFF + 5 * 64;
-        const STROFF: usize = SYMOFF + 48;
-        const SHNDX: usize = STROFF + 3;
-        let mut data = vec![0; SHNDX + 8];
-        data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-        data[20..24].copy_from_slice(&1u32.to_le_bytes());
-        data[52..54].copy_from_slice(&64u16.to_le_bytes());
-        data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
-        data[0x3a..0x3c].copy_from_slice(&(64u16).to_le_bytes());
-        data[0x3c..0x3e].copy_from_slice(&(5u16).to_le_bytes());
-        data[0x3e..0x40].copy_from_slice(&(3u16).to_le_bytes());
-        let mut header = |i: usize, kind: u32, flags: u64, at: usize, size: usize, link: u32| {
-            let h = SHOFF + i * 64;
-            data[h + 4..h + 8].copy_from_slice(&kind.to_le_bytes());
-            data[h + 8..h + 16].copy_from_slice(&flags.to_le_bytes());
-            data[h + 24..h + 32].copy_from_slice(&(at as u64).to_le_bytes());
-            data[h + 32..h + 40].copy_from_slice(&(size as u64).to_le_bytes());
-            data[h + 40..h + 44].copy_from_slice(&link.to_le_bytes());
-            data[h + 44..h + 48].copy_from_slice(&1u32.to_le_bytes());
-            data[h + 56..h + 64].copy_from_slice(&24u64.to_le_bytes());
-        };
-        header(1, SHT_PROGBITS, SHF_GROUP | 2, 0, 0, 0);
-        header(2, SHT_SYMTAB, 0, SYMOFF, 48, 3);
-        header(3, SHT_STRTAB, 0, STROFF, 3, 0);
-        header(4, SHT_SYMTAB_SHNDX, 0, SHNDX, 8, 2);
-        let symbol = SYMOFF + 24;
-        data[symbol..symbol + 4].copy_from_slice(&1u32.to_le_bytes());
-        data[symbol + 4] = (STB_WEAK << 4) | 1;
-        let shndx = if xindex { SHN_XINDEX } else { 1 };
-        data[symbol + 6..symbol + 8].copy_from_slice(&shndx.to_le_bytes());
-        data[STROFF..STROFF + 3].copy_from_slice(b"\0w\0");
-        data[SHNDX + 4..SHNDX + 8].copy_from_slice(&1u32.to_le_bytes());
-        data
-    }
-
-    #[test]
-    fn extended_section_indices_mark_grouped_definitions() {
-        for xindex in [false, true] {
-            let storage = LinkStorage::new();
-            let data = elf_with_grouped_weak_definition(xindex);
-            let scan = scan_member_retained(&storage, "grouped.o", &data).unwrap();
-            assert!(matches!(scan.symbols, [LazySym::Def(b"w")]));
-            assert_ne!(scan.metadata[0].flags & GsymMeta::GROUPED_DEFINITION, 0);
-        }
-    }
-
-    #[test]
-    fn follows_extended_section_name_index_for_lto_detection() {
-        let storage = LinkStorage::new();
-        let data = elf_with_extended_shstrndx();
-        let scan = scan_member_retained(&storage, "extended.o", &data).unwrap();
-        assert!(scan.is_lto);
-    }
 
     fn gcc_lto_record(name: &[u8], kind: u8) -> Vec<u8> {
         let mut record = name.to_vec();

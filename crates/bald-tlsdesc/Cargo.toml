@@ -1,0 +1,23 @@
+[package]
+name = "bald-tlsdesc"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-tlsdesc-types = { path = "../bald-tlsdesc-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-got-types = { path = "../bald-got-types" }
+bald-elf-types = { path = "../bald-elf-types" }
+
+[dev-dependencies]
+bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

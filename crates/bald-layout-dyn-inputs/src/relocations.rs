@@ -45,6 +45,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
     let fixed_ifunc64 = arch == bald_elf_types::Arch::X86_64 && !iplt.keys.is_empty();
     let fixed_ifunc_v1 = arch == bald_elf_types::Arch::Ppc64V1 && !iplt.keys.is_empty();
     let unaligned_mask = if bald_reloc::unaligned_dynamic_word(arch, lld, 1) { arch.word_size() - 1 } else { 0 };
+    let ppc_fields = !lld && arch.is_ppc64();
     // The scan already collected precisely the placed, allocated abs64 sites.
     // Count both possible dynamic forms while that compact list is hot.
     let per_file: Vec<DynamicRelocCounts> =
@@ -107,8 +108,8 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                         counts.address_dependent |= dependent;
                         let offset = deleted.map_or(rela.r_offset, |map| map.remap(rela.r_offset));
                         let address = base + offset;
-                        let unaligned = address & unaligned_mask != 0
-                            || !lld && arch.is_ppc64() && bald_reloc_scan::ppc64_absolute_field(rela.rtype());
+                        let unaligned =
+                            address & unaligned_mask != 0 || ppc_fields && bald_elf_ppc64::absolute_field(rela.rtype());
                         if unaligned {
                             counts.symbolic += 1;
                             counts.unaligned_relative += 1;

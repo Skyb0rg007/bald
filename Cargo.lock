@@ -1357,6 +1357,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-dso-aliases"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-dso-group-rescan"
 version = "1.0.0"
 dependencies = [
@@ -4471,6 +4480,7 @@ dependencies = [
  "bald-byte-search",
  "bald-dynamic",
  "bald-elf-abi",
+ "bald-elf-crel",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-error",
@@ -4701,6 +4711,7 @@ dependencies = [
  "bald-layout-options",
  "bald-layout-placement",
  "bald-layout-relax",
+ "bald-layout-relax-drift",
  "bald-layout-relax-loongarch64",
  "bald-layout-retain",
  "bald-layout-script-merge",
@@ -4985,6 +4996,7 @@ dependencies = [
  "bald-script-early",
  "bald-script-object-values",
  "bald-script-sections",
+ "bald-tlsdesc",
  "rustc-hash",
 ]
 
@@ -5666,6 +5678,7 @@ dependencies = [
  "bald-resolve-defsym",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-tlsdesc",
 ]
 
 [[package]]
@@ -5783,6 +5796,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-dso-aliases",
  "bald-dynamic",
  "bald-elf-types",
  "bald-error",
@@ -5839,6 +5853,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-resolve-types",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -5850,6 +5865,7 @@ dependencies = [
  "bald-aarch64-pauth",
  "bald-args-elf",
  "bald-dynamic",
+ "bald-elf-ppc64",
  "bald-elf-reloc-names",
  "bald-elf-s390x",
  "bald-elf-types",
@@ -5982,6 +5998,7 @@ dependencies = [
  "bald-reloc-scan-x86-64",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-tls-ie-bounds",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -6328,7 +6345,9 @@ dependencies = [
 name = "bald-layout-relax-drift"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-address-domains",
+ "bald-elf-loongarch",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -6336,6 +6355,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-section-bits",
  "bald-resolve-types",
+ "bald-riscv-encoding",
 ]
 
 [[package]]
@@ -6912,6 +6932,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-layout-user-placement",
  "bald-output-section-bits",
  "bald-script-empty-policy",
  "bald-script-expr",
@@ -6968,10 +6989,13 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-order",
  "bald-layout-script-types",
+ "bald-resolve-types",
  "bald-script-env",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -7000,6 +7024,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-reloc-recovery-records",
  "bald-sframe",
+ "bald-tlsdesc-types",
  "bald-veneer-routes",
  "rustc-hash",
 ]
@@ -9851,6 +9876,7 @@ name = "bald-output-apply-aarch64-site"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-aarch64-got-relax",
  "bald-aarch64-pauth",
  "bald-elf-abi",
@@ -10499,6 +10525,7 @@ dependencies = [
  "bald-relink-reuse",
  "bald-reloc",
  "bald-resolve-types",
+ "bald-tlsdesc",
 ]
 
 [[package]]
@@ -10544,6 +10571,7 @@ dependencies = [
  "bald-reloc",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "bald-tlsdesc-types",
  "bytemuck",
 ]
 
@@ -10634,6 +10662,7 @@ dependencies = [
  "bald-output-plt",
  "bald-output-plt-ppc64",
  "bald-resolve-types",
+ "bald-tlsdesc-types",
  "bald-x86-retpoline",
  "bytemuck",
 ]
@@ -14715,6 +14744,7 @@ dependencies = [
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -14750,6 +14780,7 @@ dependencies = [
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -14757,6 +14788,7 @@ name = "bald-reloc-scan-ppc32"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dso-aliases",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-ppc32",
@@ -14778,6 +14810,7 @@ name = "bald-reloc-scan-ppc64"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dso-aliases",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-ppc64",
@@ -16564,6 +16597,39 @@ dependencies = [
  "bald-output-io",
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-tls-ie-bounds"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-got-types",
+ "bald-input-types",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-tlsdesc"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-got-types",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "bald-layout-types",
+ "bald-tlsdesc-types",
+]
+
+[[package]]
+name = "bald-tlsdesc-types"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-layout-merge-types",
 ]
 
 [[package]]

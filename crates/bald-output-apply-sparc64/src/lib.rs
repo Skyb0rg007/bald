@@ -239,6 +239,19 @@ pub fn apply_section<'link>(
         {
             continue;
         }
+        // These GNU fields are filled by symbolic loader records. Their
+        // link-time value is neither applied nor range-checked.
+        if !layout.lld
+            && !unallocated
+            && (layout.shared || layout.pie)
+            && s.interposable(sym)
+            && bald_reloc_scan::loader_type_word(layout.arch, word)
+        {
+            continue;
+        }
+        if !layout.lld && layout.shared && matches!(rtype, R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10) {
+            continue;
+        }
         let a = rela.r_addend;
         let sa = if symbol_flags[sym] & bald_input_types::symbol_flags::DISCARDED != 0 {
             bald_output_apply_routing::discarded::value(job, obj, layout, sym, rela.r_offset, a)?
@@ -324,6 +337,9 @@ pub fn apply_section<'link>(
             // (bits 21:20 and 13:0), as GNU ld places it.
             R_SPARC_WDISP10 => {
                 let v = signed(via_plt().wrapping_sub(p) as i64, 12)? as u64;
+                if v & 3 != 0 {
+                    return Err(err("targets a misaligned address"));
+                }
                 patch(dst, off, 0x0018_1fe0, (bits(v, 11, 10) << 19) | (bits(v, 9, 2) << 5));
             }
             R_SPARC_WDISP16 => {

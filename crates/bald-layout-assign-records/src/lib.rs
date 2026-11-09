@@ -488,16 +488,34 @@ pub fn metadata_locals(
     for (name, section, value) in [
         (b"_DYNAMIC".as_slice(), dynamic, dynamic.map(|s| layout.sections.outsecs[s].addr).unwrap_or(0)),
         (b"_GLOBAL_OFFSET_TABLE_".as_slice(), got, layout.synthetic.got_base),
+        (
+            b"__GNU_EH_FRAME_HDR".as_slice(),
+            (!context.lld()).then_some(layout.synthetic.eh_hdr_sec).flatten(),
+            layout.synthetic.eh_hdr_sec.map_or(0, |section| layout.sections.outsecs[section].addr),
+        ),
+        (
+            b"_PROCEDURE_LINKAGE_TABLE_".as_slice(),
+            (!context.lld()
+                && layout.synthetic.dyn_info.as_ref().is_some_and(|info| info.metadata.arch.is_loongarch()))
+            .then(|| layout.synthetic.dyn_info.as_ref().and_then(|info| info.layout.plt.entries().map(|p| p.code)))
+            .flatten(),
+            layout
+                .synthetic
+                .dyn_info
+                .as_ref()
+                .and_then(|info| info.layout.plt.entries())
+                .map_or(0, |p| layout.sections.outsecs[p.code].addr),
+        ),
     ] {
+        let Some(section) = section else { continue };
         if resolution.lookup(name).is_some() {
             continue;
         }
-        let Some(section) = section else { continue };
         let (shndx, extra) = symbol_section(indices[section.index()]);
         records.push((
             Sym {
                 st_name: extra,
-                st_info: if context.lld() { bald_elf_types::STT_NOTYPE } else { bald_elf_types::STT_OBJECT },
+                st_info: if context.lld() || name == b"__GNU_EH_FRAME_HDR" { 0 } else { bald_elf_types::STT_OBJECT },
                 st_other: if context.lld() { 2 } else { 0 },
                 st_shndx: shndx,
                 st_value: value,
@@ -507,6 +525,72 @@ pub fn metadata_locals(
         ));
     }
     records
+}
+
+/// Archive exclusion changes binding, while the symbol retains merged visibility.
+pub fn localize_excluded_records(records: &mut GlobalRecords<'_>, resolution: &Resolution<'_>) {
+    let Some(visibility) = &resolution.excluded_visibility else { return };
+    let restore = |symbol: &mut Sym, visibility| {
+        symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 15);
+        symbol.st_other = (symbol.st_other & !3) | visibility;
+    };
+    match records {
+        GlobalRecords::General(records) => {
+            for &(id, visibility) in visibility.iter() {
+                if let Some(Some(record)) = records.get_mut(id.index()) {
+                    restore(&mut record.symbol, visibility);
+                }
+            }
+        }
+        GlobalRecords::Fast(records) => {
+            for &(id, visibility) in visibility.iter() {
+                if let Some(Some(record)) = records.get_mut(id.index()) {
+                    restore(&mut record.symbol, visibility);
+                }
+            }
+        }
+    }
+}
+
+/// GNU localizes hidden definitions requested for dynamic export individually.
+pub fn localize_export_records(
+    records: &mut GlobalRecords<'_>,
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &Resolution<'_>,
+    (script, list): (Option<&bald_version_script::VersionScript>, Option<&bald_version_script::DynamicList>),
+    (lld, dynamic): (bool, bool),
+    cached_classes_current: bool,
+) {
+    if (lld || dynamic)
+        && let Some(script) = script
+    {
+        localize_script_records(records, files, resolution, script, cached_classes_current);
+    }
+    if !lld
+        && dynamic
+        && let Some(list) = list
+    {
+        let localize = |symbol: &mut Sym, name: &[u8]| {
+            if !symbol.is_undef()
+                && matches!(symbol.st_other & 3, 1 | 2)
+                && list.matches(name, matches!(symbol.sym_type(), bald_elf_types::STT_OBJECT | STT_TLS))
+            {
+                symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 15);
+            }
+        };
+        match records {
+            GlobalRecords::General(records) => {
+                for record in records.iter_mut().flatten() {
+                    localize(&mut record.symbol, record.name);
+                }
+            }
+            GlobalRecords::Fast(records) => {
+                for record in records.iter_mut().flatten() {
+                    localize(&mut record.symbol, record.name);
+                }
+            }
+        }
+    }
 }
 
 pub fn claim_veneers<'link>(
@@ -542,95 +626,5 @@ pub fn claim_veneers<'link>(
     if !indices.is_empty() {
         let kept: Vec<u32> = indices.iter().zip(&keep).filter_map(|(&index, &keep)| keep.then_some(index)).collect();
         *indices = storage.retain(kept).as_slice();
-    }
-}
-
-/// Cold, explicitly requested visibility policy never adds a scan to ordinary links.
-pub fn apply_locality(
-    records: &mut GlobalRecords<'_>,
-    files: &[bald_input_types::FileRef<'_>],
-    resolution: &Resolution<'_>,
-    (lld, shared, pie, excluded): (bool, bool, bool, bool),
-    (dynamic, list): (Option<&bald_layout_types::DynsymMap>, Option<&bald_version_script::DynamicList>),
-) {
-    if lld {
-        if excluded {
-            for (index, global) in resolution.globals.iter().enumerate() {
-                if let Some(visibility) = global.archive_visibility()
-                    && let Some(record) = record_mut(records, index)
-                {
-                    record.st_info = (STB_LOCAL << 4) | record.sym_type();
-                    record.st_other = (record.st_other & !3) | visibility;
-                }
-            }
-        }
-        return;
-    }
-    if dynamic.is_some()
-        && let Some(list) = list
-    {
-        let localize = |symbol: &mut Sym, name: &[u8]| {
-            if !symbol.is_undef()
-                && matches!(symbol.st_other & 3, 1 | 2)
-                && list.matches(name, symbol.sym_type() == bald_elf_types::STT_OBJECT)
-            {
-                symbol.st_info = (STB_LOCAL << 4) | symbol.sym_type();
-                symbol.st_other &= !3;
-            }
-        };
-        match records {
-            GlobalRecords::General(records) => {
-                for record in records.iter_mut().flatten() {
-                    localize(&mut record.symbol, record.name);
-                }
-            }
-            GlobalRecords::Fast(records) => {
-                for record in records.iter_mut().flatten() {
-                    localize(&mut record.symbol, record.name);
-                }
-            }
-        }
-    }
-    if shared || pie {
-        return;
-    }
-    let mut forced = FxHashSet::default();
-    let mut omitted = FxHashSet::default();
-    let undefined = resolution
-        .undefined
-        .iter()
-        .copied()
-        .chain((resolution.undefined_tail..resolution.globals.len()).map(GlobalId::from_usize_unchecked));
-    for id in undefined {
-        let global = &resolution.globals[id.index()];
-        if !matches!(global.def, Definition::WeakUndef) {
-            continue;
-        }
-        if global.strong_ref.is_none() && dynamic.is_none_or(|map| map.get(id).is_none())
-            || dynamic.is_none() && global.lost_copy != bald_resolve_types::LostCopy::None
-        {
-            omitted.insert(id);
-        } else if dynamic.is_none() && global.strong_ref == Some(bald_resolve_types::StrongReference::Forced) {
-            forced.insert(id);
-        }
-    }
-    if !forced.is_empty() {
-        for (file, globals) in files.iter().zip(&resolution.file_globals) {
-            for (symbol, id) in file.symbols[file.first_global..].iter().zip(globals.iter()) {
-                if forced.contains(id) && symbol.is_undef() && symbol.binding() == STB_WEAK {
-                    omitted.insert(*id);
-                }
-            }
-        }
-    }
-    for id in omitted {
-        match records {
-            GlobalRecords::General(records) => {
-                records[id.index()] = None;
-            }
-            GlobalRecords::Fast(records) => {
-                records[id.index()] = None;
-            }
-        }
     }
 }

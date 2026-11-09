@@ -58,6 +58,8 @@ pub struct Lifecycle {
 
 #[derive(Clone, Copy)]
 pub struct TableLayout<'a> {
+    pub tlsdesc: Option<&'a bald_tlsdesc_types::Layout>,
+    pub got_addr: u64,
     pub sparc_registers: &'a [(DynamicSymbolId, Sym)],
     pub sections: TableSections,
     pub names: LoaderNames<'a>,
@@ -76,8 +78,6 @@ pub struct TableLayout<'a> {
     pub ppc64_multi_toc: bool,
     /// `-z mark-plt`: x86-64's DT_X86_64_PLT, PLTSZ and PLTENT.
     pub mark_plt: bool,
-    /// GNU lazy descriptor resolver and its loader-filled GOT word.
-    pub tlsdesc: Option<[u64; 2]>,
     pub variant_cc: bool,
     /// The AArch64 PLT's landing pads and pointer authentication, announced
     /// by `DT_AARCH64_BTI_PLT` and `DT_AARCH64_PAC_PLT` as GNU ld and lld do.
@@ -231,17 +231,23 @@ pub fn write(
         push(&mut entries, bald_aarch64_pauth::DT_AARCH64_AUTH_RELRSZ, section(id).size);
         push(&mut entries, bald_aarch64_pauth::DT_AARCH64_AUTH_RELRENT, 8);
     }
-    if let (Some(rela_plt_sec), Some(got_plt_sec)) = (layout.sections.rela_plt, layout.sections.got_plt) {
+    if let Some(rela_plt_sec) = layout.sections.rela_plt {
         push(&mut entries, DT_JMPREL, section(rela_plt_sec).addr);
         push(&mut entries, DT_PLTRELSZ, section(rela_plt_sec).size);
         push(&mut entries, DT_PLTREL, if rel { DT_REL } else { DT_RELA } as u64);
-        if arch == Arch::Ppc32 {
-            // ppc32's DT_PLTGOT names the first slot, which glibc rebases;
-            // DT_PPC_GOT the three words before it.
-            push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr + 12);
-            push(&mut entries, DT_PPC_GOT, section(got_plt_sec).addr);
-        } else {
-            push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
+        if let Some(got_plt_sec) = layout.sections.got_plt {
+            if arch == Arch::Ppc32 {
+                // ppc32's DT_PLTGOT names the first slot, which glibc rebases;
+                // DT_PPC_GOT the three words before it.
+                push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr + 12);
+                push(&mut entries, DT_PPC_GOT, section(got_plt_sec).addr);
+            } else {
+                push(&mut entries, DT_PLTGOT, section(got_plt_sec).addr);
+            }
+        }
+        if let Some(lazy) = layout.tlsdesc.and_then(|plan| plan.lazy) {
+            push(&mut entries, bald_tlsdesc_types::DT_TLSDESC_PLT, section(lazy.code).addr + lazy.code_offset);
+            push(&mut entries, bald_tlsdesc_types::DT_TLSDESC_GOT, layout.got_addr + lazy.resolver);
         }
         if layout.mark_plt
             && arch == Arch::X86_64
@@ -273,10 +279,6 @@ pub fn write(
                 push(&mut entries, bald_aarch64_encoding::DT_AARCH64_PAC_PLT, 0);
             }
         }
-    }
-    if let Some([resolver, slot]) = layout.tlsdesc {
-        push(&mut entries, 0x6fff_fef6, resolver); // DT_TLSDESC_PLT
-        push(&mut entries, 0x6fff_fef7, slot); // DT_TLSDESC_GOT
     }
     if let Some(id) = layout.memtag_globals {
         push(&mut entries, 0x7000_000d, section(id).addr);

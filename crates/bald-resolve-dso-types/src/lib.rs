@@ -27,6 +27,36 @@ enum State {
 fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
     arrivals.map_or(index, |order| order.get(index).copied().filter(|&v| v != 0).map_or(usize::MAX, |v| v as usize))
 }
+/// A uniform concrete type needs no name lookups: no possible pair can warn.
+/// NOTYPE is compatible with every type; FUNC and IFUNC share GNU's category.
+#[cold]
+fn may_change_type(files: &[FileRef<'_>], libraries: &[&SharedObject<'_>]) -> bool {
+    #[inline]
+    fn bit(kind: u8) -> u16 {
+        match kind {
+            STT_NOTYPE => 0,
+            STT_FUNC | STT_GNU_IFUNC => 1 << STT_FUNC,
+            1..=15 => 1 << kind,
+            _ => u16::MAX,
+        }
+    }
+    let mut native = 0u16;
+    for file in files {
+        for symbol in &file.symbols[file.first_global..] {
+            if !symbol.is_undef() {
+                let kind =
+                    if symbol.is_common() && symbol.sym_type() != STT_TLS { STT_OBJECT } else { symbol.sym_type() };
+                native |= bit(kind);
+            }
+        }
+    }
+    if native == 0 {
+        return false;
+    }
+    let shared =
+        libraries.iter().flat_map(|library| library.defs.values()).fold(0, |mask, symbol| mask | bit(symbol.sym_type));
+    shared != 0 && !(native | shared).is_power_of_two()
+}
 fn kind(files: &[FileRef<'_>], resolution: &Resolution<'_>, id: GlobalId) -> Option<u8> {
     let global = &resolution.globals[id.index()];
     match global.def {
@@ -156,6 +186,7 @@ fn apply(
         dsos.iter()
             .enumerate()
             .any(|(index, _)| position(dso_positions.get(index).copied().unwrap_or(usize::MAX), arrivals) < last)
+            && may_change_type(files, &libraries)
     };
     if shared && !native_tls && !diagnostic_replay && !libraries.iter().any(|library| library.has_tls_definitions) {
         return Ok(());
@@ -456,6 +487,8 @@ fn apply(
                         if rank == RANK_COMMON && visibility == 0 && libraries[provider].displaces_common(symbol) {
                             continue;
                         }
+                        // Only strong definitions change the prior strong DSO type.
+                        // Dropped as-needed libraries never entered Shared state.
                         if let Some(warning) = warning
                             && rank == RANK_STRONG
                             && !symbol.weak

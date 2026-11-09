@@ -2,7 +2,6 @@ use bald_got_types::GotTable;
 use bald_layout_dyn_options::DynamicOptions;
 use bald_layout_dyn_plt::configure_reserved_got_plt;
 use bald_layout_import_flags::finalize::finalize_global_flags;
-use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_reloc::BaseRelativeDynamic;
 mod sections;
 use anyhow::Result;
@@ -13,10 +12,11 @@ use bald_layout_dyn_inputs::{inputs, relocations};
 use bald_layout_dyn_scan::ScanPre;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{Deletions, Placement};
+use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, IfuncSections, IpltTable};
 use inputs::DynamicInputs;
 use relocations::count_abs64_dynamic_relocations;
-use sections::{DynamicSectionPlan, configure_dynamic_sections, configure_static_interpreter, has_inputs};
+use sections::{DynamicSectionPlan, configure_dynamic_sections, has_inputs};
 #[derive(Clone)]
 pub struct DynShape {
     provide_overrides: Vec<bald_resolve_defsym::provides::Decision>,
@@ -159,8 +159,6 @@ pub fn build_dynamic_shape(
         notoc_plt,
         toc_base,
     } = inputs::collect(files, dsos, access.get(), outsecs, (placements, folds), opts.scan, pre)?;
-    let lazy_tlsdesc = opts.output.lazy_tlsdesc(got.tlsdesc_count);
-    got.separate_tlsdesc(lazy_tlsdesc != 0);
     let auth_records = if let Some(sites) = auth_data_sites.as_deref() {
         bald_pauth_data::count(
             bald_pauth_data::Binding {
@@ -302,6 +300,13 @@ pub fn build_dynamic_shape(
         copies: &info.copies,
     });
     finalize_global_flags(files, access.get(), base_relative_dynamic, dynamic.preemptible(), &mut global_flags);
+    if opts.output.lld
+        && opts.output.pie
+        && !opts.output.shared
+        && dynamic.metadata().is_some_and(|m| !m.copies.is_empty() || m.canonical_plts.iter().next().is_some())
+    {
+        bald_layout_dyn_inputs::sizes::readonly_imports(files, access.get(), &global_flags, &mut abs64_sites)?;
+    }
     if !opts.output.lld
         && dynamic.metadata().is_some_and(|m| !m.copies.is_empty() || m.canonical_plts.iter().next().is_some())
         && (has_pc_relative_imports || import_order.iter().any(|g| import_flags[g].size()))
@@ -419,7 +424,9 @@ pub fn build_dynamic_shape(
         dynamic.metadata().is_some(),
         opts.output.shared,
         !dsos.is_empty(),
-        dynamic.metadata().is_some_and(|metadata| !metadata.plt_syms.is_empty() || lazy_tlsdesc != 0),
+        dynamic.metadata().is_some_and(|metadata| !metadata.plt_syms.is_empty())
+            || !opts.output.bind_now
+                && bald_tlsdesc::count(&got, opts.output.arch, opts.output.lld, opts.output.shared) != 0,
         opts.output.arch,
         opts.output.lld && opts.output.android_packed_relocs,
     );
@@ -431,7 +438,7 @@ pub fn build_dynamic_shape(
             metadata,
             outsecs,
             access.get(),
-            &got,
+            &mut got,
             &iplt,
             DynamicSectionPlan {
                 files,
@@ -470,7 +477,12 @@ pub fn build_dynamic_shape(
         bald_layout_dynamic_discard::apply(opts.script, &mut outsecs.secs, &mut info.layout);
     }
     if dyn_info.is_none() {
-        configure_static_interpreter(outsecs, opts.output, opts.script);
+        bald_layout_dyn_init::configure_static_interpreter(
+            outsecs,
+            opts.output.lld && opts.output.interp_given && !opts.output.shared,
+            opts.output.interp,
+            opts.script,
+        );
     }
     if let Some(info) = dyn_info.as_mut() {
         bald_pauth_relr::configure(
@@ -488,6 +500,7 @@ pub fn build_dynamic_shape(
         opts.output.arch,
         opts.output.lld,
         opts.output.retpoline_plt,
+        opts.output.ibt_plt,
         opts.output.pac_plt,
         opts.script.is_some_and(|script| !script.default_precedes && script.insert().is_none()),
     );
@@ -503,8 +516,9 @@ pub fn build_dynamic_shape(
         )?;
         outsecs.secs[section].size += words * opts.output.arch.reloc_entry_size();
     }
-    let writable = (opts.output.arch.is_arm() || opts.output.arch.is_aarch64())
-        || dyn_info.is_some()
+    let writable = dyn_info.is_some()
+        || opts.output.arch.is_arm()
+        || opts.output.arch.is_aarch64()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
         || matches!(opts.script, Some(s) if !opts.output.lld || s.insert().is_none());
@@ -529,7 +543,7 @@ pub fn build_dynamic_shape(
             !opts.output.lld && dyn_info.is_some() && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
         )
     };
-    // still requires the independent reserved .got.plt words.
+    // LLD can discard an empty TLS-only .got while its named GOT base still requires the independent reserved .got.plt words.
     if dyn_info.is_none()
         && (got_sec.is_some() || opts.output.lld && access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
         && (!opts.output.lld && opts.output.arch.is_riscv()
@@ -550,16 +564,19 @@ pub fn build_dynamic_shape(
                 &got,
                 opts.output.shared,
                 (opts.output.shared || info.layout.interp_sec.is_some())
-                    && !opts.output.arch.constant_tls_module(opts.output.shared, opts.output.lld, opts.output.pie),
+                    && bald_got_types::tls::own_module_dynamic(
+                        opts.output.arch,
+                        opts.output.lld,
+                        opts.output.shared,
+                        opts.output.pie,
+                    ),
                 |target| {
                     matches!(target, bald_got_types::GotTarget::Global(g)
                         if global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
                 },
             );
-            (
-                relative + got.import_slot_count(&info.metadata.glob_dat) as u64 + tls - lazy_tlsdesc + ifunc_got,
-                relative,
-            )
+            let tls = tls - info.layout.tlsdesc.as_ref().map_or(0, |plan| plan.count);
+            (relative + got.import_slot_count(&info.metadata.glob_dat) as u64 + tls + ifunc_got, relative)
         };
         bald_layout_dyn_claims::configure(
             opts.script,

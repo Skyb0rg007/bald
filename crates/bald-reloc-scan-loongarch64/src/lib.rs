@@ -248,7 +248,7 @@ fn refuse(obj: &ObjectFile, rtype: u32, why: &str) -> anyhow::Error {
 #[doc(hidden)]
 pub fn scan_file_loongarch64(
     context: &ScanInputs<'_>,
-    local_ie: bool,
+    tls_ie: Option<(&rustc_hash::FxHashSet<bald_got_types::GotTarget>, u64)>,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
@@ -260,8 +260,8 @@ pub fn scan_file_loongarch64(
     scan_file(
         &mut LoongArch {
             files: context.files,
+            tls_ie,
             word,
-            local_ie,
             short_symbol: Cell::new(u32::MAX),
             short_needed: Cell::new(false),
         },
@@ -273,7 +273,7 @@ pub fn scan_file_loongarch64(
 }
 
 struct LoongArch<'a> {
-    local_ie: bool,
+    tls_ie: Option<(&'a rustc_hash::FxHashSet<bald_got_types::GotTarget>, u64)>,
     /// For a rare look at a definition's symbol type.
     files: &'a [FileRef<'a>],
     word: u32,
@@ -448,15 +448,13 @@ impl RelocScan for LoongArch<'_> {
             | R_LARCH_GOT64_PC_HI12
             | R_LARCH_GOT_LO12
             | R_LARCH_GOT64_LO20
-            | R_LARCH_GOT64_HI12 => out.got_address(s),
-            R_LARCH_TLS_IE_PC_HI20 | R_LARCH_TLS_IE_PC_LO12
-                if self.local_ie
-                    && !shared
-                    && s.moves()
-                    && s.rela.r_addend == 0
-                    && s.interposable().is_none()
-                    && tls_ie_high_index(s.relas, s.index, obj.section_bytes(s.shndx)?)
-                        .is_some_and(|high| s.cx.common.lld || relaxable(s.relas, high)) => {}
+            | R_LARCH_GOT64_HI12 => {
+                // The extreme GD/LD model reuses ordinary GOT lower halves
+                // for the tls_index that its TLS high half already requested.
+                if obj.symbols[s.si()].sym_type() != bald_elf_types::STT_TLS {
+                    out.got_address(s);
+                }
+            }
             R_LARCH_TLS_IE_PCADD_HI20
             | R_LARCH_TLS_IE_PC_HI20
             | R_LARCH_TLS_IE_HI20
@@ -465,7 +463,26 @@ impl RelocScan for LoongArch<'_> {
             | R_LARCH_TLS_IE64_PC_HI12
             | R_LARCH_TLS_IE_LO12
             | R_LARCH_TLS_IE64_LO20
-            | R_LARCH_TLS_IE64_HI12 => out.tp_offset(s),
+            | R_LARCH_TLS_IE64_HI12 => {
+                let bounded = self.tls_ie.is_some_and(|(targets, limit)| {
+                    targets.contains(&s.got_target())
+                        && u64::try_from(s.rela.r_addend)
+                            .ok()
+                            .and_then(|a| limit.checked_add(a))
+                            .is_some_and(|n| n <= i32::MAX as u64)
+                });
+                let pair = bounded
+                    && [Some(s.index), s.index.checked_sub(1), s.index.checked_sub(2)].into_iter().flatten().any(
+                        |hi| {
+                            (s.cx.common.lld || relaxable(s.relas, hi))
+                                && tls_ie_low_index(s.relas, hi, s.section_bytes().unwrap_or(&[]))
+                                    .is_some_and(|lo| hi == s.index || lo == s.index)
+                        },
+                    );
+                if !pair {
+                    out.tp_offset(s);
+                }
+            }
             // The new PCADD local-dynamic form uses a module-base pair,
             // unlike the older LoongArch LD spellings below.
             R_LARCH_TLS_LD_PCADD_HI20 => out.got.push(GotEntry::TlsLdIndex),
@@ -586,7 +603,7 @@ pub fn tls_ie_low_index(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> Opti
     let hi = read32(bytes, high.r_offset)?;
     let lo = read32(bytes, low.r_offset)?;
     (hi & 0xfe00_0000 == 0x1a00_0000
-        && (bald_elf_loongarch::is_ld_d(lo) || lo & 0xffc0_0000 == 0x2880_0000)
+        && matches!(lo & 0xffc0_0000, 0x2880_0000 | 0x28c0_0000)
         && rd(hi) == rd(lo)
         && rd(lo) == bald_elf_loongarch::rj(lo))
     .then_some(low_index)

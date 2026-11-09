@@ -245,14 +245,38 @@ fn version_conflicts(
             versions.entry(&name[..end]).or_default().insert(name);
         }
     }
-    let line_names: FxHashSet<&[u8]> =
-        dsos.iter().filter(|dso| !dso.indirect).flat_map(|dso| [dso.soname.as_slice(), dso.name.as_bytes()]).collect();
-    let missing: FxHashSet<_> = kept.missing.iter().map(|&(name, _)| name).collect();
+    if versions.is_empty() {
+        return Vec::new();
+    }
+    // Conflicts belong to an actual successful DT_NEEDED search, not to
+    // explicit command-line inputs or failed searches. Follow the same
+    // first-name encounter rule as the needed-library closure.
+    let direct: FxHashSet<&[u8]> = dsos
+        .iter()
+        .filter(|library| !library.indirect)
+        .flat_map(|library| [library.soname.as_slice(), library.name.as_bytes()])
+        .collect();
+    let line = dsos
+        .iter()
+        .zip(&kept.line)
+        .filter(|(_, keep)| **keep)
+        .map(|(library, _)| (library, needed.line.get(&library.name).map_or(&[][..], Vec::as_slice)));
+    let loaded = needed
+        .libraries
+        .iter()
+        .zip(&kept.loaded)
+        .zip(&needed.loaded)
+        .filter(|((_, keep), _)| **keep)
+        .map(|((library, _), found)| (library, found.as_slice()));
     let mut seen = FxHashSet::default();
     let mut warnings = Vec::new();
-    for library in libraries {
-        for &name in &library.needed {
-            if line_names.contains(name) || missing.contains(name) || !seen.insert(name) {
+    for (library, found) in line.chain(loaded) {
+        for (&name, result) in library.needed.iter().zip(found) {
+            if !seen.insert(name)
+                || direct.contains(name)
+                || !matches!(result, bald_layout_dyn_common::needed::Found::Loaded(index)
+                    if kept.loaded.get(*index) == Some(&true))
+            {
                 continue;
             }
             if let Some(end) = family(name)

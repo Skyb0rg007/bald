@@ -238,7 +238,8 @@ impl Table<'_> {
         let name: &[u8] = if prepared.i386 { b"__pei386_runtime_relocator" } else { b"_pei386_runtime_relocator" };
         ensure!(
             self.entries.is_empty() || self.runtime_relocator_known || symbols.definitions.contains_key(name),
-            "auto-import requires the MinGW runtime function `_pei386_runtime_relocator`"
+            "auto-import requires the MinGW runtime function `{}`",
+            bstr::BStr::new(name)
         );
         if let Some((reference, offset)) = self.relocator_reference {
             let relocator = symbols.definitions.get(name).context("missing runtime relocator definition")?;

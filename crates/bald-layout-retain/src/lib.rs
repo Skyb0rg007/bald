@@ -15,6 +15,12 @@ pub struct Prepared<'link> {
 }
 
 impl<'link> Prepared<'link> {
+    /// Retry a complete bin without consuming its SHF_MERGE write plan.
+    pub fn replayable_copy(&self, storage: &'link LinkStorage) -> Self {
+        let mut copy = self.duplicate(storage);
+        copy.bin.merge_writes = self.bin.merge_writes.clone();
+        copy
+    }
     pub fn duplicate(&self, storage: &'link LinkStorage) -> Self {
         Self { bin: self.bin.duplicate(storage), shape: self.shape.duplicate(), jump_sites: self.jump_sites.clone() }
     }

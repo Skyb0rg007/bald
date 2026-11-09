@@ -14,10 +14,31 @@ pub fn write(
     dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) -> Result<()> {
+    write_impl::<false>(out, resolution, layout, dynamic, offset)
+}
+pub fn write_plt(
+    out: &mut [u8],
+    resolution: &Resolution,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
+) -> Result<()> {
+    let Some(section) = dynamic.rela_plt_sec.filter(|&id| !layout.outsecs[id].is_nobits()) else { return Ok(()) };
+    let mut offset = (layout.outsecs[section].offset + dynamic.plt_symbol_count as u64 * layout.arch.reloc_entry_size())
+        .get() as usize;
+    write_impl::<true>(out, resolution, layout, dynamic, &mut offset)
+}
+fn write_impl<const PLT: bool>(
+    out: &mut [u8],
+    resolution: &Resolution,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
+    offset: &mut usize,
+) -> Result<()> {
     if layout.got.only_indexed_addresses() {
         return Ok(());
     }
-    if !layout.arch.is_32bit()
+    if !PLT
+        && !layout.arch.is_32bit()
         && layout.got.entries.len() >= 64
         && symbolic_tpoff(
             out,
@@ -32,6 +53,9 @@ pub fn write(
     }
     let tls_base = layout.tls_base;
     for &(entry, got_offset) in &layout.got.entries {
+        if PLT && !matches!(entry, GotEntry::TlsDesc(_)) {
+            continue;
+        }
         let address = layout.got_addr.wrapping_add(got_offset);
         match entry {
             GotEntry::TpOff(_) | GotEntry::TpOffAt(..) | GotEntry::NegTpOff(_) => {
@@ -103,84 +127,54 @@ pub fn write(
                             r_addend: 0,
                         },
                     )?;
-                } else if dynamic.loader && !layout.arch.constant_tls_module(layout.shared, layout.lld, layout.pie) {
+                } else if dynamic.loader
+                    && bald_got_types::tls::own_module_dynamic(layout.arch, layout.lld, layout.shared, layout.pie)
+                {
                     // Only the module ID needs the loader; its offset is fixed.
                     layout.put(out, offset, Rela { r_offset: address, r_info: dtpmod, r_addend: 0 })?;
                 }
             }
             GotEntry::TlsLdIndex
-                if !dynamic.loader || layout.arch.constant_tls_module(layout.shared, layout.lld, layout.pie) => {}
+                if !dynamic.loader
+                    || !bald_got_types::tls::own_module_dynamic(layout.arch, layout.lld, layout.shared, layout.pie) => {
+            }
             GotEntry::TlsLdIndex => layout.put(
                 out,
                 offset,
                 Rela { r_offset: address, r_info: r_dtpmod(layout.arch) as u64, r_addend: 0 },
             )?,
-            GotEntry::TlsDesc(_) if dynamic.tlsdesc_lazy => {}
             GotEntry::TlsDesc(target) | GotEntry::AuthTlsDesc(target) => {
+                if !PLT && matches!(entry, GotEntry::TlsDesc(_)) && dynamic.tlsdesc.is_some() {
+                    continue;
+                }
+                let (symbol, addend) =
+                    match bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map) {
+                        Some(symbol) => ((symbol.get() as u64) << 32, 0),
+                        None => (
+                            0,
+                            bald_reloc::got_target_value(target, resolution, layout.values).wrapping_sub(tls_base)
+                                as i64,
+                        ),
+                    };
                 layout.put(
                     out,
                     offset,
-                    descriptor(resolution, layout, dynamic, target, address, matches!(entry, GotEntry::AuthTlsDesc(_))),
+                    Rela {
+                        r_offset: address,
+                        r_info: symbol
+                            | if matches!(entry, GotEntry::AuthTlsDesc(_)) {
+                                u64::from(bald_aarch64_pauth::R_AARCH64_AUTH_TLSDESC)
+                            } else {
+                                r_tlsdesc(layout.arch) as u64
+                            },
+                        r_addend: addend,
+                    },
                 )?;
             }
             GotEntry::Addr(_) | GotEntry::AddrAt(..) | GotEntry::AuthAddr(_) => {}
         }
     }
     Ok(())
-}
-
-/// JMPREL owns GNU shared lazy descriptors, even with no ordinary .rela.dyn.
-pub fn write_lazy(
-    out: &mut [u8],
-    resolution: &Resolution,
-    layout: RelocationLayout<'_, '_>,
-    dynamic: RelocationInfo<'_>,
-) -> Result<()> {
-    if !dynamic.tlsdesc_lazy {
-        return Ok(());
-    }
-    let id = dynamic.rela_plt_sec.internal_context("lazy TLS descriptors have no JMPREL section")?;
-    let section = &layout.outsecs[id];
-    if section.is_nobits() {
-        return Ok(());
-    }
-    let mut offset = (section.offset + dynamic.plt_symbol_count as u64 * layout.arch.reloc_entry_size()).get() as usize;
-    for &(entry, got_offset) in &layout.got.entries {
-        if let GotEntry::TlsDesc(target) = entry {
-            layout.put(
-                out,
-                &mut offset,
-                descriptor(resolution, layout, dynamic, target, layout.got_addr.wrapping_add(got_offset), false),
-            )?;
-        }
-    }
-    Ok(())
-}
-
-fn descriptor(
-    resolution: &Resolution,
-    layout: RelocationLayout<'_, '_>,
-    dynamic: RelocationInfo<'_>,
-    target: GotTarget,
-    address: u64,
-    authenticated: bool,
-) -> Rela {
-    let (symbol, addend) = match bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map) {
-        Some(symbol) => ((symbol.get() as u64) << 32, 0),
-        None => {
-            (0, bald_reloc::got_target_value(target, resolution, layout.values).wrapping_sub(layout.tls_base) as i64)
-        }
-    };
-    Rela {
-        r_offset: address,
-        r_info: symbol
-            | u64::from(if authenticated {
-                bald_aarch64_pauth::R_AARCH64_AUTH_TLSDESC
-            } else {
-                r_tlsdesc(layout.arch)
-            }),
-        r_addend: addend,
-    }
 }
 
 /// A homogeneous symbolic IE table has one fixed-width record per slot.

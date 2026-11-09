@@ -370,6 +370,21 @@ if [ "$FULL" = 1 ]; then
         echo "$out" | tail -1
         echo "$out" | grep -E "^(skipping|\[)" | head -3 | sed 's/^/      /'
     done
+    # Layout-independent resolution probes (DIFFUZZ), exact script layouts
+    # (gating on crashes and hangs only) and Lua incremental relinks.
+    for f in fuzz-symbolized-elf.py fuzz-symbolized-pe.py fuzz-symbolized-macho.py \
+             fuzz-script-exact.py fuzz-incremental-lua.py; do
+        printf '  %-24s ' "$f"
+        out=$(uv run --managed-python --script "scripts/$f" "$FUZZ_SECS" 2>&1) || fuzz_fail=1
+        echo "$out" | tail -1
+        echo "$out" | grep -E "^(skipping|[0-9]+ \[)" | head -3 | cut -c1-200 | sed 's/^/      /'
+    done
+    for arch in aarch64 riscv64; do
+        printf '  %-24s ' "fuzz-symbolized-elf.py ($arch)"
+        out=$(uv run --managed-python --script scripts/fuzz-symbolized-elf.py "$FUZZ_SECS" --arch "$arch" 2>&1) || fuzz_fail=1
+        echo "$out" | tail -1
+        echo "$out" | grep -E "^(skipping|[0-9]+ \[)" | head -3 | cut -c1-200 | sed 's/^/      /'
+    done
     # PE /incremental patches against scratch links, compared by emulated
     # behaviour: a few seeds per architecture with a patch path.
     for arch in x64 arm64; do

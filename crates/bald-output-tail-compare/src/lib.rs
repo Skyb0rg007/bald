@@ -13,6 +13,27 @@ pub fn unchanged(
     string_offset: usize,
     class32: bool,
 ) -> Result<bool, Elf32RangeError> {
+    compare::<false>(entries, symbols, names, extended, string_offset, class32)
+}
+/// Generated unnamed section-symbol units refer to the table's leading NUL.
+pub fn unnamed(
+    entries: &[(Sym, &[u8])],
+    symbols: &[u8],
+    names: &[u8],
+    extended: Option<&[u8]>,
+    string_offset: usize,
+    class32: bool,
+) -> Result<bool, Elf32RangeError> {
+    compare::<true>(entries, symbols, names, extended, string_offset, class32)
+}
+fn compare<const UNNAMED: bool>(
+    entries: &[(Sym, &[u8])],
+    symbols: &[u8],
+    names: &[u8],
+    extended: Option<&[u8]>,
+    string_offset: usize,
+    class32: bool,
+) -> Result<bool, Elf32RangeError> {
     let stride = if class32 { 16 } else { 24 };
     if entries.len().checked_mul(stride) != Some(symbols.len()) {
         return Ok(false);
@@ -20,7 +41,7 @@ pub fn unchanged(
     let mut position = 0usize;
     for (index, &(mut symbol, name)) in entries.iter().enumerate() {
         let section_index = symbol.st_name;
-        symbol.st_name = if symbol.sym_type() == bald_elf_types::STT_SECTION {
+        symbol.st_name = if UNNAMED {
             0
         } else {
             string_offset
@@ -55,8 +76,8 @@ pub fn unchanged(
 
 #[cfg(test)]
 mod tests {
-    use super::unchanged;
-    use bald_elf_abi::Sym;
+    use super::{unchanged, unnamed};
+    use bald_elf_abi::{Sym, Sym32};
     use bald_elf_types::SHN_XINDEX;
     use bytemuck::Zeroable;
 
@@ -101,5 +122,26 @@ mod tests {
         assert!(unchanged(&entries, &bytes, b"x\0", Some(&[0x34, 0x12, 0, 0]), 1, false).unwrap());
         assert!(!unchanged(&entries, &bytes, b"x\0", Some(&[0, 0, 0, 0]), 1, false).unwrap());
         assert!(!unchanged(&entries, &bytes, b"x\0", Some(&[]), 1, false).unwrap());
+    }
+    #[test]
+    fn unnamed_section_units_keep_the_extended_section_identity() {
+        for class32 in [false, true] {
+            let mut symbol = Sym::zeroed();
+            symbol.st_name = 0x10001;
+            symbol.st_info = bald_elf_types::STT_SECTION;
+            symbol.st_shndx = SHN_XINDEX;
+            let entries = [(symbol, b"".as_slice())];
+            symbol.st_name = 0;
+            let bytes = if class32 {
+                bytemuck::bytes_of(&Sym32::try_from(&symbol).unwrap()).to_vec()
+            } else {
+                bytemuck::bytes_of(&symbol).to_vec()
+            };
+            let indices = 0x10001u32.to_le_bytes();
+            assert!(unnamed(&entries, &bytes, b"\0", Some(&indices), 17, class32).unwrap());
+            assert!(!unchanged(&entries, &bytes, b"\0", Some(&indices), 17, class32).unwrap());
+            assert!(!unnamed(&entries, &bytes, b"\0", Some(&[0; 4]), 17, class32).unwrap());
+            assert!(!unnamed(&entries, &bytes, b"x", Some(&indices), 17, class32).unwrap());
+        }
     }
 }

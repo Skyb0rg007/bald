@@ -113,8 +113,17 @@ impl<'a> BindingPolicy<'a> {
                 .then(|| resolution.script_symbol(id).map(|symbol| symbol.sym_type))
                 .flatten()
         });
-        let protected_address =
-            matches!(sym_type, Some(STT_FUNC | STT_OBJECT | STT_GNU_IFUNC | STT_TLS | bald_elf_types::STT_NOTYPE));
+        // GNU AArch64 and x86 leave protected TLS and untyped data symbolic,
+        // like their protected OBJECT/FUNC addresses. Other GNU backends
+        // (notably PPC, LoongArch and m68k TLS) retain their local rules.
+        let protected_address = matches!(sym_type, Some(STT_FUNC | STT_OBJECT | STT_GNU_IFUNC))
+            || matches!(sym_type, Some(STT_TLS | bald_elf_types::STT_NOTYPE))
+                && files.first().is_some_and(|file| {
+                    matches!(
+                        file.e_machine,
+                        bald_elf_types::EM_AARCH64 | bald_elf_types::EM_X86_64 | bald_elf_types::EM_386
+                    )
+                });
         if !self.lld
             && global.visibility() == 3
             && sym_type == Some(STT_OBJECT)

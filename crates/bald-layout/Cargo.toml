@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-relax-drift = { path = "../bald-layout-relax-drift" }
 bald-plt-unwind-types = { path = "../bald-plt-unwind-types" }
 bald-layout-dyn-claims = { path = "../bald-layout-dyn-claims" }
 bald-eh-dynamic = { path = "../bald-eh-dynamic" }

@@ -1,6 +1,7 @@
 //! Existing object/member constructors shared by input expansion.
 pub mod archive;
 pub mod kind;
+mod pending;
 use anyhow::Result;
 use bald_input_binary_object::binary_object;
 use bald_input_cache_format::Key;
@@ -70,10 +71,21 @@ fn lazy_indexed_unit_at<'link>(
     data: &'link [u8],
     (archive_name_len, rank): (u32, u32),
     archive_offset: Option<usize>,
-    indexed: Option<&[&'link [u8]]>,
+    indexed: Option<(&bald_input_archive::index::Index<'link>, usize)>,
 ) -> Result<RawInput<'link>> {
-    let mut scan = scan_member_retained(storage, name, data)?;
-    if let Some(names) = indexed {
+    let scan = scan_member_retained(storage, name, data)?;
+    lazy_scanned_unit_at(storage, name, data, (archive_name_len, rank), archive_offset, (indexed, scan))
+}
+fn lazy_scanned_unit_at<'link>(
+    storage: &'link LinkStorage,
+    name: &'link str,
+    data: &'link [u8],
+    (archive_name_len, rank): (u32, u32),
+    archive_offset: Option<usize>,
+    (indexed, mut scan): (Option<(&bald_input_archive::index::Index<'link>, usize)>, MemberScan<'link>),
+) -> Result<RawInput<'link>> {
+    if let Some((index, offset)) = indexed {
+        let names = index.names(offset);
         let definition = |symbol: &&bald_input_types::LazySym<'_>| {
             matches!(
                 symbol,
@@ -82,10 +94,8 @@ fn lazy_indexed_unit_at<'link>(
                     | bald_input_types::LazySym::Common(_)
             )
         };
-        // GNU ar emits native definitions in symbol-table order. Correct,
-        // ordinary indexes need only this linear equality check, no sorting
-        // or per-definition lookup. Reordered/stale indexes take the cold path.
-        if !scan.symbols.iter().filter(definition).map(|symbol| symbol.name()).eq(names.iter().copied()) {
+        // Only failed pending proofs and unusual archive members reach here.
+        {
             let mut names = names.to_vec();
             names.sort_unstable();
             let unindexed = |symbol: &bald_input_types::LazySym<'_>| {

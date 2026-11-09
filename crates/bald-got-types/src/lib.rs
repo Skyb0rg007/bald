@@ -105,7 +105,7 @@ impl Hash for GotEntry {
 impl GotEntry {
     /// How many bytes this entry occupies, at the target's word size: one
     /// word for an address or a TP offset, two for the pairs.
-    fn size(self, word: u64) -> u64 {
+    pub fn size(self, word: u64) -> u64 {
         match self {
             GotEntry::Addr(_)
             | GotEntry::AddrAt(..)
@@ -209,6 +209,67 @@ impl GotTable {
         }
         self.ppc32_base = cut + 4;
         self.size += 12;
+    }
+    /// m68k's narrow references must reach their slot even beside wide code.
+    /// Three stable buckets preserve encounter order within each field width.
+    #[cold]
+    #[expect(clippy::wildcard_enum_match_arm, reason = "only the two indexed GOT namespaces bypass hashing")]
+    pub fn arrange_m68k(&mut self, width: impl Fn(GotEntry) -> u8) {
+        debug_assert!(self.word == 4 && self.addends.is_none() && self.authenticated.is_none());
+        let Some(&(_, mut next)) = self.entries.first() else { return };
+        let widths: Vec<_> = self.entries.iter().map(|(entry, _)| width(*entry)).collect();
+        let mut ordered = Vec::with_capacity(self.entries.len());
+        for bucket in [1, 2, 4] {
+            for (&(entry, _), &width) in self.entries.iter().zip(&widths) {
+                if width != bucket {
+                    continue;
+                }
+                let indexed = match entry {
+                    GotEntry::Addr(target) => self.global_addr.as_mut().and_then(|slots| slots.get_mut(target)),
+                    GotEntry::TpOff(GotTarget::Global(global)) => {
+                        self.global_addr.as_mut().and_then(|slots| slots.thread_offset_mut(global))
+                    }
+                    _ => None,
+                };
+                if let Some(slot) = indexed {
+                    *slot = next;
+                } else {
+                    *self.offsets.get_mut(&entry).expect("allocated GOT entry") = next;
+                }
+                ordered.push((entry, next));
+                next += entry.size(self.word);
+            }
+        }
+        debug_assert_eq!(next, self.size);
+        self.entries = ordered;
+    }
+    /// Repack cold backend slots, keeping every auxiliary offset view coherent.
+    #[cold]
+    pub fn remap_offsets(&mut self, mut remap: impl FnMut(GotEntry, u64) -> u64) {
+        let mut changes = FxHashMap::default();
+        for (entry, offset) in &mut self.entries {
+            let old = *offset;
+            *offset = remap(*entry, old);
+            changes.insert(old, *offset);
+        }
+        for offset in self.offsets.values_mut() {
+            *offset = changes[offset];
+        }
+        if let Some(slots) = &mut self.global_addr {
+            for offset in slots.values_mut().iter_mut().filter(|offset| **offset != NO_ADDRESS) {
+                *offset = changes[offset];
+            }
+        }
+        if let Some(addends) = &mut self.addends {
+            for offset in addends.offsets.values_mut() {
+                *offset = changes[offset];
+            }
+        }
+        if let Some(entries) = &mut self.authenticated {
+            for (_, offset) in entries.iter_mut() {
+                *offset = changes[offset];
+            }
+        }
     }
     /// Reserve for a known per-file demand set before the serial merge. Using
     /// the largest set bounds spare capacity when many files share their GOT.

@@ -401,7 +401,7 @@ fn remember_types(
     for plan in plans.iter().filter(|plan| plan.metadata_input_available()) {
         let output = &mut outsecs[plan.out_sec];
         let mut data = false;
-        let kind = plan.items.iter().enumerate().find_map(|(index, item)| match item {
+        let mut kinds = plan.items.iter().enumerate().filter_map(|(index, item)| match item {
             ScriptItem::Input { section, .. } => {
                 Some(files[section.file().index()].sections[section.section().index()].sh_type)
             }
@@ -438,6 +438,19 @@ fn remember_types(
             | ScriptItem::ClassSlot { .. }
             | ScriptItem::Synthetic { .. } => None,
             ScriptItem::DynamicRelocations { .. } => Some(output.sh_type),
+        });
+        let kind = kinds.next().map(|first| {
+            if plan.input_policy & 128 == 0 {
+                first
+            } else {
+                kinds.fold(first, |left, right| {
+                    if left != right && can_merge(left) && can_merge(right) {
+                        bald_elf_types::SHT_PROGBITS
+                    } else {
+                        left
+                    }
+                })
+            }
         });
         output.remember_script_input_type(if plan.noload() { Some(output.sh_type) } else { kind });
     }

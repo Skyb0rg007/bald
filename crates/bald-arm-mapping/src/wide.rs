@@ -77,10 +77,9 @@ pub(super) fn symbols<'link>(
                 let page = (target & !0xfff).wrapping_sub(address & !0xfff) as i64 >> 12;
                 let pad = veneer.target & 1 != 0;
                 let far = !pad && !(-(1 << 20)..(1 << 20)).contains(&page);
-                let purecode = outsecs[section].flags & 0x2000_0000 != 0;
-                let xo = far && purecode;
                 let pic = layout.image.pie || layout.dynamic.shared || layout.target.arm.pic_veneer;
-                let absolute = layout.target.lld && !pad && !pic && !purecode;
+                let absolute = layout.target.lld && !pic && !pad;
+                let xo = (far || absolute) && outsecs[section].flags & 0x2000_0000 != 0;
                 let literal = (far || absolute) && !xo;
                 let data = if absolute { 8 } else { 16 + (address & 4) };
                 let size = if xo {

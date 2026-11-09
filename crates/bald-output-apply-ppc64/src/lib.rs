@@ -296,6 +296,22 @@ fn apply_in<'link, A: Abi>(
             continue;
         }
         let p = (job.addr + rela.r_offset) as i64;
+        if !layout.lld
+            && (layout.pie || layout.shared)
+            && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC != 0
+            && bald_elf_ppc64::absolute_field(rtype)
+            && (s.interposable(sym)
+                || bald_reloc::base_relative_site(
+                    obj,
+                    resolution,
+                    (layout.global_flags, Some(layout.iplt)),
+                    InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym)),
+                    layout.arch,
+                    (rtype, rela.r_addend),
+                ))
+        {
+            continue;
+        }
         let mut markers = || *has_markers.get_or_insert_with(|| section_has_tls_markers(obj, relas));
         match rtype {
             R_PPC64_ADDR64 | R_PPC64_TOC => {

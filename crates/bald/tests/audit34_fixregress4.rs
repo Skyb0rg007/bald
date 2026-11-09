@@ -107,7 +107,7 @@ fn gnu_discard_statement_phdrs_are_inherited() {
     assert_eq!(
         case.segment_sections("p3"),
         [".text .b"],
-        "GNU ld 2.44: .text and its live orphan inherit /DISCARD/'s :text"
+        "GNU ld 2.44: .text and its orphan inherit /DISCARD/'s :text"
     );
     case.write(
         "p6.ld",

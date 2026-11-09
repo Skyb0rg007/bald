@@ -7,7 +7,8 @@ use bald_binary_read::lookup::ForwardLookup;
 use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
 use bald_coff::CoffObject;
 
-use super::coff::{Name, Resource};
+use super::coff::Resource;
+use bald_pe_resource_values::names::Name;
 
 /// Whether `object` carries a resource tree.
 pub(super) fn has_resources(object: &CoffObject<'_>) -> bool {

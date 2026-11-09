@@ -29,12 +29,12 @@ use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
 /// mis-applied GOT reference is a program that runs until it does not.
 pub fn scan_file_i386(
     context: &ScanInputs<'_>,
-    publish_weak: bool,
+    options: (bool, Option<&FxHashSet<GotTarget>>),
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    scan_with_models(context, publish_weak, None, file_idx, obj, placements)
+    scan_with_models(context, options.0, options.1, file_idx, obj, placements)
 }
 
 fn scan_with_models(

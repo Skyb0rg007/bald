@@ -203,7 +203,7 @@ fn compute_inner<'link>(
     let same_base = |old: &Hints| Hints { eh_count: None, ..old.clone() } == Hints { eh_count: None, ..hints.clone() };
     let prepared = match reuse.as_ref().filter(|(old, _)| direct && same_base(old)) {
         Some((_, base)) => {
-            let base = replayable_copy(base, inputs.storage);
+            let base = base.replayable_copy(inputs.storage);
             prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)?
         }
         None => {
@@ -211,7 +211,7 @@ fn compute_inner<'link>(
             let deletions = Deletions::default();
             let base = prepare_base(diagnostics, cache, inputs, options, resolution, &deletions, pre, hints.clone())?;
             if direct && !bald_input_cache_state::incremental_enabled(cache.read()) && may_recount(&base) {
-                *reuse = Some((hints.clone(), replayable_copy(&base, inputs.storage)));
+                *reuse = Some((hints.clone(), base.replayable_copy(inputs.storage)));
             }
             prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)?
         }
@@ -229,11 +229,6 @@ fn compute_inner<'link>(
         );
     }
     compute_retry(diagnostics, cache, plan, resolution, prepared, hints)
-}
-fn replayable_copy<'link>(base: &Prepared<'link>, storage: &'link bald_input_storage::LinkStorage) -> Prepared<'link> {
-    let mut copy = base.duplicate(storage);
-    copy.bin.merge_writes = base.bin.merge_writes.clone();
-    copy
 }
 fn may_recount(base: &Prepared<'_>) -> bool {
     let eh = &base.shape.eh;
@@ -588,13 +583,12 @@ fn relax_layout<'link>(
     rebin: Option<(Prepared<'link>, CodeRebin<'_, 'link>)>,
     plan: impl FnOnce(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
-    let dels = bald_layout_relax_loongarch64::subalign::refine(
-        inputs.files,
-        &unrelaxed,
-        plan(&unrelaxed, resolution)?,
-        options.assign.sections.script,
-        options.scan.arch,
-    )?;
+    let dels = plan(&unrelaxed, resolution)?;
+    if bald_layout_relax_drift::align::needed(&unrelaxed) {
+        return bald_layout_relax_drift::align::settle(inputs.files, unrelaxed, dels, |dels| {
+            build(diagnostics, cache, inputs, options, resolution, dels, None, hints.clone())
+        });
+    }
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
@@ -609,14 +603,7 @@ fn relax_layout<'link>(
         _ => None,
     };
     drop(unrelaxed);
-    let layout = build(diagnostics, cache, inputs, options, resolution, dels, prepared, hints.clone())?;
-    bald_layout_relax_loongarch64::subalign::settle(
-        inputs.files,
-        options.assign.sections.script,
-        options.scan.arch,
-        layout,
-        |dels| build(diagnostics, cache, inputs, options, resolution, dels, None, hints.clone()),
-    )
+    build(diagnostics, cache, inputs, options, resolution, dels, prepared, hints)
 }
 /// Lay out once: bin, shape, then assign addresses, with no stubs.
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
@@ -709,7 +696,7 @@ fn prepare_base<'link>(
             (discarded, inputs.folds),
             (bin_finish.gc_sections, &dynamic_options),
         )?;
-        let flags = bald_layout_dyn_inputs::inputs::section_flags(&bin.outsecs, resolution, &mut scan_options);
+        let flags: Vec<u64> = bin.outsecs.secs.iter().map(|s| s.flags).collect();
         let views: Vec<(usize, usize)> = bin.placements.iter().map(|p| (p.as_ptr() as usize, p.len())).collect();
         let scanned =
             bald_layout_dyn_scan::scan_pre(files, dsos, resolution, &views, &flags, scan_options, Some(scan_prepare));
@@ -765,7 +752,7 @@ fn prepare_base<'link>(
         (discarded, inputs.folds),
         (bin_finish.gc_sections, &dynamic_options),
     )?;
-    let flags = bald_layout_dyn_inputs::inputs::section_flags(&core.outsecs, resolution, &mut scan_options);
+    let flags: Vec<u64> = core.outsecs.secs.iter().map(|s| s.flags).collect();
     let views: Vec<(usize, usize)> = core.placements.iter().map(|p| (p.as_ptr() as usize, p.len())).collect();
     let scan_order = bald_layout_script_merge::scan_order(
         bin_finish.script.is_some(),

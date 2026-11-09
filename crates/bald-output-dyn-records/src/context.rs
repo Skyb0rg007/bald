@@ -50,6 +50,7 @@ impl RelocationLayout<'_, '_> {
 }
 #[derive(Clone, Copy)]
 pub struct RelocationInfo<'a> {
+    pub tlsdesc: Option<&'a bald_tlsdesc_types::Layout>,
     pub memtag: Option<&'a bald_aarch64_memtag::relocations::Tags>,
     pub auth_relr: bool,
     pub rela_dyn_sec: Option<OutputSectionId>,
@@ -65,7 +66,4 @@ pub struct RelocationInfo<'a> {
     pub dynsym_map: &'a DynsymMap,
     /// With no loader, static PIE TLS uses module 1.
     pub loader: bool,
-    /// GNU shared x86-64 descriptors are resolved through JMPREL lazily.
-    pub tlsdesc_lazy: bool,
-    pub ifunc_in_rela_dyn: bool,
 }

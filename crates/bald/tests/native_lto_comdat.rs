@@ -114,8 +114,9 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             let options = CompileOptions { threads: 2, cache_dir: None, backend: &[], tuning: None };
             let mut selection = bald_pe_driver_lto::comdat::Selection::default();
             let positions: Vec<_> = (0..inputs.len()).collect();
-            let mut select =
-                |probes: &[bald_llvm_lto_bridge::Probe<'_>]| selection.select(&[], probes, (&[], &positions), &[]);
+            let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
+                selection.select(&[], probes, (&[], &positions), (&[], &Default::default()))
+            };
             let objects = session.native_link(&refs, options).compile_selected(
                 &helper,
                 bald_llvm_lto_types::NativeSymbols {

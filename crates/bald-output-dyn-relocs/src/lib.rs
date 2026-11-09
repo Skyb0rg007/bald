@@ -17,12 +17,15 @@ pub fn write_iplt(out: &mut [u8], layout: RelocationLayout<'_, '_>, dynamic: Rel
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
         return Ok(());
     };
-    if layout.iplt_resolvers.is_empty() || dynamic.ifunc_in_rela_dyn {
+    if layout.iplt_resolvers.is_empty() {
         return Ok(());
     }
     let Some(ifunc_sections) = layout.ifunc_sections else {
         return Ok(());
     };
+    if ifunc_sections.in_rela_dyn || ifunc_sections.rela_iplt.is_some() {
+        return Ok(());
+    }
     let rela_plt = &layout.outsecs[rela_plt_sec];
     if rela_plt.is_nobits() {
         return Ok(());
@@ -30,8 +33,9 @@ pub fn write_iplt(out: &mut [u8], layout: RelocationLayout<'_, '_>, dynamic: Rel
     let word_size = if layout.arch == Arch::Ppc64V1 { bald_elf_ppc64::V1_DESCRIPTOR } else { layout.arch.word_size() };
     let stride = layout.arch.reloc_entry_size();
     let igot = &layout.outsecs[ifunc_sections.igot];
-    let descriptors = if dynamic.tlsdesc_lazy { u64::from(layout.got.tlsdesc_count) } else { 0 };
-    let mut offset = (rela_plt.offset + (dynamic.plt_symbol_count as u64 + descriptors) * stride).get() as usize;
+    let mut offset = (rela_plt.offset
+        + (dynamic.plt_symbol_count as u64 + dynamic.tlsdesc.map_or(0, |plan| plan.count)) * stride)
+        .get() as usize;
     for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
         let relocation = Rela {
             r_offset: igot.addr + index as u64 * word_size,
@@ -170,7 +174,7 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
     if !INPUT_ONLY {
-        write_ifunc_records(out, files, layout, dynamic, &mut symbolic_offset)?;
+        write_ifunc_records(out, files, layout, &mut symbolic_offset)?;
         bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, true, |r| {
             layout.put(out, &mut symbolic_offset, r)
         })?;
@@ -241,14 +245,13 @@ fn write_ifunc_records(
     out: &mut [u8],
     files: &[FileRef],
     layout: RelocationLayout<'_, '_>,
-    dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) -> Result<()> {
-    // Use the sized route: discarding JMPREL must not create unplanned records.
-    if dynamic.ifunc_in_rela_dyn && !layout.iplt_resolvers.is_empty() {
-        let Some(ifunc_sections) = layout.ifunc_sections else {
-            return Ok(());
-        };
+    // Follow allocation, including loader-backed outputs with no ordinary PLT.
+    // A discarded JMPREL must not redirect its records into an unsized table.
+    if !layout.iplt_resolvers.is_empty()
+        && let Some(ifunc_sections) = layout.ifunc_sections.filter(|sections| sections.in_rela_dyn)
+    {
         let igot = &layout.outsecs[ifunc_sections.igot];
         // An ELFv1 slot is a descriptor (`R_PPC64_JMP_IREL`).
         let word_size = match layout.arch {
@@ -296,6 +299,14 @@ type Irelative = (u64, i64);
 
 /// Dynamic loaders use bytewise stores for the GNU unaligned word types.
 fn unaligned_type(arch: Arch, lld: bool, address: u64, kind: u32) -> u32 {
+    if !lld && arch.is_ppc64() {
+        if kind == bald_elf_ppc64::R_PPC64_ADDR32 && address & 3 != 0 {
+            return 24;
+        }
+        if kind == bald_elf_ppc64::R_PPC64_ADDR16 && address & 1 != 0 {
+            return 25;
+        }
+    }
     if lld || address.is_multiple_of(arch.word_size()) || kind != r_abs64(arch) {
         return kind;
     }
@@ -506,13 +517,13 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
                     },
                 );
             }
-            if bald_reloc::unaligned_dynamic_word(layout.arch, layout.lld, address)
-                || !layout.lld && layout.arch.is_ppc64() && bald_reloc_scan::ppc64_absolute_field(relocation.rtype())
-            {
+            if !layout.lld && layout.arch.is_ppc64() && bald_elf_ppc64::absolute_field(relocation.rtype()) {
+                found.symbolic.push((address, u32::MAX - 1, relocation.rtype(), value as i64));
+            } else if bald_reloc::unaligned_dynamic_word(layout.arch, layout.lld, address) {
                 found.symbolic.push((
                     address,
                     u32::MAX - 1,
-                    unaligned_type(layout.arch, false, 1, symbolic_type(layout.arch, relocation.rtype())),
+                    unaligned_type(layout.arch, false, 1, r_abs64(layout.arch)),
                     value as i64,
                 ));
             } else if rela {
@@ -522,14 +533,12 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
                     r_addend: value as i64,
                 });
             }
-        } else if layout.arch == Arch::Sparc64 && bald_reloc_scan::tp_word(layout.arch, relocation.rtype()) {
-            let value = layout.values[file_index][relocation.sym() as usize].resolved_value();
-            found.symbolic.push((
-                address,
-                u32::MAX,
-                relocation.rtype(),
-                value.wrapping_sub(layout.tls_base).wrapping_add_signed(relocation.r_addend) as i64,
-            ));
+        } else if bald_reloc_scan::module_tls_word(layout.arch, relocation.rtype()) {
+            let value = layout.values[file_index][relocation.sym() as usize]
+                .resolved_value()
+                .wrapping_add_signed(relocation.r_addend)
+                .wrapping_sub(layout.tls_base);
+            found.symbolic.push((address, u32::MAX, relocation.rtype(), value as i64));
         } else if let Some(global_index) =
             bald_reloc::symbolic_word_gidx(object, resolution, words, section_index, target, true)
         {
@@ -551,11 +560,10 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
             && let Some(ifunc) =
                 bald_reloc::irelative_site(object, resolution, (layout.global_flags, Some(layout.iplt)), target)
         {
-            let resolver = layout.iplt.slots.get(&ifunc).map(|slot| slot.index());
-            let resolver = resolver
-                .and_then(|slot| layout.iplt_resolvers.get(slot))
-                .copied()
-                .unwrap_or_else(|| layout.values[file_index][relocation.sym() as usize].resolved_value());
+            let resolver = match layout.iplt.slots.get(&ifunc) {
+                Some(slot) => *layout.iplt_resolvers.get(slot.index()).internal_context("missing IFUNC resolver")?,
+                None => layout.values[file_index][target.sym.index()].resolved_value(),
+            };
             found.irelative.push((address, (resolver as i64).wrapping_add(relocation.r_addend)));
         }
     }

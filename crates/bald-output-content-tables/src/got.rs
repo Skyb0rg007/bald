@@ -11,6 +11,7 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct GotLayout<'view, 'link> {
     arch: Arch,
+    lld: bool,
     ppc64_toc: u64,
     outsecs: &'view [OutputSection],
     got_sec: Option<OutputSectionId>,
@@ -22,7 +23,6 @@ pub struct GotLayout<'view, 'link> {
     shared: bool,
     /// No loader will fill module ids: a static image or static PIE.
     no_loader: bool,
-    constant_module: bool,
     /// `_DYNAMIC`, or zero in a static image: s390x's and SPARC's GOT[0].
     dynamic_addr: u64,
     /// `--no-apply-dynamic-relocs`: address slots the loader fills stay zero.
@@ -38,6 +38,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         let dynamic = relocation.dynamic.as_ref();
         Self {
             arch: relocation.arch,
+            lld: relocation.lld,
             ppc64_toc: relocation.ppc64_toc,
             outsecs: relocation.outsecs,
             got_sec,
@@ -48,7 +49,6 @@ impl<'view, 'link> GotLayout<'view, 'link> {
             tp_addr: relocation.tp_addr,
             shared: relocation.shared,
             no_loader: dynamic.is_none_or(|dynamic| !dynamic.loader),
-            constant_module: relocation.arch.constant_tls_module(relocation.shared, relocation.lld, relocation.pie),
             dynamic_addr: relocation.dynamic_addr,
             unapplied: relocation.unapplied,
             global_flags: relocation.global_flags,
@@ -96,6 +96,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     if output_section.is_nobits() {
         return Ok(());
     }
+    let own_module = !bald_got_types::tls::own_module_dynamic(layout.arch, layout.lld, layout.shared, layout.pie);
     let tls_base = layout.tls_base;
     let target_value = |target: GotTarget| -> Result<u64> {
         Ok(match target {
@@ -305,14 +306,13 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     let value = dtp_value(target)?;
                     put(output, output_offset() + word, value);
                 }
-                // An executable owns module 1; ARM and RISC-V retain GD slots
-                // even with a loader, but only imported TLS needs its lookup.
-                if layout.no_loader || layout.constant_module && !loader_bound(target) {
+                // Non-loader-bound executable TLS uses its known module ID.
+                if layout.no_loader || own_module && !loader_bound(target) {
                     put(output, output_offset(), 1);
                 }
             }
             GotEntry::TlsLdIndex => {
-                if layout.no_loader || layout.constant_module {
+                if layout.no_loader || own_module {
                     put(output, output_offset(), 1);
                 }
             }

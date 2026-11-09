@@ -116,19 +116,19 @@ pub struct IpltTable {
     pub resolver_words: FxHashSet<GotTarget>,
 }
 
-/// Synthetic sections that always exist as a pair when a link references an IFUNC. The relocation
-/// section is absent when its records are routed into a dynamic relocation table instead.
+/// IFUNC code/slots and the optional standalone relocation section.
 #[derive(Clone, Copy)]
 pub struct IfuncSections {
     pub iplt: OutputSectionId,
     pub igot: OutputSectionId,
     pub rela_iplt: Option<OutputSectionId>,
-    /// x86 stubs jump to a retpoline thunk after them (`-z retpolineplt`).
-    pub retpoline: bool,
+    pub in_rela_dyn: bool, // The allocation decision, preserved through /DISCARD/.
+    pub retpoline: bool,   // x86 stubs jump to a thunk after them (`-z retpolineplt`).
+    pub ibt: bool,
     /// AArch64 IFUNC stubs authenticate their resolver-filled target.
     pub pac: bool,
 }
-
+const _: [(); 20] = [(); std::mem::size_of::<IfuncSections>()];
 impl IpltTable {
     pub fn try_add(&mut self, key: GotTarget) -> bool {
         if let Entry::Vacant(e) = self.slots.entry(key) {
@@ -360,6 +360,7 @@ impl DynamicMetadata {
 /// be constructed before those sections exist.
 #[derive(Clone)]
 pub struct DynamicLayout {
+    pub tlsdesc: Option<Box<bald_tlsdesc_types::Layout>>,
     /// DT_FLAGS value (DF_BIND_NOW | DF_SYMBOLIC | DF_STATIC_TLS); 0 = omit.
     pub dt_flags: u64,
     /// DT_FLAGS_1: DF_1_PIE, DF_1_NOW; zero omits the tag.
@@ -369,7 +370,6 @@ pub struct DynamicLayout {
     /// How many R_*_RELATIVE entries lead `.rela.dyn` (DT_RELACOUNT).
     pub relacount: u64,
     pub address_dependent: bool,
-    pub ifunc_in_rela_dyn: bool,
     pub android_reloc_count: u64,
     pub interp_sec: Option<OutputSectionId>,
     /// What PT_INTERP describes: `interp_sec`, or a shared library's own
@@ -451,8 +451,7 @@ impl GlobalSet {
     // Keep the dense builder's register and stack needs off the sparse path.
     #[inline(never)]
     fn dense_from_slice(indices: &[GlobalId], globals: usize) -> Self {
-        // Build the shared bitmap in its final allocation, without a temporary
-        // vector that Arc conversion would allocate and copy again.
+        // Build the shared bitmap in its final allocation, without a temporary vector that Arc conversion would allocate and copy again.
         let mut flags: std::sync::Arc<[u8]> = std::iter::repeat_n(0, globals).collect();
         let unique = std::sync::Arc::get_mut(&mut flags).expect("new global membership bitmap");
         let (groups, tail) = indices.as_chunks::<8>();

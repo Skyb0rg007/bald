@@ -101,7 +101,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
     // not name either and no record points at.
     let named_sec = |section: OutputSectionId| {
         let osec = &outsecs[section];
-        (osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0) && (!lld || osec.inputs.any())
+        (!lld || osec.inputs.any()) && (osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0)
     };
     let section_syms: Vec<(Sym, &'link [u8])> = order
         .iter()
@@ -117,6 +117,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     st_value: outsecs[i].addr,
                     st_size: 0,
                 },
+                // Readers derive the section name from st_shndx.
                 b"".as_slice(),
             )
         })
@@ -305,7 +306,11 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     }
                     let mut addend = rela.r_addend;
                     let mut relaxed_ifunc = None;
-                    if obj.e_machine == bald_elf_types::EM_386 && !lld && !unallocated {
+                    if obj.e_machine == bald_elf_types::EM_386
+                        && !lld
+                        && !unallocated
+                        && rtype == bald_elf_types::R_386_GOT32X
+                    {
                         let global = si
                             .checked_sub(obj.first_global)
                             .map(|at| global_flags[resolution.file_globals[fi][at].index()]);

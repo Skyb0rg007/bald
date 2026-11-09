@@ -31,11 +31,10 @@ pub fn merge(context: &ScanContext<'_>, placements: &[(usize, usize)], demands: 
         let (address, len) = placements[index];
         // The link's storage keeps these slices alive throughout scanning.
         let placed = unsafe { std::slice::from_raw_parts(address as *const Placement, len) };
-        let mut rescanned = super::scan_with_models(
+        let mut rescanned = super::scan_file_aarch64(
             &context.inputs,
             (context.x86.pie, context.lld, context.memtag, context.no_dynamic_linker),
-            (context.x86.relax, context.x86.far_got, context.relax_local_ie),
-            Some(&initial_exec),
+            (context.x86.relax, context.x86.far_got, Some(&initial_exec), context.tls_ie),
             FileId::from_usize_unchecked(index),
             context.inputs.files[index],
             placed,

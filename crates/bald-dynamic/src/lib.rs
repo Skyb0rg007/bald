@@ -13,7 +13,6 @@ use bald_elf_types::{
 use bald_error::implementation::{integer_context_message, message as msg, missing, missing_message};
 use bald_input_storage::LinkStorage;
 use rustc_hash::FxHashMap;
-type ProtectedAliases = FxHashMap<(u16, u64), (u64, u32, bool)>;
 #[derive(Clone, Copy)]
 pub struct DsoSym<'link> {
     pub other: u8,
@@ -54,6 +53,10 @@ impl DsoSym<'_> {
     /// COPY aliases must designate the same storage, not merely equal values.
     pub fn same_location(self, other: Self) -> bool {
         self.shndx == other.shndx && self.value == other.value
+    }
+    #[inline]
+    pub fn location(self) -> (u16, u64) {
+        (self.shndx, self.value)
     }
     /// Consumers import IFUNCs as FUNC; the loader reads provider semantics.
     #[inline]
@@ -141,39 +144,8 @@ pub struct SharedObject<'link> {
     pub e_flags: u32,
     /// GNU_PROPERTY_AARCH64_FEATURE_1_AND for `-z gcs-report-dynamic`, else zero.
     pub aarch64_features: u32,
-    protected_storage: std::sync::OnceLock<ProtectedAliases>,
 }
 impl<'link> SharedObject<'link> {
-    /// GNU treats a weak object's strong protected alias as protected storage.
-    pub fn protected_storage(&self, symbol: DsoSym<'_>) -> bool {
-        if symbol.protected {
-            return true;
-        }
-        if !symbol.weak || symbol.sym_type != bald_elf_types::STT_OBJECT {
-            return false;
-        }
-        let aliases = self.protected_storage.get_or_init(|| {
-            let mut aliases: FxHashMap<_, _> = self
-                .defs
-                .values()
-                .filter(|s| !s.weak && s.protected && s.sym_type == bald_elf_types::STT_OBJECT)
-                .map(|s| ((s.shndx, s.value), (s.size, self.definition_index(s), s.protected)))
-                .collect();
-            if aliases.is_empty() {
-                return aliases;
-            }
-            for &strong in self.defs.values().filter(|s| !s.weak && s.sym_type == bald_elf_types::STT_OBJECT) {
-                let candidate = (strong.size, self.definition_index(strong), strong.protected);
-                if let Some(previous) = aliases.get_mut(&(strong.shndx, strong.value))
-                    && (candidate.0, candidate.1) >= (previous.0, previous.1)
-                {
-                    *previous = candidate;
-                }
-            }
-            aliases
-        });
-        aliases.get(&(symbol.shndx, symbol.value)).is_some_and(|alias| alias.2)
-    }
     /// A copy with `defs` in place of this library's definitions, sparing
     /// the clone of a large table that is about to be filtered.
     pub fn with_defs(&self, defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>) -> Self {
@@ -206,7 +178,6 @@ impl<'link> SharedObject<'link> {
             sections,
             e_flags,
             aarch64_features,
-            protected_storage: _,
             defs: _,
         } = self;
         Self {
@@ -239,7 +210,6 @@ impl<'link> SharedObject<'link> {
             sections: *sections,
             e_flags: *e_flags,
             aarch64_features: *aarch64_features,
-            protected_storage: Default::default(),
         }
     }
 }
@@ -698,7 +668,6 @@ impl<'link> SharedObject<'link> {
             big_endian: ehdr.e_ident[bald_elf_types::EI_TRANSCODED_MSB] == bald_elf_types::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             aarch64_features: aarch64_features(data, sections, ehdr),
-            protected_storage: Default::default(),
             sections: warnings::sections(storage, data, sections, ehdr, lld, common_definition)?,
             defs,
             extraction_resolved: Default::default(),

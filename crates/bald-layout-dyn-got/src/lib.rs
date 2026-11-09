@@ -54,6 +54,7 @@ pub fn configure_ifunc_sections(
     arch: Arch,
     lld: bool,
     retpoline: bool,
+    ibt: bool,
     pac: bool,
     replacing_script: bool,
 ) -> Option<IfuncSections> {
@@ -113,7 +114,9 @@ pub fn configure_ifunc_sections(
         iplt: iplt_section,
         igot: igot_section,
         rela_iplt,
+        in_rela_dyn: routing.in_rela_dyn,
         retpoline: retpoline && matches!(arch, Arch::X86_64 | Arch::X86),
+        ibt: ibt && matches!(arch, Arch::X86_64 | Arch::X86),
         pac: pac && arch.is_aarch64(),
     })
 }

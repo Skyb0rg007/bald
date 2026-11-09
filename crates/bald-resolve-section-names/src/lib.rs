@@ -17,6 +17,15 @@ fn lengths(names: &[&[u8]]) -> u64 {
 /// witnesses; an absent name still scans every input. The wide fallback
 /// retains the full collector without imposing a bound on accepted inputs.
 pub fn present<'link>(files: &[FileRef<'link>], requested: &[&'link [u8]]) -> FxHashSet<&'link [u8]> {
+    present_in(files, requested, None)
+}
+
+/// Encapsulation bounds follow output names after user-script placement.
+pub fn present_in<'link>(
+    files: &[FileRef<'link>],
+    requested: &[&'link [u8]],
+    script: Option<&bald_script_sections::Sections>,
+) -> FxHashSet<&'link [u8]> {
     let mut names = requested.to_vec();
     names.retain(|name| name.first().is_some_and(identifier_prefix));
     names.sort_unstable();
@@ -26,7 +35,7 @@ pub fn present<'link>(files: &[FileRef<'link>], requested: &[&'link [u8]]) -> Fx
     }
     let lengths = lengths(&names);
     if names.len() > 64 {
-        let mut found = allocated(files, lengths);
+        let mut found = allocated(files, lengths, script);
         found.retain(|name| names.binary_search(name).is_ok());
         return found;
     }
@@ -52,7 +61,7 @@ pub fn present<'link>(files: &[FileRef<'link>], requested: &[&'link [u8]]) -> Fx
         if possible == 0 {
             return Ok(());
         }
-        let seen = scan(candidates(object, lengths), &names, possible);
+        let seen = scan(candidates(object, lengths, script), &names, possible);
         if seen != 0 && found.fetch_or(seen, Ordering::Relaxed) | seen == all { Err(()) } else { Ok(()) }
     });
     let bits = found.into_inner();
@@ -82,13 +91,17 @@ fn scan<'a>(candidates: impl Iterator<Item = &'a [u8]>, names: &[&[u8]], mut rem
 
 /// Non-allocated sections count too: GNU ld and lld define bounds for them
 /// at their zero address. Keep every section type, including lazy names.
-fn allocated<'link>(files: &[FileRef<'link>], lengths: u64) -> FxHashSet<&'link [u8]> {
+fn allocated<'link>(
+    files: &[FileRef<'link>],
+    lengths: u64,
+    script: Option<&bald_script_sections::Sections>,
+) -> FxHashSet<&'link [u8]> {
     let per_file: Vec<Vec<&'link [u8]>> = files
         .par_iter()
         .map(|object| {
             let mut names = Vec::new();
             let mut recent = NameSlices::default();
-            for name in candidates(object, lengths) {
+            for name in candidates(object, lengths, script) {
                 recent.push(name, &mut names);
             }
             names
@@ -97,7 +110,11 @@ fn allocated<'link>(files: &[FileRef<'link>], lengths: u64) -> FxHashSet<&'link 
     per_file.into_iter().flatten().collect()
 }
 
-fn candidates<'a, 'link: 'a>(object: &'a ObjectFile<'link>, lengths: u64) -> impl Iterator<Item = &'link [u8]> + 'a {
+fn candidates<'a, 'link: 'a>(
+    object: &'a ObjectFile<'link>,
+    lengths: u64,
+    script: Option<&'a bald_script_sections::Sections>,
+) -> impl Iterator<Item = &'link [u8]> + 'a {
     let candidate = move |index: usize| {
         let header = object.sections.get(index)?;
         let length_matches = object
@@ -122,7 +139,15 @@ fn candidates<'a, 'link: 'a>(object: &'a ObjectFile<'link>, lengths: u64) -> imp
             return None;
         }
         let header = &object.sections[index];
-        object.shstrtab.get(header.sh_name as usize).is_some_and(identifier_prefix).then(|| object.section_name(header))
+        if !object.shstrtab.get(header.sh_name as usize).is_some_and(identifier_prefix) {
+            return None;
+        }
+        let name = object.section_name(header);
+        match script.and_then(|script| script.place(object.origin.source(object.name), name, header.sh_flags)) {
+            Some(bald_script_sections::Place::Discard) => None,
+            Some(bald_script_sections::Place::Into { name: output, .. }) if output != name => None,
+            None | Some(bald_script_sections::Place::Into { .. }) => Some(name),
+        }
     })
 }
 

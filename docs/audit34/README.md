@@ -180,6 +180,16 @@ See [the functional record](fixes66-2026-11-09/validation.md) and
 
 Running total: **619 distinct bugs** across eight rounds.
 
+## Most recent 100-finding repair closeout — 2026-11-09
+
+Exactly 100 findings failed on untouched latest main `37a1fd8053c9`; all
+selected regressions now pass on frozen production `f1e5940d4b`. The prior
+36-suite campaign passes 395 methods with no failures or ignored methods.
+SCRIPTDYN-14/15 and SYMVAL-11 were already passing and are excluded from the
+repair count. Related SCRIPTDYN-06 is repaired separately. Historical report
+counts above are preserved. All 38 performance controls pass on that frozen source (maximum instruction
+increase 0.834612%, below 1%); the rejected 7ae run remains historical evidence. See the [functional record](recent100-2026-11-09/validation.md) for exact source and validation boundaries.
+
 ## Round 9
 
 | Area | Ledger entries | Counted | Fixed | Notes |
@@ -219,3 +229,27 @@ CCFLAGS otherwise (sanitizers, coverage, XRay, CET/BTI, split DWARF ...).
 
 Round 10 adds **9 distinct strict-criteria bugs** (8 A/C, 1 D). Running total
 across all rounds: **659 distinct bugs**.
+
+## Round 11 — strict correctness criteria
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-SCRIPTRUN-02 | A | ld.lld-mode static / static-PIE with `-z separate-code`: PT_TLS under-aligned, program segfaults (after the A34-TLSLAYOUT-03 repair) |
+| A34-SCRIPTRUN-06 | A | ld.lld-mode INSERT after `.eh_frame`: `.tbss` keeps a stale address below a moved `.tdata`, segfault |
+| A34-SCRIPTRUN-07 | A | GNU-mode INSERT: data command reading `ADDR()` of a later removed section stores a wrong value |
+| A34-RELOCRUN-05 | A | GNU-mode i386 non-PIE: data pointer to a library function differs from its PC-relative address |
+| A34-TLSRUN-01 | A | GNU-mode LoongArch `-shared -Bsymbolic-functions`: exported TLS bound locally, library reads its own copy (follows 2.42, not 2.44) |
+| A34-FIXREGRESS8-01 | A | GNU-mode default script given with `-T`: `_end` a page past `.bss`, programs walking `.bss` segfault |
+| A34-RELOCRUN-01 | B | GNU-mode static link with an undefined weak and no `.symtab` (`-s`, or large outputs) panics; regression from 3e375755f9 (fixed in 6d82d4b1cb; A34-LTORUN-01 is the same bug) |
+| A34-SCRIPTRUN-01, -03, -04, -05 | D | valid script links refused (`.rela.dyn` holding `.rela.iplt`; dropped ONLY_IF symbol; RISC-V and x86-64 PIE INSERT "do not settle") |
+| A34-RELOCRUN-02, -03, -04 | D | ppc64 `REL16DX_HA` and `D34` refused in GNU mode; ld.lld-mode LoongArch far GOT load refused (regression from the A34-LLDOPTS-09 repair) |
+| A34-LTORUN-02 | D | GNU-mode LTO partitions: untyped reference to a TLS variable refused |
+
+Clean under strict criteria: GCICFRUN (1,263 random programs, unsafe-fold and
+GC-root cases across ELF/PE/Mach-O), LTORUN otherwise (≈1,900 random mixed
+IR/native programs, cache edit sequences), TLSRUN otherwise (10 targets ×
+models × outputs, ≈840 random layouts), RELOCRUN otherwise (≈9,000 random
+relocation programs on 14 targets).
+
+Round 11 adds **15 distinct strict-criteria bugs** (6 A, 1 B, 8 D). Running
+total: **674 distinct bugs**.

@@ -247,7 +247,9 @@ impl RelocScan for Sparc64 {
             }
             // Initial-exec: the TP offset from a GOT slot the loader
             // fills for a thread-local it places.
-            R_SPARC_TLS_IE_HI22 if !s.cx.common.lld && !shared && s.interposable().is_none() => {}
+            R_SPARC_TLS_IE_HI22 if !s.cx.common.lld && !shared && s.interposable().is_none() => {
+                s.local_exec(rtype_name)?;
+            }
             R_SPARC_TLS_IE_HI22 => out.tp_offset(s),
             // A local-dynamic variable's offset in its module's block (its
             // sequence's first relocation answers for the rest). A library

@@ -32,37 +32,13 @@ pub struct DynamicInputs {
     /// Some file makes a TOC-relative reference (`ScanResult::toc_base`).
     pub toc_base: bool,
 }
-/// Fold the static TLS bound into the flags walk already needed by the scan.
-/// Scripts and COMMON allocation can add space later, so retain their IE slots.
-pub fn section_flags(outsecs: &OutSecs, resolution: &Resolution, opts: &mut ScanOptions<'_>) -> Vec<u64> {
-    if opts.prepare.shared
-        || opts.prepare.script.is_some()
-        || resolution.has_common
-        || !(opts.arch.is_aarch64() || opts.arch.is_loongarch())
-    {
-        return outsecs.secs.iter().map(|s| s.flags).collect();
-    }
-    let mut bound = 16u64;
-    let flags = outsecs
-        .secs
-        .iter()
-        .map(|s| {
-            if s.flags & bald_elf_types::SHF_TLS != 0 {
-                bound = bound.saturating_add(s.size).saturating_add(s.align);
-            }
-            s.flags
-        })
-        .collect();
-    opts.relax_local_ie = bound <= i32::MAX as u64;
-    flags
-}
 pub fn collect(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     outsecs: &OutSecs,
     (placements, folds): (&[&mut [Placement]], &[SectionFold]),
-    mut scan_options: ScanOptions<'_>,
+    scan_options: ScanOptions<'_>,
     pre: Option<ScanPre>,
 ) -> Result<DynamicInputs> {
     let pre = match pre {
@@ -70,7 +46,7 @@ pub fn collect(
         None => {
             let views: Vec<(usize, usize)> =
                 placements.iter().map(|placement| (placement.as_ptr() as usize, placement.len())).collect();
-            let flags = section_flags(outsecs, resolution, &mut scan_options);
+            let flags: Vec<u64> = outsecs.secs.iter().map(|section| section.flags).collect();
             scan_pre(files, dsos, resolution, &views, &flags, scan_options, None)?
         }
     };
@@ -96,15 +72,13 @@ pub fn collect(
         scan_options.arch.got_reserved()
     };
     got.size = reserved * got.word;
-    if scan_options.arch == bald_elf_types::Arch::M68k && per_file_got.iter().any(|scan| scan.narrow_got) {
-        bald_reloc_scan_m68k::allocate_narrow(files, placements, resolution, &mut got)?;
-    }
     let mut iplt = IpltTable::default();
     let mut ifunc_aliases = FxHashMap::default();
     let mut direct_ifuncs = rustc_hash::FxHashSet::default();
     let pic = scan_options.pie || scan_options.prepare.shared;
-    let gnu_canonical =
-        !scan_options.prepare.lld_exports && !pic && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv());
+    let gnu_canonical = !scan_options.prepare.lld_exports
+        && (scan_options.arch == bald_elf_types::Arch::Ppc64V1
+            || !pic && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv()));
     // ELFv1 direct addresses retain the canonical descriptor; data-only
     // references still take the IFUNC resolver's result in place.
     let descriptor_direct = !pic && scan_options.arch == bald_elf_types::Arch::Ppc64V1;
@@ -331,6 +305,14 @@ pub fn collect(
             }
         }
     }
+    if scan_options.arch == bald_elf_types::Arch::M68k && per_file_got.iter().any(|scan| scan.narrow_got) {
+        bald_reloc_scan_m68k::arrange_got(files, resolution, &mut got, |file, section| {
+            placements[file][section]
+                .out_sec
+                .output_section()
+                .is_some_and(|output| outsecs.secs[output].flags & bald_elf_types::SHF_ALLOC != 0)
+        })?;
+    }
     let mut naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
         true => {
             let mut seen = rustc_hash::FxHashSet::default();
@@ -347,11 +329,8 @@ pub fn collect(
         && !scan_options.prepare.gc_sections
         && (scan_options.prepare.shared || !dsos.is_empty())
     {
-        // With GC, only the live relocation demands collected above qualify;
-        // whole-input declarations can belong solely to discarded sections.
-        // Without GC, LLD publishes regular undefined declarations even when their only
-        // relocations were settled statically (including weak absolute uses).
-        // Strong declarations are already in strong_dynamic_references above.
+        // Without GC, LLD also publishes weak declarations settled statically.
+        // Strong declarations are already in strong_dynamic_references.
         let mut weak = resolution
             .undefined
             .iter()

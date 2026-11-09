@@ -105,3 +105,37 @@ pub fn local_definitions(
     }
     Ok(())
 }
+
+/// LLD resolves a PIE's read-only words to COPY/canonical PLT addresses at
+/// link time, without placing dynamic records in those input sections.
+pub fn readonly_imports(
+    files: &[FileRef],
+    resolution: &Resolution,
+    flags: &[u8],
+    sites: &mut [Vec<SectionRelocationId>],
+) -> Result<()> {
+    let bound = bald_reloc_scan::GF_BASE_REL | bald_reloc_scan::GF_DYNAMIC;
+    for (file, sites) in sites.iter_mut().enumerate() {
+        let object = files[file];
+        let mut kept = 0;
+        for i in 0..sites.len() {
+            let site = sites[i];
+            let section = site.section().index();
+            let fixed = if object.sections[section].sh_flags & bald_elf_types::SHF_WRITE == 0 {
+                let relocation = object.relas_for(section)?.at(site.relocation().index());
+                (relocation.sym() as usize)
+                    .checked_sub(object.first_global)
+                    .and_then(|i| resolution.file_globals[file].get(i))
+                    .is_some_and(|global| flags[global.index()] & bound == bound)
+            } else {
+                false
+            };
+            if !fixed {
+                sites[kept] = site;
+                kept += 1;
+            }
+        }
+        sites.truncate(kept);
+    }
+    Ok(())
+}

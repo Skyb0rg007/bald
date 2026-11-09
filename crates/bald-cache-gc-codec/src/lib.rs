@@ -19,7 +19,7 @@ impl<'link> GcPreParts<'link> {
     /// rank u32[nrefw+1], pinned u32*, fdes u32*, personality symbol indices u32*. The u64 arrays come
     /// first so an 8-aligned blob keeps them aligned.
     pub fn decode(blob: &'link [u8], want_nsec: usize, want_nrefw: usize) -> Option<Self> {
-        // Revision five makes local CIE roots conditional on the linker personality.
+        // Revision five also keeps local CIE pointers conditional in GNU mode.
         // Earlier GC graphs are recomputed; raw input-table records stay usable.
         if blob.len() < 24 || rd_u32(blob, 20)? != 5 || !(blob.as_ptr() as usize).is_multiple_of(8) {
             return None;

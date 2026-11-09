@@ -1,0 +1,7 @@
+{
+  "elf_allocated_byte_mutation": "rejected by strict nonmetadata projection",
+  "macho_cstring_mutation": "rejected by section content projection",
+  "baseline_dead_got": "rejected by independent LLD TLS oracle",
+  "baseline_macho_section_order": "rejected by independent LLD section-order oracle",
+  "boundary": "Premeasurement oracle checks only; no candidate links or instruction comparisons."
+}

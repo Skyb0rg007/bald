@@ -303,6 +303,14 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
             let last = &outsecs[last];
             file_end = last.offset.get() + if last.is_nobits() { 0 } else { last.size };
         }
+        if lld
+            && d.p_type == bald_elf_types::PT_GNU_RELRO
+            && !secs.is_empty()
+            && let Some((start, end)) = relro
+            && vaddr.is_some_and(|address| start <= address && address < end)
+        {
+            mem_end = mem_end.max(end);
+        }
         if let Some(segment) = loads[di] {
             offset = secs
                 .iter()

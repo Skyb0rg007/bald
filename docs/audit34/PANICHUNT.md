@@ -5,7 +5,7 @@ References: GNU ld 2.44 (riscv64 cross), LLD 23. Tests are in
 
 | ID | Title | Severity | Location | Test | Status |
 |---|---|---|---|---|---|
-| A34-PANICHUNT-01 | riscv64: an `R_RISCV_ALIGN` whose padding starts inside a relaxed-away `%tprel_add` instruction panics "attempt to subtract with overflow" (`remap` is not monotonic inside a deleted range; the planner's overlap check compares against the total deleted byte count, not the last deletion's end); GNU ld 2.44 and LLD 23 link it | crash | `crates/bald-output-apply-riscv64/src/lib.rs` `apply_section` (ALIGN arm, `end - start`); `crates/bald-layout-relax/src/lib.rs` `Section::plan` (`off < deleted`) | `a34_panichunt_01_riscv_align_inside_deleted_tprel_add_does_not_panic` | failing |
+| A34-PANICHUNT-01 | riscv64: an `R_RISCV_ALIGN` whose padding starts inside a relaxed-away `%tprel_add` instruction panics "attempt to subtract with overflow" (`remap` is not monotonic inside a deleted range; the planner's overlap check compares against the total deleted byte count, not the last deletion's end); GNU ld 2.44 and LLD 23 link it | crash | `crates/bald-output-apply-riscv64/src/lib.rs` `apply_section` (ALIGN arm, `end - start`); `crates/bald-layout-relax/src/lib.rs` `Section::plan` (`off < deleted`) | `a34_panichunt_01_riscv_align_inside_deleted_tprel_add_does_not_panic` | fixed |
 
 Checked and clean (no panics): x86-64 64-bit absolute/PC/GOT/PLT/SIZE/TLS
 relocations with addends at i64::MIN/MAX and `--defsym` values near 2^64;

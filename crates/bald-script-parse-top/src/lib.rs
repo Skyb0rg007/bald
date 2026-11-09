@@ -102,10 +102,11 @@ impl<'a> TopParser for Parser<'a> {
                 "ENTRY" => {
                     self.expect("(")?;
                     self.skip_ws();
-                    if !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-                        return Err("ENTRY expects a symbol name, not a number".into());
-                    }
+                    let numeric = !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit());
                     let name = self.symbol_name()?;
+                    if numeric {
+                        return Err("syntax error: ENTRY requires a symbol name".into());
+                    }
                     let lld = self.st.lld;
                     let _discarded =
                         bald_script_clause_policy::Repeated::Entry.keep(lld).offer(&mut self.st.entry, name);
@@ -387,10 +388,11 @@ impl<'a> TopParser for Parser<'a> {
                 "ENTRY" if !self.st.lld => {
                     self.expect("(")?;
                     self.skip_ws();
-                    if !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-                        return Err("ENTRY expects a symbol name, not a number".into());
-                    }
+                    let numeric = !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit());
                     let name = self.symbol_name()?;
+                    if numeric {
+                        return Err("syntax error: ENTRY requires a symbol name".into());
+                    }
                     let lld = self.st.lld;
                     let _discarded =
                         bald_script_clause_policy::Repeated::Entry.keep(lld).offer(&mut self.st.entry, name);
@@ -627,19 +629,19 @@ fn discard_section(
             }
         }
         p.skip_ws();
-        let mut trailer = OutputSection::default();
+        let mut description = OutputSection::default();
         if matches!(p.peek(), Some(b'>' | b'=' | b':')) || p.src[p.pos..].starts_with(b"AT") {
-            section_trailer(p, &mut trailer)?;
+            section_trailer(p, &mut description)?;
         }
         p.eat(",");
-        return Ok(bald_script_decls::Discard { specs, phdrs: trailer.phdrs });
+        return Ok(bald_script_decls::Discard { specs, phdrs: description.phdrs });
     }
     p.pos = start;
     // Header/trailer grammar still applies; discarded layout fields have no
     // allocation or late undefined-symbol effects after parsing/folding.
-    let output = p.output_section("/DISCARD/".into())?;
-    let specs = output.body.into_iter().filter_map(|item| only_input(item).transpose()).collect::<Result<_>>()?;
-    Ok(bald_script_decls::Discard { specs, phdrs: output.phdrs })
+    let description = p.output_section("/DISCARD/".into())?;
+    let inputs = description.body.into_iter().filter_map(|item| only_input(item).transpose()).collect::<Result<_>>()?;
+    Ok(bald_script_decls::Discard { specs: inputs, phdrs: description.phdrs })
 }
 /// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`, `=fill`.
 fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {

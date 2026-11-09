@@ -418,9 +418,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         }
         match if opts.lld { bald_args_elf::SortCommon::None } else { opts.sort_common } {
             bald_args_elf::SortCommon::None => {}
-            bald_args_elf::SortCommon::Ascending => commons.sort_by_key(|&(_, _, align)| align),
+            bald_args_elf::SortCommon::Ascending => {
+                commons.sort_by_key(|&(_, _, align)| align);
+                tls_commons.sort_by_key(|&(_, _, align)| align);
+            }
             bald_args_elf::SortCommon::Descending => {
                 commons.sort_by_key(|&(_, _, align)| std::cmp::Reverse(align));
+                tls_commons.sort_by_key(|&(_, _, align)| std::cmp::Reverse(align));
             }
         }
         if let Some(plan) = script_plans.iter_mut().find(|p| p.out_sec == bss) {

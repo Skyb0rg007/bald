@@ -333,8 +333,7 @@ impl Command {
             Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
         }
     }
-    /// Explicit segment tags also survive discarded section statements.
-    pub fn phdrs(&self) -> &[Name] {
+    pub fn phdrs(&self) -> &[bald_script_name::Name] {
         match self {
             Self::Output(output) => &output.phdrs,
             Self::Discard(discard) => &discard.phdrs,
@@ -357,6 +356,7 @@ fn command_bloom(cmd: &Command) -> u64 {
 pub type Classes = rustc_hash::FxHashMap<Name, bald_script_class_state::Class<InputSpec>>;
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
+    outputs: std::sync::OnceLock<rustc_hash::FxHashMap<Name, Vec<usize>>>,
     pub cli_defined: bald_script_assignments::cli::Definitions,
     pub type_observations: std::sync::OnceLock<Option<Box<rustc_hash::FxHashSet<AssignId>>>>,
     pub assignment_dependencies: std::sync::OnceLock<bool>,
@@ -380,7 +380,6 @@ pub struct Sections {
     /// Private with everything derived from it below: mutation goes through
     /// [`Self::edit_commands`], which rebuilds them all.
     commands: bald_script_assignments::commands::Commands<Command>,
-    output_index: Vec<usize>,
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
     pub inserts: Vec<Insert>,
@@ -413,6 +412,7 @@ impl Sections {
         phdrs: Vec<PhdrDecl>,
     ) -> Self {
         let mut sections = Self {
+            outputs: std::sync::OnceLock::new(),
             cli_defined: Default::default(),
             classes: None,
             type_observations: std::sync::OnceLock::new(),
@@ -425,7 +425,6 @@ impl Sections {
             common_before_default: false,
             default_bounds_provided: false,
             commands: commands.into(),
-            output_index: Vec::new(),
             check_assignment_arithmetic: false,
             spec_flags,
             inserts,
@@ -454,16 +453,12 @@ impl Sections {
         sections
     }
     fn rebuild(&mut self) {
+        self.outputs.take();
         self.assignment_dependencies.take();
         let commands = &self.commands;
         self.relro_commands = relro_command_range(commands);
         self.bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
         (self.index, self.file_sensitive, self.has_common) = spec_index(commands, self.match_source_order);
-        self.output_index.clear();
-        self.output_index.extend(commands.iter().enumerate().filter_map(|(i, command)| command.output().map(|_| i)));
-        self.output_index.sort_unstable_by(|&a, &b| {
-            commands[a].output().unwrap().name.cmp(&commands[b].output().unwrap().name).then(a.cmp(&b))
-        });
         let outputs = || commands.iter().filter_map(Command::output);
         self.has_ordering_fragments = outputs().any(|os| os.ordering_fragment);
         self.constrained = outputs().any(|os| os.only_if_write.is_some());
@@ -956,17 +951,16 @@ impl Sections {
 
     /// The surviving output description of this name.
     pub fn output(&self, name: &[u8]) -> Option<&OutputSection> {
-        let first = self.output_index.partition_point(|&i| self.commands[i].output().unwrap().name.as_bytes() < name);
-        for &i in &self.output_index[first..] {
-            let output = self.commands[i].output()?;
-            if output.name.as_bytes() != name {
-                break;
+        let outputs = self.outputs.get_or_init(|| {
+            let mut index: rustc_hash::FxHashMap<Name, Vec<usize>> = Default::default();
+            for (ci, command) in self.commands.iter().enumerate() {
+                if let Some(output) = command.output() {
+                    index.entry(output.name.clone()).or_default().push(ci);
+                }
             }
-            if !self.dropped(i) {
-                return Some(output);
-            }
-        }
-        None
+            index
+        });
+        outputs.get(name)?.iter().find_map(|&ci| self.commands[ci].output().filter(|_| !self.dropped(ci)))
     }
 
     pub fn has_keep(&self) -> bool {

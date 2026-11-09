@@ -296,18 +296,11 @@ pub fn apply_section<'link, const BE: bool>(
         let mapped = sec_dels.map_or(rela.r_offset, |section| section.remap(rela.r_offset));
         let p = (job.addr + mapped) as i64;
         let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+        let addend = if layout.lld { rela.r_addend } else { 0 };
         let form = if layout.shared {
-            TlsDescForm::Descriptor(
-                slot_of(rela.sym(), GotEntry::TlsDesc)?
-                    .wrapping_add(if layout.lld { rela.r_addend } else { 0 })
-                    .wrapping_sub(p),
-            )
+            TlsDescForm::Descriptor(slot_of(rela.sym(), GotEntry::TlsDesc)?.wrapping_add(addend).wrapping_sub(p))
         } else if layout.tls_loader_bound(obj, resolution, target) {
-            TlsDescForm::InitialExec(slot_of(rela.sym(), GotEntry::TpOff)?.wrapping_add(if layout.lld {
-                rela.r_addend
-            } else {
-                0
-            }))
+            TlsDescForm::InitialExec(slot_of(rela.sym(), GotEntry::TpOff)?.wrapping_add(addend))
         } else {
             TlsDescForm::LocalExec(tpoff(rela.sym(), rela.r_addend)?)
         };
@@ -392,7 +385,7 @@ pub fn apply_section<'link, const BE: bool>(
                     anyhow::anyhow!("{}: R_RISCV_ALIGN at {:#x} has invalid padding", obj.name, { rela.r_offset })
                 })?
             };
-            let end = sec_dels.map_or(rela.r_offset + n, |d| d.remap(rela.r_offset + n));
+            let end = sec_dels.map_or(rela.r_offset + n, |d| d.remap_boundary(rela.r_offset + n));
             if (job.addr + end) & (align - 1) != 0 {
                 bail!(
                     "{}: R_RISCV_ALIGN at {:#x} does not align after relaxation: its \
@@ -405,19 +398,7 @@ pub fn apply_section<'link, const BE: bool>(
             // relaxation kept can end inside an instruction. Write fresh
             // ones, as lld and mold do.
             if let Some(d) = sec_dels {
-                // An ALIGN may begin in an instruction already erased by
-                // TLS relaxation. Its surviving padding starts after that
-                // deletion, not at the non-monotonic interior input label.
-                let mut first = rela.r_offset;
-                if d.erased(first)
-                    && let Some(&(start, count)) =
-                        layout.deletions.ranges(job.section).iter().find(|&&(start, count)| {
-                            first >= u64::from(start) && first < u64::from(start) + u64::from(count)
-                        })
-                {
-                    first = u64::from(start) + u64::from(count);
-                }
-                let (start, end) = (d.remap(first).min(end) as usize, end as usize);
+                let (start, end) = (d.remap_boundary(rela.r_offset) as usize, end as usize);
                 if end - start < n as usize {
                     let mut at = start;
                     while at + 4 <= end {

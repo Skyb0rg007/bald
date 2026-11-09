@@ -589,6 +589,11 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                 Ifunc::Collect | Ifunc::CollectAllocated => {
                     if (A::IFUNC == Ifunc::Collect || alloc)
                         && let Some(t) = ifunc_target(cx.obj, cx.global_flags, site.gidx(), site.target())
+                        && !(alloc
+                            && !cx.common.lld
+                            && cx.common.pic
+                            && arch.absolute(class)
+                            && direct_ifunc_word(site)?)
                     {
                         out.ifunc_targets.push(t);
                         if alloc
@@ -605,6 +610,9 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                                 // the stub, including the matching data word.
                                 || cx.common.lld && cx.obj.e_machine == bald_elf_types::EM_PPC64
                                     && cx.obj.e_flags & 3 == 2 && rela.rtype() == R_PPC64_GOT_PCREL34
+                                // ELFv1 TOC references and words share one descriptor.
+                                || cx.obj.e_machine == bald_elf_types::EM_PPC64 && cx.obj.e_flags & 3 != 2
+                                    && matches!(rela.rtype(), 47..=50 | 63 | 64)
                                 // GNU's fixed x86-64 executable publishes an
                                 // actually called IFUNC at its canonical PLT.
                                 || !cx.common.lld
@@ -642,6 +650,25 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
         index += 1 + consumed;
     }
     Ok(())
+}
+
+/// GNU resolves a PIC data word directly, without an unused canonical stub.
+/// Only actual IFUNC words reach this helper; ordinary scans pay no byte read.
+#[cold]
+fn direct_ifunc_word(site: Site<'_>) -> Result<bool> {
+    use bald_elf_types::{EM_386, EM_ARM, EM_RISCV, EM_X86_64};
+    if site.rela.r_addend != 0 {
+        return Ok(false);
+    }
+    Ok(match site.cx.obj.e_machine {
+        EM_X86_64 | EM_RISCV => true,
+        EM_386 | EM_ARM => {
+            let bytes = site.section_bytes()?;
+            let offset = usize::try_from(site.rela.r_offset).unwrap_or(usize::MAX);
+            offset.checked_add(4).and_then(|end| bytes.get(offset..end)) == Some(&[0; 4])
+        }
+        _ => false,
+    })
 }
 
 /// A relocation a relaxed sequence consumed (the `__tls_get_addr` call an

@@ -102,6 +102,7 @@ pub fn plt_address(
     let global = *resolution.file_globals[job.section.file().index()].get(index)?;
     Some(layout.dynamic.as_ref()?.plt_addr(layout.outsecs, global)? as i64)
 }
+/// A validated i386 TLS call and its executable or shared-IE rewrite.
 #[cold]
 pub fn i386_relaxed_tls(
     obj: &ObjectFile<'_>,

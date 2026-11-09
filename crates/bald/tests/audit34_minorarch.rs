@@ -563,3 +563,48 @@ fn a34_minorarch_08_gnu_loongarch_call_of_undefined_weak_jumps_to_zero() {
         "GNU ld 2.44: jirl $ra,$zero,0; jr $zero; pcaddu18i $ra,0; jirl $ra,$zero,0; pcaddu18i $t0,0; jr $zero"
     );
 }
+
+/// GNU's narrow-first rule is link-wide, including dense slot indices.
+#[test]
+fn m68k_narrow_got_widths_reorder_dense_slots_across_inputs() {
+    let case = Case::new();
+    let count = 8300u32;
+    let names: Vec<String> = (0..count).map(|i| format!("wide{i}")).collect();
+    let mut symbols = vec![("wide", GLOBAL_FUNC, 1, 0)];
+    symbols.extend(names.iter().enumerate().map(|(i, n)| (n.as_str(), GLOBAL_OBJECT, 2, i as u32 * 4)));
+    symbols.extend([("z8", GLOBAL_OBJECT, 2, count * 4), ("z16", GLOBAL_OBJECT, 2, count * 4 + 4)]);
+    let relocs: Vec<_> = (0..count).map(|i| (1, i * 4, i + 2, R_68K_GOT32O, 0)).collect();
+    let wide = elf32_object(
+        true,
+        EM_68K,
+        &[
+            (".text", SHT_PROGBITS, SHF_AX, vec![0; count as usize * 4]),
+            (".data", SHT_PROGBITS, SHF_WA, vec![0; count as usize * 4 + 8]),
+        ],
+        &symbols,
+        &relocs,
+    );
+    std::fs::write(case.path("wide.o"), wide).unwrap();
+    let narrow = elf32_object(
+        true,
+        EM_68K,
+        &[(".text", SHT_PROGBITS, SHF_AX, vec![0, 0, 0, 0, 0x4e, 0x75])],
+        &[("narrow", GLOBAL_FUNC, 1, 0), ("z8", GLOBAL_OBJECT, 0, 0), ("z16", GLOBAL_OBJECT, 0, 0)],
+        &[(1, 0, 2, R_68K_GOT8O, 0), (1, 2, 3, 11, 0)],
+    );
+    std::fs::write(case.path("narrow.o"), narrow).unwrap();
+    for flavor in ["ld", "ld.lld"] {
+        case.link(flavor, &["-m", "m68kelf", "-shared", "wide.o", "narrow.o", "-o", "widths.so"]);
+        let records = case.readelf(&["-rW"], "widths.so");
+        let slot = |name| {
+            records
+                .lines()
+                .find_map(|line| {
+                    let fields: Vec<_> = line.split_whitespace().collect();
+                    (fields.get(4).copied() == Some(name)).then(|| u64::from_str_radix(fields[0], 16).unwrap())
+                })
+                .unwrap()
+        };
+        assert!(slot("z8") < slot("z16") && slot("z16") < slot("wide0"), "{flavor}: {records}");
+    }
+}

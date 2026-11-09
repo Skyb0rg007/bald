@@ -526,6 +526,8 @@ pub struct Resolution<'link> {
     pub original_script_defs: FxHashMap<GlobalId, Definition>,
     /// LLD retains discarded DSO sizes for SIZE relocations after weak addresses settle to zero.
     pub discarded_dynamic_sizes: FxHashMap<GlobalId, u64>,
+    /// LLD archive exclusion localizes symbols without changing their ELF visibility.
+    pub excluded_visibility: Option<Box<Vec<(GlobalId, u8)>>>,
     pub undefined_assigned: Vec<GlobalId>,
     /// Explicit output section identities for exported script assignments. Absent on ordinary links.
     pub script_sections: Option<Box<FxHashMap<GlobalId, u32>>>,

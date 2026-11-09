@@ -76,6 +76,21 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     };
     let definition = global.map(|global| resolution.globals[global.index()].def);
     let undef_weak = global.is_some_and(|g| resolution.globals[g.index()].is_unbound_weak());
+    // GNU turns LARL of a locally bound undefined weak into an absolute
+    // zero load, including in DSOs where a PC-relative zero would load B.
+    if !layout.lld
+        && !interposable
+        && undef_weak
+        && symbol == 0
+        && rtype == bald_elf_s390x::R_390_PC32DBL
+        && let Some(start) = offset.checked_sub(2)
+        && let Some(insn) = dst.get_mut(start..start + 6)
+        && insn[0] == 0xc0
+        && insn[1] & 15 == 0
+    {
+        insn.copy_from_slice(&[0xe3, insn[1] & 0xf0, 0, 0, 0, 0x71]);
+        return Ok(());
+    }
     // Every PLT form names L, including literals outside executable input.
     // Weak imports keep S == 0 even when the scan allocated a callable L.
     let mut s = symbol;

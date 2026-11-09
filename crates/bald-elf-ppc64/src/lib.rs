@@ -330,6 +330,13 @@ pub const TP_OFFSET: u64 = 0x7000;
 /// The DTP bias: `__tls_get_addr` returns 0x8000 past the block's start for
 /// an in-module offset of zero.
 pub const DTP_OFFSET: u64 = 0x8000;
+/// Absolute fields narrower than a pointer, including address-building halves.
+#[inline]
+pub fn absolute_field(kind: u32) -> bool {
+    matches!(kind, R_PPC64_ADDR32 | R_PPC64_ADDR16..=R_PPC64_ADDR16_HA
+        | R_PPC64_ADDR16_HIGHER..=R_PPC64_ADDR16_HIGHESTA
+        | R_PPC64_ADDR16_HIGH | R_PPC64_ADDR16_HIGHA | R_PPC64_ADDR16_DS | R_PPC64_ADDR16_LO_DS)
+}
 /// The TOC pointer (`.TOC.`, what r2 holds) is `.got` + 0x8000, so a 16-bit
 /// signed displacement from r2 reaches the first 64 KiB of the TOC.
 pub const TOC_BIAS: u64 = 0x8000;

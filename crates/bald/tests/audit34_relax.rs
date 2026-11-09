@@ -104,15 +104,22 @@ fn a34_relax_01_align_padding_under_subalign() {
     let mut failures = Vec::new();
     for arch in ["rv", "la"] {
         for personality in ["ld", "ld.lld"] {
-            let out = format!("{arch}-{personality}");
-            let result = link(&dir, personality, &["-T", &format!("{arch}.ld"), &format!("{arch}.o"), "-o", &out]);
-            if !result.status.success() {
-                failures.push(format!("{out}: {}", String::from_utf8_lossy(&result.stderr).trim()));
-                continue;
-            }
-            let g = symbol(&dir.join(&out), "g");
-            if g % 16 != 0 {
-                failures.push(format!("{out}: g at {g:#x} is not 16-byte aligned"));
+            for no_relax in [false, true] {
+                let out = format!("{arch}-{personality}-{no_relax}");
+                let mut args =
+                    vec!["-T".to_owned(), format!("{arch}.ld"), format!("{arch}.o"), "-o".to_owned(), out.clone()];
+                if no_relax {
+                    args.push("--no-relax".to_owned());
+                }
+                let result = link(&dir, personality, &args.iter().map(String::as_str).collect::<Vec<_>>());
+                if !result.status.success() {
+                    failures.push(format!("{out}: {}", String::from_utf8_lossy(&result.stderr).trim()));
+                    continue;
+                }
+                let g = symbol(&dir.join(&out), "g");
+                if g % 16 != 0 {
+                    failures.push(format!("{out}: g at {g:#x} is not 16-byte aligned"));
+                }
             }
         }
     }

@@ -6,6 +6,7 @@ fn only_completed_metadata_verifies_original_ir_names_without_allocating_empty_f
     let mut objects = Objects::default();
     assert!(objects.ir().is_none());
     objects.metadata = Some(Box::new(Metadata {
+        insertion_symbols: Vec::new(),
         ir: None,
         reads: None,
         library_rescan: Some(1),

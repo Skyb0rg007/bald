@@ -602,8 +602,8 @@ pub fn precompute<'link>(
                             };
                             let (lo, hi) = (below(&mut cursor, record.offset()), below(&mut cursor, record.end()));
                             if record.is_cie() {
-                                // Every personality follows its live FDE in GNU mode.
-                                // GNU follows live FDEs; LLD additionally roots direct CIE references.
+                                // GNU follows personalities only from live FDEs;
+                                // LLD additionally roots direct CIE references.
                                 for r in &relas.slice(lo..hi) {
                                     let sym = r.sym() as usize;
                                     if sym >= obj.symbols.len() {

@@ -12,7 +12,6 @@ use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::{GlobalPrep, missing_section};
 use bald_layout_assign_symbols::{PrefetchStage, discarded_special, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
-use bald_layout_symbol_range::array_fallback;
 use bald_layout_types::CopyRelocation;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_defsym::check_undefined_alias_target;
@@ -114,7 +113,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         Self {
             inactive_provides: (!policy.lld).then(|| bald_resolve_defsym::provides::inactive(resolution)).flatten(),
             script_thumb: (!policy.lld && prep.arch.is_arm() && !resolution.script_symbols.is_empty())
-                .then(|| Box::new(thumb_aliases(files, resolution))),
+                .then(|| Box::new(bald_layout_symbol_range::thumb_aliases(files, resolution))),
             headers: policy.headers,
             script_metadata: policy.script_metadata,
             rejected: policy.rejected,
@@ -329,35 +328,22 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         })
     }
     fn bounds(&self, name: &[u8], load: bool) -> (u64, u64) {
-        self.symbols
-            .by_name
-            .get(name)
-            .map(|section| {
-                let section = &self.layout.sections.outsecs[*section];
-                if load {
-                    (section.lma.get(), (section.lma + section.size).get())
-                } else {
-                    (section.addr, section.addr + section.size)
-                }
-            })
-            .unwrap_or_else(|| {
-                if self.gnu_arrays && name == b".ARM.exidx" {
-                    (self.prep.empty_statement_dots[1], self.prep.empty_statement_dots[1])
-                } else {
-                    (0, 0)
-                }
-            })
+        bald_layout_symbol_range::section_bounds(
+            &self.layout.sections.outsecs,
+            &self.symbols.by_name,
+            name,
+            load,
+            self.gnu_arrays.then_some(self.prep.empty_statement_dots[1]),
+        )
     }
     fn init_array_bounds(&self, name: &[u8]) -> (u64, u64) {
-        match self.symbols.by_name.get(name) {
-            Some(_) => self.bounds(name, false),
-            None if self.gnu_arrays => {
-                let sections = &self.layout.sections.outsecs;
-                let value = array_fallback(name, sections, self.prep.image_end, self.prep.empty_statement_dots[0]);
-                (value, value)
-            }
-            None => (self.layout.image.base, self.layout.image.base),
-        }
+        bald_layout_symbol_range::array_bounds(
+            &self.layout.sections.outsecs,
+            &self.symbols.by_name,
+            name,
+            self.layout.image.base,
+            self.gnu_arrays.then_some((self.prep.image_end, self.prep.empty_statement_dots[0])),
+        )
     }
     pub fn script_ifunc_resolver(&self, name: &[u8]) -> Option<u64> {
         (!self.lld
@@ -386,6 +372,17 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         bald_layout_symbol_range::section_of_value(&self.by_addr, value)
     }
     fn script_symbol_shndx(&self, name: &[u8], value: u64) -> (u16, u32) {
+        if self.lld
+            && !self.symbols.script_syms.contains_key(name)
+            && let Some(index) = bald_layout_symbol_range::lld_end_section(
+                name,
+                &self.layout.sections.outsecs,
+                &self.layout.sections.order,
+                &self.prep.sec_shndx,
+            )
+        {
+            return symbol_section(index);
+        }
         let by_value = || {
             self.prep
                 .empty_bound_section(name, value)
@@ -399,6 +396,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         self.prep.gnu_end,
                         !self.symbols.script_syms.contains_key(name),
                     ))
+                })
+                .or_else(|| {
+                    // With only COMMON/BSS storage, the byte before _edata
+                    // lies in a page gap; GNU attributes the boundary to BSS.
+                    if !self.lld && matches!(name, b"_edata" | b"edata") && !self.symbols.script_syms.contains_key(name)
+                    {
+                        self.section_of_value(value)
+                    } else {
+                        None
+                    }
                 })
                 .map_or((SHN_ABS, 0), symbol_section)
         };
@@ -613,10 +620,25 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     return self.resolve_general(global_index, global);
                 }
                 global.value = SymbolValue::ZERO;
+                // TLS-use bits record ordinary declarations too; a pure -u
+                // root has neither that input provenance nor a lost copy.
                 if (!self.lld
-                    && global.strong_ref.is_some()
-                    && global.strong_ref != Some(StrongReference::Forced)
-                    && self.relocation_needed.get(global_index) != Some(&true))
+                    && !self.shared
+                    && global.strong_ref.is_none()
+                    && self
+                        .layout
+                        .synthetic
+                        .dyn_info
+                        .as_ref()
+                        .is_none_or(|info| info.layout.dt_flags_1 & bald_elf_types::DF_1_PIE == 0)
+                    && !self.prep.emit_relocs)
+                    || (!self.lld
+                        && global.strong_ref.is_some()
+                        && (global.strong_ref != Some(StrongReference::Forced)
+                            || self.layout.synthetic.dyn_info.is_none()
+                                && (global.tls != 0 || global.lost_copy != LostCopy::None))
+                        && !self.prep.emit_relocs
+                        && self.relocation_needed.get(global_index) != Some(&true))
                     || self.unused_discarded_copy(global_index, global)
                 {
                     return Ok(None);
@@ -666,7 +688,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     return Ok(None);
                 }
                 global.value = SymbolValue::ZERO;
-                let (mut copied, mut canonical, mut sym_type, mut size, mut other) = (false, false, sym_type, size, 0);
+                let (mut copied, mut canonical, mut sym_type, mut size) = (false, false, sym_type, size);
+                let mut st_other = 0;
                 let mut listed = true;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize_unchecked(global_index);
@@ -699,7 +722,10 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     if !dynamic.metadata.dynsym_undef_overrides.is_empty()
                         && let Some(&(t, s)) = dynamic.metadata.dynsym_undef_overrides.get(&global_id)
                     {
-                        (sym_type, size, other) = (t as u8, s, (t >> 8) as u8);
+                        (sym_type, size) = (t as u8, s);
+                        if matches!(self.prep.arch, Arch::Ppc64 | Arch::Ppc64Be) {
+                            st_other = (t >> 8) as u8 & 0xe0;
+                        }
                     }
                 }
                 (self.prep.emit_symtab && listed).then(|| {
@@ -724,7 +750,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 STB_GLOBAL
                             } << 4)
                                 | sym_type,
-                            st_other: other,
+                            st_other,
                             st_shndx,
                             st_value,
                             st_size,
@@ -946,50 +972,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         self.resolve_general(global_index, global)
             .map(|record| record.map(|record| FastGlobalOut { symbol: record.symbol, name: record.name }))
     }
-}
-// Script values stay instruction addresses; function-metadata aliases alone publish the interworking bit.
-fn thumb_aliases(files: &[FileRef], resolution: &Resolution<'_>) -> FxHashSet<GlobalId> {
-    let aliases: FxHashMap<_, _> = resolution
-        .script_symbols
-        .iter()
-        .filter(|symbol| symbol.sym_type == STT_FUNC)
-        .filter_map(|symbol| symbol.alias.map(|target| (symbol.global, target)))
-        .collect();
-    let mut state = FxHashMap::default();
-    let mut path = Vec::new();
-    for &start in aliases.keys() {
-        let mut current = start;
-        let thumb = loop {
-            match state.get(&current) {
-                Some(3) => break true,
-                Some(_) => break false,
-                None => {}
-            }
-            if let Some(&target) = aliases.get(&current) {
-                state.insert(current, 1u8);
-                path.push(current);
-                current = target;
-            } else {
-                break match resolution.globals[current.index()].def {
-                    Definition::Section(origin) => {
-                        let symbol = &files[origin.file.index()].symbols[origin.sym.index()];
-                        symbol.sym_type() == STT_FUNC && symbol.st_value & 1 != 0
-                    }
-                    Definition::Absolute { value, sym_type, .. } => sym_type == STT_FUNC && value & 1 != 0,
-                    Definition::LinkerDefined
-                    | Definition::Common { .. }
-                    | Definition::DiscardedCommon { .. }
-                    | Definition::Dynamic { .. }
-                    | Definition::WeakUndef
-                    | Definition::DeferredUndef => false,
-                };
-            }
-        };
-        for global in path.drain(..) {
-            state.insert(global, if thumb { 3 } else { 2 });
-        }
-    }
-    state.into_iter().filter_map(|(global, state)| (state == 3).then_some(global)).collect()
 }
 #[inline]
 pub fn defined_in_folded(files: &[FileRef], global: &Global, folded: &FoldedSections) -> bool {

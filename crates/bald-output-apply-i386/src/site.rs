@@ -300,6 +300,9 @@ fn library_symbol(site: &Site<'_, '_>, target: InputSymbolId) -> bool {
 fn ifunc_slot(site: &Site<'_, '_>, ifunc: GotTarget) -> Result<(u64, u64)> {
     let layout = site.layout;
     let index = layout.iplt.slots.get(&ifunc).map(|slot| slot.index());
+    if index.is_none() && site.rela.rtype() == R_386_32 {
+        return Ok((0, site.symbol as u64));
+    }
     index
         .and_then(|index| Some((index, *layout.iplt_resolvers.get(index)?)))
         .map(|(index, resolver)| (layout.igot_addr + 4 * index as u64, resolver))

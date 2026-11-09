@@ -85,8 +85,11 @@ fn collect(
         }
         Ok(Some(assigned))
     };
+    let history = |command: &Command| {
+        if sc.lld && matches!(command, Command::Discard(_)) { Ok(None) } else { assigned(command.phdrs()) }
+    };
     let mut current = if sc.lld {
-        decls.iter().position(|decl| decl.p_type == PT_LOAD).into_iter().collect()
+        decls.iter().position(|declaration| declaration.p_type == PT_LOAD).into_iter().collect()
     } else {
         sc.commands()
             .iter()
@@ -99,9 +102,8 @@ fn collect(
     // LOAD tags. Explicit script-owned sections then resume ordinary inheritance.
     if sc.default_precedes {
         for (index, command) in sc.commands().iter().enumerate() {
-            if let Command::Output(output) = command
-                && !sc.dropped(index)
-                && let Some(assigned) = assigned(&output.phdrs)?
+            if !sc.dropped(index)
+                && let Some(assigned) = history(command)?
             {
                 for index in assigned {
                     if decls[index].p_type == PT_LOAD && !current.contains(&index) {
@@ -136,8 +138,8 @@ fn collect(
             Some(command) => {
                 for c in read.min(command)..=command {
                     if let Some(command) = sc.commands().get(c)
-                        && (!sc.lld || !sc.dropped(c))
-                        && let Some(segments) = assigned(command.phdrs())?
+                        && !sc.dropped(c)
+                        && let Some(segments) = history(command)?
                     {
                         current = segments;
                     }
@@ -149,8 +151,9 @@ fn collect(
                     && let Some(anchor) = anchors.get(si).and_then(|&anchor| usize::try_from(anchor).ok())
                 {
                     for command in read..=anchor.min(sc.commands().len().saturating_sub(1)) {
-                        if let Some(statement) = sc.commands().get(command)
-                            && let Some(segments) = assigned(statement.phdrs())?
+                        if let Some(description) = sc.commands().get(command)
+                            && !sc.dropped(command)
+                            && let Some(segments) = history(description)?
                         {
                             current = segments;
                         }
@@ -187,9 +190,8 @@ fn collect(
     Ok(members)
 }
 
-/// GNU groups orphan notes with the adjacent NOTE outputs. An orphan starts
-/// no new membership boundary: later sections still inherit the preceding
-/// script statement's tags until another explicit list replaces them.
+/// GNU groups orphan notes with adjacent NOTE outputs without clearing the
+/// inherited assignments of following ordinary sections.
 fn note_orphans(sc: &Sections, outputs: &[OutputSection], order: &[OutputSectionId], members: &mut [Vec<usize>]) {
     use bald_elf_types::{PT_NOTE, SHT_NOTE};
     if sc.lld

@@ -25,6 +25,7 @@ impl Rng {
 /// A member's symbol kinds by symbol number.
 type Member = Vec<(u8, usize)>;
 type ReportCause = (usize, Option<usize>);
+type Scenario = (Vec<Member>, Vec<(usize, bool)>);
 type Outcome = (Vec<bool>, Vec<(usize, Option<ReportCause>)>);
 
 /// Seeds name a symbol and whether an input after its provider read it.
@@ -251,4 +252,53 @@ fn common_upgrade_supplies_the_archive_map_reason_before_an_existing_root() {
     let speculative = run(&scenario, &names, 0);
     assert_eq!(serial.1, vec![(0, Some((0, None))), (1, Some((1, Some(0))))]);
     assert_eq!(serial, speculative);
+}
+
+/// Every name has one provider, and seeds repeat names from referrers on
+/// both sides of it: the references the ordered drain skips as repeats.
+fn single_provider_scenario(seed: u64, members: usize) -> (Scenario, Vec<usize>) {
+    let mut rng = Rng(seed);
+    let symbols = members * 3;
+    let out = (0..members)
+        .map(|index| {
+            let mut member: Member =
+                (0..3).map(|part| (if rng.below(3) == 0 { 1 } else { 2 }, index + part * members)).collect();
+            for _ in 0..rng.below(8) {
+                let symbol = rng.below(symbols as u64) as usize;
+                if symbol % members != index {
+                    member.push((0, symbol));
+                }
+            }
+            member.sort_unstable_by_key(|&(_, symbol)| symbol);
+            member.dedup_by_key(|&mut (_, symbol)| symbol);
+            member
+        })
+        .collect();
+    let seeds = (0..2000).map(|_| (rng.below(symbols as u64 / 8) as usize * 8, false)).collect();
+    let referrers = (0..2000).map(|_| rng.below(members as u64) as usize).collect();
+    ((out, seeds), referrers)
+}
+
+#[test]
+fn skipping_repeated_lld_references_does_not_change_selection_or_order() {
+    for seed in 0..60 {
+        let members = 200 + seed as usize * 7;
+        let names: Vec<Vec<u8>> = (0..members * 3).map(|i| format!("only_{i}").into_bytes()).collect();
+        let (scenario, mut referrers) = single_provider_scenario(seed, members);
+        if seed % 2 == 0 {
+            // As eager inputs queue them: in input order.
+            referrers.sort_unstable();
+        }
+        // Reporting causes takes every reference up; omitting them skips repeats.
+        let all = run_referrers(&scenario, &names, usize::MAX, Some(false), false, Some(&referrers));
+        let skipping = run_referrers(&scenario, &names, usize::MAX, Some(true), false, Some(&referrers));
+        assert!(all.1.len() > 10, "seed {seed} extracts too little to test");
+        assert!(all.1.len() < members, "seed {seed} extracts everything");
+        assert_eq!(all.0, skipping.0, "seed {seed}");
+        assert_eq!(
+            all.1.iter().map(|v| v.0).collect::<Vec<_>>(),
+            skipping.1.iter().map(|v| v.0).collect::<Vec<_>>(),
+            "seed {seed}"
+        );
+    }
 }

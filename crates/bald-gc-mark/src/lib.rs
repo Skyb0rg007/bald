@@ -242,8 +242,9 @@ where
         .collect();
     if lld {
         for &(file, symbol) in &pre.personalities {
-            let section = if symbol.index() < files[file.index()].first_global {
-                files[file.index()].sym_real_section(symbol.index()).map(|section| InputSectionId::new(file, section))
+            let object = &files[file.index()];
+            let section = if symbol.index() < object.first_global {
+                object.sym_real_section(symbol.index()).map(|section| InputSectionId::new(file, section))
             } else {
                 let index =
                     bald_gc_pre::dense_idx(pre.referenced[file.index()], pre.rank[file.index()], symbol.index());

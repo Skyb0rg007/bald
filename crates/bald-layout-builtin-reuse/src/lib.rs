@@ -120,7 +120,7 @@ fn restore(bytes: &[u8], i: &mut BuiltinLayout<'_, '_>) -> Option<()> {
     Some(())
 }
 pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> anyhow::Result<()> {
-    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v12"));
+    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v15"));
     if let Some((session, key)) = session.zip(key)
         && let Some(bytes) = session.probe_plan("layout", key)
         && restore(&bytes, &mut input).is_some()
@@ -233,7 +233,7 @@ pub fn positional_snapshot(
         page,
         section_start,
         (execute_only, lld, control.xosegment),
-        (false, gnu_insert, true),
+        (false, gnu_insert, true, base),
     );
     let apart = magic == bald_args_elf::Magic::Normal
         && !headerless
@@ -362,6 +362,6 @@ mod cache_version_tests {
             relro_start: &mut None,
             relro_end: &mut 0,
         };
-        assert_ne!(proof(&input, b"elf-builtin-addresses-v7"), proof(&input, b"elf-builtin-addresses-v12"));
+        assert_ne!(proof(&input, b"elf-builtin-addresses-v7"), proof(&input, b"elf-builtin-addresses-v15"));
     }
 }

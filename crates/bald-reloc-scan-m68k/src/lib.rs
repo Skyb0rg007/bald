@@ -83,7 +83,7 @@ impl RelocScan for M68k {
     #[inline(always)]
     fn scan(&mut self, (op, width): (Op, usize), s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
-        out.narrow_got |= matches!(op, Op::GotPc | Op::GotOff) && width < 4;
+        out.narrow_got |= matches!(op, Op::GotPc | Op::GotOff | Op::TlsGd | Op::TlsLdm | Op::TlsIe) && width < 4;
         match op {
             // A word-sized address: RELATIVE in a PIC image, symbolic for
             // an import, or — in a position-dependent executable's
@@ -145,44 +145,54 @@ impl RelocScan for M68k {
     }
 }
 
-/// Allocate narrow displacement slots before unrestricted addresses across all inputs.
-/// The second walk is confined to m68k; other architectures retain their scan path.
+/// Revisit only m68k inputs, after scan has identified the surviving GOT.
+/// Cache each allocated slot's narrowest reference once, then stable-bucket
+/// the finished table; wide-only links keep their existing order unchanged.
 #[cold]
-pub fn allocate_narrow(
+#[expect(clippy::wildcard_enum_match_arm, reason = "only GOT operations constrain slot ordering")]
+pub fn arrange_got(
     files: &[bald_input_types::FileRef<'_>],
-    placements: &[&mut [Placement]],
     resolution: &bald_resolve_types::Resolution<'_>,
     got: &mut bald_got_types::GotTable,
+    live: impl Fn(usize, usize) -> bool,
 ) -> Result<()> {
-    let mut narrow = Vec::new();
-    for (fi, object) in files.iter().enumerate() {
-        for (si, section) in object.sections.iter().enumerate() {
-            if section.sh_flags & bald_elf_types::SHF_ALLOC == 0
-                || placements[fi][si].out_sec.output_section().is_none()
-            {
+    use bald_got_types::GotTarget;
+    let mut widths = rustc_hash::FxHashMap::<GotEntry, u8>::default();
+    for (file, object) in files.iter().enumerate() {
+        for section in 0..object.sections.len() {
+            if !live(file, section) {
                 continue;
             }
-            for rela in object.relas_for(si)? {
-                let Some((Op::GotOff | Op::GotPc, width @ (1 | 2))) = classify(rela.rtype()) else { continue };
-                let sym = rela.sym() as usize;
-                if object.sym_name(&object.symbols[sym]) == GOT_SYMBOL {
-                    continue;
-                }
-                let target = if sym >= object.first_global {
-                    bald_got_types::GotTarget::Global(resolution.file_globals[fi][sym - object.first_global])
-                } else {
-                    bald_got_types::GotTarget::Local(
-                        FileId::from_usize_unchecked(fi),
-                        bald_input_types::SymbolId::from_u32(rela.sym()),
+            for relocation in object.relas_for(section)? {
+                let Some((op, width @ (1 | 2))) = classify(relocation.rtype()) else { continue };
+                let symbol = relocation.sym() as usize;
+                let target = if symbol < object.first_global {
+                    GotTarget::Local(
+                        FileId::from_usize_unchecked(file),
+                        bald_input_types::SymbolId::from_u32(relocation.sym()),
                     )
+                } else {
+                    GotTarget::Global(resolution.file_globals[file][symbol - object.first_global])
                 };
-                narrow.push((width, GotEntry::Addr(target)));
+                let entry = match op {
+                    Op::GotPc if object.sym_name(&object.symbols[symbol]) == GOT_SYMBOL => continue,
+                    Op::GotPc | Op::GotOff => GotEntry::Addr(target),
+                    Op::TlsGd => GotEntry::TlsIndex(target),
+                    Op::TlsLdm => GotEntry::TlsLdIndex,
+                    Op::TlsIe => GotEntry::TpOff(target),
+                    _ => continue,
+                };
+                if got.get(&entry).is_some() {
+                    widths
+                        .entry(entry)
+                        .and_modify(|current| *current = (*current).min(width as u8))
+                        .or_insert(width as u8);
+                }
             }
         }
     }
-    narrow.sort_by_key(|(width, _)| *width);
-    for (_, key) in narrow {
-        got.add(key);
+    if !widths.is_empty() {
+        got.arrange_m68k(|entry| widths.get(&entry).copied().unwrap_or(4));
     }
     Ok(())
 }

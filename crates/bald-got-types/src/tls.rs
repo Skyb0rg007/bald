@@ -35,43 +35,9 @@ impl GotTable {
     }
 }
 
-impl GotTable {
-    /// Separate GNU lazy descriptors from protected ordinary GOT storage.
-    #[cold]
-    pub fn separate_tlsdesc(&mut self, enabled: bool) {
-        if !enabled {
-            return;
-        }
-        let entries = std::mem::take(&mut self.entries);
-        self.entries.reserve(entries.len());
-        self.offsets.clear();
-        if let Some(slots) = &mut self.global_addr {
-            slots.values_mut().fill(crate::NO_ADDRESS);
-        }
-        self.size = 0;
-        self.tlsdesc_count = 0;
-        for &(entry, _) in &entries {
-            if !matches!(entry, GotEntry::TlsDesc(_)) {
-                self.add(entry);
-            }
-        }
-        let ordinary_size = self.size;
-        for &(entry, _) in &entries {
-            if matches!(entry, GotEntry::TlsDesc(_)) {
-                self.add(entry);
-            }
-        }
-        self.size = ordinary_size + self.word;
-    }
-    /// Once addresses are final, descriptor lookups use their .got.plt slots.
-    #[cold]
-    pub fn relocate_tlsdesc(&mut self, delta: u64) {
-        let start = self.size - self.word;
-        for (entry, offset) in &mut self.entries {
-            if matches!(entry, GotEntry::TlsDesc(_)) {
-                *offset = delta.wrapping_add(*offset - start);
-                *self.offsets.get_mut(entry).expect("interned TLS descriptor") = *offset;
-            }
-        }
-    }
+/// An executable's own TLS module is 1. GNU retains a loader lookup on
+/// older targets except ARM/RISC-V, LoongArch, and fixed SH executables.
+#[inline]
+pub fn own_module_dynamic(arch: bald_elf_types::Arch, lld: bool, shared: bool, pie: bool) -> bool {
+    shared || !(lld || arch.is_riscv() || arch.is_arm() || arch.is_loongarch() || arch.is_sh4() && !pie)
 }

@@ -19,7 +19,7 @@ use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult, absolute_global,
-    absolute_pc_error, check_narrow_field, pic_error, readonly_word_import, target_is_absolute,
+    absolute_pc_error, check_narrow_field, pic_error, readonly_word_import,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -532,11 +532,22 @@ fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela, files: &[
                 },
             ));
         }
-        (
-            PIC && (absolute_global(flags)
-                || !cx.common.lld && target_is_absolute(cx.obj, cx.common.resolution, flags, Some(global), si)),
-            flags & GF_DYNAMIC != 0 || gnu_ifunc_direct(cx, rela, files),
-        )
+        let absolute = PIC
+            && (absolute_global(flags)
+                || rela.rtype() == R_RISCV_PCREL_HI20
+                    && gnu_local_direct(cx, rela.rtype())
+                    && flags & (bald_reloc_scan::GF_BASE_REL | GF_DYNAMIC | GF_UNDEFINED_WEAK) == 0
+                    && match cx.common.resolution.globals[global.index()].def {
+                        Definition::Absolute { .. } => true,
+                        Definition::Section(origin) => files[origin.file.index()].symbols[origin.sym.index()].is_abs(),
+                        Definition::Common { .. }
+                        | Definition::LinkerDefined
+                        | Definition::WeakUndef
+                        | Definition::DeferredUndef
+                        | Definition::Dynamic { .. }
+                        | Definition::DiscardedCommon { .. } => false,
+                    });
+        (absolute, flags & GF_DYNAMIC != 0 || gnu_ifunc_direct(cx, rela, files))
     } else {
         (PIC && cx.obj.symbols.get(si).is_some_and(|symbol| symbol.is_abs()), false)
     };

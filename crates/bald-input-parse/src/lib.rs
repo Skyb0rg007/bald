@@ -796,7 +796,7 @@ fn object_parse_impl<'link>(
             sec_class,
             copied_bytes,
             merge_bytes,
-            symbol_features: symbols.symbol_features,
+            symbol_features: symbols.symbol_features.with_tls_sections(scan.name_facts.has_tls()),
             has_merge_symbol: symbols.has_merge_symbol,
             may_have_link_order,
             unknown_alloc_type,

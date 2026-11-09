@@ -48,5 +48,7 @@ bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
 bald-reloc = { path = "../bald-reloc" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
 
+bald-tlsdesc = { path = "../bald-tlsdesc" }
+
 [lints]
 workspace = true
