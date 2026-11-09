@@ -43,6 +43,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
     // Fixed x86-64 words need an extra resolver record only in IFUNC images.
     // Ordinary images keep the existing early rejection without another flag lookup.
     let fixed_ifunc64 = arch == bald_elf_types::Arch::X86_64 && !iplt.keys.is_empty();
+    let fixed_ifunc_v1 = arch == bald_elf_types::Arch::Ppc64V1 && !iplt.keys.is_empty();
     let unaligned_mask = if bald_reloc::unaligned_dynamic_word(arch, lld, 1) { arch.word_size() - 1 } else { 0 };
     // The scan already collected precisely the placed, allocated abs64 sites.
     // Count both possible dynamic forms while that compact list is hot.
@@ -79,8 +80,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                     // which otherwise repeats symbol/IFUNC classification for
                     // every absolute word. PIC images also need relative words.
                     if !pic
-                        && !((arch == bald_elf_types::Arch::Ppc64V1
-                            || fixed_ifunc64 && rela.rtype() == bald_elf_types::R_X86_64_64)
+                        && !((fixed_ifunc_v1 || fixed_ifunc64 && rela.rtype() == bald_elf_types::R_X86_64_64)
                             && rela.r_addend == 0
                             && irelative_site(object, resolution, (global_flags, Some(iplt)), target).is_some())
                         && symbolic_word_gidx(
