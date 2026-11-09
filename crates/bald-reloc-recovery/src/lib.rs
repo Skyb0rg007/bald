@@ -3,7 +3,6 @@ pub mod excluded;
 pub mod filter;
 pub mod preflight;
 pub mod tls;
-pub mod weak;
 use anyhow::Result;
 use bald_dynamic::SharedObject;
 use bald_elf_types::{SHF_ALLOC, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE};

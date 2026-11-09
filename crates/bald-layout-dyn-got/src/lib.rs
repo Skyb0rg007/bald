@@ -5,9 +5,11 @@ pub mod static_ifunc;
 
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA};
 use bald_got_types::{GotEntry, GotTable, GotTarget};
+use bald_input_types::{FileRef, GlobalId};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::{IPLT_ENTRY_SIZE, IfuncSections, IpltTable};
+use bald_layout_types::{GlobalSet, IPLT_ENTRY_SIZE, IfuncSections, IpltTable};
+use bald_reloc_scan::GF_BASE_REL;
 use bald_resolve_types::Resolution;
 
 /// Which relocation table an IFUNC's `IRELATIVE` record goes in.
@@ -232,4 +234,38 @@ pub fn tls_only_empty_got(
         }
     }
     Ok(true)
+}
+
+pub fn count_got_relative_relocations(
+    files: &[FileRef],
+    glob_dat: Option<&[GlobalId]>,
+    global_flags: &[u8],
+    got: &GotTable,
+    pic: bool,
+) -> u64 {
+    if !pic {
+        return 0;
+    }
+    // Build membership once: large DSOs can have an import for every GOT slot.
+    let loader_slots = glob_dat
+        .filter(|imports| !imports.is_empty())
+        .map(|imports| GlobalSet::from_slice(imports, global_flags.len()));
+    got.entries
+        .iter()
+        .filter(|&&(entry, _)| {
+            let Some((target, _)) = got.address_entry(entry) else {
+                return false;
+            };
+            match target {
+                GotTarget::Global(gidx) => {
+                    let loader_fills_slot = loader_slots.as_ref().is_some_and(|slots| slots.contains(&gidx));
+                    !loader_fills_slot && global_flags[gidx.index()] & GF_BASE_REL != 0
+                }
+                GotTarget::Local(file, symbol) => {
+                    let symbol = &files[file.index()].symbols[symbol.index()];
+                    !symbol.is_abs() && !symbol.is_undef()
+                }
+            }
+        })
+        .count() as u64
 }

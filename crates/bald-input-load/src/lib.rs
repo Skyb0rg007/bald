@@ -329,9 +329,11 @@ impl<'a> InputContext<'a> {
         if self.lld
             && let Some(tail) = input.as_os_str().as_encoded_bytes().strip_prefix(b"=")
         {
+            // LLD concatenates a separator even when the requested path starts
+            // with one. This spelling is observable in a DSO's DT_NEEDED.
             let mut path = self.sysroot.as_deref().unwrap_or(Path::new("")).as_os_str().to_os_string();
             path.push("/");
-            // ASCII syntax splits the native encoded path at a valid boundary.
+            // SAFETY: stripping the ASCII marker preserves native encoding.
             path.push(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(tail) });
             return path.into();
         }

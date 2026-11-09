@@ -313,7 +313,7 @@ pub struct ElfLinkState {
     pub default_symver: bool,
     pub dependent_libraries: bool,
     pub gnu_unique: bool,
-    pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>, usize)>,
+    pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
     pub plugins: Vec<(String, Vec<String>)>,
     pub plugin: Option<String>,
     pub plugin_opts: Vec<String>,
@@ -453,16 +453,14 @@ impl ParseState<'_> {
 
 impl ElfLayoutState {
     pub fn set_section_start(&mut self, request: (String, u64), short: bool, lld: bool) {
+        if short && let Some(index) = [".text", ".data", ".bss"].iter().position(|&name| name == request.0) {
+            self.control.short_segment_starts[index] = Some(request.1);
+        }
         if lld && let Some(index) = [".text", ".data", ".bss"].iter().position(|&s| s == request.0) {
             if !short && self.section_start_short[index] {
                 return;
             }
             self.section_start_short[index] |= short;
-        }
-        if (short || lld)
-            && let Some(index) = [".text", ".data", ".bss"].iter().position(|&s| s == request.0)
-        {
-            self.control.named_section_segments[index] = Some(request.1);
         }
         if let Some(existing) = self.section_start.iter_mut().find(|(name, _)| *name == request.0) {
             existing.1 = request.1;

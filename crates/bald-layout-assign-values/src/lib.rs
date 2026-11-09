@@ -3,7 +3,7 @@ use bald_elf_abi::Sym;
 use bald_elf_ppc64::plt_notoc_shift;
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC,
-    STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
+    STT_GNU_IFUNC, STT_NOTYPE, STT_TLS, plain_binding,
 };
 use bald_folded_sections::FoldedSections;
 use bald_got_types::GotTarget;
@@ -149,7 +149,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             check_undefined_alias_target(self.files, resolution, index, self.lld)?;
             let sym_type = match global.def {
                 Definition::LinkerDefined => continue,
-                Definition::Common { .. } | Definition::DiscardedCommon { .. } => STT_OBJECT,
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } => global.common_type(self.lld),
                 Definition::Dynamic { sym_type, .. } => sym_type,
                 Definition::Section(r) => self.files[r.file.index()].symbols[r.sym.index()].sym_type(),
                 Definition::Absolute { .. } | Definition::WeakUndef | Definition::DeferredUndef => STT_NOTYPE,
@@ -448,6 +448,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
         }
     }
+    #[inline(always)]
     pub fn resolve_general(&self, global_index: usize, global: &mut Global<'link>) -> Result<Option<GlobalOut<'link>>> {
         let outsecs = &self.layout.sections.outsecs;
         let placements = &self.layout.sections.placements;
@@ -590,7 +591,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 None
             }
             Definition::WeakUndef => {
-                let ordinary = matches!(global.strong_ref, Some(StrongReference::File(_)));
                 if self
                     .inactive_provides
                     .as_ref()
@@ -609,12 +609,19 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     return self.resolve_general(global_index, global);
                 }
                 global.value = SymbolValue::ZERO;
-                if (!self.lld && ordinary && self.relocation_needed.get(global_index) != Some(&true))
+                if (!self.lld
+                    && global.strong_ref.is_some()
+                    && global.strong_ref != Some(StrongReference::Forced)
+                    && self.relocation_needed.get(global_index) != Some(&true))
                     || self.unused_discarded_copy(global_index, global)
                 {
                     return Ok(None);
                 }
-                let binding = if self.lld || !ordinary { global.unresolved_binding() } else { STB_WEAK };
+                let binding = if self.lld || global.strong_ref == Some(StrongReference::Forced) {
+                    global.unresolved_binding()
+                } else {
+                    STB_WEAK
+                };
                 let symbol_type =
                     if global.lost_copy == LostCopy::None { STT_NOTYPE } else { global.unresolved_type() };
                 self.prep.emit_symtab.then_some(GlobalOut {
@@ -982,19 +989,10 @@ fn thumb_aliases(files: &[FileRef], resolution: &Resolution<'_>) -> FxHashSet<Gl
     }
     state.into_iter().filter_map(|(global, state)| (state == 3).then_some(global)).collect()
 }
-fn defining_section(files: &[FileRef], global: &Global) -> Option<InputSectionId> {
-    let Definition::Section(origin) = global.def else {
-        return None;
-    };
-    let object = &files[origin.file.index()];
-    let section = object.sym_real_section(origin.sym.index())?;
-    Some(InputSectionId::new(origin.file, section))
-}
 #[inline]
 pub fn defined_in_folded(files: &[FileRef], global: &Global, folded: &FoldedSections) -> bool {
-    defining_section(files, global).is_some_and(|section| folded.contains(&section))
-}
-#[inline]
-pub fn is_local_record(symbol: &Sym, name: &[u8], localize_hidden: bool) -> bool {
-    bald_layout_symbol_range::is_local_record(symbol, name, localize_hidden)
+    let Definition::Section(origin) = global.def else { return false };
+    files[origin.file.index()]
+        .sym_real_section(origin.sym.index())
+        .is_some_and(|section| folded.contains(&InputSectionId::new(origin.file, section)))
 }

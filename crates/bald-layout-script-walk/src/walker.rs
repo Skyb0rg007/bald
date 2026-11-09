@@ -123,11 +123,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let inputs = self.inputs;
         provide::enter(self.default_cursor.as_ref(), inputs, event, &mut self.symbols, &mut self.symbol_sections);
         let script = inputs.layout.sections;
-        if let Some(dot) = self
-            .default_cursor
-            .as_ref()
-            .and_then(|cursor| cursor.enter(event, &mut self.dot_sections, &mut self.reset_dot))
-        {
+        let cursor = self.default_cursor.as_ref();
+        if let Some(dot) = cursor.and_then(|cursor| cursor.enter(event, &mut self.dot_sections, &mut self.reset_dot)) {
             self.dot = dot;
             self.section_resume = None;
         }
@@ -190,7 +187,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if command.is_some_and(|c| matches!(&script.commands()[c], Command::Output(o) if o.addr.is_some())) {
                     self.section_resume = None;
                 }
-                if !inputs.assign_addresses && self.outsecs[index].flags & SHF_ALLOC != 0 {
+                let default_owned = inputs.default_owned_section(command, &self.outsecs[index]);
+                if (!inputs.assign_addresses || default_owned) && self.outsecs[index].flags & SHF_ALLOC != 0 {
                     self.read_placed_section(index)?;
                 } else {
                     self.place_section(index, command)?;
@@ -437,6 +435,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         self.loads.record(section, vma_region, &self.outsecs[section]);
         let plan = self.plan(section);
+        if inputs.removed_addressed_output(section, &self.outsecs[section]) {
+            self.ignored_dot = Some(before);
+        }
         self.section_resume = raw_noload.then_some(before).or(self.section_resume);
         if inputs.empty_backend_orphan(&self.outsecs[section])
             || inputs.restore_empty_cursor((section, plan), &self.outsecs[section], |id| {

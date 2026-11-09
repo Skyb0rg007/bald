@@ -205,7 +205,7 @@ fn main() {
             (0..8)
                 .map(|i| {
                     let mut g = Global::undefined(b"common");
-                    g.def = Definition::Common { size: 8, align: 8, stt_common: false };
+                    g.def = Definition::Common { size: 8, align: 8 };
                     g.tls = if i % 2 == 0 { 0 } else { TLS_COMMON };
                     g
                 })

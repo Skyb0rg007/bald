@@ -15,6 +15,7 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-assign-values = { path = "../bald-layout-assign-values" }
+bald-layout-symbol-range = { path = "../bald-layout-symbol-range" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-resolve-types = { path = "../bald-resolve-types" }

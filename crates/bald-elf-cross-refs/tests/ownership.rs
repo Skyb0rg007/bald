@@ -143,7 +143,7 @@ fn allocated_common_and_linker_bounds_have_explicit_owners() {
     let context = NameHashContext::default();
     let keys = context.keys();
     let mut resolution = resolution(keys, vec![Global::undefined(b"common"), Global::undefined(b"__stop_foo")]);
-    resolution.globals[0].def = Definition::Common { size: 8, align: 8, stt_common: false };
+    resolution.globals[0].def = Definition::Common { size: 8, align: 8 };
     resolution.globals[1].def = Definition::LinkerDefined;
     let outsecs = vec![section(b"foo", 2, 8, 16, 8, 0x500000)];
     record(
@@ -253,7 +253,7 @@ fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
             resolution.shards =
                 (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
             let obj = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, b"obj");
-            resolution.globals[obj.index()].def = Definition::Common { size: 8, align: 8, stt_common: false };
+            resolution.globals[obj.index()].def = Definition::Common { size: 8, align: 8 };
             resolution.has_common = true;
             let alias = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, b"target");
             resolution.globals[alias.index()].def = Definition::LinkerDefined;

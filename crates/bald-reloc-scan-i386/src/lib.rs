@@ -27,14 +27,15 @@ use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
 /// mis-applied GOT reference is a program that runs until it does not.
 pub fn scan_file_i386(
     context: &ScanInputs<'_>,
+    publish_weak: bool,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    scan_file(&mut I386(context.files), &context.common, file_idx, obj, placements)
+    scan_file(&mut I386(context.files, publish_weak), &context.common, file_idx, obj, placements)
 }
 
-struct I386<'a>(&'a [FileRef<'a>]);
+struct I386<'a>(&'a [FileRef<'a>], bool);
 
 /// The refusal for an `R_386_16`/`R_386_8` in PIC output, out of line so
 /// the scan loop keeps its `Site` in registers.
@@ -289,9 +290,10 @@ impl RelocScan for I386<'_> {
                 {
                     // Match x86-64: data-only words need no loader name;
                     // a direct word also settles any GOT view to zero.
-                    if s.cx.common.lld {
+                    if s.cx.common.lld || self.1 {
                         out.relaxed_imports.push(global);
-                    } else if s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0 {
+                    }
+                    if !s.cx.common.lld && s.cx.obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0 {
                         out.import(global, ImportKind::WeakCodeZero);
                     }
                 } else if s.cx.common.pic
@@ -353,12 +355,8 @@ impl RelocScan for I386<'_> {
                     && s.flags() & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_RELAXABLE)
                         != bald_reloc_scan::GF_INTERPOSABLE
                     && ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target()).is_none()
-                    && bald_elf_i386::got32_use(
-                        s.section_bytes()?,
-                        s.rela.r_offset,
-                        s.cx.common.pic && bald_reloc_scan::target_moves(s.cx.obj, s.cx.global_flags, s.gidx(), s.si()),
-                        rtype,
-                    ) != bald_elf_i386::Got32Use::Slot
+                    && bald_elf_i386::got32_use(s.section_bytes()?, s.rela.r_offset, s.cx.common.pic, rtype)
+                        != bald_elf_i386::Got32Use::Slot
                 {
                     return Ok(0);
                 }

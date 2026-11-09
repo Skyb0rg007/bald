@@ -13,7 +13,7 @@ pub fn add(osec: &mut OutputSection, flags: u64, entsize: u64, machine: u16, rel
     osec.inputs.add_ordinary();
     osec.flags |= flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);
     if lld {
-        osec.flags |= flags & 0x0ff0_0000; // LLD preserves every OS-specific input flag.
+        osec.flags |= flags & private;
     }
     if machine == bald_elf_types::EM_X86_64 && !preserve_private {
         osec.flags |= flags & 0x1000_0000;

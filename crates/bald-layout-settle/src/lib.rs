@@ -4,9 +4,11 @@
 //! until both fit. A script's ASSERTs are checked against the last.
 
 use anyhow::{Result, bail};
+mod absolute;
 mod unwind;
 use bald_elf_types::SHF_ALLOC;
 use bald_input_types::FileRef;
+use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::FragKind;
 use bald_layout_types::Layout;
 use bald_reloc_records::Relocations;
@@ -19,24 +21,23 @@ pub mod scans;
 pub struct SizeHints {
     /// `.relr.dyn`'s size, or zero to estimate it.
     pub relr: u64,
-    /// Final output-base residues used by the next dynamic relocation prepass.
-    pub relocation_bases: Vec<u8>,
     /// `.eh_frame_hdr` holds 8-byte (sdata8) pointers.
     pub wide_eh_frame_hdr: bool,
     pub auth_relr: bald_aarch64_auth_relr::Hints,
     pub eh_count: Option<usize>,
     pub plt_unwind: bald_plt_unwind_types::Hints,
+    pub absolute: Option<std::sync::Arc<[u64]>>,
 }
 
 impl SizeHints {
     /// A first pass: estimate `.relr.dyn`, narrow `.eh_frame_hdr`.
     pub const NONE: Self = Self {
         relr: 0,
-        relocation_bases: Vec::new(),
         wide_eh_frame_hdr: false,
         auth_relr: bald_aarch64_auth_relr::Hints { bytes: 0, packed: 0, fallback: false },
         eh_count: None,
         plt_unwind: bald_plt_unwind_types::Hints::NONE,
+        absolute: None,
     };
 }
 
@@ -49,11 +50,13 @@ pub fn settle<'link>(
     files: &[FileRef<'link>],
     resolution: &mut Resolution<'link>,
     mut layout: Layout<'link>,
-    (relr_enabled, word): (bool, u64),
-    mut relayout: impl FnMut(&mut Resolution<'link>, &SizeHints) -> Result<Layout<'link>>,
+    (_relr, word): (Option<OutputSectionId>, u64),
+    mut relayout: impl FnMut(&mut Resolution<'link>, SizeHints) -> Result<Layout<'link>>,
 ) -> Result<Layout<'link>> {
     let mut hints = SizeHints::NONE;
     for _ in 0..PASSES {
+        let absolute = absolute::addresses(&layout);
+        let absolute_fits = absolute == hints.absolute;
         let auth = bald_pauth_relr::plan(files, resolution, &layout)?;
         let auth_fits = if let Some(plan) = &auth {
             let state = layout.dynamic.info.as_ref().unwrap().layout.auth_relr.as_ref().unwrap();
@@ -64,10 +67,8 @@ pub fn settle<'link>(
         } else {
             true
         };
-        let bases = relocation_bases(&layout, word, relr_enabled);
-        let relr = relr_enabled.then(|| layout.dynamic.info.as_ref().and_then(|d| d.layout.relr_dyn_sec)).flatten();
-        let bases_fit = bases == hints.relocation_bases;
         let mut relr_fits = true;
+        let relr = layout.dynamic.info.as_ref().and_then(|info| info.layout.relr_dyn_sec);
         let words = match relr {
             Some(relr) => {
                 let words = bald_reloc::relr_words(files, resolution, &layout, word)?;
@@ -81,6 +82,9 @@ pub fn settle<'link>(
         };
         // Once wide, a table stays wide: the loop cannot oscillate.
         let wide = hints.wide_eh_frame_hdr || wide_eh_frame_hdr(files, &layout)?;
+        if wide && !layout.target.lld {
+            bail!(".eh_frame_hdr entry overflow");
+        }
         let count = if unwind::needed(&layout) { unwind::count(files, resolution, &layout)? } else { None };
         let eh_fits = count.is_none_or(|n| n == layout.synthetic.eh.fde_count);
         let plt_unwind = if let (Some(plan), Some(section)) = (&layout.synthetic.eh.generated, layout.synthetic.eh_sec)
@@ -103,7 +107,7 @@ pub fn settle<'link>(
         if relr_fits
             && auth_fits
             && eh_fits
-            && bases_fit
+            && absolute_fits
             && wide == hints.wide_eh_frame_hdr
             && plt_unwind == hints.plt_unwind
         {
@@ -125,8 +129,8 @@ pub fn settle<'link>(
         hints.plt_unwind = plt_unwind;
         hints.wide_eh_frame_hdr = wide;
         hints.eh_count = count;
-        hints.relocation_bases = bases;
-        layout = relayout(resolution, &hints)?;
+        hints.absolute = absolute;
+        layout = relayout(resolution, hints.clone())?;
     }
     bail!("internal error: .relr.dyn and .eh_frame_hdr sizes did not converge after {PASSES} layouts")
 }
@@ -149,21 +153,15 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
     if fits(low) && fits(high.saturating_sub(1)) {
         return Ok(false);
     }
-    let wide = || -> Result<bool> {
-        if !layout.target.lld {
-            bail!(".eh_frame_hdr entry overflow");
-        }
-        Ok(true)
-    };
     let eh = &synthetic.eh;
     let eh_addr = outsecs[eh_sec].addr + eh.base;
     if !fits(eh_addr.wrapping_sub(4)) {
-        return wide();
+        return Ok(true);
     }
     let mut current = eh.generated.as_deref();
     while let Some(plan) = current {
         if !fits(outsecs[plan.section].addr.wrapping_add(plan.code_offset)) || !fits(eh_addr + plan.fde_offset()) {
-            return wide();
+            return Ok(true);
         }
         current = plan.next.as_deref();
     }
@@ -173,7 +171,7 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
             continue;
         };
         if !fits(eh_addr + frag.out_off) {
-            return wide();
+            return Ok(true);
         }
         let (file, shndx) = (frag.section.file().index(), frag.section.section().index());
         let obj = &files[file];
@@ -201,41 +199,8 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
             });
         // An FDE whose function this cannot place is assumed out of reach.
         if !pc.is_some_and(fits) {
-            return wide();
+            return Ok(true);
         }
     }
     Ok(false)
-}
-
-/// Usually every dynamic word's output base is ABI-aligned. Keep that path
-/// allocation-free; an odd script VMA carries only its low address bits into
-/// the next prepass, including GNU per-input relocation ownership counts.
-fn relocation_bases(layout: &Layout<'_>, word: u64, relr_enabled: bool) -> Vec<u8> {
-    let unaligned = bald_reloc::unaligned_dynamic_word(layout.target.arch, layout.target.lld, 1, 1);
-    if !layout.image.pie || !unaligned && !relr_enabled {
-        return Vec::new();
-    }
-    let mask = if unaligned { word - 1 } else { 1 };
-    let sections = &layout.sections.outsecs;
-    if sections.iter().all(|section| section.addr & mask == 0) {
-        return Vec::new();
-    }
-    let mut residues = Vec::new();
-    for (file, placements) in layout.sections.placements.iter().enumerate() {
-        let sites = &layout.relocations.abs64_sites[file];
-        for (input, placement) in placements.iter().enumerate() {
-            let Some(output) = placement.out_sec.output_section() else { continue };
-            let residue = (sections[output].addr & mask) as u8;
-            if residue != 0 && sites.binary_search_by_key(&input, |site| site.section().index()).is_ok() {
-                if residues.is_empty() {
-                    residues.resize(sections.len(), 0);
-                }
-                residues[output.index()] = residue;
-            }
-        }
-    }
-    while residues.last() == Some(&0) {
-        residues.pop();
-    }
-    residues
 }

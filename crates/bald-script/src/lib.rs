@@ -776,6 +776,7 @@ mod tests {
                     as_needed: false,
                     group: 1,
                     binary: false,
+                    search_dirs: 0,
                 },
                 ScriptInput {
                     quoted: false,
@@ -784,6 +785,7 @@ mod tests {
                     as_needed: true,
                     group: 1,
                     binary: false,
+                    search_dirs: 0,
                 },
                 ScriptInput {
                     quoted: false,
@@ -792,6 +794,7 @@ mod tests {
                     as_needed: false,
                     group: 0,
                     binary: false,
+                    search_dirs: 0,
                 },
             ]
         );

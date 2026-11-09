@@ -1,0 +1,18 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/tmp/failing100-reexport-ref-pl8lwm02/root.tbd'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ _anchor ]
+reexported-libraries:
+  - targets: [ arm64-macos ]
+    libraries: [ /private/child.dylib ]
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/private/child.dylib'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ _value ]
+...

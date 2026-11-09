@@ -43,7 +43,7 @@ pub fn lookup_global<'a, 'link>(
 pub enum UnrebasedPositionalHistory {
     Demand { global: ShardGlobalId, file: FileId },
     WeakDefinition { global: ShardGlobalId, file: FileId },
-    CommonDefinition { global: ShardGlobalId, stt_common: bool },
+    CommonDefinition { global: ShardGlobalId },
 }
 
 impl UnrebasedPositionalHistory {
@@ -53,8 +53,8 @@ impl UnrebasedPositionalHistory {
             Self::WeakDefinition { global, file } => {
                 PositionalHistory::WeakDefinition { global: global.rebase(base), file }
             }
-            Self::CommonDefinition { global, stt_common } => {
-                PositionalHistory::CommonDefinition { global: global.rebase(base), copy_alignment: 0, stt_common }
+            Self::CommonDefinition { global } => {
+                PositionalHistory::CommonDefinition { global: global.rebase(base), copy_alignment: 0 }
             }
         }
     }
@@ -200,7 +200,12 @@ pub fn unique_sources<'a>(
     sources
 }
 
-/// LLD permits glibc's historical thunk name on every input machine/section.
-pub fn glibc_thunk_duplicate(current: &FileRef<'_>, symbol: usize) -> bool {
+/// LLD exempts this glibc thunk name from duplicate checks on every target.
+pub fn glibc_thunk_duplicate(
+    _files: &[FileRef<'_>],
+    _previous: bald_resolve_types::Definition,
+    current: &FileRef<'_>,
+    symbol: usize,
+) -> bool {
     current.sym_name(&current.symbols[symbol]) == b"__x86.get_pc_thunk.bx"
 }

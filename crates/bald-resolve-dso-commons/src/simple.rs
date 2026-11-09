@@ -30,7 +30,6 @@ pub fn bind(resolution: &mut Resolution<'_>, dsos: &[SharedObject<'_>], files: &
             continue;
         }
         let id = GlobalId::from_usize_unchecked(index);
-        let stt_common = matches!(global.def, Definition::Common { stt_common: true, .. });
         global.def = Definition::Dynamic {
             source: DynamicSource::provider(DsoId::from_usize_unchecked(0)),
             sym_type: if symbol.sym_type == STT_NOTYPE { STT_OBJECT } else { symbol.import_type() },
@@ -38,11 +37,7 @@ pub fn bind(resolution: &mut Resolution<'_>, dsos: &[SharedObject<'_>], files: &
             weak: false,
         };
         global.rank = RANK_UNDEF;
-        resolution.positional_history.push(PositionalHistory::CommonDefinition {
-            global: id,
-            copy_alignment: 0,
-            stt_common,
-        });
+        resolution.positional_history.push(PositionalHistory::CommonDefinition { global: id, copy_alignment: 0 });
         resolution.strong_dynamic_references.push(id);
     }
     !deferred

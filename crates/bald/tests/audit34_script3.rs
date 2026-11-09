@@ -454,6 +454,26 @@ fn gnu_positional_nocrossrefs_skip_earlier_objects() {
     assert!(!out.status.success(), "a member extracted after the script is checked");
 }
 
+/// Positional NOCROSSREFS starts when an object is actually read, including
+/// archive members selected by a later group rescan.
+#[test]
+fn gnu_positional_nocrossrefs_use_archive_extraction_frontiers() {
+    let case = Case::new();
+    case.assemble("m.o", ".text\n.globl _start\n_start: call fa\n");
+    case.assemble("a.o", ".section .ta,\"ax\"\n.globl fa\nfa: call fb\n.section .tb,\"ax\"\n.globl fb\nfb: ret\n");
+    case.tool("ar", &["rcs", "liba.a", "a.o"]);
+    case.write("nx.ld", "NOCROSSREFS(.ta .tb)\n");
+    case.link("ld", &["m.o", "liba.a", "nx.ld", "-o", "early"]);
+    let out = case.run("ld", &["--start-group", "liba.a", "nx.ld", "m.o", "--end-group", "-o", "late"]);
+    assert!(!out.status.success(), "a member extracted after the script is checked");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("NOCROSSREFS"), "{out:?}");
+    // GNU's first directive activates observation for every later group too.
+    case.write("unused.ld", "NOCROSSREFS(.unused1 .unused2)\n");
+    let out = case.run("ld", &["unused.ld", "m.o", "a.o", "nx.ld", "-o", "later-group"]);
+    assert!(!out.status.success(), "a later group checks objects observed since the first directive");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("NOCROSSREFS"), "{out:?}");
+}
+
 /// Severity: rejects-valid.
 /// Rule (ld.lld 23, ScriptParser::readTarget): `TARGET(binary)` sets the
 /// driver's `formatBinary` flag, which governs every file added afterwards,

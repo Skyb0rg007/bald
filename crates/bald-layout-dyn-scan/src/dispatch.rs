@@ -38,7 +38,7 @@ pub fn scan_file(
             obj,
             placements,
         ),
-        Arch::X86 => scan_file_i386(&context.inputs, file_idx, obj, placements),
+        Arch::X86 => scan_file_i386(&context.inputs, context.x86.publish_weak, file_idx, obj, placements),
         Arch::Sh4 | Arch::Sh4Be => scan_file_sh4(&context.inputs, context.x86.pie, file_idx, obj, placements),
         Arch::Arm | Arch::ArmBe => {
             bald_reloc_scan_arm::scan_file_arm(&context.inputs, context.x86.pie, context.arm, file_idx, obj, placements)

@@ -147,7 +147,6 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
 ) -> Result<Plan> {
     let mut current = Plan {
         lld: plan.lld,
-        observe_loads: plan.observe_loads,
         late_names: plan.late_names.clone(),
         reads: plan.reads.clone(),
         externs: plan.externs.clone(),

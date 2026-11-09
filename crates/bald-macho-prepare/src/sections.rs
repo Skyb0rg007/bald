@@ -225,5 +225,5 @@ fn section_names<'a, const ROUTED: bool>(
         }
         names => names,
     };
-    if ROUTED { routing.input(names.0, names.1) } else { routing.automatic(names.0, names.1) }
+    if ROUTED { routing.input(names.0, names.1) } else { routing.unrouted(names.0, names.1) }
 }

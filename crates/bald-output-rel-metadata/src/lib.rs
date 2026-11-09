@@ -361,14 +361,14 @@ pub fn common_symbol(
     common_type: Option<bool>,
     large: bool,
 ) -> Result<(u8, u8, SymbolSection, u64, u64)> {
-    let bald_resolve_types::Definition::Common { size, align, stt_common } = g.def else {
+    let bald_resolve_types::Definition::Common { size, align } = g.def else {
         anyhow::bail!("expected common symbol");
     };
     let tls = g.tls & bald_resolve_types::TLS_COMMON != 0;
     let section = if tls { bin.tls_common_sec } else { bin.common_sec };
     let ty = if tls {
         bald_elf_types::STT_TLS
-    } else if section.is_none() && common_type.unwrap_or(stt_common) {
+    } else if section.is_none() && common_type.unwrap_or(g.undef_type == bald_elf_types::STT_COMMON) {
         bald_elf_types::STT_COMMON
     } else {
         bald_elf_types::STT_OBJECT

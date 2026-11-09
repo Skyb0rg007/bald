@@ -98,10 +98,10 @@ pub struct LayoutControl {
     pub separate_code: Option<SeparateCode>,
     /// `-Trodata-segment=ADDR`: address of the read-only data segment.
     pub rodata_segment: Option<u64>,
-    /// Segment names introduced by -Ttext/-Tdata/-Tbss, independent of section overrides.
-    pub named_section_segments: [Option<u64>; 3],
     /// `-Tldata-segment=ADDR`: address of the x86-64 large-data segment.
     pub ldata_segment: Option<u64>,
+    /// GNU's -Ttext/-Tdata/-Tbss segment names, distinct from --section-start.
+    pub short_segment_starts: [Option<u64>; 3],
     /// Linking as ld.lld, whose defaults differ from GNU ld's (see
     /// [`LayoutControl::builtin_separate_code`]).
     pub ld_lld: bool,

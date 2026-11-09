@@ -9,8 +9,8 @@ use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_link_order::prepare;
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_records::{
-    alias_records, bulk_copy_records, filter_global_records, localize_script_records, symtab_record,
-    symtab_record_unless,
+    alias_records, bulk_copy_records, filter_global_records, localize_script_records, symtab_local, symtab_record,
+    symtab_record_unless, symtab_visibility,
 };
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::SectionOptions;
@@ -19,10 +19,7 @@ use bald_layout_assign_symbols::prep::{GlobalPrepRequest, prepare_globals};
 use bald_layout_assign_symbols::{
     collect_global_records, compact_global_records, gc_relocation_candidates, relocation_globals,
 };
-use bald_layout_assign_values::{
-    GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, defined_in_folded,
-    is_local_record as classify_local_record,
-};
+use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, defined_in_folded};
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_placement::Deletions;
@@ -33,7 +30,6 @@ use rustc_hash::FxHashSet;
 pub struct AssignOptions<'a> {
     pub noinhibit_exec: bool,
     pub no_cross_refs: bool,
-    pub localize_hidden: bool,
     pub stats: bool,
     pub sections: SectionOptions<'a>,
     pub finish: FinishOptions<'a>,
@@ -635,40 +631,53 @@ pub fn assign_addresses<'link>(
         folded,
         lazy_locals: options.lazy_local_values,
     };
-    let localize_hidden = options.sections.lld
-        || options.sections.shared
-        || options.localize_hidden && layout.synthetic.dyn_info.is_some();
-    let is_local_record = |symbol: &Sym, name: &[u8]| classify_local_record(symbol, name, localize_hidden);
     let global_order = if options.sections.lld && prep.emit_symtab { order::indices(resolution) } else { Vec::new() };
+    let local_record =
+        |symbol: &Sym, name: &[u8]| symtab_local(symbol, name, options.sections.lld, options.sections.shared);
     let ((global_syms, mut global_origins, local_globals), per_file) = rayon::join(
         || {
             if !prep.emit_symtab {
                 return (Vec::new(), Vec::new(), 0);
             }
-            match &global_records {
-                GlobalRecords::General(records) => compact_global_records(
-                    &order::records(records, &global_order),
-                    prep.record_origins,
-                    |record| is_local_record(&record.symbol, record.name),
-                    |record, is_local| {
-                        let symbol = symtab_record_unless(record.symbol, record.name, is_local, versions, || {
-                            resolution.lookup_idx(record.name).is_some_and(|id| {
-                                matches!(
-                                    resolution.globals[id.index()].def,
-                                    Definition::Absolute { .. } | Definition::LinkerDefined
-                                ) || resolution.is_defsym_alias(id)
-                            })
-                        });
-                        (symbol, record.origin)
-                    },
-                ),
-                GlobalRecords::Fast(records) => compact_global_records(
-                    &order::records(records, &global_order),
-                    false,
-                    |record| is_local_record(&record.symbol, record.name),
-                    |r, local| (symtab_record(r.symbol, r.name, local, false), None),
-                ),
+            // Specialize GNU-only symbol policies outside the record loops.
+            macro_rules! compact_records {
+                ($lld:literal) => {{
+                    let local_record =
+                        |symbol: &Sym, name: &[u8]| symtab_local(symbol, name, $lld, options.sections.shared);
+                    let visibility = |symbol, local| symtab_visibility(symbol, $lld, local);
+                    match &global_records {
+                        GlobalRecords::General(records) => compact_global_records(
+                            &order::records(records, &global_order),
+                            prep.record_origins,
+                            |record| local_record(&record.symbol, record.name),
+                            |record, is_local| {
+                                let symbol = symtab_record_unless(
+                                    visibility(record.symbol, is_local),
+                                    record.name,
+                                    is_local,
+                                    versions,
+                                    || {
+                                        resolution.lookup_idx(record.name).is_some_and(|id| {
+                                            matches!(
+                                                resolution.globals[id.index()].def,
+                                                Definition::Absolute { .. } | Definition::LinkerDefined
+                                            ) || resolution.is_defsym_alias(id)
+                                        })
+                                    },
+                                );
+                                (symbol, record.origin)
+                            },
+                        ),
+                        GlobalRecords::Fast(records) => compact_global_records(
+                            &order::records(records, &global_order),
+                            false,
+                            |record| local_record(&record.symbol, record.name),
+                            |r, local| (symtab_record(visibility(r.symbol, local), r.name, local, false), None),
+                        ),
+                    }
+                }};
             }
+            if options.sections.lld { compact_records!(true) } else { compact_records!(false) }
         },
         || build_file_symbols(&file_symbol_context),
     );
@@ -724,7 +733,7 @@ pub fn assign_addresses<'link>(
         local_chunks.push(unsafe { storage.retain_borrowed(boundary) }.as_slice());
         local_idxs.push(&[]);
     }
-    let present = |symbol: &Sym, name: &[u8]| 1 + u8::from(is_local_record(symbol, name));
+    let present = |symbol: &Sym, name: &[u8]| 1 + u8::from(local_record(symbol, name));
     let global_present: Vec<u8> = match &global_records {
         _ if emit_reloc_secs.is_empty() || !prep.emit_symtab => Vec::new(),
         GlobalRecords::General(records) => {

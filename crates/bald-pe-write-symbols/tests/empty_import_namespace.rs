@@ -91,9 +91,10 @@ fn noref_native_object_and_aux_symbols_need_no_import_table() {
 }
 
 #[test]
-fn empty_import_namespace_keeps_security_and_gc_bounds_checks() {
-    let security = plan(&object(true, false), false, true).err().unwrap();
-    assert!(security.to_string().contains("security metadata symbol index out of bounds"));
+fn empty_import_namespace_ignores_invalid_security_but_checks_gc_relocations() {
+    // Malformed security indices do not select imports. The security planner
+    // reports their warnings separately, as lld-link does.
+    assert_eq!(plan(&object(true, false), false, true).unwrap(), (0, 0, 0, 0));
     let relocation = plan(&object(false, true), true, false).err().unwrap();
     assert!(relocation.to_string().contains("relocation names symbol"));
 }

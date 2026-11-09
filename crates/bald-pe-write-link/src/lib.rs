@@ -202,7 +202,12 @@ fn link_output<'a>(
         }
         prepared.deferred_merges.push((b".fini", b".text"));
     }
-    bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
+    bald_pe_directory_merge::apply_objects(
+        &mut prepared,
+        &opts.section_layout,
+        objects,
+        if opts.stdcall.msvc { 32 } else { 16 },
+    )?;
     if gnu_default_layout {
         bald_pe_write_prepare::synthetics::order_gnu_sections(&prepared.outsecs, &mut prepared.order);
     }

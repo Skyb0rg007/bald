@@ -70,21 +70,19 @@ impl<'a> Plan<'a> {
         };
         let start = file_offset(original[0])?;
         let size = usize::try_from(original[1])?;
-        let descriptors = file
+        let directory = file
             .get(start..start.checked_add(size).context("import directory overflow")?)
-            .context("truncated import directory")?
-            .to_vec();
-        // GNU's directory extent may include lookup/name payload after its
-        // terminator. Copy only descriptors: their payload RVAs still refer
-        // to the original section and need no relocation.
-        let null = descriptors
+            .context("truncated import directory")?;
+        // GNU's directory span can include the ILT, IAT and strings. Its
+        // terminator, not the end of that span, ends the descriptor array.
+        let null = directory
             .as_chunks::<20>()
             .0
             .iter()
-            .position(|descriptor| *descriptor == [0; 20])
-            .context("auto-import directory has no null descriptor")?
-            * 20;
-        let descriptors = &descriptors[..null + 20];
+            .position(|descriptor| descriptor.iter().all(|&byte| byte == 0))
+            .context("auto-import directory has no null descriptor")?;
+        let size = (null + 1) * 20;
+        let descriptors = directory[..size].to_vec();
         let mut fixes = Vec::with_capacity(self.entries.len());
         for &(name, out, offset) in &self.entries {
             let indirect = [b"__imp_".as_slice(), name].concat();
@@ -128,21 +126,22 @@ impl<'a> Plan<'a> {
         let output = &prepared.outsecs[section.index()];
         let table_rva = output.rva + offset;
         let table_at = usize::try_from(output.file_off + offset)?;
-        let directory_size = descriptors.len() + self.entries.len() * 20;
+        let directory_size = size + self.entries.len() * 20;
         let lookup_offset =
             directory_size.checked_add(width - 1).context("auto-import directory overflow")? & !(width - 1);
-        file[table_at..table_at + null].copy_from_slice(&descriptors[..null]);
-        let added = self.entries.len() * 20;
-        file[table_at + null + added..table_at + directory_size].copy_from_slice(&descriptors[null..]);
-        // Keep the null descriptor after the new entries.
+        file[table_at..table_at + size - 20].copy_from_slice(&descriptors[..size - 20]);
+        // Reserved output can be trap-filled when readonly data joins code.
+        // Explicitly initialize the loader's null and reserved descriptor fields.
+        file[table_at + directory_size - 20..table_at + directory_size].fill(0);
         for (i, (dll, entry, site)) in fixes.into_iter().enumerate() {
-            let at = table_at + null + i * 20;
+            let at = table_at + size - 20 + i * 20;
             file[at..at + 20].fill(0);
             let ilt = table_at + lookup_offset + i * width * 2;
             let ilt_rva = table_rva + lookup_offset as u64 + i as u64 * width as u64 * 2;
             file[at..at + 4].copy_from_slice(&u32::try_from(ilt_rva)?.to_le_bytes());
             file[at + 12..at + 16].copy_from_slice(&dll);
             file[at + 16..at + 20].copy_from_slice(&u32::try_from(site)?.to_le_bytes());
+            file[ilt..ilt + width * 2].fill(0);
             file[ilt..ilt + width].copy_from_slice(&entry[..width]);
         }
         Ok([table_rva, directory_size as u64, original[2], original[3]])

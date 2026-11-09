@@ -76,8 +76,14 @@ impl<'a> Selection<'a> {
         if self.anti.is_empty() {
             return;
         }
-        self.names.retain(|_, target| !self.anti.contains_key(target) || resolved(target));
-        self.ordered.retain(|(name, _)| self.names.contains_key(name));
+        for (&name, target) in &mut self.names {
+            if self.anti.contains_key(*target) && !resolved(target) {
+                *target = name;
+            }
+        }
+        for (name, target) in &mut self.ordered {
+            *target = self.names[*name];
+        }
     }
     /// Replay one object's aliases with the same import ownership as GC.
     pub fn add_object<const ORDERED: bool>(

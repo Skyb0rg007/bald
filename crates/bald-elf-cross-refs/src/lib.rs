@@ -7,8 +7,6 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_resolve_types::{CrossRefOwners, CrossRefTarget, Definition, Resolution, SCRIPT_ABSOLUTE};
 
-pub type Groups<'a> = (&'a [(bool, Vec<Vec<u8>>, usize)], &'a [usize]);
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BoundPolicy {
     Final,
@@ -37,18 +35,32 @@ pub fn check<'link>(
     placements: &[&'link mut [Placement]],
     outsecs: &[OutputSection],
     base: u64,
-    (groups, positions): Groups<'_>,
+    groups: &[(bool, Vec<Vec<u8>>)],
     bounds: BoundPolicy,
 ) -> Result<()> {
+    check_after(files, resolution, placements, outsecs, base, groups, bounds, None)
+}
+
+#[expect(clippy::too_many_arguments)]
+pub fn check_after<'link>(
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    placements: &[&'link mut [Placement]],
+    outsecs: &[OutputSection],
+    base: u64,
+    groups: &[(bool, Vec<Vec<u8>>)],
+    bounds: BoundPolicy,
+    from: Option<(usize, &[usize])>,
+) -> Result<()> {
     let outsec_name = |id: OutputSectionId| outsecs[id].name.as_ref();
-    for (to_only, sections, minimum) in groups {
+    for (to_only, sections) in groups {
         // Output section indices in this group, by their position in it.
         let member = |osec: OutputSectionId| -> Option<usize> {
             let name = outsec_name(osec);
             sections.iter().position(|s| s.as_slice() == name)
         };
         for (fi, obj) in files.iter().enumerate() {
-            if *minimum != 0 && positions.get(fi).is_none_or(|position| position < minimum) {
+            if from.is_some_and(|(start, positions)| positions.get(fi).is_some_and(|position| *position < start)) {
                 continue;
             }
             let file_globals = &resolution.file_globals[fi];
@@ -249,7 +261,8 @@ pub struct PartialPolicy<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub lld: bool,
     pub page: u64,
-    pub groups: Groups<'a>,
+    pub groups: &'a [(bool, Vec<Vec<u8>>)],
+    pub from: Option<(usize, &'a [usize])>,
 }
 
 pub fn partial<'link>(
@@ -259,7 +272,7 @@ pub fn partial<'link>(
     symbols: Option<bald_layout_script_state::ScriptSymbols<'_>>,
     policy: PartialPolicy<'_>,
 ) -> Result<()> {
-    if policy.groups.0.is_empty() {
+    if policy.groups.is_empty() {
         return Ok(());
     }
     record(
@@ -279,5 +292,14 @@ pub fn partial<'link>(
             dynamic: None,
         },
     )?;
-    check(files, resolution, &bin.placements, &bin.outsecs.secs, 0, policy.groups, BoundPolicy::Deferred)
+    check_after(
+        files,
+        resolution,
+        &bin.placements,
+        &bin.outsecs.secs,
+        0,
+        policy.groups,
+        BoundPolicy::Deferred,
+        policy.from,
+    )
 }

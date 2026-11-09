@@ -145,12 +145,12 @@ fn check_subalign(count: u64) {
                 let stable = sym_addr(&image, "stable");
                 let target = sym_addr(&image, "target");
                 let mut expected = vec![stable];
-                if alignment == 8 {
+                if alignment >= 2 {
                     expected.extend((0..count).map(|index| pointer + index * 8));
                 }
                 expected.sort_unstable();
                 assert_eq!(relr_places(&image), expected);
-                assert_eq!(word(&image, pointer), if deferred && alignment < 8 { 0 } else { target });
+                assert_eq!(word(&image, pointer), if deferred && alignment < 2 { 0 } else { target });
                 assert_eq!(word(&image, stable), target);
                 assert_eq!(run(&image).status.code(), Some(0), "align={alignment}, deferred={deferred}");
             }

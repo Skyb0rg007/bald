@@ -76,7 +76,7 @@ pub fn materialize<'a>(
         let (mut size, mut alignment) = (0u64, 1u64);
         for &id in &ids {
             let global = &mut resolution.globals[id.index()];
-            let Definition::Common { size: extent, align, .. } = global.def else { unreachable!() };
+            let Definition::Common { size: extent, align } = global.def else { unreachable!() };
             let align = align.max(1);
             size = size
                 .checked_add(align - 1)

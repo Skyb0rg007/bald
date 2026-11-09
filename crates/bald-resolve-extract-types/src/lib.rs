@@ -281,6 +281,7 @@ pub struct Roots<'a> {
     pub wrap: &'a [String],
     pub lto: LtoObjects<'a>,
     pub ld_lld: bool,
+    pub record_load_order: bool,
     pub keep_commons: bool,
     pub skip_backward: bool,
     pub skip_backward_from_dsos: bool,

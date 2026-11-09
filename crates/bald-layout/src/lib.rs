@@ -148,7 +148,7 @@ fn compute_untyped<'link>(
         && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps)
     {
         let (b, o, d) = (&plan.build_inputs, &plan.build_options, Deletions::default);
-        let mut prepared = prepare(diagnostics, cache, b, o, resolution, &d(), pre, &Hints::NONE)?;
+        let mut prepared = prepare(diagnostics, cache, b, o, resolution, &d(), pre, Hints::NONE)?;
         let relr = (prepared.shape.dyn_info.as_ref()).and_then(|d| d.layout.relr_dyn_sec);
         let finish_with = |prepared, strip, res: &mut Resolution<'link>| {
             finish(diagnostics, cache, b, assign_options(&plan, strip), res, prepared, None, d())
@@ -165,9 +165,11 @@ fn compute_untyped<'link>(
         return settle(diagnostics, cache, &plan, resolution, layout, Some(relr));
     }
     let mut reuse = None;
-    let l0 = compute_inner(diagnostics, cache, &plan, resolution, pre, &Hints::NONE, &mut reuse)?;
+    let l0 = compute_inner(diagnostics, cache, &plan, resolution, pre, Hints::NONE, &mut reuse)?;
+    let relr = (l0.dynamic.info.as_ref()).and_then(|d| d.layout.relr_dyn_sec);
+    let relr = relr.filter(|_| pack_relative_relocs);
     let (files, word) = (plan.build_inputs.files, plan.retry.arch.word_size());
-    bald_layout_settle::settle(files, resolution, l0, (pack_relative_relocs, word), |res, hints| {
+    bald_layout_settle::settle(files, resolution, l0, (relr, word), |res, hints| {
         compute_inner(diagnostics, cache, &plan, res, None, hints, &mut reuse)
     })
 }
@@ -177,10 +179,10 @@ fn settle<'link>(
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     layout: Layout<'link>,
-    _relr: Option<OutputSectionId>,
+    relr: Option<OutputSectionId>,
 ) -> Result<Layout<'link>> {
     let (files, word) = (plan.build_inputs.files, plan.retry.arch.word_size());
-    bald_layout_settle::settle(files, resolution, layout, (true, word), |res, hints| {
+    bald_layout_settle::settle(files, resolution, layout, (relr, word), |res, hints| {
         compute_inner(diagnostics, cache, plan, res, None, hints, &mut None)
     })
 }
@@ -192,7 +194,7 @@ fn compute_inner<'link>(
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<PreLayout<'link>>,
-    hints: &Hints,
+    hints: Hints,
     reuse: &mut Reuse<'link>,
 ) -> Result<Layout<'link>> {
     let retry = plan.retry;
@@ -210,7 +212,7 @@ fn compute_inner<'link>(
         None => {
             *reuse = None;
             let deletions = Deletions::default();
-            let base = prepare_base(diagnostics, cache, inputs, options, resolution, &deletions, pre, hints)?;
+            let base = prepare_base(diagnostics, cache, inputs, options, resolution, &deletions, pre, hints.clone())?;
             if direct && !bald_input_cache_state::incremental_enabled(cache.read()) && may_recount(&base) {
                 *reuse = Some((hints.clone(), replayable_copy(&base, inputs.storage)));
             }
@@ -249,7 +251,7 @@ fn compute_retry<'link>(
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     prepared: Prepared<'link>,
-    hints: &Hints,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let retry = plan.retry;
@@ -297,7 +299,7 @@ fn compute_retry<'link>(
             &plan.build_options,
             resolution,
             layout,
-            hints,
+            hints.clone(),
             retained.prepared.take().zip(rebin),
             |layout, resolution| {
                 let plt = bald_veneer_calls::SharedPlt::of(resolution, layout);
@@ -321,7 +323,7 @@ fn compute_retry<'link>(
             &plan.build_options,
             resolution,
             layout,
-            hints,
+            hints.clone(),
             retained.prepared.take().zip(rebin),
             |layout, resolution| {
                 bald_layout_relax_loongarch64::plan_layout(files, resolution, layout, relax, retry.pinned)
@@ -340,7 +342,7 @@ fn compute_retry<'link>(
     }
     let mut patches = errata::Patches::default();
     let mut layout =
-        thunk_layout(diagnostics, cache, plan, resolution, (layout, long), &mut retained, &patches, hints)?;
+        thunk_layout(diagnostics, cache, plan, resolution, (layout, long), &mut retained, &patches, hints.clone())?;
     let errata = errata::settled(errata, retry.cortex_a8, layout.target.arm_v7a);
     if !errata.any() {
         bald_arm_mapping::map_stubs(
@@ -362,7 +364,7 @@ fn compute_retry<'link>(
                 resolution,
                 &Deletions::default(),
                 None,
-                hints,
+                hints.clone(),
             )?,
         };
         let range = errata::stub_range(errata, retry.aarch64_branch_range);
@@ -377,8 +379,17 @@ fn compute_retry<'link>(
                 plan.build_options.eh_frame_hdr,
             )),
         };
-        let planning = island_build(diagnostics, cache, plan, resolution, Some(prepared), stubs, long, hints)?;
-        layout = thunk_layout(diagnostics, cache, plan, resolution, (planning, long), &mut retained, &patches, hints)?;
+        let planning = island_build(diagnostics, cache, plan, resolution, Some(prepared), stubs, long, hints.clone())?;
+        layout = thunk_layout(
+            diagnostics,
+            cache,
+            plan,
+            resolution,
+            (planning, long),
+            &mut retained,
+            &patches,
+            hints.clone(),
+        )?;
     }
     let view = ErrataLayout::of(&layout, resolution);
     layout.relocations.erratum_patches = patches.resolve(files, view, errata.a53_843419_adr)?;
@@ -404,7 +415,7 @@ fn thunk_layout<'link>(
     (mut planning, stripped): (Layout<'link>, bool),
     retained: &mut Retained<'link>,
     patches: &errata::Patches,
-    hints: &Hints,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let storage = plan.build_inputs.storage;
@@ -446,7 +457,7 @@ fn thunk_layout<'link>(
             )),
         };
         let prepared = retained.take(&mut planning, storage);
-        let layout = island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints)?;
+        let layout = island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints.clone())?;
         let view = bald_layout_veneer_view::of(&layout, resolution);
         if let Some(route) = veneer::route(files, view, range, &veneer_plan, &islands)? {
             break (veneer_plan, islands, layout, route);
@@ -473,7 +484,7 @@ fn thunk_layout<'link>(
             )),
         };
         let prepared = retained.take(&mut layout, storage);
-        layout = island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints)?;
+        layout = island_build(diagnostics, cache, plan, resolution, prepared, stubs, false, hints.clone())?;
         let view = bald_layout_veneer_view::of(&layout, resolution);
         route = veneer::route(files, view, range, &veneer_plan, &islands)?
             .ok_or_else(|| bald_error::internal("shrinking aarch64 thunks lengthened a branch"))?;
@@ -507,7 +518,7 @@ fn island_build<'link>(
     prepared: Option<Prepared<'link>>,
     stubs: Stubs<'_>,
     strip: bool,
-    hints: &Hints,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let prepared = match prepared {
         Some(prepared) => prepared,
@@ -519,7 +530,7 @@ fn island_build<'link>(
             resolution,
             &Deletions::default(),
             None,
-            hints,
+            hints.clone(),
         )?,
     };
     finish(
@@ -546,7 +557,7 @@ fn relax_basic_blocks<'link>(
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     mut layout: Layout<'link>,
-    hints: &Hints,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let mut cycle = RelaxationCycle::new(layout.relocations.deletions.clone());
     loop {
@@ -564,7 +575,7 @@ fn relax_basic_blocks<'link>(
             resolution,
             next.deletions,
             None,
-            hints,
+            hints.clone(),
         )?;
     }
 }
@@ -576,7 +587,7 @@ fn relax_layout<'link>(
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
     mut unrelaxed: Layout<'link>,
-    hints: &Hints,
+    hints: Hints,
     rebin: Option<(Prepared<'link>, CodeRebin<'_, 'link>)>,
     plan: impl FnOnce(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
@@ -607,7 +618,7 @@ fn build<'link>(
     resolution: &mut Resolution<'link>,
     deletions: Deletions,
     prepared: Option<Prepared<'link>>,
-    hints: &Hints,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let prepared = match prepared {
         Some(prepared) => prepared,
@@ -624,9 +635,9 @@ fn prepare<'link>(
     resolution: &mut Resolution<'link>,
     deletions: &Deletions,
     pre: Option<PreLayout<'link>>,
-    hints: &Hints,
+    hints: Hints,
 ) -> Result<Prepared<'link>> {
-    let base = prepare_base(diagnostics, cache, inputs, options, resolution, deletions, pre, hints)?;
+    let base = prepare_base(diagnostics, cache, inputs, options, resolution, deletions, pre, hints.clone())?;
     prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)
 }
 /// `prepare` up to the `.eh_frame_hdr` row count, which it leaves unapplied.
@@ -639,7 +650,7 @@ fn prepare_base<'link>(
     resolution: &mut Resolution<'link>,
     deletions: &Deletions,
     pre: Option<PreLayout<'link>>,
-    hints: &Hints,
+    hints: Hints,
 ) -> Result<Prepared<'link>> {
     bald_layout_dyn_version_nodes::reset(resolution);
     let BuildInputs { kept_bin, storage, output_transaction, files, dsos, discarded, .. } = *inputs;
@@ -697,7 +708,7 @@ fn prepare_base<'link>(
             options,
             resolution,
             deletions,
-            hints,
+            hints.clone(),
             (bin, scanned?),
             dynamic_options,
         );
@@ -717,7 +728,7 @@ fn prepare_base<'link>(
                     bin_core,
                     deletions,
                     Some(class),
-                    Some(bald_layout_bin_core::MergePreparation::Deduplicated(merge)),
+                    merge.map(bald_layout_bin_core::MergePreparation::Deduplicated),
                 )
             }
             None => bald_layout_bin_core::bin_core(
@@ -788,7 +799,7 @@ fn prepare_shape<'d, 'link>(
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
     deletions: &Deletions,
-    hints: &Hints,
+    hints: Hints,
     (mut bin, scanned): (bald_layout_bin_types::Bin<'link>, bald_layout_dyn_scan::ScanPre),
     mut dynamic_options: bald_layout_dyn_options::DynamicOptions<'d>,
 ) -> Result<Prepared<'link>> {
@@ -801,7 +812,9 @@ fn prepare_shape<'d, 'link>(
     dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scanned);
-    bald_layout_settle::relocations::seed_bases(&mut bin, &hints.relocation_bases)?;
+    if let Some(bases) = hints.absolute.as_deref() {
+        bald_layout_settle::relocations::seed_bases(&mut bin, bases)?;
+    }
     let scans = |state: &Resolution| {
         bald_layout_settle::scans::collect(
             diagnostics,
@@ -827,6 +840,7 @@ fn prepare_shape<'d, 'link>(
             dynamic_options,
             hints.relr,
             hints.auth_relr,
+            hints.absolute.as_deref(),
             shape_pre,
             deletions,
         )
@@ -898,11 +912,14 @@ fn prepare_tail<'link>(
     let Prepared { mut bin, mut shape, jump_sites } = prepared;
     let files = inputs.files;
     let mut eh = std::mem::take(&mut shape.eh);
-    let header = options.eh_frame_hdr
-        && (options.assign.sections.lld
-            || options.assign.sections.script.is_none_or(|script| script.claim_linker_made(b".eh_frame").is_none()));
-    (shape.eh_sec, shape.eh_hdr_sec) =
-        attach_eh_frame(&mut bin.outsecs, &mut eh, header, options.assign.sections.lld, resolution, eh_count);
+    (shape.eh_sec, shape.eh_hdr_sec) = attach_eh_frame(
+        &mut bin.outsecs,
+        &mut eh,
+        options.eh_frame_hdr,
+        options.assign.sections.lld,
+        resolution,
+        eh_count,
+    );
     bald_eh_dynamic::trim(&mut shape, &mut bin.outsecs, &eh, files, &bin.placements, diagnostics)?;
     let plt = (shape.dyn_info.as_ref()).and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
     if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
@@ -953,9 +970,6 @@ fn finish<'link>(
             if let Some(count) = exact_count {
                 shape.eh.fde_count = count;
             }
-            let header = header
-                && (assign.sections.lld
-                    || assign.sections.script.is_none_or(|script| script.claim_linker_made(b".eh_frame").is_none()));
             (shape.eh_sec, shape.eh_hdr_sec) =
                 attach_eh_frame(&mut bin.outsecs, &mut shape.eh, header, assign.sections.lld, resolution, None);
         }

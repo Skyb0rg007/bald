@@ -395,3 +395,38 @@ fn icf_does_not_adjust_the_same_instruction_twice() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0][2], 32);
 }
+
+#[test]
+fn loader_auto_import_zeroes_descriptors_and_ilt_in_executable_rdata() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let Some(lib) = t.import_lib("provider", &["values DATA"]) else {
+        return;
+    };
+    let object = t.cc(
+        "trap-rdata.s",
+        ".text\n.globl entry\nentry: ret\n.data\n.quad values\n.section .rdata,\"xr\"\n.byte 0x90\n",
+    );
+    let exe = t.path("loader.exe");
+    run(Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-m", "i386pep", "-e", "entry", "--disable-runtime-pseudo-reloc", "-o"])
+        .arg(&exe)
+        .args([&object, &lib])
+        .env("BALD_CACHE", "0"));
+    let bytes = std::fs::read(&exe).unwrap();
+    let optional = read_u32(&bytes, 60) as usize + 24;
+    let import_rva = u64::from(read_u32(&bytes, optional + 120));
+    let import_size = read_u32(&bytes, optional + 124) as usize;
+    let descriptors = read_at_rva(&exe, import_rva, import_size);
+    assert_eq!(descriptors.len(), 60, "provider, loader fixup, and null descriptor");
+    assert_eq!(&descriptors[40..], &[0; 20], "the loader stops at a null descriptor");
+    for descriptor in descriptors[..40].as_chunks::<20>().0 {
+        assert_eq!(&descriptor[4..12], &[0; 8], "timestamp and forwarder chain stay zero");
+        let lookup = u64::from(read_u32(descriptor, 0));
+        let entries = read_at_rva(&exe, lookup, 16);
+        assert_ne!(u64le(&entries), 0, "the singleton lookup names the import");
+        assert_eq!(&entries[8..], &[0; 8], "the lookup ends before trap-filled padding");
+    }
+}

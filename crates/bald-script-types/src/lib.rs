@@ -13,6 +13,8 @@ pub struct ScriptInput {
     pub group: u32,
     /// Named under `TARGET(binary)`: a data file, as `-b binary` reads it.
     pub binary: bool,
+    /// Number of this script's SEARCH_DIR entries visible at this input.
+    pub search_dirs: usize,
 }
 
 /// One `NOCROSSREFS` / `NOCROSSREFS_TO` command.
@@ -112,8 +114,6 @@ pub struct Script {
     pub inputs: Vec<ScriptInput>,
     /// LLD command boundaries at each recursively opened INPUT/GROUP entry.
     pub input_command_ends: Vec<usize>,
-    /// LLD search directories known when each INPUT/GROUP entry is read.
-    pub input_search_dirs: Vec<usize>,
     /// `SEARCH_DIR(...)` paths.
     pub search_dirs: Vec<std::path::PathBuf>,
     pub sections: Option<Sections>,

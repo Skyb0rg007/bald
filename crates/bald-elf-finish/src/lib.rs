@@ -1,6 +1,5 @@
 use anyhow::{Context, Result};
 use bald_args_elf::LinkArgs;
-use bald_elf_common_policy::gc_exports::has_needed_libraries;
 use bald_elf_diagnostics::{SharedObjectOptions, partial_warnings};
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
@@ -23,8 +22,9 @@ pub fn finish_link_expanded<'link>(
     args: &LinkArgs<'_, '_>,
     timer: &mut bald_timing::Timer,
     layout_tuning: bald_layout_options::Tuning,
-    prepared: PreparedLink<'link>,
+    mut prepared: PreparedLink<'link>,
 ) -> Result<()> {
+    let cross_ref_indices = prepared.cross_refs(args.elf.linking.no_cross_refs_from);
     let PreparedLink {
         mut lld_symbol_names,
         lld_member_names,
@@ -41,7 +41,6 @@ pub fn finish_link_expanded<'link>(
         mut files,
         excluded_lto_symbols,
         mut file_indices,
-        mut cross_ref_positions,
         mut dsos,
         mut dso_indices,
         load_order,
@@ -146,6 +145,7 @@ pub fn finish_link_expanded<'link>(
     let comdat_discarded = args.elf.diagnostics.print_dependencies.then(|| discarded.clone());
     let (phase1, gc_work) = (phase1?, gc_work?);
     let merge_indices = (merge_pipeline.is_some() && load_order.is_some()).then(|| file_indices.clone());
+    let cross_ref_from = args.elf.linking.no_cross_refs_from.zip(cross_ref_indices.as_deref());
     bald_elf_provide_facts::positions(load_order, (&files, &mut file_indices, &mut dso_indices), &mut early_defined);
     let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
@@ -439,9 +439,6 @@ pub fn finish_link_expanded<'link>(
         }
         for owner in added {
             file_indices.push(file_indices[owner]);
-            if let Some(positions) = &mut cross_ref_positions {
-                positions.push(positions[owner]);
-            }
         }
         build_link_options(LinkOptionsInputs {
             diagnostics,
@@ -463,7 +460,7 @@ pub fn finish_link_expanded<'link>(
     if args.elf.output_kind.is_relocatable() {
         if !dsos.is_empty()
             && (dsos.iter().any(|dso| dso.archive_mode.is_none())
-                || has_needed_libraries(&opts, &files, &dsos, &resolution)?)
+                || bald_elf_common_policy::gc_exports::has_needed_libraries(&opts, &files, &dsos, &resolution)?)
         {
             return Err(bald_error::invalid_invocation("shared libraries cannot appear in a relocatable (-r) link"));
         }
@@ -528,7 +525,8 @@ pub fn finish_link_expanded<'link>(
                 script,
                 lld: args.elf.linking.ld_lld,
                 page: opts.target.page_size,
-                groups: (&args.elf.linking.no_cross_refs, cross_ref_positions.as_deref().unwrap_or_default()),
+                groups: &args.elf.linking.no_cross_refs,
+                from: cross_ref_from,
             },
         )?;
         timer.phase("layout");
@@ -755,7 +753,8 @@ pub fn finish_link_expanded<'link>(
                     output: &args.common.output_name,
                 },
                 shared_objects: SharedObjectOptions::from_args(args.elf, opts.dynamic.interp, ir, lto.is_some()),
-                no_cross_refs: (&args.elf.linking.no_cross_refs, cross_ref_positions.as_deref().unwrap_or_default()),
+                no_cross_refs: &args.elf.linking.no_cross_refs,
+                no_cross_refs_from: cross_ref_from,
                 map: bald_elf_diagnostics::MapOptions {
                     lld: args.elf.linking.ld_lld,
                     path: args.common.map_file.as_deref(),

@@ -1,0 +1,154 @@
+[
+  {
+    "align": 1,
+    "linker": "GNU",
+    "command": [
+      "/usr/bin/ld",
+      "-pie",
+      "-z",
+      "pack-relative-relocs",
+      "-T",
+      "a.ld",
+      "a.o",
+      "-o",
+      "out"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "relocations": "\nRelocation section '.rela.dyn' at offset 0x250 contains 1 entry:\n    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend\n0000000000003011  0000000000000008 R_X86_64_RELATIVE                         3008\n\nRelocation section '.relr.dyn' at offset 0x268 contains 1 entry which relocates 1 location:\nIndex: Entry            Address           Symbolic Address\n0000:  0000000000003000 0000000000003000  stable\n"
+  },
+  {
+    "align": 1,
+    "linker": "LLD",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "-flavor",
+      "gnu",
+      "-pie",
+      "-z",
+      "pack-relative-relocs",
+      "-T",
+      "a.ld",
+      "a.o",
+      "-o",
+      "out"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "relocations": "\nRelocation section '.rela.dyn' at offset 0x248 contains 1 entry:\n    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend\n0000000000003381  0000000000000008 R_X86_64_RELATIVE                         3378\n\nRelocation section '.relr.dyn' at offset 0x260 contains 1 entry which relocates 1 location:\nIndex: Entry            Address           Symbolic Address\n0000:  0000000000003370 0000000000003370  stable\n"
+  },
+  {
+    "align": 2,
+    "linker": "GNU",
+    "command": [
+      "/usr/bin/ld",
+      "-pie",
+      "-z",
+      "pack-relative-relocs",
+      "-T",
+      "a.ld",
+      "a.o",
+      "-o",
+      "out"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "relocations": "\nRelocation section '.relr.dyn' at offset 0x250 contains 2 entries which relocate 2 locations:\nIndex: Entry            Address           Symbolic Address\n0000:  0000000000003000 0000000000003000  stable\n0001:  0000000000003012 0000000000003012  pointer\n"
+  },
+  {
+    "align": 2,
+    "linker": "LLD",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "-flavor",
+      "gnu",
+      "-pie",
+      "-z",
+      "pack-relative-relocs",
+      "-T",
+      "a.ld",
+      "a.o",
+      "-o",
+      "out"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "relocations": "\nRelocation section '.relr.dyn' at offset 0x248 contains 2 entries which relocate 2 locations:\nIndex: Entry            Address           Symbolic Address\n0000:  0000000000003320 0000000000003320  stable\n0001:  0000000000003332 0000000000003332  pointer\n"
+  },
+  {
+    "align": 4,
+    "linker": "GNU",
+    "command": [
+      "/usr/bin/ld",
+      "-pie",
+      "-z",
+      "pack-relative-relocs",
+      "-T",
+      "a.ld",
+      "a.o",
+      "-o",
+      "out"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "relocations": "\nRelocation section '.relr.dyn' at offset 0x250 contains 2 entries which relocate 2 locations:\nIndex: Entry            Address           Symbolic Address\n0000:  0000000000003000 0000000000003000  stable\n0001:  0000000000003014 0000000000003014  pointer\n"
+  },
+  {
+    "align": 4,
+    "linker": "LLD",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "-flavor",
+      "gnu",
+      "-pie",
+      "-z",
+      "pack-relative-relocs",
+      "-T",
+      "a.ld",
+      "a.o",
+      "-o",
+      "out"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "relocations": "\nRelocation section '.relr.dyn' at offset 0x248 contains 2 entries which relocate 2 locations:\nIndex: Entry            Address           Symbolic Address\n0000:  0000000000003320 0000000000003320  stable\n0001:  0000000000003334 0000000000003334  pointer\n"
+  },
+  {
+    "align": 8,
+    "linker": "GNU",
+    "command": [
+      "/usr/bin/ld",
+      "-pie",
+      "-z",
+      "pack-relative-relocs",
+      "-T",
+      "a.ld",
+      "a.o",
+      "-o",
+      "out"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "relocations": "\nRelocation section '.relr.dyn' at offset 0x250 contains 2 entries which relocate 2 locations:\nIndex: Entry            Address           Symbolic Address\n0000:  0000000000003000 0000000000003000  stable\n0001:  0000000000000009 0000000000003018  pointer\n"
+  },
+  {
+    "align": 8,
+    "linker": "LLD",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "-flavor",
+      "gnu",
+      "-pie",
+      "-z",
+      "pack-relative-relocs",
+      "-T",
+      "a.ld",
+      "a.o",
+      "-o",
+      "out"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "relocations": "\nRelocation section '.relr.dyn' at offset 0x248 contains 2 entries which relocate 2 locations:\nIndex: Entry            Address           Symbolic Address\n0000:  0000000000003320 0000000000003320  stable\n0001:  0000000000000009 0000000000003338  pointer\n"
+  }
+]

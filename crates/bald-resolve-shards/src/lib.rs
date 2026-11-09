@@ -218,10 +218,7 @@ fn record_displaced(history: &mut Vec<UnrebasedPositionalHistory>, g: &Global<'_
             let Definition::Section(definition) = g.def else { unreachable!("weak winner is a section definition") };
             history.push(UnrebasedPositionalHistory::WeakDefinition { global, file: definition.file });
         }
-        RANK_COMMON => history.push(UnrebasedPositionalHistory::CommonDefinition {
-            global,
-            stt_common: matches!(g.def, Definition::Common { stt_common: true, .. }),
-        }),
+        RANK_COMMON => history.push(UnrebasedPositionalHistory::CommonDefinition { global }),
         _ => {}
     }
 }
@@ -615,18 +612,15 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                         RANK_WEAK if g.unique == UniqueState::SELECTED => {}
                         RANK_COMMON => {
                             // Merge tentative definitions: largest size, strictest alignment.
-                            if let Definition::Common { size, align, .. } = &mut g.def {
+                            if let Definition::Common { size, align } = &mut g.def {
                                 *size = (*size).max(sym.st_size);
                                 *align = (*align).max(common_align(sym.st_value));
                             }
                         }
                         _ => {
                             record_displaced(&mut positional_history, g, gidx);
-                            g.def = Definition::Common {
-                                size: sym.st_size,
-                                align: common_align(sym.st_value),
-                                stt_common: sym.sym_type() == bald_elf_types::STT_COMMON,
-                            };
+                            g.def = Definition::Common { size: sym.st_size, align: common_align(sym.st_value) };
+                            g.undef_type = sym.sym_type();
                             g.rank = RANK_COMMON;
                         }
                     }
@@ -669,7 +663,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                             && (just_section(obj, sym_idx)
                                 || matches!(g.def, Definition::Section(previous) if just_section(files[previous.file.index()], previous.sym.index()))))
                         || same_absolute(files, g.def, obj, sym_idx, lld_duplicates)
-                        || lld_duplicates && bald_resolve_shard_state::glibc_thunk_duplicate(obj, sym_idx)
+                        || lld_duplicates && bald_resolve_shard_state::glibc_thunk_duplicate(files, g.def, obj, sym_idx)
                     {
                         continue; // keep the first definition, ignore the rest
                     }

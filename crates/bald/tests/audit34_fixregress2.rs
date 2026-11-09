@@ -347,6 +347,26 @@ fn gnu_aligned_words_in_byte_aligned_sections_stay_relative() {
         "GNU ld 2.44: the aligned word stays R_PPC64_RELATIVE: {kinds:?}"
     );
     assert!(kinds.contains(&(records + 17, "R_PPC64_UADDR64".to_owned())), "{kinds:?}");
+    // Section starts can change the address residue after dynamic sizing.
+    for pack in [false, true] {
+        let mut args = vec!["-shared", "--section-start=.data=0x20001", &obj, "-o", "d.so"];
+        if pack {
+            args.extend(["-z", "pack-relative-relocs"]);
+        }
+        case.ok("ld", &args);
+        let records = case.symbol_value("d.so", "records").unwrap();
+        let kinds = case.relocations("d.so");
+        assert!(kinds.contains(&(records + 8, "R_PPC64_UADDR64".to_owned())), "{kinds:?}");
+        assert!(kinds.contains(&(records + 17, "R_PPC64_UADDR64".to_owned())), "{kinds:?}");
+    }
+    let shifted = case.asm("powerpc64le-linux-gnu", "shifted",
+        ".abiversion 2\n.text\n.globl _start\n_start: blr\n.data\n.balign 2\n.short 0\n.globl pointer\npointer: .quad local\nlocal: .quad 9\n");
+    case.ok(
+        "ld",
+        &["-shared", "--section-start=.data=0x20006", "-z", "pack-relative-relocs", &shifted, "-o", "shifted.so"],
+    );
+    assert_eq!(case.symbol_value("shifted.so", "pointer"), Some(0x20008));
+    assert!(case.tool("readelf", &["-rW", "shifted.so"]).contains(".relr.dyn"));
 }
 
 /// Severity: wrong-output (symbol values).

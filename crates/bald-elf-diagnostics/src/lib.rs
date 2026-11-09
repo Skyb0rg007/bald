@@ -134,7 +134,8 @@ pub struct PostLayoutOptions<'a> {
     /// `--warn-textrel`: report an output that carries DT_TEXTREL.
     pub warn_textrel: bool,
     pub shared_objects: SharedObjectOptions<'a>,
-    pub no_cross_refs: bald_elf_cross_refs::Groups<'a>,
+    pub no_cross_refs: &'a [(bool, Vec<Vec<u8>>)],
+    pub no_cross_refs_from: Option<(usize, &'a [usize])>,
     pub map: MapOptions<'a>,
     pub warning_entry: &'a [u8],
 }
@@ -237,6 +238,7 @@ pub fn check<'link>(checks: PostLayoutChecks<'_, 'link>, layout: PostLayoutView<
         layout.map.outsecs,
         post_layout.no_cross_refs,
         layout.segments.first().map_or(0, |segment| segment.vaddr),
+        post_layout.no_cross_refs_from,
     )?;
     write_map(
         files,
@@ -705,13 +707,14 @@ fn check_cross_references<'link>(
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
     outsecs: &[OutputSection],
-    rules: bald_elf_cross_refs::Groups<'_>,
+    rules: &[(bool, Vec<Vec<u8>>)],
     base: u64,
+    from: Option<(usize, &[usize])>,
 ) -> Result<()> {
-    if rules.0.is_empty() {
+    if rules.is_empty() {
         return Ok(());
     }
-    bald_elf_cross_refs::check(
+    bald_elf_cross_refs::check_after(
         files,
         resolution,
         placements,
@@ -719,6 +722,7 @@ fn check_cross_references<'link>(
         base,
         rules,
         bald_elf_cross_refs::BoundPolicy::Final,
+        from,
     )
 }
 

@@ -75,8 +75,7 @@ pub fn symbols<'a>(
             .then_some(args.elf.linking.z_flags.symbols.start_stop_visibility.unwrap_or(3)),
         elf32,
         lld: args.elf.linking.ld_lld,
-        common_type: (!args.elf.linking.ld_lld && args.elf.linking.z_flags.common_type_explicit)
-            .then_some(args.elf.linking.z_flags.common_type),
+        common_type: args.elf.linking.z_flags.common_type,
         unique_locals: args.elf.linking.z_flags.unique_locals,
         discard_locals: args.common.discard_locals
             || (args.common.strip_all && args.common.temporaries == bald_args_common::Temporaries::OutsideMerge),

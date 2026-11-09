@@ -403,7 +403,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                     if matches!(layout.eh.frags[cie.index()].kind, FragKind::Cie { relative_at: 1.. }));
                 if converted {
                     kind = if kind.width() == 8 { EhReloc::Pc64 } else { EhReloc::PcWrap32 };
-                } else if si < obj.first_global {
+                } else if si < obj.first_global || !layout.lld {
                     absolute_in_pic(layout.arch, obj, rela.rtype(), si)?;
                 }
             }

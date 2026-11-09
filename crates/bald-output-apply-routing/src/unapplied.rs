@@ -72,8 +72,13 @@ fn clear<const SPARC: bool, const M68K: bool>(
             layout.pie
                 && !(unapplied.relr
                     && bald_reloc::relr_word_site(layout.arch, rela.rtype())
-                    && !bald_reloc::unaligned_dynamic_word(layout.arch, layout.lld, 1, address)
-                    && bald_reloc::relr_input_packable(output, offset, address, layout.arch.word_size()))
+                    && !bald_reloc::unaligned_dynamic_word(layout.arch, layout.lld, address)
+                    && bald_reloc::relr_input_packable(
+                        output,
+                        obj.sections[section.index()].sh_addralign,
+                        offset | address,
+                        layout.arch.word_size(),
+                    ))
         } else {
             bald_reloc::symbolic_word_gidx(
                 obj,

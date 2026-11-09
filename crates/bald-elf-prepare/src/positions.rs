@@ -21,14 +21,6 @@ fn identities<'a>(inputs: &'a [RawInput<'_>]) -> impl Iterator<Item = Identity> 
 pub(super) fn capture(inputs: &[RawInput<'_>], enabled: bool) -> Option<Vec<Identity>> {
     enabled.then(|| identities(inputs).collect())
 }
-/// New donor/plugin/dependent-library units open after the original inputs.
-pub(super) fn openings(original: &[Identity], inputs: &[RawInput<'_>]) -> Vec<usize> {
-    let indices: FxHashMap<_, _> = original.iter().copied().enumerate().map(|(i, key)| (key, i)).collect();
-    identities(inputs)
-        .map(|key| indices.get(&key).copied().unwrap_or(original.len()))
-        .chain(Some(original.len()))
-        .collect()
-}
 pub(super) fn remap<'a>(
     original: &[Identity],
     inputs: &[RawInput<'_>],

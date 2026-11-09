@@ -301,7 +301,7 @@ pub fn collect(
     let mut naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
         true => {
             let mut seen = rustc_hash::FxHashSet::default();
-            (relaxed_imports.into_iter())
+            (relaxed_imports.iter().copied())
                 .filter(|gidx| !import_flags.contains_key(gidx) && seen.insert(*gidx))
                 .collect()
         }
@@ -352,31 +352,25 @@ pub fn collect(
     if !resolution.defsym_aliases.is_empty() {
         naked_dynamic_imports.retain(|id| matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. }));
     }
-    if !scan_options.prepare.lld_exports
-        && !scan_options.prepare.shared
-        && scan_options.prepare.dynamic_undefined_weak == Some(true)
-        && matches!(scan_options.arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
-    {
-        for id in bald_reloc_recovery::weak::referenced(
-            files,
-            placements,
-            resolution,
-            &global_flags,
-            scan_options.prepare.gc_sections,
-        )? {
-            if !import_flags.contains_key(&id) {
-                import_order.push(id);
+    // Outside x86, settle only data-only words; GOT/call/TLS uses stay loader-bound.
+    let x86 = matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86);
+    if x86 && !scan_options.prepare.lld_exports && scan_options.prepare.dynamic_undefined_weak == Some(true) {
+        for id in relaxed_imports {
+            if global_flags[id.index()] & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
+                && resolution.globals[id.index()].strong_reference().is_none()
+                && !import_flags.contains_key(&id)
+            {
+                let flags = RefFlags(RefFlags::ABS_REF);
                 match &mut import_flags {
-                    ImportFlags::Sparse(flags) => {
-                        flags.insert(id, RefFlags(RefFlags::ABS_REF));
+                    bald_layout_dyn_select::ImportFlags::Sparse(table) => {
+                        table.insert(id, flags);
                     }
-                    ImportFlags::Dense(flags) => flags[id.index()].set(RefFlags::ABS_REF),
+                    bald_layout_dyn_select::ImportFlags::Dense(table) => table[id.index()] = flags,
                 }
+                import_order.push(id);
             }
         }
     }
-    // Outside x86, settle only data-only words; GOT/call/TLS uses stay loader-bound.
-    let x86 = matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86);
     let data_zero = !scan_options.pie || scan_options.arch == bald_elf_types::Arch::Sparc64;
     if !scan_options.prepare.shared
         && !scan_options.prepare.lld_exports

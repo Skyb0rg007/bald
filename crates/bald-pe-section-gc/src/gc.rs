@@ -204,6 +204,25 @@ pub fn retain_reachable_reusing<'a>(
             choices.insert_imported::<false>(objects, alias, options.prefer_nonzero_weak, Some(options.imports));
         }
     }
+    if !options.gnu_ld {
+        let resolved = std::cell::OnceCell::new();
+        choices.stop_anti_chains(|name| {
+            name == b"__ImageBase"
+                || resolved
+                    .get_or_init(|| {
+                        let mut names: FxHashSet<Vec<u8>> =
+                            definition_groups.iter().flatten().map(|(name, _)| name.to_vec()).collect();
+                        for import in options.imports {
+                            names.insert([b"__imp_", import.name.as_slice()].concat());
+                            if import.import_type == bald_coff_archive::IMPORT_TYPE_CODE {
+                                names.insert(import.name.to_vec());
+                            }
+                        }
+                        names
+                    })
+                    .contains(name)
+        });
+    }
     let weak = choices.names;
     let mut local_weak = Vec::new();
     for alias in choices.local {

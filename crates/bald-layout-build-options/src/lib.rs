@@ -148,7 +148,6 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         lazy_local_values: false,
         noinhibit_exec: opts.image.noinhibit_exec,
         no_cross_refs: opts.script.no_cross_refs,
-        localize_hidden: opts.dynamic.lld_exports || opts.image.shared || opts.dynamic.export_dynamic,
         stats: opts.stats,
         sections: bald_layout_assign_sections::SectionOptions {
             noinhibit_exec: opts.image.noinhibit_exec,
@@ -401,7 +400,8 @@ where
         scan,
         dynamic: dynamic_options(opts, scan),
         assign: assign_options(opts),
-        eh_frame_hdr: opts.sections.eh_frame_hdr,
+        eh_frame_hdr: opts.sections.eh_frame_hdr
+            && (opts.dynamic.lld_exports || bald_layout_bin_names::gnu_frame_header(opts.script.sections)),
         plt_unwind: !opts.image.relocatable
             && !opts.dynamic.lld_exports
             && !opts.sections.no_ld_generated_unwind_info

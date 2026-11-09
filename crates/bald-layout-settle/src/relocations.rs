@@ -6,12 +6,12 @@ use bald_layout_bin_types::Bin;
 /// count pass at the same address residue as the settled image, so input
 /// ALIGN directives and GNU per-input relocation claims see the same sites.
 #[cold]
-pub fn seed_bases(bin: &mut Bin<'_>, bases: &[u8]) -> Result<()> {
+pub fn seed_bases(bin: &mut Bin<'_>, bases: &[u64]) -> Result<()> {
     if bases.is_empty() {
         return Ok(());
     }
     for (section, &residue) in bin.outsecs.secs.iter_mut().zip(bases) {
-        section.addr = u64::from(residue);
+        section.addr = residue;
     }
     let made = bald_layout_bin_script::linker_made(&bin.outsecs.secs);
     for plan in &bin.script_plans {

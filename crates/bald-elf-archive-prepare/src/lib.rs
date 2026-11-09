@@ -41,6 +41,7 @@ pub struct Roots<'a> {
     pub lto: bald_resolve_extract_types::LtoObjects<'a>,
     /// The ld.lld driver, which picks providers as lld does.
     pub ld_lld: bool,
+    pub cross_ref_frontiers: bool,
     /// No archive member upgrades a common symbol.
     pub keep_commons: bool,
     /// GNU references allowed to remain undefined do not extract backward.
@@ -51,7 +52,6 @@ pub struct Roots<'a> {
 
 #[derive(Clone, Copy)]
 pub struct PreparationOptions<'a> {
-    pub cross_ref_openings: bool,
     pub reads: Option<&'a bald_lto_extraction_history::reads::ReadOrder<'a>>,
     pub history: Option<&'a bald_lto_extraction_history::History<'a>>,
     pub trace_symbols: &'a [String],
@@ -263,6 +263,9 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.lto.references,
         expression_key
     );
+    if options.roots.cross_ref_frontiers {
+        policy.push_str("|cross-ref-frontiers-v1");
+    }
     if options.roots.ld_lld && !options.roots.undefined_glob.is_empty() {
         policy.push_str(&format!("|glob-read-phases-v1:{:?}", options.roots.undefined_glob));
     }
@@ -275,6 +278,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         || options.reports.backrefs.is_some();
     let mut why = want_why.then_some(&mut why_records);
     let root_options = bald_resolve_extract_types::Roots {
+        record_load_order: options.roots.cross_ref_frontiers,
         expressions: options.roots.expressions,
         undefined: &[],
         definitions: options.roots.definitions,
@@ -469,12 +473,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     let mut loaded_at: Vec<usize> = Vec::new();
     // A monotone forward closure already has population order. Only actual
     // reordering or backward loads need archive identities and placement keys.
-    if options.cross_ref_openings
-        || retained_reorder
-        || options.roots.ld_lld && !order.is_empty()
-        || !load_at.is_empty()
-        || !order.is_sorted()
-    {
+    if retained_reorder || options.roots.ld_lld && !order.is_empty() || !load_at.is_empty() || !order.is_sorted() {
         loaded_at.reserve(live.len());
         let mut previous = None;
         for (input, unit) in population.units().iter().enumerate() {
@@ -549,6 +548,10 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         undefined
     };
     undefined.extend(script_undefined.into_iter().flatten());
+    let cross_ref_indices = options
+        .roots
+        .cross_ref_frontiers
+        .then(|| file_indices.iter().map(|&input| loaded_at.get(input).copied().unwrap_or(input).max(input)).collect());
     Ok(PreparedLink {
         lld_member_names: if options.roots.ld_lld {
             files
@@ -575,11 +578,11 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         archive_counts,
         excluded_lto_symbols,
         files,
-        cross_ref_positions: options.cross_ref_openings.then(|| file_indices.iter().map(|&i| loaded_at[i]).collect()),
         file_indices,
         dsos,
         dso_indices,
         load_order,
+        cross_ref_indices,
         needed: Default::default(),
         merge_pipeline,
         gc_pipeline,

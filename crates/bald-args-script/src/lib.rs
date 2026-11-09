@@ -107,7 +107,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub linker_version: bool,
     pub inhibit_common: &'a mut bool,
     pub version_text: &'a mut Vec<Vec<u8>>,
-    pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>, usize)>,
+    pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>)>,
     pub inputs: &'a mut Vec<Input<'arg>>,
     pub no_input_scripts: &'a mut usize,
     /// The link's `--chroot`, under which absolute names are read.
@@ -316,7 +316,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.inputs.len(),
         state.sections.as_ref(),
         &script.input_command_ends,
-        script.output.is_some() || replay_input_directives,
+        script.output.is_some(),
         replay_memory.as_ref(),
     );
     if let Some(e) = script.entry {
@@ -338,7 +338,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     *state.force_group_allocation |= script.force_group_allocation;
     *state.inhibit_common |= script.inhibit_common;
     for group in script.no_cross_refs {
-        state.no_cross_refs.push((group.to_only, group.sections.into_iter().map(|s| s.into_bytes()).collect(), 0));
+        state.no_cross_refs.push((group.to_only, group.sections.into_iter().map(|s| s.into_bytes()).collect()));
     }
     for text in script.version {
         // Same grammar as --version-script, and it merges with one.
@@ -727,7 +727,7 @@ fn replace_layout(
     if !elf.linking.ld_lld
         && let Some(insert) = layout.inserts.iter().find(|insert| !insert.section.is_empty())
     {
-        return Err(message(format!("`{}' not found for insert", insert.section)));
+        return Err(message(format!("{} not found for insert", insert.section)));
     }
     if bald_script_overwrite::warns_positional(layout.commands()) {
         eprintln!("bald: warning: {path} contains output sections; did you forget -T?");
@@ -858,10 +858,16 @@ pub fn set_address_overrides(
         ("rodata-segment", control.rodata_segment),
         ("ldata-segment", control.ldata_segment),
     ];
-    let segments = ["text", "data", "bss"]
+    let short = ["text", "data", "bss"]
         .into_iter()
-        .zip(control.named_section_segments)
-        .filter_map(|(name, address)| Some((name.to_string(), address?)))
+        .zip(control.short_segment_starts)
+        .filter_map(|(name, address)| address.map(|address| (name.to_owned(), address)));
+    let segments = starts
+        .iter()
+        .filter(|_| control.ld_lld)
+        .filter(|(name, _)| matches!(name.as_str(), ".text" | ".data" | ".bss"))
+        .map(|(name, address)| (name[1..].to_string(), *address))
+        .chain(short)
         .chain((named.into_iter()).filter_map(|(name, address)| Some((name.to_string(), address?))))
         .collect();
     sections.set_overrides(bald_script_decls::AddressOverrides {
@@ -869,12 +875,17 @@ pub fn set_address_overrides(
         segments,
     });
 }
-pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>) {
+pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>, lld: bool) {
     for input in inputs {
         if let InputKind::File(path) = &mut input.kind
             && (path.starts_with('=') || path.starts_with("$SYSROOT") || path.starts_with("${SYSROOT}"))
         {
-            let value = if sysroot.is_some() {
+            let value = if lld && path.starts_with('=') {
+                let mut value = sysroot.unwrap_or(Path::new("")).as_os_str().to_os_string();
+                value.push("/");
+                value.push(path.strip_prefix('=').unwrap());
+                PathBuf::from(value)
+            } else if sysroot.is_some() {
                 bald_args_values::expand_sysroot_path(Path::new(path.as_ref()), sysroot)
             } else {
                 std::path::PathBuf::from(

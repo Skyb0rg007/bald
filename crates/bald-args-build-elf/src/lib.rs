@@ -302,6 +302,7 @@ pub fn build_elf_args(
             gnu_unique,
             no_define_common: inhibit_common,
             no_cross_refs,
+            no_cross_refs_from: None,
             plugins,
             plugin,
             plugin_opts,

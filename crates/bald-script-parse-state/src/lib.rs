@@ -178,7 +178,8 @@ impl Acc {
         // their attributes, as GNU ld does.
         let saw_sections = self.sections.any();
         let memory_only = !saw_sections && !self.regions.is_empty();
-        if saw_sections || memory_only || !self.commands.is_empty() || !self.phdrs.is_empty() && st.defer_phdrs {
+        let deferred_phdrs = (st.defer_inserts || st.defer_phdrs) && !self.phdrs.is_empty();
+        if saw_sections || memory_only || !self.commands.is_empty() || deferred_phdrs {
             // Assignments without SECTIONS: a script that only defines
             // symbols. Nothing is placed, so it behaves like an INSERT with
             // no anchor — the layout is the linker's, and the values come
@@ -187,7 +188,8 @@ impl Acc {
                 .commands
                 .iter()
                 .any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan));
-            let inserts = if saw_sections || memory_only || overwrite_only || !self.inserts.is_empty() {
+            let inserts = if saw_sections || memory_only || overwrite_only || !self.inserts.is_empty() || deferred_phdrs
+            {
                 self.inserts
             } else {
                 vec![Insert { start: 0, after: true, section: Default::default(), end: self.commands.len() }]
@@ -344,6 +346,7 @@ pub enum InputTarget {
 
 #[derive(Default)]
 pub struct State {
+    pub search_dir_count: usize,
     pub search_dirs: Option<std::rc::Rc<std::cell::RefCell<Vec<std::path::PathBuf>>>>,
     /// Page options in force when the script is read; unset fill constants are zero.
     pub pages: (Option<u64>, Option<u64>),

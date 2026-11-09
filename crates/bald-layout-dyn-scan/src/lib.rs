@@ -179,25 +179,24 @@ pub fn scan_prepare(
             ifunc_exports.lock().unwrap().push(origin);
         }
     };
-    let discarded_sections: Option<Vec<Vec<bool>>> = script
-        .filter(|script| {
-            lld_exports
-                && (shared || export_dynamic || list_only_exports || !dsos.is_empty())
-                && (script.discards_orphans() || bald_layout_script_flags::may_discard_relocations(script))
-        })
-        .map(|script| {
-            files.par_iter().map(|obj| bald_layout_script_flags::discarded_input_sections(script, obj)).collect()
-        });
-    let discarded = |g: &Global| {
-        discarded_sections.as_ref().is_some_and(|discarded| {
-            g.def.section().is_some_and(|r| {
-                files[r.file.index()]
-                    .sym_real_section(r.sym.index())
-                    .is_some_and(|section| discarded[r.file.index()][section.index()])
+    let has_excluded_lto = !excluded_lto_symbols.is_empty();
+    let discarded_script = script.filter(|script| {
+        lld_exports
+            && (script.discards_orphans()
+                || script.commands().iter().any(|command| matches!(command, bald_script_sections::Command::Discard(_))))
+    });
+    let discarded = |origin: InputSymbolId| {
+        let object = files[origin.file.index()];
+        discarded_script.is_some_and(|script| {
+            object.sym_real_section(origin.sym.index()).is_some_and(|section| {
+                let header = &object.sections[section.index()];
+                matches!(
+                    script.place(object.origin.source(object.name), object.section_name(header), header.sh_flags),
+                    Some(bald_script_sections::Place::Discard)
+                )
             })
         })
     };
-    let has_excluded_lto = !excluded_lto_symbols.is_empty();
     let mut exports: Vec<GlobalId> = Vec::new();
     let mut dso_name_globals = Vec::new();
     let mut export_node = bald_version_script::ExportNodes::default();
@@ -227,7 +226,7 @@ pub fn scan_prepare(
             }
         };
         let exported_vis = |g: &Global| {
-            if g.version_alias || discarded(g) {
+            if g.version_alias {
                 return false;
             }
             if list_only_exports
@@ -247,6 +246,9 @@ pub fn scan_prepare(
             match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
+                    if discarded(r) {
+                        return false;
+                    }
                     if (archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs, lld_exports)
                         || (has_excluded_lto && excluded_lto_symbols.contains(g.name)))
                         && !(lld_exports
@@ -431,12 +433,12 @@ pub fn scan_prepare(
                 return;
             }
             let g = &resolution.globals[gidx.index()];
-            if discarded(g) {
-                return;
-            }
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
+                    if discarded(r) {
+                        return;
+                    }
                     (lld_exports && resolution.is_defsym_alias(gidx)
                         || !archive_member_is_excluded(
                             obj.name,
@@ -655,6 +657,7 @@ pub fn scan_pre(
         },
         x86: X86ScanOptions {
             has_interposable,
+            publish_weak: opts.prepare.dynamic_undefined_weak == Some(true),
             has_absolute,
             pie: pic,
             no_reloc_overflow: opts.x86_no_reloc_overflow,

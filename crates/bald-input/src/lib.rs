@@ -443,6 +443,16 @@ fn expand_input_script<'link>(
     else {
         bail!("{}: unrecognized file type", path.as_path().display());
     };
+    if !input.script_applied
+        && (depth != 0 || checks_entries || input.dso_name.is_some())
+        && !context.input.lld()
+        && script
+            .sections
+            .as_ref()
+            .is_some_and(|sections| sections.commands().iter().any(|command| command.output().is_some()))
+    {
+        bail!("{}: file format not recognized", path.as_path().display());
+    }
     if !input.script_applied && (depth != 0 || checks_entries || input.dso_name.is_some()) {
         bald_input_libsearch::check_input_format(
             &script,
@@ -451,16 +461,6 @@ fn expand_input_script<'link>(
             context.format_fallback,
         )
         .with_context(|| format!("{}: incompatible input script", path.as_path().display()))?;
-    }
-    if !context.input.lld()
-        && !input.script_applied
-        && (depth != 0 || checks_entries || input.dso_name.is_some())
-        && script
-            .sections
-            .as_ref()
-            .is_some_and(|sections| sections.commands().iter().any(|command| command.output().is_some()))
-    {
-        bail!("{}: file format not recognized: nested script contains output sections", path.as_path().display());
     }
     let literals = if !input.script_applied && !context.input.lld() {
         bald_input_script::registration::literals(&script)?
@@ -570,7 +570,7 @@ fn expand_input_script<'link>(
     let mut last = 0;
     for (index, mut entry) in script.inputs.into_iter().enumerate() {
         if base_context.input.lld() {
-            let count = script.input_search_dirs.get(index).copied().unwrap_or(script.search_dirs.len());
+            let count = entry.search_dirs;
             append_dirs(&mut local_search, &mut search_effects, &script.search_dirs[search_count..count]);
             search_count = count;
         }

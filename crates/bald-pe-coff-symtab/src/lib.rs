@@ -258,7 +258,14 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
                     continue;
                 }
                 let class = if class == IMAGE_SYM_CLASS_LABEL { IMAGE_SYM_CLASS_STATIC } else { class };
-                table.push(name, rva - out.rva, number as i16, symbol.sym_type, class);
+                let (base, number) = if rva >= out.rva {
+                    (out.rva, number as i16)
+                } else if let Some(section) = section_at(inputs, rva) {
+                    section
+                } else {
+                    continue;
+                };
+                table.push(name, rva - base, number, symbol.sym_type, class);
             }
         }
     }
@@ -392,7 +399,12 @@ fn lld_inputs<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>, aliases: &mut F
             let symbol = &object.symbols[at];
             index += 1 + usize::from(symbol.aux_count);
             let class = symbol.storage_class;
-            if class == IMAGE_SYM_CLASS_LABEL || class == IMAGE_SYM_CLASS_STATIC && symbol.aux_count != 0 {
+            if class == IMAGE_SYM_CLASS_LABEL
+                || class == IMAGE_SYM_CLASS_STATIC && symbol.aux_count != 0
+                || symbol.section_number > 0
+                    && object.is_droppable_section(symbol.section_number as usize - 1)
+                    && !object.is_kept_dwarf(symbol.section_number as usize - 1)
+            {
                 continue;
             }
             let name = object.symbol_name(symbol);
@@ -403,7 +415,9 @@ fn lld_inputs<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>, aliases: &mut F
                 if let Some(definition) = inputs.definitions.get(name) {
                     let (kind, storage) = if let Some((source, slot)) = definition.source() {
                         let original = &inputs.objects[source].symbols[slot];
-                        if original.storage_class == IMAGE_SYM_CLASS_STATIC && original.aux_count != 0 {
+                        if original.section_number <= 0
+                            || original.storage_class == IMAGE_SYM_CLASS_STATIC && original.aux_count != 0
+                        {
                             continue;
                         }
                         // A native symbol at its resolver source has this exact

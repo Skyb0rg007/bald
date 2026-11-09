@@ -598,7 +598,7 @@ pub struct RelrLayout<'view, 'link> {
     pub global_flags: &'view [u8],
     pub glob_dat: &'view [GlobalId],
     pub pie: bool,
-    pub lld: bool,
+    pub unaligned_words: bool,
     pub arch: Arch,
     /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
     pub word: u64,
@@ -614,25 +614,25 @@ pub fn relr_word_site(arch: Arch, rtype: u32) -> bool {
 
 /// GNU loaders require bytewise stores for misaligned SPARC/PowerPC words.
 #[inline]
-pub fn unaligned_dynamic_word(arch: Arch, lld: bool, _align: u64, address: u64) -> bool {
+pub fn unaligned_dynamic_word(arch: Arch, lld: bool, address: u64) -> bool {
     !lld && matches!(arch, Arch::Sparc64 | Arch::Ppc32 | Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1)
         && !address.is_multiple_of(arch.word_size())
 }
 
-/// RELR entries describe even final addresses, including non-word-aligned ones.
+/// RELR requires an even input placement guarantee and even relocation coordinates.
 #[inline]
-pub fn relr_packable(_align: u64, address: u64, _word: u64) -> bool {
-    address & 1 == 0
+pub fn relr_packable(align: u64, address: u64, _word: u64) -> bool {
+    align >= 2 && address & 1 == 0
 }
-/// Explicit SUBALIGN retains the script's word-alignment packing restriction.
+/// Callers combine remapped input offset and final address for parity.
 #[inline]
-pub fn relr_input_packable(output: &OutputSection, offset: u64, address: u64, word: u64) -> bool {
-    output.script_input_policy.subalign().is_none_or(|cap| cap >= word) && relr_packable(1, offset | address, word)
+pub fn relr_input_packable(output: &OutputSection, align: u64, offsets: u64, word: u64) -> bool {
+    relr_packable(relr_input_alignment(output, align), offsets, word)
 }
 /// The input alignment guaranteed after script placement.
 #[inline]
 pub fn relr_input_alignment(output: &OutputSection, natural: u64) -> u64 {
-    (output.script_input_policy.subalign()).map_or(natural, |cap| natural.min(cap))
+    output.script_input_policy.subalign().unwrap_or(natural)
 }
 /// Whether relaxation changes the split between ordinary and packed
 /// relative relocations. Only such a change invalidates a reused dynamic
@@ -691,7 +691,7 @@ pub fn relr_words(
             global_flags: &layout.relocations.global_flags,
             glob_dat: &dynamic.metadata.glob_dat,
             pie: layout.image.pie,
-            lld: layout.target.lld,
+            unaligned_words: unaligned_dynamic_word(layout.target.arch, layout.target.lld, 1),
             arch: layout.target.arch,
             word,
             memtag: dynamic.layout.memtag_globals.as_ref().map(|state| &state.tags),
@@ -708,7 +708,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
     layout: RelrLayout<'_, '_>,
     tags: &bald_aarch64_memtag::relocations::Tags,
 ) -> Result<Vec<u64>> {
-    let address_mask = if unaligned_dynamic_word(layout.arch, layout.lld, 1, 1) { layout.word - 1 } else { 1 };
+    let address_mask = if layout.unaligned_words { layout.word - 1 } else { 1 };
     let per_file = files
         .par_iter()
         .enumerate()
@@ -737,7 +737,8 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
                 }
                 let osec = &layout.outsecs[pl.out_sec.output_index()];
                 let relas = obj.relas_for(shndx)?;
-                let pack = !CAPPED || osec.script_input_policy.subalign().is_none_or(|cap| cap >= layout.word);
+                let natural = obj.sections[shndx].sh_addralign;
+                let pack = (if CAPPED { relr_input_alignment(osec, natural) } else { natural }) >= 2;
                 let legacy = if matches!(osec.name.as_ref(), b".init_array" | b".fini_array") {
                     bald_layout_placement::legacy::Array::for_section(obj, shndx, &osec.name)?
                 } else {
@@ -817,7 +818,8 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: 
         }
         let output = &layout.outsecs[pl.out_sec.output_index()];
         let rela = &obj.relas_for(shndx)?.at(site.relocation().index());
-        let pack = !CAPPED || output.script_input_policy.subalign().is_none_or(|cap| cap >= layout.word);
+        let natural = obj.sections[shndx].sh_addralign;
+        let pack = (if CAPPED { relr_input_alignment(output, natural) } else { natural }) >= 2;
         let offset = if RELAXED {
             layout.deletions.remap(InputSectionId::new(FileId::from_usize_unchecked(fi), section), rela.r_offset)
         } else {

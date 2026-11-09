@@ -419,11 +419,6 @@ pub fn section_disposition_in<'link>(
     if shdr.sh_flags & SHF_EXCLUDE != 0 {
         return SectionDisposition::Dropped;
     }
-    if warnings == WarningSections::Gnu
-        && let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice())
-    {
-        return SectionDisposition::LinkWarning(symbol);
-    }
     let dropped = match debug {
         DebugOutput::Keep => false,
         DebugOutput::Strip => gnu_debugging_section(name),
@@ -691,6 +686,12 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
         n if n.starts_with(b".note") => SHT_NOTE,
         _ => SHT_PROGBITS,
     }
+}
+/// GNU builds the header only for an output still named `.eh_frame`.
+/// `claim_linker_made` leaves same-name descriptions unclaimed, so an
+/// explicit `.eh_frame : { *(.eh_frame) }` still gets the header.
+pub fn gnu_frame_header(script: Option<&bald_script_sections::Sections>) -> bool {
+    script.and_then(|sc| sc.claim_linker_made(b".eh_frame")).is_none()
 }
 /// Whether a script's `/DISCARD/` claims a note the linker makes.
 pub fn discarded_note(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {

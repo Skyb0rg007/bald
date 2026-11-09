@@ -7,6 +7,7 @@ use bald_reloc::BaseRelativeDynamic;
 mod sections;
 use anyhow::Result;
 use bald_input_types::{DsoId, FileRef, SectionFold, SectionRelocationId};
+use bald_layout_dyn_got::count_got_relative_relocations;
 use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
 use bald_layout_dyn_inputs::{inputs, relocations};
 use bald_layout_dyn_scan::ScanPre;
@@ -15,7 +16,7 @@ use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, IfuncSections, IpltTable};
 use inputs::DynamicInputs;
-use relocations::{count_abs64_dynamic_relocations, count_got_relative_relocations};
+use relocations::count_abs64_dynamic_relocations;
 use sections::{DynamicSectionPlan, configure_dynamic_sections, configure_static_interpreter, has_inputs};
 #[derive(Clone)]
 pub struct DynShape {
@@ -139,6 +140,7 @@ pub fn build_dynamic_shape(
     opts: DynamicOptions<'_>,
     relr_size_hint: u64,
     auth_hints: bald_aarch64_auth_relr::Hints,
+    absolute_hint: Option<&[u64]>,
     pre: Option<ScanPre>,
     deletions: &Deletions,
 ) -> Result<DynShape> {
@@ -348,6 +350,7 @@ pub fn build_dynamic_shape(
         (opts.output.arch, opts.output.lld),
         deletions,
         &tags,
+        absolute_hint,
     )?;
     if let Some(sites) = auth_data_sites.as_deref() {
         let authenticated = bald_pauth_data::count(
@@ -583,6 +586,7 @@ pub fn build_dynamic_shape(
                 iplt: &iplt,
                 deletions,
                 got_counts,
+                addresses: absolute_hint,
             },
         )?;
     }

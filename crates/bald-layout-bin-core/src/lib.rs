@@ -69,7 +69,11 @@ pub fn bin_core<'link>(
                 let deferred = Some(MergePreparation::Deferred);
                 let (core, ps) = rayon::join(
                     || parallel::bin(storage, cache, files, discarded, opts, deletions, Some(&pre), deferred),
-                    || bald_layout_bin_merge_dedup::prescan_merge_with(storage, cache, files, &pre, pipeline),
+                    || {
+                        bald_layout_bin_merge_dedup::prescan_merge_with(
+                            storage, cache, files, &pre, pipeline, discarded,
+                        )
+                    },
                 );
                 let mut core = core?;
                 let ps = ps?;

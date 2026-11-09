@@ -459,6 +459,8 @@ pub fn check_narrow_field(
 #[derive(Clone, Copy)]
 pub struct X86ScanOptions<'a> {
     pub has_interposable: bool,
+    /// Publish locally settled weak references under -z dynamic-undefined-weak.
+    pub publish_weak: bool,
     /// Some global is an object's absolute symbol ([`absolute_global`]).
     pub has_absolute: bool,
     pub pie: bool,
