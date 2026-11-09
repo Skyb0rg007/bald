@@ -35,18 +35,25 @@ impl LinkStorage {
 impl LinkStorage {
     pub fn note_archive_symbols(&self, path: &str, names: Vec<&[u8]>) {
         // Copy the names, each followed by a NUL, into the arena once; later
-        // readers borrow that copy instead of copying again.
+        // readers borrow that copy instead of copying again. Record where
+        // each non-empty name lies, so readers need not search for NULs.
         let len: usize = names.iter().map(|name| name.len() + 1).sum();
+        let mut spans = Vec::with_capacity(if u32::try_from(len).is_ok() { names.len() } else { 0 });
         let stored = self.with_arena(|arena| {
             let bytes = arena.alloc(len);
             let mut at = 0;
             for name in &names {
+                if !name.is_empty() && spans.capacity() != 0 {
+                    spans.push((at as u32, name.len() as u32));
+                }
                 bytes[at..at + name.len()].copy_from_slice(name);
                 at += name.len();
                 bytes[at] = 0;
                 at += 1;
             }
-            (bytes.as_ptr() as usize, len)
+            let spans: &[(u32, u32)] = arena.copy_slice(&spans);
+            let indexed = u32::try_from(len).is_ok();
+            [bytes.as_ptr() as usize, len, spans.as_ptr() as usize, if indexed { spans.len() } else { usize::MAX }]
         });
         self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(path.to_owned(), stored);
     }
@@ -55,7 +62,7 @@ impl LinkStorage {
         self.parse.archive_symbols.get().is_some_and(|map| map.lock().unwrap().contains_key(path))
     }
     pub fn archive_symbols<'a>(&'a self, path: &str) -> Option<Vec<&'a [u8]>> {
-        let (address, len) = *self.parse.archive_symbols.get()?.lock().unwrap().get(path)?;
+        let [address, len, spans, count] = *self.parse.archive_symbols.get()?.lock().unwrap().get(path)?;
         if len == 0 {
             return Some(Vec::new());
         }
@@ -63,6 +70,11 @@ impl LinkStorage {
         // storage's arena, which keeps every allocation in place, unchanged,
         // until the storage is dropped; the result borrows the storage.
         let bytes: &'a [u8] = unsafe { std::slice::from_raw_parts(address as *const u8, len) };
+        if count != usize::MAX {
+            // SAFETY: as above, for the `count` spans recorded with the copy.
+            let spans: &'a [(u32, u32)] = unsafe { std::slice::from_raw_parts(spans as *const (u32, u32), count) };
+            return Some(spans.iter().map(|&(at, len)| &bytes[at as usize..at as usize + len as usize]).collect());
+        }
         // The NUL-terminated names, skipping empty ones.
         let mut names = Vec::new();
         let mut rest = bytes;
