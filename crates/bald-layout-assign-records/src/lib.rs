@@ -623,13 +623,19 @@ pub fn apply_locality(
             }
         }
     }
+    // `records` is empty when no `.symtab` is written (`-s`, or the
+    // stripped stub-sizing pass): there is nothing to omit then.
     for id in omitted {
         match records {
             GlobalRecords::General(records) => {
-                records[id.index()] = None;
+                if let Some(record) = records.get_mut(id.index()) {
+                    *record = None;
+                }
             }
             GlobalRecords::Fast(records) => {
-                records[id.index()] = None;
+                if let Some(record) = records.get_mut(id.index()) {
+                    *record = None;
+                }
             }
         }
     }
