@@ -406,7 +406,9 @@ fn lld_inputs<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>, aliases: &mut F
                         if original.storage_class == IMAGE_SYM_CLASS_STATIC && original.aux_count != 0 {
                             continue;
                         }
-                        if inputs.objects[source].symbol_name(original) == name {
+                        // A native symbol at its resolver source has this exact
+                        // spelling. Only aliases need a second name comparison.
+                        if (source == oi && slot == at) || inputs.objects[source].symbol_name(original) == name {
                             if std::mem::replace(&mut written[source][slot], true) {
                                 continue;
                             }
@@ -858,8 +860,10 @@ mod tests {
         let name = "x".repeat(10_000_000);
         let id = OutputSectionId::from_usize_unchecked(0);
         let definitions = NameMap::from_groups(&[vec![(name.as_bytes(), Def::synthetic(0x1000, id))]], |_, _| {});
-        let outsecs = [OutSec {
-            name: b".longsection".to_vec(),
+        // LLD places section names before symbol names. Make the first
+        // section name large too, so the second header needs base-64 digits.
+        let outsecs = [name.as_bytes().to_vec(), b".longsection".to_vec()].map(|name| OutSec {
+            name,
             chars: 0x40000040,
             align: 1,
             size: 4,
@@ -867,13 +871,13 @@ mod tests {
             file_off: 0x200,
             has_raw: true,
             initialized_size: None,
-        }];
+        });
         let inputs = Inputs {
             objects: &[],
             placements: &[],
             outsecs: &outsecs,
-            order: &[id],
-            section_numbers: &[1],
+            order: &[id, OutputSectionId::from_usize_unchecked(1)],
+            section_numbers: &[1, 2],
             local_rvas: &[],
             definitions: &definitions,
             absolutes: &FxHashMap::default(),
@@ -892,10 +896,11 @@ mod tests {
         };
         let mut image = vec![0; 0x204];
         image[60..64].copy_from_slice(&0x80u32.to_le_bytes());
-        image[0xa0..0xa4].copy_from_slice(&4u32.to_le_bytes()); // VirtualSize
+        image[0xc8..0xcc].copy_from_slice(&4u32.to_le_bytes()); // VirtualSize
         append(&mut image, &inputs, &mut Vec::new());
-        assert!(image[0x98..0xa0].starts_with(b"//"));
-        assert_eq!(&image[0xa0..0xa4], &4u32.to_le_bytes());
-        assert!(image.ends_with(b".longsection\0"));
+        assert!(image[0xc0..0xc8].starts_with(b"//"));
+        assert_eq!(&image[0xc8..0xcc], &4u32.to_le_bytes());
+        let strings = 0x204 + 18;
+        assert_eq!(&image[strings + 4 + name.len() + 1..strings + 4 + name.len() + 14], b".longsection\0");
     }
 }

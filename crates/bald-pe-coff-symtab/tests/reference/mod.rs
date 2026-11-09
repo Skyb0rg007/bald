@@ -8,7 +8,8 @@
 //! run time, to their first 8 bytes.
 
 use bald_coff_types::{
-    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL,
+    IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_LABEL, IMAGE_SYM_CLASS_STATIC,
+    IMAGE_SYM_CLASS_WEAK_EXTERNAL,
 };
 use bald_pe_write_plan::Def;
 use bald_pe_write_types::OutputSectionId;
@@ -245,28 +246,37 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
 fn lld_symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>, listed: &mut FxHashSet<&'a [u8]>) {
     for (oi, object) in inputs.objects.iter().enumerate() {
         for (si, symbol) in object.symbols.iter().enumerate() {
+            if symbol.storage_class == IMAGE_SYM_CLASS_LABEL
+                || symbol.storage_class == IMAGE_SYM_CLASS_STATIC && symbol.aux_count != 0
+            {
+                continue;
+            }
             let name = object.symbol_name(symbol);
             let global = matches!(symbol.storage_class, IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL);
-            if name.is_empty() || global && listed.contains(name) {
+            if name.is_empty()
+                || matches!(name, b"@feat.00" | b"@comp.id")
+                || symbol.section_number == -2
+                || global && listed.contains(name)
+            {
                 continue;
             }
             let (value, section, kind, class) = if global {
                 if let Some(definition) = inputs.definitions.get(name) {
-                    let kind = match definition.source() {
-                        None => 0,
+                    let (kind, storage) = match definition.source() {
+                        None => (0, IMAGE_SYM_CLASS_EXTERNAL),
                         Some((file, index)) => {
                             let Some(chosen) = inputs.objects.get(file).and_then(|o| o.symbols.get(index)) else {
                                 continue;
                             };
-                            if chosen.section_number <= 0 {
+                            if chosen.storage_class == IMAGE_SYM_CLASS_STATIC && chosen.aux_count != 0 {
                                 continue;
                             }
-                            chosen.sym_type
+                            (chosen.sym_type, chosen.storage_class)
                         }
                     };
                     let out = &inputs.outsecs[definition.out.index()];
                     let number = inputs.section_numbers[definition.out.index()] as i16;
-                    let location = if number != 0 && out.rva <= definition.rva && !out.name.starts_with(b".debug_") {
+                    let location = if number != 0 && out.rva <= definition.rva {
                         Some((out.rva, number))
                     } else {
                         section_at(inputs, definition.rva)
@@ -274,9 +284,9 @@ fn lld_symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>, listed: &mut F
                     let Some((base, number)) = location else {
                         continue;
                     };
-                    (definition.rva - base, number, kind, IMAGE_SYM_CLASS_EXTERNAL)
+                    (definition.rva - base, number, kind, storage)
                 } else if let Some(&value) = inputs.absolutes.get(name) {
-                    (value, -1, symbol.sym_type, IMAGE_SYM_CLASS_EXTERNAL)
+                    (value, -1, 0, IMAGE_SYM_CLASS_EXTERNAL)
                 } else {
                     continue;
                 }
@@ -292,13 +302,10 @@ fn lld_symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>, listed: &mut F
                 let output = inputs.placements[oi][symbol.section_number as usize - 1].out;
                 let out = &inputs.outsecs[output.index()];
                 let number = inputs.section_numbers[output.index()] as i16;
-                let Some((base, number)) = (number != 0 && out.rva <= value && !out.name.starts_with(b".debug_"))
-                    .then_some((out.rva, number))
-                    .or_else(|| section_at(inputs, value))
-                else {
+                if number == 0 || out.name.starts_with(b".debug_") {
                     continue;
-                };
-                (value - base, number, symbol.sym_type, IMAGE_SYM_CLASS_STATIC)
+                }
+                (value - out.rva, number, symbol.sym_type, IMAGE_SYM_CLASS_STATIC)
             };
             table.push(name, value, section, kind, class);
             if global {

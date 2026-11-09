@@ -117,7 +117,7 @@ fn gnu_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
             b"_NULL_IMPORT_DESCRIPTOR",
         ]
         .contains(&name)
-        || [b"__rtti_".as_slice(), b"__builtin_", b"__nm_"].iter().any(|prefix| symbol.starts_with(prefix))
+        || [b"__rtti_".as_slice(), b"__builtin_", b"__nm_"].iter().any(|prefix| name.starts_with(prefix))
         || [b"_head_".as_slice(), b"_IMPORT_DESCRIPTOR_", b".weak."].iter().any(|prefix| name.starts_with(prefix))
         || name.ends_with(b"_iname")
     {

@@ -713,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn virtual_initialized_data_keeps_its_size_without_file_bytes() {
+    fn initialized_data_without_a_file_pointer_is_virtual() {
         let mut bytes = object(60, 1, 0, 0);
         put32(&mut bytes, 20 + 16, 4);
         put32(&mut bytes, 20 + 36, IMAGE_SCN_CNT_INITIALIZED_DATA);
