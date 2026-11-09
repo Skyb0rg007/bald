@@ -1,0 +1,214 @@
+#![cfg(target_os = "linux")]
+//! Round-34 audit (RAWFMT): raw `binary`/`ihex`/`srec` output, `-b binary`
+//! inputs and embedded-style (`-N`, script-placed) links, checked against
+//! GNU ld 2.42/2.44 and ld.lld 23 (expected values are theirs).
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use bald_test_support_base::bald_executable;
+
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
+impl Case {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        for name in ["ld", "ld.lld"] {
+            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
+        }
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) {
+        std::fs::write(self.dir.join(name), bytes).unwrap();
+    }
+
+    fn assemble(&self, name: &str, source: &str) {
+        self.write(&format!("{name}.s"), source.as_bytes());
+        let out = Command::new("as")
+            .args([format!("{name}.s"), "-o".into(), format!("{name}.o")])
+            .current_dir(&self.dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// Run bald as `linker` with `args`, writing `out`.
+    fn run(&self, linker: &str, args: &[&str]) -> Output {
+        Command::new(self.dir.join(linker))
+            .arg("--no-fork")
+            .args(args)
+            .args(["-o", "out"])
+            .current_dir(&self.dir)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap()
+    }
+
+    fn link(&self, linker: &str, args: &[&str]) -> String {
+        let out = self.run(linker, args);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{linker} {args:?}: {stderr}");
+        stderr
+    }
+
+    fn out(&self) -> Vec<u8> {
+        std::fs::read(self.dir.join("out")).unwrap()
+    }
+
+    /// `sh_addr` of the section `name` in `out`, from `readelf -SW`.
+    fn addr(&self, name: &str) -> u64 {
+        let out = Command::new("readelf").args(["-SW", "out"]).current_dir(&self.dir).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let row = text
+            .lines()
+            .find(|line| line.split_whitespace().any(|field| field == name))
+            .unwrap_or_else(|| panic!("no {name}:\n{text}"));
+        let fields: Vec<&str> = row.split_whitespace().skip_while(|field| *field != name).collect();
+        u64::from_str_radix(fields[2], 16).unwrap()
+    }
+}
+
+/// Severity: wrong-output (high for raw images: the image no longer starts
+/// with the code).
+/// Rule: GNU ld's `-N` script (`elf_x86_64.xbn`, every ELF emulation) keeps
+/// the ordinary section order — `.text`, then `.rodata`, then `.data` — and
+/// only makes `.text` writable (WAX). GNU ld 2.42/2.44 `ld -N t.o` gives
+/// `.text` 0x400078, `.data` 0x40007c, and `ld -N --oformat binary t.o`
+/// writes `90 01 00 00 00` (code first), the boot-sector idiom.
+/// bald sorts the now-writable `.text` with the data: `.data` 0x400078,
+/// `.text` 0x40007c, raw image `01 00 00 00 90` (same on AArch64; with
+/// `-N -Ttext=0x7c00` `.rodata`/`.data` stay at 0x4000b0 below the code).
+/// Regression from the A34-GNUDEFAULT-01 repair (3d692d441e), which sets
+/// SHF_WRITE on `.text` before the sections are ordered.
+/// Offender: crates/bald-layout-assign-sections/src/lib.rs `prepare` (the
+/// OMagic `output.flags |= SHF_WRITE` runs before `order_sections`).
+#[test]
+fn omagic_keeps_text_ahead_of_data() {
+    let case = Case::new();
+    case.assemble("t", ".text\n.globl _start\n_start: nop\n.data\n.long 1\n");
+    case.link("ld", &["-N", "t.o"]);
+    assert!(case.addr(".text") < case.addr(".data"), "GNU ld -N: .text 0x400078, .data 0x40007c");
+    case.link("ld", &["-N", "--oformat", "binary", "t.o"]);
+    assert_eq!(case.out(), [0x90, 1, 0, 0, 0], "GNU ld -N --oformat binary: code first");
+}
+
+/// Severity: wrong-output (spurious diagnostic, low).
+/// Rule: GNU ld's "has a LOAD segment with RWX permissions" warning is about
+/// ELF program headers; a raw `binary`/`ihex`/`srec` image has none, so
+/// GNU ld 2.42/2.44 and ld.lld 23 print nothing for
+/// `ld -N --oformat binary t.o` (they do warn for the ELF output).
+/// bald warns "out: LOAD segment at 0x400000 has RWX permissions" for the
+/// raw image.
+/// Offender: the RWX-segment warning in the ELF writer runs on the staged
+/// ELF image before it is converted to the raw format.
+#[test]
+fn raw_output_does_not_warn_about_rwx_segments() {
+    let case = Case::new();
+    case.assemble("t", ".text\n.globl _start\n_start: nop\n.data\n.long 1\n");
+    for format in ["binary", "ihex", "srec"] {
+        let stderr = case.link("ld", &["-N", "--oformat", format, "t.o"]);
+        assert!(!stderr.contains("RWX"), "--oformat {format}: {stderr}");
+    }
+}
+
+/// Severity: wrong-output (low).
+/// Rule: GNU ld's default script assigns the location counter in its
+/// alignment statements whether or not `.text` has inputs: on x86-64
+/// (`-z separate-code`) the `ALIGN(CONSTANT (MAXPAGESIZE))` before the
+/// code and after it put the first data at 0x401000; on AArch64/RISC-V
+/// `DATA_SEGMENT_ALIGN` moves it to the next max page (0x410078 /
+/// 0x11078). GNU ld 2.42 `ld -b binary blob` (no ELF objects, so no
+/// `.text` input section at all) gives `.data` 0x401000;
+/// `aarch64-linux-gnu-ld -b binary blob` 0x410078. The same holds for any
+/// object without a `.text` section (`objcopy -R .text`).
+/// bald puts `.data` right after the headers (0x400078 on both, in the
+/// header page), although with an empty `.text` input section present it
+/// matches GNU.
+/// Offender: built-in layout (bald-layout-builtin-segments): the first
+/// segment is never page-separated when no code segment exists.
+#[test]
+fn link_without_text_section_aligns_the_first_data_like_gnu() {
+    let case = Case::new();
+    case.write("blob", b"AB");
+    case.link("ld", &["-m", "elf_x86_64", "-b", "binary", "blob"]);
+    assert_eq!(case.addr(".data"), 0x401000, "GNU ld 2.42 x86-64");
+    case.link("ld", &["-m", "aarch64linux", "-b", "binary", "blob"]);
+    assert_eq!(case.addr(".data"), 0x410078, "GNU ld 2.42 aarch64");
+}
+
+/// Severity: accepts-invalid (low).
+/// Rule: ld.lld infers the target from the first ELF input; a `-b binary`
+/// file has no machine, so with only binary inputs and no `-m` LLD 23
+/// stops: "target emulation unknown: -m or at least one .o file required"
+/// (exit 1). Repro: `ld.lld -b binary blob` (also with `-r`).
+/// bald, run as ld.lld, links an x86-64 executable.
+/// Offender: ld.lld-mode target selection (no check that some input or
+/// `-m` determined the machine).
+#[test]
+fn lld_binary_only_inputs_need_an_emulation() {
+    let case = Case::new();
+    case.write("blob", b"AB");
+    for args in [&["-b", "binary", "blob"][..], &["-r", "-b", "binary", "blob"]] {
+        let out = case.run("ld.lld", args);
+        assert_eq!(out.status.code(), Some(1), "ld.lld {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+/// Severity: wrong-output.
+/// Rule: in GNU ld an output-section description whose inputs are all
+/// empty is removed, but its address expression is still evaluated and
+/// sets `.` — exactly as when no input matches at all (which bald gets
+/// right). GNU ld 2.42 with `.s0 0x5000 : { *(.s0) } .s1 . + 0x30 : {...}`
+/// and an object holding an empty `.s0` gives `.s1` 0x5030 (`.s1
+/// ALIGN(16)` 0x5000; ld.lld 23 keeps `.s0` and agrees).
+/// bald ignores the removed section's address: `.s1` 0x1031 (0x1010),
+/// following `.text`. Raw images and their symbols move accordingly.
+/// Offender: GNU-mode script walk for a description emptied of zero-size
+/// inputs (bald-layout-script-*: the removed description does not set `.`).
+#[test]
+fn removed_description_with_empty_inputs_still_sets_dot() {
+    let case = Case::new();
+    case.assemble("e", ".globl _start\n_start: nop\n.section .s0,\"a\"\n.section .s1,\"aw\"\n.long 7\n");
+    case.write("a.ld", b"SECTIONS { .text 0x1000 : { *(.text) } .s0 0x5000 : { *(.s0) } .s1 . + 0x30 : { *(.s1) } }");
+    case.write("b.ld", b"SECTIONS { .text 0x1000 : { *(.text) } .s0 0x5000 : { *(.s0) } .s1 ALIGN(16) : { *(.s1) } }");
+    case.link("ld", &["-T", "a.ld", "e.o"]);
+    assert_eq!(case.addr(".s1"), 0x5030, "GNU ld 2.42");
+    case.link("ld", &["-T", "b.ld", "e.o"]);
+    assert_eq!(case.addr(".s1"), 0x5000, "GNU ld 2.42");
+}
+
+/// Severity: wrong-output.
+/// Rule: in a raw (`--oformat binary/ihex/srec`) GNU link a `(NOLOAD)`
+/// section is not allocated, so it never moves the default region's
+/// cursor; an address-less section after it starts after the last loaded
+/// section (F1366), whether or not a NOLOAD section in between has an
+/// address. GNU ld 2.42/2.44, script `.text 0x1000 : {...} .s0 : {...}
+/// .s1 (NOLOAD) : {0x100 bytes} .s2 0x8000 (NOLOAD) : {...} .s3 : {...}`:
+/// `.s3` at 0x1005 and a 9-byte image.
+/// bald puts `.s3` after `.s1` (0x1105) and writes 265 bytes. Without the
+/// address on `.s2`, or without `.s1`, bald matches.
+/// Offender: GNU raw-output cursor after NOLOAD sections
+/// (crates/bald-layout-script-output/src/pass.rs `finish_empty_load` and
+/// the region cursor it feeds).
+#[test]
+fn raw_cursor_ignores_addressed_noload_after_noload() {
+    let case = Case::new();
+    case.assemble(
+        "n",
+        ".globl _start\n.text\n_start: .byte 0x90\n.section .s0,\"a\"\n.long 0x11111111\n\
+         .section .s1,\"aw\",@nobits\n.zero 0x100\n.section .s2,\"aw\",@nobits\n.zero 8\n\
+         .section .s3,\"a\"\n.long 0x33333333\n",
+    );
+    case.write(
+        "n.ld",
+        b"SECTIONS { .text 0x1000 : { *(.text) } .s0 : { *(.s0) } .s1 (NOLOAD) : { *(.s1) } \
+          .s2 0x8000 (NOLOAD) : { *(.s2) } .s3 : { *(.s3) } }",
+    );
+    case.link("ld", &["-T", "n.ld", "n.o", "--oformat", "binary"]);
+    assert_eq!(case.out(), [0x90, 0x11, 0x11, 0x11, 0x11, 0x33, 0x33, 0x33, 0x33], "GNU ld 2.42/2.44");
+}

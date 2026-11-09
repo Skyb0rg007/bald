@@ -41,8 +41,6 @@ pub struct SavedInputState {
     copy_needed: bool,
     whole_archive: bool,
     link_static: bool,
-    binary_format: bool,
-    lazy_objects: bool,
 }
 pub struct InputScope<'state, 'arg> {
     input: &'state mut InputState<'arg>,
@@ -58,8 +56,6 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
             copy_needed: self.input.copy_needed,
             whole_archive: self.input.whole_archive,
             link_static: self.input.link_static,
-            binary_format: self.input.binary_format,
-            lazy_objects: self.input.lazy_objects,
         });
     }
     pub fn pop_state(&mut self) -> bool {
@@ -70,8 +66,6 @@ impl<'state, 'arg> InputScope<'state, 'arg> {
         self.input.copy_needed = saved.copy_needed;
         self.input.whole_archive = saved.whole_archive;
         self.input.link_static = saved.link_static;
-        self.input.binary_format = saved.binary_format;
-        self.input.lazy_objects = saved.lazy_objects;
         true
     }
     pub fn set_as_needed(&mut self, enabled: bool) {
