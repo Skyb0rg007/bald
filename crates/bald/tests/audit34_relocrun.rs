@@ -29,13 +29,14 @@ fn driver(dir: &Path, name: &str) -> PathBuf {
     link
 }
 
-fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
+fn assemble(dir: &Path, triple: &str, extra: &[&str], name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
     std::fs::write(&src, source).unwrap();
     let obj = dir.join(format!("{name}.o"));
     let out = Command::new("llvm-mc")
         .arg(format!("--triple={triple}"))
         .arg("--filetype=obj")
+        .args(extra)
         .arg(&src)
         .arg("-o")
         .arg(&obj)
@@ -89,6 +90,7 @@ fn gnu_strip_all_with_an_undefined_weak_symbol_links_and_runs() {
     let obj = assemble(
         &dir,
         "x86_64-linux-gnu",
+        &[],
         "a",
         "\t.weak wu\n\t.text\n\t.globl _start\n_start:\n\tmovabs $wu, %rdi\n\tmov $1, %eax\n\tmov $42, %ecx\n\
          \ttest %rdi, %rdi\n\tcmovz %ecx, %eax\n\tmov %eax, %edi\n\tmov $60, %eax\n\tsyscall\n\
@@ -99,4 +101,108 @@ fn gnu_strip_all_with_an_undefined_weak_symbol_links_and_runs() {
     assert_linked(&out, "ld -static -s");
     let run = Command::new(&exe).output().unwrap();
     assert_eq!(run.status.code(), Some(42), "weak undefined must resolve to 0");
+}
+
+fn qemu(arch: &str) -> Option<String> {
+    let tool = format!("qemu-{arch}-static");
+    Command::new(&tool).arg("--version").output().ok().filter(|o| o.status.success()).map(|_| tool)
+}
+
+/// Rewrites the type of the first `SHT_RELA` record of type `from` in a
+/// little-endian ELF64 object to `to`: the system assembler cannot spell
+/// some relocation types, so the test assembles a neighbour and retypes it.
+fn retype_first_rela(obj: &Path, from: u32, to: u32) {
+    let mut bytes = std::fs::read(obj).unwrap();
+    let u16_at = |b: &[u8], o: usize| u16::from_le_bytes(b[o..o + 2].try_into().unwrap()) as usize;
+    let u64_at = |b: &[u8], o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap()) as usize;
+    let (shoff, shentsize, shnum) = (u64_at(&bytes, 0x28), u16_at(&bytes, 0x3a), u16_at(&bytes, 0x3c));
+    for index in 0..shnum {
+        let header = shoff + index * shentsize;
+        if u32::from_le_bytes(bytes[header + 4..header + 8].try_into().unwrap()) != 4 {
+            continue;
+        }
+        let (offset, size) = (u64_at(&bytes, header + 0x18), u64_at(&bytes, header + 0x20));
+        for record in (offset..offset + size).step_by(24) {
+            let info = record + 8;
+            if u32::from_le_bytes(bytes[info..info + 4].try_into().unwrap()) == from {
+                bytes[info..info + 4].copy_from_slice(&to.to_le_bytes());
+                std::fs::write(obj, bytes).unwrap();
+                return;
+            }
+        }
+    }
+    panic!("no relocation of type {from} in {}", obj.display());
+}
+
+/// Runs `prog` under qemu; the program exits 42 when its relocated value
+/// matches the one computed through `bcl`/`mflr` + `REL16_HA`/`REL16_LO`.
+fn ppc64le_exit(tool: &str, cpu: &str, prog: &Path) -> Option<i32> {
+    Command::new(tool).arg("-cpu").arg(cpu).arg(prog).output().unwrap().status.code()
+}
+
+const PPC64LE_CHECK: &str = "\tbcl 20, 31, .Lb\n.Lb:\tmflr 4\n\taddis 4, 4, (v+1-.Lb)@ha\n\taddi 4, 4, (v+1-.Lb)@l\n\
+     \tli 5, 1\n\tcmpd 3, 4\n\tbne 1f\n\tli 5, 42\n1:\tmr 3, 5\n\tli 0, 1\n\tsc\n\t.data\n\t.quad 0\nv:\t.quad 7\n";
+
+/// Severity: build break (category D).
+/// Reference: GNU ld 2.44 (`ppc64_elf_relocate_section`,
+/// `R_PPC64_REL16DX_HA`: `#ha(S + A - P)` split into the `d0:d1:d2` fields
+/// of `addpcis`) links this static executable and it runs (exit 42). The
+/// ELFv2 ABI lists `R_PPC64_REL16DX_HA` (246); GNU as emits it for
+/// `addpcis rT, (sym - .)@ha` (POWER9). (LLD 23 does not implement it.)
+/// Repro: `addpcis 3, (v+1-(.+4))@ha; addi 3, 3, (v+1-(.La+4))@l` and a
+/// `bcl`-based check; `ld -static` (GNU personality): bald refuses with
+/// "ppc64 relocation type 246 ... is not supported".
+/// Offending function: `crates/bald-output-apply-ppc64` / `bald-reloc-scan-ppc64`
+/// (no `R_PPC64_REL16DX_HA` arm).
+#[test]
+fn gnu_ppc64_rel16dx_ha_addpcis_links_and_runs() {
+    let Some(tool) = qemu("ppc64le") else { return };
+    if !have("llvm-mc") {
+        return;
+    }
+    let dir = scratch("rel16dx");
+    // llvm-mc cannot spell R_PPC64_REL16DX_HA: assemble REL16_HA on the
+    // `addpcis` and retype it (252 -> 246).
+    let source = format!(
+        "\t.abiversion 2\n\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_PPC64_REL16_HA, v-3\n\taddpcis 3, 0\n\
+         \t.reloc ., R_PPC64_REL16_LO, v+1\n\taddi 3, 3, 0\n{PPC64LE_CHECK}"
+    );
+    let obj = assemble(&dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
+    retype_first_rela(&obj, 252, 246);
+    let exe = dir.join("a.out");
+    let out = link(&dir, "ld", &["-static"], &[&obj], &exe);
+    assert_linked(&out, "ld -static (R_PPC64_REL16DX_HA)");
+    assert_eq!(ppc64le_exit(&tool, "power9", &exe), Some(42), "addpcis must reach v+1");
+}
+
+/// Severity: build break (category D).
+/// Reference: GNU ld 2.44 (`ppc64_elf_relocate_section`, `R_PPC64_D34`:
+/// `S + A` into the 34-bit split immediate of a prefixed `pli`/`paddi` with
+/// R=0) links this static executable and it runs (exit 42). GNU as emits
+/// `R_PPC64_D34` (128) for `pli rT, sym` (POWER10). (LLD 23 does not
+/// implement it.)
+/// Repro: `pli 3, v+1` and a `bcl`-based check; `ld -static` (GNU
+/// personality): bald refuses with "ppc64 relocation type 128 ... is not
+/// supported". The rest of the absolute 34-bit family (`D34_LO`,
+/// `D34_HI30`, `D34_HA30`, `ADDR16_HIGHER34` ...) is missing likewise.
+/// Offending function: `crates/bald-output-apply-ppc64` / `bald-reloc-scan-ppc64`
+/// (no `R_PPC64_D34` arm).
+#[test]
+fn gnu_ppc64_d34_pli_links_and_runs() {
+    let Some(tool) = qemu("ppc64le") else { return };
+    if !have("llvm-mc") {
+        return;
+    }
+    let dir = scratch("d34");
+    // llvm-mc aborts on `pli 3, sym`: assemble PCREL34 on a `pli 3, 0` (R=0)
+    // and retype it (132 -> 128).
+    let source = format!(
+        "\t.abiversion 2\n\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_PPC64_PCREL34, v+1\n\tpli 3, 0\n{PPC64LE_CHECK}"
+    );
+    let obj = assemble(&dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
+    retype_first_rela(&obj, 132, 128);
+    let exe = dir.join("a.out");
+    let out = link(&dir, "ld", &["-static"], &[&obj], &exe);
+    assert_linked(&out, "ld -static (R_PPC64_D34)");
+    assert_eq!(ppc64le_exit(&tool, "power10", &exe), Some(42), "pli must load v+1");
 }
