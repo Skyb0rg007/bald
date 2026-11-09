@@ -3,7 +3,7 @@ use anyhow::Result;
 use bald_dynamic::DsoRefKind;
 use bald_elf_types::{STB_WEAK, STT_TLS};
 use bald_input_storage::LinkStorage;
-use bald_input_types::RawInput;
+use bald_input_types::{LazySym, RawInput};
 use bald_link_lto_plugin::fat::{Pending, native_member};
 use bald_lto_resolution::NativeSymbols;
 use bald_resolve_extract_types::Roots;
@@ -21,6 +21,7 @@ type BeforeCodegen<'a, 'names> = (&'a [&'a [u8]], &'a FxHashMap<Vec<u8>, u8>, Op
 /// stronger copy cannot suppress an earlier unclaimed weak fat provider.
 fn demanded(
     files: &[RawInput<'_>],
+    pending: &[Pending<'_>],
     roots: Roots<'_>,
     (ir_undefined, visibility, native, final_image): BeforeCodegen<'_, '_>,
     (start, count): (usize, usize),
@@ -35,6 +36,32 @@ fn demanded(
         })
     {
         return true;
+    }
+    // A retained member's weak reference becomes a rescan demand when a
+    // later DSO defines it. Pending fat providers must be restored before
+    // weak_member_references can see their native symbol summaries.
+    if let Some(weak) = native.and_then(|native| native.rescan_weak.as_deref()) {
+        for member in pending {
+            for symbol in member.unit.syms.unwrap_or_default() {
+                let (LazySym::StrongDef(name) | LazySym::Def(name) | LazySym::Common(name)) = symbol else { continue };
+                let Some(&(file, rank)) = weak.get(name) else { continue };
+                if member.unit.rank > rank {
+                    continue;
+                }
+                let Some(at) = files.iter().position(|input| {
+                    matches!(input, RawInput::Object(object)
+                    if object.name == file && object.origin.rank() == rank)
+                }) else {
+                    continue;
+                };
+                if files[at + 1..]
+                    .iter()
+                    .any(|input| matches!(input, RawInput::Dso(dso) if dso.definition(name).is_some()))
+                {
+                    return true;
+                }
+            }
+        }
     }
     let mut wanted: Vec<_> = roots
         .undefined
@@ -123,7 +150,7 @@ pub fn restore<'link>(
     roots: Roots<'_>,
     before_codegen: BeforeCodegen<'_, '_>,
 ) -> Result<(usize, usize)> {
-    if pending.is_empty() || !demanded(files, roots, before_codegen, (start, count)) {
+    if pending.is_empty() || !demanded(files, &pending, roots, before_codegen, (start, count)) {
         return Ok((start, 0));
     }
     let rescan = count != 0 || files.len() > kept_positions.len();
@@ -139,10 +166,7 @@ pub fn restore<'link>(
         if precedes_codegen {
             before += 1;
         }
-        if rescan
-            && !precedes_codegen
-            && let RawInput::Member(member) = &native
-        {
+        if rescan && let RawInput::Member(member) = &native {
             member.read_until.store(u32::MAX, Ordering::Relaxed);
         }
         restored.push((slot + if precedes_codegen { 0 } else { count }, native));
