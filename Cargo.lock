@@ -14599,6 +14599,7 @@ dependencies = [
  "bald-elf-m68k",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
+ "bald-elf-s390x",
  "bald-elf-sh4",
  "bald-elf-sparc64",
  "bald-elf-types",

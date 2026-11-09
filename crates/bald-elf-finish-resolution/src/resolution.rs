@@ -29,6 +29,8 @@ pub struct ResolveOptions<'a> {
     pub no_undefined: bool,
     pub unresolved: Unresolved,
     pub symbols: SymbolPolicy,
+    /// Numeric GNU linker assignments move in GOT slots on this target.
+    pub moving_got: bool,
     pub undef_action: UndefAction,
     pub ignore_unresolved: &'a [String],
     pub require_defined: &'a [String],
@@ -607,13 +609,18 @@ pub fn run<'link>(
     if let Some(script) = resolve.script {
         let kinds =
             bald_elf_absolute_assignments::absolute_assignments(script, files, &resolution, resolve.symbols.ld_lld);
-        resolution.moving_absolute_assigned = kinds.moving_absolute(resolve.symbols.ld_lld);
+        resolution.moving_absolute_assigned = kinds.moving_absolute(resolve.symbols.ld_lld, resolve.moving_got);
         resolution.absolute_assigned = kinds.absolute;
         resolution.fixed_assigned = kinds.fixed;
         resolution.script_symbols =
             bald_script_symbol_types::script_symbols(script, files, &mut resolution, resolve.symbols.ld_lld);
     }
-    bald_elf_absolute_assignments::numeric_assignments(resolve.defsyms, &mut resolution, resolve.symbols.ld_lld);
+    bald_elf_absolute_assignments::numeric_assignments(
+        resolve.defsyms,
+        &mut resolution,
+        resolve.symbols.ld_lld,
+        resolve.moving_got,
+    );
     bald_elf_common_policy::warnings::warn_common(
         diag,
         files,

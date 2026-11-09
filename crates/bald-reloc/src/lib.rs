@@ -66,7 +66,11 @@ pub fn build_global_flags(
         let preempt = preemptible.contains(&GlobalId::from_usize_unchecked(g));
         let mut f = 0u8;
         match glob.def {
-            Definition::Absolute { .. } if absolute_assigned(resolution, g) => f |= GF_BASE_REL,
+            Definition::Absolute { .. }
+                if resolution.moving_absolute_assigned.binary_search(&GlobalId::from_usize_unchecked(g)).is_ok() =>
+            {
+                f |= GF_BASE_REL
+            }
             Definition::Dynamic { .. } => f |= GF_DYNAMIC,
             Definition::Section(r) => {
                 let s = &files[r.file.index()].symbols[r.sym.index()];
@@ -171,7 +175,7 @@ pub fn base_relative_global(
                 || resolution.moving_absolute_assigned.binary_search(&gidx).is_ok()
         }
         Definition::Common { .. } => true,
-        Definition::Absolute { .. } => absolute_assigned(resolution, gidx.index()),
+        Definition::Absolute { .. } => resolution.moving_absolute_assigned.binary_search(&gidx).is_ok(),
         Definition::WeakUndef | Definition::DeferredUndef | Definition::DiscardedCommon { .. } => false,
         // Canonical PLT and COPY addresses are image-relative; GLOB_DAT
         // slots are loader-filled instead. In a shared library an import is

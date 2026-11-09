@@ -1,6 +1,7 @@
 //! COMMON reachability and archive visibility before output allocation.
 
 pub mod gc_exports;
+pub mod targets;
 pub mod warnings;
 
 use anyhow::Result;

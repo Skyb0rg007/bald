@@ -183,6 +183,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     }
     validate_target_options(args, arch, diagnostics)?;
     let cet = flags::cet(args.elf.linking.z_flags.cet, arch, args.elf.linking.ld_lld);
+    bald_elf_common_policy::targets::warn_weak(args.elf.linking.z_flags.symbols, arch, diagnostics);
     // LLD rejects a dynamic relocation format other than the target's own.
     // GNU ignores both -z rel and -z rela with a warning in the driver.
     if let Some(rela) = args.elf.linking.z_flags.dynamic_rela
@@ -696,7 +697,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         bsymbolic: args.elf.dynamic.bsymbolic,
         excluded_lto_symbols,
         exclude_libs: &args.elf.dynamic.exclude_libs,
-        dynamic_undefined_weak: args.elf.linking.z_flags.symbols.dynamic_undefined_weak,
+        dynamic_undefined_weak: bald_elf_common_policy::targets::symbol_policy(args.elf.linking.z_flags.symbols, arch)
+            .dynamic_undefined_weak,
     };
     let script = ScriptOptions {
         no_cross_refs: !args.elf.linking.no_cross_refs.is_empty(),

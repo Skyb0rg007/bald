@@ -369,6 +369,7 @@ pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
         Arch::Ppc32 => return matches!(rtype, R_PPC_DTPREL32 | R_PPC_TPREL32 | R_PPC_REL32),
         Arch::M68k => return matches!(rtype, R_68K_8 | R_68K_16 | R_68K_PC32),
         Arch::Sh4 | Arch::Sh4Be => return rtype == R_SH_REL32,
+        Arch::S390x => return rtype == bald_elf_s390x::R_390_PC32DBL,
         Arch::Sparc64 => {
             return matches!(
                 sparc::r_type(rtype),

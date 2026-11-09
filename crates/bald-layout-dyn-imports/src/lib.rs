@@ -447,10 +447,15 @@ fn canonical_unless_protected(
         return Ok(Slot::Plt { canonical: false });
     }
     let backend = protected::gnu(policy.arch);
-    if !policy.lld && backend.function_address == protected::FunctionAddress::Accept {
+    let function_address = if !policy.lld && policy.arch.is_aarch64() && flags.abs_ref() && !flags.direct() {
+        protected::FunctionAddress::Warn
+    } else {
+        backend.function_address
+    };
+    if !policy.lld && function_address == protected::FunctionAddress::Accept {
         return Ok(Slot::Plt { canonical: true });
     }
-    if backend.function_address == protected::FunctionAddress::Warn {
+    if function_address == protected::FunctionAddress::Warn {
         if let Some(diagnostics) = policy.diagnostics {
             diagnostics.warn(format_args!(
                 "direct reference to protected function `{}' in `{}' may break pointer equality",
