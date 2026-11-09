@@ -333,7 +333,8 @@ fn ppc64_tocbss_stays_ahead_of_bss_within_toc_reach() {
 ///
 /// GNU ld's elf64ppc script puts ELFv1 function descriptors (`.opd`,
 /// `ALIGN(8)`) and `.toc1` in the RELRO region ahead of `.got`, so the
-/// descriptors are read-only once relocated. bald ranks `.opd` and `.toc1`
+/// descriptors are read-only once relocated (elf32ppclinux likewise
+/// names `.got1` ahead of `.got2` in RELRO; bald puts it after `.data`). bald ranks `.opd` and `.toc1`
 /// as ordinary writable data: they land after `.data`, outside
 /// PT_GNU_RELRO (and `.toc1` gets alignment 1).
 #[test]
@@ -581,6 +582,23 @@ fn shared_orphan_note_follows_earlier_rodata_orphans() {
     let strs = case.section("out", ".strs").addr;
     let note = case.section("out", ".mynote").addr;
     assert!(strs < note, ".strs {strs:#x} .mynote {note:#x}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// GNU ld picks its default script by testing `-N` (`.xbn`) and `-n`
+/// (`.xn`) before `-pie`/`-shared` (`gld${EMULATION}_get_script` in
+/// `ld/emultempl/elf.em`), so `-n -shared` (or `-N -shared`) lays the
+/// library out with the executable script: `SEGMENT_START("text-segment",
+/// 0x400000)`, so the image starts at 0x4000b0 on x86-64. bald keeps the
+/// shared-library base 0.
+#[test]
+fn nmagic_shared_library_uses_the_executable_text_segment_start() {
+    let case = Case::new();
+    let obj = case.asm("x86_64-linux-gnu", "a", ".text\n.globl f\nf: ret\n.data\n.long 1\n");
+    case.ld(&["-n", "-shared", &obj, "-o", "out"]);
+    let first = case.phdrs("out").into_iter().find(|p| p.kind == "LOAD").expect("PT_LOAD");
+    assert!(first.vaddr >= 0x40_0000, "{first:?}");
 }
 
 #[test]
