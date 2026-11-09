@@ -692,6 +692,10 @@ pub fn linker_made_type(name: &[u8]) -> u32 {
         _ => SHT_PROGBITS,
     }
 }
+/// GNU builds the header only for an output still named `.eh_frame`.
+pub fn gnu_frame_header(script: Option<&bald_script_sections::Sections>) -> bool {
+    script.and_then(|sc| sc.claim_linker_made(b".eh_frame")).is_none()
+}
 /// Whether a script's `/DISCARD/` claims a note the linker makes.
 pub fn discarded_note(script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
     script.and_then(|sc| sc.claim_linker_made(name)) == Some(bald_script_sections::Place::Discard)

@@ -4,7 +4,6 @@ use bald_eh_frame_policy::Table;
 use bald_input_types::FileRef;
 use bald_layout_types::Layout;
 use bald_resolve_types::Resolution;
-use rustc_hash::FxHashSet;
 
 pub(super) fn needed(layout: &Layout<'_>) -> bool {
     let eh = &layout.synthetic.eh;
@@ -100,12 +99,20 @@ pub(super) fn count<'link>(
         pcs.dedup();
         return Ok(Some(pcs.len()));
     }
-    let mut seen = FxHashSet::with_capacity_and_hasher(layout.synthetic.eh.fde_count, Default::default());
-    bald_output_apply_eh::fde_locations(files, eh, |pc, _| {
-        if !seen.insert(pc) {
-            bail!("overlapping FDEs in .eh_frame");
-        }
+    let mut ranges = Vec::with_capacity(layout.synthetic.eh.fde_count);
+    bald_output_apply_eh::fde_ranges(files, eh, |pc, _, length| {
+        ranges.push((pc, length));
         Ok(())
     })?;
-    Ok(Some(seen.len()))
+    ranges.sort_unstable();
+    let mut previous_end = 0;
+    for &(pc, length) in &ranges {
+        if pc < previous_end {
+            bail!("overlapping FDEs in .eh_frame");
+        }
+        previous_end = pc
+            .checked_add(length)
+            .ok_or_else(|| bald_error::implementation::literal("FDE address range overflows u64"))?;
+    }
+    Ok(Some(ranges.len()))
 }

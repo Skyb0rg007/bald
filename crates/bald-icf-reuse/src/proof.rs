@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 
 pub fn key(context: &CandidateContext<'_>, section: InputSectionId, fingerprinted: bool) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.bytes(b"icf-candidate-inputs-v8");
+    key.bytes(b"icf-candidate-inputs-v9");
+    key.word(u64::from(context.relocations.binding.lld));
     key.word(u64::from(fingerprinted));
     key.word(context.relocations.arch as u64);
     key.word(section.file().get() as u64);

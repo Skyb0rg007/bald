@@ -130,6 +130,7 @@ struct FragContext<'a, 'b, 'link> {
 }
 struct WrittenRun {
     fdes: Vec<(u64, u64)>,
+    ranges: Vec<u64>,
     slots: Vec<(usize, FdeOutputSlot)>,
 }
 // Keep the ordinary writer's loop and live state unchanged. Only a real
@@ -212,6 +213,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
     let capacity = frags.len().min(layout.eh.fde_count);
     let mut written = WrittenRun {
         fdes: Vec::with_capacity(if collect_fdes { capacity } else { 0 }),
+        ranges: if REPLAY { Vec::with_capacity(capacity) } else { Vec::new() },
         slots: if recording { Vec::with_capacity(capacity) } else { Vec::new() },
     };
     let mut previous_end = 0;
@@ -397,7 +399,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                     if matches!(layout.eh.frags[cie.index()].kind, FragKind::Cie { relative_at: 1.. }));
                 if converted {
                     kind = if kind.width() == 8 { EhReloc::Pc64 } else { EhReloc::PcWrap32 };
-                } else if si < obj.first_global {
+                } else if si < obj.first_global || !layout.lld {
                     absolute_in_pic(layout.arch, obj, rela.rtype(), si)?;
                 }
             }
@@ -550,6 +552,18 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
             // Omit deletion-empty programs; GNU also omits original empty ranges.
             if collect_fdes && !empty_fde && (!covers_nothing || layout.eh.input == bald_eh_frame_policy::Input::Lld) {
                 written.fdes.push((pc, frag_addr));
+                if REPLAY {
+                    let width = match pc_enc & 15 {
+                        0 | 8 => layout.arch.word_size() as usize,
+                        2 | 10 => 2,
+                        3 | 11 => 4,
+                        4 | 12 => 8,
+                        _ => return Err(literal("unsupported FDE range encoding")),
+                    };
+                    let range = bald_elf_byteorder::read(out, dst_off + 8 + width, width, BE)
+                        .ok_or_else(|| missing("truncated FDE range"))?;
+                    written.ranges.push(range);
+                }
             }
             if recording && rewrite.is_none() {
                 written.slots.push((
@@ -574,6 +588,15 @@ pub fn fde_locations<'link>(
     files: &[FileRef<'link>],
     layout: EhLayout<'_, 'link>,
     mut visit: impl FnMut(u64, u64) -> Result<()>,
+) -> Result<()> {
+    fde_ranges(files, layout, |pc, record, _| visit(pc, record))
+}
+
+/// Relocated ranges are collected only by the cold header-check replay.
+pub fn fde_ranges<'link>(
+    files: &[FileRef<'link>],
+    layout: EhLayout<'_, 'link>,
+    mut visit: impl FnMut(u64, u64, u64) -> Result<()>,
 ) -> Result<()> {
     let Some(section) = layout.eh_sec else {
         return Ok(());
@@ -605,8 +628,8 @@ pub fn fde_locations<'link>(
         })
         .collect::<Result<Vec<_>>>()?;
     for run in written {
-        for (pc, record) in run.fdes {
-            visit(pc, record)?;
+        for ((pc, record), range) in run.fdes.into_iter().zip(run.ranges) {
+            visit(pc, record, range)?;
         }
     }
     let mut current = layout.eh.generated.as_deref();
@@ -614,6 +637,7 @@ pub fn fde_locations<'link>(
         visit(
             layout.outsecs[plan.section].addr.wrapping_add(plan.code_offset),
             osec.addr + layout.eh.base + plan.fde_offset(),
+            plan.span,
         )?;
         current = plan.next.as_deref();
     }

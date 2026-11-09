@@ -211,14 +211,18 @@ fn gnu_refuses_absolute_32bit_fde_pointer_in_shared_object() {
 /// suspect layouts).
 #[test]
 fn gnu_refuses_partially_overlapping_fdes() {
-    let dir = scratch("overlap");
-    let source = format!(
-        ".text\n.globl _start\n_start: .fill 8,1,0x90\n{}",
-        raw_eh_frame(1, "zR", 0x1b, ".long", &[("_start-.", 4), ("_start+2-.", 4)])
-    );
-    assemble(&dir, "o", &source);
-    let out = link(&dir, "ld", &["o.o", "-o", "out", "--eh-frame-hdr"]);
-    assert!(!out.status.success(), "GNU ld refuses overlapping FDEs");
+    for target in ["_start", "local"] {
+        let dir = scratch(target);
+        let first = format!("{target}-.");
+        let second = format!("{target}+2-.");
+        let source = format!(
+            ".text\n.globl _start\n_start:\nlocal: .fill 8,1,0x90\n{}",
+            raw_eh_frame(1, "zR", 0x1b, ".long", &[(&first, 4), (&second, 4)])
+        );
+        assemble(&dir, "o", &source);
+        let out = link(&dir, "ld", &["o.o", "-o", "out", "--eh-frame-hdr"]);
+        assert!(!out.status.success(), "GNU ld refuses overlapping FDEs naming {target}");
+    }
 }
 
 /// Severity: wrong-output (fold decisions depend on an earlier link).

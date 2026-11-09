@@ -1,9 +1,9 @@
 //! Parse, deduplicate and lay out input unwind records.
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
-use bald_eh_frame_read::augmentation::parse_cie;
 #[cfg(test)]
 use bald_eh_frame_read::augmentation::parse_cie_fde_enc;
+use bald_eh_frame_read::augmentation::parse_cie_for;
 use bald_error::implementation::anyhow_context_message as context_error;
 use bald_error::implementation::{integer_context as integer, literal, message, missing, missing_message};
 use bald_got_types::GotTarget;
@@ -127,6 +127,12 @@ pub fn collect_with_policy<'link>(
             };
             match parsed {
                 Err(_) if !policy.lld => {
+                    if policy.header {
+                        diagnostics.warn(format_args!(
+                            "error in {}(.eh_frame); no .eh_frame_hdr table will be created",
+                            obj.name
+                        ));
+                    }
                     let bytes = obj.section_bytes(section.section().index())?;
                     Ok((
                         vec![Rec {
@@ -600,10 +606,12 @@ fn parse_records<'link, const HEADER: bool>(
         }
         if cie_ptr == 0 {
             let absptr = if obj.elf32 { 4 } else { 8 };
-            let encoding = parse_cie(bytes, absptr)?;
+            let encoding = parse_cie_for(bytes, absptr, policy.lld)?;
             let raw = encoding.fde();
-            let relative =
-                policy.pic && !policy.lld && raw & 0x70 == 0 && matches!(raw & 15, 0 | 2 | 3 | 4 | 8 | 10 | 11 | 12);
+            let relative = policy.pic
+                && !policy.lld
+                && raw & 0x70 == 0
+                && (matches!(raw & 15, 0 | 8) || matches!((obj.elf32, raw & 15), (true, 3 | 11) | (false, 4 | 12)));
             found.relative |= relative;
             let pc_enc = if !relative {
                 raw
@@ -661,6 +669,19 @@ fn parse_records<'link, const HEADER: bool>(
             // Drop FDEs whose function landed in a discarded section.
             let pc_start = pos.checked_add(8).ok_or_else(|| missing("FDE pc_begin offset overflows usize"))?;
             let pc_rela = record_relas.iter().find(|rela| rela.r_offset as usize == pc_start);
+            if !policy.lld && pc_rela.is_some() && empty_range(data, pos, pc_enc, obj.elf32) {
+                let width = match pc_enc & 15 {
+                    0 | 8 if obj.elf32 => 4,
+                    0 | 4 | 8 | 12 => 8,
+                    2 | 10 => 2,
+                    _ => 4,
+                };
+                let range = (pc_start + width) as u64..(pc_start + 2 * width) as u64;
+                if !record_relas.iter().any(|rela| range.contains(&{ rela.r_offset })) {
+                    dropped_fde = true;
+                    continue;
+                }
+            }
             if let Some(r) = pc_rela {
                 if r.rtype() == 0 && obj.symbols.get(r.sym() as usize).is_some_and(|s| s.is_undef()) {
                     dropped_fde = true;

@@ -75,6 +75,9 @@ pub fn settle<'link>(
         };
         // Once wide, a table stays wide: the loop cannot oscillate.
         let wide = hints.wide_eh_frame_hdr || wide_eh_frame_hdr(files, &layout)?;
+        if wide && !layout.target.lld {
+            bail!(".eh_frame_hdr entry overflow");
+        }
         let count = if unwind::needed(&layout) { unwind::count(files, resolution, &layout)? } else { None };
         let eh_fits = count.is_none_or(|n| n == layout.synthetic.eh.fde_count);
         let plt_unwind = if let (Some(plan), Some(section)) = (&layout.synthetic.eh.generated, layout.synthetic.eh_sec)

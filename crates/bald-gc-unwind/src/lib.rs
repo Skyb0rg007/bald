@@ -49,9 +49,6 @@ where
             let Some(func) = target_of(file, func_sym) else {
                 continue;
             };
-            if GNU && func_sym.index() >= files[file.index()].first_global {
-                group_roots.push(func);
-            }
             let start = out.lsdas.len();
             out.lsdas.extend(lsda_syms.iter().filter_map(|&sym| target_of(file, sym)));
             if !GNU {

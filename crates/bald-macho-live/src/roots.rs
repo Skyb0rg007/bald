@@ -142,9 +142,6 @@ fn is_root(section: &MachoSection) -> bool {
     if section.flags & S_ATTR_NO_DEAD_STRIP != 0 || section.segname == "__LD" {
         return true;
     }
-    if section.sectname.starts_with("__objc_") {
-        return true;
-    }
     matches!(
         section.sectname.as_str(),
         "__mod_init_func" | "__mod_term_func" | "__init_offsets" | "__compact_unwind" | "__eh_frame"

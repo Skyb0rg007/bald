@@ -84,6 +84,11 @@ impl CieEncoding {
     }
 }
 pub fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
+    parse_cie_for(cie_bytes, absptr, false)
+}
+
+/// LLD stops decoding augmentation characters once it has found R.
+pub fn parse_cie_for(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncoding> {
     // The ubiquitous version-1 zR prefix has two single-byte alignment LEBs
     // and exactly one augmentation byte. These checks prove every read the
     // full decoder would perform; CFA instructions remain untouched.
@@ -95,9 +100,9 @@ pub fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
     {
         return Ok(CieEncoding(if prefix[8] == 0 { 16 << 8 } else { u64::from(prefix[8]) }));
     }
-    parse_cie_full(cie_bytes, absptr)
+    parse_cie_full(cie_bytes, absptr, lld)
 }
-fn parse_cie_full(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
+fn parse_cie_full(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncoding> {
     // Skip length (4) + CIE id (4).
     let body = cie_bytes.get(8..).ok_or_else(|| missing("eh_frame: CIE is shorter than its header"))?;
     let mut r = Reader::new(body);
@@ -142,6 +147,9 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
                 } else {
                     None
                 };
+                if lld {
+                    break;
+                }
             }
             b'S' | b'B' | b'G' => {}
             c => {
@@ -166,7 +174,7 @@ mod tests {
                     let mut cie = vec![0; 8];
                     cie.extend_from_slice(&[1, b'z', b'R', 0, code, data, 16, 1, encoding]);
                     for word in [4, 8] {
-                        assert_eq!(parse_cie(&cie, word).unwrap().0, parse_cie_full(&cie, word).unwrap().0);
+                        assert_eq!(parse_cie(&cie, word).unwrap().0, parse_cie_full(&cie, word, false).unwrap().0);
                     }
                 }
             }

@@ -400,7 +400,8 @@ where
         scan,
         dynamic: dynamic_options(opts, scan),
         assign: assign_options(opts),
-        eh_frame_hdr: opts.sections.eh_frame_hdr,
+        eh_frame_hdr: opts.sections.eh_frame_hdr
+            && (opts.dynamic.lld_exports || bald_layout_bin_names::gnu_frame_header(opts.script.sections)),
         plt_unwind: !opts.image.relocatable
             && !opts.dynamic.lld_exports
             && !opts.sections.no_ld_generated_unwind_info
