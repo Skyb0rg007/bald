@@ -679,6 +679,9 @@ pub fn assign_addresses<'link>(
             local_idxs.push(file.local_indices);
         }
     }
+    if options.unique_locals {
+        number_locals(storage, &mut local_chunks);
+    }
     if prep.emit_symtab {
         if let Some(retain) = &retain_set {
             metadata_locals.retain(|(_, name)| retain.contains(name));
@@ -688,9 +691,6 @@ pub fn assign_addresses<'link>(
             local_chunks.push(unsafe { storage.retain_borrowed(metadata_locals) }.as_slice());
             local_idxs.push(&[]);
         }
-    }
-    if options.unique_locals {
-        number_locals(storage, &mut local_chunks);
     }
     let mut global_syms = global_syms;
     if prep.emit_symtab && options.sections.arch == bald_elf_types::Arch::Sparc64 {
@@ -702,7 +702,7 @@ pub fn assign_addresses<'link>(
         claim_veneers(storage, &mut global_syms, &mut local_chunks[file], &mut local_idxs[file], options.emit_relocs);
     }
     // End the last FILE scope before demoted globals.
-    if local_globals != 0 {
+    if local_globals != 0 && !options.sections.lld {
         let boundary = vec![(
             Sym {
                 st_info: bald_elf_types::STT_FILE,

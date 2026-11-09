@@ -108,6 +108,26 @@ fn relaxable_pair(relas: &Relocations<'_>, i: usize, bytes: &[u8], lo_type: u32,
     is_lo(insn) && rd(hi) == rd(insn) && rd(insn) == rj(insn)
 }
 
+/// Adjacent GOT instructions, with optional relaxation markers. LLD's
+/// size-preserving GOT-to-PC rewrite does not require those markers.
+pub fn got_load_low_index(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> Option<usize> {
+    let hi = relas.get(i)?;
+    let low_index = i + if relaxable(relas, i) { 2 } else { 1 };
+    let lo = relas.get(low_index)?;
+    if hi.rtype() != R_LARCH_GOT_PC_HI20
+        || lo.rtype() != R_LARCH_GOT_PC_LO12
+        || hi.sym() != lo.sym()
+        || hi.r_addend != lo.r_addend
+        || hi.r_offset.checked_add(4)? != lo.r_offset
+    {
+        return None;
+    }
+    let high = read32(bytes, hi.r_offset)?;
+    let low = read32(bytes, lo.r_offset)?;
+    (high & 0xfe00_0000 == 0x1a00_0000 && is_ld_d(low) && rd(high) == rd(low) && rd(low) == rj(low))
+        .then_some(low_index)
+}
+
 /// The `pcalau12i` + `ld.d` GOT load at `relas[i]` that mold rewrites when
 /// the symbol's address is a link-time constant.
 pub fn relaxable_got_load(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> bool {
@@ -407,6 +427,11 @@ impl RelocScan for LoongArch<'_> {
                     "cannot be used in a position-independent output; recompile with -fPIC",
                 ));
             }
+            R_LARCH_GOT_PC_HI20
+                if s.cx.common.lld
+                    && s.interposable().is_none()
+                    && pcrel_linktime_const(self.files, obj, s.cx.file, s.cx.common.resolution, None, s.si())
+                    && got_load_low_index(s.relas, s.index, obj.section_bytes(s.shndx)?).is_some() => {}
             R_LARCH_GOT_PCADD_HI20
             | R_LARCH_GOT_PC_HI20
             | R_LARCH_GOT_HI20

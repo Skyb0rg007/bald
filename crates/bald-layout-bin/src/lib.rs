@@ -609,7 +609,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     // Package metadata: verbatim JSON for crash handlers reading core dumps.
     let package = opts
         .package_metadata
-        .filter(|_| !discarded(b".note.package"))
+        .filter(|_| !(opts.lld && relocatable) && !discarded(b".note.package"))
         .map(|json| -> Result<_> {
             let json = bald_args_package_metadata::descriptor(json, opts.lld)?;
             let s = if opts.lld {

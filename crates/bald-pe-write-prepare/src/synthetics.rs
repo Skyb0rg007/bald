@@ -28,12 +28,12 @@ pub(super) fn plan(
     objects: &[CoffObject<'_>],
     source_imports: &[ShortImport],
     opts: SyntheticOptions<'_>,
-    thunk_size: u64,
+    thunk_layout: (u64, bool),
     sections: &mut SectionPlan<'_>,
     (imports, exports): (&ImportPlan<'_>, &ExportPlan),
     unresolved: bald_pe_range_thunks::Unresolved<'_>,
 ) -> Result<SyntheticPlan> {
-    let (mut thunk_base, mut text_idx) = reserve_import_thunks(sections, &imports.thunk_syms, thunk_size, opts);
+    let (mut thunk_base, mut text_idx) = reserve_import_thunks(sections, &imports.thunk_syms, thunk_layout, opts);
     let idata_section = add_idata_section(sections, imports);
     let edata_idx = add_edata_section(sections, exports);
     let debug_plan = add_debug_section(objects, source_imports, sections, opts)?;
@@ -114,7 +114,7 @@ pub(super) fn plan(
 fn reserve_import_thunks(
     sections: &mut SectionPlan<'_>,
     thunk_symbols: &[BString],
-    thunk_size: u64,
+    (thunk_size, gnu_ld): (u64, bool),
     opts: SyntheticOptions<'_>,
 ) -> (u64, Option<OutputSectionId>) {
     let mut text_idx = sections.out_index.get(b".text".as_slice()).copied();
@@ -132,7 +132,7 @@ fn reserve_import_thunks(
         )
     });
     let padding = u64::from(opts.function_pad_min);
-    let alignment = if padding == 0 || opts.guard_cf {
+    let alignment = if gnu_ld || opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64 {
         16
     } else if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
         4
@@ -140,7 +140,14 @@ fn reserve_import_thunks(
         1
     };
     let base = align_up(sections.outsecs[index.index()].size + padding, alignment);
-    sections.outsecs[index.index()].size = base + thunk_symbols.len() as u64 * thunk_size;
+    let tail = if gnu_ld {
+        thunk_size
+    } else if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
+        12
+    } else {
+        6
+    };
+    sections.outsecs[index.index()].size = base + (thunk_symbols.len() as u64 - 1) * thunk_size + tail;
     sections.outsecs[index.index()].has_raw = true;
     sections.outsecs[index.index()].initialized_size = None;
     (base, text_idx)

@@ -10,6 +10,7 @@ pub enum GotUse {
     RelaxMovToLea,
     RelaxMov32ToLea,
     RelaxAluToImmediate,
+    RelaxAlu32ToImmediate,
     /// `call *sym@GOTPCREL(%rip)` → `addr32 call sym`
     RelaxCallToDirect,
     RelaxJumpToDirect,
@@ -45,6 +46,9 @@ pub fn gotpcrel_reach(
     margin: i64,
 ) -> GotReach {
     let fits = |value: i64| -(1i64 << 31) + margin <= value && value < (1i64 << 31) - margin;
+    if kind == GotUse::RelaxAlu32ToImmediate {
+        return if !pic && u32::try_from(symbol).is_ok() { GotReach::Immediate } else { GotReach::Slot };
+    }
     if kind == GotUse::RelaxAluToImmediate {
         return if !pic && fits(symbol) { GotReach::Immediate } else { GotReach::Slot };
     }
@@ -53,7 +57,11 @@ pub fn gotpcrel_reach(
         && match kind {
             GotUse::RelaxMovToLea => fits(symbol),
             GotUse::RelaxMov32ToLea => u32::try_from(symbol).is_ok(),
-            GotUse::RelaxAluToImmediate | GotUse::RelaxCallToDirect | GotUse::RelaxJumpToDirect | GotUse::Slot => false,
+            GotUse::RelaxAluToImmediate
+            | GotUse::RelaxAlu32ToImmediate
+            | GotUse::RelaxCallToDirect
+            | GotUse::RelaxJumpToDirect
+            | GotUse::Slot => false,
         };
     if imm && (absolute || !pc) {
         GotReach::Immediate
@@ -67,6 +75,17 @@ pub fn gotpcrel_reach(
 /// Apply dialect policy before classifying assembler-approved relaxations.
 #[inline]
 pub fn classify_gotpcrel_for(rtype: u32, sec: &[u8], offset: u64, addend: i64, executable: bool, lld: bool) -> GotUse {
+    if !lld && rtype == R_X86_64_GOTPCRELX && addend == -4 {
+        let off = offset as usize;
+        if let Some([opcode, modrm]) = off.checked_sub(2).and_then(|start| sec.get(start..off))
+            && sec.len().saturating_sub(off) >= 4
+            && alu(*opcode)
+            && modrm & 0xc7 == 5
+            && off.checked_sub(3).and_then(|at| sec.get(at)).is_none_or(|b| !(0x40..=0x4f).contains(b))
+        {
+            return GotUse::RelaxAlu32ToImmediate;
+        }
+    }
     if lld && rtype == R_X86_64_GOTPCREL {
         GotUse::Slot
     } else {
@@ -162,8 +181,12 @@ pub fn rewrite_immediate(dst: &mut [u8], off: usize, kind: GotUse, apx: bool) {
         return;
     }
     let opcode = dst[off - 2];
-    let prefix = dst[off - 3];
-    dst[off - 3] = if apx { rex2_reg_to_rm(prefix) } else { 0x48 | ((prefix >> 2) & 1) };
+    if let Some(prefix) = off.checked_sub(3).map(|at| dst[at])
+        && kind != GotUse::RelaxAlu32ToImmediate
+        && (apx || (0x48..=0x4f).contains(&prefix))
+    {
+        dst[off - 3] = if apx { rex2_reg_to_rm(prefix) } else { 0x48 | ((prefix >> 2) & 1) };
+    }
     dst[off - 2] = if opcode == 0x85 { 0xf7 } else { 0x81 };
     let group = if opcode == 0x85 { 0 } else { (opcode >> 3) & 7 };
     dst[off - 1] = 0xc0 | (group << 3) | reg;

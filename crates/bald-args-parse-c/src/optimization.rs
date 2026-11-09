@@ -130,13 +130,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         }
         "--oformat" => {
             let name = next("--oformat")?;
-            state.optimization.oformat = oformat(state.common.lld, name)?;
+            state.optimization.oformat = oformat(state.common.lld, name).unwrap_or(None);
             state.optimization.oformat_explicit = true;
             state.common.information.output_format = Some(name.to_string());
         }
         s if s.starts_with("--oformat=") => {
             let name = &s["--oformat=".len()..];
-            state.optimization.oformat = oformat(state.common.lld, name)?;
+            state.optimization.oformat = oformat(state.common.lld, name).unwrap_or(None);
             state.optimization.oformat_explicit = true;
             state.common.information.output_format = Some(name.to_string());
         }
@@ -236,7 +236,7 @@ fn profile_count(mut bytes: &[u8]) -> Option<u64> {
 
 /// ld.lld 23 takes `binary` and ignores any name starting with `elf`;
 /// everything else (`default`, `ihex`, ...) is "unknown --oformat value".
-fn oformat(lld: bool, name: &str) -> Result<Option<bald_args_elf_formats::RawFormat>> {
+pub fn oformat(lld: bool, name: &str) -> Result<Option<bald_args_elf_formats::RawFormat>> {
     if !lld {
         return check_oformat(name);
     }

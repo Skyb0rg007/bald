@@ -49,6 +49,7 @@ pub struct ScanPrepareOptions<'a> {
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
     pub dynamic_undefined_weak: Option<bool>,
     pub pie_loader: bool,
+    pub no_dynamic_linker: bool,
     pub pie: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub gc_sections: bool,
@@ -126,6 +127,7 @@ pub fn scan_prepare(
         excluded_lto_symbols,
         dynamic_undefined_weak,
         pie_loader,
+        no_dynamic_linker,
         pie,
         script,
         gc_sections: _,
@@ -317,7 +319,7 @@ pub fn scan_prepare(
                         .iter()
                         .position(|node| node.name().is_some_and(|name| name == g.name))
                         .map(bald_version_script::ExportVersion::Node)
-                } else if !lld_exports && symver.is_some() && export_dynamic {
+                } else if !lld_exports && symver.is_some() && shared && export_dynamic {
                     Some(bald_version_script::ExportVersion::Base)
                 } else if !lld_exports && symver.is_some() && !shared {
                     vs.classify_full(g.name)
@@ -464,9 +466,10 @@ pub fn scan_prepare(
                 return;
             }
             if let Some(script) = version_script.filter(|_| {
-                !(lld_exports
-                    && matches!(g.def, Definition::LinkerDefined)
-                    && bald_resolve_types::start_stop_suffix(g.name).is_some())
+                !(!lld_exports && export_dynamic && split_symver(g.name).1.is_some())
+                    && !(lld_exports
+                        && matches!(g.def, Definition::LinkerDefined)
+                        && bald_resolve_types::start_stop_suffix(g.name).is_some())
             }) {
                 let Some(version) = script.classify_global(&resolution.globals, gidx.index(), g.name, false) else {
                     return;
@@ -529,13 +532,14 @@ pub fn scan_prepare(
         || !dsos.is_empty()
         || pie_loader && (!lld_exports || dynamic_undefined_weak == Some(true))
         || pie && lld_exports && dynamic_undefined_weak == Some(true);
-    let loader_weak = if !loader_present || dynamic_undefined_weak == Some(false) {
-        0
-    } else if notext_weak_words || bald_layout_gnu_got_exports::waived::readonly_weak(files, lld_exports, pie) {
-        GF_INTERPOSABLE | GF_UNDEFINED_WEAK | GF_NOTEXT_WORD
-    } else {
-        GF_INTERPOSABLE | GF_UNDEFINED_WEAK
-    };
+    let loader_weak =
+        if !loader_present || no_dynamic_linker && !lld_exports && !shared || dynamic_undefined_weak == Some(false) {
+            0
+        } else if notext_weak_words || bald_layout_gnu_got_exports::waived::readonly_weak(files, lld_exports, pie) {
+            GF_INTERPOSABLE | GF_UNDEFINED_WEAK | GF_NOTEXT_WORD
+        } else {
+            GF_INTERPOSABLE | GF_UNDEFINED_WEAK
+        };
     let mut gflags = bald_reloc::build_global_flags(
         files,
         resolution,
@@ -657,8 +661,6 @@ pub fn scan_pre(
         },
         arm: opts.arm,
     };
-    // Preserve GNU ld's GOT/PLT demands and imports from NOLOAD inputs,
-    // while suppressing their ordinary source-word relocations.
     let noload = opts.prepare.script.filter(|script| bald_layout_script_flags::has_noload(script));
     let per_file_got: Vec<ScanResult> = par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
         let mut result = scan_file(&scan_context, FileId::from_usize_unchecked(file_idx), obj, {

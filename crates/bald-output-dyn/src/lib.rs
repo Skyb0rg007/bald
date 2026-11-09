@@ -315,9 +315,13 @@ pub fn write_dynamic<'link>(
                 )
             }),
             dynstr_len: metadata.dynstr.len(),
-            relacount: sections.input_relocations.as_ref().map_or(sections.relacount, |groups| {
-                bald_layout_dyn_claims::write::relative_prefix(groups, layout.outsecs, sections.relacount)
-            }),
+            relacount: if metadata.lld && metadata.no_combreloc {
+                0
+            } else {
+                sections.input_relocations.as_ref().map_or(sections.relacount, |groups| {
+                    bald_layout_dyn_claims::write::relative_prefix(groups, layout.outsecs, sections.relacount)
+                })
+            },
             verneed_count: metadata.verneeds.len(),
             verdef_count: metadata.verdefs.len(),
             dt_flags: sections.dt_flags,

@@ -11,7 +11,7 @@ pub fn direct_zero(
     kinds: &bald_layout_dyn_select::ImportFlags,
     flags: &mut [u8],
     pie: bool,
-    _dynamic_weak: bool,
+    dynamic_weak: bool,
 ) {
     imports.retain(|id| {
         let refs = kinds[id];
@@ -24,8 +24,8 @@ pub fn direct_zero(
             })
         {
             flags[id.index()] = GF_UNDEFINED_WEAK;
-            // Explicit publication does not make a data-only pointer dynamic.
-            false
+            // Publish the requested name while settling its data word locally.
+            pie && dynamic_weak
         } else {
             true
         }

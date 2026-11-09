@@ -176,7 +176,9 @@ fn file_far_targets(
                     layout.target.lld,
                 );
                 let absolute = flags.map_or_else(|| symbol.is_abs(), absolute_global);
-                if kind == GotUse::Slot || absolute && kind != GotUse::RelaxAluToImmediate {
+                if kind == GotUse::Slot
+                    || absolute && !matches!(kind, GotUse::RelaxAluToImmediate | GotUse::RelaxAlu32ToImmediate)
+                {
                     continue;
                 }
                 value.is_some_and(|value| {

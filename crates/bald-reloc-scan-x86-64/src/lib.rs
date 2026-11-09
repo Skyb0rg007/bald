@@ -783,7 +783,8 @@ impl X86<'_> {
                     GotUse::Slot
                 };
                 if form == GotUse::Slot
-                    || form == GotUse::RelaxAluToImmediate && (self.options.pie || s.shared())
+                    || matches!(form, GotUse::RelaxAluToImmediate | GotUse::RelaxAlu32ToImmediate)
+                        && (self.options.pie || s.shared())
                     || (self.options.keep_slots && self.keeps_slot(s))
                 {
                     out.got.push(GotEntry::Addr(s.got_target()));

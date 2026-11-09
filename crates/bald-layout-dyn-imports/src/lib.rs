@@ -83,7 +83,8 @@ pub fn classify(
         && (policy.arch.is_aarch64()
             || policy.arch.is_arm()
             || policy.arch.is_riscv()
-            || matches!(policy.arch, Arch::S390x | Arch::Sparc64 | Arch::M68k));
+            || matches!(policy.arch, Arch::S390x | Arch::Sparc64 | Arch::M68k)
+            || policy.arch.is_sh4());
     // Large shared links import over a million symbols; each needs two hash
     // lookups, so classify them in parallel and keep only the assembly serial.
     let outcomes: Vec<Result<Outcome>> = import_order
@@ -537,7 +538,12 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
         // function locally, -Bsymbolic, keeps its own address).
         Ok(Slot::Plt {
             canonical: takes_address(candidate.flags, arch)
-                || (!policy.lld && (arch.is_riscv() || arch.is_loongarch() || arch == Arch::S390x) && !policy.pie),
+                || (!policy.lld
+                    && (arch.is_riscv()
+                        || arch.is_loongarch()
+                        || matches!(arch, Arch::S390x | Arch::M68k)
+                        || arch.is_sh4())
+                    && !policy.pie),
         })
     }
 }

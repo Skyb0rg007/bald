@@ -261,6 +261,7 @@ fn claim_inputs<'link: 'names, 'names>(
                     claimed_member |= claimed.is_empty() && unit.archive_name_len != 0;
                     claimed.push(ClaimedFile {
                         handle: handle * plugins.len() + owner,
+                        probed: unit.lazy && selection.is_some_and(|s| !s.live[index]),
                         plugin: owner,
                         name: unit.name,
                         position: place,

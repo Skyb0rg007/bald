@@ -71,7 +71,9 @@ fn order_sections(
     let SectionOptions { script, control, section_start, .. } = *opts;
     let text_start =
         script.is_none() && section_start.iter().any(|(name, _)| name == ".text" || !opts.lld && name == ".lrodata");
+    let mut large_code = false;
     for osec in &mut *outsecs {
+        large_code |= osec.flags & (0x1000_0000 | SHF_EXECINSTR) == 0x1000_0000 | SHF_EXECINSTR;
         osec.rank = user_placement::large_data_rank(control, &osec.name, text_start)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type)) as u16;
         if !opts.lld && script.is_none() && opts.arch.is_ppc64() && osec.name.as_ref() == b".got" {
@@ -151,6 +153,9 @@ fn order_sections(
                     )
                 });
             }
+            if opts.lld && opts.arch == Arch::X86_64 && (large_code || control.lrodata_after_bss) {
+                bald_layout_builtin_order::sort_large(outsecs, &mut order, control.lrodata_after_bss);
+            }
             if !opts.lld {
                 bald_layout_gnu_notes::place(
                     outsecs,
@@ -177,6 +182,9 @@ fn order_sections(
                 bald_layout_builtin_order::address_first(outsecs, &mut order, section_start);
             }
         }
+    }
+    if !opts.lld && script.is_none() && control.gnu_rosegment && control.script_separate_code(opts.arch) {
+        bald_layout_builtin_order::sort_rosegment(outsecs, &mut order);
     }
     let tls_align = outsecs.iter().filter(|s| s.flags & SHF_TLS != 0).map(|s| s.align).max();
     if !(opts.lld && script.is_some() || !opts.lld && opts.headerless)

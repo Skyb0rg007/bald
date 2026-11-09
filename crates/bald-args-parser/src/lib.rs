@@ -309,6 +309,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         }
     }
     anyhow::ensure!(!(lld && state.common.shared && state.elf_layout.pie), "-shared and -pie may not be used together");
+    if let Some(name) = state.common.information.output_format.as_deref() {
+        bald_args_parse_c::optimization::oformat(lld, name)?;
+    }
     bald_args_script_command::finish_default(&mut state)?;
     pe_lld::finish_xlink(mingw_xlink, &mut state, diagnostics, &mut pe_flags)?;
     if pe_gnu && lld {

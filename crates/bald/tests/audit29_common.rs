@@ -67,12 +67,11 @@ fn link_and_run(dir: &Path, linker: &Path, tag: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&ok(&mut Command::new(&exe), &format!("{tag} run")).stdout).into_owned()
 }
 
-/// GNU may claim IR while probing for a COMMON upgrade, but weak and
-/// tentative definitions do not extract the member. Its constructor and
-/// unrelated definition of u3 must remain unused. Compare the reference as
-/// well as the native COMMON storage and weak undefined call at runtime.
+/// GNU claims IR while probing for a COMMON upgrade. Although weak and
+/// tentative rows do not replace native definitions, the claimed member
+/// contributes its constructor and the otherwise referenced function.
 #[test]
-fn gnu_gcc_ir_common_or_weak_probe_does_not_extract_the_member() {
+fn gnu_gcc_ir_common_or_weak_probe_contributes_code() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     if !have_gcc_lto(dir) {
@@ -96,13 +95,13 @@ fn gnu_gcc_ir_common_or_weak_probe_does_not_extract_the_member() {
         let _ = std::fs::remove_file(dir.join("lib.a"));
         ok(Command::new("ar").args(["rcs", "lib.a", "member.o"]).current_dir(dir), "ar");
         let args = ["-flto", "main.o", "common.o", "lib.a"];
-        let expected = "0 -1\n";
+        let expected = "ctor member\n0 3\n";
         if gnu_ld().is_file() {
             let reference = link_and_run(dir, &gnu_ld(), &format!("ref-{kind}"), &args);
             assert_eq!(reference, expected, "GNU ld 2.44 reference changed ({kind})");
         }
         let bald = link_and_run(dir, &bald_executable(), &format!("bald-{kind}"), &args);
-        assert_eq!(bald, expected, "the {kind} GCC IR probe must stay lazy");
+        assert_eq!(bald, expected, "the {kind} GCC IR probe contributes code");
     }
 }
 

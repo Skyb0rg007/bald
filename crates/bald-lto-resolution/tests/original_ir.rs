@@ -11,6 +11,7 @@ fn symbol(name: &str, kind: u8, visibility: u8) -> PluginSym {
 fn original_ir_facts_preserve_definition_visibility_and_regular_binding_without_gnu_allocation() {
     let claims = [ClaimedFile {
         handle: 0,
+        probed: false,
         plugin: 0,
         name: "original.bc",
         position: Place::at(2),
@@ -79,6 +80,7 @@ fn a_strong_ir_declaration_prevents_a_weak_shared_library_exemption() {
             .enumerate()
             .map(|(index, kind)| ClaimedFile {
                 handle: index,
+                probed: false,
                 plugin: 0,
                 name: "input.bc",
                 position: Place::at(index),

@@ -59,11 +59,46 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
             })
         && ifunc.is_none()
         && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0
-        && bald_elf_i386::got32_relaxable(dst, rela.r_offset)
+        && bald_elf_i386::got32_use(dst, rela.r_offset, layout.pie || layout.shared, rtype)
+            != bald_elf_i386::Got32Use::Slot
     {
-        dst[offset - 2] = 0x8d;
-        let value = site.symbol.wrapping_add(site.addend).wrapping_sub(layout.got_base as i64) as u32;
-        dst.get_mut(offset..offset + 4)
+        use bald_elf_i386::Got32Use;
+        let form = bald_elf_i386::got32_use(dst, rela.r_offset, layout.pie || layout.shared, rtype);
+        let target = site.symbol.wrapping_add(site.addend);
+        let mut field = offset;
+        let value = match form {
+            Got32Use::Lea => {
+                dst[offset - 2] = 0x8d;
+                target.wrapping_sub(layout.got_base as i64)
+            }
+            Got32Use::Immediate => {
+                let opcode = dst[offset - 2];
+                let reg = (dst[offset - 1] >> 3) & 7;
+                dst[offset - 2] = if opcode == 0x8b {
+                    0xc7
+                } else if opcode == 0x85 {
+                    0xf7
+                } else {
+                    0x81
+                };
+                let group = if matches!(opcode, 0x8b | 0x85) { 0 } else { (opcode >> 3) & 7 };
+                dst[offset - 1] = 0xc0 | (group << 3) | reg;
+                target
+            }
+            Got32Use::Call if !layout.x86_call_nop.suffix => {
+                dst[offset - 2] = layout.x86_call_nop.byte;
+                dst[offset - 1] = 0xe8;
+                target.wrapping_sub((job.addr + offset as u64 + 4) as i64)
+            }
+            Got32Use::Call | Got32Use::Jump => {
+                dst[offset - 2] = if form == Got32Use::Call { 0xe8 } else { 0xe9 };
+                field -= 1;
+                dst[offset + 3] = if form == Got32Use::Call { layout.x86_call_nop.byte } else { 0x90 };
+                target.wrapping_sub((job.addr + offset as u64 + 3) as i64)
+            }
+            Got32Use::Slot => unreachable!(),
+        } as u32;
+        dst.get_mut(field..field + 4)
             .ok_or_else(|| err("has out-of-bounds offset"))?
             .copy_from_slice(&value.to_le_bytes());
         return Ok(());

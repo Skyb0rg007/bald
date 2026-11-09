@@ -122,9 +122,6 @@ pub fn build_global_flags(
         globals.par_iter().enumerate().map(classify).collect()
     }
 }
-/// A walk over globals reads each section definition's input symbol behind
-/// its object's (scattered) symbol-table field: fetch that field 24 globals
-/// ahead and, once it is cached, the symbol 12 ahead.
 #[inline(always)]
 fn prefetch_definition(files: &[FileRef], globals: &[bald_resolve_types::Global], g: usize) {
     let definition = |ahead: usize| match globals.get(g + ahead)?.def {
@@ -146,15 +143,10 @@ fn prefetch_definition(files: &[FileRef], globals: &[bald_resolve_types::Global]
         bald_parallel_write::prefetch_read(symbol);
     }
 }
-/// Did a script assign this linker-defined global a value that does not
-/// move with the image?
 fn absolute_assigned(resolution: &Resolution, global: usize) -> bool {
     let global = GlobalId::from_usize_unchecked(global);
     resolution.absolute_assigned.binary_search(&global).is_ok()
 }
-/// Does this global's resolved value slide with the image base? Decides
-/// R_X86_64_RELATIVE emission in PIE — must give identical answers in the
-/// scan (counting) and apply (emitting) passes.
 pub fn base_relative_global(
     files: &[FileRef],
     resolution: &Resolution,

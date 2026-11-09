@@ -18,8 +18,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        "--no-rosegment" => state.elf_layout.rosegment = false,
-        "--rosegment" => state.elf_layout.rosegment = true,
+        "--no-rosegment" => {
+            state.elf_layout.rosegment = false;
+            state.elf_layout.control.gnu_rosegment = false;
+        }
+        "--rosegment" => {
+            state.elf_layout.rosegment = true;
+            state.elf_layout.control.gnu_rosegment = !state.common.lld;
+        }
         "--ignore-data-address-equality" => state.elf_layout.ignore_data_address_equality = true,
         "--apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(true),
         "--no-apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(false),

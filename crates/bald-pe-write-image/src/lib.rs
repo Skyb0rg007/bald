@@ -145,8 +145,7 @@ pub fn write_imports(
                 prepared.outsecs.get(text.index()).context("PE import thunks reference a missing text section")?;
             let file_offset =
                 text_section.file_off.checked_add(offset).context("PE import-thunk file offset overflows u64")?;
-            let thunk_size = usize::try_from(prepared.thunk_size)
-                .map_err(|e| int_context(e, "PE import-thunk size exceeds usize"))?;
+            let thunk_size = if prepared.arm64 { 12 } else { 6 };
             let range = output_range(file.len(), file_offset, thunk_size, "import thunk")?;
             let thunk_rva = text_section.rva.checked_add(offset).context("PE import-thunk RVA overflows u64")?;
             let slot_rva =

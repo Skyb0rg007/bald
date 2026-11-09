@@ -6142,6 +6142,8 @@ dependencies = [
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-bin-names",
+ "bald-layout-insert-contract",
+ "bald-script-decls",
  "bald-script-sections",
 ]
 
@@ -7216,6 +7218,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-elf-reports",
+ "bald-elf-types",
  "bald-input-load",
  "bald-input-scan",
  "bald-input-types",

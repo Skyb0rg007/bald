@@ -731,7 +731,9 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool,
     // once before any per-file table is exposed.
     let symbol_flags = unsafe { std::slice::from_raw_parts(symbol_flags.as_ptr().cast::<u8>(), symbol_flags.len()) };
     let mut indices: &'link [u32] = if context.prep.record_origins { &local_indices[..local_count] } else { &[] };
-    if !local_symbols.is_empty() && !object.symbols[..local_capacity].iter().any(|symbol| symbol.sym_type() == STT_FILE)
+    if !context.prep.lld
+        && !local_symbols.is_empty()
+        && !object.symbols[..local_capacity].iter().any(|symbol| symbol.sym_type() == STT_FILE)
     {
         let (path, member) = object.origin.file_names(object.name);
         let name = member.unwrap_or(path).rsplit(['/', '\\']).next().unwrap_or(path).as_bytes();
