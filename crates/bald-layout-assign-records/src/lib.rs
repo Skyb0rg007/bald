@@ -528,11 +528,24 @@ pub fn metadata_locals(
 
 /// Archive exclusion changes binding, while the symbol retains merged visibility.
 pub fn localize_excluded_records(records: &mut GlobalRecords<'_>, resolution: &Resolution<'_>) {
-    if let Some(visibility) = &resolution.excluded_visibility {
-        for (&id, &visibility) in visibility.iter() {
-            if let Some(record) = record_mut(records, id.index()) {
-                record.st_info = (STB_LOCAL << 4) | (record.st_info & 15);
-                record.st_other = (record.st_other & !3) | visibility;
+    let Some(visibility) = &resolution.excluded_visibility else { return };
+    let restore = |symbol: &mut Sym, visibility| {
+        symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 15);
+        symbol.st_other = (symbol.st_other & !3) | visibility;
+    };
+    match records {
+        GlobalRecords::General(records) => {
+            for &(id, visibility) in visibility.iter() {
+                if let Some(Some(record)) = records.get_mut(id.index()) {
+                    restore(&mut record.symbol, visibility);
+                }
+            }
+        }
+        GlobalRecords::Fast(records) => {
+            for &(id, visibility) in visibility.iter() {
+                if let Some(Some(record)) = records.get_mut(id.index()) {
+                    restore(&mut record.symbol, visibility);
+                }
             }
         }
     }

@@ -15,7 +15,7 @@ pub fn unchanged(
 ) -> Result<bool, Elf32RangeError> {
     compare::<false>(entries, symbols, names, extended, string_offset, class32)
 }
-/// Units whose names are all empty refer to the table's leading NUL.
+/// Generated unnamed section-symbol units refer to the table's leading NUL.
 pub fn unnamed(
     entries: &[(Sym, &[u8])],
     symbols: &[u8],

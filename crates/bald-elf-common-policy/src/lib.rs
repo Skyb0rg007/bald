@@ -69,7 +69,7 @@ pub fn hide_excluded(
                 let global = &mut resolution.globals[id.index()];
                 // Wrapping redirects a definition's file mapping to the
                 // wrapper. Archive exclusion still belongs to its own name.
-                if lld && global.name != file.sym_name(symbol) {
+                if lld && global.name != file.global_name(file.first_global + local) {
                     continue;
                 }
                 // With --allow-multiple-definition, a rejected strong
@@ -89,12 +89,10 @@ pub fn hide_excluded(
                 {
                     continue;
                 }
-                if lld {
-                    resolution
-                        .excluded_visibility
-                        .get_or_insert_with(Default::default)
-                        .entry(id)
-                        .or_insert(global.visibility());
+                // Only these visibilities change. The new HIDDEN state also
+                // proves that a duplicate visit needs no second saved value.
+                if lld && matches!(global.visibility(), 0 | 3) {
+                    resolution.excluded_visibility.get_or_insert_with(Default::default).push((id, global.visibility()));
                 }
                 global.visibility = merge_visibility(global.visibility(), 2);
             }
@@ -126,12 +124,10 @@ pub fn hide_excluded(
             };
             for id in std::iter::once(id).chain(canonical) {
                 let global = &mut resolution.globals[id.index()];
-                if lld {
-                    resolution
-                        .excluded_visibility
-                        .get_or_insert_with(Default::default)
-                        .entry(id)
-                        .or_insert(global.visibility());
+                // Only these visibilities change. The new HIDDEN state also
+                // proves that a duplicate visit needs no second saved value.
+                if lld && matches!(global.visibility(), 0 | 3) {
+                    resolution.excluded_visibility.get_or_insert_with(Default::default).push((id, global.visibility()));
                 }
                 global.visibility = merge_visibility(global.visibility(), 2);
             }

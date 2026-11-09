@@ -70,6 +70,8 @@ pub fn scan_file_aarch64(
             first_global_info: (obj.first_global as u64) << 32,
             direct_symbol: Cell::new(u32::MAX),
             direct_needed: Cell::new(false),
+            tls_ie_symbol: u32::MAX,
+            tls_ie_local: false,
         },
         &context.common,
         file_idx,
@@ -107,6 +109,28 @@ struct Aarch64<'a> {
     // naming one label need only one check; IFUNC collection still runs.
     direct_symbol: Cell<u32>,
     direct_needed: Cell<bool>,
+    // The proof set is immutable during this file's scan. Repeated IE
+    // pairs need one membership lookup; their addends remain independent.
+    tls_ie_symbol: u32,
+    tls_ie_local: bool,
+}
+
+struct Section<'a> {
+    writable: bool,
+    source: Option<(&'a ObjectFile<'a>, usize)>,
+    bytes: Option<&'a [u8]>,
+}
+impl<'a> Section<'a> {
+    #[inline]
+    fn bytes(&mut self) -> Result<&'a [u8]> {
+        if let Some(bytes) = self.bytes {
+            return Ok(bytes);
+        }
+        let (object, index) = self.source.expect("IE section bytes require a TLS proof");
+        let bytes = object.section_bytes(index)?;
+        self.bytes = Some(bytes);
+        Ok(bytes)
+    }
 }
 
 impl RelocScan for Aarch64<'_> {
@@ -114,11 +138,15 @@ impl RelocScan for Aarch64<'_> {
     /// Whether the section is writable: there an ABS64 to an import stays
     /// a symbolic dynamic relocation, as in lld and GNU ld (and in any
     /// section under `-z notext`, `bald_reloc_scan::notext_words`).
-    type Section<'a> = bool;
+    type Section<'a> = Section<'a>;
 
     #[inline(always)]
-    fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &Relocations<'_>) -> Result<bool> {
-        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0 || cx.common.notext_words)
+    fn section<'a>(&self, cx: &FileCx<'a>, shndx: usize, _: &'a Relocations<'a>) -> Result<Section<'a>> {
+        Ok(Section {
+            writable: cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0 || cx.common.notext_words,
+            source: self.tls_ie.map(|_| (cx.obj, shndx)),
+            bytes: None,
+        })
     }
 
     #[inline(always)]
@@ -175,7 +203,7 @@ impl RelocScan for Aarch64<'_> {
     }
 
     #[inline(always)]
-    fn scan(&mut self, rtype: u32, s: &Site<'_>, writable: &mut bool, out: &mut Demands) -> Result<usize> {
+    fn scan(&mut self, rtype: u32, s: &Site<'_>, section: &mut Section<'_>, out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
         if !self.lld
             && self.pic
@@ -215,9 +243,9 @@ impl RelocScan for Aarch64<'_> {
             R_AARCH64_ABS64 => {
                 out.absolute_word(s);
                 if !shared && let Some(global) = s.dso() {
-                    if !*writable && !nocopy_object_word(s.cx.common, global) {
+                    if !section.writable && !nocopy_object_word(s.cx.common, global) {
                         out.import(global, ImportKind::Direct);
-                    } else if !*writable
+                    } else if !section.writable
                         || !self.lld && s.cx.common.notext_words && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE == 0
                     {
                         out.import(global, ImportKind::TextWord);
@@ -397,16 +425,25 @@ impl RelocScan for Aarch64<'_> {
             // MOVW (large model) and literal-load (tiny) forms keep the
             // slot too, as in GNU ld.
             R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 => {
-                let bounded = self.tls_ie.is_some_and(|(targets, limit)| {
-                    targets.contains(&s.got_target())
+                if rtype == bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+                    && let Some((targets, limit)) = self.tls_ie
+                {
+                    if self.tls_ie_symbol != s.rela.sym() {
+                        self.tls_ie_symbol = s.rela.sym();
+                        self.tls_ie_local = targets.contains(&s.got_target());
+                    }
+                    let bounded = self.tls_ie_local
                         && u64::try_from(s.rela.r_addend)
                             .ok()
                             .and_then(|a| limit.checked_add(a))
-                            .is_some_and(|n| n <= u64::from(u32::MAX))
-                });
-                if !(bounded && bald_aarch64_got_relax::tls_ie_pair(s.relas, s.index, s.section_bytes()?)) {
-                    out.tp_offset(s);
+                            .is_some_and(|n| n <= u64::from(u32::MAX));
+                    if bounded && bald_aarch64_got_relax::tls_ie_pair(s.relas, s.index, section.bytes()?) {
+                        // The proof covers both fields. Skipping the low
+                        // relocation avoids repeating resolution and validation.
+                        return Ok(1);
+                    }
                 }
+                out.tp_offset(s);
             }
             // TLS local-dynamic: the module's tls_index pair, kept in a
             // shared library. An executable rewrites the sequence to

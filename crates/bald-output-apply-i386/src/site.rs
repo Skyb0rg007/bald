@@ -47,7 +47,7 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     .map(|ifunc| ifunc_slot(&site, ifunc))
     .transpose()?;
     let imported = || layout.tls_loader_bound(obj, resolution, target);
-    let desc_initial = layout.shared && !layout.lld && matches!(rtype, R_386_TLS_GOTDESC | R_386_TLS_DESC_CALL) && {
+    let desc_initial = matches!(rtype, R_386_TLS_GOTDESC | R_386_TLS_DESC_CALL) && layout.shared && !layout.lld && {
         let key = bald_reloc::got_target(obj, resolution, target)?;
         layout.got.get(&GotEntry::TlsDesc(key)).is_none() && layout.got.get(&GotEntry::TpOff(key)).is_some()
     };

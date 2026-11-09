@@ -584,6 +584,17 @@ fn apply_relocations_loop<
             )?;
             continue;
         }
+        // GOTOFF already has its settled S and A; it needs no GOT slot,
+        // TLS model or dynamic-word selection. i386 arithmetic wraps at 32 bits.
+        if X86 && rtype == bald_elf_types::R_386_GOTOFF {
+            let end = off
+                .checked_add(4)
+                .filter(|&end| end <= dst.len())
+                .ok_or_else(|| reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"))?;
+            let value = s.wrapping_add(a).wrapping_sub(layout.got_base as i64) as u32;
+            dst[off..end].copy_from_slice(&value.to_le_bytes());
+            continue;
+        }
         let input = arch::ApplyInput {
             job,
             obj,

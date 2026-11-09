@@ -173,3 +173,49 @@ fn elf32_fallback_retains_value_and_size_overflow_checks() {
         }
     }
 }
+
+#[test]
+fn unnamed_section_units_preserve_empty_file_scope_name_offsets() {
+    use bald_elf_types::{SHN_ABS, STT_FILE, STT_SECTION};
+    for arch in [Arch::X86_64, Arch::S390x, Arch::X86, Arch::ArmBe] {
+        for extended in [false, true] {
+            let file = Sym { st_name: 0, st_info: STT_FILE, st_other: 0, st_shndx: SHN_ABS, st_value: 0, st_size: 0 };
+            let section = Sym {
+                st_name: 0x12345,
+                st_info: STT_SECTION,
+                st_other: 0,
+                st_shndx: if extended { SHN_XINDEX } else { 7 },
+                st_value: 0x4321,
+                st_size: 0,
+            };
+            // render() produces two three-entry local units, followed by
+            // named globals and a single-entry empty FILE scope unit.
+            let entries = [
+                (file, b"".as_slice()),
+                (file, b""),
+                (file, b""),
+                (section, b""),
+                (section, b""),
+                (section, b""),
+                (file, b"first"),
+                (file, b"second"),
+                (file, b""),
+            ];
+            let stride = if arch.is_32bit() { 16 } else { 24 };
+            let mut wanted = expected(arch, &entries, extended);
+            for index in 3..6 {
+                wanted[(index + 1) * stride..(index + 1) * stride + 4].fill(0);
+            }
+            let mut actual = vec![0xa5; wanted.len()];
+            for reused in [false, true] {
+                render(arch, &entries, extended, reused, &mut actual).unwrap();
+                assert_eq!(actual, wanted, "{arch:?} extended={extended} reused={reused}");
+            }
+            // Reuse must repair a stale zero FILE name offset, while the
+            // section unit's zero names and extended identities stay intact.
+            actual[stride..stride + 4].fill(0);
+            render(arch, &entries, extended, true, &mut actual).unwrap();
+            assert_eq!(actual, wanted, "repaired FILE scope {arch:?} extended={extended}");
+        }
+    }
+}

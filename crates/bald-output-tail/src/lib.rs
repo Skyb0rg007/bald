@@ -373,9 +373,10 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
         // one leaf behind Chrome's 40k file units, they ran alone for 18 ms.
         let (local_units, global_units) = units.split_at(local_chunks.len());
         let write_unit = |unit: &SymtabUnit| -> Result<(), Elf32RangeError> {
-            // Every empty name uses the leading NUL. Generated STT_SECTION
-            // chunks have no names; select their writer once per unit.
-            let unnamed = unit.name_bytes == unit.entries.len();
+            // Only generated section-symbol units use the leading NUL.
+            // Empty FILE scope markers retain their allocated string offset.
+            let unnamed = unit.name_bytes == unit.entries.len()
+                && unit.entries.iter().all(|(symbol, _)| symbol.sym_type() == bald_elf_types::STT_SECTION);
             if compare_reused && !big_endian {
                 let first = unit.symbol_index;
                 let end = first + unit.entries.len();
