@@ -369,3 +369,38 @@ fn gnu_warns_when_a_definition_changes_a_library_symbol_type() {
         out.status.code()
     );
 }
+
+/// Severity: accepts-invalid (run-time: the copy and the library's own
+/// accesses split, `wv = 9` is not seen by the library's `pv`).
+///
+/// GNU ld 2.42/2.44 copy a weak library object through its strong alias at
+/// the same address (`weakdef`); when that alias is protected the copy is
+/// refused: "copy relocation against non-copyable protected symbol `pv'".
+/// bald's GNU personality checks only the referenced name, so it copies
+/// `wv` and the library keeps binding `pv` to its own storage. (LLD 23 links
+/// too, which bald's ld.lld personality matches.)
+///
+/// Repro: library `.globl pv; .protected pv; .weak wv; pv: wv: .quad 5`
+/// (both `.type @object`, `.size 8`); executable `mov wv(%rip),%rax`;
+/// `ld c.o libl.so`.
+///
+/// Offending code: GNU-mode protected-copy check (copy of a weak alias,
+/// `crates/bald-layout-dyn-copies` alias grouping vs the protected check in
+/// the import scan).
+#[test]
+fn gnu_refuses_to_copy_a_weak_alias_of_a_protected_object() {
+    let Some(dir) = scratch("protalias") else { return };
+    assemble(
+        &dir,
+        "l",
+        ".data\n.globl pv\n.protected pv\n.type pv,@object\n.size pv,8\n.weak wv\n.type wv,@object\n.size wv,8\npv: wv: .quad 5\n",
+    );
+    assemble(&dir, "c", ".globl _start\n_start: mov wv(%rip),%rax\n ret\n");
+    linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
+    let out = link(&dir, "ld", &["c.o", "libl.so", "-o", "c.out"]);
+    assert!(
+        !out.status.success(),
+        "GNU ld refuses the COPY of wv: its strong alias pv is protected; bald linked:\n{}",
+        readelf(&dir.join("c.out"), &["-r"])
+    );
+}
