@@ -404,7 +404,8 @@ pub fn assign(
         let sections: Vec<(u64, u64)> = outsecs.iter().map(|section| (section.addr, section.lma.get())).collect();
         let next_relro = if lld { None } else { relro_adjuster.next(pass.relro, outsecs, order) };
         let next_declared = declared.map(|_| phdr_count(sc, outsecs, order, arch)).transpose()?;
-        let short_table = lld && declared.is_none() && header_count < phnum;
+        let real_headers = segment_count as u64 + actual_extras;
+        let short_table = lld && declared.is_none() && header_count < real_headers.min(phnum);
         let settled = !short_table
             && next_dropped_header_load == dropped_header_load
             && next_declared == declared
@@ -509,7 +510,7 @@ pub fn assign(
             });
         }
         if short_table {
-            header_floor = phnum;
+            header_floor = real_headers.min(phnum);
         }
         dropped_header_load = next_dropped_header_load;
         declared = next_declared;
