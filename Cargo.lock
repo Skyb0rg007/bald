@@ -64,6 +64,7 @@ dependencies = [
  "bald-native-dispatch",
  "bald-native-process",
  "bald-output-digest",
+ "bald-output-stage",
  "bald-pdb-msf",
  "bald-pe-driver-lto",
  "bald-pe-incr-model",

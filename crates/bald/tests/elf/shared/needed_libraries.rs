@@ -451,6 +451,15 @@ fn a_missing_needed_library_is_warned_of_first_and_on_every_link() {
         return;
     }
     let t = TestDir::new();
+    // OverlayFS cannot prove that its backing inode is unmapped. Probe a
+    // separate inode so checking the policy never holds the actual output open.
+    let patch_refusal = {
+        let file =
+            std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(t.path("reuse-probe")).unwrap();
+        let staging = bald_output_stage::staging::Staging::default();
+        staging.reuse_in_place_only_when_unused();
+        staging.check_overwrite(&file).err()
+    };
     library(&t, "stub", "gone", "int g(void) { return 0; }\n", &[]);
     let libn = "extern int cb(void);\nint nfun(void) { return cb(); }\n";
     library(&t, "dep", "n", libn, &["-Wl,--no-as-needed", "-Lstub", "-lgone"]);
@@ -480,7 +489,13 @@ fn a_missing_needed_library_is_warned_of_first_and_on_every_link() {
             if linker == Linker::Bald {
                 let text = stderr(&out);
                 let verdict = ["null", "patch"].into_iter().find(|verdict| text.contains(&format!("{verdict}-link:")));
-                assert_eq!(verdict.unwrap_or("full"), relink, "{value}: {text}");
+                let expected = if relink == "patch" && patch_refusal.is_some() { "full" } else { relink };
+                assert_eq!(verdict.unwrap_or("full"), expected, "{value}: {text}");
+                if relink == "patch"
+                    && let Some(reason) = &patch_refusal
+                {
+                    assert!(text.contains(&reason.to_string()), "missing patch refusal: {text}");
+                }
             }
             assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
             assert_eq!(diagnostic_lines(&out, "libgone.so"), [warning], "{linker:?} {value}: {}", stderr(&out));

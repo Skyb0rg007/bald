@@ -35,6 +35,35 @@ struct State {
     fresh_sparse: AtomicBool,
 }
 
+/// Why an existing inode cannot safely be reused for this output.
+#[derive(Debug)]
+pub enum ReuseRefusal {
+    FreshSparse,
+    Filesystem(std::io::Error),
+    OverlayFs,
+    ExclusiveLease(std::io::Error),
+}
+
+impl std::fmt::Display for ReuseRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FreshSparse => f.write_str("requires a fresh output inode"),
+            Self::Filesystem(error) => write!(f, "cannot identify the output filesystem: {error}"),
+            Self::OverlayFs => f.write_str("cannot safely reuse an OverlayFS output in place"),
+            Self::ExclusiveLease(error) => write!(f, "exclusive output lease check failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ReuseRefusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Filesystem(error) | Self::ExclusiveLease(error) => Some(error),
+            Self::FreshSparse | Self::OverlayFs => None,
+        }
+    }
+}
+
 impl Staging {
     /// The working file for `path` in this link: `working_path_of` this
     /// process, unless another live link in the process holds that name,
@@ -140,11 +169,16 @@ impl Staging {
     /// and a mapping (a loaded library, its descriptor long closed) keeps it
     /// open; the lease is released at once, so it is only this probe.
     pub fn may_overwrite(&self, file: &std::fs::File) -> bool {
+        self.check_overwrite(file).is_ok()
+    }
+
+    /// Apply the reuse policy, retaining the reason for a patch refusal.
+    pub fn check_overwrite(&self, file: &std::fs::File) -> Result<(), ReuseRefusal> {
         if self.prefers_fresh_sparse() {
-            return false;
+            return Err(ReuseRefusal::FreshSparse);
         }
         if !self.0.only_when_unused.load(Ordering::Relaxed) {
-            return true;
+            return Ok(());
         }
         #[cfg(target_os = "linux")]
         // SAFETY: fcntl on a descriptor this file owns.
@@ -155,16 +189,23 @@ impl Staging {
             // overlay descriptor. Its lease can succeed while the backing
             // inode is still mapped, so it cannot prove in-place reuse safe.
             let mut filesystem = std::mem::MaybeUninit::<libc::statfs>::uninit();
-            if libc::fstatfs(fd, filesystem.as_mut_ptr()) != 0 || filesystem.assume_init().f_type as u64 == 0x794c7630 {
-                return false;
+            if libc::fstatfs(fd, filesystem.as_mut_ptr()) != 0 {
+                return Err(ReuseRefusal::Filesystem(std::io::Error::last_os_error()));
             }
-            libc::fcntl(fd, libc::F_SETLEASE, libc::F_WRLCK) == 0
-                && libc::fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK) == 0
+            if filesystem.assume_init().f_type as u64 == 0x794c7630 {
+                return Err(ReuseRefusal::OverlayFs);
+            }
+            if libc::fcntl(fd, libc::F_SETLEASE, libc::F_WRLCK) != 0
+                || libc::fcntl(fd, libc::F_SETLEASE, libc::F_UNLCK) != 0
+            {
+                return Err(ReuseRefusal::ExclusiveLease(std::io::Error::last_os_error()));
+            }
+            Ok(())
         }
         #[cfg(not(target_os = "linux"))]
         {
             let _ = file;
-            false
+            Err(ReuseRefusal::ExclusiveLease(std::io::ErrorKind::Unsupported.into()))
         }
     }
 }

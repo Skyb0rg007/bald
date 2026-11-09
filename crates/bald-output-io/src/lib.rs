@@ -729,8 +729,10 @@ pub fn stage_for_patch(
     transaction: &OutputTransaction,
     mode: OutputMode,
 ) -> Result<()> {
-    if cfg!(target_os = "linux") && !transaction.staging.may_overwrite(file) {
-        bail!("{} is loaded by another process", path.display());
+    if cfg!(target_os = "linux")
+        && let Err(reason) = transaction.staging.check_overwrite(file)
+    {
+        bail!("{}: {reason}", path.display());
     }
     if !std::fs::symlink_metadata(path)
         .is_ok_and(|metadata| bald_output_stage::reusable_metadata(&metadata, mode == OutputMode::Executable))
