@@ -204,7 +204,7 @@ fn merge_strings(bytes: &[u8]) -> (Vec<u8>, Vec<u32>) {
     reversed.reverse();
     let mut names = Vec::new();
     let mut end = bytes.len() - 1;
-    for key in reversed[1..].split_byte(0) {
+    for key in reversed[1..].split_str(b"\0") {
         let start = end - key.len();
         names.push((key, start as u32, names.len() as u32));
         end = start - 1;
