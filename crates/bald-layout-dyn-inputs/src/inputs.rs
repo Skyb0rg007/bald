@@ -79,8 +79,7 @@ pub fn collect(
     let gnu_canonical = !scan_options.prepare.lld_exports
         && (scan_options.arch == bald_elf_types::Arch::Ppc64V1
             || !pic && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv()));
-    // ELFv1 direct addresses retain the canonical descriptor; data-only
-    // references still take the IFUNC resolver's result in place.
+    // ELFv1 direct references keep descriptors; data-only words retain resolver values.
     let descriptor_direct = !pic && scan_options.arch == bald_elf_types::Arch::Ppc64V1;
     let separate_direct = !pic
         && (!scan_options.prepare.lld_exports && scan_options.arch == bald_elf_types::Arch::X86_64
@@ -206,8 +205,7 @@ pub fn collect(
     }
     let tls_offset_words = scan_options.prepare.lld_exports
         && outsecs.secs.iter().any(|section| section.flags & bald_elf_types::SHF_TLS != 0);
-    // Each input's absolute sites are filtered independently of the others,
-    // so filter them in parallel; each result is raised at its input's turn.
+    // Filter each input in parallel, raising its result at that input's turn.
     let filtered: Vec<Result<()>> = {
         use rayon::prelude::*;
         (per_file_got.par_iter_mut().enumerate())
