@@ -198,26 +198,31 @@ fn merge_strings(bytes: &[u8]) -> (Vec<u8>, Vec<u32>) {
     if bytes.len() == 4 {
         return (bytes.to_vec(), Vec::new());
     }
-    // Table appends one nonempty string per long name, sections before symbols.
-    // Reverse once into contiguous comparison keys, preserving each name's ordinal.
-    let mut reversed = bytes[4..].to_vec();
-    reversed.reverse();
+    // A numeric suffix key compares the first eight reversed bytes at once.
+    // Equal keys compare only the prefix before those already-equal bytes.
     let mut names = Vec::new();
-    let mut end = bytes.len() - 1;
-    for key in reversed[1..].split_str(b"\0") {
-        let start = end - key.len();
-        names.push((key, start as u32, names.len() as u32));
-        end = start - 1;
+    let mut at = 4;
+    for name in bytes[4..].split_str(b"\0").filter(|name| !name.is_empty()) {
+        let mut suffix = [0; 8];
+        let kept = name.len().min(8);
+        suffix[8 - kept..].copy_from_slice(&name[name.len() - kept..]);
+        names.push((u64::from_le_bytes(suffix), at as u32, name.len() as u32, names.len() as u32));
+        at += name.len() + 1;
     }
-    names.sort_unstable_by(|a, b| b.0.cmp(a.0));
+    names.sort_unstable_by(|a, b| {
+        b.0.cmp(&a.0).then_with(|| {
+            let a = &bytes[a.1 as usize..a.1 as usize + (a.2 as usize).saturating_sub(8)];
+            let b = &bytes[b.1 as usize..b.1 as usize + (b.2 as usize).saturating_sub(8)];
+            b.iter().rev().cmp(a.iter().rev())
+        })
+    });
     let mut strings = Vec::with_capacity(bytes.len());
     strings.resize(4, 0);
     let mut offsets = vec![0; names.len()];
     let mut previous: &[u8] = &[];
     let mut start = 0;
-    let count = names.len();
-    for (key, source, id) in names {
-        let name = &bytes[source as usize..source as usize + key.len()];
+    for (_, source, length, id) in names {
+        let name = &bytes[source as usize..source as usize + length as usize];
         let offset = if previous.ends_with(name) {
             start + previous.len() - name.len()
         } else {
@@ -227,7 +232,7 @@ fn merge_strings(bytes: &[u8]) -> (Vec<u8>, Vec<u32>) {
             strings.push(0);
             start
         };
-        offsets[count - 1 - id as usize] = offset as u32;
+        offsets[id as usize] = offset as u32;
     }
     (strings, offsets)
 }
