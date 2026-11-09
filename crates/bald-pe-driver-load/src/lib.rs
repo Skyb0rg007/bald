@@ -874,10 +874,9 @@ pub fn load<'link>(
     } else {
         Default::default()
     };
-    let runtime_relocator_known = (pe_args.lld_link || request.ld_lld)
-        && [b"_pei386_runtime_relocator".as_slice(), b"__pei386_runtime_relocator"]
-            .iter()
-            .any(|name| extraction_cache.names.lookup(name).is_some());
+    let relocator: &[u8] = if i386 { b"__pei386_runtime_relocator" } else { b"_pei386_runtime_relocator" };
+    let runtime_relocator_known =
+        (pe_args.lld_link || request.ld_lld) && extraction_cache.names.lookup(relocator).is_some();
     drop(extraction_cache);
     // Keep the selected bitcode inputs' directive-only views: exports remain
     // effective even when codegen discarded their defining COMDAT copy.

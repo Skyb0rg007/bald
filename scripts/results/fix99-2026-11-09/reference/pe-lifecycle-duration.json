@@ -1,0 +1,66 @@
+{
+  "binary_sha256": {
+    "/workspace/bald/target/failing100-perf/ci-test/bald": "7d2b50b94f11a5f5cf44ec742e4980048e3aa8e2043067e8fe55b45329bd44dc"
+  },
+  "observed_complete": true,
+  "records": [
+    {
+      "target": "incremental_pe_absolute_import",
+      "name": "absolute_providers_rebind_unchanged_consumers_and_restore_auto_imports",
+      "status": "passed",
+      "seconds": 7.419982033999986,
+      "derived_matrix_link_invocations": null
+    },
+    {
+      "target": "incremental_pe_auto_import",
+      "name": "native_records_preserve_exact_pseudo_sources_and_bound_ownership",
+      "status": "passed",
+      "seconds": 1.1019980810015113,
+      "derived_matrix_link_invocations": null
+    },
+    {
+      "target": "incremental_pe_auto_import",
+      "name": "native_auto_import_rows_grow_shrink_and_replay_table_bound_consumers",
+      "status": "passed",
+      "seconds": 101.40840885600119,
+      "derived_matrix_link_invocations": 864
+    },
+    {
+      "target": "incremental_pe_auto_import",
+      "name": "archived_auto_import_sites_preserve_sources_through_table_changes",
+      "status": "passed",
+      "seconds": 225.6713048950005,
+      "derived_matrix_link_invocations": 1728
+    },
+    {
+      "target": "incremental_pe_common_archives",
+      "name": "archive_common_providers_coalesce_grow_align_retire_and_restore_imports",
+      "status": "passed",
+      "seconds": 220.6765408579995,
+      "derived_matrix_link_invocations": 1632
+    },
+    {
+      "target": "incremental_pe_common_import",
+      "name": "common_providers_coalesce_grow_align_retire_and_restore_imports",
+      "status": "passed",
+      "seconds": 166.10759121700175,
+      "derived_matrix_link_invocations": 1224
+    },
+    {
+      "target": "incremental_pe_import_guid",
+      "name": "reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link",
+      "status": "passed",
+      "seconds": 1.6138871499970264,
+      "derived_matrix_link_invocations": null
+    },
+    {
+      "target": "incremental_pe_mixed_nonsection_import",
+      "name": "mixed_nonsection_providers_coalesce_select_retire_and_restore_imports",
+      "status": "passed",
+      "seconds": 107.06446743400011,
+      "derived_matrix_link_invocations": 816
+    }
+  ],
+  "diagnosis": "No hang: all8 methods completed successfully; heavy methods enumerate 27-96 configurations and hundreds of edit generations, spawn both warm-native and fresh link plus assembler/archive/PDB/ELF-inspection subprocesses. Main Rust test thread futex and worker pipe-poll waits are expected while Command::output drains subprocess output. Counts are derived from current source loops, not strace measurements. No source mutation or repeat required.",
+  "timeout_note": "225.67sec longest observed under four-way test concurrency. Future final runs should budget600sec for the five full lifecycle matrices (or avoid legacy180sec runner); preserve all assertions and configurations."
+}

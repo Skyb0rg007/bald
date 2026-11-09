@@ -15,6 +15,7 @@ fn common_providers_coalesce_grow_align_retire_and_restore_imports() {
         ("i686-w64-windows-gnu", "x86", "i386", "_values", ".long", 4),
         ("aarch64-pc-windows-msvc", "arm64", "arm64", "values", ".quad", 8),
     ] {
+        let runtime = if machine == "x86" { "__pei386_runtime_relocator" } else { "_pei386_runtime_relocator" };
         for (derived, pdb) in [(false, false), (true, false), (false, true), (true, true)] {
             for merged in [None, Some(".bss=.data"), Some(".bss=.text")] {
                 for start_common in [false, true] {
@@ -40,7 +41,7 @@ fn common_providers_coalesce_grow_align_retire_and_restore_imports() {
                     compile(
                         "consumer",
                         format!(
-                            ".text\n.globl entry,_pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n.globl pointer\npointer: {pointer} {source}+12\n"
+                            ".text\n.globl entry,{runtime}\nentry:\n{runtime}: ret\n.data\n.globl pointer\npointer: {pointer} {source}+12\n"
                         ),
                     );
                     compile(

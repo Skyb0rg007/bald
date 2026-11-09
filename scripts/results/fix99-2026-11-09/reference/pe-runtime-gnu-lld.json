@@ -1,0 +1,102 @@
+{
+  "versions": {
+    "GNU": "GNU ld (GNU Binutils for Debian) 2.44",
+    "LLD": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145) (compatible with GNU linkers)"
+  },
+  "rows": [
+    {
+      "runtime": "_pei386_runtime_relocator",
+      "reference": "GNU2.44",
+      "source": ".text\n.globl entry, _pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n.long _values+12\n.long _values-.-4\n",
+      "cwd": "/workspace/bald/target/fix99-pe-runtime-reference/single",
+      "command": [
+        "/usr/bin/ld",
+        "-m",
+        "i386pe",
+        "--enable-auto-import",
+        "--enable-runtime-pseudo-reloc",
+        "--no-seh",
+        "-e",
+        "entry",
+        "--subsystem",
+        "console",
+        "input.obj",
+        "provider.lib",
+        "-o",
+        "gnu.exe"
+      ],
+      "returncode": 1,
+      "stderr": "/usr/bin/ld: gnu_exe_ertr000001.o:(.rdata+0x0): undefined reference to `_pei386_runtime_relocator'\n"
+    },
+    {
+      "runtime": "_pei386_runtime_relocator",
+      "reference": "LLD23-coff",
+      "source": ".text\n.globl entry, _pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n.long _values+12\n.long _values-.-4\n",
+      "cwd": "/workspace/bald/target/fix99-pe-runtime-reference/single",
+      "command": [
+        "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+        "-flavor",
+        "link",
+        "-lldmingw",
+        "/nodefaultlib",
+        "/entry:entry",
+        "/alternatename:_entry=entry",
+        "/subsystem:console",
+        "/safeseh:no",
+        "/machine:x86",
+        "input.obj",
+        "provider.lib",
+        "/out:coff.exe"
+      ],
+      "returncode": 1,
+      "stderr": "rust-lld: error: output image has runtime pseudo relocations, but the function _pei386_runtime_relocator is missing; it is needed for fixing the relocations at runtime\n"
+    },
+    {
+      "runtime": "__pei386_runtime_relocator",
+      "reference": "GNU2.44",
+      "source": ".text\n.globl entry, __pei386_runtime_relocator\nentry:\n__pei386_runtime_relocator: ret\n.data\n.long _values+12\n.long _values-.-4\n",
+      "cwd": "/workspace/bald/target/fix99-pe-runtime-reference/double",
+      "command": [
+        "/usr/bin/ld",
+        "-m",
+        "i386pe",
+        "--enable-auto-import",
+        "--enable-runtime-pseudo-reloc",
+        "--no-seh",
+        "-e",
+        "entry",
+        "--subsystem",
+        "console",
+        "input.obj",
+        "provider.lib",
+        "-o",
+        "gnu.exe"
+      ],
+      "returncode": 0,
+      "stderr": ""
+    },
+    {
+      "runtime": "__pei386_runtime_relocator",
+      "reference": "LLD23-coff",
+      "source": ".text\n.globl entry, __pei386_runtime_relocator\nentry:\n__pei386_runtime_relocator: ret\n.data\n.long _values+12\n.long _values-.-4\n",
+      "cwd": "/workspace/bald/target/fix99-pe-runtime-reference/double",
+      "command": [
+        "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+        "-flavor",
+        "link",
+        "-lldmingw",
+        "/nodefaultlib",
+        "/entry:entry",
+        "/alternatename:_entry=entry",
+        "/subsystem:console",
+        "/safeseh:no",
+        "/machine:x86",
+        "input.obj",
+        "provider.lib",
+        "/out:coff.exe"
+      ],
+      "returncode": 0,
+      "stderr": ""
+    }
+  ]
+}

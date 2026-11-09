@@ -37,6 +37,7 @@ fn native_records_preserve_exact_pseudo_sources_and_bound_ownership() {
         ("i686-w64-windows-gnu", "x86", "i386", "_values", ".long"),
         ("aarch64-pc-windows-msvc", "arm64", "arm64", "values", ".quad"),
     ] {
+        let runtime = if machine == "x86" { "__pei386_runtime_relocator" } else { "_pei386_runtime_relocator" };
         for mode in ["empty", "direct", "derived", "explicit-iat", "bounds"] {
             let t = P::new();
             std::fs::write(t.path("provider.def"), "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n").unwrap();
@@ -56,7 +57,11 @@ fn native_records_preserve_exact_pseudo_sources_and_bound_ownership() {
             } else {
                 format!("{pointer} {source}+12\n.long {source}-.-4\n")
             };
-            std::fs::write(t.path("input.s"),format!(".text\n.globl entry, _pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n{body}{bounds}")).unwrap();
+            std::fs::write(
+                t.path("input.s"),
+                format!(".text\n.globl entry, {runtime}\nentry:\n{runtime}: ret\n.data\n{body}{bounds}"),
+            )
+            .unwrap();
             run(Command::new("clang")
                 .args(["-target", target, "-c"])
                 .arg(t.path("input.s"))
@@ -161,6 +166,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
         ("i686-w64-windows-gnu", "x86", "i386", "_values", ".long", 4),
         ("aarch64-pc-windows-msvc", "arm64", "arm64", "values", ".quad", 8),
     ] {
+        let runtime = if machine == "x86" { "__pei386_runtime_relocator" } else { "_pei386_runtime_relocator" };
         for (derived, cached_iat, cfg, pdb) in [
             (false, false, false, false),
             (false, true, false, false),
@@ -275,7 +281,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                 compile(
                     "input",
                     format!(
-                        ".text\n.globl entry,_pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n{body}.long {step}\n{guard_metadata}"
+                        ".text\n.globl entry,{runtime}\nentry:\n{runtime}: ret\n.data\n{body}.long {step}\n{guard_metadata}"
                     ),
                 );
                 let log = link(false);
@@ -430,7 +436,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
             compile(
                 "input",
                 format!(
-                    ".text\n.globl entry,_pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n.globl {imported}\n{imported}: .long 99\n{pointer} {imported}+12\n"
+                    ".text\n.globl entry,{runtime}\nentry:\n{runtime}: ret\n.data\n.globl {imported}\n{imported}: .long 99\n{pointer} {imported}+12\n"
                 ),
             );
             let log = link(false);
@@ -444,7 +450,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
             compile(
                 "input",
                 format!(
-                    ".text\n.globl entry,_pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n.globl {imported}\n{imported}: .long 100\n{pointer} {imported}+12\n"
+                    ".text\n.globl entry,{runtime}\nentry:\n{runtime}: ret\n.data\n.globl {imported}\n{imported}: .long 100\n{pointer} {imported}+12\n"
                 ),
             );
             let log = link(false);
@@ -476,7 +482,7 @@ fn auto_import_lifecycle(archive: Option<bool>) {
                 compile(
                     "input",
                     format!(
-                        ".text\n.globl entry,_pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n{definition}{pointer} {source}+12\n.long {source}-.-4\n"
+                        ".text\n.globl entry,{runtime}\nentry:\n{runtime}: ret\n.data\n{definition}{pointer} {source}+12\n.long {source}-.-4\n"
                     ),
                 );
                 let log = link(false);

@@ -16,6 +16,7 @@ fn reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link() {
         ("i686-w64-windows-gnu", "i386pe", "i386", ".long", "_"),
         ("aarch64-pc-windows-msvc", "arm64pe", "arm64", ".quad", ""),
     ] {
+        let runtime = if decorate == "_" { "__pei386_runtime_relocator" } else { "_pei386_runtime_relocator" };
         let t = P::new();
         let compile = |name: &str, source: String| {
             std::fs::write(t.path(&format!("{name}.s")), source).unwrap();
@@ -49,9 +50,7 @@ fn reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link() {
             let body = names.iter().map(|name| format!("{pointer} {decorate}value_{name}+12\n")).collect::<String>();
             compile(
                 "input",
-                format!(
-                    ".text\n.globl entry,_pei386_runtime_relocator\nentry:\n_pei386_runtime_relocator: ret\n.data\n{body}.long {step}\n"
-                ),
+                format!(".text\n.globl entry,{runtime}\nentry:\n{runtime}: ret\n.data\n{body}.long {step}\n"),
             );
             let link = |fresh: bool| {
                 let mut command = Command::new(bald_executable());
