@@ -337,3 +337,27 @@ fn raw_output_keeps_data_segment_align_after_an_empty_rodata_start() {
     assert_eq!(image.len(), 0x101104, "GNU ld 2.42/2.44: .text 0x400000, .data 0x501100");
     assert_eq!(image[0x101100..], [5, 0, 0, 0]);
 }
+
+/// Severity: wrong-output.
+/// Rule: GNU ld's `DATA_SEGMENT_ALIGN(MAXPAGESIZE, COMMONPAGESIZE)` first
+/// keeps `.`'s page offset (`ALIGN(max) + (. & (max - 1))`), then
+/// `lang_size_segment` re-sizes with the page-saving form
+/// `ALIGN(max) + ((. + common - 1) & (max - common))` when the data
+/// segment would straddle one page more than needed. GNU ld 2.42/2.44
+/// `ld --oformat binary` with 0x100 bytes of `.rodata` (0x401000) and a
+/// 4096-aligned `.data`: `.data` 0x402000, 0x2004-byte image.
+/// bald keeps the first form (0x402100, aligned up to 0x403000): 0x3004
+/// bytes, `.data` and all its symbols one page higher.
+/// Offender: GNU raw-output (headerless) built-in layout: no
+/// `lang_size_segment` adjustment of the data-segment start.
+#[test]
+fn raw_output_data_segment_align_saves_a_page_like_gnu() {
+    let case = Case::new();
+    case.assemble(
+        "ds",
+        ".globl _start\n_start: nop\n.section .rodata,\"a\"\n.fill 0x100,1,0x22\n.data\n.balign 4096\n.long 0x33333333\n",
+    );
+    case.link("ld", &["ds.o", "--oformat", "binary"]);
+    let image = case.out();
+    assert_eq!(image.len(), 0x2004, "GNU ld 2.42/2.44: .data at 0x402000");
+}
