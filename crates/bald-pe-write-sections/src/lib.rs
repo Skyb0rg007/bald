@@ -7,6 +7,7 @@ use bald_pe_section_icf::{IcfOptions, addrsig, icf};
 use bald_pe_section_plan::{CallGraphOptions, DefaultMerges, SectionPlan};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+type PhaseCallback<'a> = &'a mut dyn FnMut(&str);
 const PARALLEL_COMDAT_MIN_SECTIONS: usize = 32 * 1024;
 pub fn plan_with_security_timed<'a>(
     objects: &'a [CoffObject<'a>],
@@ -15,7 +16,7 @@ pub fn plan_with_security_timed<'a>(
     discovery: bald_pe_section_discovery::DiscoveryOptions,
     slotted: Option<&rustc_hash::FxHashSet<String>>,
     call_graph: CallGraphOptions<'_>,
-    (phase, roots): (&mut dyn FnMut(&str), &[&[u8]]),
+    (phase, roots): (PhaseCallback<'_>, &[&[u8]]),
 ) -> Result<SectionPlan<'a>> {
     let total_sections: usize = objects.iter().map(|object| object.sections.len()).sum();
     let mut comdat_info: Vec<_> = if total_sections >= PARALLEL_COMDAT_MIN_SECTIONS && rayon::current_num_threads() > 1
