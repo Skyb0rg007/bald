@@ -217,15 +217,24 @@ pub fn collect_with_policy<'link>(
 /// Whether the FDE at `record` covers no code (`pc_range` zero): an empty
 /// function, or GCC's zero-length `.cold` part, starts where the next does.
 fn empty_range(data: &[u8], record: usize, pc_enc: u8, elf32: bool) -> bool {
+    range_extent(data, record, pc_enc, elf32, false) == Some(0)
+}
+/// Decode once for GNU zero pruning and its existing header range proof.
+fn range_extent(data: &[u8], record: usize, pc_enc: u8, elf32: bool, big: bool) -> Option<u64> {
     let size = match pc_enc & 0x0f {
         0 | 8 if elf32 => 4,
         0 | 8 => 8,
         0x02 | 0x0a => 2,
         0x03 | 0x0b => 4,
         0x04 | 0x0c => 8,
-        _ => return false,
+        _ => return None,
     };
-    data.get(record + 8 + size..record + 8 + 2 * size).is_some_and(|range| range.iter().all(|&byte| byte == 0))
+    let at = record + 8 + size;
+    match size {
+        2 => bald_binary_read::read_u16_le(data, at).map(|v| u64::from(if big { v.swap_bytes() } else { v })),
+        4 => bald_binary_read::read_u32_le(data, at).map(|v| u64::from(if big { v.swap_bytes() } else { v })),
+        _ => bald_binary_read::read_u64_le(data, at).map(|v| if big { v.swap_bytes() } else { v }),
+    }
 }
 
 /// FDEs whose function shares another FDE's address in an empty section's
@@ -667,7 +676,8 @@ fn parse_records<'link, const HEADER: bool>(
             };
             // A zero in a relocated range is only its input placeholder.
             // Keep label-difference fields (RISC-V ADD/SUB, for example).
-            if !policy.lld && empty_range(data, pos, pc_enc, obj.elf32) {
+            let extent = if policy.lld { None } else { range_extent(data, pos, pc_enc, obj.elf32, obj.big_endian) };
+            if extent == Some(0) {
                 let width = match pc_enc & 15 {
                     0 | 8 => {
                         if obj.elf32 {
@@ -754,7 +764,15 @@ fn parse_records<'link, const HEADER: bool>(
                 continue;
             }
             if let Some(proof) = &mut proof {
-                proof.observe(context.as_ref().unwrap(), pc_start as u64, pc_enc, converted, pc_rela, *record_relas);
+                proof.observe(
+                    context.as_ref().unwrap(),
+                    pc_start as u64,
+                    pc_enc,
+                    converted,
+                    pc_rela,
+                    *record_relas,
+                    extent,
+                );
             }
             out.push(Rec { in_off, len: record_len, payload: cie_index, pc_enc, kind: RecKind::Fde });
         }

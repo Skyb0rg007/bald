@@ -51,6 +51,7 @@ pub struct Context<'a, 'link> {
     data: &'link [u8],
     policy: Policy,
     unsorted: bool,
+    big_endian: bool,
 }
 impl<'a, 'link> Context<'a, 'link> {
     pub fn new(
@@ -62,7 +63,8 @@ impl<'a, 'link> Context<'a, 'link> {
         policy: Policy,
         unsorted: bool,
     ) -> Self {
-        Self { files, resolution, placements, section, data, policy, unsorted }
+        let big_endian = files[section.file().index()].big_endian;
+        Self { files, resolution, placements, section, data, policy, unsorted, big_endian }
     }
 }
 
@@ -134,6 +136,7 @@ struct Run {
 }
 impl Tracker {
     #[inline]
+    #[expect(clippy::too_many_arguments)]
     pub fn observe(
         &mut self,
         context: &Context<'_, '_>,
@@ -142,6 +145,7 @@ impl Tracker {
         converted: bool,
         relocation: Option<bald_elf_abi::Rela>,
         relas: Relocations<'_>,
+        extent: Option<u64>,
     ) {
         if self.omitted || (self.uncertain && context.policy.lld) {
             return;
@@ -209,19 +213,12 @@ impl Tracker {
         }
         let width = run.coordinate.width;
         let range = at + width as u64;
-        let extent = match width {
-            4 => bald_binary_read::read_u32_le(context.data, range as usize).map(u64::from),
-            8 => bald_binary_read::read_u64_le(context.data, range as usize),
+        let extent = extent.or_else(|| match width {
+            4 => bald_binary_read::read_u32_le(context.data, range as usize)
+                .map(|v| u64::from(if context.big_endian { v.swap_bytes() } else { v })),
+            8 => bald_binary_read::read_u64_le(context.data, range as usize)
+                .map(|v| if context.big_endian { v.swap_bytes() } else { v }),
             _ => None,
-        };
-        let extent = extent.map(|value| {
-            if !context.files[context.section.file().index()].big_endian {
-                value
-            } else if width == 4 {
-                u64::from((value as u32).swap_bytes())
-            } else {
-                value.swap_bytes()
-            }
         });
         if run.ranges {
             run.exact |= run.count > 1 && relocation.r_addend < run.end;
