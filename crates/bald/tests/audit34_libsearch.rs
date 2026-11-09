@@ -177,3 +177,35 @@ fn a34_libsearch_06_lld_warns_for_non_object_archive_members() {
     let out = link(&dir, "ld.lld", &["--fatal-warnings", "start.o", "libj.a", "-o", "out"]);
     assert!(!out.status.success(), "LLD 23 fails under --fatal-warnings");
 }
+
+/// Severity: acceptance under `--fatal-warnings`.
+///
+/// Reference rule: ld.lld 23 reports "archive member 'x' is neither ET_REL
+/// nor LLVM bitcode" through `Warn(ctx)`, so `--fatal-warnings` turns it into
+/// an error and the link fails. bald prints the same warning for an ELF
+/// executable member, but with a bare `eprintln!` that the warning counter
+/// never sees, so `--fatal-warnings` still links (exit 0).
+///
+/// Repro: `ld -o exe baz.o -e baz; cp exe exe.o; ar rcs libexe.a exe.o;
+/// ld.lld --fatal-warnings start.o foo.o libexe.a` fails with LLD 23; bald
+/// (ld.lld personality) warns and exits 0.
+///
+/// Offending code: `crates/bald-input-expansion-units/src/archive.rs` `expand`
+/// (`eprintln!("bald: warning: archive member ...")`).
+#[test]
+fn a34_libsearch_07_lld_fatal_warnings_covers_non_relocatable_archive_member() {
+    let dir = scratch("execmember");
+    objects(&dir);
+    let out = link(&dir, "ld.lld", &["-e", "baz", "baz.o", "-o", "exe.o"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    ar(&dir, &["rcs", "libexe.a", "exe.o"]);
+    let out = link(&dir, "ld.lld", &["start.o", "foo.o", "libexe.a", "-o", "out"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && stderr.contains("is neither ET_REL nor LLVM bitcode"), "{stderr}");
+    let out = link(&dir, "ld.lld", &["--fatal-warnings", "start.o", "foo.o", "libexe.a", "-o", "out"]);
+    assert!(
+        !out.status.success(),
+        "LLD 23 fails under --fatal-warnings; bald: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
