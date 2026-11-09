@@ -1,5 +1,5 @@
 //! Bounded order proofs committed with the main state instead of a side store.
-use super::{MAGIC, admit_owner, decode, dirty_owners, encode, indices};
+use super::{MAGIC, admit_owner, decode, dirty_owners, encode, indices, require_physical_order};
 use bald_cache_codec::{Cursor, write_usize};
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRead;
@@ -200,20 +200,7 @@ pub(super) fn prepare(
         if small.flags & IDENTITY == 0 {
             return Err("changed namespace needs a current order proof".into());
         }
-        let physical = indices(state).ok_or("physical owner index overflows")?;
-        if state
-            .roots
-            .as_ref()
-            .unwrap()
-            .selection_order
-            .as_ref()
-            .unwrap()
-            .owners
-            .as_deref()
-            .is_some_and(|o| o != physical)
-        {
-            return Err("changed namespace cannot consume reordered selection".into());
-        }
+        require_physical_order(state)?;
         small.flags &= !COMMUTATIVE;
     }
     if born || retired {

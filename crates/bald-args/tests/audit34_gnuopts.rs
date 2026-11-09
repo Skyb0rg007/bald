@@ -36,3 +36,24 @@ fn a34_gnuopts_01_just_symbols_directory_is_an_rpath() {
         assert_eq!(args.common.rpath, [dir], "{options:?}");
     }
 }
+
+/// Severity: wrong-output (a different library directory or input file is used).
+/// Reference: GNU ld (ldfile.c `ldfile_add_library_path`, ldlang.c
+/// `ldlang_sysrooted_script`/`=` inputs) replaces a leading `=` or
+/// `$SYSROOT` with the sysroot by plain string concatenation, and treats a
+/// sysroot of `/` as empty (ldmain.c `get_sysroot`). GNU ld 2.42:
+/// `--sysroot=/r/d -L=x` searches `/r/dx`; `--sysroot=/r/d =a3.o` opens
+/// `/r/da3.o` (not `/r/d/a3.o`); `--sysroot=/ -L=d` searches `d`. (LLD
+/// joins as paths; bald's ld.lld personality is right.)
+/// Repro: `mkdir dx; cp liba3.a dx/; ld m.o --sysroot=$PWD/d -L=x -la3` →
+/// GNU links, bald "cannot find -la3"; `ld m.o --sysroot=/ -L=d -la3` → GNU
+/// links (strace: `d/liba3.so`), bald "cannot find -la3".
+/// Offender: bald-args-values `expand_sysroot_path`, which joins
+/// `root.join(tail.trim_start_matches('/'))` in both personalities.
+#[test]
+fn a34_gnuopts_13_sysroot_prefix_is_string_concatenation() {
+    let args = parsed("ld", &["--sysroot=/r/d", "-L=x", "-L$SYSROOTy", "a.o"]);
+    assert_eq!(args.common.lib_dirs[..2], [std::path::PathBuf::from("/r/dx"), std::path::PathBuf::from("/r/dy")]);
+    let args = parsed("ld", &["--sysroot=/", "-L=d", "a.o"]);
+    assert_eq!(args.common.lib_dirs[0], std::path::PathBuf::from("d"));
+}

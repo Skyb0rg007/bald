@@ -583,27 +583,30 @@ fn gcc_lto_run(case: &Case, linker: &std::path::Path, tag: &str) -> Option<Strin
 /// program uses are dropped).
 ///
 /// Regression from commit fe6efce153 ("Keep weak and COMMON GCC IR
-/// archive probes lazy", the A34-LTO-01 repair). When GNU ld 2.44 probes a
-/// GCC IR archive member for a COMMON upgrade, liblto_plugin claims the
-/// member and it is compiled into the LTO output even though its weak or
-/// COMMON definition of the probed name does not replace the native
-/// COMMON: its constructor runs and its other definitions answer the
-/// program's references. Repro (C, gcc 13 + liblto_plugin): `main.o`
-/// `extern int d0[]; int u3(void) __attribute__((weak)); main: printf("%d
-/// %d", d0[0], u3 ? u3() : -1)`, `common.o` `-fcommon int d0[6];`, `lib.a`
-/// = `gcc -flto` `member.o` with `__attribute__((weak)) int d0[5] = {9};`
-/// (or `__attribute__((common)) int d0[5];`), `int u3(void){return 3;}`
-/// and a constructor printing `ctor member`; `gcc -flto main.o common.o
-/// lib.a`: GNU ld 2.44 (`/opt/bald-test/binutils-2.44/bin/ld`) prints
-/// `ctor member` / `0 3`; bald (before fe6efce153 too, per
-/// `audit29_common.rs`'s original expectation) now prints `0 -1`. The
-/// commit rewrote `audit29_common::gnu_gcc_ir_common_or_weak_probe_does_not_extract_the_member`
+/// archive probes lazy", the A34-LTO-01 repair), which reverted the GNU
+/// `PLUGIN_IR_DEFINITION` COMMON upgrade that commit 3388ca2ce9 ("Restore
+/// GCC IR COMMON upgrades ...") had restored four hours earlier. When GNU
+/// ld 2.44 probes a GCC IR archive member for a COMMON upgrade,
+/// liblto_plugin claims the member and it is compiled into the LTO output
+/// even though its weak or COMMON definition of the probed name does not
+/// replace the native COMMON: its constructor runs and its other
+/// definitions answer the program's references. Repro (C, gcc 13 +
+/// liblto_plugin): `main.o` `extern int d0[]; int u3(void)
+/// __attribute__((weak)); main: printf("%d %d", d0[0], u3 ? u3() : -1)`,
+/// `common.o` `-fcommon int d0[6];`, `lib.a` = `gcc -flto` `member.o` with
+/// `__attribute__((weak)) int d0[5] = {9};` (or `__attribute__((common))
+/// int d0[5];`), `int u3(void){return 3;}` and a constructor printing
+/// `ctor member`; `gcc -flto main.o common.o lib.a`: GNU ld 2.44
+/// (`/opt/bald-test/binutils-2.44/bin/ld`) prints `ctor member` / `0 3`;
+/// bald prints `0 -1`. fe6efce153 also rewrote
+/// `audit29_common::gnu_gcc_ir_common_or_weak_probe_does_not_extract_the_member`
 /// and `gnu_lto_common` to expect `0 -1`, but the former's own GNU ld 2.44
-/// reference check fails ("ctor member\n0 3\n"); A34-LTO-01's case (the
-/// member's strong `s0` must not override the object's weak `s0`) is about
-/// symbol precedence, not about dropping the member. The LLVMgold
-/// counterpart `audit14_gnuresolve::bitcode_weak_member_extracts_for_a_common_in_gnu_mode`
-/// fails the same way. Offending code:
+/// reference assertion fails ("ctor member\n0 3\n"). A34-LTO-01's case
+/// (the member's strong `s0` must not override the object's weak `s0`) is
+/// about symbol precedence, not about dropping the member's code. (The
+/// LLVMgold counterpart,
+/// `audit14_gnuresolve::bitcode_weak_member_extracts_for_a_common_in_gnu_mode`,
+/// was already failing before either commit.) Offending code:
 /// `crates/bald-resolve-lazy-table/src/lib.rs` `build_table` (`real` no
 /// longer set for GNU-order `PLUGIN_IR_DEFINITION`),
 /// `crates/bald-resolve-extract-chosen/src/lib.rs`,
@@ -673,4 +676,157 @@ fn nobits_orphans_after_bss_keep_their_input_order() {
     let order: Vec<String> =
         case.section_aligns("out").into_iter().map(|(name, _)| name).filter(|name| name.contains("bss")).collect();
     assert_eq!(order, [".bss", ".robss", ".rwbss"], "GNU ld keeps NOBITS orphans in input order after .bss");
+}
+
+/// Assemble `source` with the host GNU `as` (`extra` flags) into `name`.o:
+/// GAS, unlike LLVM MC, names `_GLOBAL_OFFSET_TABLE_` in objects with TLS
+/// instructions.
+fn gas(case: &Case, extra: &[&str], name: &str, source: &str) -> Option<String> {
+    std::fs::write(case.path(&format!("{name}.s")), source).unwrap();
+    let obj = format!("{name}.o");
+    let out =
+        Command::new("as").args(extra).arg(format!("{name}.s")).arg("-o").arg(&obj).current_dir(&case.dir).output();
+    out.is_ok_and(|o| o.status.success()).then_some(obj)
+}
+
+/// Severity: wrong-output (low).
+///
+/// Incomplete repair of A34-SCRIPTLAYOUT-04 (commit 778d6c1439, "omit
+/// unused TLS-only GOT output", `tls_only_empty_got` in
+/// `bald-layout-dyn-got`): GNU ld 2.42/2.44 create no GOT for a static
+/// executable whose only GOT-flavoured input is the `_GLOBAL_OFFSET_TABLE_`
+/// symbol GAS names beside TLS instructions, on i386 as on x86-64. The
+/// repair returns early unless the target is `(Arch::X86_64, static)`, so
+/// GNU-mode i386 still emits a `.got.plt` (4 bytes) and
+/// `_GLOBAL_OFFSET_TABLE_`. Repro: `as --32` of `_start: movl %gs:x@ntpoff,
+/// %eax` + `.tbss`; `ld -m elf_i386 -static a.o`: GNU no `.got*`, bald
+/// `.got.plt`. (`x@indntpoff` IE likewise.)
+#[test]
+fn gnu_i386_static_tls_only_link_has_no_got() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let source = ".text\n.globl _start\n_start: movl %gs:x@ntpoff, %eax\n\
+                  .section .tbss,\"awT\",@nobits\nx: .zero 4\n.data\n.byte 1\n";
+    let Some(obj) = gas(&case, &["--32"], "le", source) else {
+        return;
+    };
+    case.ld(&["-m", "elf_i386", "-static", &obj, "-o", "out"]);
+    let sections: Vec<String> = case.section_aligns("out").into_iter().map(|(name, _)| name).collect();
+    assert!(!sections.iter().any(|name| name.starts_with(".got")), "GNU ld makes no GOT: {sections:?}");
+}
+
+/// Severity: wrong-output (low; layout and `_GLOBAL_OFFSET_TABLE_`).
+///
+/// Over-reach of commit 778d6c1439 into ld.lld mode: LLD 23 treats a
+/// referenced `_GLOBAL_OFFSET_TABLE_` as a relocation against `.got.plt`
+/// (`Writer::finalizeSections`: `in.gotPlt->hasGotPltOffRel = true` when
+/// `ElfSym::globalOffsetTable` is defined), so a static x86-64 link of a
+/// GAS object with TLS instructions, which names the symbol, gets an
+/// 8-byte `.got.plt` and a defined `_GLOBAL_OFFSET_TABLE_`.
+/// `tls_only_empty_got` ignores the personality and drops the GOT, so
+/// bald's ld.lld mode emits neither. (An LLVM MC object, which does not
+/// name the symbol, has no GOT in either linker; that is the case
+/// A34-SCRIPTLAYOUT-04 tested.) Repro: `as` of `_start: movq %fs:x@tpoff,
+/// %rax` + `.tbss`; `ld.lld -static a.o`: LLD 23 `.got.plt` 8 bytes, bald
+/// none.
+#[test]
+fn lld_static_tls_link_keeps_got_plt_for_a_named_global_offset_table() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let source = ".text\n.globl _start\n_start: movq %fs:x@tpoff, %rax\n\
+                  .section .tbss,\"awT\",@nobits\nx: .zero 4\n.data\n.byte 1\n";
+    let Some(obj) = gas(&case, &[], "le", source) else {
+        return;
+    };
+    let out = case.run("ld.lld", &["-static", &obj, "-o", "out"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let sections: Vec<String> = case.section_aligns("out").into_iter().map(|(name, _)| name).collect();
+    assert!(sections.iter().any(|name| name == ".got.plt"), "LLD 23 keeps .got.plt: {sections:?}");
+    assert!(case.symbol("out", "-s", "_GLOBAL_OFFSET_TABLE_").is_some(), "LLD 23 defines _GLOBAL_OFFSET_TABLE_");
+}
+
+/// Severity: wrong-output (reference bound to the wrong definition).
+///
+/// Over-reach of commit 2701b09fde (the A34-VERSIONS-08 repair, which
+/// removed the "a regular unversioned definition cannot answer a pinned GNU
+/// version request" check from `fold_versions` in `bald-resolve-symver`).
+/// GNU ld lets a `foo@V1` reference follow the output's plain `foo` over a
+/// library's default `foo@@V1` only when `foo` is unversioned; when the
+/// output's version script assigns `foo` (here the anonymous `{ global:
+/// foo; ... }`, i.e. the base version) the reference still binds to the
+/// library: GNU ld 2.42/2.44 import `foo@V1` (`JUMP_SLOT foo@V1`). bald
+/// now calls the executable's own `foo`.
+/// `crates/bald/tests/audit25_native.rs::gnu_pinned_reference_beside_an_own_definition_binds_the_library_version`
+/// (its GNU ld 2.44 reference check passes) fails again. Repro: `l.so`
+/// exports `foo@@V1`; `m.o` `_start: call foo@PLT; foo: ret; call q@PLT;
+/// .symver q,foo@V1`; `ld m.o l.so --version-script=a.map` with `{ global:
+/// foo; _start; local: *; };`. Same with `-pie`.
+#[test]
+fn gnu_pinned_reference_beside_a_script_versioned_definition_binds_the_library() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    case.asm("x86_64-linux-gnu", "l", ".text\n.globl foo\nfoo:\n ret\n");
+    std::fs::write(case.path("l.map"), "V1 { global: foo; };\n").unwrap();
+    case.ld(&["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
+    case.asm(
+        "x86_64-linux-gnu",
+        "m",
+        ".text\n.globl _start\n_start:\n call foo@PLT\n.globl foo\nfoo:\n ret\n.globl q\n.symver q,foo@V1\n call q@PLT\n",
+    );
+    std::fs::write(case.path("a.map"), "{ global: foo; _start; local: *; };\n").unwrap();
+    case.ld(&["m.o", "l.so", "--version-script=a.map", "-o", "out"]);
+    let imported = case.dynamic_relocations("out");
+    assert!(
+        imported.iter().any(|(_, name)| name == "foo@V1"),
+        "GNU ld imports foo@V1 from l.so: {imported:?}\n{}",
+        case.readelf(&["--dyn-syms", "-W"], "out")
+    );
+}
+
+/// Severity: wrong-output (writable CRT tables and extra sections relative
+/// to GNU ld 2.44).
+///
+/// Regression from commit d02a51250f ("Use GNU PE built-in section order
+/// and writable CRT tables", the A34-PE-05 repair). binutils 2.44's
+/// `ld/scripttempl/pep.sc` (and `pe.sc`) build `.ctors`/`.dtors` (with
+/// `___CTOR_LIST__`) and the whole `.CRT$X*` family (with the
+/// `___crt_x?_start__` markers) inside the read-only `.rdata` output
+/// section after `.rdata_runtime_pseudo_reloc`; 2.42 and earlier had a
+/// separate writable `.CRT`. A34-PE-05 was filed against the host's MinGW
+/// binutils 2.41.90, and its repair stopped merging `.CRT` into `.rdata`
+/// and made it writable, so the 2.44 behaviour bald's GNU PE personality
+/// reports (`MajorLinkerVersion` 2.44) and that
+/// `crates/bald/tests/audit3_pe.rs::gnu_pe_default_script_places_crt_and_ctor_tables_in_rdata`
+/// checks is lost (that test now fails: sections `.text .data .rdata .CRT
+/// .reloc`). Repro: an x86-64 COFF object with `.CRT$XCU` and `.ctors`
+/// words; `ld -m i386pep -e entry a.o`. Offending code:
+/// `crates/bald-pe-write-link/src/lib.rs` `link_output` (`.CRT` dropped
+/// from the GNU default-layout `deferred_merges`, `.CRT` made `0xc0000040`)
+/// and `bald-pe-write-prepare` `order_gnu_sections`.
+#[test]
+fn gnu_pe_crt_tables_stay_in_rdata_as_in_binutils_2_44() {
+    if !tools() || !have("llvm-readobj") {
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-w64-windows-gnu",
+        "crt",
+        ".text\n.globl entry\nentry:\n movl $42, %eax\n retq\ninit:\n retq\n\
+         .section .CRT$XCU,\"dr\"\n.quad init\n.section .ctors,\"dw\"\n.quad init\n.data\n.globl v\nv:\n .long 1\n",
+    );
+    case.ld(&["-m", "i386pep", "-e", "entry", &obj, "-o", "crt.exe"]);
+    let out = Command::new("llvm-readobj").arg("--sections").arg(case.path("crt.exe")).output().unwrap();
+    let names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Name: "))
+        .map(|name| name.split(' ').next().unwrap().to_owned())
+        .collect();
+    assert!(!names.iter().any(|name| name == ".CRT"), "binutils 2.44 builds .CRT inside .rdata: {names:?}");
 }
