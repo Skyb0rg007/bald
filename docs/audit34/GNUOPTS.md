@@ -42,3 +42,36 @@ instruction relaxation, and accept/refuse.
   `.data` in the script), so a constructor stops running; and
   `.rodata : { *(.text.b) }` reorders `.text.b` within `.text` (GNU leaves
   `.text` untouched).
+
+## Seen, not counted
+
+- Matched GNU ld: `-z interpose/nodelete/nodlopen/initfirst/global/
+  nodefaultlib/origin` with `-shared`/`-pie`/executables, `--audit`/`-P`/
+  `--depaudit`, `-f`/`-F` (and their exe refusal), rpath dedup and
+  `--enable/--disable-new-dtags`, `--spare-dynamic-tags`, `-z mark-plt`
+  tags and addends, `--sort-common[=ascending|descending]` (ties follow
+  GNU's hash order, not reproduced), `--sort-section` with and without
+  scripts, `-z start-stop-visibility`, `-z lam-*`/`-z ibt`/`-z shstk`
+  properties on x86-64, PLT FDEs and `--no-ld-generated-unwind-info`,
+  `--eh-frame-hdr` defaults, `-z text`/`notext` with IFUNC relocations,
+  `--dynamic-list-data/-cpp-new/-cpp-typeinfo` with `-Bsymbolic*`,
+  `-Bgroup`, `--copy-dt-needed-entries`, `--push-state`/`--pop-state`,
+  `-l:`/`-L=`/`$SYSROOT` with absolute operands, sysroot prefixing of
+  script `INPUT`/`GROUP`, `-rpath-link`/`-rpath`/`LD_LIBRARY_PATH`/
+  `LD_RUN_PATH`/DT_RUNPATH DT_NEEDED search order, RISC-V `--relax`/
+  `--no-relax`/`--no-relax-gp`, `-z call-nop=` on x86-64.
+- Deliberate and documented: `--enable-non-contiguous-regions` is refused
+  as unimplemented; AArch64 GNU-mode GOT relaxation to `adrp`/`add` (GNU ld
+  never relaxes); `-z keep-text-section-prefix` and `-Bsymbolic-non-weak*`
+  (not GNU options) are honoured; `.plt.got` folded into `.plt`.
+- GNU quirks not filed: GNU exports a `-R` file's undefined symbols and
+  hidden start/stop symbols in `.dynsym`; GNU's `lea pf(%rip)` to a DSO's
+  protected function in a non-PIE makes a non-canonical PLT reference; PC
+  relative `-R` references in a PIE get a load-biased `R_X86_64_RELATIVE`;
+  GNU 2.42 riscv refuses gp relaxation at exactly gp-0x800 (alignment
+  reserve); `-z now` folds `.got.plt` into `.got` in GNU's script (bald
+  keeps two sections); `.hash`/`.gnu.hash` bucket sizing.
+- Out of area, not filed: a writable input named `.rodata.*` sends the
+  whole `.rodata` output after `.data` (GNU keeps the script position and
+  makes `.rodata` WA) — default-layout rank by flags; PIE undefined weak
+  references without a DSO input stay static (same root as A34-DIAG-20).
