@@ -77,8 +77,10 @@ the ABI where the reference was wrong):
   non-default functions and data, copy-relocated arrays with addends from
   code and from data in three modules (and the write-then-read check),
   protected/hidden function pointers across three modules, `--defsym` to
-  library symbols, `-z now`, `-z nocopyreloc`, `-z noextern-protected-data`:
-  no bald divergence on any of the twelve glibc targets.
+  library symbols, `-z now`, `-z nocopyreloc`, `-z noextern-protected-data`, `FORCE_COMMON_ALLOCATION`
+  in a `-r` script:
+  no bald divergence on any of the twelve glibc targets apart from
+  A34-SYMRUN2-04.
 
 Not counted:
 - Reference bugs where bald is right: GNU ld 2.44 copy-relocates a
