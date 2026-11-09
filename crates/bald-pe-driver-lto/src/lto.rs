@@ -52,6 +52,12 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn is_generated(&self, data: &[u8]) -> bool {
         self.generated_data.contains(&(data.as_ptr() as usize))
     }
+    pub fn wrapped_aliases(&self) -> Option<bald_pe_command_symbols::lto::GeneratedAliases<'_>> {
+        (!self.wrap.visible.is_empty()).then_some(bald_pe_command_symbols::lto::GeneratedAliases {
+            generated: &self.generated_data,
+            definitions: &self.wrap.strong,
+        })
+    }
     pub fn is_summary(&self, data: &[u8]) -> bool {
         self.summaries.contains_key(&(data.as_ptr() as usize))
     }
@@ -311,9 +317,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         if !is_bitcode(bytes) {
             return coff::CoffObject::parse(name, bytes)
                 .map(|mut object| {
-                    if !self.wrap.visible.is_empty() && self.generated_data.contains(&(bytes.as_ptr() as usize)) {
-                        self.wrap.strong.apply(&mut object);
-                    }
                     if self.comdats.gnu_ld
                         && !matches!(object.name.as_str(), "<command line>" | "<stdcall-fixup>" | "<auto-import>")
                     {

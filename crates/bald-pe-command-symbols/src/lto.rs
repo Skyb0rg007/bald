@@ -72,10 +72,32 @@ impl StrongAliases {
     }
 }
 
+/// Immutable metadata shared with the native parsing stage after codegen.
+pub struct GeneratedAliases<'a> {
+    pub generated: &'a FxHashSet<usize>,
+    pub definitions: &'a StrongAliases,
+}
+impl GeneratedAliases<'_> {
+    pub fn restore(&self, object: &mut std::sync::Arc<CoffObject<'_>>) -> bool {
+        if !self.generated.contains(&(object.data.as_ptr() as usize))
+            || !object.symbols.iter().any(|symbol| {
+                symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                    && self.definitions.names.contains(object.symbol_name(symbol))
+            })
+        {
+            return false;
+        }
+        self.definitions.apply(std::sync::Arc::make_mut(object));
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::StrongAliases;
+    use super::{GeneratedAliases, StrongAliases};
     use bald_coff::CoffObject;
+    use rustc_hash::FxHashSet;
+    use std::sync::Arc;
 
     fn object(kind: u16, section: i16) -> Vec<u8> {
         let mut bytes = vec![0u8; 119];
@@ -98,6 +120,23 @@ mod tests {
         bytes[113] = 2;
         bytes[115..119].copy_from_slice(&4u32.to_le_bytes());
         bytes
+    }
+
+    #[test]
+    fn generated_restoration_keeps_native_cached_views_unchanged() {
+        let bytes = object(0x20, 1);
+        let native = Arc::new(CoffObject::parse("native", &bytes).unwrap());
+        let mut generated = native.clone();
+        let mut definitions = StrongAliases::default();
+        definitions.note(&["f".into()], &[(b"f".to_vec(), 0x100)]);
+        let mut ids = FxHashSet::default();
+        assert!(!GeneratedAliases { generated: &ids, definitions: &definitions }.restore(&mut generated));
+        ids.insert(bytes.as_ptr() as usize);
+        let plan = GeneratedAliases { generated: &ids, definitions: &definitions };
+        assert!(plan.restore(&mut generated));
+        assert_eq!(native.symbols[0].storage_class, 105);
+        assert_eq!(generated.symbols[0].storage_class, 2);
+        assert!(!plan.restore(&mut generated));
     }
 
     #[test]

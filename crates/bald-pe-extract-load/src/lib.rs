@@ -176,6 +176,13 @@ pub fn prepare<'a>(
             })
             .map_err(bald_error::Error::into_anyhow)
     }))?;
+    if let Some(aliases) = lto.wrapped_aliases() {
+        for (&slot, object) in object_slots.iter().zip(&mut objects) {
+            if aliases.restore(object) {
+                cached_objects.insert((slot, u64::MAX), object.clone());
+            }
+        }
+    }
     let gnu = lto.gnu_ld();
     for (&slot, object) in object_slots.iter().zip(&mut objects) {
         let length = cache.archive_origins.get(&paths[slot]).copied().unwrap_or(0);
