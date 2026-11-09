@@ -453,3 +453,27 @@ fn gnu_warns_when_a_data_statement_turns_bss_into_progbits() {
     std::fs::write(dir.join("x.ld"), "SECTIONS { .text : { *(.text) } .bss : { *(.bss) LONG(0) } }\n").unwrap();
     assert_fails(&dir, "ld", &["a.o", "-T", "x.ld", "--no-warn-rwx-segments", "--fatal-warnings", "-o", "out"]);
 }
+
+/// Severity: acceptance / wrong output (GNU mode, x86-64 and AArch64).
+/// Reference: GNU ld 2.42 refuses a PC-relative code reference to an
+/// undefined weak symbol in a PIE whether or not any shared library is
+/// linked: x86-64 `lea w(%rip)` → "relocation R_X86_64_PC32 against
+/// undefined symbol `w' can not be used when making a PIE object;
+/// recompile with -fPIE" (also with `-z nodynamic-undefined-weak`,
+/// `--no-dynamic-linker`); AArch64 `adrp x0, w` → "relocation
+/// R_AARCH64_ADR_PREL_PG_HI21 against symbol `w' which may bind externally
+/// can not be used when making a shared object". bald refuses these only
+/// when some shared library is on the line (LLD's preemptibility rule);
+/// without one it links and settles the field to `0 - P`, so at run time
+/// the address is the load base, not NULL.
+/// Repro: `printf '.globl _start\n_start: lea w(%%rip), %%rax\n.weak w\n' | as -o xw.o; ld xw.o -pie -o x` → GNU rc 1; bald rc 0.
+/// Offending code: the GNU-mode undefined-weak "loader may bind" test in the x86-64/AArch64 relocation scan
+/// (requires a DSO input; cf. F2031/F2209).
+#[test]
+fn gnu_pie_refuses_pc_relative_code_reference_to_undefined_weak_without_shared_inputs() {
+    let dir = scratch("gnu-pie-weak-pcrel");
+    assemble(&dir, "xw", ".globl _start\n_start: lea w(%rip), %rax\n.weak w\n");
+    assert_fails(&dir, "ld", &["xw.o", "-pie", "-o", "out"]);
+    assemble_for(&dir, "aarch64-linux-gnu", "aw", ".globl _start\n_start: adrp x0, w\n add x0, x0, :lo12:w\n.weak w\n");
+    assert_fails(&dir, "ld", &["aw.o", "-pie", "-o", "out"]);
+}
