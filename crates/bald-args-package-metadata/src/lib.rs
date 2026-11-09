@@ -23,7 +23,8 @@ pub fn parse_package_metadata(
 ) -> Result<Option<String>> {
     if lld {
         percent_bytes(text, |_| {})?;
-        return Ok(Some(text.to_string()));
+        // LLD writes the note only for a non-empty last value.
+        return Ok((!text.is_empty()).then(|| text.to_string()));
     }
     let decoded;
     let text = if text.as_bytes().contains(&b'%') {

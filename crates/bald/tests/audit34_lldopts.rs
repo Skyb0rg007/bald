@@ -1,0 +1,291 @@
+#![cfg(target_os = "linux")]
+//! Round-34 audit of how ELF options change the output of bald's ld.lld
+//! personality, against ld.lld 23 on small inputs (LLDOPTS).
+
+use bald_test_support_base::bald_executable;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bald-audit34-lldopts-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
+fn driver(dir: &Path, name: &str) -> PathBuf {
+    let link = dir.join(name);
+    if !link.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    }
+    link
+}
+
+fn assemble_with(dir: &Path, triple: &str, extra: &[&str], name: &str, source: &str) -> PathBuf {
+    let src = dir.join(format!("{name}.s"));
+    std::fs::write(&src, format!("{source}\n.section .note.GNU-stack,\"\",@progbits\n")).unwrap();
+    let obj = dir.join(format!("{name}.o"));
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", triple])
+        .args(extra)
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    obj
+}
+
+fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
+    assemble_with(dir, "x86_64-linux-gnu", &[], name, source)
+}
+
+fn link(dir: &Path, args: &[&str]) -> Output {
+    Command::new(driver(dir, "ld.lld")).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+}
+
+fn linked(dir: &Path, args: &[&str]) {
+    let out = link(dir, args);
+    assert!(out.status.success(), "bald as ld.lld {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn tool(name: &str, args: &[&str], image: &Path) -> String {
+    let out = Command::new(name).args(args).arg(image).output().unwrap();
+    assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Allocated section names in address order, with their addresses.
+fn alloc_sections(image: &Path) -> Vec<(String, u64)> {
+    let text = tool("llvm-readelf", &["-S", "-W"], image);
+    let mut sections: Vec<(String, u64)> = text
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix('[')?;
+            let rest = rest.split_once(']')?.1;
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            let address = u64::from_str_radix(fields.get(2)?, 16).ok()?;
+            (address != 0).then(|| (fields[0].to_string(), address))
+        })
+        .collect();
+    sections.sort_by_key(|(_, address)| *address);
+    sections
+}
+
+fn section_names(image: &Path) -> Vec<String> {
+    tool("llvm-readelf", &["-S", "-W"], image)
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix('[')?;
+            let name = rest.split_once(']')?.1.split_whitespace().next()?;
+            Some(name.to_string())
+        })
+        .collect()
+}
+
+/// Severity: wrong-output (a note LLD leaves to the final link).
+/// Reference: LLD 23 adds `.note.package` only to final links: `ld.lld -r
+/// --package-metadata='{}'` writes an object without it (it keeps
+/// `.note.gnu.build-id` under `--build-id`). GNU ld 2.42 does keep it in
+/// `-r`, so this is ld.lld-mode only.
+/// Repro: `ld.lld -r t.o --package-metadata='{}' -o r.o` → LLD: no
+/// `.note.package`; bald: `.note.package` (20 bytes).
+/// Offender: `bald-layout-bin/src/lib.rs` (`package` note creation has no
+/// relocatable check in ld.lld mode).
+#[test]
+fn lld_relocatable_link_writes_no_package_note() {
+    let dir = scratch("pkgreloc");
+    assemble(&dir, "t", ".globl _start\n_start: ret\n");
+    linked(&dir, &["-r", "t.o", "--package-metadata={}", "-o", "r.o"]);
+    let names = section_names(&dir.join("r.o"));
+    assert!(!names.iter().any(|name| name == ".note.package"), "sections {names:?}");
+}
+
+/// Severity: wrong-output (duplicate tar members).
+/// Reference: LLD's `--reproduce` writes each file once: `TarWriter::append`
+/// skips a path it has already stored (`if (!files.insert(fullPath).second)
+/// return;`). A file reached by two spellings (`-L. -lz` finds `./libz.a`,
+/// and `libz.a` is also named directly) is one tar member.
+/// Repro: `ld.lld t.o -L. -lz libz.a --reproduce=r.tar -o t; tar tf r.tar`
+/// → LLD lists `r/<cwd>/libz.a` once; bald twice.
+/// Offender: `bald-reproduce/src/lib.rs` `write` (deduplicates the raw
+/// paths, `files.retain(... seen.insert(f.clone()))`, before they are
+/// normalised to stored names).
+#[test]
+fn lld_reproduce_stores_a_file_once() {
+    let dir = scratch("repro");
+    assemble(&dir, "t", ".globl _start\n_start: ret\n");
+    assemble(&dir, "m", ".globl m\nm: ret\n");
+    let out = Command::new("ar").current_dir(&dir).args(["rc", "libz.a", "m.o"]).output().unwrap();
+    assert!(out.status.success());
+    linked(&dir, &["t.o", "-L.", "-lz", "libz.a", "--reproduce=r.tar", "-o", "t"]);
+    let list = Command::new("tar").current_dir(&dir).args(["tf", "r.tar"]).output().unwrap();
+    let list = String::from_utf8(list.stdout).unwrap();
+    let copies = list.lines().filter(|line| line.ends_with("/libz.a")).count();
+    assert_eq!(copies, 1, "tar members:\n{list}");
+}
+
+/// Severity: wrong-output (metadata: invented `STT_FILE` symbols).
+/// Reference: LLD 23 copies an object's local symbols as they are and never
+/// synthesizes an `STT_FILE`; an input without one (assembler output with no
+/// `.file`) contributes its locals with no file symbol, and a hidden global
+/// demoted to local joins its file's group. Synthesizing a `FILE` named
+/// after the object (and an empty-named one before demoted symbols) is GNU
+/// ld's rule (its `elf_link_input_bfd` / `elf_link_output_extsym`).
+/// Repro: `printf '.globl _start\n_start: call loc\nloc: ret\n.globl h\n.hidden h\nh: ret\n' | llvm-mc ...;
+/// ld.lld t.o -o t; readelf -s t` → LLD: no FILE symbol; bald: `FILE t.o`
+/// and an empty-named `FILE`.
+/// Offender: `bald-layout-assign-locals/src/lib.rs` (the `STT_FILE` record
+/// built from `object.origin.file_names` regardless of personality) and the
+/// demoted-symbol block's empty `STT_FILE`.
+#[test]
+fn lld_symtab_has_no_synthesized_file_symbols() {
+    let dir = scratch("filesym");
+    assemble(&dir, "t", ".globl _start\n_start: call loc\n ret\nloc: ret\n.globl h\n.hidden h\nh: ret\n");
+    linked(&dir, &["t.o", "-o", "t"]);
+    let symbols = tool("llvm-readelf", &["-s", "-W"], &dir.join("t"));
+    let files: Vec<&str> = symbols.lines().filter(|line| line.contains(" FILE ")).collect();
+    assert!(files.is_empty(), "FILE symbols in the output:\n{symbols}");
+}
+
+/// Severity: wrong-output (metadata: DT_RELACOUNT under `-z nocombreloc`).
+/// Reference: LLD 23 sorts dynamic relocations and writes `DT_RELACOUNT`
+/// only under `-z combreloc` (the default): its `RelocationSection` sorts
+/// when `ctx.arg.zCombreloc`, and `DT_RELACOUNT` is added only `if
+/// (ctx.arg.zCombreloc && numRelativeRelocs)`. With `-z nocombreloc` the
+/// table keeps its order and has no count.
+/// Repro: a `-shared` with one RELATIVE and three `R_X86_64_64` →
+/// `ld.lld -shared -z nocombreloc t.o` → LLD: no RELACOUNT; bald: RELACOUNT 1.
+/// Offender: `bald-output-dyn-tables/src/table.rs` (`DT_RELACOUNT` pushed
+/// whenever `layout.relacount > 0`; `no_combreloc` is not consulted in
+/// ld.lld mode).
+#[test]
+fn lld_nocombreloc_writes_no_relacount() {
+    let dir = scratch("nocombreloc");
+    assemble(&dir, "t", ".globl _start, g1\n_start: ret\ng1: ret\n.data\n.quad g1\n.quad .data\n");
+    linked(&dir, &["-shared", "-z", "nocombreloc", "t.o", "-o", "t.so"]);
+    let dynamic = tool("llvm-readelf", &["-d", "-W"], &dir.join("t.so"));
+    assert!(!dynamic.contains("RELACOUNT"), "dynamic section:\n{dynamic}");
+    linked(&dir, &["-shared", "t.o", "-o", "c.so"]);
+    let dynamic = tool("llvm-readelf", &["-d", "-W"], &dir.join("c.so"));
+    assert!(dynamic.contains("RELACOUNT"), "default -z combreloc keeps RELACOUNT:\n{dynamic}");
+}
+
+/// Severity: link failure on large inputs (relocation overflow LLD avoids).
+/// Reference: LLD 23 (x86-64) ranks `.ltext` (SHF_X86_64_LARGE code) first,
+/// before `.lrodata` and every small section (`getSectionRank`: large
+/// sections are kept away from the small-model window), so `.rodata`,
+/// `.text`, `.data` and `.bss` stay together and small-model code reaches
+/// its data with 32-bit PC-relative relocations however large `.ltext`
+/// grows. bald puts `.ltext` right after `.text`, between the small code
+/// and the small read-only/writable data, so a large `.ltext` (> 2 GiB of
+/// `-mcmodel=large` code) pushes `.rodata`/`.data` out of the reach of
+/// `R_X86_64_PC32` from `.text`.
+/// Repro: `.ltext`, `.text`, `.rodata`, `.data` inputs → `ld.lld t.o` →
+/// LLD: `.ltext .lrodata .rodata .text ... .data .bss .ldata .lbss`; bald:
+/// `.lrodata .text .ltext .rodata ... .data .bss .ldata .lbss` (also with
+/// `-z noseparate-code`: `... .text .ltext .tdata ...`).
+/// Offender: built-in ld.lld section order (`bald-layout-builtin-order`
+/// `key`/`sort_lld`: `.ltext` takes the ordinary code rank).
+#[test]
+fn lld_large_text_is_placed_before_small_sections() {
+    let dir = scratch("ltext");
+    assemble(
+        &dir,
+        "t",
+        ".globl _start\n_start: ret\n.section .ltext,\"axl\",@progbits\nret\n.section .rodata,\"a\"\n.quad 1\n\
+         .data\n.quad 2\n.bss\n.zero 8\n",
+    );
+    for flags in [&[][..], &["-z", "noseparate-code"][..], &["-pie"][..]] {
+        let mut args = vec!["t.o", "-o", "t"];
+        args.extend_from_slice(flags);
+        linked(&dir, &args);
+        let sections = alloc_sections(&dir.join("t"));
+        let at = |name: &str| sections.iter().find(|(n, _)| n == name).map(|(_, a)| *a).unwrap();
+        let ltext = at(".ltext");
+        for small in [".text", ".rodata", ".data", ".bss"] {
+            assert!(ltext < at(small), "{flags:?}: .ltext not before {small}: {sections:?}");
+        }
+    }
+}
+
+/// Severity: wrong-output (option ignored; documented as unsupported).
+/// Reference: LLD 23 implements `-z lrodata-after-bss`: `.lrodata` moves
+/// from ahead of `.rodata` to after `.lbss` (`.bss .lbss .lrodata .ldata`),
+/// keeping large read-only data out of the read-only/text window of a
+/// non-PIE whose `.lrodata` exceeds 2 GiB. bald warns "-z
+/// lrodata-after-bss ignored" and keeps `.lrodata` first.
+/// Repro: `ld.lld -z lrodata-after-bss t.o` with `.lrodata`, `.lbss` →
+/// LLD: `.lrodata` above `.lbss`; bald: `.lrodata` below `.text`.
+/// Offender: `bald-args-values` `handle_z` (the keyword is accepted only to
+/// warn); the built-in layout has no such placement.
+#[test]
+fn lld_lrodata_after_bss_moves_lrodata_after_lbss() {
+    let dir = scratch("lrodata");
+    assemble(
+        &dir,
+        "t",
+        ".globl _start\n_start: ret\n.section .lrodata,\"al\"\n.quad 1\n.section .lbss,\"awl\",@nobits\n.zero 16\n\
+         .bss\n.zero 8\n",
+    );
+    linked(&dir, &["-z", "lrodata-after-bss", "t.o", "-o", "t"]);
+    let sections = alloc_sections(&dir.join("t"));
+    let at = |name: &str| sections.iter().find(|(n, _)| n == name).map(|(_, a)| *a).unwrap();
+    assert!(at(".lrodata") > at(".lbss"), "sections {sections:?}");
+}
+
+/// Severity: wrong-output (merged across inputs `--unique` keeps apart).
+/// Reference: LLD's `--unique` gives every orphan input section its own
+/// output section, mergeable ones included, so two `.rodata.str1.1` inputs
+/// holding the same string become two `.rodata` output sections of 2 bytes
+/// each (nothing is deduplicated between them).
+/// Repro: two `.rodata.str1.1` inputs (`unique,1` / `unique,2`) each with
+/// `"a"` → `ld.lld --unique t.o` → LLD: two `.rodata`; bald: one.
+/// Offender: `--unique` placement (`bald-layout-bin` orphan binning) folds
+/// mergeable inputs into one merged output before making them unique.
+#[test]
+fn lld_unique_keeps_mergeable_inputs_apart() {
+    let dir = scratch("unique");
+    assemble(
+        &dir,
+        "t",
+        ".globl _start\n_start: ret\n.section .rodata.str1.1,\"aMS\",@progbits,1,unique,1\n.asciz \"a\"\n\
+         .section .rodata.str1.1,\"aMS\",@progbits,1,unique,2\n.asciz \"a\"\n",
+    );
+    linked(&dir, &["--unique", "t.o", "-o", "t"]);
+    let names = section_names(&dir.join("t"));
+    let count = names.iter().filter(|name| name.as_str() == ".rodata").count();
+    assert_eq!(count, 2, "sections {names:?}");
+}
+
+/// Severity: wrong-output (GOT slot and load LLD rewrites away).
+/// Reference: LLD 23 (LoongArch) rewrites an adjacent `pcalau12i` +
+/// `ld.d` pair (`R_LARCH_GOT_PC_HI20` + `R_LARCH_GOT_PC_LO12`) against a
+/// non-preemptible, non-IFUNC symbol to `pcalau12i` + `addi.d` (PC-relative
+/// address, no GOT load) whether or not the pair carries `R_LARCH_RELAX`
+/// and also under `--no-relax`; only shrinking to `pcaddi` needs RELAX
+/// markers and relaxation.
+/// Repro: `pcalau12i $a0, %got_pc_hi20(f); ld.d $a0, $a0, %got_pc_lo12(f)`
+/// (llvm-mc `-mattr=-relax`), `ld.lld t.o` (and `-mattr=+relax` with
+/// `--no-relax`) → LLD: `pcalau12i; addi.d`; bald: `pcalau12i; ld.d` from
+/// a GOT slot.
+/// Offender: `bald-reloc-scan-loongarch64/src/lib.rs` `relaxable_pair` /
+/// `relaxable_got_load` (requires RELAX markers; the rewrite is tied to
+/// relaxation).
+#[test]
+fn lld_loongarch_got_pair_becomes_pc_relative_without_relaxation() {
+    let dir = scratch("larchgot");
+    let source = ".globl _start\n_start: pcalau12i $a0, %got_pc_hi20(f)\n ld.d $a0, $a0, %got_pc_lo12(f)\n\
+                  la.got $a1, f\n ret\n.globl f\nf: ret\n";
+    assemble_with(&dir, "loongarch64-linux-gnu", &["-mattr=-relax"], "n", source);
+    assemble_with(&dir, "loongarch64-linux-gnu", &["-mattr=+relax"], "r", source);
+    for (input, flags) in [("n.o", &[][..]), ("r.o", &["--no-relax"][..])] {
+        let mut args = vec![input, "-o", "t"];
+        args.extend_from_slice(flags);
+        linked(&dir, &args);
+        let text = tool("llvm-objdump", &["-d", "--no-show-raw-insn"], &dir.join("t"));
+        assert!(!text.contains("ld.d"), "{input} {flags:?}: GOT load kept:\n{text}");
+    }
+}
