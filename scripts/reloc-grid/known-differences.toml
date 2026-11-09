@@ -3,7 +3,7 @@
 # Triage reads each mismatch (one bald personality disagreeing with its
 # reference in one cell) and applies the first rule that matches. A rule
 # names a class, a reason and a reference (a docs/compatibility.md section,
-# a CORRECTNESS-BACKLOG.md id or a repro script), plus any of these match
+# a ff79dcc5d:CORRECTNESS-BACKLOG.md id or a repro script), plus any of these match
 # keys; a list matches any element, a glob is fnmatch-style and a leading
 # "!" negates:
 #
@@ -38,7 +38,7 @@
 # report never lists them as stale, an options report lists only them.
 #
 # Classes: bug (confirmed bald bug, not yet in the backlog: give the repro),
-# backlog (a CORRECTNESS-BACKLOG.md id), documented (a documented choice),
+# backlog (a ff79dcc5d:CORRECTNESS-BACKLOG.md id), documented (a documented choice),
 # reference-bug (GNU ld or LLD is wrong), version (a GNU 2.42/2.44 or LLD
 # version difference), equivalent (a shape difference with the same run-time
 # meaning), harness (the cell cannot judge this). Order matters: put narrow
@@ -394,7 +394,7 @@ gnu = "ref"
 lld = ["val", "SIG*"]
 bald_sig = "ref"
 reason = "LLD 23 computes an ADD/SUB/SET label difference naming a shared library's symbol or a DSO's preemptible IFUNC from a stand-in address (a meaningless value or a crash); bald refuses it in both modes, as GNU ld does"
-ref = "docs/compatibility.md#risc-v-elf (ADD/SUB/SET fields naming an import are refused); CORRECTNESS-BACKLOG.md Y33-2"
+ref = "docs/compatibility.md#risc-v-elf (ADD/SUB/SET fields naming an import are refused); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-2"
 
 [[rule]]
 id = "I386-2"
@@ -535,7 +535,7 @@ sym = "dso_*"
 ref_sig = ["val", "SIG*"]
 bald_sig = "ref"
 reason = "GNU ld 2.44 and LLD 23 compute an ADD/SUB label difference naming a shared library's symbol from a stand-in address (a meaningless value or a crash); bald refuses it in both modes, as GNU ld does on RISC-V"
-ref = "docs/compatibility.md#loongarch-elf (ADD/SUB naming a shared library's symbol); CORRECTNESS-BACKLOG.md Y33-2"
+ref = "docs/compatibility.md#loongarch-elf (ADD/SUB naming a shared library's symbol); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-2"
 
 [[rule]]
 id = "REF-lld-ppc64-dtprel64-imported"
@@ -547,7 +547,7 @@ sym = "dso_tls"
 personality = "lld"
 bald_sig = "ref"
 reason = "LLD writes a link-time value with no record for a DTPREL64 word naming another module's thread-local (a stand-in: the cell has no expected value); ld.lld mode refuses it"
-ref = "docs/compatibility.md#ppc64le-elf (DTPREL64 naming another module's thread-local); GNU mode writes the record (Y30-14); CORRECTNESS-BACKLOG.md Y33-2"
+ref = "docs/compatibility.md#ppc64le-elf (DTPREL64 naming another module's thread-local); GNU mode writes the record (Y30-14); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-2"
 
 [[rule]]
 id = "REF-gnu-output-broken"
@@ -737,7 +737,7 @@ sym = "if_*"
 personality = "lld"
 shape_diff = "IRELATIVE@(text|data)"
 reason = "A PIC image's word naming its own IFUNC gets IRELATIVE (the resolver's answer), as GNU ld does; LLD points it at the canonical .iplt stub with RELATIVE"
-ref = "CORRECTNESS-BACKLOG.md Y12-2 (address words receive IRELATIVE)"
+ref = "ff79dcc5d:CORRECTNESS-BACKLOG.md Y12-2 (address words receive IRELATIVE)"
 
 [[rule]]
 id = "EQ-ifunc-slot-placement"
@@ -768,7 +768,7 @@ sym = "wu"
 personality = "ld"
 shape_diff = "^\\+JUMP_SLOT:S@got$"
 reason = "bald keeps a JUMP_SLOT for an undefined weak symbol nothing calls (the stray slot Y28-2 mentions); harmless"
-ref = "CORRECTNESS-BACKLOG.md Y28-2 (stray JUMP_SLOT)"
+ref = "ff79dcc5d:CORRECTNESS-BACKLOG.md Y28-2 (stray JUMP_SLOT)"
 
 # ======================================================================
 # aarch64
@@ -990,7 +990,7 @@ out = "nopie"
 personality = "ld"
 shape_diff = "^\\+SYM:S@text -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$"
 reason = "Under -z notext a position-dependent executable's read-only word naming a library's protected symbol stays a symbolic text relocation, as in LLD; GNU ld 2.44 copies the protected object or gives the protected function a canonical PLT entry, splitting it from the library's own"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (Text relocations: protected symbol); CORRECTNESS-BACKLOG.md Y33-3, Y30-8"
+ref = "docs/compatibility.md#relocations-and-tls-x86-64 (Text relocations: protected symbol); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-3, Y30-8"
 
 [[rule]]
 id = "DOC-riscv-symbolic-function-pointer"
@@ -1482,7 +1482,7 @@ type = "ld_got_dtprel"
 personality = "lld"
 shape_diff = "^\\+DTPOFF:S@got$"
 reason = "GOT_DTPREL16 slots of a preemptible thread-local get a symbolic DTPREL64 record in both modes (Y6-9); LLD writes the link-time offset"
-ref = "CORRECTNESS-BACKLOG.md Y6-9 (fixed)"
+ref = "ff79dcc5d:CORRECTNESS-BACKLOG.md Y6-9 (fixed)"
 
 [[rule]]
 id = "VER-ppc64-lld-mode-gnu-only"
@@ -1507,7 +1507,7 @@ type = ["ADD64+SUB64", "ADD32+SUB32", "ADD16+SUB16", "ADD8+SUB8", "ADD_ULEB128+S
 personality = "lld"
 lld = "val"
 reason = "LLD 23 computes ADD/SUB label differences against loader-bound symbols (an undefined weak or absolute one in a PIC image) from a stand-in address; bald writes another value (a preemptible IFUNC measures to its PLT entry in both modes, as GNU ld does; REF-lld-output-broken)"
-ref = "LLD laxity; repros/LA-4-add-sub-preemptible-ifunc.sh; CORRECTNESS-BACKLOG.md Y30-19, Y33-2"
+ref = "LLD laxity; repros/LA-4-add-sub-preemptible-ifunc.sh; ff79dcc5d:CORRECTNESS-BACKLOG.md Y30-19, Y33-2"
 
 [[rule]]
 id = "H-loongarch-gas-dtprel-global-addend"

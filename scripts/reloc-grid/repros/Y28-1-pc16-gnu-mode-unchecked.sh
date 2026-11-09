@@ -1,5 +1,5 @@
 #!/bin/sh
-# Y28-1 (CORRECTNESS-BACKLOG.md), found by the prototype grid.
+# Y28-1 (ff79dcc5d:CORRECTNESS-BACKLOG.md), found by the prototype grid.
 # R_X86_64_PC16 far out of range: GNU ld errors "relocation truncated to fit",
 # bald-as-ld writes the truncated value silently.
 ARCH=x86_64
