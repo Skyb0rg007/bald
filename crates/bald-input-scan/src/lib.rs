@@ -9,7 +9,7 @@ use bald_elf_types::{
 };
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_elf32 as elf32;
-use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
+use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm, name_hash_pair};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_llvm_irsymtab::SymbolKind;
@@ -532,7 +532,8 @@ fn scan_member_impl<'link, const INDEXED: bool>(
                 let expected = indexed.get(index_row).copied();
                 index_row += 1;
                 if let Some(nm) = expected.and_then(|expected| indexed::checked_name(strtab, st_name, expected)) {
-                    (nm, name_bytes_hash(nm), name_confirm(name_hash_keys, nm))
+                    let (h, c) = name_hash_pair(name_hash_keys, nm);
+                    (nm, h, c)
                 } else {
                     index_matches = false;
                     c_str_hash2(name_hash_keys, strtab, st_name)

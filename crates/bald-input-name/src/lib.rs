@@ -320,6 +320,14 @@ pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&
     (name, name_route_hash(name), confirm)
 }
 
+/// Both existing hash lanes for an exactly bounded name, without another
+/// NUL search or out-of-line short-name dispatch.
+#[inline(always)]
+pub fn name_hash_pair(keys: &NameHashKeys, name: &[u8]) -> (u64, u64) {
+    let confirm = if name.len() < 16 { short_confirm(keys, name) } else { name_confirm(keys, name) };
+    (name_route_hash(name), confirm)
+}
+
 /// Route sample of an in-hand name slice, identical to what `c_str_hash`
 /// returns for the same bytes. For the rare non-strtab names — --wrap
 /// renames, --defsym, linker-defined symbols.
@@ -784,6 +792,7 @@ mod tests {
             for len in 0..=40 {
                 let name: Vec<u8> = (0..len).map(|i| ((i * 73 + len * 11) % 255 + 1) as u8).collect();
                 let expected = (name.as_slice(), name_bytes_hash(&name), name_confirm(&keys, &name));
+                assert_eq!(name_hash_pair(&keys, &name), (expected.1, expected.2));
                 for offset in 0..16 {
                     let mut table = vec![0x55; offset];
                     table.extend_from_slice(&name);
@@ -803,6 +812,7 @@ mod tests {
                 name[len / 2] = 0xfe;
                 let mut table = name.clone();
                 table.push(0);
+                assert_eq!(name_hash_pair(&keys, &name), (name_bytes_hash(&name), name_confirm(&keys, &name)));
                 assert_eq!(
                     c_str_hash2(&keys, &table, 0),
                     (name.as_slice(), name_bytes_hash(&name), name_confirm(&keys, &name)),

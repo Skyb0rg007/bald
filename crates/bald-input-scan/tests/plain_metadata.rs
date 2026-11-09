@@ -220,7 +220,7 @@ fn marked_and_older_unmarked_rows_round_trip_and_all_bits_are_sealed() {
 #[test]
 fn indexed_native_walk_preserves_complete_rows_and_metadata() {
     for length in 0..40 {
-        let name = vec![b'f'; length];
+        let name: Vec<_> = (0..length).map(|i| ((i * 73 + length * 11) % 255 + 1) as u8).collect();
         for (info, section) in [(0x12, 1), (0x22, 1), (0x11, 0xfff2), (0x12, 0)] {
             let bytes = object(&name, info, section, b".text", 1, 6);
             let storage = LinkStorage::new();
@@ -233,6 +233,13 @@ fn indexed_native_walk_preserves_complete_rows_and_metadata() {
             assert_eq!(indexed.symbols[0].name(), plain.symbols[0].name());
             assert_eq!(bytemuck::cast_slice::<_, u8>(indexed.metadata), bytemuck::cast_slice::<_, u8>(plain.metadata));
             if section != 0 {
+                for at in 0..name.len() {
+                    let mut wrong = name.clone();
+                    wrong[at] ^= 1;
+                    let (_, matches) =
+                        bald_input_scan::scan_indexed_member(&storage, "changed.o", &bytes, &[&wrong]).unwrap();
+                    assert!(!matches, "length {length}, byte {at}");
+                }
                 for wrong in [b"different".as_slice(), b"f\0suffix"] {
                     let (indexed, matches) =
                         bald_input_scan::scan_indexed_member(&storage, "stale.o", &bytes, &[wrong]).unwrap();

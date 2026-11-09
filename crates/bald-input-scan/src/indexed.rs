@@ -9,8 +9,15 @@ pub(super) fn checked_name<'a>(strings: &'a [u8], offset: u32, expected: &[u8]) 
     let actual = &bytes[..length];
     // Small exact comparisons stay inline: calling memcmp for each C name
     // would cost more than the NUL search this fused check replaces.
-    let equal = if length >= 8 {
+    let equal = if length > 16 {
         actual == expected
+    } else if length >= 8 {
+        // SAFETY: the first and last eight-byte loads are bounded by length.
+        unsafe {
+            actual.as_ptr().cast::<u64>().read_unaligned() == expected.as_ptr().cast::<u64>().read_unaligned()
+                && actual.as_ptr().add(length - 8).cast::<u64>().read_unaligned()
+                    == expected.as_ptr().add(length - 8).cast::<u64>().read_unaligned()
+        }
     } else if length >= 4 {
         // SAFETY: both four-byte loads lie inside their respective names.
         unsafe {

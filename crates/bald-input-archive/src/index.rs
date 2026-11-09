@@ -22,30 +22,12 @@ impl<'a> Index<'a> {
         let count = word(data.get(..WIDTH)?)?;
         let start = count.checked_add(1)?.checked_mul(WIDTH)?;
         let offsets = data.get(WIDTH..start)?;
-        let mut bytes = data.get(start..)?;
-        if count > bytes.len() {
-            return None;
-        }
-        let mut names = Vec::with_capacity(count);
-        // The common short-name case needs one bounded word load, rather
-        // than a libc call per name. Long names retain the SIMD byte search.
-        for _ in 0..count {
-            let end = if bytes.len() >= 8 {
-                let value = u64::from_le_bytes(bytes[..8].try_into().ok()?);
-                let zeros = value.wrapping_sub(0x0101_0101_0101_0101) & !value & 0x8080_8080_8080_8080;
-                if zeros != 0 { zeros.trailing_zeros() as usize / 8 } else { bald_byte_search::find(0, bytes)? }
-            } else {
-                bald_byte_search::find(0, bytes)?
-            };
-            names.push(&bytes[..end]);
-            bytes = &bytes[end + 1..];
-        }
+        let names = super::index_names::parse(data.get(start..)?, count)?;
         let mut runs: Vec<(usize, Range<usize>)> = Vec::new();
         for (slot, bytes) in offsets.as_chunks::<WIDTH>().0.iter().enumerate() {
             let offset = word(bytes)?;
-            if let Some((last, range)) = runs.last_mut() {
+            if let Some((last, _)) = runs.last() {
                 if offset == *last {
-                    range.end = slot + 1;
                     continue;
                 }
                 if offset < *last {
@@ -56,7 +38,10 @@ impl<'a> Index<'a> {
                     return Some(Self { names: Vec::new(), runs: Vec::new(), scattered: Some(scattered) });
                 }
             }
-            runs.push((offset, slot..slot + 1));
+            if let Some((_, range)) = runs.last_mut() {
+                range.end = slot;
+            }
+            runs.push((offset, slot..count));
         }
         Some(Self { names, runs, scattered: None })
     }
