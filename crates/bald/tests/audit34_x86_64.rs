@@ -168,3 +168,31 @@ fn a34_x86_64_03_gnu_bsymbolic_pc32_to_a_global_ifunc_links() {
         linked_as(&dir, "ld", &["-shared", symbolic, "a.o", "-o", "liba.so"]);
     }
 }
+
+/// Severity: wrong-output (low: `-z report-relative-reloc` report).
+/// Reference: GNU ld 2.44 (`elf_x86_64_relocate_section` /
+/// `_bfd_x86_elf_link_report_relative_reloc`) reports every relative
+/// dynamic relocation it writes, not only data words: a GOT slot's
+/// `R_X86_64_RELATIVE` ("R_X86_64_RELATIVE (offset: 0x2fe0, ...) against
+/// 'foo' for section '.text' in g.o") and each `R_X86_64_IRELATIVE` (data
+/// words naming an IFUNC, and `.rela.plt` slots).
+/// Repro: `_start: mov foo@GOTPCREL(%rip), %rax; call li@PLT` with local
+/// `foo` and IFUNC `li`, `.data: .quad li`; `ld -pie --no-relax -z
+/// report-relative-reloc` → GNU prints a RELATIVE line for `foo` and
+/// IRELATIVE lines for `li`; bald prints nothing.
+/// Offender: crates/bald-relative-report/src/lib.rs `report` (walks only
+/// `abs64_sites`; GOT slots and IRELATIVE records are never listed).
+#[test]
+fn a34_x86_64_04_report_relative_reloc_lists_got_slots_and_irelative() {
+    let dir = scratch("relreport");
+    assemble(
+        &dir,
+        "g",
+        ".globl _start\n_start: mov foo@GOTPCREL(%rip), %rax\n call li@PLT\n ret\n\
+         .type li,@gnu_indirect_function\nli: ret\n.data\nfoo: .quad 0\n.quad li\n",
+    );
+    let out = linked_as(&dir, "ld", &["-pie", "--no-relax", "-z", "report-relative-reloc", "g.o", "-o", "g"]);
+    let report = String::from_utf8_lossy(&out.stderr);
+    assert!(report.contains("R_X86_64_RELATIVE") && report.contains("'foo'"), "{report}");
+    assert!(report.contains("R_X86_64_IRELATIVE") && report.contains("'li'"), "{report}");
+}
