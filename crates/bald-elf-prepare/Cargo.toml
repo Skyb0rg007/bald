@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
+bald-parallel-write = { path = "../bald-parallel-write" }
 bald-elf-extraction-dependencies = { path = "../bald-elf-extraction-dependencies" }
 bald-symbol-insertion-names = { path = "../bald-symbol-insertion-names" }
 bald-elf-common-policy = { path = "../bald-elf-common-policy" }
