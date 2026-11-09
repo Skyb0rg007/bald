@@ -33,9 +33,6 @@ Notes.
   data-segment computation with an unfiled case: `ld s.o p.ld` with
   p.ld = `SECTIONS { .text : { *(.text) } } y = .;` and a text-only s.o
   gives `y` 0x403000 (GNU 0x402000).
-- The tests for -16 and -17 were checked by hand with the bald binary (the
-  same commands fail as described) while the disk was full, so they were
-  committed before their test binary was built.
 
 These matched the references: `INPUT`/`GROUP` path search (script
 directory, cwd, `-L`, sysroot-prefixed and absolute paths inside the sysroot,
