@@ -167,6 +167,7 @@ pub fn prefer_huge_pages() {
         unsafe {
             bald_memory_advice::heap(base as *mut libc::c_void, bytes);
         }
+        bald_memory_advice::pressure::on_exhausted(withdraw_untouched_advice);
         if !already_preferred {
             // Rust's startup can fault ordinary pages in the first magazine
             // before main enables this policy. Its partially populated first
@@ -182,6 +183,23 @@ pub fn prefer_huge_pages() {
 pub fn carved_range() -> Option<(usize, usize)> {
     let top = TOP.load(Ordering::Relaxed).min(END.load(Ordering::Relaxed));
     ready().then(|| (BASE.load(Ordering::Relaxed), top))
+}
+
+/// Free huge memory ran out (see `bald_memory_advice::pressure`): leave the
+/// chunks no thread has carved yet on small pages, whose faults never
+/// compact. Chunks carved so far keep their advice; most are already backed.
+#[cfg(target_os = "linux")]
+fn withdraw_untouched_advice() {
+    let end = END.load(Ordering::Relaxed);
+    let top = TOP.load(Ordering::Relaxed).min(end);
+    if ready() && top < end {
+        // SAFETY: a page-aligned tail of this allocator's own reservation
+        // (the base and every chunk are page-aligned). The advice changes
+        // only how untouched pages are backed.
+        unsafe {
+            libc::madvise(top as *mut libc::c_void, end - top, libc::MADV_NOHUGEPAGE);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -425,6 +443,8 @@ fn carve_block_slow(n: usize) -> usize {
     // Buckets above CHUNK are powers of two and claim an exclusive run of
     // chunks. Small allocations retain the ordinary per-thread carve size.
     let reserved = n.max(CHUNK);
+    #[cfg(target_os = "linux")]
+    bald_memory_advice::pressure::poll();
     let c = TOP.fetch_add(reserved, Ordering::Relaxed);
     if c.wrapping_add(reserved) > END.load(Ordering::Relaxed) {
         return 0;
