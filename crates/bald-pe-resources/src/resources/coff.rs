@@ -168,11 +168,13 @@ pub(super) fn object<'a>(
     (mingw, gnu): (bool, bool),
     duplicates: &mut Vec<String>,
 ) -> Option<Vec<u8>> {
-    let mut sources = precompiled;
+    // lld's convertResToCOFF parses the `.res` files before the objects.
+    let mut sources = Vec::with_capacity(inputs.len() + precompiled.len());
     for (input, bytes) in inputs.iter().enumerate() {
         let name = names.get(input).map_or_else(String::new, |path| path.display().to_string());
         sources.push((name, res_resources(bytes)?));
     }
+    sources.extend(precompiled);
     let mut types: BTreeMap<Name, Names<'_>> = BTreeMap::new();
     let mut owners: BTreeMap<String, String> = BTreeMap::new();
     for (source, resources) in sources {
@@ -183,8 +185,11 @@ pub(super) fn object<'a>(
                 describe(&resource.name, false),
                 resource.language
             );
-            let default_manifest =
-                gnu && resource.typ == Name::Id(24) && resource.name == Name::Id(1) && resource.language == 0;
+            // GNU ld and lld's MinGW mode drop a repeated default manifest.
+            let default_manifest = (gnu || mingw)
+                && resource.typ == Name::Id(24)
+                && resource.name == Name::Id(1)
+                && resource.language == 0;
             let string_table = gnu && resource.typ == Name::Id(6);
             let languages = types.entry(resource.typ).or_default().entry(resource.name).or_default();
             match languages.entry(resource.language) {
@@ -208,11 +213,23 @@ pub(super) fn object<'a>(
             }
         }
     }
-    if mingw && let Some(names) = types.get_mut(&Name::Id(24)) {
-        for languages in names.values_mut() {
-            if languages.len() > 1 {
-                languages.remove(&0);
-            }
+    // lld's MinGW cleanUpManifests: CREATEPROCESS_MANIFEST_RESOURCE_ID (1)
+    // loses its language-0 default beside another, and may then hold one.
+    if mingw && let Some(languages) = types.get_mut(&Name::Id(24)).and_then(|names| names.get_mut(&Name::Id(1))) {
+        if languages.len() > 1 {
+            languages.remove(&0);
+        }
+        if let (Some((&first, _)), Some((&last, _))) = (languages.first_key_value(), languages.last_key_value())
+            && first != last
+        {
+            let owner = |language| {
+                owners[&format!("type {}/name ID 1/language {language}", describe(&Name::Id(24), true))].clone()
+            };
+            duplicates.push(format!(
+                "duplicate non-default manifests with languages {first} in {} and {last} in {}",
+                owner(first),
+                owner(last)
+            ));
         }
     }
     if gnu
@@ -268,9 +285,6 @@ pub(super) fn object<'a>(
         }
         Some(())
     };
-    if gnu {
-        append_strings(&mut resource)?;
-    }
     resource.resize(align4(resource.len())?, 0);
     let mut data_entries = Vec::with_capacity(leaves.len());
     for (at, language, data, codepage) in leaves {
@@ -281,10 +295,8 @@ pub(super) fn object<'a>(
         put32(&mut resource, offset + 8, codepage);
         data_entries.push((offset, data));
     }
-    // LLD stores name strings after every data entry.
-    if !gnu {
-        append_strings(&mut resource)?;
-    }
+    // LLD and GNU ld store name strings after every data entry.
+    append_strings(&mut resource)?;
     // LLD's separate .rsrc$02 contribution begins at sixteen-byte alignment.
     if !gnu {
         resource.resize(resource.len().checked_next_multiple_of(16)?, 0);
