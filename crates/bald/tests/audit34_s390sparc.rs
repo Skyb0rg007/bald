@@ -16,26 +16,35 @@ const R_SPARC_WDISP16: u32 = 40;
 const R_SPARC_H34: u32 = 85;
 const R_SPARC_WDISP10: u32 = 88;
 
-struct Fixture(tempfile::TempDir);
+struct Fixture(tempfile::TempDir, &'static str, &'static str);
 
 impl Fixture {
     fn new() -> Option<Self> {
+        Self::for_target("sparc64-linux-gnu", "elf64_sparc")
+    }
+
+    fn s390x() -> Option<Self> {
+        Self::for_target("s390x-linux-gnu", "elf64_s390")
+    }
+
+    fn for_target(target: &'static str, emulation: &'static str) -> Option<Self> {
         if !available("clang") || !available(readelf()) {
             eprintln!("skip: clang or readelf unavailable");
             return None;
         }
-        let t = Self(tempfile::tempdir().unwrap());
+        let t = Self(tempfile::tempdir().unwrap(), target, emulation);
         let probe = t.path("probe.s");
-        std::fs::write(&probe, ".text\nnop\n").unwrap();
+        std::fs::write(&probe, ".text\n").unwrap();
         let out = Command::new("clang")
-            .args(["--target=sparc64-linux-gnu", "-c"])
+            .arg(format!("--target={target}"))
+            .arg("-c")
             .arg(&probe)
             .arg("-o")
             .arg(t.path("probe.o"))
             .output()
             .unwrap();
         if !out.status.success() {
-            eprintln!("skip: clang SPARC64 assembler unavailable");
+            eprintln!("skip: clang {target} assembler unavailable");
             return None;
         }
         std::os::unix::fs::symlink(bald_executable(), t.path("ld")).unwrap();
@@ -51,7 +60,8 @@ impl Fixture {
         std::fs::write(&src, format!("{source}\n.section .note.GNU-stack,\"\",@progbits\n")).unwrap();
         let obj = self.path(&format!("{name}.o"));
         let out = Command::new("clang")
-            .args(["--target=sparc64-linux-gnu", "-c"])
+            .arg(format!("--target={}", self.1))
+            .arg("-c")
             .arg(&src)
             .arg("-o")
             .arg(&obj)
@@ -66,7 +76,7 @@ impl Fixture {
         Command::new(self.path("ld"))
             .current_dir(self.0.path())
             .env("BALD_CACHE", "0")
-            .args(["-m", "elf64_sparc"])
+            .args(["-m", self.2])
             .args(args)
             .output()
             .unwrap()
@@ -78,7 +88,11 @@ impl Fixture {
     }
 
     fn word_at(&self, image: &str, address: u64) -> u32 {
-        u32::from_be_bytes(read_at_va(&self.path(image), address, 4).try_into().unwrap())
+        u32::from_be_bytes(self.bytes_at(image, address, 4).try_into().unwrap())
+    }
+
+    fn bytes_at(&self, image: &str, address: u64, len: usize) -> Vec<u8> {
+        read_at_va(&self.path(image), address, len)
     }
 
     fn symbol(&self, image: &str, symbol: &str) -> u64 {
@@ -262,4 +276,37 @@ fn a34_s390sparc_04_gnu_initial_exec_relaxes_to_local_exec_in_executables() {
     // op = 2, op3 = 3 (xor), i = 1.
     assert_eq!(lo10 & 0xc1f8_2000, 0x8018_2000, "%tie_lo10 add becomes xor %lox(tpoff): {lo10:#010x}");
     assert_eq!(ldx, 0x0100_0000, "the TP-offset load becomes a nop: {ldx:#010x}");
+}
+
+/// Severity: wrong-output (run time: a weak test reads non-null).
+///
+/// Rule: GNU ld 2.44 (`elf_s390_relocate_section`, `R_390_PC32DBL`) rewrites
+/// `larl %rN, w` naming an undefined weak symbol that will certainly resolve
+/// to zero (any executable, or a non-default-visibility symbol in a shared
+/// library) into `lay %rN, 0` (`e3 N0 00 00 00 71`), so the register holds
+/// 0 wherever the image is loaded (and `brasl` to it into a `jg .+2` trap).
+/// GCC emits `larl` for hidden weak symbols in `-fPIC` code, which is why
+/// binutils added the rewrite. bald's GNU personality keeps `larl` with the
+/// link-time distance to address 0, which in a shared library yields the
+/// load base at run time, so `if (&w)` is taken (LLD 23, and bald's ld.lld
+/// personality, behave the same way).
+///
+/// Repro: `.weak w; .hidden w; getw: larl %r2, w; br %r14`, `ld -shared`.
+///
+/// Offender: crates/bald-output-apply-s390x/src/lib.rs `apply`
+/// (`R_390_PC32DBL` arm) and site.rs `apply_site` (no undefined-weak rewrite).
+#[test]
+fn a34_s390sparc_05_gnu_larl_of_a_hidden_undefined_weak_symbol_loads_zero() {
+    let Some(t) = Fixture::s390x() else { return };
+    let obj = t.assemble(
+        "weak",
+        ".text\n.weak w\n.hidden w\n.globl getw\n.type getw,@function\ngetw:\n larl %r2, w\n br %r14\n",
+    );
+    t.linked(&["-shared", "-o", "weak.so", obj.to_str().unwrap()]);
+    let getw = t.symbol("weak.so", "getw");
+    assert_eq!(
+        t.bytes_at("weak.so", getw, 6),
+        [0xe3, 0x20, 0x00, 0x00, 0x00, 0x71],
+        "larl of an undefined weak becomes lay %r2, 0"
+    );
 }
