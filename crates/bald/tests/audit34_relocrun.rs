@@ -206,3 +206,43 @@ fn gnu_ppc64_d34_pli_links_and_runs() {
     assert_linked(&out, "ld -static (R_PPC64_D34)");
     assert_eq!(ppc64le_exit(&tool, "power10", &exe), Some(42), "pli must load v+1");
 }
+
+/// Severity: build break (category D, ld.lld personality).
+/// Reference: LLD 23 (`LoongArch::relocateAlloc`, the
+/// `R_LARCH_GOT_PC_HI20`/`R_LARCH_GOT_PC_LO12` -> `pcalau12i`+`addi.d`
+/// rewrite of A34-LLDOPTS-09) only rewrites the pair when the symbol is
+/// within the 32-bit `pcalau12i` reach and otherwise keeps the GOT load: this
+/// static executable, whose GOT-loaded `h` sits behind 5 GiB of NOBITS, links
+/// and runs (exit 42).
+/// Repro: `pcalau12i $a0, %got_pc_hi20(h); ld.d $a0, $a0, %got_pc_lo12(h)`
+/// compared with an absolute `lu12i.w/ori/lu32i.d/lu52i.d` materialisation,
+/// `h` after `.zero 0x140000000` in a NOBITS section; `ld.lld -static`
+/// (bald): "R_LARCH_GOT_PC_HI20 against `h` is out of range". The GOT entry
+/// itself is next to the code. GNU personality links it.
+/// Offending function: `crates/bald-output-apply-loongarch64/src/lib.rs`
+/// `apply` (`R_LARCH_GOT_PC_HI20 if rebase_got && (lld_got_low.is_some() ||
+/// pcala_reaches(..))` errors instead of keeping the GOT load). Regression
+/// from the A34-LLDOPTS-09 repair.
+#[test]
+fn lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load() {
+    let Some(tool) = qemu("loongarch64") else { return };
+    if !have("llvm-mc") {
+        return;
+    }
+    let dir = scratch("larch-far-got");
+    let obj = assemble(
+        &dir,
+        "loongarch64-linux-gnu",
+        &[],
+        "a",
+        "\t.text\n\t.globl _start\n_start:\n\tpcalau12i $a0, %got_pc_hi20(h)\n\tld.d $a0, $a0, %got_pc_lo12(h)\n\
+         \tlu12i.w $a1, %abs_hi20(h)\n\tori $a1, $a1, %abs_lo12(h)\n\tlu32i.d $a1, %abs64_lo20(h)\n\
+         \tlu52i.d $a1, $a1, %abs64_hi12(h)\n\tli.w $a2, 1\n\tbne $a0, $a1, 1f\n\tli.w $a2, 42\n1:\tmove $a0, $a2\n\
+         \tli.w $a7, 93\n\tsyscall 0\n\t.section .hbss,\"aw\",@nobits\n\t.zero 0x140000000\n\t.globl h\nh:\t.zero 16\n",
+    );
+    let exe = dir.join("a.out");
+    let out = link(&dir, "ld.lld", &["-static"], &[&obj], &exe);
+    assert_linked(&out, "ld.lld -static (GOT load of a far symbol)");
+    let run = Command::new(&tool).arg(&exe).output().unwrap();
+    assert_eq!(run.status.code(), Some(42), "the GOT load must yield h");
+}
