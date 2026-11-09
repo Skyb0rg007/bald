@@ -1,0 +1,16 @@
+{
+  "state": "in progress",
+  "baseline_commit": "0d6ae9922b73dccfdf39a5bdc812bc320e1776fb",
+  "selected_failing_methods": 99,
+  "completed_batches": [
+    {
+      "area": "PE resource handling",
+      "selected_methods": 5,
+      "audit_suite_passed": 11,
+      "package_tests_passed": 33,
+      "clippy": "pass",
+      "test_sources_unchanged": true
+    }
+  ],
+  "fixture_note": "GNU2.44/LLD23 independently reject the i686 fixture runtime name in several PE tests. Corrected producers preserve assertions; three corrected cases already pass the baseline, while five still expose production failures. Final accounting will separate these fixture repairs."
+}
