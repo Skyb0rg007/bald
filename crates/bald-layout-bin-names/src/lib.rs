@@ -90,10 +90,27 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
 /// `.text.split` (LLVM's machine function splitter's cold parts) input
 /// section (or one of theirs with a further suffix) keeps to itself, so the
 /// code the compiler marked hot or cold stays together and apart, as in lld.
+#[inline(always)]
 fn kept_text_prefix(name: &[u8]) -> Option<&'static [u8]> {
     const KEPT: [&[u8]; 6] =
         [b".text.hot", b".text.unknown", b".text.unlikely", b".text.startup", b".text.exit", b".text.split"];
-    KEPT.into_iter().find(|&stem| section_prefix(name, stem))
+    let group = kept_text_group(name.strip_prefix(b".text.")?);
+    group.checked_sub(1).map(|index| KEPT[index as usize])
+}
+/// Stable class of a kept text suffix, or zero for ordinary text. Accepts
+/// the part after `.text.` (or `.ltext.`), including any further suffix.
+#[inline(always)]
+pub fn kept_text_group(suffix: &[u8]) -> u8 {
+    let (group, stem): (u8, &[u8]) = match suffix.first() {
+        Some(b'h') => (1, b"hot"),
+        Some(b'u') if suffix.get(2) == Some(&b'k') => (2, b"unknown"),
+        Some(b'u') => (3, b"unlikely"),
+        Some(b's') if suffix.get(1) == Some(&b't') => (4, b"startup"),
+        Some(b'e') => (5, b"exit"),
+        Some(b's') => (6, b"split"),
+        _ => return 0,
+    };
+    if section_prefix(suffix, stem) { group } else { 0 }
 }
 /// The output section of an input section no script places: its built-in
 /// name, or with `keep_text_prefix` the kept `.text.hot`-style prefix.

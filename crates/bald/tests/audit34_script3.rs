@@ -456,3 +456,29 @@ fn gnu_positional_redescribed_name_follows_the_default_script() {
     assert_eq!(texts.len(), 2, "{:?}", case.sections("out"));
     assert_eq!((texts[1].1, texts[1].2), (0x405008, 1), "{:?}", case.sections("out"));
 }
+
+/// Severity: accepts-invalid.
+/// Rule (GNU ld 2.42 and 2.44): a script that `INPUT`/`GROUP` names is read
+/// in its parent's nested statement list, where output section statements
+/// are not accepted: `INPUT(sub.ld)` with sub.ld = `SECTIONS { .other : {
+/// *(.mytext) } }` fails "sub.ld: file not recognized: file format not
+/// recognized", from a `-T` script and from a positional one alike (a nested
+/// script of assignments or `INPUT`s is fine). bald links; under `-T` it
+/// even drops the nested description without a word.
+/// Repro: `ld a.o main.ld` with main.ld = `INPUT(sub.ld)`, and `ld a.o -T
+/// main2.ld` with `INPUT(sub.ld)` plus a SECTIONS command.
+/// Offender: GNU-mode nested script loading (INPUT/GROUP of a script file).
+#[test]
+fn gnu_nested_script_rejects_output_sections() {
+    let case = Case::new();
+    case.assemble("a.o", ".globl _start\n.text\n_start: ret\n.section .mytext,\"ax\"\nnop\n");
+    case.write("sub.ld", "SECTIONS { .other : { *(.mytext) } }\n");
+    case.write("main.ld", "INPUT(sub.ld)\n");
+    case.write("main2.ld", "INPUT(sub.ld)\nSECTIONS { .text 0x10000 : { *(.text) } }\n");
+    for args in [&["a.o", "main.ld"][..], &["a.o", "-T", "main2.ld"]] {
+        let out = case.run("ld", &[args, &["-o", "out"]].concat());
+        assert!(!out.status.success(), "{args:?}: linked: {:?}", case.sections("out"));
+    }
+    case.write("sub.ld", "x_sym = 1;\n");
+    case.link("ld", &["a.o", "main.ld", "-o", "out"]);
+}
