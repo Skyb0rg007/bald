@@ -26,6 +26,16 @@ across runs and between 16 and 4 threads, as is bald's today.
    symbol binds to (weak, common, COMDAT, `--wrap`, versions, shared libraries),
    visibility, relocation results and diagnostics follow the documented LLD and
    GNU ld rules ([compatibility](compatibility.md)), in both personalities.
+
+   One exception, decided 2026-11-09: in the `ld.lld` personality, where the
+   winner depends only on the order archive members are loaded, Bald may use
+   any deterministic order instead of LLD's depth-first extraction order. This
+   covers the first of several weak definitions in loaded members, and the
+   first copy of a duplicate COMDAT group. LLD's order is a sequential walk;
+   reproducing it keeps extraction serial. The two choices differ only for
+   programs with conflicting weak definitions in two loaded members, or
+   non-identical COMDAT copies (an ODR violation). Strong definitions,
+   duplicate-definition errors and *which* members load are unaffected.
 2. **Runtime-visible orders keep their defined rules.** These are semantics, not
    layout:
    - `DT_NEEDED` order and shared-library search order;
@@ -87,6 +97,13 @@ Each step lands separately, with its determinism test and a measurement.
 4. Archive extraction order: an order-independent formulation of the documented
    extraction rules, so members can be claimed in parallel. This is the most
    delicate step, because extraction is partly semantics (requirement 1).
+   Which members load must still match LLD exactly; only their order may
+   change (the exception under requirement 1). A parallel closure that loads
+   every statically unmet strong reference's provider found exactly LLD's set
+   plus 0-22 members on ten README links. Every extra was a name a shared
+   library defines before the reference is taken up, so the exact set needs
+   LLD's read-time rule for shared definitions and for names several members
+   provide, with the serial drain kept as the fallback for ties.
 
 ## Adopted rules
 
