@@ -461,3 +461,100 @@ fn a34_coffin_10_invalid_guard_and_safeseh_indices_are_ignored() {
     let seh = guarded("seh.obj", I386, ".sxdata", 1, 99);
     linked(&t, "seh.exe", &[&seh], &["/machine:x86"]);
 }
+
+/// Severity: wrong-output (data layout). LLD merges output sections
+/// (`/merge`, and `.bss` into `.data` by default) before addresses are
+/// assigned, so every merged chunk is placed after the previous one at its
+/// own alignment. bald appends the merged section as a block aligned to its
+/// largest member, so a 64-byte-aligned chunk anywhere in `.bss` moves all
+/// of `.bss` (likewise `/aligncomm` on a common). Repro: `.data` of 16
+/// bytes, `.bss` A (4 bytes, align 4) and `.bss` B (4 bytes, align 64);
+/// `lld-link a.obj` -> LLD 23 A=0x2010 B=0x2040, bald A=0x2040 B=0x2080
+/// (the same with `.foo` sections and `/merge:.foo=.data`, or a common `x`
+/// raised by `/aligncomm:x,6` after a 32-byte `.bss`). Offending code:
+/// crates/bald-pe-directory-merge/src/lib.rs (`offset = align(target.size,
+/// source_align)` for the whole source section).
+#[test]
+fn a34_coffin_11_merged_chunks_keep_their_own_alignment() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    let code = [0x48, 0x8d, 0x05, 0, 0, 0, 0, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3];
+    object.section(".text", TEXT, &code, &[(3, 1, REL32), (10, 2, REL32)]);
+    object.section(".data", DATA, &[1; 16], &[]);
+    let a = object.section(".bss", 0xC030_0080, &[], &[]);
+    let b = object.section(".bss", 0xC070_0080, &[], &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("A", 0, a, 0, EXTERNAL, &[]);
+    object.symbol("B", 0, b, 0, EXTERNAL, &[]);
+    let mut bytes = object.bytes();
+    // SizeOfRawData of the two uninitialized sections (headers 3 and 4).
+    for header in [2, 3] {
+        let at = 20 + 40 * header + 16;
+        bytes[at..at + 4].copy_from_slice(&4u32.to_le_bytes());
+    }
+    let input = t.path("a.obj");
+    std::fs::write(&input, bytes).unwrap();
+    let image = linked(&t, "a.exe", &[&input], &[]);
+    assert_eq!(lea_targets(&image, 2), [0x2010, 0x2040], "LLD 23 addresses of A and B");
+}
+
+/// Severity: wrong-output (valid link rejected). An initialized-data
+/// section with a nonzero SizeOfRawData and PointerToRawData 0 has no file
+/// contents; LLVM's `COFFObjectFile::getSectionContents` returns no bytes
+/// for it ("a virtual section won't have any in-file content") and LLD
+/// writes the section as zeros (GNU ld 2.42 links it too). bald rejects the
+/// object. Repro: `.text` plus a `.foo` (0xC0300040) of 4 bytes with no raw
+/// data pointer; `lld-link a.obj` -> LLD 23 links (`.foo` zero-filled);
+/// bald "initialized section 1 has 4 bytes but no raw-data pointer".
+/// Offending code: `CoffObject::parse`, crates/bald-coff/src/lib.rs.
+#[test]
+fn a34_coffin_12_initialized_section_without_file_data_is_zero_filled() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3], &[(3, 1, REL32)]);
+    let foo = object.section(".foo", DATA, &[], &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("d", 0, foo, 0, EXTERNAL, &[]);
+    let mut bytes = object.bytes();
+    bytes[20 + 40 + 16..20 + 40 + 20].copy_from_slice(&4u32.to_le_bytes());
+    let input = t.path("a.obj");
+    std::fs::write(&input, bytes).unwrap();
+    let image = linked(&t, "a.exe", &[&input], &[]);
+    assert_eq!(pe_section(&image, b".foo").1[..4], [0; 4]);
+}
+
+/// Severity: wrong-output (directives). LLD's `ObjFile::initializeChunks`
+/// assigns `directives` for each `.drectve` section it meets, so only the
+/// last `.drectve` section of an object takes effect (lld-link and `ld.lld
+/// -m i386pep` alike). bald applies every one. Repro: an object with two
+/// `.drectve` sections, ` /export:foo` then ` /export:bar`; `lld-link
+/// /dll /noentry a.obj` -> LLD 23 exports only `bar`; bald exports `bar`
+/// and `foo`. Offending code: `CoffObject::parse`, crates/bald-coff/src/lib.rs
+/// (`append_section` for every `.drectve`).
+#[test]
+fn a34_coffin_13_only_the_last_directive_section_counts() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0xc3, 0xc3, 0xc3], &[]);
+    object.section(".drectve", 0xa00, b" /export:foo", &[]);
+    object.section(".drectve", 0xa00, b" /export:bar", &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("foo", 1, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("bar", 2, 1, 0x20, EXTERNAL, &[]);
+    let input = object.write(&t, "a.obj");
+    let image = t.path("a.dll");
+    let output = bald_as_lld_link(t.dir.path())
+        .env("BALD_CACHE", "0")
+        .args(["/dll", "/noentry", "/nodefaultlib"])
+        .arg(format!("/out:{}", image.display()))
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let file = std::fs::read(&image).unwrap();
+    let coff = read_u32(&file, 0x3c) as usize + 4;
+    let export_rva = read_u32(&file, coff + 20 + 112) as u64;
+    let (rdata, contents) = pe_section(&image, b".rdata");
+    let directory = (export_rva - rdata) as usize;
+    assert_eq!(read_u32(&contents, directory + 24), 1, "LLD 23 exports only `bar`");
+}
