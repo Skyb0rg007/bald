@@ -134,6 +134,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
     let mut file_offset = headers_size;
     let mut image_end = rva;
     let mut file_end = headers_size;
+    let direct_mapping = prepared.sect_align < 0x1000 && prepared.sect_align >= prepared.file_align;
     for &index in &prepared.order {
         let section = prepared
             .outsecs
@@ -183,7 +184,7 @@ fn place_sections_impl<const EXPLICIT: bool>(
         if section.raw_size() != 0 {
             let size = checked_align_up(section.raw_size(), prepared.file_align)?;
             // Preserve direct mapping for compatible sub-page alignments. A larger file alignment needs sequential raw blocks to avoid rounding several RVAs to the same file offset.
-            if prepared.sect_align < 0x1000 && prepared.sect_align >= prepared.file_align {
+            if direct_mapping {
                 file_offset = section.rva;
             }
             let (end, addresses) =
@@ -194,7 +195,8 @@ fn place_sections_impl<const EXPLICIT: bool>(
                 file_end = file_end.max(end);
             }
         } else {
-            section.file_off = 0;
+            // The flat-mapping loader checks this pointer even for BSS.
+            section.file_off = if direct_mapping { section.rva } else { 0 };
         }
         checked_pe_size(section.rva, "section RVA")?;
         checked_pe_size(section.size, "section size")?;
