@@ -175,7 +175,7 @@ pub fn chained_fixups_by_default(arch: Arch, (platform, minos, _): (u32, u32, u3
         // iOS, tvOS, Mac Catalyst and their simulators
         2 => minos >= 0x000d_0400,
         3 => major >= 14,
-        6 | 7 | 8 => major >= 15,
+        6..=8 => major >= 15,
         // watchOS and its simulator
         4 => major >= 7,
         9 => major >= 8,
