@@ -1,0 +1,274 @@
+#![cfg(target_os = "linux")]
+//! Audit 34, DYNRUNARCH (round 12, strict criteria): the LOADERSEM
+//! multi-library loader matrix (lazy and `-z now` PLT binding with every
+//! import called twice, `LD_BIND_NOW`, RELRO, canonical PLT entries and
+//! function-pointer equality between executable and libraries, copy
+//! relocations with aliases and over-aligned data, protected symbols,
+//! IFUNCs in executables and libraries with and without other PLT entries,
+//! GD/IE/TLS-descriptor thread-locals in `dlopen`ed libraries,
+//! constructor/destructor order across libraries and `dlclose`,
+//! `LD_PRELOAD` interposition and `-Bsymbolic`, weak references resolved by
+//! a later library, `dlvsym`, C++ exceptions thrown from a library) and a
+//! randomized multi-library generator, on ARM (armhf), i386, RISC-V 64,
+//! ppc64le, ppc64 (ELFv1), s390x, LoongArch64, sparc64, m68k and SH-4.
+//! Programs were built by the targets' GCC 13/14 cross compilers, linked by
+//! GNU ld 2.44, LLD 23.1.1 and both bald personalities, and run under
+//! qemu-user with glibc 2.39 cross sysroots. Each test here is a minimized
+//! divergence that needs no sysroot: it shows the dynamic records that
+//! decide what the loader binds.
+
+use bald_test_support_base::bald_executable;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn have(tool: &str) -> bool {
+    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
+impl Case {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        for name in ["ld", "ld.lld"] {
+            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
+        }
+        Self { _tmp: tmp, dir }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    fn tool(&self, tool: &str, args: &[&str]) {
+        let out = Command::new(tool).args(args).current_dir(&self.dir).output().unwrap();
+        assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// Assemble `source` for `triple` with LLVM MC into `name`.o.
+    fn asm(&self, triple: &str, name: &str, source: &str) -> String {
+        std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
+        let obj = format!("{name}.o");
+        self.tool("llvm-mc", &["-filetype=obj", "-triple", triple, &format!("{name}.s"), "-o", &obj]);
+        obj
+    }
+
+    /// Build `name`.o from an ELF YAML description.
+    fn yaml(&self, name: &str, source: &str) -> String {
+        std::fs::write(self.path(&format!("{name}.yaml")), source).unwrap();
+        let obj = format!("{name}.o");
+        self.tool("yaml2obj", &[&format!("{name}.yaml"), "-o", &obj]);
+        obj
+    }
+
+    /// bald run as `flavor` (`ld` or `ld.lld`).
+    fn run(&self, flavor: &str, args: &[&str]) -> Output {
+        Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
+    }
+
+    fn link(&self, flavor: &str, args: &[&str]) {
+        let out = self.run(flavor, args);
+        assert!(out.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn dynamic_relocations(&self, image: &str) -> String {
+        let out = Command::new("llvm-readelf").args(["-rW"]).arg(self.path(image)).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+}
+
+/// A ppc64le (ELFv2) library exporting the IFUNC `f` (resolver `rb`) and
+/// calling it through GCC's `-fno-plt` inline PLT sequence:
+/// `addis 12,2,0` (`R_PPC64_PLT16_HA f`), `ld 12,0(12)`
+/// (`R_PPC64_PLT16_LO_DS f`), `mtctr 12` (`R_PPC64_PLTSEQ f`), `bctrl`
+/// (`R_PPC64_PLTCALL f`). Built with yaml2obj because LLVM MC 18 has no
+/// `.reloc` names for these types (GNU as 2.44 assembles GCC's output to
+/// exactly this object); the test sets `e_flags` to 2 (ELFv2) afterwards,
+/// as yaml2obj 18 has no name for it.
+const PPC64LE_INLINE_PLT_IFUNC: &str = "\
+--- !ELF
+FileHeader:
+  Class:           ELFCLASS64
+  Data:            ELFDATA2LSB
+  Type:            ET_REL
+  Machine:         EM_PPC64
+Sections:
+  - Name:            .text
+    Type:            SHT_PROGBITS
+    Flags:           [ SHF_ALLOC, SHF_EXECINSTR ]
+    AddressAlign:    0x4
+    Content:         000060382000804E0000823D00008CE9A603897D2104804E180041E82000804E
+  - Name:            .rela.text
+    Type:            SHT_RELA
+    Flags:           [ SHF_INFO_LINK ]
+    Link:            .symtab
+    AddressAlign:    0x8
+    Info:            .text
+    Relocations:
+      - Offset:          0x8
+        Symbol:          f
+        Type:            0x1F
+      - Offset:          0xC
+        Symbol:          f
+        Type:            0x3C
+      - Offset:          0x10
+        Symbol:          f
+        Type:            0x77
+      - Offset:          0x14
+        Symbol:          f
+        Type:            0x78
+Symbols:
+  - Name:            rb
+    Type:            STT_FUNC
+    Section:         .text
+    Size:            0x8
+  - Name:            f
+    Type:            STT_GNU_IFUNC
+    Section:         .text
+    Binding:         STB_GLOBAL
+    Size:            0x8
+  - Name:            callf
+    Type:            STT_FUNC
+    Section:         .text
+    Binding:         STB_GLOBAL
+    Value:           0x8
+    Size:            0x18
+...
+";
+
+/// Severity: wrong-output (run time: wrong function bound). Category A.
+///
+/// Reference rule: `-Bsymbolic-functions` (and `--dynamic-list-data`) bind
+/// only `STT_FUNC` symbols locally; an exported `STT_GNU_IFUNC` stays
+/// preemptible. GNU ld 2.44 (`elf64-ppc.c`) gives a ppc64le library's
+/// inline-PLT call (`R_PPC64_PLT16_HA`/`PLT16_LO_DS`, GCC `-fno-plt`) to
+/// its own exported IFUNC a `.plt` slot with a symbolic
+/// `R_PPC64_JMP_SLOT f`, exactly as for an ordinary `bl f` call (which
+/// bald also gets right); LLD 23 cannot link the sequence and keeps IFUNCs
+/// preemptible under `-Bsymbolic-functions` too.
+///
+/// Repro (run under qemu-ppc64le, glibc 2.39): `libla.so` and `liblb.so`
+/// each define `int f(void) __attribute__((ifunc(...)))` returning 1 and
+/// 2; `liblb.so` (GCC 13 `-O1 -fPIC -fno-plt`, linked
+/// `-shared -Bsymbolic-functions`) has `int callf(void) { return f()*10 +
+/// pf(); }` with `int (*volatile pf)(void) = f;`; the executable links
+/// `-lla -llb` and prints `callf()`. GNU ld 2.44: `12` (the call is
+/// interposed by `libla.so`'s `f`, the data word is local). bald's GNU
+/// mode: `22`, because the slot gets a symbol-less `R_PPC64_IRELATIVE`
+/// running the library's own resolver. Without `-fno-plt`, or on ELFv1,
+/// x86-64, AArch64 and RISC-V, bald matches GNU ld 2.44.
+///
+/// Offending code: `crates/bald-layout-dyn-scan/src/ifunc_binding.rs`
+/// `local_ifuncs` (and the `GF_INTERPOSABLE` handling after it in
+/// `crates/bald-layout-dyn-scan/src/lib.rs` `scan_pre`): the IFUNC is
+/// made local, and the inline-PLT relocations then use a local `.iplt`
+/// slot where `R_PPC64_REL24` calls keep the symbolic `JMP_SLOT`.
+#[test]
+fn a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible() {
+    if !have("yaml2obj") || !have("llvm-readelf") {
+        eprintln!("skipping: yaml2obj/llvm-readelf not found");
+        return;
+    }
+    let case = Case::new();
+    let obj = case.yaml("lib", PPC64LE_INLINE_PLT_IFUNC);
+    let mut bytes = std::fs::read(case.path(&obj)).unwrap();
+    bytes[48] = 2; // e_flags: ELFv2
+    std::fs::write(case.path(&obj), bytes).unwrap();
+    for flag in ["-Bsymbolic-functions", "--dynamic-list-data"] {
+        case.link("ld", &["-shared", flag, "-o", "gnu.so", &obj]);
+        let gnu = case.dynamic_relocations("gnu.so");
+        let symbolic = gnu.lines().any(|line| line.contains("R_PPC64_JMP_SLOT") && line.contains(" f + 0"));
+        assert!(
+            symbolic && !gnu.contains("R_PPC64_IRELATIVE"),
+            "GNU-mode -shared {flag}: the inline-PLT call to the exported IFUNC `f` was bound locally \
+             (R_PPC64_IRELATIVE instead of GNU ld 2.44's R_PPC64_JMP_SLOT f), so another library's `f` \
+             no longer interposes it:\n{gnu}"
+        );
+    }
+}
+
+/// A ppc64 ELFv1 library exporting the IFUNC `f` (descriptor `rb`), calling
+/// it (`bl f; nop`) and storing its address in the data word `pf`.
+const PPC64_ELFV1_IFUNC_DATA_WORD: &str = "\
+\t.abiversion 1
+\t.section \".opd\",\"aw\"
+\t.p2align 3
+rb:
+\t.quad\t.L.rb,.TOC.@tocbase,0
+\t.text
+\t.p2align 2
+\t.type\trb, @function
+.L.rb:
+\tli 3,0
+\tblr
+\t.size\trb,.-.L.rb
+\t.globl\tf
+\t.type\tf, @gnu_indirect_function
+\t.set\tf,rb
+\t.globl\tcallf
+\t.section \".opd\",\"aw\"
+\t.p2align 3
+callf:
+\t.quad\t.L.callf,.TOC.@tocbase,0
+\t.text
+\t.type\tcallf, @function
+.L.callf:
+\tbl f
+\tnop
+\tblr
+\t.size\tcallf,.-.L.callf
+\t.data
+\t.p2align 3
+\t.globl\tpf
+\t.type\tpf, @object
+\t.size\tpf, 8
+pf:
+\t.quad\tf
+";
+
+/// Severity: wrong-output (run time: wrong function bound). Category A.
+///
+/// Reference rule: GNU ld 2.44 (`elf64-ppc.c`) links a ppc64 ELFv1 library
+/// with `-Bsymbolic-functions` (or `--dynamic-list-data`) so that a data
+/// word naming the library's exported IFUNC `f` is bound locally
+/// (`R_PPC64_IRELATIVE` running the library's resolver) while calls keep
+/// the symbolic `R_PPC64_JMP_SLOT f`; bald's GNU mode does the same on
+/// ELFv2 (ppc64le). LLD 23 does not support ELFv1.
+///
+/// Repro (run under qemu-ppc64, glibc 2.39): as in A34-DYNRUNARCH-01 but
+/// ELFv1 without `-fno-plt`: `libla.so`'s `f` returns 1, `liblb.so`'s
+/// returns 2, `liblb.so` (`-shared -Bsymbolic-functions`) returns
+/// `f()*10 + pf()` with `int (*volatile pf)(void) = f;`. GNU ld 2.44: `12`.
+/// bald's GNU mode: `11`, because the data word gets `R_PPC64_ADDR64 f`
+/// and the loader binds it to `libla.so`'s `f` (also seen as different
+/// `&f` answers in the randomized multi-library runs).
+///
+/// Offending code: `crates/bald-layout-dyn-scan/src/ifunc_binding.rs`
+/// `local_ifuncs`: any `ImportKind::PltCall` drops the IFUNC from the local
+/// set except on ARM and ELFv2 (`e_flags & 3 == 2`), so on ELFv1 the
+/// call makes every reference, data words included, preemptible.
+#[test]
+fn a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skipping: llvm-mc/llvm-readelf not found");
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm("powerpc64-linux-gnu", "lib", PPC64_ELFV1_IFUNC_DATA_WORD);
+    for flag in ["-Bsymbolic-functions", "--dynamic-list-data"] {
+        case.link("ld", &["-shared", flag, "-o", "gnu.so", &obj]);
+        let gnu = case.dynamic_relocations("gnu.so");
+        let word = gnu.lines().any(|line| line.contains("R_PPC64_ADDR64") && line.contains(" f + 0"));
+        assert!(
+            !word && gnu.contains("R_PPC64_IRELATIVE") && gnu.contains("R_PPC64_JMP_SLOT"),
+            "GNU-mode ELFv1 -shared {flag}: the data word naming the exported IFUNC `f` got a symbolic \
+             R_PPC64_ADDR64 (GNU ld 2.44 writes R_PPC64_IRELATIVE and keeps only the call's JMP_SLOT \
+             symbolic), so `pf` binds to another library's `f`:\n{gnu}"
+        );
+    }
+}

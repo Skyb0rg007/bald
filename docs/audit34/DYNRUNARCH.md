@@ -1,0 +1,22 @@
+# Audit 34 — multi-library loader semantics on the other glibc targets (DYNRUNARCH)
+
+Round 12, Round 10 strict criteria (only run-time divergences, linker
+crashes, output a real consumer rejects, or refused valid links are filed).
+
+Method: the LOADERSEM matrix, repeated on ARM (armhf), i386, RISC-V 64,
+ppc64le, ppc64 (ELFv1), s390x, LoongArch64, sparc64, m68k and SH-4. Programs
+are compiled by the Ubuntu GCC 13 cross compilers (GCC 14 for LoongArch64)
+with glibc 2.39 / libstdc++ cross sysroots, linked through `gcc -B` by
+GNU ld 2.44 (Ubuntu cross binutils), LLD 23.1.1 (where it supports the
+target) and bald in both personalities, and run under qemu-user
+(`qemu-<arch>-static -L <sysroot>`); bald's GNU mode is compared with
+GNU ld 2.44 and its ld.lld mode with LLD 23 (with GNU ld 2.44 where LLD
+cannot link the target). Each matrix runs as PIE and non-PIE, `-z lazy` and
+`-z now`, and with/without `LD_BIND_NOW=1`.
+
+Tests: `crates/bald/tests/audit34_dynrunarch.rs`.
+
+| ID | Title | Category | Severity | Offender | Test | Status |
+|---|---|---|---|---|---|---|
+| A34-DYNRUNARCH-01 | GNU mode ppc64le `-shared -Bsymbolic-functions` / `--dynamic-list-data`: GCC `-fno-plt` inline-PLT calls (`R_PPC64_PLT16_HA`/`PLT16_LO_DS`/`PLTSEQ`/`PLTCALL`) to the library's own exported IFUNC get a local `R_PPC64_IRELATIVE` slot; GNU ld 2.44 writes a symbolic `R_PPC64_JMP_SLOT` (as bald does for `bl f`), so another library's `f` interposes it (program prints `12` with GNU ld 2.44, `22` with bald) | A | wrong-output (run time: wrong function bound) | crates/bald-layout-dyn-scan/src/ifunc_binding.rs `local_ifuncs` + `GF_INTERPOSABLE` handling in crates/bald-layout-dyn-scan/src/lib.rs `scan_pre` | `a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible` | failing |
+| A34-DYNRUNARCH-02 | GNU mode ppc64 ELFv1 `-shared -Bsymbolic-functions` / `--dynamic-list-data`: a data word naming the library's exported IFUNC that is also called gets a symbolic `R_PPC64_ADDR64 f`; GNU ld 2.44 binds the word locally (`R_PPC64_IRELATIVE`) and only the call's `JMP_SLOT` stays symbolic (as bald does on ELFv2), so the word reaches another library's `f` (`11` vs GNU's `12`; different `&f` answers in the randomized runs) | A | wrong-output (run time: wrong function bound) | crates/bald-layout-dyn-scan/src/ifunc_binding.rs `local_ifuncs` (PLT-call exemption only for ARM and ELFv2) | `a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally` | failing |
