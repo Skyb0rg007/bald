@@ -13,6 +13,7 @@ use bald_elf_types::{
 use bald_error::implementation::{integer_context_message, message as msg, missing, missing_message};
 use bald_input_storage::LinkStorage;
 use rustc_hash::FxHashMap;
+type ProtectedAliases = FxHashMap<(u16, u64), (u64, u32, bool)>;
 #[derive(Clone, Copy)]
 pub struct DsoSym<'link> {
     pub other: u8,
@@ -140,9 +141,8 @@ pub struct SharedObject<'link> {
     pub e_flags: u32,
     /// GNU_PROPERTY_AARCH64_FEATURE_1_AND for `-z gcs-report-dynamic`, else zero.
     pub aarch64_features: u32,
-    protected_storage: std::sync::OnceLock<FxHashMap<(u16, u64), (u64, u32, bool)>>,
+    protected_storage: std::sync::OnceLock<ProtectedAliases>,
 }
-
 impl<'link> SharedObject<'link> {
     /// GNU treats a weak object's strong protected alias as protected storage.
     pub fn protected_storage(&self, symbol: DsoSym<'_>) -> bool {
