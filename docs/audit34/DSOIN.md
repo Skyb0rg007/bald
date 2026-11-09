@@ -30,3 +30,40 @@ A34-DSOIN-04 suggested repair (not applied: the binary cannot be rebuilt in
 this round): in GNU mode give the slot an `absolute` flag from
 `symbol.is_absolute()` and set `copy.duplicate` (and skip the alias
 `copy_record`) for it.
+
+Notes (seen, not counted):
+
+- LLD 23 reads no symbols from a section-header-less library either; GNU
+  ld refuses it (A34-DSOIN-01 is the GNU half only).
+- Contrived, not filed: two same-name `.dynsym` entries in one library (LLD
+  keeps the first, GNU the last, bald the strong one); which of several
+  strong names at one address a GNU-mode weak copy follows (GNU: largest,
+  then later `.dynsym` index; bald: the first copied); GNU `weakdef` copies
+  the strong alias's size, not a larger weak alias's.
+- GNU quirks bald does not follow, consistent with documented choices: a
+  PC32 reference to a library function gets a canonical PLT address (GNU
+  leaves `st_value` 0), a library's `STT_NOTYPE` data is refused (GNU
+  copies it), lld-mode read-only copies go to `.data.rel.ro` (LLD
+  `.bss.rel.ro`, layout only). GNU also exports a default-versioned `SHN_ABS`
+  `NOTYPE` library symbol unversioned (`elflink.c` FIXME for version-name
+  symbols) where bald and LLD import `absv@V1`.
+- Clean (GNU 2.42/2.44 and LLD 23, both personalities, programs run where
+  possible): weak/strong copy aliases (both names point at the copy), copy
+  size/alignment from `st_size` / section alignment / `st_value`, zero-size
+  and unsized copies, read-only copy placement with/without `-z relro` on
+  x86-64, i386, AArch64, RISC-V, s390x, SPARC64, ARM, ppc32 (GNU 2.44
+  cross), protected data/function copies and address-taking, TLS from
+  libraries under GD/IE/TLSDESC in PIE/non-PIE/`-shared` (`DF_STATIC_TLS`),
+  TLS copy and LE refusals, IFUNC exports (pointer equality at run time),
+  `STB_GNU_UNIQUE` copies and overrides, FUNC/OBJECT type mismatches,
+  hidden/internal executable definitions referenced by libraries,
+  `DT_NEEDED` naming (paths as given, `-l`, `-l:`, scripts, `INPUT`/`GROUP`,
+  `AS_NEEDED`, slashes in `DT_SONAME`), `--as-needed` with references only
+  from other libraries / weak / GC'd sections, missing `DT_NEEDED`
+  libraries and `--no-allow-shlib-undefined`, `DT_RUNPATH`/`$ORIGIN`
+  search, incompatible (ELF32/x32/garbage) libraries in `-L` and
+  `-rpath-link` searches, PIE / ET_EXEC / `-R` library inputs, `.dynamic`-
+  or `.dynsym`-less ET_DYN inputs, foreign OSABI, verdef base-only /
+  hidden / out-of-range versym values, verneed-only libraries,
+  `.gnu.warning.SYM` in libraries, CET properties of libraries,
+  `DT_FILTER`/`DT_AUXILIARY`.
