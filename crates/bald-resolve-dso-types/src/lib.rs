@@ -52,8 +52,12 @@ fn may_change_type(files: &[FileRef<'_>], libraries: &[&SharedObject<'_>]) -> bo
     if native == 0 {
         return false;
     }
-    let shared = libraries.iter().flat_map(|library| library.defs.values()).map(|symbol| symbol.sym_type);
-    incompatible_types(native, shared)
+    for library in libraries {
+        if incompatible_types(native, library.defs.values().map(|symbol| symbol.sym_type)) {
+            return true;
+        }
+    }
+    false
 }
 
 #[inline(always)]

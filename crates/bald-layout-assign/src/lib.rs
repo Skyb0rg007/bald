@@ -168,7 +168,6 @@ pub fn assign_addresses<'link>(
     )?;
     let empty_text_cursor = (!options.sections.lld
         && options.sections.script.is_none()
-        && options.version_script.is_none()
         && options.sections.section_start.iter().any(|(name, _)| name == ".text")
         && !layout.sections.outsecs.iter().any(|s| s.name.as_ref() == b".text" && s.size != 0))
     .then(|| {
@@ -373,6 +372,7 @@ pub fn assign_addresses<'link>(
     let static_records = !options.sections.shared
         && !options.sections.pie
         && options.sections.script.is_none()
+        && options.version_script.is_none()
         && layout.synthetic.dyn_info.is_none();
     let fast_regular_globals = prep.emit_symtab
         && !prep.record_origins

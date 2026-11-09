@@ -424,3 +424,44 @@ fn gnu_guarded_read_of_a_provided_symbol_settles() {
     std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut stderr).unwrap();
     assert!(!status.success() && stderr.contains("`s4`"), "GNU ld reports the undefined s4: {stderr}");
 }
+
+/// Static symbol records must retain the versioned spelling until version
+/// script localization finishes. LLD keeps this default-version alias local.
+#[test]
+fn lld_static_default_version_is_localized_before_its_name_is_trimmed() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "version.s",
+        ".text\n.globl _start\n_start: ret\n.globl real\n.type real,@function\nreal: ret\n\
+         .symver real,foo@@V2\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let version_script = t.path("versions.map");
+    std::fs::write(&version_script, "V1 {global: foo;}; V2 {local: foo;};").unwrap();
+    let linker = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    let image = t.path("image");
+    output_ok(
+        Command::new(linker)
+            .env("BALD_CACHE", "0")
+            .arg("--no-fork")
+            .arg("--version-script")
+            .arg(version_script)
+            .arg(object)
+            .arg("-o")
+            .arg(&image),
+        "static LLD version localization",
+    );
+    let symbols = readelf_stdout(&["-sW"], &image);
+    let aliases: Vec<Vec<&str>> = symbols
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|fields| matches!(fields.last(), Some(&"foo" | &"foo@@V2")))
+        .collect();
+    assert_eq!(aliases.len(), 1, "{symbols}");
+    assert_eq!(aliases[0][4], "LOCAL", "{symbols}");
+}
