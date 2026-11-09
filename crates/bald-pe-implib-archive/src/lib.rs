@@ -83,7 +83,7 @@ pub fn write_named(
     // rather than retaining and copying two complete temporary index buffers.
     let mut out = Vec::with_capacity(cursor);
     out.extend_from_slice(b"!<arch>\n");
-    push_header(&mut out, "/", first_size, false)?;
+    push_header(&mut out, "/", first_size + (first_size & 1), false)?;
     out.extend_from_slice(&symbol_count.to_be_bytes());
     for &(_, member) in index_symbols {
         out.extend_from_slice(&member_offsets[member].to_be_bytes());
@@ -92,9 +92,11 @@ pub fn write_named(
         out.extend_from_slice(name);
         out.push(0);
     }
-    push_padding(&mut out, first_size);
+    if first_size & 1 != 0 {
+        out.push(0);
+    }
     if second {
-        push_header(&mut out, "/", second_size, false)?;
+        push_header(&mut out, "/", second_size + (second_size & 1), false)?;
         out.extend_from_slice(&member_count.to_le_bytes());
         for offset in &member_offsets {
             out.extend_from_slice(&offset.to_le_bytes());
@@ -108,9 +110,14 @@ pub fn write_named(
             out.extend_from_slice(name);
             out.push(0);
         }
-        push_padding(&mut out, second_size);
+        if second_size & 1 != 0 {
+            out.push(0);
+        }
     }
     if !long_names.is_empty() {
+        if long_names.len() & 1 != 0 {
+            long_names.push(b'\n');
+        }
         push_member(&mut out, "//", &long_names, false)?;
     }
     let mut own = 0;
