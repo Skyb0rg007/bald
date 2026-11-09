@@ -383,3 +383,47 @@ fn a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code() 
         }
     }
 }
+
+/// Severity: build break (valid link refused). Category D.
+///
+/// Reference rule: GNU ld documents `INHIBIT_COMMON_ALLOCATION` as "omit the
+/// assignment of addresses to common symbols even for a non-relocatable
+/// output file", and GNU ld 2.44 accepts it in a linker script given as an
+/// input file for executables and `-r` alike (only the `--no-define-common`
+/// option, and a `-T` script parsed with the options, get "may not be used
+/// without -shared"). With it, an executable's `.comm cm_y` stays
+/// undefined and binds to a shared library's `cm_y = 7`: the repro PIE
+/// exits 0 natively; without the script it allocates its own zeroed
+/// `cm_y` and exits 7. In `-r` output the common is kept (`C`), as without
+/// the script.
+///
+/// bald's GNU mode refuses both links: "inh.t: INHIBIT_COMMON_ALLOCATION
+/// requires -shared".
+///
+/// Offender: `crates/bald-args-implicit-directives/src/lib.rs` `apply`
+/// (`if elf.linking.no_define_common && !common.shared { bail!(...) }`).
+#[test]
+fn a34_symrun2_04_gnu_inhibit_common_allocation_input_script_links_an_executable_and_r() {
+    if !have("llvm-mc") || !cfg!(target_arch = "x86_64") {
+        eprintln!("skipping: llvm-mc not found or not an x86-64 host");
+        return;
+    }
+    let case = Case::new();
+    let lib =
+        case.asm("x86_64", "lib", "\t.data\n\t.globl cm_y\n\t.type cm_y,@object\n\t.size cm_y,4\ncm_y:\t.long 7\n");
+    let main = case.asm(
+        "x86_64",
+        "main",
+        "\t.text\n\t.globl _start\n_start:\n\tmovq cm_y@GOTPCREL(%rip), %rax\n\tmovl (%rax), %edi\n\
+         \txorl $7, %edi\n\tmovl $60, %eax\n\tsyscall\n\t.comm cm_y,4,4\n",
+    );
+    case.write("inh.t", "INHIBIT_COMMON_ALLOCATION\n");
+    case.link("ld", &["-shared", "-soname", "libcm.so", "-o", "libcm.so", &lib]);
+    case.link("ld", &["-r", "-o", "main.r.o", &main, "inh.t"]);
+    case.link(
+        "ld",
+        &["-pie", "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-o", "main.out", &main, "inh.t", "libcm.so"],
+    );
+    let out = Command::new(case.path("main.out")).env("LD_LIBRARY_PATH", &case.dir).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "cm_y must bind to libcm.so's 7 (GNU ld 2.44: exit 0)");
+}
