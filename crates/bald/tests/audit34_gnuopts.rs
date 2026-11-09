@@ -487,3 +487,30 @@ fn a34_gnuopts_18_section_ordering_fragment_assignments_and_sorting() {
         syms.lines().filter_map(|l| l.split_whitespace().nth(2)).filter(|n| matches!(*n, "ta" | "tb" | "tc")).collect();
     assert_eq!(order, ["ta", "tb", "tc"], "{syms}");
 }
+
+/// Severity: wrong-output (an x86-only property note on another target).
+/// Reference: GNU ld's x86 `-z` keywords live in the x86 emulations
+/// (elf-x86.em / elf-x86-64 only for LAM): on another emulation GNU ld says
+/// "warning: -z lam-u48 ignored" and the output is unchanged (fatal under
+/// `--fatal-warnings`). GNU ld 2.42 `-m elf_i386 -z lam-u48` (LAM is x86-64
+/// only) and GNU ld 2.44 `aarch64-linux-gnu-ld -z indirect-extern-access`
+/// write no `.note.gnu.property`; `-z mark-plt`/`-z ibt`/`-z shstk`/`-z
+/// x86-64-v2` on AArch64 likewise only warn.
+/// Repro: `ld -m elf_i386 -z lam-u48 a.o` → bald writes "x86 feature:
+/// LAM_U48"; `ld -m aarch64linux -z indirect-extern-access a.o` → bald
+/// writes "1_needed: indirect external access"; neither warns.
+/// Offender: bald-args-values `handle_z`, which accepts every x86 keyword
+/// for every target, and the property writer that then applies it.
+#[test]
+fn a34_gnuopts_19_x86_z_keywords_are_ignored_on_other_targets() {
+    let dir = scratch("zfortarget");
+    assemble_for(&dir, "i386-linux-gnu", "i", ".globl _start\n_start: ret\n");
+    linked(&dir, &["-m", "elf_i386", "-z", "lam-u48", "i.o", "-o", "out32"]);
+    // The inputs carry no property note, so any note is the option's.
+    let notes = tool("llvm-readelf", &["-n"], &dir.join("out32"));
+    assert!(!notes.contains("NT_GNU_PROPERTY_TYPE_0"), "i386 -z lam-u48: {notes}");
+    assemble_for(&dir, "aarch64-linux-gnu", "a", ".globl _start\n_start: ret\n");
+    linked(&dir, &["-m", "aarch64linux", "-z", "indirect-extern-access", "a.o", "-o", "out64"]);
+    let notes = tool("llvm-readelf", &["-n"], &dir.join("out64"));
+    assert!(!notes.contains("NT_GNU_PROPERTY_TYPE_0"), "aarch64 -z indirect-extern-access: {notes}");
+}
