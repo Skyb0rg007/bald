@@ -8,6 +8,7 @@ pub fn attach_eh_frame(
     outsecs: &mut OutSecs,
     eh: &mut EhFrames,
     hdr: bool,
+    lld: bool,
     resolution: &bald_resolve_types::Resolution<'_>,
     count: Option<usize>,
 ) -> (Option<OutputSectionId>, Option<OutputSectionId>) {
@@ -37,6 +38,7 @@ pub fn attach_eh_frame(
     let payload_alignment = 8;
     osec.size = eh.size;
     osec.set_generated_alignment(payload_alignment);
+    let hdr = hdr && (lld || osec.name.as_ref() == b".eh_frame");
     if !hdr || (eh.frags.is_empty() && eh.generated.is_none() && !empty_header) {
         return (Some(sec), None);
     }

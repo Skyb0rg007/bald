@@ -39,14 +39,14 @@ pub fn report<'a>(
     prepared: &Prepared<'a>,
     symbols: &mut Symbols<'a>,
     (imports, library_imports): (&ImportAddresses, &[ShortImport]),
-    (force, lld_link, gnu): (bool, bool, bool),
+    (force, lld_link, gnu, mingw): (bool, bool, bool, bool),
     roots: &'a [BString],
     warnings: &mut Vec<String>,
 ) -> Result<()> {
     if !force && !lld_link {
         return Ok(());
     }
-    let scan = (force, lld_link);
+    let scan = (force, lld_link, mingw);
     for (name, object) in unresolved(objects, prepared, symbols, (imports, library_imports), scan) {
         let message = format!(
             "undefined symbol `{}` referenced by {}",
@@ -101,7 +101,7 @@ fn unresolved<'a>(
     prepared: &Prepared<'a>,
     symbols: &Symbols<'a>,
     (imports, library_imports): (&ImportAddresses, &[ShortImport]),
-    (live, collected): (bool, bool),
+    (live, collected, mingw): (bool, bool, bool),
 ) -> Vec<(&'a [u8], usize)> {
     let mut seen = FxHashSet::default();
     let mut missing = Vec::new();
@@ -159,6 +159,9 @@ fn unresolved<'a>(
                 let Some(symbol) = object.symbols.get(reloc.symbol.index()) else {
                     continue;
                 };
+                if mingw && bald_pe_resolve_target::absent_symbol(object, symbol, &prepared.placements[object_index]) {
+                    continue;
+                }
                 // A collected COMDAT's own definitions have no address.
                 if placement.collected
                     && (symbol.section_number != 0 || collected_names.contains(object.symbol_name(symbol)))

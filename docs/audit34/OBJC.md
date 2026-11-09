@@ -2,11 +2,22 @@
 
 | ID | Title | Severity | Location | Test | Status |
 |----|-------|----------|----------|------|--------|
-| A34-OBJC-01 | An input spelling `__DATA_CONST,X` and another spelling `__DATA,X` (for an X that is moved to `__DATA_CONST`: `__objc_classlist`, `__objc_catlist`, `__objc_imageinfo`, `__const`, ...) give two output section headers with the same name instead of one merged section; the ObjC runtime reads only the first list | wrong-output (runtime) | `crates/bald-macho-prepare/src/sections.rs` `section_names` (unrouted grouping by input name) / `crates/bald-macho-layout/src/lib.rs` `layout_regions` (renames after grouping) | `crates/bald/tests/audit34_objc.rs::data_const_and_data_spellings_merge_into_one_output_section` | failing |
-| A34-OBJC-02 | `-dead_strip` roots every `__objc_*` section: dead `__objc_const`/`__objc_methlist`/... records survive (losing copies of coalesced protocols), and an unreferenced record's undefined symbol fails the link | wrong-output | `crates/bald-macho-live/src/roots.rs` `is_root` | `crates/bald/tests/audit34_objc.rs::dead_strip_does_not_root_every_objc_section` | failing |
+| A34-OBJC-01 | An input spelling `__DATA_CONST,X` and another spelling `__DATA,X` (for an X that is moved to `__DATA_CONST`: `__objc_classlist`, `__objc_catlist`, `__const`, ...) give two output section headers with the same name instead of one merged section; the ObjC runtime reads only the first list | wrong-output (runtime) | `crates/bald-macho-prepare/src/sections.rs` `section_names` (unrouted grouping by input name) / `crates/bald-macho-layout/src/lib.rs` `layout_regions` (renames after grouping) | `crates/bald/tests/audit34_objc.rs::data_const_and_data_spellings_merge_into_one_output_section` | fixed; reference regression and adjacent matrices pass |
+| A34-OBJC-02 | `-dead_strip` roots every `__objc_*` section: dead `__objc_const`/`__objc_methlist`/... records survive (losing copies of coalesced protocols), and an unreferenced record's undefined symbol fails the link | wrong-output | `crates/bald-macho-live/src/roots.rs` `is_root` | `crates/bald/tests/audit34_objc.rs::dead_strip_does_not_root_every_objc_section` | fixed; reference regression and adjacent matrices pass |
 
-2 distinct root causes; none fixed (both need changes to section grouping or
-liveness that cannot be verified without building the linker here).
+Both distinct root causes are repaired. The two original regressions and three
+adjacent methods pass with ld64.lld 23 comparisons, covering arm64 and x86_64,
+both input orders, DATA_CONST options, explicit renames and retention annotations.
+
+Ordinary sections are classified before grouping, while explicit renames keep
+their precedence. Objective-C metadata follows the same reachability and
+annotation rules as other sections, with the recognized `__DATA,__objc_imageinfo`
+record retained as linker metadata. Image-info is not an ordinary list: only
+the `__DATA` spelling is parsed and coalesced. A raw `__DATA_CONST` spelling is
+ordinary input and conflicts with a synthetic image-info section in that
+namespace; `-no_data_const` can keep them in separate segments. The adjacent
+matrix checks these acceptance rules and emitted record bytes against LLD.
+These namespace checks do not add another finding to the two-entry count.
 
 ## Notes
 

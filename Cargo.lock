@@ -11685,6 +11685,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-common-chunks"
+version = "1.0.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-write-plan",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-debug-layout"
 version = "1.0.0"
 dependencies = [
@@ -13790,6 +13800,7 @@ dependencies = [
  "anyhow",
  "bald-call-graph-types",
  "bald-coff",
+ "bald-coff-types",
  "bald-pe-comdat",
  "bald-pe-write-plan",
  "bald-pe-write-types",
@@ -14060,7 +14071,6 @@ dependencies = [
  "bald-pe-section-discovery",
  "bald-pe-section-gc",
  "bald-pe-section-icf",
- "bald-pe-section-order",
  "bald-pe-section-plan",
  "bald-pe-weak",
  "bald-pe-write-exports",
@@ -14115,6 +14125,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-input-file-name",
+ "bald-pe-common-chunks",
  "bald-pe-export-request",
  "bald-pe-import",
  "bald-pe-names",

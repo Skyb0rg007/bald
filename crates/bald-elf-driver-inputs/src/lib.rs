@@ -701,6 +701,7 @@ mod tests {
 
     #[test]
     fn deplibs_try_a_library_then_an_exact_name_then_a_path() {
+        assert_eq!(kind("foo", &["foo"], &["foo", ":foo"]), "-lfoo");
         assert_eq!(kind("foo.lib", &["foo.lib"], &["foo.lib", ":foo.lib"]), "-lfoo.lib");
         assert_eq!(kind("foo.lib", &["foo.lib"], &[":foo.lib"]), "-l:foo.lib");
         assert_eq!(kind("foo.lib", &["foo.lib"], &[]), "file foo.lib");

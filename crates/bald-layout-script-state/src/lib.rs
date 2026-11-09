@@ -810,6 +810,16 @@ impl PassInputs<'_> {
                     || p.items.iter().all(bald_layout_script_types::ScriptItem::input_like)
             })
     }
+    /// Removed addressed descriptions affect sizing but not following assignments.
+    #[inline]
+    pub fn ignored_empty_address(&self, output: &OutputSection, stripped: bool) -> bool {
+        !self.lld
+            && stripped
+            && output.size == 0
+            && output.flags & bald_elf_types::SHF_ALLOC != 0
+            && bald_layout_script_types::output_description(self.layout.sections, output)
+                .is_some_and(|description| description.addr.is_some())
+    }
     pub fn retained_empty_output(&self, output: &OutputSection) -> bool {
         output.size == 0
             && self.lld

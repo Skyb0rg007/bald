@@ -53,7 +53,7 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
         .enumerate()
         .map(|(oi, object)| {
             let mut entries: [Vec<Target>; 5] = std::array::from_fn(|_| Vec::new());
-            let mut invalid_index = false;
+            let mut warnings = Vec::new();
             let features = object
                 .symbols
                 .iter()
@@ -69,12 +69,20 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                     if object.section_name_at(si) == b".sxdata" {
                         let data = object.section_data(section);
                         if !data.len().is_multiple_of(4) {
-                            invalid_index = true;
+                            warnings
+                                .push(format!("{}: ignoring invalid symbol table index section .sxdata", object.name));
+                            continue;
                         }
                         for bytes in data.as_chunks::<4>().0 {
                             let index = u32::from_le_bytes(*bytes);
-                            if object.symbols.get(index as usize).is_none_or(|symbol| symbol.storage_class == 0) {
-                                invalid_index = true;
+                            let Some(symbol) = object.symbols.get(index as usize) else {
+                                warnings.push(format!(
+                                    "{}: ignoring invalid symbol table index {index} in section .sxdata",
+                                    object.name
+                                ));
+                                continue;
+                            };
+                            if symbol.storage_class == 0 {
                                 continue;
                             }
                             entries[SAFE_SEH].push(Target::Input(oi, SymbolId::from_u32(index), true));
@@ -83,7 +91,7 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                 }
             }
             if !opts.guard_cf {
-                return Ok((cf, entries, invalid_index));
+                return Ok((cf, entries, warnings));
             }
             let roles = comdat_info(object)?;
             for (si, section) in object.sections.iter().enumerate() {
@@ -110,16 +118,26 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                     }
                     let data = object.section_data(section);
                     if !data.len().is_multiple_of(4) {
-                        invalid_index = true;
+                        warnings.push(format!(
+                            "{}: ignoring invalid symbol table index section {}",
+                            object.name,
+                            String::from_utf8_lossy(object.section_name_at(si))
+                        ));
+                        continue;
                     }
                     for bytes in data.as_chunks::<4>().0 {
                         let index = u32::from_le_bytes(*bytes);
-                        let Some(symbol) =
-                            object.symbols.get(index as usize).filter(|symbol| symbol.storage_class != 0)
-                        else {
-                            invalid_index = true;
+                        let Some(symbol) = object.symbols.get(index as usize) else {
+                            warnings.push(format!(
+                                "{}: ignoring invalid symbol table index {index} in section {}",
+                                object.name,
+                                String::from_utf8_lossy(object.section_name_at(si))
+                            ));
                             continue;
                         };
+                        if symbol.storage_class == 0 {
+                            continue;
+                        }
                         entries[kind].push(Target::Input(oi, SymbolId::from_u32(index), true));
                         if kind == 1 {
                             let name = object
@@ -148,16 +166,14 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                     }
                 }
             }
-            Ok((cf, entries, invalid_index))
+            Ok((cf, entries, warnings))
         })
         .collect();
     let mut instrumented = false;
     let mut cf_owners = Vec::new();
     for (oi, scanned) in scanned.into_iter().enumerate() {
-        let (cf, entries, invalid_index) = scanned?;
-        if invalid_index {
-            prepared.warnings.push(format!("{}: ignoring invalid CFG/SafeSEH symbol indices", objects[oi].name));
-        }
+        let (cf, entries, warnings) = scanned?;
+        prepared.warnings.extend(warnings);
         instrumented |= cf;
         if cf && opts.incremental && opts.incremental_record {
             cf_owners.push(oi as u32);

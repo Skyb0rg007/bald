@@ -29,13 +29,16 @@ pub fn ignored_local(symbol: &bald_coff_types::Symbol, placements: &[Placement])
         && placements.get(symbol.section_number as usize - 1).is_some_and(Placement::discarded)
 }
 
-/// Debug-only symbols and symbols in input sections the reader discards do
-/// not denote unresolved references, even if another object defines the name.
-pub fn discarded_input_symbol(o: &CoffObject<'_>, symbol: &Symbol, placements: &[Placement]) -> bool {
+/// Symbols COFF deliberately does not enter into the linker symbol table.
+/// A discarded COMDAT's external can still bind to its winner; INFO/REMOVE
+/// contributions and IMAGE_SYM_DEBUG have no symbol to resolve by name.
+pub fn absent_symbol(object: &CoffObject<'_>, symbol: &Symbol, placements: &[Placement]) -> bool {
     symbol.section_number == -2
         || symbol.section_number > 0
             && placements.get(symbol.section_number as usize - 1).is_some_and(Placement::discarded)
-            && o.is_droppable_section(symbol.section_number as usize - 1)
+            && object.sections[symbol.section_number as usize - 1].characteristics
+                & (bald_coff_types::IMAGE_SCN_LNK_INFO | bald_coff_types::IMAGE_SCN_LNK_REMOVE)
+                != 0
 }
 
 pub struct RelocTargetContext<'a, 'data> {
@@ -60,6 +63,13 @@ pub fn resolve_target(
     context: &RelocTargetContext<'_, '_>,
     discarded_local: DiscardedLocal,
 ) -> Result<RelocTarget> {
+    if absent_symbol(o, sym, context.placements) {
+        bail!(
+            "{}: relocation against symbol `{}` in a discarded section",
+            o.name,
+            String::from_utf8_lossy(o.symbol_name(sym))
+        );
+    }
     // Bound the parallel local-symbol table independently.
     let rva = *context.local_rvas.get(idx.index()).with_context(|| {
         format!("{}: relocation names symbol {} but the table has {}", o.name, idx.get(), context.local_rvas.len())
@@ -77,16 +87,6 @@ pub fn resolve_target(
             )
         })?;
         return Ok(RelocTarget { unresolved: false, absolute: false, rva, out: Some(placement.out) });
-    }
-    if discarded_input_symbol(o, sym, context.placements) {
-        if discarded_local == DiscardedLocal::Ignore {
-            return Ok(RelocTarget { unresolved: false, absolute: true, rva: 0, out: None });
-        }
-        bail!(
-            "{}: relocation against symbol `{}` in a discarded section",
-            o.name,
-            String::from_utf8_lossy(o.symbol_name(sym))
-        );
     }
     if sym.section_number == IMAGE_SYM_ABSOLUTE && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
         return Ok(RelocTarget { unresolved: false, absolute: true, rva: sym.value as u64, out: None });

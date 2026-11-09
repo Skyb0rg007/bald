@@ -909,8 +909,14 @@ fn prepare_tail<'link>(
     let Prepared { mut bin, mut shape, jump_sites } = prepared;
     let files = inputs.files;
     let mut eh = std::mem::take(&mut shape.eh);
-    (shape.eh_sec, shape.eh_hdr_sec) =
-        attach_eh_frame(&mut bin.outsecs, &mut eh, options.eh_frame_hdr, resolution, eh_count);
+    (shape.eh_sec, shape.eh_hdr_sec) = attach_eh_frame(
+        &mut bin.outsecs,
+        &mut eh,
+        options.eh_frame_hdr,
+        options.assign.sections.lld,
+        resolution,
+        eh_count,
+    );
     bald_eh_dynamic::trim(&mut shape, &mut bin.outsecs, &eh, files, &bin.placements, diagnostics)?;
     let plt = (shape.dyn_info.as_ref()).and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
     if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
@@ -962,7 +968,7 @@ fn finish<'link>(
                 shape.eh.fde_count = count;
             }
             (shape.eh_sec, shape.eh_hdr_sec) =
-                attach_eh_frame(&mut bin.outsecs, &mut shape.eh, header, resolution, None);
+                attach_eh_frame(&mut bin.outsecs, &mut shape.eh, header, assign.sections.lld, resolution, None);
         }
     }
     bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);

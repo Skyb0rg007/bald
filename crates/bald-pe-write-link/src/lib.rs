@@ -273,7 +273,7 @@ fn link_output<'a>(
         &mut symbols,
         (&import_addresses, imports),
         // `gnu_symbols`: a GNU-style link, which checks only what it keeps.
-        (opts.force_unresolved, !opts.gnu_symbols, opts.gnu_ld),
+        (opts.force_unresolved, !opts.gnu_symbols, opts.gnu_ld, !opts.stdcall.msvc || opts.stdcall.mingw),
         &forced_roots,
         &mut warnings,
     )?;

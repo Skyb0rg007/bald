@@ -109,6 +109,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub version_text: &'a mut Vec<Vec<u8>>,
     pub no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>)>,
     pub inputs: &'a mut Vec<Input<'arg>>,
+    pub no_input_scripts: &'a mut usize,
     /// The link's `--chroot`, under which absolute names are read.
     pub root: Option<&'a Path>,
     /// Warnings the scripts raised, reported once the command line is read.
@@ -291,9 +292,12 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         }
         *state.sections = None;
     }
-    let initial_output = script.take_initial_output(state.lld, !state.inputs.is_empty());
+    let initial_output = script.take_initial_output(state.lld, state.inputs.len() > *state.no_input_scripts);
+    let replay_input_directives = state.lld && (!script.inputs.is_empty() || !script.search_dirs.is_empty());
     for dir in script.search_dirs {
-        state.lib_dirs.push(PathBuf::from(&dir));
+        if !state.lld {
+            state.lib_dirs.push(PathBuf::from(&dir));
+        }
         state.search_dirs.0.push(dir);
     }
     let has_sections = script.sections.is_some();
@@ -345,7 +349,8 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     if let Some(file) = script.startup {
         bald_args_startup::declare(state.startup, file)?;
     }
-    if state.lld && script.output.is_some() {
+    if state.lld && (script.output.is_some() || replay_input_directives) {
+        *state.no_input_scripts += usize::from(script.inputs.is_empty());
         return Ok(ScriptInputs::WholeScript(found));
     }
     let inputs = match (has_sections, script.inputs.is_empty()) {

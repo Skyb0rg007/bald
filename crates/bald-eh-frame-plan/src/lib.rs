@@ -126,8 +126,8 @@ struct Run {
     coordinate: Coordinate,
     first: i64,
     last: i64,
-    last_end: i64,
-    lld: bool,
+    end: i64,
+    ranges: bool,
     count: usize,
     unordered: bool,
     exact: bool,
@@ -184,8 +184,8 @@ impl Tracker {
                             coordinate,
                             first: addend,
                             last: addend,
-                            last_end: addend,
-                            lld: context.policy.lld,
+                            end: addend,
+                            ranges: !context.policy.lld,
                             count: 0,
                             unordered: false,
                             exact: false,
@@ -198,8 +198,7 @@ impl Tracker {
             return;
         };
         if run.count != 0 {
-            run.unordered |=
-                relocation.r_addend <= run.last || !context.policy.lld && relocation.r_addend <= run.last_end;
+            run.unordered |= relocation.r_addend <= run.last;
         }
         run.last = relocation.r_addend;
         run.count += 1;
@@ -210,29 +209,32 @@ impl Tracker {
         }
         let width = run.coordinate.width;
         let range = at + width as u64;
-        let big = context.files[context.section.file().index()].big_endian;
-        let length = match width {
-            4 => bald_binary_read::read_u32_le(context.data, range as usize)
-                .map(|value| u64::from(if big { value.swap_bytes() } else { value })),
-            8 => bald_binary_read::read_u64_le(context.data, range as usize)
-                .map(|value| if big { value.swap_bytes() } else { value }),
+        let extent = match width {
+            4 => bald_binary_read::read_u32_le(context.data, range as usize).map(u64::from),
+            8 => bald_binary_read::read_u64_le(context.data, range as usize),
             _ => None,
         };
-        if !context.policy.lld {
-            if let Some(end) = length
-                .and_then(|length| i64::try_from(length.saturating_sub(1)).ok())
-                .and_then(|length| run.last.checked_add(length))
-            {
-                run.last_end = end;
+        let extent = extent.map(|value| {
+            if !context.files[context.section.file().index()].big_endian {
+                value
+            } else if width == 4 {
+                u64::from((value as u32).swap_bytes())
             } else {
-                run.exact = true;
+                value.swap_bytes()
+            }
+        });
+        if run.ranges {
+            run.exact |= run.count > 1 && relocation.r_addend < run.end;
+            match extent.and_then(|size| relocation.r_addend.checked_add_unsigned(size)) {
+                Some(end) => run.end = end,
+                None => run.exact = true,
             }
         }
         run.exact |= (relas.len() > 1
             && (relas.iter().any(|row| {
                 row.r_offset >= at && row.r_offset < range + width as u64 && row.r_offset != relocation.r_offset
             }) || relas.iter().filter(|row| row.r_offset == at).take(2).count() > 1))
-            || length.is_none_or(|length| length == 0);
+            || extent.is_none_or(|v| v == 0);
         if run.exact {
             self.flush();
         }
@@ -253,15 +255,19 @@ impl Tracker {
                 .checked_add_signed(addend)
                 .is_none_or(|offset| offset >= coordinate.size || coordinate.base.checked_add(offset).is_none())
         };
-        let high = if run.lld { run.last } else { run.last_end };
-        let exact = run.exact || run.unordered || outside(run.first) || outside(high);
+        let end_outside = coordinate.value.checked_add_signed(run.end).is_none_or(|end| end > coordinate.size);
+        let exact = run.exact || run.unordered || outside(run.first) || outside(run.last) || end_outside;
         self.uncertain |= exact;
         self.builder.push_span(
             run.count,
             bald_eh_frame_policy::Span {
                 section: coordinate.output,
                 low: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(run.first),
-                high: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(high),
+                high: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(if run.ranges {
+                    run.end.wrapping_sub(1)
+                } else {
+                    run.last
+                }),
             },
             exact,
             run.unordered,

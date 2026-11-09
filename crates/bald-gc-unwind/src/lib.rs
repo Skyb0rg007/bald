@@ -1,4 +1,4 @@
-//! Conditional unwind dependencies and GNU global FDE roots.
+//! Conditional unwind dependencies and LLD data roots.
 use bald_elf_types::{SHF_EXECINSTR, SHF_GROUP, SHF_LINK_ORDER};
 use bald_gc_pre::GcPre;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId, SymbolId};

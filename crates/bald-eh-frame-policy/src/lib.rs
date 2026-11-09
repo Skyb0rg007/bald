@@ -308,6 +308,20 @@ pub fn converted_field(
     globals: &[bald_input_types::GlobalId],
     fields: &mut Option<Vec<u64>>,
 ) -> Result<bool> {
+    // These ELF32 ABIs all number their native absolute-word relocation 1.
+    let native32 = object.elf32
+        && relocation.rtype() == 1
+        && matches!(
+            object.e_machine,
+            bald_elf_types::EM_RISCV
+                | bald_elf_types::EM_LOONGARCH
+                | bald_elf_types::EM_PPC
+                | bald_elf_types::EM_68K
+                | bald_elf_types::EM_SH
+        );
+    if !native32 && !absolute_cfi(object.e_machine, relocation.rtype()) {
+        return Ok(false);
+    }
     let symbol = relocation.sym() as usize;
     let defined = if symbol < object.first_global {
         object.sym_real_section(symbol).is_some()

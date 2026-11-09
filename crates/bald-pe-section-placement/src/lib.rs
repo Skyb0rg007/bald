@@ -24,8 +24,31 @@ pub fn place<'a>(
     };
     let slotted: Vec<bool> =
         objects.iter().map(|object| slotted.is_some_and(|names| names.contains(&object.name))).collect();
-    let Discovered { mut outsecs, out_index, mut placements, contributions } = discovered;
-    for &(input, out, _) in &contributions {
+    let Discovered { outsecs, out_index, placements, contributions } = discovered;
+    let mut plan = SectionPlan {
+        script_outputs: Vec::new(),
+        contribution_order: contributions,
+        comdats: comdat_info,
+        outsecs,
+        out_index,
+        placements,
+        traditional_import: None,
+        warnings: Vec::new(),
+        deferred_merges: Vec::new(),
+    };
+    // Merge chunk ownership before choosing offsets: the destination's current
+    // cursor, rather than the largest source alignment, governs each chunk.
+    if merge::apply(objects, &mut plan, default_merges)? {
+        plan.contribution_order.sort_by_key(|&(input, previous, _)| {
+            let out = plan.placements[input.object().index()][input.section().index()].out;
+            (out, previous != out)
+        });
+        for (input, out, _) in &mut plan.contribution_order {
+            *out = plan.placements[input.object().index()][input.section().index()].out;
+        }
+    }
+    let SectionPlan { outsecs, placements, contribution_order: contributions, .. } = &mut plan;
+    for &(input, out, _) in contributions.iter() {
         let object = input.object().index();
         let section = input.section().index();
         let sh = &objects[object].sections[section];
@@ -52,6 +75,14 @@ pub fn place<'a>(
         };
         let reserved =
             if slotted[object] { bald_pe_write_plan::incremental_slot(&objects[object], section) } else { size };
+        // Early merges cap the initialized range before chunks have offsets.
+        // Advance that cap for file-backed chunks; trailing BSS stays virtual.
+        if let Some(initialized) = &mut os.initialized_size
+            && sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+            && sh.size_of_raw_data != 0
+        {
+            *initialized = (*initialized).max(off + reserved);
+        }
         os.size = off + reserved;
         placements[object][section].off = off;
     }
@@ -62,19 +93,7 @@ pub fn place<'a>(
         placements[input.object().index()][input.section().index()] = placement;
     }
 
-    let traditional_import = traditional_import(objects, &out_index, &mut outsecs, &mut placements)?;
-    let mut plan = SectionPlan {
-        script_outputs: Vec::new(),
-        contribution_order: contributions,
-        comdats: comdat_info,
-        outsecs,
-        out_index,
-        placements,
-        traditional_import,
-        warnings: Vec::new(),
-        deferred_merges: Vec::new(),
-    };
-    merge::apply(objects, &mut plan, default_merges)?;
+    plan.traditional_import = traditional_import(objects, &plan.out_index, &mut plan.outsecs, &mut plan.placements)?;
     Ok(plan)
 }
 

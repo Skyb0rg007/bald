@@ -7,17 +7,17 @@ stated reason when filed.
 
 | ID | Title | Severity | Location | Test | Status |
 |---|---|---|---|---|---|
-| A34-ELFIN-01 | ld.lld `.deplibs`: specifier tried as a path, then `-l:name`, then `-lname`; LLD 18/23 try `-lname` first, then the exact name in `-L` dirs, then the path (picks `L/foo` over `L/libfoo.a`) | wrong-output | crates/bald-elf-driver-inputs/src/lib.rs `dependent_library_kind` (its unit test asserts the old order) | `a34_elfin_01_lld_deplibs_search_library_name_before_exact_file` | failing |
-| A34-ELFIN-02 | ld.lld final link drops non-alloc `.gnu.warning.SYM` sections; LLD 23 copies them | wrong-output (low) | crates/bald-layout-bin-names/src/lib.rs `section_disposition_in` | `a34_elfin_02_lld_keeps_non_alloc_gnu_warning_symbol_section` | failing |
-| A34-ELFIN-03 | ld.lld: duplicate `__x86.get_pc_thunk.bx` tolerated only for i386 linkonce definitions; LLD 23 `reportDuplicate` skips that name on any machine and section | rejection | crates/bald-resolve-shard-state/src/lib.rs `glibc_thunk_duplicate` (name check alone matches LLD) | `a34_elfin_03_lld_accepts_any_duplicate_get_pc_thunk_bx` | failing |
-| A34-ELFIN-04 | GNU `.symtab`: hidden/internal definitions are always `LOCAL` with visibility kept; GNU keeps non-dynamic ones `GLOBAL HIDDEN` in executables and clears visibility (`LOCAL DEFAULT`) on forced-local ones (shared, version-script `local:`) | wrong-output | GNU `.symtab` record binding (crates/bald-layout-assign-records `symtab_record_unless` and its callers) | `a34_elfin_04_gnu_symtab_binding_and_visibility_of_hidden_definitions` | failing |
-| A34-ELFIN-05 | STT_COMMON input type lost: GNU `-r` default keeps the input type, LLD 23 keeps it in `-r`, final `.symtab` and `.dynsym`; bald writes STT_OBJECT | wrong-output (low) | crates/bald-output-rel-metadata/src/lib.rs `common_symbol`; final common records | `a34_elfin_05_stt_common_input_type_is_kept` | failing |
-| A34-ELFIN-07 | GNU: a COMDAT group member named `.gnu.linkonce.*` is discarded as a duplicate of its own group ("undefined symbol"); GNU handles group members only through the group | rejection | crates/bald-resolve-comdat/src/lib.rs `dedup_linkonce` (skip SHF_GROUP members in GNU mode) | `a34_elfin_07_gnu_comdat_member_named_linkonce_is_kept` | failing |
-| A34-ELFIN-08 | ld.lld output `sh_flags` drop OS-specific input bits (SHF_GNU_RETAIN, 0x400000); LLD 23 ORs all input flags | wrong-output (low) | crates/bald-layout-bin-types/src/flags.rs `add` | `a34_elfin_08_lld_output_flags_keep_os_specific_input_bits` | failing |
-| A34-ELFIN-09 | GNU: reference to an SHF_EXCLUDE section via a section symbol reports "`' referenced ... discarded section `.exc'" (empty name, no ` of FILE`) | wrong-diagnostic (low) | crates/bald-elf-section-edits/src/lib.rs (local `dropped_locals` report) | `a34_elfin_09_gnu_excluded_section_reference_names_the_section_symbol` | failing |
-| A34-ELFIN-14 | ld.lld `.symtab`: a canonical (address-taken, non-preemptible) IFUNC becomes `FUNC` at its `.iplt` entry but keeps the resolver's `st_size`; LLD 23 writes size 0 | wrong-output (low) | crates/bald-layout-assign-records/src/lib.rs `canonical_ifunc_records` | `a34_elfin_14_lld_canonical_ifunc_symbol_has_size_zero` | failing |
-| A34-ELFIN-15 | GNU i386 `-pie` (and `-shared` with a hidden absolute): GOT32X `movl abs@GOT(%ebx)` of an SHN_ABS symbol becomes `lea abs@GOTOFF(%ebx)` (adds the load bias at run time); GNU 2.42/2.44 write `mov $abs`, LLD 23 keeps the GOT load (lead from FIXREGRESS2) | wrong-code | i386 GOT32X relaxation (crates/bald-elf-i386, bald-output-apply-i386) | `a34_elfin_15_gnu_i386_pie_got32x_of_absolute_symbol_is_not_gotoff` | failing |
-| A34-ELFIN-16 | GNU non-PIE `-z dynamic-undefined-weak`: a data-only undefined weak is not published in `.dynsym` (GNU 2.42/2.44 are; the `-pie` case, A34-FIXREGRESS-08, now works) (lead from FIXREGRESS2) | wrong-output (low) | crates/bald-layout-dyn-inputs/src/weak.rs `direct_zero` (non-PIE branch returns `pie && dynamic_weak`) | `a34_elfin_16_gnu_dynamic_undefined_weak_exports_data_only_weak` | failing |
+| A34-ELFIN-01 | ld.lld `.deplibs`: specifier tried as a path, then `-l:name`, then `-lname`; LLD 18/23 try `-lname` first, then the exact name in `-L` dirs, then the path (picks `L/foo` over `L/libfoo.a`) | wrong-output | crates/bald-elf-driver-inputs/src/lib.rs `dependent_library_kind` (its unit test asserts the old order) | `a34_elfin_01_lld_deplibs_search_library_name_before_exact_file` | repaired; debug regressions verified |
+| A34-ELFIN-02 | ld.lld final link drops non-alloc `.gnu.warning.SYM` sections; LLD 23 copies them | wrong-output (low) | crates/bald-layout-bin-names/src/lib.rs `section_disposition_in` | `a34_elfin_02_lld_keeps_non_alloc_gnu_warning_symbol_section` | repaired; debug regressions verified |
+| A34-ELFIN-03 | ld.lld: duplicate `__x86.get_pc_thunk.bx` tolerated only for i386 linkonce definitions; LLD 23 `reportDuplicate` skips that name on any machine and section | rejection | crates/bald-resolve-shard-state/src/lib.rs `glibc_thunk_duplicate` (name check alone matches LLD) | `a34_elfin_03_lld_accepts_any_duplicate_get_pc_thunk_bx` | repaired; debug regressions verified |
+| A34-ELFIN-04 | GNU `.symtab`: hidden/internal definitions are always `LOCAL` with visibility kept; GNU keeps non-dynamic ones `GLOBAL HIDDEN` in executables and clears visibility (`LOCAL DEFAULT`) on forced-local ones (shared, version-script `local:`) | wrong-output | GNU `.symtab` record binding (crates/bald-layout-assign-records `symtab_record_unless` and its callers) | `a34_elfin_04_gnu_symtab_binding_and_visibility_of_hidden_definitions` | repaired; debug regressions verified |
+| A34-ELFIN-05 | STT_COMMON input type lost: GNU `-r` default keeps the input type, LLD 23 keeps it in `-r`, final `.symtab` and `.dynsym`; bald writes STT_OBJECT | wrong-output (low) | crates/bald-output-rel-metadata/src/lib.rs `common_symbol`; final common records | `a34_elfin_05_stt_common_input_type_is_kept` | repaired; debug regressions verified |
+| A34-ELFIN-07 | GNU: a COMDAT group member named `.gnu.linkonce.*` is discarded as a duplicate of its own group ("undefined symbol"); GNU handles group members only through the group | rejection | crates/bald-resolve-comdat/src/lib.rs `dedup_linkonce` (skip SHF_GROUP members in GNU mode) | `a34_elfin_07_gnu_comdat_member_named_linkonce_is_kept` | repaired; debug regressions verified |
+| A34-ELFIN-08 | ld.lld output `sh_flags` drop OS-specific input bits (SHF_GNU_RETAIN, 0x400000); LLD 23 ORs all input flags | wrong-output (low) | crates/bald-layout-bin-types/src/flags.rs `add` | `a34_elfin_08_lld_output_flags_keep_os_specific_input_bits` | repaired; debug regressions verified |
+| A34-ELFIN-09 | GNU: reference to an SHF_EXCLUDE section via a section symbol reports "`' referenced ... discarded section `.exc'" (empty name, no ` of FILE`) | wrong-diagnostic (low) | crates/bald-elf-section-edits/src/lib.rs (local `dropped_locals` report) | `a34_elfin_09_gnu_excluded_section_reference_names_the_section_symbol` | repaired; debug regressions verified |
+| A34-ELFIN-14 | ld.lld `.symtab`: a canonical (address-taken, non-preemptible) IFUNC becomes `FUNC` at its `.iplt` entry but keeps the resolver's `st_size`; LLD 23 writes size 0 | wrong-output (low) | crates/bald-layout-assign-records/src/lib.rs `canonical_ifunc_records` | `a34_elfin_14_lld_canonical_ifunc_symbol_has_size_zero` | repaired; debug regressions verified |
+| A34-ELFIN-15 | GNU i386 `-pie` (and `-shared` with a hidden absolute): GOT32X `movl abs@GOT(%ebx)` of an SHN_ABS symbol becomes `lea abs@GOTOFF(%ebx)` (adds the load bias at run time); GNU 2.42/2.44 write `mov $abs`, LLD 23 keeps the GOT load (lead from FIXREGRESS2) | wrong-code | i386 GOT32X relaxation (crates/bald-elf-i386, bald-output-apply-i386) | `a34_elfin_15_gnu_i386_pie_got32x_of_absolute_symbol_is_not_gotoff` | repaired; debug regressions verified |
+| A34-ELFIN-16 | GNU non-PIE `-z dynamic-undefined-weak`: a data-only undefined weak is not published in `.dynsym` (GNU 2.42/2.44 are; the `-pie` case, A34-FIXREGRESS-08, now works) (lead from FIXREGRESS2) | wrong-output (low) | crates/bald-layout-dyn-inputs/src/weak.rs `direct_zero` (non-PIE branch returns `pie && dynamic_weak`) | `a34_elfin_16_gnu_dynamic_undefined_weak_exports_data_only_weak` | repaired; debug regressions verified |
 
 IDs 06 and 10-13 were filed and then withdrawn (their tests removed): they are
 runtime-equivalent layout or code-selection differences that
@@ -64,3 +64,24 @@ inputs; `.init_array` PROGBITS/INIT_ARRAY, `.ctors` reversal and priorities;
 placement (documented lld-style in both modes); STV_INTERNAL; AArch64
 variant PCS (DT_AARCH64_VARIANT_PCS from PLT/IFUNC/GOT-only/DSO);
 RISC-V variant CC; ppc64 localentry call targets (`f+8`).
+
+## Repair checkpoint — 2026-11-09
+
+All eleven original regressions fail on the frozen baseline and pass after the
+repairs. Two adjacent methods cover first-provider COMMON types, explicit GNU
+`-z common`/`-z nocommon`, and GNU hidden/internal binding across output modes.
+The i386 absolute-GOT32X regression also checks hidden absolutes in shared
+output. The weak-export regression additionally checks collected and live data
+under GC; that final extension awaits the integrated build.
+
+GNU and LLD reference probes confirm that mixed COMMON declarations keep the
+first declaration's type while merging maximum size/alignment. The selected
+type survives DSO replay and weak-provider restoration in existing enum padding:
+the compile-time 24-byte Definition, 64-byte Global and 12-byte positional-history
+guards remain unchanged. Ordinary links perform no extra weak-reference scan;
+the recovery runs only for explicit GNU dynamic-undefined-weak requests.
+
+Validation logs: `open100-elfin-final.log` (13 methods plus 37 i386 methods)
+and `open100-elfin-unit.log` (25 library/integration methods). Original
+regression assertions were retained. Optimized qualification belongs to the
+integrated campaign; no hardware performance claim is made by these checks.

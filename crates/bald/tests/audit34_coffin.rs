@@ -872,17 +872,53 @@ fn virtual_size(image: &Path, name: &[u8]) -> u32 {
 #[test]
 fn a34_coffin_20_arm64_thunks_only_for_branches_out_of_range() {
     let t = P::new();
-    let mut first = Coff::new(0xaa64);
-    let code = [0x36180000u32.to_le_bytes(), 0xd65f03c0u32.to_le_bytes()].concat();
-    first.section(".text", TEXT, &code, &[(0, 1, 0x10)]);
-    first.section(".data", DATA, &vec![0; 0x8000], &[]);
-    first.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
-    first.symbol("efunc", 0, 0, 0x20, EXTERNAL, &[]);
-    let first = first.write(&t, "t.obj");
-    let mut second = Coff::new(0xaa64);
-    second.section(".text", TEXT, &0xd65f03c0u32.to_le_bytes(), &[]);
-    second.symbol("efunc", 0, 1, 0x20, EXTERNAL, &[]);
-    let second = second.write(&t, "b.obj");
-    let image = linked(&t, "a.exe", &[&first, &second], &["/machine:arm64"]);
-    assert_eq!(virtual_size(&image, b".text"), 20, "LLD 23 adds no thunk");
+    for (instruction, relocation, data_size) in [
+        (0x36180000u32, 0x10, 0x8000),  // TBZ, 16-bit byte offset
+        (0x54000000u32, 0xf, 0x100000), // B.cond, 21-bit byte offset
+        (0xb4000000u32, 0xf, 0x100000), // CBZ, 21-bit byte offset
+    ] {
+        let mut first = Coff::new(0xaa64);
+        let code = [instruction.to_le_bytes(), 0xd65f03c0u32.to_le_bytes()].concat();
+        first.section(".text", TEXT, &code, &[(0, 1, relocation)]);
+        first.section(".data", DATA, &vec![0; data_size], &[]);
+        first.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+        first.symbol("efunc", 0, 0, 0x20, EXTERNAL, &[]);
+        let first = first.write(&t, "t.obj");
+        let mut second = Coff::new(0xaa64);
+        second.section(".text", TEXT, &0xd65f03c0u32.to_le_bytes(), &[]);
+        second.symbol("efunc", 0, 1, 0x20, EXTERNAL, &[]);
+        let second = second.write(&t, "b.obj");
+        let image = linked(&t, "a.exe", &[&first, &second], &["/machine:arm64"]);
+        assert_eq!(virtual_size(&image, b".text"), 20, "LLD 23 adds no thunk for {instruction:#x}");
+    }
+}
+
+#[test]
+fn a34_coffin_20_arm64_thunk_growth_rechecks_direct_branches() {
+    let t = P::new();
+    let mut object = Coff::new(0xaa64);
+    object.section(
+        ".text$a",
+        TEXT,
+        &[0x36180000u32.to_le_bytes(), 0xd65f03c0u32.to_le_bytes()].concat(),
+        &[(0, 1, 0x10)],
+    );
+    let mut middle = vec![0; 32728];
+    middle[..4].copy_from_slice(&0x36180000u32.to_le_bytes());
+    object.section(".text$b", TEXT, &middle, &[(0, 2, 0x10)]);
+    let mut near = vec![0; 16];
+    near[12..16].copy_from_slice(&0xd65f03c0u32.to_le_bytes());
+    object.section(".text$c", TEXT, &near, &[]);
+    let mut far = vec![0; 20];
+    far[16..20].copy_from_slice(&0xd65f03c0u32.to_le_bytes());
+    object.section(".text$d", TEXT, &far, &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("near", 12, 3, 0x20, EXTERNAL, &[]);
+    object.symbol("far", 16, 4, 0x20, EXTERNAL, &[]);
+    let input = object.write(&t, "growth.obj");
+    let image = linked(&t, "growth.exe", &[&input], &["/machine:arm64"]);
+    let (_, text) = pe_section(&image, b".text");
+    // near is initially +32764 from main. The required far island moves it
+    // out of reach, so the second planning pass also adds main's island.
+    assert_eq!(text.chunks_exact(4).filter(|word| *word == 0xd61f0200u32.to_le_bytes()).count(), 2);
 }

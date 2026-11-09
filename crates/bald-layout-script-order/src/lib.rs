@@ -450,7 +450,9 @@ pub fn insert_order(
             insert::validate(sc, arch, anchor, commands.clone())?;
         }
         let mut moved: Vec<OutputSectionId> = Vec::new();
-        for command in commands.filter(|&index| matches!(sc.commands()[index], Command::Output(_))) {
+        for command in commands
+            .filter(|&index| matches!(&sc.commands()[index], Command::Output(output) if !output.ordering_fragment))
+        {
             if let Some(p) = order.iter().position(|section| outsecs[*section].script_index() == Some(command)) {
                 moved.push(order.remove(p));
             }

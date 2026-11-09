@@ -1,6 +1,10 @@
 //! Memory attributes requested by /SECTION, including compiler .drectve data.
 use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
+use bald_coff_types::{
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE,
+    IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE,
+};
 use bald_pe_write_plan::OutSec;
 
 const PERMISSIONS: u32 = 0xfe00_0000;
@@ -39,6 +43,19 @@ pub fn apply(objects: &[CoffObject<'_>], sections: &mut [OutSec]) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// LLD gives the well-known name/characteristics pair its standard position.
+pub fn standard_characteristics(name: &[u8]) -> Option<u32> {
+    let data = IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ;
+    Some(match name {
+        b".text" => IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE,
+        b".bss" => IMAGE_SCN_CNT_UNINITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
+        b".data" | b".ctors" | b".dtors" => data | IMAGE_SCN_MEM_WRITE,
+        b".rdata" | b".buildid" | b".cvinfo" | b".pdata" | b".idata" | b".edata" | b".didat" | b".rsrc" => data,
+        b".reloc" => data | IMAGE_SCN_MEM_DISCARDABLE,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

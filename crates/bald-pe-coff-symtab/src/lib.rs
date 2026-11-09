@@ -321,7 +321,10 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
         }
     }
     for (&name, &value) in inputs.absolutes {
-        if !inputs.definitions.contains_key(name) && !aliases.contains(name) {
+        if !inputs.definitions.contains_key(name)
+            && !aliases.contains(name)
+            && !(inputs.referenced_only && matches!(name, b"@feat.00" | b"@comp.id"))
+        {
             // GNU partial links keep missing names undefined in the table;
             // their site-dependent relocation fallback is not an ABS value.
             let (value, section) = if value == u64::MAX && inputs.unresolved.contains(name) {
@@ -412,7 +415,16 @@ fn lld_input_symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) -> FxHas
                     emitted.insert(name);
                     continue;
                 } else {
-                    continue;
+                    let address = name
+                        .strip_prefix(b"__imp_")
+                        .and_then(|n| inputs.import_slots.get(n))
+                        .map(|&r| (r, 0))
+                        .or_else(|| inputs.import_thunks.get(name).map(|&r| (r, 0x20)))
+                        .or_else(|| {
+                            name.strip_prefix(b".refptr.").and_then(|n| inputs.import_slots.get(n)).map(|&r| (r, 0))
+                        });
+                    let Some((rva, kind)) = address else { continue };
+                    (rva, None, kind)
                 }
             } else if symbol.section_number == -1 {
                 table.push(name, u64::from(symbol.value), -1, symbol.sym_type, class);

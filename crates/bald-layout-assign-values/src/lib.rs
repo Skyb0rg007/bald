@@ -448,6 +448,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
         }
     }
+    #[inline]
     pub fn resolve_general(&self, global_index: usize, global: &mut Global<'link>) -> Result<Option<GlobalOut<'link>>> {
         let outsecs = &self.layout.sections.outsecs;
         let placements = &self.layout.sections.placements;

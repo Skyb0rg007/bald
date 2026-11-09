@@ -123,7 +123,7 @@ fn extra_symbols<'a>(
         .enumerate()
         .filter_map(|(index, global)| {
             let (size, align, file) = match global.def {
-                Definition::Common { size, align } => {
+                Definition::Common { size, align, .. } => {
                     (size, align, commons.get(&input::GlobalId::from_usize_unchecked(index)).copied())
                 }
                 Definition::Dynamic { size, .. } if copies.contains(&index) => (size, 1, None),

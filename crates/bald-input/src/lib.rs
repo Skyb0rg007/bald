@@ -513,10 +513,11 @@ fn expand_input_script<'link>(
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
     let mut nested_scripts = false;
-    let initial_context = context;
     let (dirs, libraries, searched);
-    context.input.note_search_dirs(rank, context.dependency_group.1, &script.search_dirs);
-    let context = match script.search_dirs.is_empty() {
+    if !context.input.lld() {
+        context.input.note_search_dirs(rank, context.dependency_group.1, &script.search_dirs);
+    }
+    let context = match script.search_dirs.is_empty() || context.input.lld() {
         true => context,
         false => {
             dirs = (context.libraries.dirs().iter().cloned())
@@ -550,22 +551,35 @@ fn expand_input_script<'link>(
     if registrations.is_some() && scripts.is_empty() {
         scripts.push(ImplicitScript::default());
     }
+    let base_context = context;
+    let mut local_search = None;
+    let mut search_effects = Vec::new();
+    let mut search_count = 0;
+    let append_dirs = |search: &mut Option<LibrarySearch<'static>>, effects: &mut Vec<PathBuf>, dirs: &[PathBuf]| {
+        if dirs.is_empty() {
+            return;
+        }
+        let search = search.get_or_insert_with(|| {
+            LibrarySearch::owned(base_context.libraries.dirs().to_vec()).with_target(base_context.libraries.target())
+        });
+        for dir in dirs {
+            search.push_dir(base_context.input.expand_search_dir(dir));
+            effects.push(dir.clone());
+        }
+    };
     let mut last = 0;
     for (index, mut entry) in script.inputs.into_iter().enumerate() {
-        let (lexical_dirs, lexical_libraries, lexical_context);
-        let context = if context.input.lld() && entry.search_dirs < script.search_dirs.len() {
-            lexical_dirs = initial_context
-                .libraries
-                .dirs()
-                .iter()
-                .cloned()
-                .chain(script.search_dirs[..entry.search_dirs].iter().map(|dir| context.input.expand_search_dir(dir)))
-                .collect::<Vec<_>>();
-            lexical_libraries = LibrarySearch::new(&lexical_dirs).with_target(context.libraries.target());
-            lexical_context = ExpansionContext { libraries: &lexical_libraries, ..*context };
-            &lexical_context
+        if base_context.input.lld() {
+            let count = entry.search_dirs;
+            append_dirs(&mut local_search, &mut search_effects, &script.search_dirs[search_count..count]);
+            search_count = count;
+        }
+        let searched;
+        let context = if let Some(search) = local_search.as_ref() {
+            searched = ExpansionContext { libraries: search, ..*base_context };
+            &searched
         } else {
-            context
+            base_context
         };
         if !context.input.lld()
             && (entry.quoted || !entry.path.as_os_str().as_encoded_bytes().starts_with(b"-l"))
@@ -676,6 +690,12 @@ fn expand_input_script<'link>(
             cursor,
         )?;
         nested_scripts |= matches!(group, RawGroup::Script(..));
+        if base_context.input.lld()
+            && let RawGroup::Script(_, _, child_scripts, _) = &group
+            && let Some(dirs) = child_scripts.first().and_then(|script| script.replay_search_dirs.as_deref())
+        {
+            append_dirs(&mut local_search, &mut search_effects, dirs);
+        }
         group.observe_memory(&mut memory);
         if let Some(plan) = &mut registrations {
             plan.inputs.push(bald_input_script::registration::Entry {
@@ -697,13 +717,20 @@ fn expand_input_script<'link>(
     groups.finish(units.len(), &mut scripts);
     bald_input_script::push_output_directive(&mut scripts, &mut output);
     bald_input_script::push_format_events(&mut formats, input_count, input.script_applied, &mut scripts);
-    if depth == 0
-        && !input.script_applied
-        && !nested_scripts
-        && included.borrow().is_empty()
+    if context.input.lld() {
+        search_effects.extend(script.search_dirs[search_count..].iter().cloned());
+        if depth == 0 {
+            context.input.note_search_dirs(rank, context.dependency_group.1, &search_effects);
+        }
+    }
+    if context.input.lld() && depth != 0 && !search_effects.is_empty() && scripts.is_empty() {
+        scripts.push(ImplicitScript::default());
+    }
+    if (context.input.lld() && depth != 0
+        || depth == 0 && !input.script_applied && !nested_scripts && included.borrow().is_empty())
         && let Some(first) = scripts.first_mut()
     {
-        first.replay_search_dirs = Some(script.search_dirs);
+        first.replay_search_dirs = Some(if context.input.lld() { search_effects } else { script.search_dirs });
     }
     Ok(RawGroup::Script(units, object_bytes, scripts, *cursor))
 }

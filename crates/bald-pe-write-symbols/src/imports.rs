@@ -55,9 +55,15 @@ pub fn plan<'a>(
             if (safe_seh && object.section_name_at(section) == b".sxdata")
                 || (guard_cf && object.section_name_at(section) == b".gfids$y")
             {
-                for word in object.section_data(&object.sections[section]).as_chunks::<4>().0 {
+                let data = object.section_data(&object.sections[section]);
+                if !data.len().is_multiple_of(4) {
+                    continue;
+                }
+                for word in data.as_chunks::<4>().0 {
                     let index = u32::from_le_bytes(*word) as usize;
-                    let symbol = object.symbols.get(index).context("security metadata symbol index out of bounds")?;
+                    let Some(symbol) = object.symbols.get(index).filter(|s| s.storage_class != 0) else {
+                        continue;
+                    };
                     let name = object.symbol_name(symbol);
                     if !defined.contains_key(name) {
                         select_import(name, &mut selection);

@@ -218,8 +218,8 @@ pub fn collect_with_policy<'link>(
 /// function, or GCC's zero-length `.cold` part, starts where the next does.
 fn empty_range(data: &[u8], record: usize, pc_enc: u8, elf32: bool) -> bool {
     let size = match pc_enc & 0x0f {
-        0 if elf32 => 4,
-        0 => 8,
+        0 | 8 if elf32 => 4,
+        0 | 8 => 8,
         0x02 | 0x0a => 2,
         0x03 | 0x0b => 4,
         0x04 | 0x0c => 8,
@@ -608,10 +608,9 @@ fn parse_records<'link, const HEADER: bool>(
             let absptr = if obj.elf32 { 4 } else { 8 };
             let encoding = parse_cie_for(bytes, absptr, policy.lld)?;
             let raw = encoding.fde();
-            let relative = policy.pic
-                && !policy.lld
-                && raw & 0x70 == 0
-                && (matches!(raw & 15, 0 | 8) || matches!((obj.elf32, raw & 15), (true, 3 | 11) | (false, 4 | 12)));
+            let native = matches!(raw & 15, 0 | 8)
+                || if obj.elf32 { matches!(raw & 15, 3 | 11) } else { matches!(raw & 15, 4 | 12) };
+            let relative = policy.pic && !policy.lld && raw & 0x70 == 0 && native;
             found.relative |= relative;
             let pc_enc = if !relative {
                 raw
@@ -666,22 +665,33 @@ fn parse_records<'link, const HEADER: bool>(
                 let cie = &out[record as usize];
                 (cie.payload, cie.pc_enc, cie.kind == RecKind::RelativeCie)
             };
-            // Drop FDEs whose function landed in a discarded section.
-            let pc_start = pos.checked_add(8).ok_or_else(|| missing("FDE pc_begin offset overflows usize"))?;
-            let pc_rela = record_relas.iter().find(|rela| rela.r_offset as usize == pc_start);
-            if !policy.lld && pc_rela.is_some() && empty_range(data, pos, pc_enc, obj.elf32) {
+            // A zero in a relocated range is only its input placeholder.
+            // Keep label-difference fields (RISC-V ADD/SUB, for example).
+            if !policy.lld && empty_range(data, pos, pc_enc, obj.elf32) {
                 let width = match pc_enc & 15 {
-                    0 | 8 if obj.elf32 => 4,
-                    0 | 4 | 8 | 12 => 8,
+                    0 | 8 => {
+                        if obj.elf32 {
+                            4
+                        } else {
+                            8
+                        }
+                    }
                     2 | 10 => 2,
-                    _ => 4,
+                    3 | 11 => 4,
+                    _ => 8,
                 };
-                let range = (pc_start + width) as u64..(pc_start + 2 * width) as u64;
-                if !record_relas.iter().any(|rela| range.contains(&{ rela.r_offset })) {
+                let range = pos + 8 + width;
+                if !record_relas
+                    .iter()
+                    .any(|r| r.rtype() != 0 && r.r_offset >= range as u64 && r.r_offset < (range + width) as u64)
+                {
                     dropped_fde = true;
                     continue;
                 }
             }
+            // Drop FDEs whose function landed in a discarded section.
+            let pc_start = pos.checked_add(8).ok_or_else(|| missing("FDE pc_begin offset overflows usize"))?;
+            let pc_rela = record_relas.iter().find(|rela| rela.r_offset as usize == pc_start);
             if let Some(r) = pc_rela {
                 if r.rtype() == 0 && obj.symbols.get(r.sym() as usize).is_some_and(|s| s.is_undef()) {
                     dropped_fde = true;

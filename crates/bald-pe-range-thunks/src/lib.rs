@@ -7,6 +7,7 @@
 use anyhow::{Context, Result, bail};
 use bald_error::implementation::integer_context as int_context;
 use rustc_hash::FxHashMap;
+mod known;
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
@@ -29,6 +30,7 @@ const THUNK_SIZE: u64 = 12;
 
 /// A branch that may need a thunk: its object, section and relocation
 /// index, offset in its section, range bits and target.
+#[derive(Clone)]
 pub struct Site<'a> {
     object: usize,
     section: usize,
@@ -71,7 +73,8 @@ enum Target<'a> {
 /// Branches that may not reach their target in an image of the planned
 /// size, and under `/FORCE:UNRESOLVED` those to an external name that
 /// `unresolved` says nothing may define, which becomes an absolute zero far
-/// from the image. Overestimating either only reserves unused slots.
+/// from the image. Same-output definitions are checked against their actual
+/// input placements before reserving any islands.
 pub fn sites<'a>(
     objects: &'a [CoffObject<'a>],
     sections: &SectionPlan<'_>,
@@ -143,41 +146,10 @@ pub fn sites<'a>(
             || unresolved.is_some_and(|unresolved| matches!(site.target, Target::Name(name, _) if unresolved(name)))
     });
     if !sites.is_empty() {
-        let island_padding =
-            sections.outsecs.iter().map(|section| section.align).max().unwrap_or(1).saturating_mul(sites.len() as u64);
-        let movement = thunk_bytes.saturating_add(island_padding);
-        let mut definitions = FxHashMap::default();
-        for (oi, object) in objects.iter().enumerate() {
-            for symbol in &object.symbols {
-                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
-                    let placement = sections.placements[oi][symbol.section_number as usize - 1];
-                    if !placement.dropped {
-                        definitions
-                            .entry(object.symbol_name(symbol))
-                            .or_insert((placement.out, placement.off + u64::from(symbol.value)));
-                    }
-                }
-            }
+        let targets = known::targets(objects, sections, &sites);
+        if sites.iter().zip(targets).all(|(site, target)| known::reaches(site, target, sections)) {
+            sites.clear();
         }
-        sites.retain(|site| {
-            let target = match site.target {
-                Target::Name(name, addend) => definitions.get(name).map(|&(out, off)| (out, off, addend)),
-                Target::Local(oi, si, addend) => {
-                    objects[oi].symbols.get(si).filter(|symbol| symbol.section_number > 0).map(|symbol| {
-                        let p = sections.placements[oi][symbol.section_number as usize - 1];
-                        (p.out, p.off + u64::from(symbol.value), addend)
-                    })
-                }
-                Target::Absolute(..) | Target::Unique(_) => None,
-            };
-            let source = sections.placements[site.object][site.section];
-            target.is_none_or(|(out, off, addend)| {
-                out != source.out
-                    || (off as i128 + i128::from(addend as i32) - i128::from(source.off + site.offset)).unsigned_abs()
-                        + u128::from(movement)
-                        >= 1u128 << (site.bits - 1)
-            })
-        });
     }
     Ok(sites)
 }
@@ -188,6 +160,53 @@ pub fn sites<'a>(
 /// move up by the islands before them. Branches from other sections get
 /// islands in their own output section.
 pub fn place(
+    objects: &[CoffObject<'_>],
+    sections: &mut SectionPlan<'_>,
+    text: OutputSectionId,
+    sites: Vec<Site<'_>>,
+    tail: &mut u64,
+) -> Result<RangeThunks> {
+    let targets = known::targets(objects, sections, &sites);
+    let mut needed: Vec<_> =
+        sites.iter().zip(&targets).map(|(site, &target)| !known::reaches(site, target, sections)).collect();
+    if needed.iter().all(|&needed| needed) {
+        return place_reserved(objects, sections, text, sites, tail);
+    }
+    if !needed.iter().any(|&needed| needed) {
+        return Ok(RangeThunks::default());
+    }
+    // Islands can move a later target across a short branch's boundary.
+    // Re-plan from the input placements until every remaining direct branch
+    // still reaches. The set of required islands only grows.
+    let offsets: Vec<Vec<_>> = sections.placements.iter().map(|file| file.iter().map(|p| p.off).collect()).collect();
+    let sizes: Vec<_> = sections.outsecs.iter().map(|section| section.size).collect();
+    let original_tail = *tail;
+    loop {
+        let active = sites.iter().zip(&needed).filter(|(_, needed)| **needed).map(|(site, _)| site.clone()).collect();
+        let thunks = place_reserved(objects, sections, text, active, tail)?;
+        let mut changed = false;
+        for ((site, &target), needed) in sites.iter().zip(&targets).zip(&mut needed) {
+            if !*needed && !known::reaches(site, target, sections) {
+                *needed = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(thunks);
+        }
+        for (placements, offsets) in sections.placements.iter_mut().zip(&offsets) {
+            for (placement, &offset) in placements.iter_mut().zip(offsets) {
+                placement.off = offset;
+            }
+        }
+        for (section, &size) in sections.outsecs.iter_mut().zip(&sizes) {
+            section.size = size;
+        }
+        *tail = original_tail;
+    }
+}
+
+fn place_reserved(
     objects: &[CoffObject<'_>],
     sections: &mut SectionPlan<'_>,
     text: OutputSectionId,
@@ -285,7 +304,7 @@ pub fn place(
             groups.entry(out).or_default().push(site);
         }
         for (out, sites) in groups {
-            thunks.extend(place(objects, sections, out, sites, &mut 0)?);
+            thunks.extend(place_reserved(objects, sections, out, sites, &mut 0)?);
         }
     }
     Ok(thunks)

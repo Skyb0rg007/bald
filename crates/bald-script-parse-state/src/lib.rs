@@ -178,7 +178,7 @@ impl Acc {
         // their attributes, as GNU ld does.
         let saw_sections = self.sections.any();
         let memory_only = !saw_sections && !self.regions.is_empty();
-        let deferred_phdrs = st.defer_inserts && !self.phdrs.is_empty();
+        let deferred_phdrs = (st.defer_inserts || st.defer_phdrs) && !self.phdrs.is_empty();
         if saw_sections || memory_only || !self.commands.is_empty() || deferred_phdrs {
             // Assignments without SECTIONS: a script that only defines
             // symbols. Nothing is placed, so it behaves like an INSERT with
@@ -386,6 +386,7 @@ pub struct State {
     pub class_references: Vec<bald_script_name::Name>,
     pub defer_classes: bool,
     pub defer_inserts: bool,
+    pub defer_phdrs: bool,
     pub next_assign_id: u32,
     pub overlay_selection: bald_script_assignments::parsed::Parsed,
     pub next_data_id: u32,

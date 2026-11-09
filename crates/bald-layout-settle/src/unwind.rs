@@ -100,19 +100,20 @@ pub(super) fn count<'link>(
         return Ok(Some(pcs.len()));
     }
     let mut ranges = Vec::with_capacity(layout.synthetic.eh.fde_count);
-    bald_output_apply_eh::fde_ranges(files, eh, |pc, _, length| {
-        ranges.push((pc, length));
+    bald_output_apply_eh::fde_ranges(files, eh, |pc, _, size| {
+        ranges.push((pc, size));
         Ok(())
     })?;
     ranges.sort_unstable();
-    let mut previous_end = 0;
-    for &(pc, length) in &ranges {
-        if pc < previous_end {
-            bail!("overlapping FDEs in .eh_frame");
+    let mut end = None;
+    for &(pc, size) in &ranges {
+        if end.is_some_and(|end| pc < end) {
+            bail!(".eh_frame_hdr refers to overlapping FDEs");
         }
-        previous_end = pc
-            .checked_add(length)
-            .ok_or_else(|| bald_error::implementation::literal("FDE address range overflows u64"))?;
+        end = Some(
+            pc.checked_add(size)
+                .ok_or_else(|| bald_error::implementation::literal("FDE address range overflows u64"))?,
+        );
     }
     Ok(Some(ranges.len()))
 }

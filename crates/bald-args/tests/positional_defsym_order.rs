@@ -142,12 +142,15 @@ fn explicit_input_entries_split_the_command_line_script_history() {
     std::fs::write(&path, "x = 1; a = x; INPUT(first.o) b = x; INPUT(second.o) c = x;").unwrap();
     let options = ["-T", path.to_str().unwrap(), "--defsym=x=0x5678", "a.o"];
     let mut args = parsed("ld.lld", &options);
-    bald_args_script::apply_implicit_scripts(
-        &mut args.common,
-        &mut args.elf,
-        vec![script(0, b"x = 0x1234;"), script(1, b"x = 0x7777;")],
-    )
-    .unwrap();
+    // Explicit INPUT scripts replay their lexical command slices as one source.
+    let parsed = bald_input_script::parse_for(std::fs::read(&path).unwrap().as_slice(), None, true).unwrap().unwrap();
+    let mut scripts = bald_input_script::applied_order(path.to_str().unwrap(), &parsed, 0);
+    let order = bald_input_script::CommandOrder::new(&mut scripts);
+    scripts.push(script(0, b"x = 0x1234;"));
+    bald_input_script::CommandOrder::push_after(&order, 0, &mut scripts);
+    scripts.push(script(0, b"x = 0x7777;"));
+    bald_input_script::CommandOrder::push_after(&order, 1, &mut scripts);
+    bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, scripts).unwrap();
     std::fs::remove_file(&path).unwrap();
     assert_eq!(
         assignments(&args).iter().map(|(name, _)| name.as_slice()).collect::<Vec<_>>(),

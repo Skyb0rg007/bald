@@ -20,15 +20,14 @@ pub fn merge_sections(
     for (input, map) in inputs.iter().zip(maps) {
         let (file, section) = (input.file().index(), input.section().index());
         let object = files[file];
-        let shdr = &object.sections[section];
-        if shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0
+        if object.sections[section].sh_flags & bald_elf_types::SHF_ALLOC != 0
             && !discarded[file].as_deref().is_some_and(|mask| mask[section])
             && map.fragments().iter().all(|fragment| fragment.discarded)
         {
             writeln!(
                 writer,
                 "bald: removing unused section '{}' in file '{}'",
-                String::from_utf8_lossy(object.section_name(shdr)),
+                String::from_utf8_lossy(object.section_name(&object.sections[section])),
                 object.name
             )?;
         }

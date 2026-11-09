@@ -428,8 +428,20 @@ fn link_inner(
         write_artifact(path, bytes, output_transaction)
             .with_context(|| format!("cannot write -object_path_lto {}", path.display()))?;
     }
-    bald_macho_coalesce::merge_objc_image_info(&mut objects, &mut |text| diagnostics.warn(format_args!("{text}")))
-        .map_err(anyhow::Error::msg)?;
+    let image_info_segment = (!relocatable).then(|| {
+        if macho_args
+            .data_const
+            .unwrap_or_else(|| bald_macho_driver_ld64::data_const_by_default(macho_args.platform_version, ld64.no_pie))
+        {
+            "__DATA_CONST"
+        } else {
+            "__DATA"
+        }
+    });
+    bald_macho_coalesce::merge_objc_image_info(&mut objects, image_info_segment, &mut |text| {
+        diagnostics.warn(format_args!("{text}"))
+    })
+    .map_err(anyhow::Error::msg)?;
     // Partial links use their own writer.
     if relocatable {
         macho_args.validate_partial_options().map_err(anyhow::Error::msg)?;

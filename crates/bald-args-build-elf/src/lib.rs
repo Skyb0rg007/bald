@@ -166,6 +166,7 @@ pub fn build_elf_args(
         target_output: _,
         format_events,
         input_format_events,
+        no_input_scripts: _,
         script_output_arch,
         startup_file,
         output_from_script: _,

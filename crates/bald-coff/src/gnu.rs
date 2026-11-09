@@ -10,5 +10,6 @@ impl super::CoffObject<'_> {
             return;
         }
         self.directives.retain(bald_coff_directives::gnu_supported);
+        self.directive_start = 0;
     }
 }

@@ -34,6 +34,10 @@ fn sdk(t: &Md) -> PathBuf {
 
 /// Link `inputs` for arm64 macOS with bald (`bald`) or ld64.lld 23.
 fn link(t: &Md, bald: bool, inputs: &[&Path], args: &[&str], out: &Path) -> Output {
+    link_for(t, bald, "arm64", inputs, args, out)
+}
+
+fn link_for(t: &Md, bald: bool, arch: &str, inputs: &[&Path], args: &[&str], out: &Path) -> Output {
     let root = sdk(t);
     let program = if bald { bald_executable() } else { reference_lld_path(Flavor::Ld64Lld) };
     let mut command = Command::new(program);
@@ -41,7 +45,7 @@ fn link(t: &Md, bald: bool, inputs: &[&Path], args: &[&str], out: &Path) -> Outp
         command.env("BALD_CACHE", "0");
     }
     command
-        .args(["-arch", "arm64", "-platform_version", "macos", "11.0", "13.0", "-syslibroot"])
+        .args(["-arch", arch, "-platform_version", "macos", "11.0", "13.0", "-syslibroot"])
         .arg(&root)
         .args(["-lSystem", "-lobjc"])
         .args(args)
@@ -194,4 +198,157 @@ fn dead_strip_does_not_root_every_objc_section() {
         ));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn data_const_grouping_follows_input_order_options_and_renames() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    // Image-info is parsed into a synthetic record, unlike these ordinary
+    // lists. Its reserved-name collision rules are checked separately below.
+    let names = ["__const", "__objc_classlist", "__objc_catlist", "__objc_protolist"];
+    let options: &[&[&str]] = &[
+        &[],
+        &["-data_const"],
+        &["-no_data_const"],
+        &["-rename_segment", "__DATA_CONST", "__READ"],
+        &["-rename_section", "__DATA", "__const", "__DATA", "__manual"],
+    ];
+    for (arch, triple) in [("arm64", "arm64-apple-macos11"), ("x86_64", "x86_64-apple-macos11")] {
+        let t = Md::new();
+        let main = t.cc_for(triple, "main.s", ".text\n.globl _main\n.p2align 2\n_main: ret\n");
+        let input = |segment: &str, file: &str| {
+            let mut source = String::new();
+            for name in names {
+                source.push_str(&format!(".section {segment},{name},regular,no_dead_strip\n.p2align 3\n.quad 0\n"));
+            }
+            t.cc_for(triple, file, &source)
+        };
+        let a = input("__DATA_CONST", "const.s");
+        let b = input("__DATA", "data.s");
+        for reverse in [false, true] {
+            let inputs: [&Path; 3] = if reverse { [&main, &b, &a] } else { [&main, &a, &b] };
+            for args in options {
+                let mut observed = Vec::new();
+                for bald in [false, true] {
+                    let out = t.path(if bald { "bald" } else { "lld" });
+                    assert_success(&link_for(&t, bald, arch, &inputs, args, &out), "DATA_CONST matrix");
+                    let mut sections: Vec<_> = section_headers(&out)
+                        .into_iter()
+                        .filter(|(_, name, _)| names.contains(&name.as_str()) || name == "__manual")
+                        .collect();
+                    sections.sort();
+                    observed.push(sections);
+                }
+                assert_eq!(observed[1], observed[0], "{arch}, reverse={reverse}, {args:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn image_info_records_preserve_their_special_namespace() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let options: &[&[&str]] =
+        &[&[], &["-data_const"], &["-no_data_const"], &["-rename_segment", "__DATA_CONST", "__READ"]];
+    for (arch, triple) in [("arm64", "arm64-apple-macos11"), ("x86_64", "x86_64-apple-macos11")] {
+        let t = Md::new();
+        let main = t.cc_for(triple, "main.s", ".text\n.globl _main\n.p2align 2\n_main: ret\n");
+        let record = |segment: &str, file: &str, flags: u32| {
+            t.cc_for(
+                triple,
+                file,
+                &format!(
+                    ".section {segment},__objc_imageinfo,regular,no_dead_strip\n\
+                     .p2align 3\n.long 0\n.long {flags}\n"
+                ),
+            )
+        };
+        let data = [record("__DATA", "data0.s", 0), record("__DATA", "data64.s", 64)];
+        let raw = [record("__DATA_CONST", "raw0.s", 0), record("__DATA_CONST", "raw64.s", 64)];
+        for (kind, a, b) in [("metadata", &data[0], &data[1]), ("raw", &raw[0], &raw[1]), ("mixed", &raw[0], &data[1])]
+        {
+            for reverse in [false, true] {
+                let inputs: [&Path; 3] = if reverse { [&main, b, a] } else { [&main, a, b] };
+                for args in options {
+                    let reject = kind == "mixed" && !args.contains(&"-no_data_const");
+                    let mut observed = Vec::new();
+                    for bald in [false, true] {
+                        let out = t.path(if bald { "bald" } else { "lld" });
+                        let linked = link_for(&t, bald, arch, &inputs, args, &out);
+                        assert_eq!(
+                            linked.status.success(),
+                            !reject,
+                            "{arch}, {kind}, reverse={reverse}, {args:?}, bald={bald}: {}",
+                            String::from_utf8_lossy(&linked.stderr)
+                        );
+                        if reject {
+                            assert!(
+                                String::from_utf8_lossy(&linked.stderr).contains("conflicts with synthetic section")
+                            );
+                            continue;
+                        }
+                        let bytes = std::fs::read(&out).unwrap();
+                        let mut records: Vec<_> = macho_sections(&bytes)
+                            .1
+                            .into_iter()
+                            .filter(|section| section.name == "__objc_imageinfo")
+                            .map(|section| {
+                                let start = section.file_offset as usize;
+                                (section.segment, section.size, bytes[start..start + section.size as usize].to_vec())
+                            })
+                            .collect();
+                        records.sort();
+                        assert_eq!(records.len(), if kind == "mixed" { 2 } else { 1 });
+                        assert!(records.iter().all(|record| record.1 == if kind == "raw" { 16 } else { 8 }));
+                        observed.push(records);
+                    }
+                    if !reject {
+                        assert_eq!(observed[1], observed[0], "{arch}, {kind}, reverse={reverse}, {args:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn objc_metadata_retention_follows_annotations_on_both_architectures() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let names = ["__objc_const", "__objc_data", "__objc_methlist", "__objc_methname", "__objc_madeup"];
+    for (arch, triple) in [("arm64", "arm64-apple-macos11"), ("x86_64", "x86_64-apple-macos11")] {
+        for pinned in [false, true] {
+            let t = Md::new();
+            let mut source = String::from(".text\n.globl _main\n.p2align 2\n_main: ret\n");
+            for (index, name) in names.iter().enumerate() {
+                let attrs = if pinned { ",regular,no_dead_strip" } else { "" };
+                source.push_str(&format!(
+                    ".section __DATA,{name}{attrs}\n.p2align 3\nl_record_{index}: .quad _missing_impl\n"
+                ));
+            }
+            source.push_str(".subsections_via_symbols\n");
+            let object = t.cc_for(triple, "metadata.s", &source);
+            for bald in [false, true] {
+                let out = t.path(if bald { "bald" } else { "lld" });
+                let args = ["-dead_strip", "-undefined", "dynamic_lookup"];
+                assert_success(&link_for(&t, bald, arch, &[&object], &args, &out), "annotated ObjC metadata");
+                let headers = section_headers(&out);
+                for name in names {
+                    assert_eq!(
+                        headers.iter().any(|(_, section, size)| section == name && *size == 8),
+                        pinned,
+                        "{arch}, bald={bald}, pinned={pinned}, {name}: {headers:?}"
+                    );
+                }
+            }
+        }
+    }
 }

@@ -123,11 +123,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let inputs = self.inputs;
         provide::enter(self.default_cursor.as_ref(), inputs, event, &mut self.symbols, &mut self.symbol_sections);
         let script = inputs.layout.sections;
-        if let Some(dot) = self
-            .default_cursor
-            .as_ref()
-            .and_then(|cursor| cursor.enter(event, &mut self.dot_sections, &mut self.reset_dot))
-        {
+        let cursor = self.default_cursor.as_ref();
+        if let Some(dot) = cursor.and_then(|cursor| cursor.enter(event, &mut self.dot_sections, &mut self.reset_dot)) {
             self.dot = dot;
             self.section_resume = None;
         }
@@ -214,6 +211,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
                 let output = &self.outsecs[index];
                 let stripped = inputs.stripped_output(index, output);
+                if stripped && inputs.ignored_empty_address(output, stripped) {
+                    self.ignored_dot = ignored.or(Some(before));
+                }
                 if inputs.lld {
                     if !bald_layout_script_segments::lld::absent(output, script, &inputs.empty_retention)
                         && (output.inputs.any() || output.inputs.boundary() || !stripped)

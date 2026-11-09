@@ -28,11 +28,7 @@ fn image_base(text: &str, state: &State<'_>) -> Result<u64> {
         parse_section_address(text, false).map_err(|_| anyhow::anyhow!("invalid address for --image-base"))
     }
 }
-pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
-    arg: &str,
-    argv: &mut I,
-    mut state: State<'_>,
-) -> Result<bool> {
+pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, state: State<'_>) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         "-soname" | "-h" | "--soname" => state.common.soname = Some(next(arg)?.to_string()),

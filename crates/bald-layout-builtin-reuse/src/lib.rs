@@ -276,6 +276,11 @@ pub fn positional_snapshot(
                     || matches!(&section.name[..], b".eh_frame" | b".gcc_except_table" | b".exception_ranges"))
         });
     let separate = match (headerless, control.separate_code) {
+        (_, None)
+            if !lld && !execute_only && matches!(arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86) =>
+        {
+            SeparateCode::Code
+        }
         (true, None) if matches!(arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86) => SeparateCode::Code,
         (true, None) => SeparateCode::Off,
         _ => control.builtin_separate_code(arch, execute_only),

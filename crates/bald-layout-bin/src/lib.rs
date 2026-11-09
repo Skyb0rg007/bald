@@ -398,7 +398,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             .iter()
             .enumerate()
             .filter_map(|(gidx, g)| {
-                let Definition::Common { size, align } = g.def else {
+                let Definition::Common { size, align, .. } = g.def else {
                     return None;
                 };
                 let common = (GlobalId::from_usize_unchecked(gidx), size, align);

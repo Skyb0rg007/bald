@@ -1,7 +1,10 @@
 mod characteristics;
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SCN_MEM_EXECUTE, align_of_characteristics};
-use bald_pe_section_plan::Discovered;
+use bald_coff_types::{
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_COMDAT,
+    IMAGE_SCN_MEM_EXECUTE, align_of_characteristics,
+};
+use bald_pe_section_plan::{Discovered, attributes::standard_characteristics};
 use bald_pe_write_plan::{OutSec, Placement, canonical};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 use rayon::prelude::*;
@@ -169,7 +172,7 @@ pub fn discover<'a>(
                 };
                 let class = if split {
                     chars
-                } else if gnu_ld && cn == b".data" {
+                } else if gnu_ld {
                     0
                 } else {
                     chars & 0x80
@@ -179,7 +182,7 @@ pub fn discover<'a>(
                         if if split {
                             outsecs[idx.index()].chars == chars
                         } else {
-                            gnu_ld && cn == b".data" || outsecs[idx.index()].chars & 0x80 == class
+                            gnu_ld || outsecs[idx.index()].chars & 0x80 == class
                         } =>
                     {
                         idx
@@ -195,14 +198,11 @@ pub fn discover<'a>(
                 };
                 // Standard names always bind their canonical section. Only
                 // custom names use input-name priority for named /MERGE rules.
-                if split && characteristics::standard(cn).is_none() && name < names[idx.index()].2 {
+                if split && standard_characteristics(cn).is_none() && name < names[idx.index()].2 {
                     names[idx.index()].2 = name;
                 }
                 let os = &mut outsecs[idx.index()];
                 os.chars |= chars;
-                if gnu_ld && cn == b".data" && os.chars & bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA != 0 {
-                    os.chars &= !bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
-                }
                 let a = align_of_characteristics(sh.characteristics)
                     .max(if guard_cf && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 { 16 } else { 1 });
                 os.align = os.align.max(a);
@@ -235,7 +235,7 @@ pub fn discover<'a>(
             // first input of that name has a different characteristic set.
             if split
                 && !out_index.contains_key(name)
-                && let Some(default) = characteristics::standard(name)
+                && let Some(default) = standard_characteristics(name)
             {
                 let id = *groups.entry((name, default)).or_insert_with(|| {
                     let id = OutputSectionId::from_usize_unchecked(outsecs.len());
@@ -253,7 +253,7 @@ pub fn discover<'a>(
             });
             if !split {
                 out_index.entry(name).or_insert(index);
-            } else if characteristics::standard(name).is_none() {
+            } else if standard_characteristics(name).is_none() {
                 let priority = (input_name, chars);
                 let previous = primary.entry(name).or_insert(priority);
                 if priority <= *previous {
@@ -263,6 +263,11 @@ pub fn discover<'a>(
             }
             let output = &mut outsecs[index.index()];
             output.chars |= section.chars;
+            if gnu_ld && output.chars & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_CNT_INITIALIZED_DATA) != 0 {
+                // A GNU output with code/data contents is not an uninitialized
+                // section merely because another contribution is zero-backed.
+                output.chars &= !IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+            }
             output.align = output.align.max(section.align);
             remap.push(index);
         }

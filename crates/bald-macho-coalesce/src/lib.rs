@@ -168,18 +168,34 @@ fn coalesced_row(
 /// ld64.lld does, final link or `-r`: the output has one record whose
 /// class-properties flag (0x40) needs every input to set it, and whose
 /// Swift ABI version (bits 8-15) is the one the Swift inputs agree on.
-pub fn merge_objc_image_info(objects: &mut [MachoObject], warn: &mut impl FnMut(String)) -> Result<(), String> {
+pub fn merge_objc_image_info(
+    objects: &mut [MachoObject],
+    output_segment: Option<&str>,
+    warn: &mut impl FnMut(String),
+) -> Result<(), String> {
     const HAS_CATEGORY_CLASS_PROPERTIES: u32 = 1 << 6;
     let mut records = Vec::new();
+    let mut collision = None;
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
-            if section.sectname == "__objc_imageinfo" && section.segname.starts_with("__DATA") {
-                records.push((object_index, section_index));
+            if section.sectname == "__objc_imageinfo" {
+                if section.segname == "__DATA" {
+                    records.push((object_index, section_index));
+                } else if Some(section.segname.as_str()) == output_segment {
+                    collision.get_or_insert(object_index);
+                }
             }
         }
     }
     if records.is_empty() {
         return Ok(());
+    }
+    if let Some(object) = collision {
+        return Err(format!(
+            "section from {} conflicts with synthetic section {},__objc_imageinfo",
+            objects[object].name,
+            output_segment.unwrap_or_default(),
+        ));
     }
     let mut properties = true;
     let mut swift: Option<(u32, usize)> = None;
