@@ -348,3 +348,47 @@ fn lld_partial_link_keeps_crel_relocation_tables() {
     assert!(!headers.contains(" RELA "), "{headers}");
     assert!(headers.contains(".crel.text"), "{headers}");
 }
+
+/// Severity: wrong-output (low; padding bytes inside code).
+///
+/// Reference: GNU ld 2.42 and LLD 23 fill the gap a script `. = ALIGN(N)`
+/// (or `. += N`) opens after the last input of an executable output section
+/// with the target's code fill in `-r` output as in final links: x86-64
+/// GNU writes multi-byte NOPs (`66 2e 0f 1f 84 00 00 00 00 00 0f 1f 40
+/// 00`), LLD writes `0xcc` traps. bald fills such gaps in final links, and
+/// in `-r` only between inputs: a gap at the end of the section, or before
+/// script data (`BYTE(0xaa)`), stays zero.
+///
+/// Repro: `printf '.text\nnop\nret\n' | as -o c.o; echo 'SECTIONS { .text :
+/// { *(.text) . = ALIGN(16); } }' > v.ld; ld -r -T v.ld c.o -o x.o` → GNU
+/// ld 2.42 `.text` = `90c3662e 0f1f8400 00000000 0f1f4000`; bald as `ld`
+/// `90c30000 00000000 00000000 00000000` (ld.lld 23: `90c3cccc ...`; bald as
+/// `ld.lld`: zeros). With `*(.t2)` after the `ALIGN`, both match.
+///
+/// Offender: `bald-elf-code-fill` `fill_gaps_for` (called from
+/// `bald-output-rel-copy`) fills only "before and between" the copied
+/// executable inputs, never from the last input to the section end.
+#[test]
+fn partial_link_fills_trailing_script_gaps_in_code_sections() {
+    if !have("llvm-mc") || !have("llvm-objcopy") {
+        eprintln!("skip: llvm-mc or llvm-objcopy unavailable");
+        return;
+    }
+    let case = Case::new();
+    case.assemble("x86_64", "c", ".text\nnop\nret\n");
+    std::fs::write(case.dir.join("v.ld"), "SECTIONS { .text : { *(.text) . = ALIGN(16); } }\n").unwrap();
+    let gnu: &[u8] = &[0x66, 0x2e, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0, 0x0f, 0x1f, 0x40, 0];
+    for (linker, fill) in [("ld", gnu.to_vec()), ("ld.lld", vec![0xcc; 14])] {
+        case.link(linker, &["-r", "-T", "v.ld", "c.o", "-o", "x.o"]);
+        let out = Command::new("llvm-objcopy")
+            .args(["-O", "binary", "--only-section=.text", "x.o", "text.bin"])
+            .current_dir(&case.dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = std::fs::read(case.dir.join("text.bin")).unwrap();
+        assert_eq!(text.len(), 16, "{linker}");
+        assert_eq!(&text[..2], &[0x90, 0xc3], "{linker}");
+        assert_eq!(&text[2..], &fill[..], "{linker}: {text:02x?}");
+    }
+}
