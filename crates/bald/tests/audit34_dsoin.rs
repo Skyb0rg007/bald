@@ -1,0 +1,261 @@
+#![cfg(target_os = "linux")]
+//! Round-34 audit (DSOIN): linking against shared objects with unusual
+//! properties. References: GNU ld 2.42 (Ubuntu) and 2.44, LLD 23.1.1.
+
+use bald_test_support_base::bald_executable;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn have(tool: &str) -> bool {
+    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+fn scratch(name: &str) -> Option<PathBuf> {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skipping: llvm-mc or llvm-readelf missing");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("bald-audit34-dsoin-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    Some(dir)
+}
+
+/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
+fn driver(dir: &Path, name: &str) -> PathBuf {
+    let link = dir.join(name);
+    if !link.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    }
+    link
+}
+
+fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
+    let src = dir.join(format!("{name}.s"));
+    std::fs::write(&src, source).unwrap();
+    let obj = dir.join(format!("{name}.o"));
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", "x86_64-linux-gnu"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    obj
+}
+
+fn link(dir: &Path, flavor: &str, args: &[&str]) -> Output {
+    Command::new(driver(dir, flavor)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+}
+
+fn linked(dir: &Path, flavor: &str, args: &[&str]) {
+    let out = link(dir, flavor, args);
+    assert!(out.status.success(), "bald as {flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn readelf(image: &Path, args: &[&str]) -> String {
+    let out = Command::new("llvm-readelf").args(args).arg("-W").arg(image).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// `(value, binding, ndx)` of `name` in `.dynsym`.
+fn dynsym(image: &Path, name: &str) -> Option<(u64, String, String)> {
+    readelf(image, &["--dyn-syms"]).lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        (fields.len() >= 8 && fields[7] == name)
+            .then(|| (u64::from_str_radix(fields[1], 16).unwrap(), fields[4].to_string(), fields[6].to_string()))
+    })
+}
+
+fn needed(image: &Path) -> Vec<String> {
+    readelf(image, &["-d"])
+        .lines()
+        .filter(|line| line.contains("(NEEDED)"))
+        .map(|line| line.rsplit('[').next().unwrap().trim_end_matches(']').to_string())
+        .collect()
+}
+
+/// Set `st_shndx`/`st_value` of `name` in an ELF64 little-endian `.dynsym`.
+fn patch_dynsym(bytes: &mut [u8], name: &str, shndx: u16, value: u64) {
+    let u16_at = |b: &[u8], o: usize| u16::from_le_bytes(b[o..o + 2].try_into().unwrap()) as usize;
+    let u32_at = |b: &[u8], o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap()) as usize;
+    let u64_at = |b: &[u8], o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap()) as usize;
+    let (shoff, shnum) = (u64_at(bytes, 0x28), u16_at(bytes, 0x3c));
+    let section = |i: usize| shoff + i * 64;
+    let dynsym = (0..shnum).map(section).find(|&s| u32_at(bytes, s + 4) == 11).unwrap();
+    let strtab = section(u32_at(bytes, dynsym + 0x28));
+    let (symbols, size, strings) =
+        (u64_at(bytes, dynsym + 0x18), u64_at(bytes, dynsym + 0x20), u64_at(bytes, strtab + 0x18));
+    for entry in (symbols..symbols + size).step_by(24) {
+        let start = strings + u32_at(bytes, entry);
+        let end = start + bytes[start..].iter().position(|&b| b == 0).unwrap();
+        if &bytes[start..end] == name.as_bytes() {
+            bytes[entry + 6..entry + 8].copy_from_slice(&shndx.to_le_bytes());
+            bytes[entry + 8..entry + 16].copy_from_slice(&value.to_le_bytes());
+            return;
+        }
+    }
+    panic!("no {name} in .dynsym");
+}
+
+/// Severity: accepts-invalid (low).
+///
+/// GNU ld 2.42 and 2.44 refuse a shared library without section headers
+/// (`llvm-objcopy --strip-sections`, `strip --strip-section-headers`):
+/// "lib.so: error adding symbols: file in wrong format". bald's GNU
+/// personality reads it as a library with no symbols and no DT_SONAME, links
+/// and records `DT_NEEDED` for its path. (LLD 23 also reads no symbols from it
+/// and links, which bald's ld.lld personality matches.)
+///
+/// Repro: `ld -shared l.o -o libl.so; llvm-objcopy --strip-sections libl.so
+/// ns.so; ld e.o ns.so` (rc 1 in GNU ld, rc 0 in bald as `ld`).
+///
+/// Offending code: `crates/bald-dynamic/src/lib.rs`
+/// `SharedObject::parse_with_policy` (e_shnum 0 gives an empty section list,
+/// so no `.dynsym`/`.dynamic` is read and nothing is refused).
+#[test]
+fn gnu_refuses_a_shared_library_without_section_headers() {
+    let Some(dir) = scratch("noshdr") else { return };
+    if !have("llvm-objcopy") {
+        eprintln!("skipping: llvm-objcopy missing");
+        return;
+    }
+    assemble(&dir, "l", ".globl fa\n.type fa,@function\nfa: ret\n");
+    assemble(&dir, "e", ".globl _start\n_start: ret\n");
+    linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
+    let out =
+        Command::new("llvm-objcopy").current_dir(&dir).args(["--strip-sections", "libl.so", "ns.so"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = link(&dir, "ld", &["e.o", "ns.so", "-o", "e.out"]);
+    assert!(
+        !out.status.success(),
+        "GNU ld refuses a shared library without section headers (file in wrong format); bald linked, DT_NEEDED {:?}",
+        needed(&dir.join("e.out"))
+    );
+}
+
+/// Severity: wrong-output (run-time: the loader copies from the absolute
+/// address and the program faults).
+///
+/// GNU ld 2.42/2.44 give an executable's non-PIC reference to a shared
+/// library's absolute (`SHN_ABS`) object space in `.bss` but no
+/// `R_X86_64_COPY` (`_bfd_elf_adjust_dynamic_copy` / the x86 back end emit
+/// the COPY only for a definition in an allocated section): the program runs.
+/// bald's GNU personality emits `R_X86_64_COPY absv`, and glibc's loader
+/// copies 8 bytes from address 0x1234: SIGSEGV before `main`. (LLD 23 also
+/// writes the COPY; bald's ld.lld personality matches it.)
+///
+/// Repro: library `.globl absv; .set absv,0x1234; .type absv,@object;
+/// .size absv,8`; executable `mov absv(%rip),%rax`; `ld c.o libl.so`.
+///
+/// Offending code: `crates/bald-layout-dyn-copies/src/lib.rs` `allocate`
+/// (`copy.duplicate`, the no-record decision, ignores `SHN_ABS` sources).
+#[test]
+fn gnu_absolute_library_object_gets_no_copy_relocation() {
+    let Some(dir) = scratch("abscopy") else { return };
+    assemble(&dir, "l", ".globl absv\n.set absv, 0x1234\n.type absv,@object\n.size absv, 8\n");
+    assemble(&dir, "c", ".globl _start\n_start: mov absv(%rip),%rax\n ret\n");
+    linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
+    linked(&dir, "ld", &["c.o", "libl.so", "-o", "c.out"]);
+    let relocations = readelf(&dir.join("c.out"), &["-r"]);
+    assert!(
+        !relocations.contains("R_X86_64_COPY"),
+        "GNU ld writes no COPY for a library's SHN_ABS object (the loader would read address 0x1234):\n{relocations}"
+    );
+}
+
+/// Severity: wrong-output (symbol binding / DT_NEEDED).
+///
+/// LLD 23's `--undefined-glob` only extracts lazy archive members
+/// (`handleUndefined`); a matching name the object file already references
+/// weakly stays a weak reference to the shared definition, so `.dynsym` has
+/// `fb` WEAK and, under `--as-needed`, the library (needed only by that weak
+/// reference) gets no `DT_NEEDED`. bald's ld.lld personality treats the glob
+/// as a strong `-u`: `fb` becomes GLOBAL and `libb.so` is needed, so the
+/// program no longer starts without the library. (With no other reference
+/// LLD imports the matched symbol GLOBAL and keeps the library, which bald
+/// matches since A34-LTO-02.)
+///
+/// Repro: `.weak fb` in `c.o` (no use); `ld.lld c.o --undefined-glob='f*'
+/// --as-needed libb.so`.
+///
+/// Offending code: ld.lld-mode `--undefined-glob` handling
+/// (`crates/bald-dso-selection-policy` `force_glob_providers`, A34-LTO-02's
+/// repair).
+#[test]
+fn lld_undefined_glob_keeps_a_weak_reference_to_a_shared_symbol_weak() {
+    let Some(dir) = scratch("uglob") else { return };
+    assemble(&dir, "b", ".globl fb\n.type fb,@function\nfb: ret\n");
+    assemble(&dir, "c", ".globl _start\n_start: ret\n.weak fb\n");
+    linked(&dir, "ld.lld", &["-shared", "-soname", "libb.so", "b.o", "-o", "libb.so"]);
+    linked(&dir, "ld.lld", &["c.o", "--undefined-glob=f*", "--as-needed", "libb.so", "-o", "c.out"]);
+    let image = dir.join("c.out");
+    assert_eq!(needed(&image), Vec::<String>::new(), "LLD 23 drops the --as-needed library (weak reference only)");
+    let binding = dynsym(&image, "fb").map(|(_, binding, _)| binding);
+    assert_eq!(binding.as_deref(), Some("WEAK"), "LLD 23 keeps fb a weak reference");
+}
+
+/// Severity: rejection.
+///
+/// GNU ld 2.42/2.44 x86-64 link a non-PIE executable's `lea pf(%rip)`
+/// (`R_X86_64_PC32`) to a shared library's protected function through its
+/// PLT entry: a PC32 reference does not set `pointer_equality_needed`, so
+/// the function gets no canonical PLT address (its `.dynsym` value stays 0,
+/// also for ordinary functions). bald's GNU personality treats the PC32 as
+/// address-taking and refuses "cannot preempt symbol `pf'". (In a PIE GNU ld
+/// refuses too, and LLD 23 refuses in both, which bald matches.)
+///
+/// Repro: library `.globl pf; .protected pf; .type pf,@function`;
+/// executable `lea pf(%rip),%rax`; `ld c.o libl.so`.
+///
+/// Offending code: GNU-mode x86-64 canonical-PLT decision for PC32
+/// references to library functions (`bald-reloc-scan-loop` /
+/// `bald-layout-dyn-common` protected-function check).
+#[test]
+fn gnu_non_pie_pc32_reference_to_a_protected_library_function_links() {
+    let Some(dir) = scratch("protpc32") else { return };
+    assemble(&dir, "l", ".globl pf\n.protected pf\n.type pf,@function\npf: ret\n");
+    assemble(&dir, "c", ".globl _start\n_start: lea pf(%rip),%rax\n ret\n");
+    linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
+    linked(&dir, "ld", &["c.o", "libl.so", "-o", "c.out"]);
+}
+
+/// Severity: wrong-output (run-time: the variable starts with bytes of the
+/// library's ELF header).
+///
+/// GNU ld 2.42/2.44 read a shared library's `SHN_COMMON` `.dynsym` entry as
+/// a common symbol (`st_value` is its alignment): the executable allocates
+/// the variable in its own `.bss`, exports it, and writes no `R_X86_64_COPY`.
+/// bald's GNU personality takes it for a definition at address `st_value`
+/// and copy-relocates from there: with alignment 16 the program reads
+/// `0x1003e0003` (the library's `e_type`/`e_machine`/`e_version`) instead of
+/// 0. (LLD 23 also copies, which bald's ld.lld personality matches.)
+///
+/// Repro: a library defining `dat` whose `.dynsym` entry is patched to
+/// `st_shndx = SHN_COMMON, st_value = 16`; executable `mov dat(%rip),%rax`;
+/// `ld c.o libc.so`.
+///
+/// Offending code: `crates/bald-dynamic/src/lib.rs` (DSO definitions keep
+/// `st_shndx` only for copy alignment; GNU mode has no shared-COMMON
+/// resolution), copy selection in `crates/bald-layout-dyn-copies`.
+#[test]
+fn gnu_shared_library_common_symbol_is_allocated_not_copied() {
+    let Some(dir) = scratch("dsocommon") else { return };
+    assemble(&dir, "l", ".data\n.globl dat\n.type dat,@object\n.size dat,8\ndat: .quad 0\n");
+    assemble(&dir, "c", ".globl _start\n_start: mov dat(%rip),%rax\n ret\n");
+    linked(&dir, "ld", &["-shared", "-soname", "libc.so", "l.o", "-o", "libl.so"]);
+    let mut bytes = std::fs::read(dir.join("libl.so")).unwrap();
+    patch_dynsym(&mut bytes, "dat", 0xfff2, 16);
+    std::fs::write(dir.join("libc.so"), bytes).unwrap();
+    linked(&dir, "ld", &["c.o", "libc.so", "-o", "c.out"]);
+    let image = dir.join("c.out");
+    let relocations = readelf(&image, &["-r"]);
+    assert!(
+        !relocations.contains("R_X86_64_COPY"),
+        "GNU ld allocates a library's SHN_COMMON symbol instead of copying from its alignment:\n{relocations}"
+    );
+    let ndx = dynsym(&image, "dat").map(|(_, _, ndx)| ndx);
+    assert!(ndx.as_ref().is_some_and(|ndx| ndx != "UND"), "GNU ld defines dat in the executable: {ndx:?}");
+}

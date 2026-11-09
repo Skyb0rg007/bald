@@ -406,9 +406,10 @@ impl<'link> SharedObject<'link> {
                     if versym.is_some_and(|versions| versions.len() != count) {
                         return Err(msg(format!("{name}: versym count does not match dynsym")));
                     }
-                    if shdr.sh_info as usize > count {
+                    // LLD also refuses 0: the null entry is always local.
+                    if shdr.sh_info as usize > count || lld && shdr.sh_info == 0 {
                         let first_global = shdr.sh_info;
-                        return Err(msg(format!("{name}: dynsym sh_info {first_global} exceeds its {count} symbols")));
+                        return Err(msg(format!("{name}: invalid dynsym sh_info {first_global} for {count} symbols")));
                     }
                     let syms: &[Sym] = cast_slice(data, shdr.sh_offset, count, "dynsym")
                         .with_context(|| format!("{name}: bad dynsym"))?;
@@ -431,6 +432,10 @@ impl<'link> SharedObject<'link> {
                         // SPARC application-register reservations are ABI metadata,
                         // even though their symbols have SHN_UNDEF.
                         if ehdr.e_machine == bald_elf_types::EM_SPARCV9 && sym.sym_type() == 13 {
+                            continue;
+                        }
+                        // GNU ld and LLD read a library's symbols from sh_info on.
+                        if i < shdr.sh_info as usize {
                             continue;
                         }
                         if sym.binding() == STB_LOCAL {
