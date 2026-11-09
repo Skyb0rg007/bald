@@ -17,7 +17,7 @@ pub fn mark(dsos: &[SharedObject<'_>], resolution: &Resolution<'_>, flags: &mut 
     for (global, flag) in resolution.globals.iter().zip(flags) {
         if let Definition::Dynamic { source, sym_type: STT_OBJECT, .. } = global.def
             && let Some(dso) = source.dso().and_then(|id| dsos.get(id.index()))
-            && dso.definition(global.name).is_some_and(|symbol| symbol.protected)
+            && dso.definition(global.name).is_some_and(|symbol| dso.protected_storage(**symbol))
         {
             *flag |= GF_DYNAMIC | GF_RELAXABLE;
         }
@@ -29,7 +29,7 @@ pub fn needed(dsos: &[SharedObject<'_>], resolution: &Resolution<'_>) -> bool {
         && resolution.globals.iter().any(|global| {
             matches!(global.def, Definition::Dynamic { source, sym_type: STT_OBJECT, .. }
             if source.dso().and_then(|id| dsos.get(id.index()))
-                .and_then(|dso| dso.definition(global.name)).is_some_and(|symbol| symbol.protected))
+                .is_some_and(|dso| dso.definition(global.name).is_some_and(|symbol| dso.protected_storage(**symbol))))
         })
 }
 

@@ -378,8 +378,7 @@ pub fn record_attributes(
             && source
                 .dso()
                 .and_then(|id| dsos.get(id.index()))
-                .and_then(|dso| dso.definition(global.name))
-                .is_some_and(|symbol| symbol.protected)
+                .is_some_and(|dso| dso.definition(global.name).is_some_and(|symbol| dso.protected_storage(**symbol)))
         {
             // DYNAMIC+RELAXABLE marks an imported object that cannot be copied.
             *flag |= GF_RELAXABLE;

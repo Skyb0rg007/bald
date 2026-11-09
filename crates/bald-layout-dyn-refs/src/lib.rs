@@ -245,9 +245,16 @@ fn version_conflicts(
             versions.entry(&name[..end]).or_default().insert(name);
         }
     }
+    let line_names: FxHashSet<&[u8]> =
+        dsos.iter().filter(|dso| !dso.indirect).flat_map(|dso| [dso.soname.as_slice(), dso.name.as_bytes()]).collect();
+    let missing: FxHashSet<_> = kept.missing.iter().map(|&(name, _)| name).collect();
+    let mut seen = FxHashSet::default();
     let mut warnings = Vec::new();
     for library in libraries {
         for &name in &library.needed {
+            if line_names.contains(name) || missing.contains(name) || !seen.insert(name) {
+                continue;
+            }
             if let Some(end) = family(name)
                 && let Some(others) = versions.get(&name[..end])
             {

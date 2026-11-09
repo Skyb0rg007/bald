@@ -392,16 +392,19 @@ fn protected_dso<'d, 'link>(
     policy: ImportPolicy<'_>,
 ) -> Option<&'d bald_dynamic::SharedObject<'link>> {
     dso_def(dsos, resolution, effective, global_index)
-        .filter(|(_, symbol)| {
-            symbol.protected
+        .filter(|(dso, symbol)| {
+            (symbol.protected || !policy.lld && dso.protected_storage(**symbol))
                 && (policy.lld
                     || policy
                         .retained_dsos
                         .iter()
                         .rev()
-                        .filter_map(|dso| dsos[dso.index()].defs.get(resolution.globals[global_index.index()].name))
-                        .find(|s| s.version.is_some())
-                        .is_none_or(|s| s.protected))
+                        .filter_map(|id| {
+                            let dso = &dsos[id.index()];
+                            Some((dso, *dso.defs.get(resolution.globals[global_index.index()].name)?))
+                        })
+                        .find(|(_, symbol)| symbol.version.is_some())
+                        .is_none_or(|(dso, symbol)| dso.protected_storage(*symbol)))
         })
         .map(|(dso, _)| dso)
 }

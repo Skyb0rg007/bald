@@ -153,9 +153,9 @@ fn apply(
         shared && resolution.globals.iter().any(|global| global.tls & bald_resolve_types::TLS_REFERENCE != 0);
     let diagnostic_replay = shared && warning.is_some() && {
         let last = file_positions.iter().copied().map(|at| position(at, arrivals)).max().unwrap_or(0);
-        dsos.iter().enumerate().any(|(index, dso)| {
-            !dso.as_needed && position(dso_positions.get(index).copied().unwrap_or(usize::MAX), arrivals) < last
-        })
+        dsos.iter()
+            .enumerate()
+            .any(|(index, _)| position(dso_positions.get(index).copied().unwrap_or(usize::MAX), arrivals) < last)
     };
     if shared && !native_tls && !diagnostic_replay && !libraries.iter().any(|library| library.has_tls_definitions) {
         return Ok(());
@@ -457,7 +457,8 @@ fn apply(
                             continue;
                         }
                         if let Some(warning) = warning
-                            && !libraries[provider].as_needed
+                            && rank == RANK_STRONG
+                            && !symbol.weak
                             && conflict(kind, symbol.sym_type)
                         {
                             warning(&format!(

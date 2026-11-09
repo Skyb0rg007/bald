@@ -101,19 +101,13 @@ pub struct SharedObject<'link> {
     pub has_version_definitions: bool,
     pub name: String,
     pub soname: Vec<u8>,
-    /// Plain and versioned names share one link-owned symbol record.
     pub defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>,
-    /// The undefined dynsym names this library needs someone to define: a
-    /// weak reference is allowed to stay unbound, a strong one is what
-    /// `--no-allow-shlib-undefined` reports. Each with the version it asks
-    /// for (`.gnu.version_r`), if any, and the library that version names.
+    /// Strong undefined dynsym names, with any requested version and provider.
     pub strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)>,
     /// Undefined names resolved by the GNU DT_NEEDED closure during extraction.
     pub extraction_resolved: rustc_hash::FxHashSet<&'link [u8]>,
-    /// This library's own DT_NEEDED entries and DT_RUNPATH (else DT_RPATH)
-    /// directories, used to follow its dependency chain.
+    /// DT_NEEDED entries; runpath below uses DT_RUNPATH, else DT_RPATH.
     pub needed: Vec<&'link [u8]>,
-    /// DT_AUDIT lists inherited as dependency audits by consumers.
     pub audit: Vec<&'link [u8]>,
     pub runpath: Vec<&'link [u8]>,
     /// Dynamic references: strong/weak undefined symbols and DT_NEEDED
@@ -125,18 +119,15 @@ pub struct SharedObject<'link> {
     pub indirect: bool,
     /// Archive member, with its -static mode; None for an ordinary DSO input.
     pub archive_mode: Option<bool>,
-    /// Read under `--copy-dt-needed-entries`: the libraries it needs join
-    /// the link, binding its references as GNU ld's do.
+    /// Dependencies join the link under `--copy-dt-needed-entries`.
     pub copy_needed: bool,
     /// Loaded as an explicit --copy-dt-needed-entries dependency.
     pub copied_dependency: bool,
-    /// Defines GLIBC_ABI_DT_RELR: RELR outputs must depend on this version.
-    /// Store one bit here to keep the hot DSO record compact.
+    /// Defines GLIBC_ABI_DT_RELR, required by RELR outputs.
     pub provides_relr_ver: bool,
     /// DF_1_PIE distinguishes an executable from a shared-library input.
     pub is_pie: bool,
-    /// ELF machine used both to infer DSO-only output targets and to reject a
-    /// DSO from a different architecture than the regular inputs.
+    /// ELF machine for target inference and compatibility checks.
     pub e_machine: u16,
     /// Widened from ELFCLASS32: tells a riscv32 DSO from a riscv64 one.
     pub elf32: bool,
@@ -147,13 +138,42 @@ pub struct SharedObject<'link> {
     /// Processor-specific ELF flags used when a DSO selects the target and to
     /// enforce RISC-V ABI compatibility across every input kind.
     pub e_flags: u32,
-    /// An AArch64 library's GNU_PROPERTY_AARCH64_FEATURE_1_AND bits, which
-    /// `-z gcs-report-dynamic` checks; zero for other machines. Fits in the
-    /// padding after `e_flags`.
+    /// GNU_PROPERTY_AARCH64_FEATURE_1_AND for `-z gcs-report-dynamic`, else zero.
     pub aarch64_features: u32,
+    protected_storage: std::sync::OnceLock<FxHashMap<(u16, u64), &'link DsoSym<'link>>>,
 }
 
 impl<'link> SharedObject<'link> {
+    /// GNU treats a weak object's strong protected alias as protected storage.
+    pub fn protected_storage(&self, symbol: DsoSym<'_>) -> bool {
+        if symbol.protected {
+            return true;
+        }
+        if !symbol.weak || symbol.sym_type != bald_elf_types::STT_OBJECT {
+            return false;
+        }
+        let aliases = self.protected_storage.get_or_init(|| {
+            let mut aliases: FxHashMap<_, _> = self
+                .defs
+                .values()
+                .filter(|s| !s.weak && s.protected && s.sym_type == bald_elf_types::STT_OBJECT)
+                .map(|s| ((s.shndx, s.value), *s))
+                .collect();
+            if aliases.is_empty() {
+                return aliases;
+            }
+            for &strong in self.defs.values().filter(|s| !s.weak && s.sym_type == bald_elf_types::STT_OBJECT) {
+                if let Some(previous) = aliases.get_mut(&(strong.shndx, strong.value))
+                    && (strong.size, self.definition_index(strong)) >= (previous.size, self.definition_index(previous))
+                {
+                    *previous = strong;
+                }
+            }
+            aliases
+        });
+        aliases.get(&(symbol.shndx, symbol.value)).is_some_and(|alias| alias.protected)
+    }
+
     /// A copy with `defs` in place of this library's definitions, sparing
     /// the clone of a large table that is about to be filtered.
     pub fn with_defs(&self, defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>) -> Self {
@@ -186,6 +206,7 @@ impl<'link> SharedObject<'link> {
             sections,
             e_flags,
             aarch64_features,
+            protected_storage: _,
             defs: _,
         } = self;
         Self {
@@ -218,6 +239,7 @@ impl<'link> SharedObject<'link> {
             sections: *sections,
             e_flags: *e_flags,
             aarch64_features: *aarch64_features,
+            protected_storage: Default::default(),
         }
     }
 }
@@ -676,6 +698,7 @@ impl<'link> SharedObject<'link> {
             big_endian: ehdr.e_ident[bald_elf_types::EI_TRANSCODED_MSB] == bald_elf_types::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             aarch64_features: aarch64_features(data, sections, ehdr),
+            protected_storage: Default::default(),
             sections: warnings::sections(storage, data, sections, ehdr, lld, common_definition)?,
             defs,
             extraction_resolved: Default::default(),
