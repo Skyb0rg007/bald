@@ -426,22 +426,27 @@ fn emit_relocs_lists_linker_symbols_first() {
 /// by wasm2wat, browser devtools and memory profilers) differ. Found in a
 /// small `-pie` main module and a side module whose initialized data are
 /// string literals and whose globals are zero-initialized.
+/// A shared module imports memory: without bulk-memory, its BSS must be
+/// stored too, so that case combines `.rodata` and `.bss` under `.data`.
 #[test]
 fn pic_single_data_segment_keeps_its_name() {
     let Some(temp) = setup() else { return };
     let dir = temp.path();
-    let object = compile(
-        dir,
-        "pic",
-        "int count;\n\
-         __attribute__((visibility(\"default\"))) const char *greet(int i) { count++; return i ? \"hello\" : \"world\"; }\n",
-        &["-O1", "-fPIC"],
-    );
-    for args in [&["-pie", "--no-entry", "--export=greet"][..], &["--shared"][..]] {
-        let (reference, bald) = link_both(dir, args, std::slice::from_ref(&object));
-        let expected = data_segment_names(&reference);
-        assert_eq!(expected, [".rodata"], "{args:?}");
-        assert_eq!(data_segment_names(&bald), expected, "{args:?}");
+    for bulk_memory in [false, true] {
+        let object = compile(
+            dir,
+            "pic",
+            "int count;\n\
+             __attribute__((visibility(\"default\"))) const char *greet(int i) { count++; return i ? \"hello\" : \"world\"; }\n",
+            &["-O1", "-fPIC", if bulk_memory { "-mbulk-memory" } else { "-mno-bulk-memory" }],
+        );
+        for args in [&["-pie", "--no-entry", "--export=greet"][..], &["--shared"][..]] {
+            let (reference, bald) = link_both(dir, args, std::slice::from_ref(&object));
+            let expected = data_segment_names(&reference);
+            let name = if !bulk_memory && args == ["--shared"] { ".data" } else { ".rodata" };
+            assert_eq!(expected, [name], "{args:?}, bulk-memory={bulk_memory}");
+            assert_eq!(data_segment_names(&bald), expected, "{args:?}, bulk-memory={bulk_memory}");
+        }
     }
 }
 
