@@ -197,3 +197,108 @@ fn lld_warns_about_a_duplicate_ordered_symbol() {
     std::fs::write(dir.join("o.txt"), "_start\n_start\n").unwrap();
     assert_fails(&dir, "ld.lld", &["n.o", "--symbol-ordering-file=o.txt", "--fatal-warnings", "-o", "out"]);
 }
+
+fn object_with_section_type(dir: &Path, flags: &str, sh_type: &str) {
+    assemble(dir, "v", &format!("{START_STACK}.section .foo,\"{flags}\",@{sh_type}\n.quad 1\n"));
+}
+
+/// Severity: acceptance (ld.lld mode).
+/// Reference: LLD 23 refuses an input section whose type is a generic
+/// (below SHT_LOOS) type it does not handle, alloc or not: "v.o:(.foo):
+/// unknown section type 0x20" (also 0x5 SHT_HASH, 0x6 SHT_DYNAMIC, 0x13,
+/// 0x1000, 0x5fffffff), in final links and `-r`, unless
+/// `--no-warn-mismatch`. bald as ld.lld only checks allocated
+/// SHT_LOUSER..SHT_HIUSER types and links these.
+/// Repro: `printf '.globl _start\n_start: ret\n.section .foo,"",@0x20\n.quad 1\n' | llvm-mc -filetype=obj -triple x86_64 -o v.o;
+/// ld.lld v.o -o x` → LLD 23 rc 1; bald rc 0.
+/// Offending code: `crates/bald-elf-section-contracts/src/lib.rs` `validate_lld` (only `sh_type >= 0x8000_0000 && SHF_ALLOC`).
+#[test]
+fn lld_refuses_an_unknown_generic_section_type() {
+    let dir = scratch("lld-unknown-generic-type");
+    object_with_section_type(&dir, "", "0x20");
+    assert_fails(&dir, "ld.lld", &["v.o", "-o", "out"]);
+    object_with_section_type(&dir, "a", "0x1000");
+    assert_fails(&dir, "ld.lld", &["v.o", "-o", "out"]);
+}
+
+/// Severity: rejection (ld.lld mode).
+/// Reference: LLD 23's `--no-warn-mismatch` ("Suppress errors for certain
+/// unknown section types") lets an allocated SHT_LOUSER-range input link:
+/// `ld.lld v.o --no-warn-mismatch` → rc 0. bald as ld.lld still fails
+/// "unknown section type 0x80000123".
+/// Repro: `.section .foo,"a",@0x80000123` object; `ld.lld v.o --no-warn-mismatch -o x` → LLD rc 0; bald rc 1.
+/// Offending code: `crates/bald-elf-section-contracts/src/lib.rs` `validate_lld` (no `--no-warn-mismatch` input).
+#[test]
+fn lld_no_warn_mismatch_accepts_an_unknown_user_section_type() {
+    let dir = scratch("lld-no-warn-mismatch");
+    object_with_section_type(&dir, "a", "0x80000123");
+    assert_links(&dir, "ld.lld", &["v.o", "--no-warn-mismatch", "-o", "out"]);
+}
+
+/// Severity: acceptance (GNU mode), low.
+/// Reference: GNU ld 2.42 does not take an x86-64 object holding a section
+/// of a type BFD does not know outside the OS range (generic 0x20, 0x1000,
+/// processor 0x70000123, user 0x80000123) as an elf64-x86-64 input: "unknown
+/// architecture of input file `v.o' is incompatible with i386:x86-64
+/// output", rc 1, unless `--no-warn-mismatch` (then it links). bald links
+/// it silently.
+/// Repro: `.section .foo,"a",@0x1000` object; `ld v.o -o x` → GNU rc 1; bald rc 0.
+/// Offending code: ELF input parsing accepts any `sh_type`
+/// (`bald-elf-section-contracts` checks only the LLD personality).
+#[test]
+fn gnu_refuses_an_unknown_section_type_without_no_warn_mismatch() {
+    let dir = scratch("gnu-unknown-type");
+    object_with_section_type(&dir, "a", "0x1000");
+    assert_fails(&dir, "ld", &["v.o", "-o", "out"]);
+}
+
+/// Severity: rejection (ld.lld mode).
+/// Reference: LLD 23 reports an undefined non-default-visibility symbol
+/// ("undefined hidden symbol: foo", "undefined protected symbol: foo") with
+/// `errorOrWarn`, so `--noinhibit-exec` makes it a warning and writes the
+/// output (rc 0), in executables and `-shared` alike. (GNU ld 2.42 still
+/// fails "hidden symbol `foo' isn't defined" under `--noinhibit-exec`; GNU
+/// mode is right.) bald as ld.lld fails "hidden symbol `foo` isn't
+/// defined" and writes nothing.
+/// Repro: `printf '.globl _start\n_start: call foo\n.hidden foo\n' | as -o he.o; ld.lld he.o --noinhibit-exec -o x`
+/// → LLD 23 rc 0 with a warning; bald rc 1.
+/// Offending code: `crates/bald-resolve-run/src/lib.rs` `diagnose_undefined` (the `visibility != 0` branch
+/// pushes to `errors` whatever `undef_action` is; `ReportOnly` should report it as the plain undefined case does).
+#[test]
+fn lld_noinhibit_exec_writes_the_output_through_an_undefined_hidden_symbol() {
+    let dir = scratch("lld-noinhibit-hidden");
+    assemble(&dir, "he", ".globl _start\n_start: call foo\n.hidden foo\n");
+    assert_links(&dir, "ld.lld", &["he.o", "--noinhibit-exec", "-o", "out"]);
+}
+
+/// Severity: rejection (ld.lld mode); same line as
+/// `lld_no_warn_mismatch_accepts_an_unknown_user_section_type`.
+/// Reference: LLD 23 reports "unknown section type" with `errorOrWarn`, so
+/// `--noinhibit-exec` makes it a warning and writes the output (rc 0).
+/// bald as ld.lld fails it.
+#[test]
+fn lld_noinhibit_exec_writes_the_output_through_an_unknown_section_type() {
+    let dir = scratch("lld-noinhibit-unknown-type");
+    object_with_section_type(&dir, "a", "0x80000123");
+    assert_links(&dir, "ld.lld", &["v.o", "--noinhibit-exec", "-o", "out"]);
+}
+
+/// Severity: rejection (ld.lld mode).
+/// Reference: LLD 23 reports "TLS attribute mismatch: x" (a COMMON `x` in
+/// c.o and a `.tbss` definition in tl.o) with `errorOrWarn`; under
+/// `--noinhibit-exec` it is a warning and the output is written (rc 0).
+/// (GNU ld 2.42 fails it even with `--noinhibit-exec`; GNU mode is right.)
+/// bald as ld.lld fails "x: TLS definition in tl.o section .tbss mismatches
+/// non-TLS definition in c.o".
+/// Repro: `printf '.comm x,8,8\n' | as -o c.o; printf '.section .tbss,"awT",@nobits\n.globl x\nx: .zero 8\n' | as -o tl.o;
+/// ld.lld s.o c.o tl.o --noinhibit-exec -o y` → LLD rc 0; bald rc 1.
+/// Offending code: `crates/bald-resolve-tls/src/lib.rs` (mismatch pushed to `errors`) and
+/// `crates/bald-resolve-run/src/lib.rs` `resolve_finish` (`noinhibit_exec` downgrades only duplicate-symbol errors).
+#[test]
+fn lld_noinhibit_exec_writes_the_output_through_a_tls_attribute_mismatch() {
+    let dir = scratch("lld-noinhibit-tls");
+    assemble(&dir, "s", START_STACK);
+    assemble(&dir, "c", ".comm x,8,8\n");
+    assemble(&dir, "tl", ".section .tbss,\"awT\",@nobits\n.globl x\nx: .zero 8\n");
+    assert_links(&dir, "ld.lld", &["s.o", "c.o", "tl.o", "--noinhibit-exec", "-o", "out"]);
+}
