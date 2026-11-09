@@ -172,8 +172,8 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
         if name_field.starts_with(b"/ ") || name_field.starts_with(b"/SYM64/") {
             if context.storage().lld_input_validation() {
                 let body = member_body(data, body_start, size, archive_name)?;
-                if let Some(names) = insertion::gnu(body, name_field.starts_with(b"/SYM64/")) {
-                    context.storage().note_archive_symbols(archive_name, names);
+                if let Some((names, run)) = insertion::gnu(body, name_field.starts_with(b"/SYM64/")) {
+                    context.storage().note_archive_index(archive_name, &names, run);
                 }
             }
             pos = next_inline_member(data, body_start, size, archive_name)?;
