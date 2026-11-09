@@ -761,16 +761,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
                 for site in run {
                     let rela = &relas.at(site.relocation().index());
                     let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
-                    if relr_site::<TAGGED>(
-                        fi,
-                        files,
-                        resolution,
-                        layout,
-                        tags,
-                        (rela.sym(), rela.rtype(), rela.r_addend),
-                        align,
-                        offset,
-                    ) {
+                    if relr_site::<TAGGED>(fi, files, resolution, layout, tags, rela, align, offset) {
                         addrs.push(base + legacy.as_ref().map_or(offset, |array| array.offset(offset)));
                     }
                 }
@@ -790,11 +781,12 @@ fn relr_site<const TAGGED: bool>(
     resolution: &Resolution,
     layout: RelrLayout<'_, '_>,
     tags: &bald_aarch64_memtag::relocations::Tags,
-    (sym, rtype, addend): (u32, u32, i64),
+    rela: &bald_elf_abi::Rela,
     align: u64,
     offset: u64,
 ) -> bool {
-    let target = InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(sym));
+    let (rtype, target) =
+        (rela.rtype(), InputSymbolId::new(FileId::from_usize_unchecked(fi), SymbolId::from_u32(rela.sym())));
     (!TAGGED || tags.size(files, resolution, target).is_none())
         && relr_word_site(layout.arch, rtype)
         && relr_packable(align, offset, layout.word)
@@ -804,7 +796,7 @@ fn relr_site<const TAGGED: bool>(
             (layout.global_flags, Some(&layout.synthetic.iplt)),
             target,
             layout.arch,
-            (rtype, addend),
+            (rtype, rela.r_addend),
         )
 }
 // A direct scan for objects with few relocation sites per input section.
@@ -833,16 +825,7 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: 
         } else {
             rela.r_offset
         };
-        if relr_site::<TAGGED>(
-            fi,
-            files,
-            resolution,
-            layout,
-            tags,
-            (rela.sym(), rela.rtype(), rela.r_addend),
-            align,
-            offset,
-        ) {
+        if relr_site::<TAGGED>(fi, files, resolution, layout, tags, rela, align, offset) {
             let offset = if matches!(output.name.as_ref(), b".init_array" | b".fini_array") {
                 bald_layout_placement::legacy::offset(obj, shndx, &output.name, offset)?
             } else {

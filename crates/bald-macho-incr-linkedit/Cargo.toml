@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
 bald-macho-write-inputs = { path = "../bald-macho-write-inputs" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }

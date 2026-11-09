@@ -96,21 +96,7 @@ fn read_string(file: &File, at: u64, limit: u64) -> Option<Vec<u8>> {
 }
 
 fn decode_uleb(bytes: &[u8], at: &mut usize) -> Option<u64> {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = *bytes.get(*at)?;
-        *at += 1;
-        let payload = u64::from(byte & 0x7f);
-        if shift > 63 || (shift == 63 && payload > 1) {
-            return None;
-        }
-        value |= payload << shift;
-        if byte & 0x80 == 0 {
-            return Some(value);
-        }
-        shift += 7;
-    }
+    bald_binary_read::leb128::read_uleb128(bytes, at).ok()
 }
 
 #[expect(clippy::too_many_arguments)]

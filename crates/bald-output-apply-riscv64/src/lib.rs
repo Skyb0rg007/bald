@@ -217,6 +217,10 @@ pub fn apply_section<'link, const BE: bool>(
         }
         Ok(value)
     };
+    // Conditional branches take S + A; ld.lld also routes them through a PLT.
+    let branch_target = |idx: u32, addend: i64| -> Result<i64> {
+        Ok(if layout.lld { call_target(idx, addend)? } else { sym_val(idx, addend)? }.wrapping_add(addend))
+    };
     let jump_target = |idx: u32, addend: i64, kind: u32| -> Result<i64> {
         if !layout.lld
             && (layout.pie || layout.shared)
@@ -619,17 +623,7 @@ pub fn apply_section<'link, const BE: bool>(
                 }
             }
             R_RISCV_BRANCH => {
-                let v = relative_branch(
-                    rela.sym(),
-                    rela.r_addend,
-                    if !layout.lld {
-                        sym_val(rela.sym(), rela.r_addend)?
-                    } else {
-                        call_target(rela.sym(), rela.r_addend)?
-                    }
-                    .wrapping_add(rela.r_addend),
-                    p,
-                )?;
+                let v = relative_branch(rela.sym(), rela.r_addend, branch_target(rela.sym(), rela.r_addend)?, p)?;
                 if !fits_branch(v, 12) {
                     return Err(err("branch out of ±4KB range or not 2-byte aligned"));
                 }
@@ -648,17 +642,7 @@ pub fn apply_section<'link, const BE: bool>(
                 write32(dst, off, set_jal(read32(dst, off), v));
             }
             R_RISCV_RVC_BRANCH => {
-                let v = relative_branch(
-                    rela.sym(),
-                    rela.r_addend,
-                    if !layout.lld {
-                        sym_val(rela.sym(), rela.r_addend)?
-                    } else {
-                        call_target(rela.sym(), rela.r_addend)?
-                    }
-                    .wrapping_add(rela.r_addend),
-                    p,
-                )?;
+                let v = relative_branch(rela.sym(), rela.r_addend, branch_target(rela.sym(), rela.r_addend)?, p)?;
                 if !fits_branch(v, 8) {
                     return Err(err("compressed branch out of range or not 2-byte aligned"));
                 }

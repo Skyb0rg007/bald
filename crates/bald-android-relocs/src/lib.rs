@@ -17,22 +17,12 @@ pub fn bound(count: u64) -> u64 {
 }
 
 fn read_sleb(bytes: &[u8], cursor: &mut usize) -> Result<i64> {
-    let mut value = 0u64;
-    for shift in (0..70).step_by(7) {
-        let byte = *bytes.get(*cursor).context("truncated APS2 relocation table")?;
-        *cursor += 1;
-        if shift == 63 {
-            ensure!(byte == 0 || byte == 0x7f, "overflowing APS2 integer");
+    bald_binary_read::leb128::read_sleb128(bytes, cursor).map_err(|error| match error {
+        bald_binary_read::leb128::Leb128Error::Truncated => anyhow::anyhow!("truncated APS2 relocation table"),
+        bald_binary_read::leb128::Leb128Error::Overflow | bald_binary_read::leb128::Leb128Error::TooLong => {
+            anyhow::anyhow!("overflowing APS2 integer")
         }
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            if byte & 0x40 != 0 && shift < 63 {
-                value |= u64::MAX << (shift + 7);
-            }
-            return Ok(value as i64);
-        }
-    }
-    anyhow::bail!("overflowing APS2 integer")
+    })
 }
 
 // Finalization only needs integer boundaries. Find the first clear continuation

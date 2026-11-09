@@ -39,22 +39,7 @@ pub struct Frames {
 }
 
 fn uleb(data: &[u8], at: &mut usize) -> Option<u64> {
-    let first = *data.get(*at)?;
-    *at += 1;
-    if first < 0x80 {
-        return Some(u64::from(first));
-    }
-    let mut value = u64::from(first & 0x7f);
-    let mut shift = 7;
-    loop {
-        let byte = *data.get(*at)?;
-        *at += 1;
-        value |= u64::from(byte & 0x7f).checked_shl(shift)?;
-        if byte & 0x80 == 0 {
-            return Some(value);
-        }
-        shift += 7;
-    }
+    bald_binary_read::leb128::read_uleb128(data, at).ok()
 }
 
 /// The size of a value of `encoding`, for fixed-width encodings.

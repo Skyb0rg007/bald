@@ -66,3 +66,20 @@ distinct bugs**, for **260 distinct bugs** across both rounds.
 Overlaps: A34-ELFREL-08 is the `-r` half of A34-DEBUG-03; A34-RAWFMT-04 =
 A34-ELFREL-05; A34-PEGNU-01 overlaps A34-PE-05. Round 3 adds **87 distinct
 bugs**, for **347 distinct bugs** across three rounds.
+
+## Round 4
+
+| Area | Ledger entries | Fixed | Notes |
+|---|---|---|---|
+| Regressions / partial repairs in recent fixes (FIXREGRESS) | 20 | 0 | 12 regressions (incl. a runtime segfault, a debug-assert panic); 8 are incomplete repairs of already-filed rules and are not counted again |
+| GNU-only option semantics (GNUOPTS) | 19 | 1 | `--section-ordering-file` can move `.init_array` so a constructor never runs |
+| lld-link option semantics (LLDLINKOPTS) | 17 | 2 | mostly byte/layout vs LLD 23; `.drectve /entry:` not kept as a root |
+| ld.lld-only option semantics (LLDOPTS) | 16 | 1 | NOBITS RELRO input makes the ELF headers writable; `.ltext` placement can overflow PC32 |
+| Mach-O `-r` and ld64 options (MACHOREL) | 4 | 1 | `-r` duplicated CFString relocations (fixed) |
+| Real-world programs (REALWORLD) | 0 | – | bald self-link, Rust, C++, Go cgo, LLVM static link, MinGW under wine: no divergences |
+| **Total ledger entries** | **76** | **5** | |
+
+Round 4 adds **68 distinct bugs**. A34-FIXREGRESS-15 showed that A34-PE-05
+was filed against MinGW binutils 2.41.90 and is contradicted by binutils
+2.44's `pep.sc`, so A34-PE-05 is withdrawn from the count. Running total:
+**414 distinct bugs** across four rounds.
