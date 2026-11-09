@@ -16,3 +16,6 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-output-rel-copy = { path = "../bald-output-rel-copy" }
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-elf-crel = { path = "../bald-elf-crel" }

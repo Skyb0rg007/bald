@@ -5,7 +5,7 @@ use bald_input_load::{InputContext, mmap_input};
 use bald_pe_driver_directives as directives;
 use bald_pe_driver_types::{GnuBuildId, LinkRequest};
 use bald_pe_driver_types::{LoadedInputs, subsystem_id};
-use bald_pe_implib::{driver_definition_file, lld_link_definition_file, lld_link_import_library};
+use bald_pe_implib::{driver_definition_file, lld_link_import_library};
 use bald_pe_incr_files as relink_files;
 use bald_pe_resources::resources;
 use bald_pe_write_link::{link_with_outputs_timed, link_with_pdb_output_timed, link_with_pdb_timed};
@@ -136,6 +136,11 @@ pub fn finish<'link>(
         .or(pe_args.machine)
         .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
     let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    if !pe_args.lld_link && !ld_lld {
+        ensure!(!i386 || pe_args.gnu_emulation_options & 1 == 0, "unrecognized option: --high-entropy-va");
+        ensure!(i386 || pe_args.gnu_emulation_options & 2 == 0, "unrecognized option: --large-address-aware");
+    }
+
     if (pe_args.lld_link || ld_lld) && !request.wrap.is_empty() {
         for bytes in bald_pe_command_symbols::import_wrap::objects(
             &objects,
@@ -612,7 +617,7 @@ pub fn finish<'link>(
         bald_output_io::write_artifact(
             path,
             &if pe_args.lld_output_def || ld_lld {
-                lld_link_definition_file(&linked.exports)
+                bald_pe_implib::image_def::definition_file(&linked.exports, &linked.image)
             } else {
                 driver_definition_file(
                     definition_name,
@@ -629,23 +634,22 @@ pub fn finish<'link>(
     if let Some(path) = out_implib
         && (dll || !linked.exports.is_empty())
     {
-        bald_output_io::write_artifact(
-            path,
-            &if pe_args.lld_link || ld_lld {
-                let mingw = pe_args.stdcall.mingw || ld_lld;
-                lld_link_import_library(opts.machine, &import_name, &linked.exports, mingw)?
-            } else {
-                let modules = bald_pe_option_files::implib_modules(&objects, &pe_args.excluded_modules);
-                let extras = bald_pe_implib::GnuExtras {
-                    objects: &modules,
-                    compat: pe_args.compat_implib,
-                    leading_underscore: pe_args.leading_underscore == Some(true),
-                };
-                bald_pe_implib::gnu_import_library(opts.machine, &opts.dll_name, &linked.exports, extras)?
-            },
-            output_transaction,
-        )
-        .with_context(|| format!("cannot create import library {}", path.display()))?;
+        let bytes = if pe_args.lld_link || ld_lld {
+            let mingw = pe_args.stdcall.mingw || ld_lld;
+            lld_link_import_library(opts.machine, &import_name, &linked.exports, mingw)?
+        } else {
+            let modules = bald_pe_option_files::implib_modules(&objects, &pe_args.excluded_modules);
+            let extras = bald_pe_implib::GnuExtras {
+                objects: &modules,
+                compat: pe_args.compat_implib,
+                leading_underscore: pe_args.leading_underscore == Some(true),
+            };
+            bald_pe_implib::gnu_import_library(opts.machine, &opts.dll_name, &linked.exports, extras)?
+        };
+        if !(incremental || pe_args.debug) || std::fs::read(path).ok().as_deref() != Some(bytes.as_slice()) {
+            bald_output_io::write_artifact(path, &bytes, output_transaction)
+                .with_context(|| format!("cannot create import library {}", path.display()))?;
+        }
     }
     if !overlap_image || linked.image.len() > MAX_PARALLEL_IMAGE_BYTES {
         bald_output_io::write_file(output, &linked.image, output_transaction, bald_output_io::OutputMode::Executable)?;

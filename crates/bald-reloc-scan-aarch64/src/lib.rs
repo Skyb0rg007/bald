@@ -165,6 +165,14 @@ impl RelocScan for Aarch64<'_> {
     #[inline(always)]
     fn scan(&mut self, rtype: u32, s: &Site<'_>, writable: &mut bool, out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
+        if !self.lld
+            && self.pic
+            && !shared
+            && matches!(rtype, R_AARCH64_ADR_PREL_LO21 | R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC)
+            && s.flags() & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
+        {
+            return Err(pc_relative_error(*s, shared));
+        }
         match rtype {
             581..=594 => out.slot(GotEntry::AuthAddr(s.got_target()), s.interposable(), ImportKind::Got),
             595..=598 => {

@@ -33,7 +33,7 @@ struct Import {
 }
 pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
     let word = if i386 { 4 } else { 8 };
-    let groups = group(needed);
+    let groups = group(needed, false);
     let directory_size = if groups.is_empty() {
         0
     } else {

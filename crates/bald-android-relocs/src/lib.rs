@@ -221,7 +221,7 @@ pub fn finalize_headers(
     let (wide, big, rela) = format;
     for (index, id) in order.iter().enumerate() {
         let section = &sections[id.index()];
-        if matches!(section.sh_type, SHT_REL | SHT_RELA) {
+        if section.backend_metadata.produced() && matches!(section.sh_type, SHT_REL | SHT_RELA) {
             finalize_header(image, (section.offset.get(), section.size), shoff, index + 1, wide, big, rela)?;
         }
     }

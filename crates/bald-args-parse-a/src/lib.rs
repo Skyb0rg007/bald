@@ -80,6 +80,9 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             pe_gnu: state.pe_gnu,
         },
     )? {
+        if state.elf_link.noinhibit_exec {
+            diagnostics.allow_recovered_errors();
+        }
         return Ok(ParseAction::Handled);
     }
     Ok(

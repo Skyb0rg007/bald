@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-error = { path = "../bald-error" }
 bald-layout-input-placement = { path = "../bald-layout-input-placement" }
 bald-layout-partial-sections = { path = "../bald-layout-partial-sections" }

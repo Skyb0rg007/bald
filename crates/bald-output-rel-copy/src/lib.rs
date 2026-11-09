@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use bald_elf_types::{Arch, SHF_EXECINSTR};
 use bald_input_types::{FileRef, InputSectionId, SectionId};
 use bald_layout_bin_types::Bin;
-use bald_layout_placement::DROPPED;
+use bald_layout_placement::{DROPPED, MERGE_SEC};
 use bounds::{add, output_range};
 use image::Image;
 
@@ -38,7 +38,7 @@ pub fn copy(
         let record = cache.is_some() && object.cache_record.is_some();
         let mut jobs = Vec::with_capacity(if record { placements.len() } else { 0 });
         for (section_index, placement) in placements.iter().enumerate() {
-            if placement.out_sec == DROPPED {
+            if matches!(placement.out_sec, DROPPED | MERGE_SEC) {
                 continue;
             }
             let output_index = placement.out_sec.output_index();
@@ -133,7 +133,47 @@ pub fn copy(
             }
         }
     }
+    if bin.merge_writes.is_empty() {
+        for (&input, map) in bin.merge_inputs.iter().zip(&bin.merge) {
+            if !map.owns_fragments() {
+                continue;
+            }
+            let bytes = files[input.file().index()].section_bytes(input.section().index())?;
+            let index = map.outsec.index();
+            for fragment in map.fragments().iter().filter(|fragment| fragment.owned) {
+                let source = bytes
+                    .get(fragment.in_off as usize..(fragment.in_off + fragment.len) as usize)
+                    .context("partial merge fragment exceeds input")?;
+                let offset = add(offsets[index], u64::from(fragment.out_off), "partial merge fragment")?;
+                let range = output_range(out.len(), offset, source.len(), "partial merge fragment")?;
+                out.copy(range, source, false);
+                if outsecs[index].flags & SHF_EXECINSTR != 0 {
+                    code.push((index, u64::from(fragment.out_off), u64::from(fragment.out_off) + source.len() as u64));
+                }
+            }
+        }
+    }
+    for group in bin.merge_writes.groups() {
+        let base = offsets[group.outsec.index()];
+        for write in group.writes() {
+            let offset = add(base, u64::from(write.out_off), "partial merge write")?;
+            let range = output_range(out.len(), offset, write.bytes().len(), "partial merge contents")?;
+            out.copy(range, write.bytes(), false);
+            if outsecs[group.outsec.index()].flags & SHF_EXECINSTR != 0 {
+                code.push((
+                    group.outsec.index(),
+                    u64::from(write.out_off),
+                    u64::from(write.out_off) + write.bytes().len() as u64,
+                ));
+            }
+        }
+    }
     bald_output_rel_metadata::unwind::bridge(unwind, offsets, out)?;
+    for (index, section) in outsecs.iter().enumerate() {
+        if section.flags & SHF_EXECINSTR != 0 && !section.is_nobits() {
+            code.push((index, section.size, section.size));
+        }
+    }
     bald_elf_code_fill::fill_gaps_for(arch, lld, out, code, offsets)
         .context("executable alignment fill exceeds the relocatable output")
 }

@@ -286,7 +286,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     }
                     // Retained records describe the instructions we actually wrote.
                     if obj.e_machine == bald_elf_types::EM_AARCH64
-                        && (lld || x86_relax)
+                        && !lld
+                        && x86_relax
                         && !shared
                         && matches!(
                             rtype,
@@ -336,7 +337,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     }
                     let mut addend = rela.r_addend;
                     let mut relaxed_ifunc = None;
-                    if obj.e_machine == EM_X86_64 && x86_relax {
+                    if obj.e_machine == EM_X86_64 && !lld && x86_relax {
                         use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
                         let global = si
                             .checked_sub(obj.first_global)

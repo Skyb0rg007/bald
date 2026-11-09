@@ -181,6 +181,15 @@ impl RelocScan for X86<'_> {
 
     #[inline(always)]
     fn scan(&mut self, class: u8, s: &Site<'_>, section: &mut X86Section<'_>, out: &mut Demands) -> Result<usize> {
+        if !s.cx.common.lld
+            && s.cx.common.pic
+            && !s.shared()
+            && section.executable
+            && matches!(s.rtype(), R_X86_64_PC32 | R_X86_64_PC64 | R_X86_64_PC16 | R_X86_64_PC8 | R_X86_64_GOTOFF64)
+            && s.flags() & GF_UNDEFINED_WEAK != 0
+        {
+            return Err(direct_binding_error(s.cx, s.rela));
+        }
         if class & (RC_FULL | RC_PIE_ABS) == 0 {
             let Some(global) = s.interposable() else {
                 return Ok(0);

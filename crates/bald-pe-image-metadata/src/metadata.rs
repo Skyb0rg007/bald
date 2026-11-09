@@ -186,13 +186,19 @@ fn sort_exception_records<const N: usize>(bytes: &mut [u8]) {
 
 pub fn import_directories(prepared: &Prepared<'_>, addresses: &ImportAddresses) -> [u64; 4] {
     if let Some(import) = prepared.traditional_import {
-        let rva = prepared.outsecs[import.out.index()].rva;
-        return [rva + import.dir_off, import.dir_size, rva + import.iat_off, import.iat_size];
+        let section = &prepared.outsecs[import.out.index()];
+        let rva = section.rva;
+        return [
+            rva + import.dir_off,
+            if prepared.gnu_ld { section.size - import.dir_off } else { import.dir_size },
+            rva + import.iat_off,
+            import.iat_size,
+        ];
     }
     if prepared.idata_section.is_some() {
         return [
             addresses.idata_rva + prepared.idata_plan.dir_off,
-            prepared.idata_plan.dir_size,
+            if prepared.gnu_ld { prepared.idata_plan.size } else { prepared.idata_plan.dir_size },
             addresses.idata_rva + prepared.idata_plan.iat_off,
             prepared.idata_plan.iat_size,
         ];
@@ -668,7 +674,8 @@ pub fn tls(
         return Ok(([0, 0], Vec::new()));
     };
     let directory = tls_directory(objects, prepared, definition, size)?;
-    let alignments = set_tls_alignment(file, objects, prepared, definition, i386, record);
+    let alignments =
+        if prepared.gnu_ld { Vec::new() } else { set_tls_alignment(file, objects, prepared, definition, i386, record) };
     Ok((directory, alignments))
 }
 

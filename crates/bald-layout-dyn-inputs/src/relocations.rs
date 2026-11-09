@@ -13,6 +13,7 @@ use rayon::prelude::*;
 #[derive(Clone, Copy, Default)]
 pub struct DynamicRelocCounts {
     pub relative: u64,
+    pub unaligned_relative: u64,
     /// The `relative` sites `.relr.dyn` cannot hold (see
     /// [`bald_reloc::relr_packable`]): they stay in `.rela.dyn` under RELR.
     pub relative_unpackable: u64,
@@ -84,8 +85,19 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                     (rela.rtype(), rela.r_addend),
                 );
                 let dynamic = if pic && base_relative {
-                    counts.relative += 1;
-                    if let Some(word) = relr_word {
+                    let unaligned = bald_reloc::unaligned_dynamic_word(
+                        arch,
+                        lld,
+                        object.sections[site.section().index()].sh_addralign,
+                        rela.r_offset,
+                    );
+                    if unaligned {
+                        counts.symbolic += 1;
+                        counts.unaligned_relative += 1;
+                    } else {
+                        counts.relative += 1;
+                    }
+                    if let Some(word) = relr_word.filter(|_| !unaligned) {
                         counts.relative_unpackable += u64::from(
                             TAGGED && tags.size(files, resolution, target).is_some()
                                 || !bald_reloc::relr_word_site(arch, rela.rtype())
@@ -165,6 +177,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
     let mut counts = DynamicRelocCounts::default();
     for file in per_file {
         counts.relative += file.relative;
+        counts.unaligned_relative += file.unaligned_relative;
         counts.relative_unpackable += file.relative_unpackable;
         counts.symbolic += file.symbolic;
         if counts.first_textrel.is_none() {

@@ -165,7 +165,8 @@ pub fn handle<'arg>(
             state.pe.order = text
                 .split(|&byte| byte == b'\n')
                 .map(bald_args_pe_values::trim_order_record)
-                .filter(|line| !line.is_empty())
+                // As lld's `args::getLines`: a line starting `#` is a comment.
+                .filter(|line| !line.is_empty() && !line.starts_with(b"#"))
                 .map(bstr::BString::from)
                 .collect();
         }

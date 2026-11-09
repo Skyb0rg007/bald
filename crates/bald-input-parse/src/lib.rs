@@ -58,6 +58,7 @@ struct SectionScan<'link> {
     shndx_ext: Option<&'link Shdr>,
     groups: Vec<SectionId>,
     relocation_tables: usize,
+    has_crel: bool,
     has_rewrites: bool,
     has_lto: bool,
     may_have_gnu_warning: bool,
@@ -140,7 +141,6 @@ fn parse_headers<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u
     let shstrtab = view.section_name_table();
     Ok(Headers { data, ehdr, sections, shstrtab })
 }
-/// Fuse bounds, symtab/LTO/name probes and RELA/GROUP maps into one header/name walk.
 fn scan_sections<'link>(
     storage: &'link LinkStorage,
     name: &str,
@@ -152,6 +152,7 @@ fn scan_sections<'link>(
         shndx_ext: None,
         groups: Vec::new(),
         relocation_tables: 0,
+        has_crel: false,
         has_rewrites: false,
         has_lto: false,
         may_have_gnu_warning: false,
@@ -208,7 +209,11 @@ fn scan_sections<'link>(
                     scan.shndx_ext = Some(shdr);
                 }
             }
-            SHT_REL | SHT_RELA | SHT_CREL => scan.relocation_tables += 1,
+            SHT_REL | SHT_RELA => scan.relocation_tables += 1,
+            SHT_CREL => {
+                scan.relocation_tables += 1;
+                scan.has_crel = true;
+            }
             SHT_LLVM_CALL_GRAPH_PROFILE => scan.section_features.note_cg_profile(),
             SHT_STRTAB if !options.lld && nm.starts_with(b".stabstr\0") => scan.has_rewrites = true,
             SHT_LLVM_DEPENDENT_LIBRARIES => scan.has_deplibs = true,
@@ -218,7 +223,6 @@ fn scan_sections<'link>(
             SHT_GROUP => scan.groups.push(SectionId::from_usize_unchecked(i)),
             _ => {}
         }
-        // File-backed sections must fit the input; NOBITS sizes describe memory.
         let fits = bald_binary_read::slice_u64(headers.data, shdr.sh_offset, shdr.sh_size).is_some();
         if !fits {
             let (off, size) = (shdr.sh_offset, shdr.sh_size);
@@ -269,8 +273,6 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         if first_global > count {
             return Err(msg(format!("{name}: symbol table first-global index out of range")));
         }
-        // Extended indices supply a u32 per symtab entry for SHN_XINDEX.
-        // Load and bounds-check them here so sym_shndx() stays infallible.
         if let Some(xh) = scan.shndx_ext {
             if xh.sh_entsize != 4 || xh.sh_size % 4 != 0 {
                 return Err(msg(format!("{name}: invalid SHT_SYMTAB_SHNDX entry size or length")));
@@ -293,8 +295,6 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         }
         strtab = section_data(headers.data, headers.sections, shdr.sh_link as usize, name)?;
         strtab = validate_elf_string_table(name, strtab, "symbol string table")?;
-        // Prove both compact indices in one pass. Name access and placement
-        // lookup downstream can then remain branch-free.
         for (i, symbol) in symbols.iter().enumerate() {
             if LLD {
                 bald_input_policy::symbol(name, symbol)?;
@@ -324,9 +324,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
                     headers.sections.len()
                 )));
             }
-            // Named merge symbols need global-reference tracing; otherwise local roots suffice.
             if !has_merge_symbol && symbol.sym_type() != bald_elf_types::STT_SECTION {
-                // The walk reads each symbol's scattered section header.
                 if let Some(ahead) = symbols.get(i + 16)
                     && let Some(shdr) = headers.sections.get(usize::from(ahead.st_shndx))
                 {
@@ -351,7 +349,6 @@ fn reject_slim_lto(
     has_lto: bool,
     allow_slim_lto: bool,
 ) -> Result<()> {
-    // GCC slim LTO has no machine code: reject __gnu_lto_slim rather than silently lose functions.
     // Fat LTO lacks this marker and remains linkable through its machine-code sections.
     if !allow_slim_lto
         && has_lto
@@ -698,6 +695,7 @@ fn object_parse_impl<'link>(
     let mut unknown_alloc_type = false;
     let mut link_order_sections = Vec::new();
     let mut name_flags = bald_section_class::features::NameFlags::new(headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU)
+        .with_crel(scan.has_crel)
         .with_gnu_warnings(scan.may_have_gnu_warning)
         .with_gcc_ir(scan.has_lto);
     for (index, ((class, shdr), length)) in sec_class.iter_mut().zip(headers.sections).zip(sec_name_lens).enumerate() {
@@ -720,7 +718,7 @@ fn object_parse_impl<'link>(
             may_have_link_order = true;
             link_order_sections.push(index as u32);
         }
-        unknown_alloc_type |= shdr.sh_type >= 0x8000_0000 && shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0;
+        unknown_alloc_type |= bald_section_class::unknown_input_type(shdr.sh_type, shdr.sh_flags, options.lld);
         if options.lld
             && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
             && shdr.sh_link as usize >= headers.sections.len()

@@ -166,7 +166,13 @@ pub fn classify(
             if canonical_function_word && is_import && symbol_type == STT_FUNC && flags.abs_ref() {
                 flags.set(RefFlags::DIRECT);
             }
-            if policy.shared && !policy.lld && !is_import && global.visibility() == 3 && symbol_type == STT_OBJECT {
+            if policy.shared
+                && !policy.lld
+                && !is_import
+                && global.visibility() == 3
+                && (symbol_type == STT_OBJECT
+                    || symbol_type == STT_FUNC && matches!(policy.arch, Arch::X86 | Arch::X86_64))
+            {
                 flags.0 &= !RefFlags::GOT;
             }
             if flags.tls() {

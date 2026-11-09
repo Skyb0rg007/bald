@@ -251,6 +251,11 @@ fn gnu_x86_got_references_to_a_protected_function_bind_locally() {
     );
     linked(&dir, "ld", &["-shared", "p.o", "-o", "p.so"]);
     assert_eq!(dyn_relocs(&dir.join("p.so")), ["R_X86_64_RELATIVE"], "GNU ld 2.42 binds the GOT slot locally");
+    let image = std::fs::read(dir.join("p.so")).unwrap();
+    assert!(
+        image.windows(4).any(|bytes| bytes == [0xc3, 0x48, 0x8d, 0x05]),
+        "protected-function mov GOTPCRELX must retain GNU's LEA relaxation"
+    );
     assemble(
         &dir,
         "i386-linux-gnu",

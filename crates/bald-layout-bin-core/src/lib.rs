@@ -26,6 +26,7 @@ pub struct MergeGc<'a, 'link> {
 }
 #[expect(clippy::too_many_arguments, reason = "the binning phase boundary has eight independent narrow inputs")]
 pub fn bin_core<'link>(
+    diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
     storage: &'link LinkStorage,
     cache: bald_input_cache_state::CacheRecorder<'link>,
     files: &[FileRef<'link>],
@@ -57,6 +58,7 @@ pub fn bin_core<'link>(
             opts.mode.relocatable(),
             opts.keep_text_section_prefix,
             opts.mode.merge_sections(),
+            diagnostics,
         )?;
     }
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();

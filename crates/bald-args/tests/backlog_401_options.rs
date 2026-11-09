@@ -24,9 +24,13 @@ fn lld_ignores_d_and_rejects_gnu_define_common_spellings() {
 
 #[test]
 fn symbol_donor_is_an_input_even_without_regular_objects() {
-    for program in ["ld", "ld.lld"] {
-        let args = parsed(program, &["--just-symbols", "rom.o"]).unwrap();
-        assert_eq!(args.elf.linking.just_symbols, ["rom.o"]);
+    // GNU ld reads a missing file named by `--just-symbols` as an rpath (the
+    // `-R` stat rule), so the GNU personality needs a file that exists.
+    let exe = std::env::current_exe().unwrap();
+    let exe = exe.to_str().unwrap();
+    for (program, donor) in [("ld", exe), ("ld.lld", "rom.o")] {
+        let args = parsed(program, &["--just-symbols", donor]).unwrap();
+        assert_eq!(args.elf.linking.just_symbols, [donor]);
     }
 }
 

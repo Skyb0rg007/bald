@@ -63,6 +63,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-w" | "--no-warnings" => {
             state.common.no_warnings = true;
             diagnostics.silence();
+            if !state.common.lld {
+                state.elf_link.noinhibit_exec = true;
+                state.elf_link.undef_action = bald_args_elf::UndefAction::ReportOnly;
+                diagnostics.allow_recovered_errors();
+            }
         }
         "--verbose" => state.elf_link.verbose = true,
         // GNU ld's lexsup.c alias of --verbose, in every emulation.
@@ -119,7 +124,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--no-print-gc-sections" => state.elf_link.print_gc_sections = false,
         "--start-stop" => state.elf_link.z.flags.symbols.start_stop_all = true,
-        "--fatal-warnings" => state.common.fatal_warnings = true,
+        "--fatal-warnings" => {
+            if !state.common.lld && !state.common.fatal_warnings {
+                diagnostics.begin_fatal_warnings();
+            }
+            state.common.fatal_warnings = true;
+        }
         "--no-fatal-warnings" => state.common.fatal_warnings = false,
         s if s == "--retain-symbols-file" || s.starts_with("--retain-symbols-file=") => {
             let path = if s == "--retain-symbols-file" { next(arg)? } else { &s["--retain-symbols-file=".len()..] };
@@ -311,7 +321,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 }
 fn pack_dyn_relocs(link: &mut ElfLinkState, mode: &str) -> Result<()> {
     link.z.android_packed_relocs = matches!(mode, "android" | "android+relr");
-    link.z.pack_relative_relocs = match mode {
+    link.z.pack_dyn_relr = match mode {
         "relr" | "android+relr" => true,
         "none" | "android" => false,
         other => return Err(msg(format!("unsupported --pack-dyn-relocs mode: {other}"))),

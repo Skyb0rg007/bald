@@ -723,7 +723,12 @@ fn run(
                 }
             }
             Err(error) => {
+                let remove_previous = parsed.elf.linking.ld_lld
+                    && output_transaction.paths().iter().any(|path| path == &parsed.common.output);
                 bald_link_outcome::rollback_output_reporting(color, output_transaction, redirect.as_ref());
+                if remove_previous {
+                    let _ = std::fs::remove_file(&parsed.common.output);
+                }
                 bald_link_outcome::disown_failed_commit(cache_handles.commit());
                 // Write side reports for failed links too.
                 let dependencies = input_context.dependencies();

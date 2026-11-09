@@ -568,7 +568,9 @@ pub fn scan_prepare(
         export_dynamic,
         dynamic_list,
     );
-    let has_interposable = gflags.iter().any(|&f| f & bald_reloc_scan::GF_INTERPOSABLE != 0);
+    let has_interposable = gflags.iter().any(|&f| {
+        f & bald_reloc_scan::GF_INTERPOSABLE != 0 || !lld_exports && pie && f & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
+    });
     let has_absolute = gflags
         .chunks(256)
         .any(|chunk| chunk.iter().fold(false, |found, &f| found | bald_reloc_scan::absolute_global(f)));
@@ -612,7 +614,6 @@ pub fn scan_pre(
         Some(p) => p,
         None => scan_prepare(files, dsos, resolution, opts.prepare)?,
     };
-    // Preserve PPC64 local entries and mark GNU imports that cannot be copied.
     if opts.arch.is_ppc64() {
         let gnu_nopie = !pic && !opts.prepare.lld_exports;
         bald_reloc_scan_ppc64::record_attributes(files, dsos, resolution, &mut gflags, gnu_nopie);
@@ -620,8 +621,6 @@ pub fn scan_pre(
     if opts.arch == Arch::Ppc32 && !pic && !opts.prepare.lld_exports {
         bald_reloc_scan_ppc32::protected::mark(dsos, resolution, &mut gflags);
     }
-    // Indexed collection preserves input order for GOT slots and diagnostics.
-    // SAFETY: scan_pre's placement slices stay valid; only offsets may change concurrently.
     let eh = unsafe { bald_reloc_scan::EhInputs::new(files, placements) };
     let scan_context = ScanContext {
         memtag: opts.prepare.memtag,

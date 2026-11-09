@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 /// Per-link warning and diagnostic policy.
 pub struct Diagnostics {
     warnings: AtomicU64,
+    fatal_warning_baseline: AtomicU64,
+    recoverable_errors: AtomicBool,
     retained: Mutex<Option<Vec<String>>>,
     color: AtomicBool,
     quiet: AtomicBool,
@@ -19,6 +21,8 @@ impl Default for Diagnostics {
     fn default() -> Self {
         Self {
             warnings: AtomicU64::new(0),
+            fatal_warning_baseline: AtomicU64::new(0),
+            recoverable_errors: AtomicBool::new(false),
             retained: Mutex::new(None),
             color: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
@@ -119,6 +123,23 @@ impl Diagnostics {
     pub fn symbol<'a>(&self, name: &'a [u8]) -> std::borrow::Cow<'a, str> {
         let style = self.name_style.load(Ordering::Relaxed);
         symbol_name(name, style & 1 != 0, style & 2 != 0)
+    }
+
+    /// GNU enables fatal warnings from this point in the command line.
+    pub fn begin_fatal_warnings(&self) {
+        self.fatal_warning_baseline.store(self.warnings(), Ordering::Relaxed);
+    }
+
+    pub fn fatal_warnings(&self) -> u64 {
+        self.warnings().saturating_sub(self.fatal_warning_baseline.load(Ordering::Relaxed))
+    }
+
+    pub fn allow_recovered_errors(&self) {
+        self.recoverable_errors.store(true, Ordering::Relaxed);
+    }
+
+    pub fn recovering_errors(&self) -> bool {
+        self.recoverable_errors.load(Ordering::Relaxed)
     }
 
     pub fn warnings(&self) -> u64 {

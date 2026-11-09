@@ -75,3 +75,26 @@ impl Default for Cursor {
         }
     }
 }
+
+/// GNU DATA_SEGMENT_END retries DATA_SEGMENT_ALIGN without skew if it saves a page.
+pub fn page_saving_start(
+    sections: &[bald_layout_merge_types::OutputSection],
+    order: &[bald_layout_merge_types::OutputSectionId],
+    before: u64,
+    current: u64,
+    page: u64,
+) -> u64 {
+    let end = |start| {
+        order.iter().fold(start, |at, id| {
+            let section = &sections[*id];
+            if section.flags & bald_elf_types::SHF_TLS != 0 && section.is_nobits() {
+                at
+            } else {
+                align_up(at, section.align.max(1)).saturating_add(section.size)
+            }
+        })
+    };
+    let pages = |start| align_up(end(start), page).saturating_sub(start & !(page - 1));
+    let candidate = align_up(before, page);
+    if pages(candidate) < pages(current) { candidate } else { current }
+}

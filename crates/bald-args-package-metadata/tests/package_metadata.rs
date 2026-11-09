@@ -104,3 +104,22 @@ fn gnu_rejects_invalid_unicode_and_numeric_range() {
         assert!(check_package_metadata(text).is_ok(), "rejected {text}");
     }
 }
+
+/// Severity: wrong-output (an extra, empty `.note.package`).
+/// Reference: LLD 23 creates its package-metadata note only when the last
+/// `--package-metadata=` value is non-empty (`if
+/// (!ctx.arg.packageMetadata.empty())`); `ld.lld --package-metadata=`
+/// writes no note.
+/// Repro: `ld.lld t.o --package-metadata= -o t` → LLD: no `.note.package`;
+/// bald wrote a 20-byte note with an empty descriptor.
+/// Offender: `parse_package_metadata` (ld.lld branch returned `Some("")`).
+/// Fixed.
+#[test]
+fn a34_lldopts_01_lld_empty_value_requests_no_note() {
+    let diagnostics = bald_args_diagnostics::Diagnostics::default();
+    assert_eq!(bald_args_package_metadata::parse_package_metadata("", true, &diagnostics).unwrap(), None);
+    assert_eq!(
+        bald_args_package_metadata::parse_package_metadata("{}", true, &diagnostics).unwrap().as_deref(),
+        Some("{}")
+    );
+}

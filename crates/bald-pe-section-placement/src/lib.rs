@@ -118,7 +118,10 @@ pub fn traditional_import(
     };
     match null_start {
         None => {
-            let inserted = align_up(20, outsecs[idata_out.index()].align.max(4));
+            let inserted = align_up(
+                descriptors_end + 20,
+                if objects.first().is_some_and(|o| o.header.machine == 0x8664) { 8 } else { 4 },
+            ) - descriptors_end;
             for (oi, object) in objects.iter().enumerate() {
                 for (si, _) in object.sections.iter().enumerate() {
                     let placement = &mut placements[oi][si];

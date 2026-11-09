@@ -33,9 +33,6 @@ pub struct LayoutInputs<'a, 'opts, 'link> {
     pub merge_roots: Option<&'a [bald_gc_edges::merge::MergeRoot]>,
     pub folds: &'a [SectionFold],
 }
-/// The binning of a first x86-64 layout that may reach past rel32 GOT
-/// relaxation: the far-target relayout only rescans relocations, so it bins
-/// from a copy of this instead of from scratch.
 type KeptBin<'link> = std::sync::Mutex<Option<bald_layout_bin_types::Bin<'link>>>;
 #[derive(Clone, Copy)]
 struct BuildInputs<'a, 'link> {
@@ -192,8 +189,6 @@ fn settle<'link>(
         compute_inner(diagnostics, cache, plan, res, None, hints, &mut None)
     })
 }
-/// A copy of the state `prepare_base` produced under these hints, kept when
-/// settling may recount the `.eh_frame_hdr` rows.
 type Reuse<'link> = Option<(Hints, Prepared<'link>)>;
 
 fn compute_inner<'link>(
@@ -211,7 +206,6 @@ fn compute_inner<'link>(
         && retry.loongarch.is_none()
         && !(retry.arch == Arch::X86_64 && retry.optimize_bb_jumps);
     let (inputs, options) = (&plan.build_inputs, &plan.build_options);
-    // unchanged, a relayout replays the tail on a copy of the earlier base.
     let same_base = |old: &Hints| Hints { eh_count: None, ..*old } == Hints { eh_count: None, ..hints };
     let prepared = match reuse.as_ref().filter(|(old, _)| direct && same_base(old)) {
         Some((_, base)) => {
@@ -222,7 +216,6 @@ fn compute_inner<'link>(
             *reuse = None;
             let deletions = Deletions::default();
             let base = prepare_base(diagnostics, cache, inputs, options, resolution, &deletions, pre, hints)?;
-            // Incremental recording observes each pass; keep it on the full path.
             if direct && !bald_input_cache_state::incremental_enabled(cache.read()) && may_recount(&base) {
                 *reuse = Some((hints, replayable_copy(&base, inputs.storage)));
             }
@@ -243,15 +236,11 @@ fn compute_inner<'link>(
     }
     compute_retry(diagnostics, cache, plan, resolution, prepared, hints)
 }
-/// A copy `finish` can turn into the output: `duplicate` leaves out the
-/// merged-section write plan, which only the output needs.
 fn replayable_copy<'link>(base: &Prepared<'link>, storage: &'link bald_input_storage::LinkStorage) -> Prepared<'link> {
     let mut copy = base.duplicate(storage);
     copy.bin.merge_writes = base.bin.merge_writes.clone();
     copy
 }
-/// Whether settling may recount the `.eh_frame_hdr` rows from final
-/// addresses: a table with ambiguous rows, or one recounted exactly.
 fn may_recount(base: &Prepared<'_>) -> bool {
     let eh = &base.shape.eh;
     eh.table != bald_eh_frame_policy::Table::Omit
@@ -406,13 +395,9 @@ fn compute_retry<'link>(
     );
     Ok(layout)
 }
-/// Add range-extension thunks and `patches` to the possibly stripped planning layout.
-/// Which thunk plan `thunk_layout` is trying to route.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ThunkAttempt {
-    /// Plan only branches that are not comfortably in range.
     SkipNear,
-    /// Plan every branch; the last attempt.
     Full,
 }
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
@@ -433,9 +418,6 @@ fn thunk_layout<'link>(
     } else {
         plan.retry.aarch64_branch_range
     };
-    // Planning first skips branches that are comfortably in range; if routing
-    // that plan fails, one retry plans every branch. The inputs are unchanged
-    // between attempts, so a second failure would repeat forever.
     let mut attempt = ThunkAttempt::SkipNear;
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
         let skip_near = attempt == ThunkAttempt::SkipNear;
@@ -515,14 +497,12 @@ fn thunk_layout<'link>(
     }
     Ok(layout)
 }
-/// Insert erratum stub groups into executable binning before thunk islands.
 #[derive(Clone, Copy)]
 struct Stubs<'a> {
     islands: &'a veneer::Islands,
     patches: &'a errata::Patches,
     unwind: Option<(bald_plt_unwind_types::Hints, Option<usize>, bool)>,
 }
-/// Lay out with `stubs` and prepared state; `strip` omits planning symbol tables.
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn island_build<'link>(
     diagnostics: &Diagnostics,
@@ -558,10 +538,8 @@ fn island_build<'link>(
         Deletions::default(),
     )
 }
-/// A layout only planned from needs no symbol tables.
 fn assign_options<'a>(plan: &LayoutPlan<'a, '_>, strip: bool) -> bald_layout_assign::AssignOptions<'a> {
     bald_layout_assign::AssignOptions {
-        // AArch64 thunk planning asks only branch targets' local values.
         lazy_local_values: strip && plan.retry.arch.is_aarch64(),
         strip_all: plan.build_options.assign.strip_all || strip,
         ..plan.build_options.assign
@@ -595,8 +573,6 @@ fn relax_basic_blocks<'link>(
         )?;
     }
 }
-/// RISC-V and LoongArch plan deletions once, accounting for drift
-/// (bald-layout-relax-drift), then apply them in one further layout.
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
 fn relax_layout<'link>(
     diagnostics: &Diagnostics,
@@ -739,6 +715,7 @@ fn prepare_base<'link>(
             Some(PreLayout::Pre(pre)) => {
                 let PreLayoutPrescan { class, merge } = *pre;
                 bald_layout_bin_core::bin_core(
+                    Some(diagnostics),
                     storage,
                     cache,
                     files,
@@ -753,7 +730,17 @@ fn prepare_base<'link>(
                     )),
                 )
             }
-            None => bald_layout_bin_core::bin_core(storage, cache, files, discarded, bin_core, deletions, None, None),
+            None => bald_layout_bin_core::bin_core(
+                Some(diagnostics),
+                storage,
+                cache,
+                files,
+                discarded,
+                bin_core,
+                deletions,
+                None,
+                None,
+            ),
         },
         || bald_layout_dyn_scan::scan_prepare(files, dsos, resolution, scan_options.prepare),
     );

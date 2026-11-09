@@ -167,7 +167,11 @@ pub fn base_relative_global(
     let protected_object = global.visibility() == 3
         && match global.def {
             Definition::Section(r) => {
-                files[r.file.index()].symbols[r.sym.index()].sym_type() == bald_elf_types::STT_OBJECT
+                let file = &files[r.file.index()];
+                let kind = file.symbols[r.sym.index()].sym_type();
+                kind == bald_elf_types::STT_OBJECT
+                    || kind == bald_elf_types::STT_FUNC
+                        && matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64)
             }
             Definition::Common { .. }
             | Definition::LinkerDefined
@@ -627,15 +631,21 @@ pub fn relr_word_site(arch: Arch, rtype: u32) -> bool {
     rtype != bald_elf_types::R_X86_64_32 || arch != Arch::X86_64
 }
 
+/// GNU loaders require bytewise stores for misaligned SPARC/PowerPC words.
+#[inline]
+pub fn unaligned_dynamic_word(arch: Arch, lld: bool, align: u64, offset: u64) -> bool {
+    !lld && matches!(arch, Arch::Sparc64 | Arch::Ppc32 | Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1)
+        && (align < arch.word_size() || !offset.is_multiple_of(arch.word_size()))
+}
+
 /// Whether a RELATIVE site `r_offset` bytes into an input section aligned to
-/// `align` can go in `.relr.dyn`, which only describes word-aligned places.
+/// `align` can go in `.relr.dyn`, which describes even-addressed places.
 /// Decided from the input section alone, as lld and mold do, so the
 /// `.rela.dyn` sizing sees the same split before addresses exist; the rest
 /// stay ordinary R_*_RELATIVE records.
 #[inline]
-pub fn relr_packable(align: u64, r_offset: u64, word: u64) -> bool {
-    // Both are powers of two (an alignment of 0 means 1).
-    align >= word && r_offset & (word - 1) == 0
+pub fn relr_packable(_align: u64, r_offset: u64, _word: u64) -> bool {
+    r_offset & 1 == 0
 }
 /// SUBALIGN can override the input's alignment even when the output header
 /// retains a larger natural alignment. Use that guarantee consistently before

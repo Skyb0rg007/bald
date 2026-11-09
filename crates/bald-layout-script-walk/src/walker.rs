@@ -195,6 +195,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 } else {
                     self.place_section(index, command)?;
                 }
+                if inputs.layout.headerless
+                    && !inputs.lld
+                    && command.is_some_and(|c| matches!(&script.commands()[c], Command::Output(o) if o.noload))
+                {
+                    self.section_resume = Some(before);
+                }
                 let resumes = inputs.resumes_counter(index, self.outsecs);
                 if inputs.resume_empty_output(&self.outsecs[index], self.plan(index)) {
                     self.ignored_dot = ignored;

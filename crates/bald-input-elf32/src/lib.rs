@@ -303,7 +303,8 @@ fn widen_in<'link, const BE: bool, const DEDUP: bool>(
                 }
                 (raw / SYM32 * size_of::<Sym>(), size_of::<Sym>() as u64)
             }
-            SHT_CREL => bail!("{name}: ELF32 CREL relocations are not supported"),
+            // CREL is byte-oriented and identical in both ELF classes.
+            SHT_CREL => (raw, 0),
             SHT_REL | SHT_RELA => {
                 let stride = if sh_type == SHT_REL { 8 } else { 12 };
                 if raw % stride != 0 {

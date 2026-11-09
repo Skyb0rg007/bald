@@ -476,3 +476,34 @@ fn gnu_partial_link_renames_stub_and_gnu_extab_inputs() {
     assert_eq!(case.section_size("r.o", ".text"), 2, "{headers}");
     assert_eq!(case.section_size("r.o", ".gnu_extab"), 2, "{headers}");
 }
+
+#[test]
+fn lld_partial_merge_preserves_named_and_section_references() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skip: llvm-mc or llvm-readelf unavailable");
+        return;
+    }
+    let case = Case::new();
+    case.assemble("x86_64", "m1", ".section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"dup\"\n");
+    case.assemble(
+        "x86_64",
+        "m2",
+        concat!(
+            ".section .rodata.str1.1,\"aMS\",@progbits,1\n.Lanonymous: .asciz \"dup\"\n",
+            ".globl named_string\nnamed_string: .asciz \"up\"\n",
+            ".data\npointer1: .quad .rodata.str1.1 + 4\npointer2: .quad named_string\n",
+            ".text\n.globl _start\n_start: mov pointer1(%rip), %rax\ncmpb $117, (%rax)\njne 1f\n",
+            "mov pointer2(%rip), %rax\ncmpb $117, (%rax)\njne 1f\n",
+            "lea named_string(%rip), %rax\ncmpb $117, (%rax)\njne 1f\n",
+            "lea .Lanonymous(%rip), %rax\ncmpb $100, (%rax)\njne 1f\nmov $42, %edi\njmp 2f\n",
+            "1: mov $1, %edi\n2: mov $60, %eax\nsyscall\n",
+        ),
+    );
+    for optimization in ["-O0", "-O2"] {
+        case.link("ld.lld", &["-r", optimization, "m1.o", "m2.o", "-o", "r.o"]);
+        assert_eq!(case.section_size("r.o", ".rodata.str1.1"), 7);
+        case.link("ld.lld", &["r.o", "-o", "final"]);
+        let status = Command::new(case.dir.join("final")).status().unwrap();
+        assert_eq!(status.code(), Some(42));
+    }
+}

@@ -324,6 +324,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         abs_imports: imports.abs_imports,
         dynsyms: symbols.dynsyms,
         sparc_registers,
+        unaligned_base: None,
         dynsym_undef_overrides,
         dynsym_hashes: symbols.hashes,
         dynsym_map: symbols.map,

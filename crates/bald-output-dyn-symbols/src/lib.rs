@@ -58,6 +58,7 @@ pub struct DynamicSymbols<'a> {
     pub dynstr: &'a [u8],
     pub dynsyms: &'a [GlobalId],
     pub sparc_registers: &'a [(DynamicSymbolId, Sym)],
+    pub unaligned_base: Option<DynamicSymbolId>,
     pub dynsym_name_offs: &'a [DynStringOffset],
     pub dynsym_undef_overrides: &'a FxHashMap<GlobalId, (u16, u64)>,
     pub copies: &'a [CopyRelocation],
@@ -144,7 +145,9 @@ pub fn write_symbols<'link>(
     // gave them, in ascending order.
     let aliases = dynamic.copy_aliases;
     let ordinary = 1 + dynamic.dynsyms.len() + aliases.len();
-    let total = ordinary.max(dynamic.sparc_registers.last().map_or(0, |(index, _)| index.index() + 1));
+    let total = ordinary
+        .max(dynamic.sparc_registers.last().map_or(0, |(index, _)| index.index() + 1))
+        .max(dynamic.unaligned_base.map_or(0, |index| index.index() + 1));
     if dynamic.dynsym_name_offs.len() != dynamic.dynsyms.len()
         || aliases.windows(2).any(|pair| pair[0].index.index() >= pair[1].index.index())
         || aliases.first().is_some_and(|alias| alias.index.index() == 0)
@@ -535,6 +538,18 @@ pub fn write_symbols<'link>(
     for &(index, symbol) in dynamic.sparc_registers {
         dynsyms[index.index()] = symbol;
     }
+    if let Some(index) = dynamic.unaligned_base {
+        // A hidden defined symbol with value zero supplies the load bias to
+        // bytewise absolute relocations without exporting a user-visible name.
+        dynsyms[index.index()] = Sym {
+            st_name: 0,
+            st_info: STB_GLOBAL << 4,
+            st_other: 2,
+            st_shndx: by_addr.first().map_or(1, |entry| entry.2),
+            st_value: 0,
+            st_size: 0,
+        };
+    }
     for (defined, index) in runs.into_iter().flatten() {
         dynsym_slots
             .get_mut(defined.file.index())
@@ -620,7 +635,9 @@ fn validate_output_ranges(
         .checked_add(dynamic.dynsyms.len())
         .and_then(|count| count.checked_add(dynamic.copy_aliases.len()))
         .context("dynamic-symbol count overflows")?;
-    let symbol_count = symbol_count.max(dynamic.sparc_registers.last().map_or(0, |(index, _)| index.index() + 1));
+    let symbol_count = symbol_count
+        .max(dynamic.sparc_registers.last().map_or(0, |(index, _)| index.index() + 1))
+        .max(dynamic.unaligned_base.map_or(0, |index| index.index() + 1));
     if symbol_count > u32::MAX as usize {
         bail!("too many dynamic symbols");
     }

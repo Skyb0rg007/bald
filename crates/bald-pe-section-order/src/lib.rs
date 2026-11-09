@@ -13,6 +13,8 @@ const LARGE_SORT_MIN_CONTRIBUTIONS: usize = 32 * 1024;
 const IDATA_2_KEY: u64 = u64::from_be_bytes(*b".idata$2");
 const IDATA_4_KEY: u64 = u64::from_be_bytes(*b".idata$4");
 const IDATA_5_KEY: u64 = u64::from_be_bytes(*b".idata$5");
+const IDATA_6_KEY: u64 = u64::from_be_bytes(*b".idata$6");
+const IDATA_7_KEY: u64 = u64::from_be_bytes(*b".idata$7");
 /// A section name's sort key: its first eight bytes, big-endian.
 pub fn name_key(name: &[u8]) -> u64 {
     let mut bytes = [0u8; 8];
@@ -116,7 +118,16 @@ fn key_order<'a>(a_key: u64, b_key: u64, names: impl FnOnce() -> (&'a [u8], &'a 
         return order;
     }
     let (a_name, b_name) = names();
-    if name_key(a_name) == a_key && name_key(b_name) == b_key { a_name.cmp(b_name) } else { order }
+    if name_key(a_name) == a_key && name_key(b_name) == b_key
+        || a_name.starts_with(b".CRT$")
+            && b_name.starts_with(b".CRT$")
+            && name_key(a_name) & 0x00ff_ffff_ffff_ffff == a_key & 0x00ff_ffff_ffff_ffff
+            && name_key(b_name) & 0x00ff_ffff_ffff_ffff == b_key & 0x00ff_ffff_ffff_ffff
+    {
+        a_name.cmp(b_name)
+    } else {
+        order
+    }
 }
 
 pub fn order(
@@ -304,8 +315,8 @@ pub fn order(
                 objects[b_object].section_name_at(b_input.section().index()),
             )
         });
-        let grouped_import =
-            name_order == std::cmp::Ordering::Equal && matches!(a_key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY);
+        let grouped_import = name_order == std::cmp::Ordering::Equal
+            && matches!(a_key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY | IDATA_6_KEY | IDATA_7_KEY);
         if name_order != std::cmp::Ordering::Equal || !grouped_import {
             return name_order;
         }
@@ -315,7 +326,7 @@ pub fn order(
     };
     let fixed_width_order = contributions.len() >= LARGE_SORT_MIN_CONTRIBUTIONS
         && contributions.iter().all(|&(input, _, key)| {
-            !matches!(key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY)
+            !matches!(key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY | IDATA_6_KEY | IDATA_7_KEY)
                 && objects[input.object().index()].section_name_at(input.section().index()).len() <= 8
         });
     if fixed_width_order {

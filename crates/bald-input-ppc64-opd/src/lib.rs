@@ -139,7 +139,10 @@ struct Object {
 /// see the crate documentation. Anything else is left alone. The image is
 /// `out[..len]`, followed by at least `growth_bound` bytes of room; returns
 /// the rewritten image's length.
-pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
+pub fn prepare(out: &mut [u8], len: usize, name: &str) -> Result<usize> {
+    prepare_for(out, len, name, true)
+}
+pub fn prepare_for(out: &mut [u8], mut len: usize, name: &str, code_aliases: bool) -> Result<usize> {
     let mut ehdr: Ehdr = read(out, 0).context("truncated ELF header")?;
     if ehdr.e_type != ET_REL || ehdr.e_machine != bald_elf_types::EM_PPC64 {
         return Ok(len);
@@ -215,7 +218,7 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
     // Extended symbol section indices would need their own table rewritten;
     // such an object keeps its `.opd` whole, which is only coarser.
     let xindex = object.headers.iter().any(|h| h.sh_type == SHT_SYMTAB_SHNDX);
-    let aliases = object.dot_entries(out, symtab, &opds, &mut len)?;
+    let aliases = code_aliases && object.dot_entries(out, symtab, &opds, &mut len)?;
     let mut split = false;
     if !xindex {
         for &opd in &opds {
@@ -594,7 +597,7 @@ pub fn normalize_native<'link>(
     let room = growth_bound(&headers, names, data);
     let mut out = vec![0; data.len().checked_add(room).context("PPC64 normalization size overflow")?];
     out[..data.len()].copy_from_slice(data);
-    let len = prepare(&mut out, data.len(), name)?;
+    let len = prepare_for(&mut out, data.len(), name, !storage.relocatable_output())?;
     out.truncate(len);
     Ok(storage.retain(out).as_slice())
 }

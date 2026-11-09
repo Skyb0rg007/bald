@@ -343,3 +343,24 @@ fn gnu_arm_ifunc_binding_keeps_function_weak_and_dynamic_list_rules() {
     assert!(base.preemptible_export(&[file], &resolution, id, true));
     assert!(!base.preemptible_export(&[file], &resolution, id, false));
 }
+
+#[test]
+fn gnu_protected_word_binding_follows_the_target_backend() {
+    let storage = LinkStorage::new();
+    let keys = NameHashContext::default();
+    let excluded = FxHashSet::default();
+    let id = GlobalId::from_usize_unchecked(0);
+    for machine in [bald_elf_types::EM_X86_64, bald_elf_types::EM_PPC64] {
+        for kind in [STT_OBJECT, STT_FUNC] {
+            let bytes = object(machine, STB_GLOBAL, kind);
+            let file = parse_object(&storage, "protected.o", &bytes).unwrap();
+            let resolution = resolution(keys.keys(), Definition::Section(InputSymbolId::from_usize_unchecked(0, 1)), 3);
+            assert_eq!(
+                policy(false, &excluded).preemptible_export(&[file], &resolution, id, true),
+                machine == bald_elf_types::EM_X86_64 || kind == STT_FUNC,
+                "machine={machine}, kind={kind}",
+            );
+            assert!(!policy(true, &excluded).preemptible_export(&[file], &resolution, id, true));
+        }
+    }
+}

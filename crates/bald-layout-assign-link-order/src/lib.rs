@@ -1,4 +1,5 @@
 //! Final-position ordering for mixed link-order metadata.
+mod starts;
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_input_storage::LinkStorage;
@@ -20,6 +21,9 @@ pub fn prepare<'link>(
     options: SectionOptions<'_>,
     (deletions, folded): (&Deletions, &bald_folded_sections::FoldedSections),
 ) -> Result<Prepared<'link>> {
+    if !options.lld && options.script.is_none() && !options.section_start.is_empty() {
+        starts::pad(storage, &mut bin, options.section_start)?;
+    }
     // Pending outputs carry adjacent marker/header records; a real self-link
     // has only its header record and must retain the ordinary fast path.
     let mixed = bin

@@ -48,7 +48,15 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     let imported = || layout.tls_loader_bound(obj, resolution, target);
     if matches!(rtype, R_386_GOT32 | R_386_GOT32X)
         && !layout.lld
-        && !imported()
+        && !target
+            .sym
+            .index()
+            .checked_sub(obj.first_global)
+            .and_then(|index| resolution.file_globals[target.file.index()].get(index))
+            .is_some_and(|global| {
+                layout.global_flags[global.index()] & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_RELAXABLE)
+                    == bald_reloc_scan::GF_INTERPOSABLE
+            })
         && ifunc.is_none()
         && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0
         && bald_elf_i386::got32_relaxable(dst, rela.r_offset)

@@ -95,6 +95,7 @@ pub fn write_dynamic<'link>(
             dynstr: &metadata.dynstr,
             dynsyms: &metadata.dynsyms,
             sparc_registers: &metadata.sparc_registers,
+            unaligned_base: metadata.unaligned_base,
             dynsym_name_offs: &metadata.dynsym_name_offs,
             dynsym_undef_overrides: &metadata.dynsym_undef_overrides,
             copies: &metadata.copies,
@@ -179,6 +180,7 @@ pub fn write_dynamic<'link>(
         copy_aliases: &metadata.copy_aliases,
         preemptible: &metadata.preemptible,
         dynsym_map: &metadata.dynsym_map,
+        unaligned_base: metadata.unaligned_base,
         loader: sections.interp_sec.is_some() || layout.shared,
     };
     relocs::write_iplt(out, relocation_layout, relocation_info)?;

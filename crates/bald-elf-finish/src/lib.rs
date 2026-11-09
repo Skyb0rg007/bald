@@ -560,6 +560,8 @@ pub fn finish_link_expanded<'link>(
             Vec::new()
         };
         script_warnings.flush();
+        let stack = (opts.image.execstack, opts.image.missing_stack_note);
+        bald_elf_diagnostics::check_partial_stack(args, &files, stack, diagnostics)?;
         partial_warnings(args, &files, &bin.link_warnings, &resolution, diagnostics)?;
         if let Some(native) = object_only_native {
             bald_elf_partial_policy::object_only::append(
@@ -744,10 +746,7 @@ pub fn finish_link_expanded<'link>(
                 ),
                 rwx_segments: bald_elf_diagnostics::RwxSegmentOptions {
                     warn: args.elf.diagnostics.warn_rwx_segments
-                        && (args.elf.script.script_sections.is_none()
-                            || args.elf.script.defsyms_only
-                            || args.elf.diagnostics.warn_rwx_explicit
-                            || args.elf.diagnostics.error_rwx_segments)
+                        && args.elf.optimization.oformat.is_none()
                         && (arch != bald_elf_types::Arch::Sparc64 || args.elf.diagnostics.error_rwx_segments),
                     error: args.elf.diagnostics.error_rwx_segments,
                     output: &args.common.output_name,
@@ -888,7 +887,7 @@ pub fn finish_link_expanded<'link>(
     match args.elf.optimization.oformat {
         Some(bald_args_elf_formats::RawFormat::Binary) => bald_output_binary::write_binary_image(&staged, outsecs)?,
         Some(bald_args_elf_formats::RawFormat::Ihex) => {
-            bald_output_records::write(&staged, None, &files, outsecs, placements)?
+            bald_output_records::write(&staged, None, &files, outsecs, placements, &layout.script.script_writes)?
         }
         Some(bald_args_elf_formats::RawFormat::Symbolsrec) => {
             bald_output_records::write_symbols(
@@ -899,11 +898,12 @@ pub fn finish_link_expanded<'link>(
                 &layout.symbols.symtab,
                 &layout.sections.order,
                 layout.synthetic.tls.as_ref(),
+                &layout.script.script_writes,
             )?;
         }
         Some(bald_args_elf_formats::RawFormat::Srec) => {
             let name = Some(&*output_name);
-            bald_output_records::write(&staged, name, &files, outsecs, placements)?
+            bald_output_records::write(&staged, name, &files, outsecs, placements, &layout.script.script_writes)?
         }
         None => {}
     }

@@ -23,6 +23,17 @@ pub(crate) fn retained<'link>(
     let rows = unsafe { &*(full as *mut [MaybeUninit<Rela>] as *const [Rela]) };
     Ok((Relocations::Full(rows), maximum))
 }
+/// ELF32 deltas wrap at 32 bits before widening to the internal records.
+pub(crate) fn retained32<'link>(storage: &'link LinkStorage, bytes: &[u8]) -> Result<(Relocations<'link>, u32)> {
+    let mut rows = bald_elf_crel::decode(bytes)?;
+    let mut maximum = 0;
+    for row in &mut rows {
+        row.r_offset = u64::from(row.r_offset as u32);
+        row.r_addend = i64::from(row.r_addend as i32);
+        maximum = maximum.max(row.sym());
+    }
+    Ok((Relocations::Full(storage.retain(rows).as_slice()), maximum))
+}
 /// Profiles use REL symbol pairs even on ELF64 RELA targets. Keep a checked
 /// normalized view for partial links; final ordering still reads the wire table.
 pub(crate) fn profile<'link>(storage: &'link LinkStorage, bytes: &[u8], symbols: u32) -> Result<Relocations<'link>> {
@@ -146,6 +157,17 @@ mod tests {
     }
     fn fields(row: Rela) -> (u64, u64, i64) {
         (row.r_offset, row.r_info, row.r_addend)
+    }
+    #[test]
+    fn elf32_crel_wraps_deltas_before_widening() {
+        let storage = LinkStorage::new();
+        let mut bytes = table(Rela { r_offset: 0xffff_fffc, r_info: (1 << 32) | 1, r_addend: i32::MAX as i64 });
+        bytes[0] = 20; // Two explicit-addend records.
+        bytes.push((8 << 3) | 4); // Offset wraps to four; signed addend wraps to MIN.
+        leb(&mut bytes, 1, true);
+        let (rows, maximum) = super::retained32(&storage, &bytes).unwrap();
+        assert_eq!(maximum, 1);
+        assert_eq!(fields(rows.at(1)), (4, (1 << 32) | 1, i32::MIN as i64));
     }
     #[test]
     fn profile_pairs_validate_records_and_symbol_indices() {

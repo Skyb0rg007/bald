@@ -98,3 +98,68 @@ mod packed_tests {
         }
     }
 }
+
+/// BFD's PE auto-export rules differ from LLD's runtime exclusions.
+fn gnu_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
+    let name = if i386 { symbol.strip_prefix(b"_").unwrap_or(symbol) } else { symbol };
+    if (i386 && name == b"cygwin_attach_dll")
+        || (!i386 && name == b"DllEntryPoint")
+        || name == b"DllEntryPoint@0"
+        || [
+            b"DllMain".as_slice(),
+            b"DllMain@12",
+            b"DllMainCRTStartup",
+            b"DllMainCRTStartup@12",
+            b"cygwin_crt0",
+            b"cygwin_premain0",
+            b"cygwin_premain1",
+            b"cygwin_premain2",
+            b"cygwin_premain3",
+            b"_NULL_IMPORT_DESCRIPTOR",
+        ]
+        .contains(&name)
+        || [b"_head_".as_slice(), b"_IMPORT_DESCRIPTOR_", b".weak."].iter().any(|prefix| name.starts_with(prefix))
+        || name.ends_with(b"_iname")
+    {
+        return false;
+    }
+    fn base(path: &str) -> &str {
+        path.rsplit(['/', '\\']).next().unwrap_or(path)
+    }
+    if let Some((archive, _)) = object.strip_suffix(')').and_then(|o| o.rsplit_once('(')) {
+        let archive = base(archive);
+        let library = archive.strip_suffix(".a").or_else(|| archive.strip_suffix(".lib")).unwrap_or(archive);
+        let library = library.strip_suffix(".dll").unwrap_or(library);
+        ![
+            "libgcc",
+            "libgcc_s",
+            "libstdc++",
+            "libmingw32",
+            "libmingwex",
+            "libg2c",
+            "libsupc++",
+            "libobjc",
+            "libgcj",
+            "libmsvcrt",
+            "libmsvcrt-os",
+            "libucrt",
+            "libucrtbase",
+            "libcygwin",
+        ]
+        .contains(&library)
+    } else {
+        ![
+            "crt0.o",
+            "crt1.o",
+            "crt2.o",
+            "dllcrt1.o",
+            "dllcrt2.o",
+            "gcrt0.o",
+            "gcrt1.o",
+            "gcrt2.o",
+            "crtbegin.o",
+            "crtend.o",
+        ]
+        .contains(&base(object))
+    }
+}

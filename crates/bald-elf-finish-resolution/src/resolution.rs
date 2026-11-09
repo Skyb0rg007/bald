@@ -347,6 +347,7 @@ pub fn run<'link>(
                 let merge =
                     merge_pipeline.map(|(loaded_indices, scans)| MergePreparation::Pipeline { loaded_indices, scans });
                 Ok(Some(PreLayout::Core(Box::new(bald_layout_bin_core::bin_core(
+                    Some(diag),
                     input_context.storage(),
                     input_context.cache_recorder(),
                     files,
@@ -607,8 +608,13 @@ pub fn run<'link>(
             bald_script_symbol_types::script_symbols(script, files, &mut resolution, resolve.symbols.ld_lld);
     }
     bald_elf_absolute_assignments::numeric_assignments(resolve.defsyms, &mut resolution, resolve.symbols.ld_lld);
-    if resolve.warn_common {
-        bald_elf_common_policy::warnings::warn_common(diag, files, &resolution);
-    }
+    bald_elf_common_policy::warnings::warn_common(
+        diag,
+        files,
+        &resolution,
+        dsos,
+        resolve.symbols.ld_lld,
+        resolve.warn_common,
+    );
     Ok(ResolutionOutput { discarded, resolution, merge_roots, pre_core })
 }

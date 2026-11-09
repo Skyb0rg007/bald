@@ -61,6 +61,12 @@ impl LinkStorage {
         self.parse.lld.load(Ordering::Relaxed)
     }
     /// Only unclaimed GCC IR preserved by a GNU relocatable link may lack machine code.
+    pub fn set_relocatable_output(&self, enabled: bool) {
+        self.parse.relocatable_output.store(enabled, Ordering::Relaxed);
+    }
+    pub fn relocatable_output(&self) -> bool {
+        self.parse.relocatable_output.load(Ordering::Relaxed)
+    }
     pub fn allow_relocatable_lto(&self) {
         self.parse.relocatable_lto.store(true, Ordering::Relaxed);
     }

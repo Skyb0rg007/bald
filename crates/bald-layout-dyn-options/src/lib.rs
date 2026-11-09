@@ -44,4 +44,5 @@ pub struct DynamicOptions<'a> {
     pub output: DynamicOutputOptions<'a>,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub pack_relative_relocs: bool,
+    pub pack_relative_relocs_glibc: bool,
 }

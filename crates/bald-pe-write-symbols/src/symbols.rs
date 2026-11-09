@@ -107,13 +107,13 @@ pub fn plan<'a>(
             o.body.iter().any(|b| matches!(b, bald_script_sections::SecCommand::Assign(a) if a.name.as_bytes()==ctor))
         })
     }) && (!stdcall.msvc || stdcall.mingw)
-        && (references_ctor_list || gnu_default || linker_lists && defined.contains_key(ctor));
+        && (references_ctor_list || gnu_default || !gnu_ld && (!stdcall.msvc || linker_lists));
     let dtor_needed = !script.is_some_and(|s| {
         s.commands().iter().filter_map(bald_script_sections::Command::output).any(|o| {
             o.body.iter().any(|b| matches!(b, bald_script_sections::SecCommand::Assign(a) if a.name.as_bytes()==dtor))
         })
     }) && (!stdcall.msvc || stdcall.mingw)
-        && (references_dtor_list || gnu_default || linker_lists && defined.contains_key(dtor));
+        && (references_dtor_list || gnu_default || !gnu_ld && (!stdcall.msvc || linker_lists));
     let ctor_list_out = (ctor_needed
         && (linker_lists || !stdcall.msvc || !(defined.contains_key(ctor) || absolute_names.contains(ctor))))
     .then(|| synthesize_runtime_list(sections, &mut defined, b".ctors", ctor, width))

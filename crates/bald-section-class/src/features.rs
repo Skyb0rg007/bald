@@ -411,6 +411,13 @@ impl NameFlags {
         self.0 |= u8::from(root) << 1;
         self
     }
+    pub fn with_crel(mut self, present: bool) -> Self {
+        self.0 |= u8::from(present) << 2;
+        self
+    }
+    pub fn crel(self) -> bool {
+        self.0 & 4 != 0
+    }
     pub fn binary_root(self) -> bool {
         self.0 & 2 != 0
     }

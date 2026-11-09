@@ -114,6 +114,8 @@ pub struct PeArgs {
     /// Which header settings a GNU spelling gave (`explicit` bits); the
     /// rest take GNU ld's defaults in a GNU-style link.
     pub gnu_explicit: u8,
+    /// PE emulation-specific switches, validated after target selection.
+    pub gnu_emulation_options: u8,
     pub image_version: (u16, u16),
     pub subsystem_version: (u16, u16),
     /// Counterfactual version with bare --subsystem options ignored: numeric
@@ -393,6 +395,7 @@ impl Default for PeArgs {
             heap_commit: 0x1000,
             os_version: (6, 0),
             gnu_explicit: 0,
+            gnu_emulation_options: 0,
             image_version: (0, 0),
             subsystem_version: (6, 0),
             mingw_subsystem_version: (6, 0),

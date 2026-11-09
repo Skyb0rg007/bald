@@ -196,8 +196,8 @@ fn link_output<'a>(
     let gnu_default_layout =
         opts.gnu_ld && opts.script_sections.as_ref().is_none_or(|script| !script.inserts.is_empty());
     if gnu_default_layout {
-        for name in [b".ctors".as_slice(), b".dtors"] {
-            prepared.deferred_merges.push((name, b".rdata"));
+        for name in [b".ctors".as_slice(), b".dtors", b".fini"] {
+            prepared.deferred_merges.push((name, b".text"));
         }
     }
     bald_pe_directory_merge::apply(&mut prepared, &opts.section_layout)?;
@@ -212,11 +212,14 @@ fn link_output<'a>(
     if opts.gnu_ld {
         for section in &mut prepared.outsecs {
             let (set, clear) = match section.name.as_slice() {
-                b".text" => (0x60000020, if opts.writable_text || pseudo_relocs.loader() { 0 } else { 0x80000000 }),
-                b".data" | b".CRT" => (0xc0000040, 0),
+                b".text" => (
+                    if gnu_default_layout { 0x60000060 } else { 0x60000020 },
+                    if opts.writable_text || pseudo_relocs.loader() { 0 } else { 0x80000000 },
+                ),
+                b".data" | b".CRT" | b".idata" => (0xc0000040, 0),
                 b".bss" => (0xc0000080, 0),
                 b".tls" => (0xc0000040, 0),
-                b".idata" | b".rdata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => (0x40000040, 0x80000000),
+                b".rdata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => (0x40000040, 0x80000000),
                 b".reloc" => (0x42000040, 0x80000000),
                 b".arch" => (0x42400040, 0x80000000),
                 _ => (0, 0),

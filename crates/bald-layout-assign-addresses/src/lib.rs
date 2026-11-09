@@ -296,8 +296,8 @@ pub fn assign_addresses(
     let (relro_addr, relro_size) = match (script_relro, relro_start) {
         (Some(region), _) if relro_enabled => region,
         (Some(_), _) => (0, 0),
-        (None, Some(start)) => (start, align_up(relro_end, page) - start),
-        (None, None) => (0, 0),
+        (None, Some(start)) if relro_enabled => (start, align_up(relro_end, page) - start),
+        (None, _) => (0, 0),
     };
     let relro_offset = outsecs
         .iter()

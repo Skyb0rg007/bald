@@ -232,8 +232,12 @@ pub fn symbol_order_sections(
     folded: &FxHashMap<InputSectionId, InputSectionId>,
     warn_missing: bool,
 ) -> Vec<InputSectionId> {
-    let rank: FxHashMap<&[u8], usize> =
-        (symbol_order.iter().enumerate().rev()).map(|(at, name)| (name.as_slice(), at)).collect();
+    let mut rank: FxHashMap<&[u8], usize> = FxHashMap::default();
+    for (at, name) in symbol_order.iter().enumerate().rev() {
+        if rank.insert(name, at).is_some() && lld {
+            diagnostics.warn(format_args!("duplicate ordered symbol: {}", String::from_utf8_lossy(name)));
+        }
+    }
     let mut ranked: Vec<(usize, InputSectionId)> = Vec::with_capacity(symbol_order.len());
     let mut found = vec![false; symbol_order.len()];
     for (at, name) in symbol_order.iter().enumerate() {
