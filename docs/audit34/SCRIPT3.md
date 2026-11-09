@@ -25,3 +25,46 @@ where noted) and ld.lld 23, bald run as `ld` and `ld.lld`. Tests are in
 | A34-SCRIPT3-15 | GNU mode: a positional `SECTIONS` redescribing a built-in name (`.text : { *(.mytext) }`) is laid out straight after `.data` (0x403002, in the data LOAD); GNU makes a second `.text` at the default script's final dot (0x405008, own LOAD), as bald does for a new name. Possibly the same redescribed-name path as -03 | wrong-output | positional layout over the built-in script (redescribed names) | `gnu_positional_redescribed_name_follows_the_default_script` | failing |
 | A34-SCRIPT3-16 | GNU mode: a script named by `INPUT`/`GROUP` that holds output section statements links (with only the "did you forget -T?" warning; under `-T` its description is dropped); GNU 2.42/2.44 fail "file format not recognized" | accepts-invalid | GNU-mode nested script loading | `gnu_nested_script_rejects_output_sections` | failing |
 | A34-SCRIPT3-17 | GNU mode, script with `.interp`/`.text`/`.data` only: linker-made `.dynsym/.dynstr/.gnu.hash` go after `.text .plt .rela.dyn` in a non-PIE executable, and `.rela.dyn` leads them in `-shared`; GNU puts them after `.interp`, `.rela.dyn` after `.plt` (bald's `-pie` matches) | wrong-output | GNU-mode placement of claimed linker-made dynamic sections under a script | `gnu_dynamic_orphans_follow_interp_description` | failing |
+
+Notes.
+
+- -03 and -15 may share one root (bald's handling of positional
+  descriptions that reuse a built-in name). -02 may share the positional
+  data-segment computation with an unfiled case: `ld s.o p.ld` with
+  p.ld = `SECTIONS { .text : { *(.text) } } y = .;` and a text-only s.o
+  gives `y` 0x403000 (GNU 0x402000).
+- The tests for -16 and -17 were checked by hand with the bald binary (the
+  same commands fail as described) while the disk was full, so they were
+  committed before their test binary was built.
+
+These matched the references: `INPUT`/`GROUP` path search (script
+directory, cwd, `-L`, sysroot-prefixed and absolute paths inside the sysroot,
+`-l:`), `AS_NEEDED` scope, `-Bstatic`, `SEARCH_DIR` ordering against `-L` for
+`-T` and positional scripts, `STARTUP` (also "multiple STARTUP files"),
+`OUTPUT` and `-o`, `OUTPUT_FORMAT` with three arguments and `-EB`/`-EL`
+(AArch64), `TARGET(binary)` in GNU mode, `EXTERN` extraction and GC
+roots, `NOCROSSREFS`/`NOCROSSREFS_TO` (PLT, GOT, data, debug, local-label and
+quoted names, GC'd or discarded referrers), `REGION_ALIAS` (chains, use
+before MEMORY, redefinition, across scripts, GNU's alias quirks),
+`LD_FEATURE("SANE_EXPR")` expression sections, `CONSTRUCTORS`,
+`CREATE_OBJECT_SYMBOLS`, `SORT_NONE`, `REVERSE` and nestings,
+`SORT_BY_INIT_PRIORITY` on `.ctors` and `.init_array`, `KEEP` with
+`--gc-sections` and `/DISCARD/`, `DATA_SEGMENT_*` user scripts with
+`-z relro/norelro/now` and several page sizes (x86-64 and AArch64),
+`CONSTANT`, `SEGMENT_START` for `-T*` options, MEMORY expressions,
+`INCLUDE` in MEMORY/SECTIONS/bodies and its search, multiple `-T`, `-dT`
+with `-T` and INSERT, `ASSERT` outside SECTIONS, `PROVIDE` with `.`,
+script symbols that a DSO also defines, `HIDDEN` with a version script,
+quoted section names, `EXCLUDE_FILE` positions, `:phdr` without PHDRS, and
+NOLOAD/`AT>` region LMAs.
+
+Not filed: GNU `FORCE_COMMON_ALLOCATION` places commons in hash-table
+order. `INHIBIT_COMMON_ALLOCATION` from a positional script under `-r`
+works in GNU only because the check runs first; for an executable or
+`-shared` GNU crashes with an internal error. LLD 23 accepts a
+`/DISCARD/` of `.plt` or `.dynsym` and writes broken output, and errors on a
+`.tbss` placed `> RAM AT> ROM` with a bogus region overflow. bald's
+`ld -pie` writes no PT_PHDR without shared libraries, by design. GNU hangs
+on a script that names itself in `INPUT`. Not in this area: GNU AArch64
+`-pie` and `-shared` outputs export `.text` and `.data` section symbols in
+`.dynsym`, and bald exports none.
