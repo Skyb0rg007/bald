@@ -10304,6 +10304,7 @@ dependencies = [
  "bald-output-synthetic",
  "bald-parallel-write",
  "bald-rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -14974,6 +14975,7 @@ name = "bald-resolve-dso-types"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-elf",
  "bald-dso-selection-policy",
  "bald-dynamic",
