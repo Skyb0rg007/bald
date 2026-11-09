@@ -857,21 +857,24 @@ pub fn load<'link>(
             import.direct_dll = direct_dll_paths.contains(&import.library);
         }
     }
-    let subsystem = if pe_args.lld_mingw && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
+    let configured = settings.subsystem(pe_args.subsystem.as_deref());
+    let mut inferred_mains = None;
+    let subsystem = if pe_args.lld_mingw && configured.is_none() {
         Some(if dll { SUBSYSTEM_GUI } else { SUBSYSTEM_CONSOLE })
-    } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
+    } else if pe_args.lld_link && configured.is_none() {
         if dll {
             Some(SUBSYSTEM_GUI)
         } else {
             let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix);
+            inferred_mains = Some(mains);
             infer_subsystem(false, mains)
         }
     } else {
         None
     };
-    if pe_args.lld_link && !dll && !pe_args.no_entry {
-        let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix);
-        let configured = settings.subsystem(pe_args.subsystem.as_deref());
+    if pe_args.lld_link && !dll && !pe_args.no_entry && (configured.is_none() || defaulted_entry) {
+        let mains =
+            inferred_mains.unwrap_or_else(|| main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix));
         bald_pe_driver_entry::warn_ambiguous_mains(
             mains,
             configured.is_none(),

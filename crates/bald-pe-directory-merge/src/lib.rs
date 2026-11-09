@@ -96,6 +96,14 @@ fn apply_impl<const BATCH: bool>(
         };
         for source in sources {
             ensure!(source != destination, "cyclic PE directory merge");
+            if !prepared.gnu_ld
+                && matches!(prepared.idata_section, Some(bald_pe_write_prepare::IdataSection::Short(out)) if out == source)
+            {
+                let base = align(prepared.outsecs[destination.index()].size, 4)?;
+                prepared.idata_plan.align_tables(base);
+                prepared.outsecs[source.index()].size = prepared.idata_plan.size;
+                prepared.original_sizes[source.index()] = prepared.idata_plan.size;
+            }
             let section = &prepared.outsecs[source.index()];
             let (source_align, source_size, source_raw, source_chars) =
                 (section.align, section.size, section.has_raw, section.chars);

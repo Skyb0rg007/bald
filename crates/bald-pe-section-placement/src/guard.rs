@@ -10,8 +10,9 @@ pub(super) fn aligned(
     placements: &[Vec<Placement>],
     roles: &[Vec<Option<Comdat<'_>>>],
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
+    roots: &[&[u8]],
 ) -> Vec<Vec<bool>> {
-    let mut unresolved = FxHashMap::default();
+    let mut unresolved: FxHashMap<&[u8], bool> = roots.iter().map(|&name| (name, true)).collect();
     let mut result: Vec<Vec<bool>> = objects.iter().map(|object| vec![false; object.sections.len()]).collect();
     for (oi, object) in objects.iter().enumerate() {
         let cfg = object.symbols.iter().any(|s| {

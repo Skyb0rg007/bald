@@ -6,7 +6,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_error::implementation::integer_context as int_context;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 mod known;
 
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -27,6 +27,7 @@ pub type RangeThunks = FxHashMap<RelocationSite, RangeThunk>;
 pub type Unresolved<'a> = Option<&'a dyn Fn(&[u8]) -> bool>;
 
 const THUNK_SIZE: u64 = 12;
+const THUNK_MARGIN: u64 = 100 * 1024;
 
 /// A branch that may need a thunk: its object, section and relocation
 /// index, offset in its section, range bits and target.
@@ -142,7 +143,8 @@ pub fn sites<'a>(
     // presence of a default directory merge does not require a thunk.
     sites.retain(|site| {
         matches!(site.target, Target::Absolute(..))
-            || upper.saturating_add(u64::from(site.addend().unsigned_abs())) >= 1u64 << (site.bits - 1)
+            || upper.saturating_add(u64::from(site.addend().unsigned_abs())).saturating_add(THUNK_MARGIN)
+                >= 1u64 << (site.bits - 1)
             || unresolved.is_some_and(|unresolved| matches!(site.target, Target::Name(name, _) if unresolved(name)))
     });
     if !sites.is_empty() {
@@ -169,11 +171,21 @@ pub fn place(
     let targets = known::targets(objects, sections, &sites);
     let mut needed: Vec<_> =
         sites.iter().zip(&targets).map(|(site, &target)| !known::reaches(site, target, sections)).collect();
-    if needed.iter().all(|&needed| needed) {
-        return place_reserved(objects, sections, text, sites, tail);
-    }
     if !needed.iter().any(|&needed| needed) {
         return Ok(RangeThunks::default());
+    }
+    let active_outputs: FxHashSet<_> = sites
+        .iter()
+        .zip(&needed)
+        .filter(|(_, needed)| **needed)
+        .map(|(site, _)| sections.placements[site.object][site.section].out)
+        .collect();
+    for ((site, &target), needed) in sites.iter().zip(&targets).zip(&mut needed) {
+        *needed |= active_outputs.contains(&sections.placements[site.object][site.section].out)
+            && !known::reaches_with_margin(site, target, sections, THUNK_MARGIN);
+    }
+    if needed.iter().all(|&needed| needed) {
+        return place_reserved(objects, sections, text, sites, tail, THUNK_MARGIN);
     }
     // Islands can move a later target across a short branch's boundary.
     // Re-plan from the input placements until every remaining direct branch
@@ -181,12 +193,13 @@ pub fn place(
     let offsets: Vec<Vec<_>> = sections.placements.iter().map(|file| file.iter().map(|p| p.off).collect()).collect();
     let sizes: Vec<_> = sections.outsecs.iter().map(|section| section.size).collect();
     let original_tail = *tail;
+    let mut margin = THUNK_MARGIN;
     loop {
         let active = sites.iter().zip(&needed).filter(|(_, needed)| **needed).map(|(site, _)| site.clone()).collect();
-        let thunks = place_reserved(objects, sections, text, active, tail)?;
+        let thunks = place_reserved(objects, sections, text, active, tail, margin)?;
         let mut changed = false;
         for ((site, &target), needed) in sites.iter().zip(&targets).zip(&mut needed) {
-            if !*needed && !known::reaches(site, target, sections) {
+            if !*needed && !known::reaches_with_margin(site, target, sections, margin) {
                 *needed = true;
                 changed = true;
             }
@@ -203,6 +216,11 @@ pub fn place(
             section.size = size;
         }
         *tail = original_tail;
+        margin = margin.saturating_mul(2);
+        for ((site, &target), needed) in sites.iter().zip(&targets).zip(&mut needed) {
+            *needed |= active_outputs.contains(&sections.placements[site.object][site.section].out)
+                && !known::reaches_with_margin(site, target, sections, margin);
+        }
     }
 }
 
@@ -212,6 +230,7 @@ fn place_reserved(
     text: OutputSectionId,
     sites: Vec<Site<'_>>,
     tail: &mut u64,
+    margin: u64,
 ) -> Result<RangeThunks> {
     // Contributions to `text`, in address order, with their sites.
     let mut contributions: Vec<(u64, usize, usize)> = Vec::new();
@@ -255,7 +274,7 @@ fn place_reserved(
         for site in by_section.remove(&(object_index, section_index)).unwrap() {
             let at = start + site.offset;
             // Keep a margin for the islands this one's reuse cannot see.
-            let reach = (1u64 << (site.bits - 1)) - (1u64 << (site.bits - 4));
+            let reach = (1u64 << (site.bits - 1)).saturating_sub(margin);
             let key = RelocationSite::from_indices_unchecked(site.object, site.section, site.relocation);
             if let Some(&slot) = latest.get(&site.target)
                 && at - slot < reach
@@ -304,7 +323,7 @@ fn place_reserved(
             groups.entry(out).or_default().push(site);
         }
         for (out, sites) in groups {
-            thunks.extend(place_reserved(objects, sections, out, sites, &mut 0)?);
+            thunks.extend(place_reserved(objects, sections, out, sites, &mut 0, margin)?);
         }
     }
     Ok(thunks)
@@ -332,7 +351,7 @@ pub fn route(
     }
     let delta = i64::try_from(i128::from(effective) - i128::from(site_rva))
         .map_err(|e| int_context(e, "PE ARM64 branch delta exceeds i64"))?;
-    if delta & 3 != 0 || fits_signed(delta, bits) {
+    if delta & 3 != 0 || thunk.is_none() && fits_signed(delta, bits) {
         return Ok(target_rva);
     }
     let &RangeThunk { out, off, .. } = thunk.context("ARM64 branch relocation is out of range and has no thunk")?;

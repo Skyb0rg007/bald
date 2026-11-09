@@ -58,6 +58,34 @@ pub struct Idata {
 }
 
 impl Idata {
+    /// Keep pointer tables naturally aligned when the directory joins a section at a four-byte boundary.
+    pub fn align_tables(&mut self, base: u64) {
+        let Some(first) = self.dlls.first() else {
+            return;
+        };
+        let old = first.ilt_off;
+        let desired = (base + self.dir_off + self.dir_size).next_multiple_of(self.entry) - base;
+        if desired == old {
+            return;
+        }
+        let shift = |offset: u64| if desired >= old { offset + (desired - old) } else { offset - (old - desired) };
+        self.size = shift(self.size);
+        self.iat_off = shift(self.iat_off);
+        for offset in self.slot_off.values_mut() {
+            *offset = shift(*offset);
+        }
+        for dll in &mut self.dlls {
+            dll.ilt_off = shift(dll.ilt_off);
+            dll.iat_off = shift(dll.iat_off);
+            dll.name_rva_off = shift(dll.name_rva_off);
+            for import in &mut dll.imports {
+                if !import.by_ordinal {
+                    import.hint_name_off = shift(import.hint_name_off);
+                }
+            }
+        }
+    }
+
     /// GNU SORT(*) may interleave synthesized and traditional descriptors.
     pub fn set_descriptor_offset(&mut self, index: usize, offset: u64) {
         self.dlls[index].descriptor_off = offset;

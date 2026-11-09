@@ -142,12 +142,10 @@ pub struct PrepareOptions<'a> {
     pub safe_seh: bool,
     /// Duplicate weak definitions: error, or warning under `/FORCE:MULTIPLE`.
     pub duplicate_weak: Option<bool>,
-    /// The entry symbol, if any.
     pub entry: &'a str,
 }
 #[derive(Clone, Copy)]
 pub struct SyntheticOptions<'a> {
-    /// The extended DLL characteristics record (CET_COMPAT is 1); zero writes none.
     pub ex_dll_characteristics: u32,
     /// `/BUILD-ID`: a CodeView record even without a PDB.
     pub build_id: bool,
@@ -204,7 +202,9 @@ pub fn prepare_timed<'a>(
         bald_coff::validate_fail_if_mismatch(objects)?;
     }
     let (file_align, sect_align, arm64, mut thunk_size) = validate_options(objects, source_imports, opts.validation)?;
-    let thunk_alignment = if !opts.gnu_ld && opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64 {
+    let thunk_alignment = if !opts.gnu_ld
+        && (opts.synthetics.guard_cf || opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64)
+    {
         16
     } else if arm64 {
         4
@@ -226,6 +226,7 @@ pub fn prepare_timed<'a>(
         })
         .collect();
     let call_graph = bald_pe_section_plan::CallGraphOptions { order: &order, ..opts.call_graph };
+    let roots = symbols::export_roots(&export_requests, opts.entry);
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
@@ -253,12 +254,12 @@ pub fn prepare_timed<'a>(
         opts.slotted,
         call_graph,
         phase,
+        &roots,
     )?;
     if let Some(script) = opts.script_sections {
         bald_pe_script_plan::apply(objects, script, &mut sections, sect_align, opts.image_base)?;
     }
     phase("pe-section-layout");
-    let roots = symbols::export_roots(&export_requests, opts.entry);
     let one_hop = opts.one_hop_alternates.then_some(symbols::OneHop { roots: &roots, imports: source_imports });
     let mut symbols = symbols::plan(
         objects,

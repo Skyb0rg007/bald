@@ -34,7 +34,7 @@ pub(super) fn plan(
     unresolved: bald_pe_range_thunks::Unresolved<'_>,
 ) -> Result<SyntheticPlan> {
     let (mut thunk_base, mut text_idx) = reserve_import_thunks(sections, &imports.thunk_syms, thunk_layout, opts);
-    let idata_section = add_idata_section(sections, imports);
+    let idata_section = add_idata_section(sections, imports, thunk_layout.1);
     let edata_idx = add_edata_section(sections, exports);
     let debug_plan = add_debug_section(objects, source_imports, sections, opts)?;
     let arm64_range_thunks = if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
@@ -131,7 +131,7 @@ fn reserve_import_thunks(
         )
     });
     let padding = u64::from(opts.function_pad_min);
-    let alignment = if gnu_ld || opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64 {
+    let alignment = if gnu_ld || opts.guard_cf || opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64 {
         16
     } else if opts.machine == IMAGE_FILE_MACHINE_ARM64 {
         4
@@ -151,7 +151,7 @@ fn reserve_import_thunks(
     sections.outsecs[index.index()].initialized_size = None;
     (base, text_idx)
 }
-fn add_idata_section(sections: &mut SectionPlan<'_>, imports: &ImportPlan<'_>) -> Option<IdataSection> {
+fn add_idata_section(sections: &mut SectionPlan<'_>, imports: &ImportPlan<'_>, gnu: bool) -> Option<IdataSection> {
     if let Some(out) = imports.mixed_out {
         return Some(IdataSection::Mixed(out));
     }
@@ -160,7 +160,7 @@ fn add_idata_section(sections: &mut SectionPlan<'_>, imports: &ImportPlan<'_>) -
             sections,
             b".idata",
             IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
-            8,
+            if gnu { 8 } else { 4 },
             imports.idata.size,
             false,
         ))

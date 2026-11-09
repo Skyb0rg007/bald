@@ -17,8 +17,20 @@ pub fn place<'a>(
     default_merges: DefaultMerges,
     slotted: Option<&rustc_hash::FxHashSet<String>>,
 ) -> Result<SectionPlan<'a>> {
+    place_with_roots(objects, discovered, comdat_info, folds, guard_cf, default_merges, slotted, &[])
+}
+pub fn place_with_roots<'a>(
+    objects: &'a [CoffObject<'a>],
+    discovered: Discovered<'a>,
+    comdat_info: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
+    folds: FxHashMap<InputSectionRef, InputSectionRef>,
+    guard_cf: bool,
+    default_merges: DefaultMerges,
+    slotted: Option<&rustc_hash::FxHashSet<String>>,
+    roots: &[&[u8]],
+) -> Result<SectionPlan<'a>> {
     let aligned = if guard_cf {
-        guard::aligned(objects, &discovered.placements, &comdat_info, &folds)
+        guard::aligned(objects, &discovered.placements, &comdat_info, &folds, roots)
     } else {
         Default::default()
     };
