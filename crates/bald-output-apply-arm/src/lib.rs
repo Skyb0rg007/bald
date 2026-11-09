@@ -278,6 +278,8 @@ pub fn apply<const BE: bool>(dst: &mut [u8], mut input: ApplyInput, err: &dyn Fn
                 // add r0, pc; ldr r0, [r0] — `ldr r0, [pc, r0]` has no
                 // Thumb encoding.
                 TlsDesc::Initial(_) => 0x6800_4478,
+                // Two 16-bit NOPs where Thumb-2 may be missing, as GNU ld.
+                TlsDesc::Local if !bald_elf_arm::branch::has_thumb2(input.cpu_arch) => THUMB_NOP << 16 | THUMB_NOP,
                 TlsDesc::Local => THUMB_NOP_W,
             };
             store::<BE>(&mut dst[off..], Field::ThumbBranch25, insn);
