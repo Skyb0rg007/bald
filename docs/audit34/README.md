@@ -261,3 +261,32 @@ relocation programs on 14 targets).
 
 Round 11 adds **15 distinct strict-criteria bugs** (6 A, 1 B, 8 D). Running
 total: **674 distinct bugs**.
+
+## Round 12 — strict correctness criteria
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-SCRIPTRUN2-02 | A | ld.lld-mode `-z separate-code` + script: segments sharing a page get different file pages, loader maps the wrong bytes over code, SIGSEGV |
+| A34-SCRIPTRUN2-01 | A | ld.lld-mode INSERTed SUBALIGN section placed past its PT_LOAD: program reads 0 / faults |
+| A34-SCRIPTRUN2-03 | A | ld.lld mode reverses `.ctors` folded into `.init_array` (GNU rule): constructors/destructors run in the opposite order to LLD |
+| A34-SCRIPTRUN2-04 | A | GNU-mode ppc64(le) `-z now` + INSERT BEFORE .data: `.toc`/`.plt`/inserted data inside RELRO, stores segfault |
+| A34-DYNRUNARCH-04 | A | GNU-mode sparc64/LoongArch `-shared`: protected IFUNC GOT slot unrelocated, calling `&g` segfaults |
+| A34-DYNRUNARCH-01, -02, -03 | A | GNU-mode ppc64le/ppc64 ELFv1/LoongArch `-Bsymbolic-functions`: exported IFUNC bound locally or symbolically against GNU's rule, the wrong definition runs |
+| A34-SYMRUN2-03 | A | ld.lld-mode ppc64 ELFv1: call through a script alias enters the `.opd` descriptor, SIGSEGV |
+| A34-SYMRUN2-01 | A | GNU mode: `--defsym` alias of an IFUNC gets a different address than the IFUNC (s390x, sparc64, ppc32, LoongArch, ppc64 ELFv1) |
+| A34-DEFSCRIPTT-01, -02 | A | GNU mode: `__bss_start`/`_edata` misplaced around `.sbss`/`.sdata` (LoongArch, ppc32 built-in layout; any INSERT on x86-64/LoongArch): `.bss` walkers miss objects |
+| A34-DYNRUNARCH-05 | B | big-endian ppc64 inputs ≥ 1 MiB: arena `shrink_last` panic from a parallel transcode race |
+| A34-FARRUN-01 | B | AArch64 `-z force-bti`: veneer to a far PLT entry, overflow panic (debug) |
+| A34-FARRUN-02 / A34-FIXREGRESS9-01 | B | ld.lld mode: `lld_end_section` indexes an empty table (`-s`, or a far-call static link referencing `__init_array_end`) — every `-fuse-ld=lld -static -s` program; fixed in 15b73060ea |
+| A34-SYMRUN2-02, -04 | D | RV32 PIC pointer word to a linker-defined symbol refused; GNU-mode `INHIBIT_COMMON_ALLOCATION` input script refused |
+
+Repaired since round 11 and confirmed by running: A34-LOADERSEM-01 / CCFLAGS-01,
+A34-SYMRUN-04, A34-FIXREGRESS7-01, A34-RELOCRUN-01 / LTORUN-01.
+
+Clean under strict criteria: GNU default scripts fed back with `-T` (≈2,700
+configurations on 10 targets) apart from DEFSCRIPTT-01/02; far-distance
+thunk/stub programs on 7 targets apart from the two panics; multi-DSO loader
+semantics on 10 non-x86 targets apart from the IFUNC binding rules above.
+
+Round 12 adds **17 distinct strict-criteria bugs** (12 A, 3 B, 2 D). Running
+total: **691 distinct bugs**.
