@@ -1,0 +1,76 @@
+{
+  "frozen_revision": "49bcaa44e187dc60cec5ac7ae0c367443b14e4c5",
+  "frozen_git_tree": "e09af0ccf07b036438320378f0937c74cc6c0302",
+  "recorded_utc": "2026-11-09T12:20:43.496936+00:00",
+  "owned_worktree": "/tmp/bald-audit34-baseline",
+  "worktree_head": "49bcaa44e187dc60cec5ac7ae0c367443b14e4c5",
+  "worktree_ready": true,
+  "worktree_status_porcelain": "",
+  "main_head_when_checked": "25b060e702827e3c60cd5f2952838e92b1bdc166",
+  "source_verification": {
+    "command": [
+      "git",
+      "diff",
+      "--binary",
+      "49bcaa44e187dc60cec5ac7ae0c367443b14e4c5",
+      "--",
+      "Cargo.toml",
+      "Cargo.lock",
+      "rust-toolchain.toml",
+      "crates",
+      "third-party",
+      "pgo",
+      "routing"
+    ],
+    "pathspec": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "rust-toolchain.toml",
+      "crates",
+      "third-party",
+      "pgo",
+      "routing"
+    ],
+    "main_implementation_diff_bytes": 0,
+    "main_implementation_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "baseline_implementation_diff_bytes": 0,
+    "untracked_implementation_files": []
+  },
+  "build_command": [
+    "cargo",
+    "build",
+    "--profile",
+    "ci-test",
+    "-p",
+    "bald",
+    "--bin",
+    "bald"
+  ],
+  "build_environment": {
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_PROFILE_CI_TEST_DEBUG": "0",
+    "CARGO_PROFILE_CI_TEST_CODEGEN_UNITS": "16",
+    "CARGO_TARGET_DIR": "/tmp/bald-audit34-baseline-target"
+  },
+  "profile": {
+    "name": "ci-test",
+    "optimized": true,
+    "default_features": true,
+    "debug": 0,
+    "codegen_units": 16,
+    "lto": false
+  },
+  "rustc_version_verbose": "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1",
+  "cargo_version": "cargo 1.99.0 (5f94df478 2026-08-27)",
+  "binary_version": "GNU ld (bald-1.0.0; GNU Binutils compatible) 2.44",
+  "binary": {
+    "path": "/tmp/oldest100-baseline-bald",
+    "sha256": "6ac168f475f485133af65582640e1bf1739acceb9315029c0c90547a52d61823",
+    "bytes": 98247216,
+    "built_target_path": "/tmp/bald-audit34-baseline-target/ci-test/bald",
+    "built_target_sha256": "6ac168f475f485133af65582640e1bf1739acceb9315029c0c90547a52d61823"
+  },
+  "candidate_build_performed": false,
+  "baseline_binary_reused_for_optimized_regressions": true,
+  "build_log": "/tmp/oldest100-baseline-build.log"
+}
