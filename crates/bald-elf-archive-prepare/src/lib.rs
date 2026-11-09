@@ -18,7 +18,7 @@ use bald_output_prepopulate::LayoutPrepopulate;
 use bald_resolve_extract as resolve;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract};
 use bald_timing::Timer;
-use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, IntoParallelRefMutIterator, ParallelIterator};
 
 #[derive(Clone, Copy)]
 pub struct PipelineOptions {
@@ -515,7 +515,9 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     if retained != 0 || fresh && options.reads.is_some() {
         retained::order(&mut files, &mut file_indices, &extracted, options.reads.filter(|_| fresh));
     }
-    for (position, (object, &input)) in files.iter_mut().zip(&file_indices).enumerate() {
+    // Each extracted member gets a copy of its object record carrying its
+    // order: 23,821 clones for Chrome release, 10 ms on one thread.
+    let reorder = |(position, (object, &input)): (usize, (&mut &'link ObjectFile<'link>, &usize))| {
         if extracted[input] != 0 || load_order.is_some() {
             let extraction_order = if options.roots.ld_lld { position as u32 + 1 } else { extracted[input] };
             // SAFETY: metadata teardown drops owned containers without reading borrowed input.
@@ -529,7 +531,8 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                 })
             };
         }
-    }
+    };
+    files.par_iter_mut().zip(&file_indices).enumerate().with_min_len(64).for_each(reorder);
     let mut undefined = if options.roots.ld_lld {
         let mut forced = options.roots.undefined.to_vec();
         if !options.roots.undefined_glob.is_empty() {
