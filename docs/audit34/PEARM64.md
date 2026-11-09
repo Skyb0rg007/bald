@@ -24,3 +24,47 @@ and are noted as such.
 | A34-PEARM64-11 | The `__IMPORT_DESCRIPTOR_<dll>` object has empty `.idata$4`/`.idata$5` sections with STATIC symbols (4 sections, 432 bytes); LLVM writes only `.idata$2` and `.idata$6` and names `.idata$4`/`.idata$5` with undefined `IMAGE_SYM_CLASS_SECTION` symbols (352 bytes) | wrong-output (import-library bytes) | crates/bald-pe-implib/src/descriptor.rs `members` (`anchor`) | crates/bald-pe-implib/tests/audit34_pearm64.rs::a34_pearm64_11_import_descriptor_names_idata4_and_idata5_by_section_symbols | failing |
 | A34-PEARM64-12 | Image COFF string table (MinGW, `/debug:dwarf`/`symtab`) holds one string per long name in symbol order; LLD 23 uses LLVM's `StringTableBuilder`: suffix names merged into longer ones and strings ordered by reversed name (59 vs 71 bytes for five symbols). Machine-independent; A34-LLDLINKOPTS-12 covered only where section names go | wrong-output (string-table layout) | crates/bald-pe-coff-symtab/src/lib.rs `append` | crates/bald/tests/audit34_pearm64.rs::a34_pearm64_12_image_string_table_merges_tails | failing |
 | A34-PEARM64-13 | Ambiguous CRT mains are silent: lld-link 23 warns "found main and WinMain; defaulting to /subsystem:console" (`inferSubsystem`) and "found both wmain and main; using latter" (`findDefaultEntry`); bald infers the same subsystem and entry without either warning. Machine-independent | wrong-output (missing diagnostics) | crates/bald-pe-driver-load/src/lib.rs (default entry) / crates/bald-pe-driver-entry/src/lib.rs `infer_subsystem` | crates/bald/tests/audit34_pearm64.rs::a34_pearm64_13_ambiguous_mains_warn | failing |
+
+Verification: each failing test fails on the shared pre-fix binary
+(`/home/user/bald`, `cargo test -p bald --test audit34_pearm64`) for the
+stated reason, and its expectation was checked against LLD 23.1.1 with the
+same inputs (lld-link and `ld.lld -m arm64pe`; -01 also against lld-link
+18). -01 and -02 are fixed with unit tests passing; -09 is a one-line text
+fix whose e2e test was run only against the pre-fix binary.
+
+Clean (no divergence found against LLD 23): every ARM64 relocation type
+end to end (PAGEBASE_REL21 and REL21 with byte addends, PAGEOFFSET_12A,
+PAGEOFFSET_12L with every scale: b/h/s/d/q and 128-bit `str q`, `ldrsw`,
+`ldrsh`, `ldrsb`, `prfm`, embedded scaled addends, the misaligned-offset
+error; SECREL_HIGH12A/LOW12A/LOW12L incl. q and addends crossing 4 KiB;
+BRANCH26/19/14; ADDR32 (no base relocation, as LLD), ADDR32NB, ADDR64
+(DIR64), REL32, SECREL, SECTION, `__ImageBase` in every form); import
+thunk bytes; `.pdata` sorting after `/order`, `/opt:icf`, `/opt:ref`,
+`/merge:.pdata=.rdata|.text` and with range thunks (no `.pdata` for
+thunks, as LLD); SEH (`__C_specific_handler`, also imported) and C++ EH
+(`__CxxFrameHandler3`, `/guard:ehcont` tables) unwind data, packed and
+unpacked; TLS (`_tls_used`, `_tls_index`, x18 TEB access, TLS directory
+alignment); load config and `/guard:cf`/`longjmp`/`ehcont` tables and
+flags (apart from -01, -06); `/fixed` and `/dynamicbase:no` refusal,
+`/base`, default image bases, `/largeaddressaware:no`, `/highentropyva`,
+`/functionpadmin`, `/cetcompat`, subsystem/OS versions; clean refusal of
+ARM64EC/ARM64X objects, import libraries and `/machine:arm64ec|arm64x`;
+malformed relocations (offset past the section, symbol index past the
+table: errors, no panics); MinGW `ld.lld -m arm64pe` C and C++ (clang
+`aarch64-w64-mingw32`) with `--gc-sections`, `--icf=all`, `-shared`,
+`--export-all-symbols`, DWARF, auto-import pseudo relocations (ADDR64,
+ADDR32/REL32 with the narrow warning, PAGEBASE refusal); import-library
+short members.
+
+Not counted: ARM64 code padding is `brk #1` where LLD 23 writes zeros
+(deliberate, `bald-pe-write-image` `fill_code_padding`; never executed);
+out-of-range ADR/ADRP are refused where LLD 23 silently truncates; range
+thunks to absolute symbols load the address with `movz/movk` where LLD's
+`adrp` wraps (documented); unused thunk islands for branches into another
+output section (`.text` -> `.text2`, all in range) are the A34-COFFIN-20
+over-estimate again; LLD 23 MinGW links each C++ `.xdata$fn` chunk twice
+without `--gc-sections` (an LLD quirk, also on x64); PDB internals
+(module streams for objects without debug info, stream numbering, globals
+record order) differ from LLD but only inside the PDB; lld-link
+`/order` missing-symbol and auto-import refusal texts; an empty input
+`.data` listed after merged `.bss` in `/map`.
