@@ -1,5 +1,5 @@
 //! Emit ordinary .res files and standalone manifests directly as COFF.
-//! Extended resource metadata uses the SDK/MSVC converter (LLVM elsewhere),
+//! Unsupported resource headers use the SDK/MSVC converter (LLVM elsewhere),
 //! and explicit manifest inputs still use the SDK XML merger.
 mod coff;
 mod tree;

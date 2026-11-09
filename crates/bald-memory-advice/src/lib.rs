@@ -62,13 +62,15 @@ pub fn configure(input_bytes: u64) {
                 // when clean file cache fragments the free huge-page pool.
                 // Keep the giant-link fallback unless that estimate fits in
                 // one sixteenth of available memory, cgroup limits included.
-                // On a large host that sixteenth admits multi-GiB working
-                // sets; past a compact one, keep the half-of-free-huge cap:
+                // Even then, keep the half-of-free-huge cap every other
+                // fragmented link uses. Advice past it compacts on fault:
                 // arm64 Chrome debug, granted 3 GiB beside 0.8 GiB of free
                 // huge blocks, spent its link in compaction (4.7-5.4 s
-                // against 4.7 s capped; PyTorch debug -3%).
+                // against 4.7 s capped), and with no 2 MiB block free,
+                // sub-GiB grants cost PyTorch and Clang release 9%, Blender
+                // and Firefox release 5%.
                 let budget = available::memory().map_or(0, |available| small_link_budget(input_bytes, available));
-                let budget = if budget <= COMPACT_METADATA { budget } else { budget.min(bytes / 2) };
+                let budget = budget.min(bytes / 2);
                 if page == 4096 {
                     SMALL_METADATA_BUDGET.store(budget, Ordering::Relaxed);
                 }
@@ -100,10 +102,6 @@ fn early_arena_huge_pages(workers: usize) -> bool {
 pub fn arena_huge_min(workers: Option<usize>) -> usize {
     if workers.is_some_and(|workers| workers >= 4 && !early_arena_huge_pages(workers)) { 16 << 20 } else { 2 << 20 }
 }
-
-/// The largest small-link allowance granted beyond half of free huge memory.
-#[cfg(any(target_os = "linux", test))]
-const COMPACT_METADATA: usize = 1 << 30;
 
 #[cfg(any(target_os = "linux", test))]
 fn small_link_budget(input: u64, available: u64) -> usize {
