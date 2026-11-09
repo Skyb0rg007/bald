@@ -272,3 +272,83 @@ fn a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_local
         );
     }
 }
+
+/// A LoongArch64 library exporting the IFUNC `f` (resolver `rb`), calling it
+/// through its GOT slot (GCC `-fno-plt`: `pcalau12i`/`ld.d` with
+/// `%got_pc_hi20`/`%got_pc_lo12`, then `jr`) and storing its address in the
+/// data word `pf`.
+const LOONGARCH_GOT_IFUNC: &str = "\
+\t.text
+\t.p2align 2
+\t.type\trb, @function
+rb:
+\tmove\t$a0, $zero
+\tret
+\t.size\trb, .-rb
+\t.globl\tf
+\t.type\tf, @gnu_indirect_function
+\t.set\tf, rb
+\t.globl\tcallf
+\t.type\tcallf, @function
+callf:
+\tpcalau12i\t$t0, %got_pc_hi20(f)
+\tld.d\t$t0, $t0, %got_pc_lo12(f)
+\tjr\t$t0
+\t.size\tcallf, .-callf
+\t.data
+\t.p2align 3
+\t.globl\tpf
+\t.type\tpf, @object
+\t.size\tpf, 8
+pf:
+\t.dword\tf
+";
+
+/// Severity: wrong-output (run time: wrong function bound). Category A.
+///
+/// Reference rule: `-Bsymbolic-functions` / `--dynamic-list-data` bind only
+/// `STT_FUNC` symbols locally. GNU ld 2.44 (`elfnn-loongarch.c`) keeps a
+/// LoongArch64 library's exported IFUNC preemptible for GOT and data-word
+/// references: the GOT slot and the word carry symbolic `R_LARCH_64 f` /
+/// `R_LARCH_JUMP_SLOT f` records; LLD 23 (and bald's ld.lld mode) keep it
+/// preemptible as well.
+///
+/// Repro (run under qemu-loongarch64, glibc 2.39): `libla.so` and
+/// `liblb.so` each define `int f(void) __attribute__((ifunc(...)))`
+/// returning 1 and 2; `liblb.so` (GCC 14 `-O1 -fPIC -fno-plt`, linked
+/// `-shared -Bsymbolic-functions`) returns `f()*10 + pf()` with
+/// `int (*volatile pf)(void) = f;`; the executable links `-lla -llb`.
+/// GNU ld 2.44 and LLD 23: `11` (both references interposed by `libla.so`).
+/// bald's GNU mode: `22`: the GOT slot and `pf` get `R_LARCH_RELATIVE`
+/// records to a local `.iplt` entry (with an `R_LARCH_IRELATIVE` slot), so
+/// the library never sees the interposing definition. bald's s390x path
+/// already keeps such IFUNCs preemptible.
+///
+/// Offending code: `crates/bald-layout-dyn-common/src/binding.rs`
+/// `preemptible_export_general` (the IFUNC exemption lists only `EM_S390`)
+/// as used by `crates/bald-layout-dyn-scan/src/ifunc_binding.rs`
+/// `local_ifuncs`.
+#[test]
+fn a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skipping: llvm-mc/llvm-readelf not found");
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm("loongarch64-linux-gnu", "lib", LOONGARCH_GOT_IFUNC);
+    // bald's ld.lld mode agrees with LLD 23 and GNU ld 2.44.
+    case.link("ld.lld", &["-shared", "-Bsymbolic-functions", "-o", "lld.so", &obj]);
+    let lld = case.dynamic_relocations("lld.so");
+    assert!(lld.lines().any(|line| line.contains(" f + 0")) && !lld.contains("R_LARCH_IRELATIVE"), "{lld}");
+    for flag in ["-Bsymbolic-functions", "--dynamic-list-data"] {
+        case.link("ld", &["-shared", flag, "-o", "gnu.so", &obj]);
+        let gnu = case.dynamic_relocations("gnu.so");
+        let symbolic = gnu.lines().any(|line| line.contains("R_LARCH_64") && line.contains(" f + 0"));
+        assert!(
+            symbolic && !gnu.contains("R_LARCH_IRELATIVE"),
+            "GNU-mode LoongArch -shared {flag}: the GOT slot and data word of the exported IFUNC `f` were \
+             bound to a local .iplt entry (GNU ld 2.44 writes symbolic R_LARCH_64 f), so another library's \
+             `f` no longer interposes them:\n{gnu}"
+        );
+    }
+}
