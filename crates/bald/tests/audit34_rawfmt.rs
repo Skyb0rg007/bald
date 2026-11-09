@@ -361,3 +361,41 @@ fn raw_output_data_segment_align_saves_a_page_like_gnu() {
     let image = case.out();
     assert_eq!(image.len(), 0x2004, "GNU ld 2.42/2.44: .data at 0x402000");
 }
+
+/// `st_value` of the symbol `name` in `out`, from `nm`.
+fn symbol(case: &Case, name: &str) -> u64 {
+    let out = Command::new("nm").arg("out").current_dir(&case.dir).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.split_whitespace().nth(2) == Some(name))
+        .unwrap_or_else(|| panic!("no {name}:\n{text}"));
+    u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap()
+}
+
+/// Severity: wrong-output (misaligned code and data).
+/// Rule: GNU ld keeps a `-T<sec>`/`--section-start` address as the output
+/// section's VMA verbatim (F1845), but the input sections inside are still
+/// placed at their own alignment, so the output section begins with
+/// padding. GNU ld 2.42/2.44 with a 16-aligned `.text` input (`_start`) and
+/// an 8-aligned `.data` input (`d`): `-Ttext=0x400008` → `.text` 0x400008,
+/// `_start` 0x400010; `-Tdata=0x600004` → `d` 0x600008; a 4096-aligned
+/// `.text` input under `-Ttext=0x7c00` (raw boot images) starts at 0x8000.
+/// bald puts the inputs at the requested address itself (`_start`
+/// 0x400008, `d` 0x600004, the page-aligned input at 0x7c00), violating
+/// their `sh_addralign` (ELF and `--oformat binary` alike).
+/// Offender: the F1845 repair in the GNU built-in layout
+/// (crates/bald-layout-builtin-segments) moves the section start without
+/// re-placing its inputs at their alignment.
+#[test]
+fn section_start_keeps_input_alignment_inside_the_section() {
+    let case = Case::new();
+    case.assemble(
+        "al",
+        ".globl _start\n.text\n.p2align 4\n_start: mov $60,%eax\nsyscall\n.data\n.p2align 3\nd: .quad 1\n",
+    );
+    case.link("ld", &["-Ttext=0x400008", "al.o"]);
+    assert_eq!(symbol(&case, "_start"), 0x400010, "GNU ld 2.42/2.44 -Ttext=0x400008");
+    case.link("ld", &["-Tdata=0x600004", "al.o"]);
+    assert_eq!(symbol(&case, "d"), 0x600008, "GNU ld 2.42/2.44 -Tdata=0x600004");
+}
