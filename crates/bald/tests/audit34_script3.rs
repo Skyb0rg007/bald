@@ -322,3 +322,55 @@ fn gnu_section_start_does_not_name_a_segment() {
     let nm = case.tool("nm", &["out"]);
     assert!(nm.lines().any(|line| line.starts_with("0000000000123000 ") && line.ends_with(" s1")), "{nm}");
 }
+
+/// Severity: wrong-output.
+/// Rule (ld.lld 23, `demoteSymbolsAndComputeIsPreemptible`): a symbol whose
+/// defining section a script discards is demoted to undefined and left out
+/// of `.dynsym`. bald, run as ld.lld, exports it as a GLOBAL (or WEAK)
+/// SHN_ABS 0 — GNU ld's behaviour — so a consumer binds the name to address
+/// 0.
+/// Repro: `ld.lld -shared y.o -T yd.ld` with
+/// `/DISCARD/ : { *(.data.d) *(.data.w) }`, `dd` in `.data.d`, weak `ww` in
+/// `.data.w`.
+/// Offender: ld.lld-mode dynamic export of discarded definitions
+/// (crates/bald-output-dyn-symbols).
+#[test]
+fn lld_discarded_definitions_are_not_exported() {
+    let case = Case::new();
+    case.assemble(
+        "y.o",
+        ".section .text.foo,\"ax\"\n.globl foo\nfoo: ret\n.section .data.d,\"aw\"\n.globl dd\ndd: .quad 1\n\
+         .section .data.w,\"aw\"\n.weak ww\nww: .quad 1\n",
+    );
+    case.write(
+        "yd.ld",
+        "SECTIONS { /DISCARD/ : { *(.data.d) *(.data.w) } .text : { *(.text*) } .data : { *(.data*) } }\n",
+    );
+    case.link("ld.lld", &["-shared", "y.o", "-T", "yd.ld", "-o", "y.so"]);
+    let dynsym = case.tool("readelf", &["--dyn-syms", "-W", "y.so"]);
+    assert!(dynsym.contains(" foo"), "{dynsym}");
+    assert!(!dynsym.contains(" dd") && !dynsym.contains(" ww"), "{dynsym}");
+}
+
+/// Severity: rejects-valid (low).
+/// Rule (GNU ld 2.42 and 2.44): `NOCROSSREFS` sets `notice_all` only when
+/// its script is parsed; a positional script is parsed when its file is
+/// opened, so references from objects read before it were never recorded
+/// in the cross-reference table and are not checked (`ld n.o nx.ld` links;
+/// `ld nx.ld n.o`, `-T nx.ld`, `-dT nx.ld` fail; with `ld n.o nx.ld q.o`
+/// only q.o's reference is reported). bald checks every object.
+/// Repro: n.o with `.ta` calling `fb` in `.tb`, nx.ld = `NOCROSSREFS(.ta .tb)`.
+/// Offender: crates/bald-args-implicit-directives/src/lib.rs:apply (positional
+/// `no_cross_refs` applied to the whole link).
+#[test]
+fn gnu_positional_nocrossrefs_skip_earlier_objects() {
+    let case = Case::new();
+    case.assemble(
+        "n.o",
+        ".section .ta,\"ax\"\n.globl _start\n_start: call fb\n.section .tb,\"ax\"\n.globl fb\nfb: ret\n",
+    );
+    case.write("nx.ld", "NOCROSSREFS(.ta .tb)\n");
+    let out = case.run("ld", &["nx.ld", "n.o", "-o", "out"]);
+    assert!(!out.status.success(), "a script before the object is enforced");
+    case.link("ld", &["n.o", "nx.ld", "-o", "out"]);
+}
