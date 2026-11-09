@@ -164,7 +164,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     }
     if inputs.tail_merge_strings {
         let (strings, offsets) = merge_strings(&table.strings);
-        for record in table.records.chunks_exact_mut(18) {
+        for record in table.records.as_chunks_mut::<18>().0 {
             if record[..4] == [0; 4] {
                 let old = u32::from_le_bytes(record[4..8].try_into().unwrap());
                 record[4..8].copy_from_slice(&offsets[&old].to_le_bytes());
