@@ -477,3 +477,26 @@ fn gnu_pie_refuses_pc_relative_code_reference_to_undefined_weak_without_shared_i
     assemble_for(&dir, "aarch64-linux-gnu", "aw", ".globl _start\n_start: adrp x0, w\n add x0, x0, :lo12:w\n.weak w\n");
     assert_fails(&dir, "ld", &["aw.o", "-pie", "-o", "out"]);
 }
+
+/// Severity: wrong output (stale file left behind), ld.lld mode.
+/// Reference: LLD 23 unlinks the existing output file when it opens the new
+/// one (`Writer::openFile` → `unlinkAsync`), after layout and before
+/// relocations are applied. An error found while writing (a relocation out
+/// of range) therefore leaves no output at all; only errors found before
+/// that (undefined/duplicate symbols) keep the previous file. bald as
+/// ld.lld always restores the previous output on failure, so a stale image
+/// from an earlier link survives a link that failed at write time. (GNU
+/// mode removes it, as GNU ld does.)
+/// Repro: `echo old > out; ld.lld ov.o --defsym big=0x100000000 -o out` (`movl $big, %eax`) → LLD 23 rc 1, `out` gone;
+/// bald rc 1, `out` still "old".
+/// Offending code: `crates/bald-native-runtime/src/lib.rs` (`FailedOutput::new((!lld && ...).then_some(..))`
+/// skips removal for every ld.lld failure).
+#[test]
+fn lld_write_time_error_removes_the_previous_output() {
+    let dir = scratch("lld-stale-output");
+    assemble(&dir, "ov", ".globl _start\n_start: movl $big, %eax\n");
+    std::fs::write(dir.join("out"), "old").unwrap();
+    let out = link(&dir, "ld.lld", &["ov.o", "--defsym", "big=0x100000000", "-o", "out"]);
+    assert!(!out.status.success(), "the link must fail: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(!dir.join("out").exists(), "LLD 23 has unlinked the previous output by the time the overflow is found");
+}
