@@ -23,3 +23,4 @@ linker flags looking for crashes.
 | ID | Cat | Title | Location | Test | Status |
 |----|-----|-------|----------|------|--------|
 | A34-LTORUN-01 | B | GNU mode: non-PIE `-s`/`--strip-all` link with an undefined weak reference panics (index out of bounds) | crates/bald-layout-assign-records/src/lib.rs `apply_locality` | crates/bald/tests/audit34_ltorun.rs::gnu_strip_all_non_pie_with_an_undefined_weak_reference_links_and_runs | failing |
+| A34-LTORUN-02 | D | GNU mode: LLVMgold `lto-partitions=3` output with an untyped undefined `tl` in an earlier partition than the TLS definition is refused as a TLS mismatch; GNU ld 2.44 links (it skips the check while the IR definition is still in place) | crates/bald-resolve-tls/src/lib.rs `diagnose_tls_mismatches` | crates/bald/tests/audit34_ltorun.rs::gnu_lto_partitions_untyped_reference_to_a_tls_variable_links | failing |
