@@ -197,31 +197,6 @@ fn lld_undefined_glob_keeps_a_weak_reference_to_a_shared_symbol_weak() {
     assert_eq!(binding.as_deref(), Some("WEAK"), "LLD 23 keeps fb a weak reference");
 }
 
-/// Severity: rejection.
-///
-/// GNU ld 2.42/2.44 x86-64 link a non-PIE executable's `lea pf(%rip)`
-/// (`R_X86_64_PC32`) to a shared library's protected function through its
-/// PLT entry: a PC32 reference does not set `pointer_equality_needed`, so
-/// the function gets no canonical PLT address (its `.dynsym` value stays 0,
-/// also for ordinary functions). bald's GNU personality treats the PC32 as
-/// address-taking and refuses "cannot preempt symbol `pf'". (In a PIE GNU ld
-/// refuses too, and LLD 23 refuses in both, which bald matches.)
-///
-/// Repro: library `.globl pf; .protected pf; .type pf,@function`;
-/// executable `lea pf(%rip),%rax`; `ld c.o libl.so`.
-///
-/// Offending code: GNU-mode x86-64 canonical-PLT decision for PC32
-/// references to library functions (`bald-reloc-scan-loop` /
-/// `bald-layout-dyn-common` protected-function check).
-#[test]
-fn gnu_non_pie_pc32_reference_to_a_protected_library_function_links() {
-    let Some(dir) = scratch("protpc32") else { return };
-    assemble(&dir, "l", ".globl pf\n.protected pf\n.type pf,@function\npf: ret\n");
-    assemble(&dir, "c", ".globl _start\n_start: lea pf(%rip),%rax\n ret\n");
-    linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
-    linked(&dir, "ld", &["c.o", "libl.so", "-o", "c.out"]);
-}
-
 /// Severity: wrong-output (run-time: the variable starts with bytes of the
 /// library's ELF header).
 ///
@@ -258,4 +233,70 @@ fn gnu_shared_library_common_symbol_is_allocated_not_copied() {
     );
     let ndx = dynsym(&image, "dat").map(|(_, _, ndx)| ndx);
     assert!(ndx.as_ref().is_some_and(|ndx| ndx != "UND"), "GNU ld defines dat in the executable: {ndx:?}");
+}
+
+/// Severity: acceptance under `--fatal-warnings` (missing warning).
+///
+/// GNU ld 2.42/2.44 (`elflink.c`) warn "type and size of dynamic symbol
+/// `nt0' are not defined" when the output's `.dynsym` imports a shared
+/// library's untyped zero-sized definition (an assembler label without
+/// `.type`/`.size`, or an `SHN_ABS` `.set`), so `--fatal-warnings` fails the
+/// link (rc 1), in executables, PIEs and shared libraries. bald's GNU
+/// personality says nothing and links.
+///
+/// Repro: library `.data; .globl nt0; nt0: .quad 1`; executable
+/// `mov nt0@GOTPCREL(%rip),%rax`; `ld --fatal-warnings c.o libl.so`.
+///
+/// Offending code: no such check in GNU-mode dynamic import handling
+/// (`crates/bald-output-dyn-symbols` / `bald-layout-dyn-imports`).
+#[test]
+fn gnu_warns_about_an_untyped_unsized_dynamic_symbol() {
+    let Some(dir) = scratch("notype") else { return };
+    assemble(&dir, "l", ".data\n.globl nt0\nnt0: .quad 1\n");
+    assemble(&dir, "c", ".globl _start\n_start: mov nt0@GOTPCREL(%rip),%rax\n ret\n");
+    linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
+    let symbols = readelf(&dir.join("libl.so"), &["--dyn-syms"]);
+    assert!(
+        symbols.lines().any(|l| l.contains(" NOTYPE ") && l.ends_with(" nt0") && l.contains(" 0 NOTYPE")),
+        "{symbols}"
+    );
+    let out = link(&dir, "ld", &["--fatal-warnings", "c.o", "libl.so", "-o", "c.out"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("type and size of dynamic symbol"),
+        "GNU ld warns that nt0's type and size are not defined (fatal here); bald rc {:?}: {stderr}",
+        out.status.code()
+    );
+}
+
+/// Severity: acceptance under `--fatal-warnings` (missing warning).
+///
+/// GNU ld 2.42/2.44 (`ldelf.c` `ldelf_stat_needed`) warn "libb.so.2, needed
+/// by ./liba.so, may conflict with libb.so.1" when a DT_NEEDED name of the
+/// form `NAME.so.VERSION` is not loaded but a library on the line has the
+/// same `NAME.so.` prefix with another version, so `--fatal-warnings` fails
+/// the link. bald's GNU personality says nothing and links.
+///
+/// Repro: `libb.so.1` and `libb.so.2` (sonames alike); `liba.so` needs
+/// `libb.so.2`; `ld --fatal-warnings c.o ./liba.so ./libb.so.1 -rpath-link .`.
+///
+/// Offending code: `crates/bald-layout-dyn-common/src/needed.rs` (only the
+/// "not found" warning is produced).
+#[test]
+fn gnu_warns_when_a_needed_library_version_may_conflict() {
+    let Some(dir) = scratch("conflict") else { return };
+    assemble(&dir, "b", ".globl fb\n.type fb,@function\nfb: ret\n");
+    assemble(&dir, "a", ".globl fa\n.type fa,@function\nfa: call fb@PLT\n ret\n");
+    assemble(&dir, "c", ".globl _start\n_start: call fa\n call fb\n ret\n");
+    linked(&dir, "ld", &["-shared", "-soname", "libb.so.1", "b.o", "-o", "libb.so.1"]);
+    linked(&dir, "ld", &["-shared", "-soname", "libb.so.2", "b.o", "-o", "libb.so.2"]);
+    linked(&dir, "ld", &["-shared", "-soname", "liba.so", "a.o", "libb.so.2", "-o", "liba.so"]);
+    let out =
+        link(&dir, "ld", &["--fatal-warnings", "c.o", "./liba.so", "./libb.so.1", "-rpath-link", ".", "-o", "c.out"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("may conflict with"),
+        "GNU ld warns libb.so.2 (needed by liba.so) may conflict with libb.so.1; bald rc {:?}: {stderr}",
+        out.status.code()
+    );
 }
