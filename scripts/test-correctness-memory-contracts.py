@@ -144,7 +144,7 @@ def names():
 
 
 def attributes():
-    path = ROOT / 'scripts/results/correctness-memory-attributes-2026-10-26/matrix.json.gz'
+    path = ROOT / 'scripts/fixtures/memory-attributes-matrix.json.gz'
     for row in json.loads(gzip.decompress(path.read_bytes()))['rows']:
         label = f"{row['kind']}-{row['attribute']}-{row['explicit']}"
         yield case('attributes', label, row['script'], row['mode'], assembly=row['assembly'])
@@ -280,7 +280,7 @@ def dynamic():
                             yield item
     # Attribute predicates must still choose the correct region when MEMORY
     # fields depend on earlier assignments instead of literal addresses.
-    path = ROOT / 'scripts/results/correctness-memory-attributes-2026-10-26/matrix.json.gz'
+    path = ROOT / 'scripts/fixtures/memory-attributes-matrix.json.gz'
     for row in json.loads(gzip.decompress(path.read_bytes()))['rows']:
         if row['attribute'] not in ['w', 'r!w', 'r!w!x', 'r!!w']:
             continue
@@ -386,7 +386,7 @@ def main():
     candidate = args.bald.resolve() if args.bald else None
     refs = {'gnu': Path('/usr/bin/ld'), 'lld': Path(reference_lld('ld.lld'))}
     report = {'recording_source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-              'attribute_fixture_sha256': digest((ROOT / 'scripts/results/correctness-memory-attributes-2026-10-26/matrix.json.gz').read_bytes()),
+              'attribute_fixture_sha256': digest((ROOT / 'scripts/fixtures/memory-attributes-matrix.json.gz').read_bytes()),
               'source': args.build_source, 'candidate_sha256': digest(candidate.read_bytes()) if candidate else None,
               'harness_sha256': digest(Path(__file__).read_bytes()), 'references': {}, 'rows': []}
     for mode, path in refs.items():

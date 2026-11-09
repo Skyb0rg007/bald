@@ -37,13 +37,6 @@ two-provider assertion. Tests now explicitly generate GNU archives and also
 construct valid single-provider indexes deterministically, covering strong and
 COMDAT definitions, edited/unchanged members and all three PE architectures.
 
-The [portable reproducer](../scripts/results/failure-triage-2026-10-18/reproduce-pe-provider.py)
-accepts a Bald binary and exits nonzero when incremental/fresh results differ.
-It needs LLVM 22 for the native COFF archive writer. Recorded outputs include
-binary hashes:
-[parent](../scripts/results/failure-triage-2026-10-18/pe-parent.json),
-[first bad commit](../scripts/results/failure-triage-2026-10-18/pe-introduced.json),
-[fixed](../scripts/results/failure-triage-2026-10-18/pe-fixed.json).
 
 ## Other failures and their origins
 
@@ -60,9 +53,7 @@ The semantic-text fuzzer's seed-42 GNU DSO load failure had the same missing
 stack annotation. Its fixture originated on August 15 in `946876a03`; it is fixed alongside
 the Rust fixture, and the loader now prints the actual error.
 
-The [per-test record](../scripts/results/failure-triage-2026-10-18/original-failures.json)
-contains all 20 original test names, introduction commits, classifications and
-fix commits. A test-introduction commit is distinguished from the confirmed
+A test-introduction commit is distinguished from the confirmed
 linker-regression introduction; tool/environment failures do not imply a first
 bad Bald production commit.
 
@@ -120,11 +111,7 @@ scheduling; assertions, case matrices and layout policies remain intact. The
 production fork behavior was not changed.
 
 The 316-test gate used production code through `ce3105b78`; the later 38-check
-gate and PE reproducer used integrated `main` through `dc0f04cd8`. The
-[validation receipt](../scripts/results/failure-triage-2026-10-18/validation.json)
-records both gates and links to compressed logs in the same directory. An
-[integrated reproducer receipt](../scripts/results/failure-triage-2026-10-18/pe-integrated.json)
-records its binary hash and results after merging the concurrent fixes.
+gate and PE reproducer used integrated `main` through `dc0f04cd8`.
 
 A final concurrent update, `6c1eeb83f`, added `aho-corasick` to
 `bald-symbol-pattern` without updating the separate fuzz lockfile. Refreshing

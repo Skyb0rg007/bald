@@ -69,7 +69,7 @@ def main():
     args.work.mkdir(parents=True, exist_ok=False)
     reference = Path(contracts.reference_lld('ld.lld'))
     candidate = args.bald.resolve() if args.bald else None
-    oracle = ROOT / 'scripts/results/correctness-all-open-2026-10-26/final-B/memory-cursor-reference-input.json'
+    oracle = ROOT / 'scripts/fixtures/memory-cursor-reference-input.json'
     examples = json.loads(oracle.read_text())['rows']
     report = {'build_source': args.build_source, 'candidate': str(candidate),
               'candidate_sha256': digest(candidate) if candidate else None,

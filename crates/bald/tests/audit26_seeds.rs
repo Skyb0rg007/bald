@@ -275,8 +275,8 @@ fn gnu_undefined_root_beside_ir_reference_leaves_a_later_ir_reference_to_the_arc
 /// extract `h.o`.
 /// Likely: crates/bald-input-rank / crates/bald-resolve-scan-order
 /// (`rescan_after_plugin` counts only strong actual references as rescan
-/// demand for a shared-defined name; scripts/results/regression-repairs-
-/// 2026-11-07-round8/gnu-rescan records a related unmatched case for an IR
+/// demand for a shared-defined name; the round-8 regression-repair gnu-rescan
+/// record (`git show 431a45deb:scripts/results/regression-repairs-2026-11-07-round8`) records a related unmatched case for an IR
 /// object's weak reference, not for a native member's).
 #[test]
 fn gnu_post_plugin_rescan_extracts_a_member_for_a_weak_reference_to_a_shared_definition() {

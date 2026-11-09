@@ -2,8 +2,7 @@
 
 Use these helpers for attribution, never for scored comparisons (see
 [Windows performance targets](windows-perf.md)). Keep raw traces and exports on
-the benchmark machine; commit only a compact findings note, such as
-[this example](results/windows-2026-09-08/native-stacks-summary.md).
+the benchmark machine; summarize findings in the commit message.
 
 `windows-cpu-stacks.wprp` records sampled CPU stacks, all page faults, context
 switches, and process/thread and image events into a 512 MiB memory buffer. It

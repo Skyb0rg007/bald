@@ -52,8 +52,7 @@ The first argument is the perf-gate control binary (see
 candidates (default 3). Without `BALD_LARGE_CPP_ROOT`, selection scores
 instruction counts only, which is not enough: the gate runs small links on one
 thread, and a profile that passed it made Chrome links 2-5% slower than a
-plain release build
-([record](../scripts/results/mold-qualification-2026-09-27/README.md)).
+plain release build.
 
 With the corpus set, selection:
 

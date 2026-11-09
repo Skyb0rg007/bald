@@ -83,7 +83,7 @@ The differential controls in `scripts/test-correctness-f649-relocs.py` and
 
 ## Validation
 
-The qualification record under `scripts/results/aarch64-pauth-2026-10-28`
+The qualification record (`git show 431a45deb:scripts/results/aarch64-pauth-2026-10-28/README.md`)
 contains executable hashes, source revisions, reference comparisons, QEMU
 PAC/AUT execution, negative schema controls, retained/null/edit/fresh replays,
 and paired instruction measurements. The runtime fixture uses an explicit ABI

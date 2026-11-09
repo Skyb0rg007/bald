@@ -1,0 +1,2272 @@
+{
+  "source_base": "631fbc7f51fb8eaf36b48a0e90ccfb00c0a0a6b4",
+  "source_sha256": {
+    "crates/bald-temporal-profile/src/lib.rs": "2cb2a933f4f169ef83c44d25ad6d59c0872883ccfd69b470edc0e9802217da4d",
+    "crates/bald-args-parse-c/src/optimization.rs": "a021b7449e96805dc79a284846bbe2ee9b7b64425cf013f3d74e91d503abf59a",
+    "crates/bald-balanced-order/src/lib.rs": "48e12b87b4a49e1557005c87ae47aad06a8b7107c8fe5c40f69016e8f4ba4488"
+  },
+  "build": {
+    "argv": [
+      "cargo",
+      "build",
+      "--offline",
+      "--manifest-path",
+      "/tmp/bald-temporal-filtering/probe/Cargo.toml"
+    ],
+    "status": 0,
+    "stdout": "",
+    "stderr": "     Locking 12 packages to highest Rust 1.99.0 compatible versions\n   Compiling proc-macro2 v1.0.107\n   Compiling quote v1.0.47\n   Compiling unicode-ident v1.0.24\n   Compiling anyhow v1.0.104\n   Compiling adler2 v2.0.1\n   Compiling miniz_oxide v0.9.1\n   Compiling rustc-hash v2.1.3\n   Compiling syn v2.0.119\n   Compiling bytemuck_derive v1.11.0\n   Compiling bytemuck v1.25.1\n   Compiling bald-binary-read v1.0.0 (/workspace/bald/crates/bald-binary-read)\n   Compiling bald-temporal-profile v1.0.0 (/workspace/bald/crates/bald-temporal-profile)\n   Compiling temporal-filtering v0.0.0 (/tmp/bald-temporal-filtering/probe)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.39s\n"
+  },
+  "lld": {
+    "argv": [
+      "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+      "--version"
+    ],
+    "status": 0,
+    "stdout": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145) (compatible with GNU linkers)\n",
+    "stderr": ""
+  },
+  "profdata": {
+    "argv": [
+      "llvm-profdata",
+      "--version"
+    ],
+    "status": 0,
+    "stdout": "Debian LLVM version 22.1.8\n  Optimized build.\n",
+    "stderr": ""
+  },
+  "cases": [
+    {
+      "arch": "x86_64",
+      "case": "no-counters-forward",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a666f6f2c6261720a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=x86_64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/x86_64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-forward/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-forward/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-no-counters-forward/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-no-counters-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-no-counters-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T cold\n0000000000201121 T foo\n0000000000201122 T bar\n0000000000201123 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-no-counters-forward/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-no-counters-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-no-counters-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T cold\n0000000000201121 T foo\n0000000000201122 T bar\n0000000000201123 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/x86_64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-no-counters-forward/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "x86_64",
+      "case": "only-foo-forward",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a666f6f2c6261720a0a666f6f0a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=x86_64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/x86_64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-forward/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-forward/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-foo-forward/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-only-foo-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-only-foo-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-foo-forward/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-only-foo-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-only-foo-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/x86_64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-foo-forward/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "x86_64",
+      "case": "only-bar-forward",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a666f6f2c6261720a0a6261720a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=x86_64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/x86_64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-forward/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-forward/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "626172\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-bar-forward/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-only-bar-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-only-bar-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T bar\n0000000000201124 T cold\n0000000000201125 T foo\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-bar-forward/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-only-bar-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-only-bar-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T bar\n0000000000201124 T cold\n0000000000201125 T foo\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/x86_64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-bar-forward/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "x86_64",
+      "case": "complete-forward",
+      "mismatch": false,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a666f6f2c6261720a0a666f6f0a300a310a310a0a6261720a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=x86_64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/x86_64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/x86_64-complete-forward/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-complete-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-complete-forward/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-complete-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-complete-forward/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-complete-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-complete-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-complete-forward/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-complete-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-complete-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/x86_64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-complete-forward/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-complete-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/x86_64-complete-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000201120 T foo\n0000000000201121 T bar\n0000000000201124 T cold\n0000000000201125 T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "x86_64",
+      "case": "no-counters-reverse",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a6261722c666f6f0a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=x86_64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/x86_64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "626172,666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T cold\n0000000000201121 T foo\n0000000000201122 T bar\n0000000000201123 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T cold\n0000000000201121 T foo\n0000000000201122 T bar\n0000000000201123 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/x86_64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/x86_64-no-counters-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000201120 T bar\n0000000000201121 T foo\n0000000000201124 T cold\n0000000000201125 T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "x86_64",
+      "case": "only-foo-reverse",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a6261722c666f6f0a0a666f6f0a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=x86_64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/x86_64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "626172,666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/x86_64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/x86_64-only-foo-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000201120 T bar\n0000000000201121 T foo\n0000000000201124 T cold\n0000000000201125 T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "x86_64",
+      "case": "only-bar-reverse",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a6261722c666f6f0a0a6261720a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=x86_64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/x86_64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "626172,666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "626172\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T bar\n0000000000201124 T cold\n0000000000201125 T foo\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T bar\n0000000000201124 T cold\n0000000000201125 T foo\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/x86_64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/x86_64-only-bar-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000201120 T bar\n0000000000201121 T foo\n0000000000201124 T cold\n0000000000201125 T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "x86_64",
+      "case": "complete-reverse",
+      "mismatch": false,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a6261722c666f6f0a0a666f6f0a300a310a310a0a6261720a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=x86_64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/x86_64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/x86_64-complete-reverse/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-complete-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-complete-reverse/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "626172,666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-complete-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "626172,666f6f\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-complete-reverse/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-complete-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-complete-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T bar\n0000000000201121 T foo\n0000000000201124 T cold\n0000000000201125 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-complete-reverse/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-complete-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-complete-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T bar\n0000000000201121 T foo\n0000000000201124 T cold\n0000000000201125 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/x86_64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-complete-reverse/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-complete-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/x86_64-complete-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000201120 T bar\n0000000000201121 T foo\n0000000000201124 T cold\n0000000000201125 T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "x86_64",
+      "case": "single-complete",
+      "mismatch": false,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a666f6f0a0a666f6f0a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=x86_64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/x86_64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/x86_64-single-complete/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-single-complete/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-single-complete/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/x86_64-single-complete/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-single-complete/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-single-complete/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-single-complete/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/x86_64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-single-complete/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/x86_64-single-complete/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/x86_64-single-complete/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000201120 T foo\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/x86_64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/x86_64-single-complete/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/x86_64-single-complete/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/x86_64-single-complete/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000201120 T foo\n0000000000201124 T cold\n0000000000201125 T bar\n0000000000201126 T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "aarch64",
+      "case": "no-counters-forward",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a666f6f2c6261720a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=aarch64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/aarch64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-forward/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-forward/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-no-counters-forward/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-no-counters-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-no-counters-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T cold\n0000000000210124 t $x\n0000000000210124 T foo\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-no-counters-forward/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-no-counters-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-no-counters-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T cold\n0000000000210124 t $x\n0000000000210124 T foo\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/aarch64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-no-counters-forward/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T bar\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "aarch64",
+      "case": "only-foo-forward",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a666f6f2c6261720a0a666f6f0a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=aarch64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/aarch64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-forward/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-forward/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-foo-forward/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-only-foo-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-only-foo-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-foo-forward/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-only-foo-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-only-foo-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/aarch64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-foo-forward/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T bar\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "aarch64",
+      "case": "only-bar-forward",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a666f6f2c6261720a0a6261720a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=aarch64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/aarch64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-forward/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-forward/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "626172\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-bar-forward/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-only-bar-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-only-bar-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T bar\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T foo\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-bar-forward/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-only-bar-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-only-bar-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T bar\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T foo\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/aarch64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-bar-forward/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T bar\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "aarch64",
+      "case": "complete-forward",
+      "mismatch": false,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a666f6f2c6261720a0a666f6f0a300a310a310a0a6261720a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=aarch64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/aarch64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/aarch64-complete-forward/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-complete-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-complete-forward/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-complete-forward/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f,626172\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-complete-forward/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-complete-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-complete-forward/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T bar\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-complete-forward/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-complete-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-complete-forward/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T bar\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/aarch64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-complete-forward/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-complete-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/aarch64-complete-forward/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T bar\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "aarch64",
+      "case": "no-counters-reverse",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a6261722c666f6f0a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=aarch64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/aarch64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "626172,666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T cold\n0000000000210124 t $x\n0000000000210124 T foo\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T cold\n0000000000210124 t $x\n0000000000210124 T foo\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/aarch64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/aarch64-no-counters-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000210120 t $x\n0000000000210120 T bar\n0000000000210124 t $x\n0000000000210124 T foo\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "aarch64",
+      "case": "only-foo-reverse",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a6261722c666f6f0a0a666f6f0a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=aarch64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/aarch64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "626172,666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/aarch64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/aarch64-only-foo-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000210120 t $x\n0000000000210120 T bar\n0000000000210124 t $x\n0000000000210124 T foo\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "aarch64",
+      "case": "only-bar-reverse",
+      "mismatch": true,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a6261722c666f6f0a0a6261720a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=aarch64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/aarch64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "626172,666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "626172\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T bar\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T foo\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T bar\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T foo\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/aarch64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/aarch64-only-bar-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000210120 t $x\n0000000000210120 T bar\n0000000000210124 t $x\n0000000000210124 T foo\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "aarch64",
+      "case": "complete-reverse",
+      "mismatch": false,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a6261722c666f6f0a0a666f6f0a300a310a310a0a6261720a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=aarch64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/aarch64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/aarch64-complete-reverse/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-complete-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-complete-reverse/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "626172,666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-complete-reverse/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "626172,666f6f\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-complete-reverse/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-complete-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-complete-reverse/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T bar\n0000000000210124 t $x\n0000000000210124 T foo\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-complete-reverse/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-complete-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-complete-reverse/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T bar\n0000000000210124 t $x\n0000000000210124 T foo\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/aarch64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-complete-reverse/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-complete-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/aarch64-complete-reverse/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000210120 t $x\n0000000000210120 T bar\n0000000000210124 t $x\n0000000000210124 T foo\n0000000000210128 t $x\n0000000000210128 T cold\n000000000021012c t $x\n000000000021012c T _start\n",
+        "stderr": ""
+      }
+    },
+    {
+      "arch": "aarch64",
+      "case": "single-complete",
+      "mismatch": false,
+      "profile_hex": "3a69720a3a74656d706f72616c5f70726f665f7472616365730a310a310a310a666f6f0a0a666f6f0a300a310a310a",
+      "compile": {
+        "argv": [
+          "clang",
+          "--target=aarch64-linux-gnu",
+          "-c",
+          "/tmp/bald-temporal-filtering/aarch64.s",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64.o"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "merge": {
+        "argv": [
+          "llvm-profdata",
+          "merge",
+          "/tmp/bald-temporal-filtering/aarch64-single-complete/profile.txt",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-single-complete/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "candidate_text": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-single-complete/profile.txt"
+        ],
+        "status": 0,
+        "stdout": "666f6f\n",
+        "stderr": ""
+      },
+      "candidate_indexed": {
+        "argv": [
+          "/tmp/bald-temporal-filtering/probe/target/debug/temporal-filtering",
+          "/tmp/bald-temporal-filtering/aarch64-single-complete/profile.profdata"
+        ],
+        "status": 0,
+        "stdout": "666f6f\n",
+        "stderr": ""
+      },
+      "reference": {
+        "txt": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-single-complete/profile.txt",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-single-complete/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-single-complete/txt.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        },
+        "profdata": {
+          "link": {
+            "argv": [
+              "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+              "/tmp/bald-temporal-filtering/aarch64.o",
+              "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-single-complete/profile.profdata",
+              "--bp-startup-sort=function",
+              "-o",
+              "/tmp/bald-temporal-filtering/aarch64-single-complete/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "symbols": {
+            "argv": [
+              "nm",
+              "-n",
+              "/tmp/bald-temporal-filtering/aarch64-single-complete/profdata.elf"
+            ],
+            "status": 0,
+            "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+            "stderr": ""
+          }
+        }
+      },
+      "projected_trace_link": {
+        "argv": [
+          "/workspace/bald/target/reference-lld/e5ca26c44cd4fa8d/ld.lld",
+          "/tmp/bald-temporal-filtering/aarch64.o",
+          "--irpgo-profile=/tmp/bald-temporal-filtering/aarch64-single-complete/replay.txt",
+          "--bp-startup-sort=function",
+          "-o",
+          "/tmp/bald-temporal-filtering/aarch64-single-complete/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "projected_trace_symbols": {
+        "argv": [
+          "nm",
+          "-n",
+          "/tmp/bald-temporal-filtering/aarch64-single-complete/replay.elf"
+        ],
+        "status": 0,
+        "stdout": "0000000000210120 t $x\n0000000000210120 T foo\n0000000000210124 t $x\n0000000000210124 T cold\n0000000000210128 t $x\n0000000000210128 T bar\n000000000021012c t $x\n000000000021012c T _start\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

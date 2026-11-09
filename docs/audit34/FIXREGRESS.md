@@ -17,9 +17,8 @@ lazily and checks the provider's original type (the import type is normalized
 to FUNC). DSO source lookup uses one shared name index, avoiding a quadratic
 scan across libraries. Performance qualification remains pending. The table
 below records this checkpoint rather than the original failing snapshot.
-[IFUNC witnesses](../../scripts/results/latest100-2026-11-09/ifunc-witnesses/README.md)
-record the complete settled run and baseline comparisons for two inherited
-cosmetic-order failures in the adjacent suite.
+Two inherited cosmetic-order failures in the adjacent suite reproduce on the
+baseline.
 
 | ID | Title | Severity | Location | Test | Status |
 |----|-------|----------|----------|------|--------|

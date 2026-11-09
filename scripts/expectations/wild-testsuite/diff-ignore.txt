@@ -1,0 +1,16 @@
+# linker-diff keys scripts/difftest-wild-testsuite.py ignores for Bald: a
+# key (a trailing * matches a prefix), a tab, and why. Recorded bugs come out
+# of this list once fixed.
+rel.R_X86_64_PLT32.R_X86_64_PLT32	Bald's PLT (mold's layout, no .plt.sec) is one linker-diff cannot parse
+section.plt.sec*	Bald's PLT has no .plt.sec
+rel.R_X86_64_PC32.R_X86_64_32S	GOTPCRELX: Bald relaxes to lea where GNU ld uses mov $imm; both are valid
+rel.missing-opt.*	Relaxations GNU ld makes and Bald need not
+rel.match_failed.R_X86_64_TLSLD	Bald's local-dynamic to local-exec sequence differs from GNU ld's; both are valid
+section.got.flags	Bald's .got is read-only where nothing writes it
+section.relro_padding	LLD's .relro_padding, which GNU ld lacks too
+rel.match_failed.*	Bald's TLS and GOTPCREL relaxation sequences, valid but not ones linker-diff matches
+rel.R_X86_64_PC32.R_X86_64_PC32	linker-diff cannot map absolute header aliases or Bald's IFUNC PLT format; numeric values and execution are checked separately
+segment.RISCV_ATTRIBUTES.*	W13: no PT_RISCV_ATTRIBUTES segment
+section.got	GNU ld keeps an empty .got beside .got.plt; Bald does not
+section.comment	LLD adds a .comment of its own
+section.got.plt.flags	Bald's .got.plt is read-only where nothing writes it

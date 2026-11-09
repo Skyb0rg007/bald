@@ -7,7 +7,7 @@ in [Native Windows bootstrap](README.md#native-windows-bootstrap).
 
 ## Current result
 
-The [2026-09-30 application comparison](results/windows-2026-09-30/README.md)
+The 2026-09-30 application comparison
 at `6320add1` covers the six public application workloads against RAD
 0.9.28-alpha (ordinary and large pages) and LLD 22.1.8 on a Ryzen 9 9900X.
 Bald leads the faster RAD configuration on median and mean for every
@@ -17,7 +17,7 @@ time. The one lost round is a slow Blender sample; both large-page linkers
 varied on that workload.
 
 Chromium was last measured in the
-[2026-09-09 comparison](results/windows-2026-09-09/final-full-link-summary.md)
+2026-09-09 comparison
 at `b1594806` on a Ryzen 9 7950X: 16.02 s versus 28.29 s for RAD with large
 pages. That run also covered the six applications and won all 56 pairs.
 
@@ -138,7 +138,7 @@ version) match; `--fresh-validation` bypasses reuse. The report is one
 as-is-cache sample with no warmup or interval, shown next to the latest
 completed comparison of the same inputs; `--reference-report PATH` picks a
 different baseline. A source edit took about 83 s versus about 29 minutes for a
-full comparison ([measurements](results/windows-2026-09-06/README.md#fast-iteration-measurements)).
+full comparison.
 A per-build lock prevents concurrent iterations and comparisons.
 
 ### Full comparison
@@ -188,7 +188,7 @@ Post-run modes (mutually exclusive):
 
 ### Native probes
 
-The harness runs the probes in `scripts/results/windows-2026-09-05/`:
+The harness runs the probes in `scripts/windows-probes/`:
 
 - `chromium-runtime-probe.ps1` runs a headless DOM check with a fresh profile
   in a directory keyed by DLL hash and run tag. It keeps its own copy of the
@@ -408,11 +408,5 @@ Linux workspace suite needs LLVM tools on `PATH`.
 
 ## Experiment records
 
-Optimization experiments, including rejected ones, are summarized under
-[windows-2026-09-07](results/windows-2026-09-07/) and
-[windows-2026-09-08](results/windows-2026-09-08/). For example, an
-archive-resolution reuse cache had zero hits on Blender and was
-[removed](results/windows-2026-09-07/archive-resolution-candidate.md).
-Earlier comparisons and diagnostics are in
-[windows-2026-09-06](results/windows-2026-09-06/README.md) and the
-[implementation history](results/windows-2026-09-05/HISTORY.md).
+An archive-resolution reuse cache, for example, had zero hits on Blender and
+was removed.
