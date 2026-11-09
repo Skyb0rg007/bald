@@ -484,3 +484,84 @@ fn a34_elfin_11_gnu_pic_absolute_got_load_becomes_immediate() {
         "pie {pie:?} so {so:?}"
     );
 }
+
+/// Severity: wrong-output (low; stub symbols and code layout differ).
+/// Reference: LLD 23 reaches a ppc64 ELFv2 callee whose `st_other` says
+/// local entry 1 (it may clobber r2, `STO_PPC64_LOCAL` = 1) from a TOC user
+/// through `PPC64R2SaveStub`: an 8-byte `std r2,24(r1); b callee` named
+/// `__toc_save_<callee>` (`FUNC LOCAL`, size 8).
+/// Repro: `f1: .localentry f1,1`, `f8b: .localentry f8b,1` (other file);
+/// `_start` (localentry 8) does `bl f1; nop` and `bl f8b; nop`; llvm-mc
+/// ppc64le; `ld.lld`. bald emits 16-byte `__long_branch_f1` /
+/// `__long_branch_f8b` stubs (`std r2,24(r1); b; trap` + padding).
+/// Offending function: crates/bald-arm-mapping/src/ppc.rs (one
+/// `__long_branch_` prefix for every ppc64 veneer kind) and the ppc64 r2-save
+/// stub size in bald-output-plt-ppc64 `thunk_code_with_policy_in`.
+#[test]
+fn a34_elfin_12_lld_ppc64_local_entry_one_calls_use_toc_save_stubs() {
+    let t = scratch("12");
+    let mc = |name: &str, source: &str| {
+        let src = t.join(format!("{name}.s"));
+        std::fs::write(&src, source).unwrap();
+        let out = Command::new("llvm-mc")
+            .args(["-filetype=obj", "-triple", "powerpc64le-linux-gnu"])
+            .arg(&src)
+            .arg("-o")
+            .arg(t.join(format!("{name}.o")))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    mc(
+        "pl",
+        ".abiversion 2\n.text\n.globl f1\n.type f1,@function\nf1: .localentry f1,1\n blr\n\
+         .globl _start\n.type _start,@function\n_start: addis 2,12,.TOC.-_start@ha\n addi 2,2,.TOC.-_start@l\n\
+         .localentry _start,.-_start\n bl f1\n nop\n bl f8b\n nop\n",
+    );
+    mc("pl2", ".abiversion 2\n.text\n.globl f8b\n.type f8b,@function\nf8b: .localentry f8b,1\n blr\n");
+    linked(&t, "ld.lld", &["pl.o", "pl2.o", "-o", "pl.out"]);
+    let text = readelf(&["-s", "-W"], &t.join("pl.out"));
+    let stubs: Vec<String> = text
+        .lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            (f.len() == 8 && f[1].len() == 16 && f[7].starts_with("__")).then(|| format!("{} {}", f[2], f[7]))
+        })
+        .collect();
+    assert_eq!(stubs, ["8 __toc_save_f1", "8 __toc_save_f8b"], "{text}");
+}
+
+/// Severity: wrong-output (layout differs from LLD).
+/// Reference: LLD 23 ranks output sections by `getSectionRank`, which gives
+/// every writable RELRO section the same rank, so `.data.rel.ro`, `.ctors`,
+/// `.dtors`, `.jcr`, `.preinit_array`, `.init_array` and `.fini_array` keep
+/// the order their output sections were created in (first input). For a
+/// gcc PIE (`crtbeginS.o` lists `.fini_array` first) LLD 23 writes
+/// `.fini_array .init_array .data.rel.ro`, bald `.init_array .fini_array`.
+/// Repro: one object with `.data.rel.ro .dtors .ctors .jcr .fini_array
+/// .init_array .preinit_array` in that order; `ld.lld -pie`. LLD 23 keeps that
+/// order; bald writes `.preinit_array .init_array .dtors .ctors .jcr
+/// .fini_array .data.rel.ro`.
+/// Offending function: crates/bald-layout-builtin-order/src/lib.rs `key`
+/// (ld.lld ranks 31/32/33 for the array types) and `abi_tie_rank`/`.jcr`
+/// default ranks.
+#[test]
+fn a34_elfin_13_lld_relro_arrays_keep_creation_order() {
+    let t = scratch("13");
+    gas(
+        &t,
+        &[],
+        "j",
+        &format!(
+            ".section .data.rel.ro,\"aw\",@progbits\n.quad 3\n.section .dtors,\"aw\",@progbits\n.quad 1\n\
+             .section .ctors,\"aw\",@progbits\n.quad 1\n.section .jcr,\"aw\",@progbits\n.quad 5\n\
+             .section .fini_array,\"aw\",@fini_array\n.quad 1\n.section .init_array,\"aw\",@init_array\n.quad 1\n\
+             .section .preinit_array,\"aw\",@preinit_array\n.quad 1\n{START}"
+        ),
+    );
+    linked(&t, "ld.lld", &["-pie", "j.o", "-o", "j.out"]);
+    let names = section_names(&t.join("j.out"));
+    let wanted = [".data.rel.ro", ".dtors", ".ctors", ".jcr", ".fini_array", ".init_array", ".preinit_array"];
+    let order: Vec<&str> = names.iter().map(String::as_str).filter(|n| wanted.contains(n)).collect();
+    assert_eq!(order, wanted, "{names:?}");
+}
