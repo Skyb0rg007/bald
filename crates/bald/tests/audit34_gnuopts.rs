@@ -368,3 +368,57 @@ fn a34_gnuopts_14_loongarch_relaxation_survives_an_empty_bss() {
     // pcaddi $a0, N is 0x18000004 | N << 5: its top byte is 0x18 (little endian last).
     assert!(insns[0].ends_with("18"), "la.local not relaxed to pcaddi: {insns:?}");
 }
+
+/// Severity: rejection (a link GNU ld completes is refused).
+/// Reference: in an x86-64 PIE under `-z nocopyreloc`, GNU ld 2.42 keeps a
+/// code `R_X86_64_PC32` reference to a shared library's variable (`movl
+/// v(%rip),%eax`, what `-fPIE` code emits) as a dynamic `R_X86_64_PC32 v-4`
+/// text relocation (DT_TEXTREL, "creating DT_TEXTREL in a PIE"), as it does
+/// for the same word in data; only a position-dependent executable is
+/// refused ("can not be used when making a PDE object"), and `-z text`
+/// refuses it.
+/// Repro: `printf '.globl _start\n_start: movl v(%%rip),%%eax\n ret\n' | as
+/// -o a.o; ld -pie -z nocopyreloc a.o libl.so` → GNU links (`R_X86_64_PC32
+/// v - 4`, TEXTREL); bald "-z nocopyreloc: input requires a COPY relocation;
+/// recompile with -fPIC".
+/// Offender: the GNU-mode `-z nocopyreloc` import rule (Y32-1's
+/// `nocopy_object_word` covers absolute words only, not PC-relative code).
+#[test]
+fn a34_gnuopts_15_pie_nocopyreloc_keeps_pc32_as_text_relocation() {
+    let dir = scratch("nocopypc32");
+    assemble(&dir, "l", ".data\n.globl v\n.type v,@object\n.size v,4\nv: .long 1\n");
+    linked(&dir, &["-shared", "l.o", "-soname", "libl.so", "-o", "libl.so"]);
+    assemble(&dir, "a", ".globl _start\n_start: movl v(%rip), %eax\n ret\n");
+    linked(&dir, &["-pie", "-z", "nocopyreloc", "a.o", "libl.so", "-o", "out"]);
+    let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("out"));
+    assert!(relocs.contains("R_X86_64_PC32"), "{relocs}");
+}
+
+/// Severity: wrong-output (low: section order of every IBT-enabled program).
+/// Reference: GNU ld's x86 default script lays out `.plt`, `.plt.got`,
+/// `.plt.sec`, then `.text`; with `-z ibtplt` (or IBT-marked inputs, as
+/// every Ubuntu `gcc -fcf-protection` object is) GNU ld 2.42 puts the
+/// second PLT `.plt.sec` right after `.plt`, before `.text`.
+/// Repro: `ld -z ibtplt m.o libl.so; readelf -S a.out` → GNU `.plt` 0x401000,
+/// `.plt.sec` 0x401030, `.text` 0x401050; bald `.plt`, `.text`, then
+/// `.plt.sec` (also `gcc hi.c` with bald as `ld`: `.init .plt .text .plt.sec
+/// .fini`).
+/// Offender: the default-layout rank of the synthetic `.plt.sec`
+/// (bald-layout-dyn-plt creates it; it is ordered like a code orphan after
+/// `.text`).
+#[test]
+fn a34_gnuopts_16_plt_sec_precedes_text() {
+    let dir = scratch("pltsec");
+    assemble(&dir, "l", ".globl f\n.type f,@function\nf: ret\n");
+    linked(&dir, &["-shared", "l.o", "-soname", "libl.so", "-o", "libl.so"]);
+    assemble(&dir, "a", ".globl _start\n_start: call f@PLT\n ret\n");
+    linked(&dir, &["-z", "ibtplt", "a.o", "libl.so", "-o", "out"]);
+    let sections = tool("llvm-readelf", &["-S", "-W"], &dir.join("out"));
+    let addr = |name: &str| {
+        let line = sections.lines().find(|line| line.split_whitespace().any(|f| f == name)).unwrap();
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let pos = fields.iter().position(|f| *f == name).unwrap();
+        u64::from_str_radix(fields[pos + 2], 16).unwrap()
+    };
+    assert!(addr(".plt.sec") < addr(".text"), "{sections}");
+}
