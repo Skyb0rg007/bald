@@ -392,3 +392,47 @@ fn partial_link_fills_trailing_script_gaps_in_code_sections() {
         assert_eq!(&text[2..], &fill[..], "{linker}: {text:02x?}");
     }
 }
+
+/// Severity: wrong-output (low; misaligned `Elf64_Chdr`).
+///
+/// Reference: GNU ld 2.42 gives a section it compresses with
+/// `--compress-debug-sections` the compression header's alignment
+/// (`sh_addralign` 8 for ELF64, 4 for ELF32) and an aligned file offset, in
+/// `-r` output exactly as in final links. A34-LAYOUT-04 repaired the final
+/// link (`bald-output-build`); the relocatable path still writes
+/// `sh_addralign` 1 and packs the compressed sections at odd offsets.
+///
+/// Repro: `printf '.text\nret\n.section .debug_info,"",@progbits\n.fill
+/// 256,1,7\n.section .debug_line,"",@progbits\n.fill 300,1,3\n' | llvm-mc
+/// -filetype=obj -o d.o; ld -r --compress-debug-sections=zlib d.o -o x.o` →
+/// GNU ld 2.42: `.debug_info` at 0xb0, `.debug_line` at 0xd8, both align 8;
+/// bald as `ld`: 0x41 and 0x6f, align 1. (ld.lld 23 writes align 1, which
+/// bald's ld.lld personality matches.)
+///
+/// Offender: `bald-output-rel-compress` `compress_impl` (lays each
+/// compressed section out with the input `sh_addralign` and never rewrites
+/// it; it is not told the personality).
+#[test]
+fn gnu_partial_link_aligns_compressed_debug_sections() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skip: llvm-mc or llvm-readelf unavailable");
+        return;
+    }
+    let case = Case::new();
+    case.assemble(
+        "x86_64",
+        "d",
+        ".text\nret\n.section .debug_info,\"\",@progbits\n.fill 256,1,7\n\
+         .section .debug_line,\"\",@progbits\n.fill 300,1,3\n",
+    );
+    case.link("ld", &["-r", "--compress-debug-sections=zlib", "d.o", "-o", "x.o"]);
+    let headers = case.readelf("-SW", "x.o");
+    for name in [".debug_info", ".debug_line"] {
+        let row = headers.lines().find(|line| line.contains(name)).unwrap_or_else(|| panic!("{headers}"));
+        let fields: Vec<&str> = row.split_whitespace().skip_while(|field| *field != name).collect();
+        assert!(fields.contains(&"C"), "{name} not compressed: {row}");
+        let offset = u64::from_str_radix(fields[3], 16).unwrap();
+        let align: u64 = fields.last().unwrap().parse().unwrap();
+        assert_eq!((align, offset % 8), (8, 0), "{name}: {row}");
+    }
+}
