@@ -179,3 +179,13 @@ See [the functional record](fixes66-2026-11-09/validation.md) and
 | **Total** | **38** | **35** | **3** | |
 
 Running total: **619 distinct bugs** across eight rounds.
+
+## Most recent 100-finding repair closeout — 2026-11-09
+
+Exactly 100 findings failed on untouched latest main `37a1fd8053c9`; all
+selected regressions now pass on frozen production `f1e5940d4b`. The prior
+36-suite campaign passes 395 methods with no failures or ignored methods.
+SCRIPTDYN-14/15 and SYMVAL-11 were already passing and are excluded from the
+repair count. Related SCRIPTDYN-06 is repaired separately. Historical report
+counts above are preserved. All 38 performance controls pass on that frozen source (maximum instruction
+increase 0.834612%, below 1%); the rejected 7ae run remains historical evidence. See the [functional record](recent100-2026-11-09/validation.md) for exact source and validation boundaries.

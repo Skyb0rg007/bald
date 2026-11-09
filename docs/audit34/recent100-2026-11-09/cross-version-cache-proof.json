@@ -1,0 +1,133 @@
+{
+  "status": "passed",
+  "instrumented": false,
+  "baseline_binary_sha256": "fe99a54f923554f4a85df2e4a36d66fa8eb08301663a296cf69816fd8966c245",
+  "candidate_binary_sha256": "5ab72aca72452b2f8e65d5a58668da00f4b56d7fb9b3864723adc0dd0d2a411b",
+  "input_sha256": "4ada154564f3f2b60d647b0e684c4299439c4b1d6e46abfeb9b8e06975cdb0eb",
+  "reference_tool": "GNU ld (GNU Binutils for Debian) 2.44",
+  "reference_symbol_attrs": {
+    "_DYNAMIC": {
+      "bind": 0,
+      "type": 1,
+      "visibility": 0,
+      "other": 0
+    },
+    "_GLOBAL_OFFSET_TABLE_": {
+      "bind": 0,
+      "type": 1,
+      "visibility": 0,
+      "other": 0
+    }
+  },
+  "phases": [
+    {
+      "phase": "candidate fresh, cache disabled",
+      "binary_sha256": "5ab72aca72452b2f8e65d5a58668da00f4b56d7fb9b3864723adc0dd0d2a411b",
+      "output_sha256": "33ae54a544a2af1b74acdd048d119961beba6c9ea56b679fa23defd0d22bef8c",
+      "null_link_reported": false,
+      "symbol_attrs": {
+        "_DYNAMIC": {
+          "bind": 0,
+          "type": 1,
+          "visibility": 0,
+          "other": 0
+        },
+        "_GLOBAL_OFFSET_TABLE_": {
+          "bind": 0,
+          "type": 1,
+          "visibility": 0,
+          "other": 0
+        }
+      },
+      "stats": "bald: fast relink declined: state: the cache is disabled for this link\nbald:  startup:    0.205 ms  x9.39 cpus     721 flt  +  0.0MB (total 0.205 ms)\nbald:   expand:    0.273 ms  x1.00 cpus      29 flt  +  0.0MB (total 0.478 ms)\nbald:      lto:    0.042 ms  x0.99 cpus       8 flt  +  0.0MB (total 0.519 ms)\nbald:    parse:    0.019 ms  x1.00 cpus       1 flt  +  0.0MB (total 0.538 ms)\nbald:  extract:    0.024 ms  x1.00 cpus       6 flt  +  0.0MB (total 0.562 ms)\nbald:  resolve:    0.109 ms  x1.01 cpus      24 flt  +  0.0MB (total 0.672 ms)\nbald:       gc:    0.024 ms  x0.99 cpus       3 flt  +  0.0MB (total 0.696 ms)\nbald:   layout:    0.399 ms  x0.84 cpus      84 flt  +  0.0MB (total 1.094 ms)\nbald: compress-debug:    0.023 ms  x0.98 cpus       1 flt  +  0.0MB (total 1.117 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.206 ms  x1.00 cpus      31 flt  +  0.0MB (total 1.323 ms)\n"
+    },
+    {
+      "phase": "baseline seeds old namespace",
+      "binary_sha256": "fe99a54f923554f4a85df2e4a36d66fa8eb08301663a296cf69816fd8966c245",
+      "output_sha256": "57c18f02cb594d20e7fe35bb911990afcc1cb09bfa7aceeb8f34c59fcb04ba51",
+      "null_link_reported": false,
+      "symbol_attrs": {
+        "_GLOBAL_OFFSET_TABLE_": {
+          "bind": 0,
+          "type": 0,
+          "visibility": 0,
+          "other": 0
+        },
+        "_DYNAMIC": {
+          "bind": 1,
+          "type": 0,
+          "visibility": 2,
+          "other": 0
+        }
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    0.600 ms  x4.58 cpus     742 flt  +  0.0MB (total 0.600 ms)\nbald:   expand:   10.458 ms  x1.00 cpus      16 flt  +  0.0MB (total 11.058 ms)\nbald:      lto:    0.083 ms  x0.98 cpus       9 flt  +  0.0MB (total 11.141 ms)\nbald:    parse:    0.031 ms  x1.01 cpus       1 flt  +  0.0MB (total 11.172 ms)\nbald:  extract:    0.042 ms  x1.00 cpus       7 flt  +  0.0MB (total 11.214 ms)\nbald:  resolve:    0.170 ms  x1.00 cpus      31 flt  +  0.0MB (total 11.383 ms)\nbald:       gc:    0.048 ms  x0.99 cpus       4 flt  +  0.0MB (total 11.432 ms)\nbald:   layout:    0.558 ms  x1.00 cpus      90 flt  +  0.0MB (total 11.990 ms)\nbald: compress-debug:    0.031 ms  x0.98 cpus       1 flt  +  0.0MB (total 12.020 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.303 ms  x1.00 cpus      35 flt  +  0.0MB (total 12.323 ms)\n"
+    },
+    {
+      "phase": "baseline proves old null reuse",
+      "binary_sha256": "fe99a54f923554f4a85df2e4a36d66fa8eb08301663a296cf69816fd8966c245",
+      "output_sha256": "57c18f02cb594d20e7fe35bb911990afcc1cb09bfa7aceeb8f34c59fcb04ba51",
+      "null_link_reported": true,
+      "symbol_attrs": {
+        "_GLOBAL_OFFSET_TABLE_": {
+          "bind": 0,
+          "type": 0,
+          "visibility": 0,
+          "other": 0
+        },
+        "_DYNAMIC": {
+          "bind": 1,
+          "type": 0,
+          "visibility": 2,
+          "other": 0
+        }
+      },
+      "stats": "bald: null-link:    0.370 ms  x6.42 cpus     746 flt  +  0.0MB (total 0.370 ms)\n"
+    },
+    {
+      "phase": "candidate rejects old full-output proof and rebuilds unforced",
+      "binary_sha256": "5ab72aca72452b2f8e65d5a58668da00f4b56d7fb9b3864723adc0dd0d2a411b",
+      "output_sha256": "33ae54a544a2af1b74acdd048d119961beba6c9ea56b679fa23defd0d22bef8c",
+      "null_link_reported": false,
+      "symbol_attrs": {
+        "_DYNAMIC": {
+          "bind": 0,
+          "type": 1,
+          "visibility": 0,
+          "other": 0
+        },
+        "_GLOBAL_OFFSET_TABLE_": {
+          "bind": 0,
+          "type": 1,
+          "visibility": 0,
+          "other": 0
+        }
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    0.362 ms  x6.80 cpus     737 flt  +  0.0MB (total 0.362 ms)\nbald:   expand:    0.221 ms  x1.00 cpus      17 flt  +  0.0MB (total 0.583 ms)\nbald:      lto:    0.041 ms  x0.98 cpus       8 flt  +  0.0MB (total 0.624 ms)\nbald:    parse:    0.021 ms  x0.99 cpus       1 flt  +  0.0MB (total 0.645 ms)\nbald:  extract:    0.026 ms  x1.01 cpus       8 flt  +  0.0MB (total 0.671 ms)\nbald:  resolve:    0.102 ms  x1.01 cpus      26 flt  +  0.0MB (total 0.773 ms)\nbald:       gc:    0.031 ms  x0.99 cpus       3 flt  +  0.0MB (total 0.804 ms)\nbald:   layout:    0.458 ms  x1.00 cpus      94 flt  +  0.0MB (total 1.262 ms)\nbald: compress-debug:    0.024 ms  x0.99 cpus       1 flt  +  0.0MB (total 1.287 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.244 ms  x0.95 cpus      26 flt  +  0.0MB (total 1.531 ms)\n"
+    },
+    {
+      "phase": "candidate proves new null reuse",
+      "binary_sha256": "5ab72aca72452b2f8e65d5a58668da00f4b56d7fb9b3864723adc0dd0d2a411b",
+      "output_sha256": "33ae54a544a2af1b74acdd048d119961beba6c9ea56b679fa23defd0d22bef8c",
+      "null_link_reported": true,
+      "symbol_attrs": {
+        "_DYNAMIC": {
+          "bind": 0,
+          "type": 1,
+          "visibility": 0,
+          "other": 0
+        },
+        "_GLOBAL_OFFSET_TABLE_": {
+          "bind": 0,
+          "type": 1,
+          "visibility": 0,
+          "other": 0
+        }
+      },
+      "stats": "bald: null-link:    0.359 ms  x6.85 cpus     735 flt  +  0.0MB (total 0.359 ms)\n"
+    }
+  ],
+  "boundary": "Unmeasured cross-version upgrade correctness proof. Executable identity and namespace guards may both reject stale proofs; this does not isolate the namespace salt effect. Separate from matched instruction controls.",
+  "qualified_source_commit": "f1e5940d4b5d572d163befd2e202aa6652508e9d",
+  "script_sha256": "b011dedad0f428b8310f3c898f06b935fc2b5511c455f0176c348fb5bab6b124",
+  "elf_oracle_helper_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c"
+}
