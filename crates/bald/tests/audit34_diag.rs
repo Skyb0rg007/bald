@@ -526,3 +526,19 @@ fn gnu_relocatable_link_warns_about_a_missing_stack_note() {
     assert!(out.status.success());
     assert_fails(&dir, "ld", &["-r", "s.o", "fn.o", "--fatal-warnings", "-o", "out"]);
 }
+
+/// Severity: rejection (GNU mode).
+/// Reference: GNU ld 2.42 reports `--orphan-handling=error` orphans ("error:
+/// unplaced orphan section `.foo' from `a.o'") as non-fatal errors, so
+/// `--noinhibit-exec` writes the output and exits 0 (built-in layout and
+/// `-T` scripts alike). bald fails the link. (LLD 23 still fails with a
+/// script; ld.lld mode is right.)
+/// Repro: `ld a.o --orphan-handling=error --noinhibit-exec -o x` (a.o has a `.foo` section) → GNU rc 0; bald rc 1.
+/// Offending code: the orphan-handling report (`bald-layout-*` orphan policy, "orphan section(s) the default
+/// script does not name") ignores `--noinhibit-exec`.
+#[test]
+fn gnu_noinhibit_exec_writes_the_output_through_orphan_handling_error() {
+    let dir = scratch("gnu-noinhibit-orphan");
+    assemble(&dir, "a", ".globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 1\n");
+    assert_links(&dir, "ld", &["a.o", "--orphan-handling=error", "--noinhibit-exec", "-o", "out"]);
+}
