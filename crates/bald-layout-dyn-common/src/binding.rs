@@ -158,13 +158,9 @@ impl<'a> BindingPolicy<'a> {
         if !arm_ifunc && !self.lld && sym_type.is_some_and(|kind| matches!(kind, STT_TLS | STT_GNU_IFUNC)) {
             let local_tls = sym_type == Some(STT_TLS)
                 && files.first().is_some_and(|file| {
-                    matches!(
-                        file.e_machine,
-                        bald_elf_types::EM_PPC
-                            | bald_elf_types::EM_PPC64
-                            | bald_elf_types::EM_LOONGARCH
-                            | bald_elf_types::EM_68K
-                    )
+                    matches!(file.e_machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64 | bald_elf_types::EM_68K)
+                        || file.e_machine == bald_elf_types::EM_LOONGARCH
+                            && !matches!(self.bsymbolic, Bsymbolic::Functions | Bsymbolic::NonWeakFunctions)
                 });
             if !local_tls
                 && (sym_type != Some(STT_GNU_IFUNC)
