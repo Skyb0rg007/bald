@@ -758,3 +758,80 @@ fn a34_coffin_18_gnu_collects_every_data_input_into_one_section() {
     assert_eq!(section_count(&image, b".data"), 1, "GNU ld writes one `.data`");
     assert_eq!(lea_targets(&image, 1)[0], pe_section(&image, b".data").0 + 0x40, "GNU ld: d at .data+0x40");
 }
+
+/// The section header names, in header order.
+fn section_names(image: &Path) -> Vec<String> {
+    let file = std::fs::read(image).unwrap();
+    let coff = read_u32(&file, 0x3c) as usize + 4;
+    let count = u16::from_le_bytes([file[coff + 2], file[coff + 3]]) as usize;
+    let optional = u16::from_le_bytes([file[coff + 16], file[coff + 17]]) as usize;
+    (0..count)
+        .map(|index| {
+            let header = coff + 20 + optional + 40 * index;
+            let raw = &file[header..header + 8];
+            String::from_utf8(raw[..raw.iter().position(|&byte| byte == 0).unwrap_or(8)].to_vec()).unwrap()
+        })
+        .collect()
+}
+
+/// Severity: wrong-output (layout). GNU ld places an orphan section (one
+/// the default script does not name) after the output section of its kind
+/// (pep.em `place_orphan` with the `.text`, `.rdata`, `.data`, `.bss`
+/// holds): code after `.text`, writable data after `.data`, read-only data
+/// after `.rdata`, uninitialized data after `.bss`. bald's GNU personality
+/// lists custom sections in name order after `.rdata`, and `.bss` after
+/// them. Repro: `.text` (`main`), `.data`, `.rdata`, `.bss` and orphans
+/// `.zcode` (code), `.brdata` (read-only), `.adata` (writable), `.cbss`
+/// (uninitialized), all referenced; `x86_64-w64-mingw32-ld -e main a.obj`
+/// (GNU ld 2.41.90; the same with GNU as objects) -> `.text .zcode .data
+/// .adata .rdata .brdata .bss .cbss`; bald `.text .data .rdata .zcode
+/// .brdata .adata .cbss .bss`. Offending code: GNU output order for
+/// custom sections, crates/bald-pe-write-prepare/src/synthetics.rs
+/// (`output_order_with_text`) / crates/bald-pe-section-discovery.
+#[test]
+fn a34_coffin_19_gnu_orphans_follow_the_section_of_their_kind() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    let mut code = Vec::new();
+    let mut relocs = Vec::new();
+    for index in 0..7u32 {
+        relocs.push((7 * index + 3, index + 1, REL32));
+        code.extend_from_slice(&[0x48, 0x8d, 0x05, 0, 0, 0, 0]);
+    }
+    code.push(0xc3);
+    object.section(".text", TEXT, &code, &relocs);
+    let sections = [
+        (".data", DATA, 4),
+        (".rdata", 0x4030_0040, 4),
+        (".bss", 0xC030_0080, 0),
+        (".zcode", TEXT, 1),
+        (".brdata", 0x4030_0040, 4),
+        (".adata", DATA, 4),
+        (".cbss", 0xC030_0080, 0),
+    ];
+    for (name, chars, size) in sections {
+        object.section(name, chars, &vec![0x11; size], &[]);
+    }
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    for (index, (name, ..)) in sections.iter().enumerate() {
+        object.symbol(&format!("s{}", &name[1..]), 0, index as i16 + 2, 0, EXTERNAL, &[]);
+    }
+    let mut bytes = object.bytes();
+    for header in [3, 7] {
+        bytes[20 + 40 * header + 16..20 + 40 * header + 20].copy_from_slice(&8u32.to_le_bytes());
+    }
+    let input = t.path("a.obj");
+    std::fs::write(&input, bytes).unwrap();
+    let image = t.path("a.exe");
+    let output = std::process::Command::new(bald_test_support_base::bald_executable())
+        .env("BALD_CACHE", "0")
+        .args(["--no-fork", "-m", "i386pep", "-e", "main", "-o"])
+        .arg(&image)
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let named = [".text", ".zcode", ".data", ".adata", ".rdata", ".brdata", ".bss", ".cbss"];
+    let order: Vec<String> = section_names(&image).into_iter().filter(|name| named.contains(&name.as_str())).collect();
+    assert_eq!(order, named, "GNU ld 2.41.90 section order");
+}
