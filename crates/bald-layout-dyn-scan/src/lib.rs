@@ -612,9 +612,10 @@ pub fn scan_pre(
         Some(p) => p,
         None => scan_prepare(files, dsos, resolution, opts.prepare)?,
     };
-    // Preserve the PPC64 st_other local-entry flag for global calls.
-    if matches!(opts.arch, Arch::Ppc64 | Arch::Ppc64Be) {
-        bald_reloc_scan_ppc64::record_local_entries(files, resolution, &mut gflags);
+    // Preserve PPC64 local entries and mark GNU imports that cannot be copied.
+    if opts.arch.is_ppc64() {
+        let gnu_nopie = !pic && !opts.prepare.lld_exports;
+        bald_reloc_scan_ppc64::record_attributes(files, dsos, resolution, &mut gflags, gnu_nopie);
     }
     if opts.arch == Arch::Ppc32 && !pic && !opts.prepare.lld_exports {
         bald_reloc_scan_ppc32::protected::mark(dsos, resolution, &mut gflags);

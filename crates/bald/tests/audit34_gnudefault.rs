@@ -606,9 +606,14 @@ fn shared_orphan_note_follows_earlier_rodata_orphans() {
 fn nmagic_shared_library_uses_the_executable_text_segment_start() {
     let case = Case::new();
     let obj = case.asm("x86_64-linux-gnu", "a", ".text\n.globl f\nf: ret\n.data\n.long 1\n");
-    case.ld(&["-n", "-shared", &obj, "-o", "out"]);
+    for magic in ["-n", "-N"] {
+        case.ld(&[magic, "-shared", &obj, "-o", "out"]);
+        let first = case.phdrs("out").into_iter().find(|p| p.kind == "LOAD").expect("PT_LOAD");
+        assert!(first.vaddr >= 0x40_0000, "{magic}: {first:?}");
+    }
+    case.ld(&["-shared", &obj, "-o", "out"]);
     let first = case.phdrs("out").into_iter().find(|p| p.kind == "LOAD").expect("PT_LOAD");
-    assert!(first.vaddr >= 0x40_0000, "{first:?}");
+    assert_eq!(first.vaddr, 0, "ordinary shared libraries keep their zero base");
 }
 
 #[test]

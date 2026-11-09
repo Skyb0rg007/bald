@@ -3,7 +3,7 @@
 The original inventory below and the REPORTS, SCRIPTLAYOUT, VERSIONS,
 MACHODYLIB, ARMFEAT, ATTRS, ARCHDYN and GNUDEFAULT follow-ups have been repaired. Validation and performance evidence:
 [saved results](../../scripts/results/audit34-fixes-2026-11-08/README.md).
-The counts and partial-fix notes below describe the original audit snapshot.
+The counts and partial-fix notes below describe the original audit snapshots.
 
 Fourteen area audits (one agent each), every finding backed by a regression
 test that failed on the code at the time for the stated reason. Per-area

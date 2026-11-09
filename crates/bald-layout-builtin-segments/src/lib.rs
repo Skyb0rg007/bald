@@ -268,7 +268,6 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         *base -= skew;
         *off += skew;
     }
-    // The lowest named paged LOAD carries headers below the base.
     let (initial_vaddr, initial_off) = (*vaddr, *off);
     let named_low = (!headerless && magic == Magic::Normal && !low.contains(&true))
         .then(|| named_low_segment(&placed, &detached, *base))
@@ -411,13 +410,11 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 .filter(|_| magic == Magic::Normal && !headerless)
                 .and_then(|addr| shared_page_offset(segments, &visits[..visit], addr, page));
             let seg = &mut segments[seg_idx];
-            // The lowest placed first segment carries the headers below its code.
             let placed_first = !address_first
                 && visit == 0
                 && seg_idx == 0
                 && !detached
                 && placed_addr.is_some_and(|addr| placed.iter().flatten().all(|&other| other >= addr));
-            // Explicit unpaged starts leave headers unmapped and file bytes compact.
             let unpaged = placed_first && !headerless && magic != Magic::Normal;
             let lld_carrier = address_first && visit == 0 && !headers_apart && !headerless && !compact;
             if let Some(addr) = placed_addr {
@@ -459,7 +456,6 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             if placed_first && !takes_headers && *vaddr < *off {
                 headers_taken = true;
             }
-            // Apart, the headers' own LOAD maps them below the code instead.
             let carrier = placed_first || named_low == Some(seg_idx);
             let leads_headers = lld_carrier
                 || !compact
@@ -632,6 +628,10 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     ))
                 })?;
                 section.align = alignment;
+                // Keep alignment, excluding TLS size and the deferred NMAGIC page gap.
+                if !control.ld_lld && section.flags & SHF_TLS != 0 && section.is_nobits() {
+                    *vaddr = align_up(*vaddr, if exact { 1 } else { alignment });
+                }
                 if prefix_contiguous {
                     relro_start.get_or_insert(section.addr);
                     *relro_end = section.addr + prefix;

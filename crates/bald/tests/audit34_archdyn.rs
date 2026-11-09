@@ -456,7 +456,10 @@ fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
         return;
     }
     let dir = scratch("undef-weak");
-    let cases: [(&str, &str, &[&str]); 4] = [
+    let cases: [(&str, &str, &[&str]); 7] = [
+        ("aarch64-linux-gnu", ".xword", &[]),
+        ("riscv64-linux-gnu", ".dword", &[]),
+        ("loongarch64-linux-gnu", ".dword", &[]),
         ("armv7a-linux-gnueabihf", ".word", &[]),
         ("s390x-linux-gnu", ".quad", &[]),
         ("m68k-linux-gnu", ".long", &[]),
@@ -487,6 +490,10 @@ fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
             assert!(
                 !relocs.iter().any(|(_, sym)| sym == "w"),
                 "{tag} {mode:?}: GNU ld 2.42 resolves the undefined weak word to 0 with no dynamic relocation: {relocs:?}"
+            );
+            assert!(
+                symbol_rows(&dir.join(&exe), "--dyn-syms").iter().all(|row| row.last().is_none_or(|name| name != "w")),
+                "{tag} {mode:?}: the zero-bound weak name is not a dynamic import"
             );
         }
     }
@@ -543,6 +550,11 @@ fn gnu_mode_ppc64_uncopyable_objects_become_text_relocations() {
             );
             let relocs = dynamic_relocations(&dir.join(&exe));
             assert!(relocs.iter().any(|(kind, sym)| kind == "R_PPC64_ADDR16_HA" && sym == "pv"), "{name}: {relocs:?}");
+            assert!(relocs.iter().any(|(kind, sym)| kind == "R_PPC64_ADDR16_LO" && sym == "pv"), "{name}: {relocs:?}");
+            assert!(readelf(&["-d", "-W"], &dir.join(&exe)).contains("TEXTREL"), "{name}: DT_TEXTREL required");
+            let instructions = readelf(&["-x", ".text"], &dir.join(&exe));
+            let opcodes = if tag == "le" { "0000603c 00006338" } else { "3c600000 38630000" };
+            assert!(instructions.contains(opcodes), "{name}: relocation fields must preserve opcodes: {instructions}");
         }
     }
 }

@@ -25,6 +25,7 @@ pub struct GlobalPrep {
     pub file_backed_end: u64,
     pub bss_start: u64,
     pub exec_end: u64,
+    pub empty_statement_dots: [u64; 3],
     pub gp_anchor: u64,
     pub gp_addr: Option<u64>,
     pub emit_symtab: bool,
@@ -164,6 +165,7 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub vaddr: u64,
     pub base: u64,
+    pub headers_end: u64,
     pub outsecs: &'a [OutputSection],
     pub by_name: &'a SectionNames,
     pub arch: Arch,
@@ -202,6 +204,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         script,
         vaddr,
         base,
+        headers_end,
         outsecs,
         by_name,
         arch,
@@ -572,6 +575,20 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         file_backed_end,
         bss_start,
         exec_end,
+        empty_statement_dots: if !lld && script.is_none() {
+            let prior = image.iter().take_while(|s| s.rank <= 29 && s.flags & SHF_TLS == 0).last();
+            let data = prior.map_or_else(
+                || image.first().map_or(base, |s| s.addr),
+                |s| empty_data_cursor.at(end_of(s), s.perm_for(false)),
+            );
+            [
+                data,
+                bald_layout_symbol_range::readonly_dot(outsecs, 27, exec_end),
+                bald_layout_symbol_range::readonly_dot(outsecs, 13, headers_end),
+            ]
+        } else {
+            [0; 3]
+        },
         gp_anchor,
         gp_addr,
         emit_symtab,

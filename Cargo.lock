@@ -14699,6 +14699,7 @@ name = "bald-reloc-scan-ppc64"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-ppc64",
  "bald-elf-ppc64-abi",

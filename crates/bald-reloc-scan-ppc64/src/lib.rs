@@ -46,7 +46,9 @@ use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error};
+use bald_reloc_scan::{
+    GF_DYNAMIC, GF_RELAXABLE, GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error,
+};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, note_consumed, scan_eh_frame, scan_file};
 use bald_resolve_types::{Definition, Resolution};
@@ -357,12 +359,30 @@ fn name(rtype: u32) -> String {
 /// Bits 5-7 of a ppc64 link's per-global flag byte: the defining symbol's
 /// `STO_PPC64_LOCAL` field, exactly where st_other keeps it, so
 /// `flags & STO_PPC64_LOCAL_MASK` reads back as an st_other. The other
-/// targets leave these bits clear.
-pub fn record_local_entries(files: &[FileRef], resolution: &Resolution, flags: &mut [u8]) {
+/// targets leave these bits clear. In GNU executables, also mark imported
+/// protected objects so the scan can retain text relocations without a DSO
+/// lookup at each address-forming instruction.
+pub fn record_attributes(
+    files: &[FileRef],
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    resolution: &Resolution,
+    flags: &mut [u8],
+    gnu_nopie: bool,
+) {
     use rayon::prelude::*;
     flags.par_iter_mut().zip(&resolution.globals).for_each(|(flag, global)| {
         if let Definition::Section(r) = global.def {
             *flag |= files[r.file.index()].symbols[r.sym.index()].st_other & STO_PPC64_LOCAL_MASK;
+        } else if gnu_nopie
+            && let Definition::Dynamic { source, sym_type: bald_elf_types::STT_OBJECT, .. } = global.def
+            && source
+                .dso()
+                .and_then(|id| dsos.get(id.index()))
+                .and_then(|dso| dso.definition(global.name))
+                .is_some_and(|symbol| symbol.protected)
+        {
+            // DYNAMIC+RELAXABLE marks an imported object that cannot be copied.
+            *flag |= GF_RELAXABLE;
         }
     });
     // A GNU script's `alias = f;` enters `f` where `f` is entered.
@@ -580,6 +600,16 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                             name(rtype),
                             s.symbol_name()
                         )));
+                    }
+                    if !shared
+                        && !s.cx.common.lld
+                        && !image_relative(rtype)
+                        && (s.cx.common.no_copy_reloc
+                            || s.flags() & (GF_DYNAMIC | GF_RELAXABLE) == GF_DYNAMIC | GF_RELAXABLE)
+                        && !function
+                    {
+                        out.loader_word(s, g);
+                        return Ok(0);
                     }
                     // Data gets a copy; ELFv2 REL32/REL64 use the same
                     // canonical function entry as a read-only ADDR64 pointer.

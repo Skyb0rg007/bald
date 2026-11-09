@@ -105,6 +105,11 @@ fn clear<const SPARC: bool, const M68K: bool>(
         }
         // `-z noreloc-overflow`'s R_X86_64_32 and R_X86_64_SIZE32 are the
         // narrower words, and LoongArch's TLS_DTPREL32.
+        if recorded && layout.arch.is_ppc64() && bald_elf_ppc64::halfword_field(rela.rtype()) {
+            // Apply already encoded the addend into this halfword. The loader
+            // overwrites that field, preserving neighboring opcode/DS bits.
+            continue;
+        }
         let width = if M68K {
             match rela.rtype() {
                 bald_elf_m68k::R_68K_8 => 1,

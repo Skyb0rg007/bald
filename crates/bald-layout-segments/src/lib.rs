@@ -112,6 +112,10 @@ pub fn build_load_segments(
             match segments.last_mut() {
                 Some(seg)
                     if (seg.flags == perm
+                        || !lld
+                            && scriptless
+                            && seg.flags & PF_W != 0
+                            && (perm & PF_W != 0 || outsecs[i].is_nobits() && outsecs[i].flags & SHF_TLS == 0)
                         || gnu_insert.is_some() && segment_perm == grouping_perm
                         || !rosegment
                             && (!xosegment || segment_perm != PF_X && grouping_perm != PF_X)

@@ -1,6 +1,6 @@
 mod order;
 mod registers;
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_abi::Sym;
 use bald_input_storage::LinkStorage;
@@ -186,6 +186,16 @@ pub fn assign_addresses<'link>(
         script: options.sections.script,
         vaddr: symbols.vaddr,
         base: layout.image.base,
+        headers_end: layout
+            .image
+            .base
+            .checked_add(if options.sections.headerless {
+                0
+            } else {
+                bald_layout_placement::ehdr_size(options.sections.arch)
+                    + layout.image.phnum * bald_layout_placement::phdr_size(options.sections.arch)
+            })
+            .context("ELF header address range overflows")?,
         outsecs: &layout.sections.outsecs,
         by_name: &symbols.by_name,
         arch: options.sections.arch,

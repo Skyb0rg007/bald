@@ -3,15 +3,15 @@ use bald_input_types::GlobalId;
 use bald_layout_dyn_select::DynamicSelection;
 use bald_reloc_scan::GF_UNDEFINED_WEAK;
 use bald_resolve_types::{Definition, Resolution};
-/// GNU x86-64 resolves an undefined weak symbol globally to zero once a
-/// live, direct reference requires a link-time value. Reuse scan demands so
+/// GNU executables resolve data-only undefined weak words to zero. On x86,
+/// direct code references can force the same binding. Reuse scan demands so
 /// neither a second relocation walk nor a dense symbol-table pass is needed.
 pub fn direct_zero(
     imports: &mut Vec<GlobalId>,
     kinds: &bald_layout_dyn_select::ImportFlags,
     flags: &mut [u8],
     pie: bool,
-    dynamic_weak: bool,
+    _dynamic_weak: bool,
 ) {
     imports.retain(|id| {
         let refs = kinds[id];
@@ -25,7 +25,7 @@ pub fn direct_zero(
         {
             flags[id.index()] = GF_UNDEFINED_WEAK;
             // Explicit publication does not make a data-only pointer dynamic.
-            pie && dynamic_weak
+            false
         } else {
             true
         }

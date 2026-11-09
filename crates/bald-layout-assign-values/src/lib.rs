@@ -306,6 +306,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"__preinit_array_end" => self.init_array_bounds(b".preinit_array").1,
             b"__exidx_start" => self.bounds(b".ARM.exidx", false).0,
             b"__exidx_end" => self.bounds(b".ARM.exidx", false).1,
+            b"__rela_iplt_start" | b"__rel_iplt_start" | b"__rela_iplt_end" | b"__rel_iplt_end"
+                if self.gnu_arrays && self.symbols.rela_iplt_bounds == (0, 0) =>
+            {
+                self.prep.empty_statement_dots[2]
+            }
             b"__rela_iplt_start" if !self.lld && self.prep.arch.is_arm() => self.symbols.rela_iplt_bounds.1,
             b"__rela_iplt_start" | b"__rel_iplt_start" => self.symbols.rela_iplt_bounds.0,
             b"__rela_iplt_end" | b"__rel_iplt_end" => self.symbols.rela_iplt_bounds.1,
@@ -332,13 +337,20 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     (section.addr, section.addr + section.size)
                 }
             })
-            .unwrap_or((0, 0))
+            .unwrap_or_else(|| {
+                if self.gnu_arrays && name == b".ARM.exidx" {
+                    (self.prep.empty_statement_dots[1], self.prep.empty_statement_dots[1])
+                } else {
+                    (0, 0)
+                }
+            })
     }
     fn init_array_bounds(&self, name: &[u8]) -> (u64, u64) {
         match self.symbols.by_name.get(name) {
             Some(_) => self.bounds(name, false),
             None if self.gnu_arrays => {
-                let value = array_fallback(name, &self.layout.sections.outsecs, self.prep.image_end);
+                let sections = &self.layout.sections.outsecs;
+                let value = array_fallback(name, sections, self.prep.image_end, self.prep.empty_statement_dots[0]);
                 (value, value)
             }
             None => (self.layout.image.base, self.layout.image.base),

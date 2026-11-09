@@ -34,7 +34,13 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
     {
         return (rank, nobits, tie);
     }
-    let rank = if lld && s.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC | SHF_WRITE {
+    let rank = if !lld
+        && nobits
+        && s.flags & (SHF_ALLOC | SHF_WRITE | SHF_TLS) == SHF_ALLOC
+        && !bald_layout_default_names::named_by_default_script(&s.name)
+    {
+        40
+    } else if lld && s.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC | SHF_WRITE {
         match s.sh_type {
             bald_elf_types::SHT_PREINIT_ARRAY => 31,
             bald_elf_types::SHT_INIT_ARRAY => 32,
@@ -55,7 +61,7 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
             _ => 1,
         }
     } else {
-        abi_tie_rank(s, lld)
+        abi_tie_rank(s, lld) + u8::from(!lld && rank == 40 && s.flags & SHF_WRITE == 0)
     };
     (rank, nobits, tie)
 }
@@ -91,6 +97,9 @@ fn abi_tie_rank(section: &OutputSection, lld: bool) -> u8 {
     }
     match section.name.as_ref() {
         // Keep the TOC directly after the GOT, within reach of GOT+0x8000.
+        b".ctors" if !lld => 1,
+        b".dtors" if !lld => 2,
+        b".jcr" if !lld => 3,
         b".got" => 1,
         b".got2" => 2,
         b".toc" => 3,

@@ -352,16 +352,25 @@ pub fn collect(
     if !resolution.defsym_aliases.is_empty() {
         naked_dynamic_imports.retain(|id| matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. }));
     }
-    if matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86)
-        && !scan_options.prepare.shared
+    // Outside x86, settle only data-only words; GOT/call/TLS uses stay loader-bound.
+    let x86 = matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86);
+    let data_zero = !scan_options.pie || scan_options.arch == bald_elf_types::Arch::Sparc64;
+    if !scan_options.prepare.shared
         && !scan_options.prepare.lld_exports
+        && (x86
+            || data_zero
+                && !scan_options.arch.is_ppc64()
+                && !matches!(
+                    scan_options.arch,
+                    bald_elf_types::Arch::Ppc32 | bald_elf_types::Arch::Sh4 | bald_elf_types::Arch::Sh4Be
+                ))
     {
         crate::weak::direct_zero(
             &mut import_order,
             &import_flags,
             &mut global_flags,
-            scan_options.pie,
-            scan_options.prepare.dynamic_undefined_weak == Some(true),
+            scan_options.pie || !x86,
+            x86 && scan_options.prepare.dynamic_undefined_weak == Some(true),
         );
     }
     if scan_options.arch == bald_elf_types::Arch::Ppc32 && !scan_options.prepare.lld_exports {

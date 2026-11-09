@@ -352,7 +352,8 @@ pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
     use bald_elf_m68k::{R_68K_8, R_68K_16, R_68K_PC32};
     use bald_elf_ppc32::{R_PPC_DTPREL32, R_PPC_REL32, R_PPC_TPREL32};
     use bald_elf_ppc64::{
-        R_PPC64_ADDR16, R_PPC64_ADDR32, R_PPC64_DTPREL64, R_PPC64_REL32, R_PPC64_REL64, R_PPC64_TPREL64,
+        R_PPC64_ADDR16, R_PPC64_ADDR16_DS, R_PPC64_ADDR16_LO_DS, R_PPC64_ADDR32, R_PPC64_DTPREL64, R_PPC64_REL32,
+        R_PPC64_REL64, R_PPC64_TPREL64,
     };
     use bald_elf_sh4::R_SH_REL32;
     use bald_elf_sparc64 as sparc;
@@ -394,7 +395,8 @@ pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
     arch.is_ppc64()
         && matches!(
             rtype,
-            R_PPC64_DTPREL64 | R_PPC64_TPREL64 | R_PPC64_ADDR32 | R_PPC64_ADDR16 | R_PPC64_REL32 | R_PPC64_REL64
+            R_PPC64_DTPREL64 | R_PPC64_TPREL64 | R_PPC64_ADDR32 | R_PPC64_ADDR16..=bald_elf_ppc64::R_PPC64_ADDR16_HA | bald_elf_ppc64::R_PPC64_ADDR16_HIGHER..=bald_elf_ppc64::R_PPC64_ADDR16_HIGHESTA
+                | bald_elf_ppc64::R_PPC64_ADDR16_HIGH | bald_elf_ppc64::R_PPC64_ADDR16_HIGHA | R_PPC64_ADDR16_DS | R_PPC64_ADDR16_LO_DS | R_PPC64_REL32 | R_PPC64_REL64
         )
         || arch.is_loongarch() && matches!(rtype, R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64)
 }

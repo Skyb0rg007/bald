@@ -243,6 +243,7 @@ fn main() {
             crossrefs: false,
             vaddr: 0x900000,
             base: 0x400000,
+            headers_end: 0x400100,
             outsecs: &sections,
             by_name: &by_name,
             arch,

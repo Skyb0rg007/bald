@@ -63,6 +63,7 @@ fn order_sections(
     diagnostics: &Diagnostics,
     outsecs: &mut [OutputSection],
     placements: &[&mut [Placement]],
+    merge: &[bald_layout_merge_types::FragMap<'_>],
     opts: &SectionOptions<'_>,
     input_types: &[(OutputSectionId, u32)],
     input_writable: &[OutputSectionId],
@@ -151,7 +152,16 @@ fn order_sections(
                 });
             }
             if !opts.lld {
-                bald_layout_gnu_notes::place(outsecs, &mut order, opts.shared);
+                bald_layout_gnu_notes::place(
+                    outsecs,
+                    &mut order,
+                    opts.shared,
+                    placements.iter().flat_map(|file| file.iter()).filter_map(|p| {
+                        p.out_sec.output_section().or_else(|| {
+                            (p.out_sec == bald_layout_placement::MERGE_SEC).then(|| merge[p.merge_map().index()].outsec)
+                        })
+                    }),
+                );
             }
             if let Some(sc) = script {
                 insert_order(sc, opts.arch, outsecs, &mut order)?;
@@ -272,7 +282,9 @@ pub fn prepare<'link>(
         | Arch::Ppc32 => opts.arch.default_image_base(),
         Arch::X86_64 | Arch::Aarch64 | Arch::Sh4 | Arch::Aarch64Be | Arch::Sh4Be => BASE_ADDR,
     };
-    let base: u64 = opts.image_base.unwrap_or(if pic { 0 } else { default_base });
+    let pic_base =
+        pic && (opts.lld || opts.magic == Magic::Normal || opts.script.is_some_and(|script| script.insert().is_none()));
+    let base: u64 = opts.image_base.unwrap_or(if pic_base { 0 } else { default_base });
     let requested_image_base = base;
     let page = page_size;
     let Bin {
@@ -401,7 +413,7 @@ pub fn prepare<'link>(
             bald_layout_script_order::inputs::readonly_writable(sc, files, &placements, &outsecs)
         });
     let (mut order, script_anchors) =
-        order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types, &input_writable)?;
+        order_sections(diagnostics, &mut outsecs, &placements, &merge, &opts, &input_types, &input_writable)?;
     if opts.lld
         && opts.headerless
         && opts.script.is_none()

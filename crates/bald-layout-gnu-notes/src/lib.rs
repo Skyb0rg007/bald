@@ -68,7 +68,12 @@ struct Note {
 /// one's, which glibc's start files carry. (GNU ld's `--rosegment -z
 /// separate-code`, which keeps orphan notes away from the build ID, is not
 /// modelled: bald's `--rosegment` means something else and is the default.)
-pub fn place(outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>, shared: bool) {
+pub fn place(
+    outsecs: &[OutputSection],
+    order: &mut Vec<OutputSectionId>,
+    shared: bool,
+    input_order: impl Iterator<Item = OutputSectionId>,
+) {
     let is_note = |s: &OutputSection| {
         s.sh_type == SHT_NOTE
             && !bald_layout_section_init::default_statement(&s.name)
@@ -102,8 +107,22 @@ pub fn place(outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>, shared
         }
         false
     });
-    let mut runs: Vec<_> =
-        (plan(&notes, shared).into_iter()).map(|(place, ids)| (position(outsecs, order, place), place, ids)).collect();
+    let planned = plan(&notes, shared);
+    // Only shared orphan notes need input order, including merged string inputs.
+    let mut input_ranks = Vec::new();
+    if planned.iter().any(|(place, _)| *place == Place::AfterRodata) {
+        input_ranks.resize(outsecs.len(), usize::MAX);
+        for (rank, id) in input_order.enumerate() {
+            input_ranks[id.index()] = input_ranks[id.index()].min(rank);
+        }
+    }
+    let mut runs: Vec<_> = planned
+        .into_iter()
+        .map(|(place, ids)| {
+            let first = ids.iter().map(|id| input_ranks.get(id.index()).copied().unwrap_or(0)).min().unwrap_or(0);
+            (position(outsecs, order, place, first, &input_ranks), place, ids)
+        })
+        .collect();
     // Splice the last place first, so the earlier positions still hold.
     runs.sort_by_key(|(at, place, _)| (*at, *place));
     for (at, _, ids) in runs.into_iter().rev() {
@@ -142,18 +161,36 @@ fn plan(notes: &[Note], shared: bool) -> Vec<(Place, Vec<OutputSectionId>)> {
 }
 
 /// Where in the note-free `order` the notes for `place` go.
-fn position(outsecs: &[OutputSection], order: &[OutputSectionId], place: Place) -> usize {
+fn position(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    place: Place,
+    first_note: usize,
+    input_ranks: &[usize],
+) -> usize {
     let read_only = |s: &OutputSection| s.flags & SHF_ALLOC != 0 && s.flags & SHF_WRITE == 0;
     let after_last =
         |pred: &dyn Fn(&OutputSection) -> bool| order.iter().rposition(|id| pred(&outsecs[*id])).map_or(0, |i| i + 1);
     match place {
         Place::Front => 0,
         Place::AfterInterp => after_last(&|s| s.flags & SHF_ALLOC != 0 && s.rank <= 3),
-        Place::AfterRodata => match order.iter().position(|id| outsecs[*id].name.as_ref() == b".rodata") {
-            Some(i) => i + 1,
-            // ld goes back to the last section before where `.rodata` would be.
-            None => after_last(&|s| read_only(s) && s.rank < 27),
-        },
+        Place::AfterRodata => {
+            let anchor = order
+                .iter()
+                .position(|id| outsecs[*id].name.as_ref() == b".rodata")
+                .map_or_else(|| after_last(&|s| read_only(s) && s.rank < 27), |index| index + 1);
+            let previous = order
+                .iter()
+                .rposition(|id| {
+                    let section = &outsecs[*id];
+                    input_ranks.get(id.index()).copied().unwrap_or(usize::MAX) < first_note
+                        && read_only(section)
+                        && section.rank == 27
+                        && !bald_layout_section_init::default_statement(&section.name)
+                })
+                .map_or(0, |index| index + 1);
+            anchor.max(previous)
+        }
         Place::ReadOnlyEnd => after_last(&|s| read_only(s) && s.rank <= 29),
     }
 }

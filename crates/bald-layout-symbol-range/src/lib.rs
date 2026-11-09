@@ -36,7 +36,12 @@ pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
 }
 
 /// The default GNU script supplies an absent array at its normal output rank.
-pub fn array_fallback(name: &[u8], outsecs: &[bald_layout_merge_types::OutputSection], image_end: u64) -> u64 {
+pub fn array_fallback(
+    name: &[u8],
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    image_end: u64,
+    data_dot: u64,
+) -> u64 {
     let rank = bald_layout_script_order::rank::section_rank(
         name,
         bald_elf_types::SHF_ALLOC
@@ -44,6 +49,20 @@ pub fn array_fallback(name: &[u8], outsecs: &[bald_layout_merge_types::OutputSec
             | if name == b".tdata" { bald_elf_types::SHF_TLS } else { 0 },
         bald_elf_types::SHT_PROGBITS,
     );
+    if matches!(name, b".preinit_array" | b".init_array" | b".fini_array" | b".tdata") {
+        return outsecs
+            .iter()
+            .filter(|s| {
+                s.flags & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_WRITE)
+                    == bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_WRITE
+                    && !(s.flags & bald_elf_types::SHF_TLS != 0 && s.is_nobits())
+                    && u32::from(s.rank) < rank
+            })
+            .map(|s| s.addr + s.size)
+            .max()
+            .unwrap_or(data_dot)
+            .max(data_dot);
+    }
     outsecs
         .iter()
         .filter(|s| s.flags & bald_elf_types::SHF_ALLOC != 0 && u32::from(s.rank) >= rank)
@@ -84,4 +103,18 @@ pub fn lookup_address(name: &[u8], value: u64, image_end: u64, word: u64, gnu: b
     } else {
         value
     }
+}
+
+/// Logical position of a missing read-only default-script description.
+pub fn readonly_dot(outsecs: &[bald_layout_merge_types::OutputSection], rank: u16, fallback: u64) -> u64 {
+    outsecs
+        .iter()
+        .filter(|s| {
+            s.flags & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_WRITE) == bald_elf_types::SHF_ALLOC
+                && s.rank <= rank
+                && s.size != 0
+        })
+        .map(|s| s.addr + s.size)
+        .max()
+        .unwrap_or(fallback)
 }
