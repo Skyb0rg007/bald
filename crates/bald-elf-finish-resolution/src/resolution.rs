@@ -151,6 +151,13 @@ pub fn run<'link>(
             script_reads.always.push(gc.entry);
         }
     }
+    if !resolve.symbols.ld_lld
+        && !resolve.relocatable
+        && files.first().is_some_and(|f| f.e_machine == bald_elf_types::EM_LOONGARCH)
+        && !script_symbols.iter().any(|(name, _, _)| *name == b"_PROCEDURE_LINKAGE_TABLE_")
+    {
+        script_symbols.push((b"_PROCEDURE_LINKAGE_TABLE_", false, true));
+    }
     let mut finish = |mid: ResolveMid<'link>| -> Result<Resolution<'link>> {
         if resolve.synthetic.eh_frame_hdr() {
             bald_elf_reserved_symbols::eh_frame_hdr(

@@ -199,7 +199,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
     fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
         if let Some(at) = name.iter().position(|&byte| byte == b'@') {
-            // Quoted assignments spell literal names, not input versions.
             if let Some(&value) = self.symbols.script_syms.get(name) {
                 return Ok(value);
             }
@@ -234,8 +233,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .get(b".bss".as_slice())
                         .map(|id| &self.layout.sections.outsecs[*id])
                         .filter(|section| section.size != 0)
-                        // The alignment command lives inside .bss. A dropped
-                        // empty description leaves the outer cursor unchanged.
                         .map_or(self.prep.bss_start, |section| {
                             (section.addr + section.size).next_multiple_of(self.prep.arch.word_size())
                         });
@@ -278,6 +275,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 bald_layout_symbol_range::end_value(self.prep.image_end, self.prep.arch.word_size(), self.prep.gnu_end)
             }
             b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
+            b"_PROCEDURE_LINKAGE_TABLE_" => self.bounds(b".plt", false).0,
             b"_TLS_MODULE_BASE_" => self.prep.module_base(self.shared, self.layout.synthetic.tls.as_ref()),
             b"__global_pointer$" => self.prep.gp_anchor,
             b".TOC." => {
@@ -623,7 +621,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 {
                     return Ok(None);
                 }
-                let binding = if self.lld || global.strong_ref == Some(StrongReference::Forced) {
+                let binding = if self.lld || self.prep.emit_relocs || global.strong_ref == Some(StrongReference::Forced)
+                {
                     global.unresolved_binding()
                 } else {
                     STB_WEAK
@@ -674,8 +673,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     listed = (!self.lld && global.strong_ref == Some(StrongReference::Forced))
                         || dynamic.metadata.dynsym_map.get(global_id).is_some()
                         || self.relocation_needed.get(global_index).copied() == Some(true);
-                    // Keep relocation values independent of the zero value
-                    // published for noncanonical imports in .dynsym.
                     if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
                         canonical = !dynamic.metadata.shared && dynamic.metadata.canonical_plts.contains(&global_id);
                         if canonical
@@ -742,6 +739,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     && self.layout.synthetic.got_sec.is_none()
                     && self.layout.synthetic.dyn_info.is_none()
                     && !self.symbols.by_name.contains_key(b".got.plt".as_slice())
+                {
+                    global.value = SymbolValue::ZERO;
+                    return Ok(None);
+                }
+                if global.name == b"_PROCEDURE_LINKAGE_TABLE_" && !self.symbols.by_name.contains_key(b".plt".as_slice())
                 {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
@@ -827,10 +829,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 } else {
                     self.script_symbol_shndx(global.name, value)
                 };
-                // Resolve full-width ownership before publishing the target-width value.
                 let value = if self.prep.arch.is_32bit() { u64::from(value as u32) } else { value };
                 global.value = SymbolValue::resolved(value);
-                // GNU's default-script `PROVIDE_HIDDEN` bounds: local, default visibility.
                 let gnu_local = !(self.lld || explicit || original.is_some())
                     && bald_elf_reserved_symbols::local_symbol(global.name);
                 let emit = shndx != SHN_UNDEF

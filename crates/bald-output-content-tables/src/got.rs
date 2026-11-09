@@ -22,6 +22,7 @@ pub struct GotLayout<'view, 'link> {
     shared: bool,
     /// No loader will fill module ids: a static image or static PIE.
     no_loader: bool,
+    constant_module: bool,
     /// `_DYNAMIC`, or zero in a static image: s390x's and SPARC's GOT[0].
     dynamic_addr: u64,
     /// `--no-apply-dynamic-relocs`: address slots the loader fills stay zero.
@@ -47,6 +48,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
             tp_addr: relocation.tp_addr,
             shared: relocation.shared,
             no_loader: dynamic.is_none_or(|dynamic| !dynamic.loader),
+            constant_module: relocation.arch.constant_tls_module(relocation.shared, relocation.lld, relocation.pie),
             dynamic_addr: relocation.dynamic_addr,
             unapplied: relocation.unapplied,
             global_flags: relocation.global_flags,
@@ -305,14 +307,12 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 }
                 // An executable owns module 1; ARM and RISC-V retain GD slots
                 // even with a loader, but only imported TLS needs its lookup.
-                if layout.no_loader
-                    || (layout.arch.is_riscv() || layout.arch.is_arm()) && !layout.shared && !loader_bound(target)
-                {
+                if layout.no_loader || layout.constant_module && !loader_bound(target) {
                     put(output, output_offset(), 1);
                 }
             }
             GotEntry::TlsLdIndex => {
-                if layout.no_loader || (layout.arch.is_riscv() || layout.arch.is_arm()) && !layout.shared {
+                if layout.no_loader || layout.constant_module {
                     put(output, output_offset(), 1);
                 }
             }

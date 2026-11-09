@@ -103,13 +103,13 @@ pub fn write(
                             r_addend: 0,
                         },
                     )?;
-                } else if dynamic.loader && (layout.shared || !(layout.arch.is_riscv() || layout.arch.is_arm())) {
+                } else if dynamic.loader && !layout.arch.constant_tls_module(layout.shared, layout.lld, layout.pie) {
                     // Only the module ID needs the loader; its offset is fixed.
                     layout.put(out, offset, Rela { r_offset: address, r_info: dtpmod, r_addend: 0 })?;
                 }
             }
             GotEntry::TlsLdIndex
-                if !dynamic.loader || (layout.arch.is_riscv() || layout.arch.is_arm()) && !layout.shared => {}
+                if !dynamic.loader || layout.arch.constant_tls_module(layout.shared, layout.lld, layout.pie) => {}
             GotEntry::TlsLdIndex => layout.put(
                 out,
                 offset,

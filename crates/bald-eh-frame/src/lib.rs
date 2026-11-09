@@ -191,6 +191,11 @@ pub fn collect_with_policy<'link>(
             .first()
             .map_or(bald_elf_types::SHT_PROGBITS, |s| files[s.file().index()].sections[s.section().index()].sh_type)
     };
+    eh.alignment_log2 = sections
+        .iter()
+        .map(|s| files[s.file().index()].sections[s.section().index()].sh_addralign.max(1).trailing_zeros() as u8)
+        .max()
+        .unwrap_or(0);
     eh.unsorted = unsorted;
     eh.input = bald_eh_frame_policy::input(usize::from(input.cfi), policy.lld);
     if input.opaque {

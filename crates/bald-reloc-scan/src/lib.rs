@@ -24,6 +24,8 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
 pub struct ScanResult {
     pub got: Vec<GotEntry>,
     pub relaxable_got: bool,
+    /// m68k has 8/16-bit GOT displacements requiring priority placement.
+    pub narrow_got: bool,
     pub ifunc_targets: Vec<GotTarget>,
     pub canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
     pub imports: Vec<(GlobalId, ImportKind)>,

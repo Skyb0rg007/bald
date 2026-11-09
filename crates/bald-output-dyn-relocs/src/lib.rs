@@ -556,8 +556,9 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
             let resolver = layout.iplt.slots.get(&ifunc).map(|slot| slot.index());
             let resolver = resolver
                 .and_then(|slot| layout.iplt_resolvers.get(slot))
-                .internal_context("internal error: an IFUNC word without an .iplt stub")?;
-            found.irelative.push((address, (*resolver as i64).wrapping_add(relocation.r_addend)));
+                .copied()
+                .unwrap_or_else(|| layout.values[file_index][relocation.sym() as usize].resolved_value());
+            found.irelative.push((address, (resolver as i64).wrapping_add(relocation.r_addend)));
         }
     }
     Ok(found)

@@ -5870,6 +5870,7 @@ dependencies = [
  "bald-reloc-recovery",
  "bald-reloc-recovery-records",
  "bald-reloc-scan",
+ "bald-reloc-scan-m68k",
  "bald-resolve-types",
  "bald-version-script",
  "rustc-hash",
@@ -14737,6 +14738,7 @@ dependencies = [
  "anyhow",
  "bald-elf-abi",
  "bald-elf-m68k",
+ "bald-elf-types",
  "bald-error",
  "bald-got-types",
  "bald-input-types",
@@ -14744,6 +14746,7 @@ dependencies = [
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
+ "bald-resolve-types",
 ]
 
 [[package]]

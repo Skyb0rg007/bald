@@ -516,7 +516,8 @@ pub fn build_dynamic_shape(
         )?;
         outsecs.secs[section].size += words * opts.output.arch.reloc_entry_size();
     }
-    let writable = dyn_info.is_some()
+    let writable = (opts.output.arch.is_arm() || opts.output.arch.is_aarch64())
+        || dyn_info.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
         || matches!(opts.script, Some(s) if !opts.output.lld || s.insert().is_none());
@@ -538,7 +539,6 @@ pub fn build_dynamic_shape(
             !opts.output.lld && dyn_info.is_some() && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
         )
     };
-    // LLD can discard an empty TLS-only .got while its named GOT base
     // still requires the independent reserved .got.plt words.
     if dyn_info.is_none()
         && (got_sec.is_some() || opts.output.lld && access.get().lookup(b"_GLOBAL_OFFSET_TABLE_").is_some())
@@ -560,7 +560,7 @@ pub fn build_dynamic_shape(
                 &got,
                 opts.output.shared,
                 (opts.output.shared || info.layout.interp_sec.is_some())
-                    && (opts.output.shared || !(opts.output.arch.is_riscv() || opts.output.arch.is_arm())),
+                    && !opts.output.arch.constant_tls_module(opts.output.shared, opts.output.lld, opts.output.pie),
                 |target| {
                     matches!(target, bald_got_types::GotTarget::Global(g)
                         if global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)

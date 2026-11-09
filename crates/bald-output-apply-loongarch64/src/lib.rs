@@ -395,13 +395,27 @@ pub fn apply_section<'link>(
         // Only branches use the cached PLT address; address fields retain S.
         if matches!(rtype, R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL30 | R_LARCH_CALL36) {
             let target = calls.address(sym, sa, a);
-            // GNU leaves an unresolved weak branch at its site. LLD instead
-            // encodes the reference to zero and must check its actual reach.
-            let d = if !layout.lld && s == 0 && target.wrapping_sub_signed(a) == 0 && weak_undef() {
-                0
-            } else {
-                target.wrapping_sub(p) as i64
-            };
+            if !layout.lld && s == 0 && target.wrapping_sub_signed(a) == 0 && weak_undef() {
+                if rtype == R_LARCH_B26 || removed {
+                    let original = if removed {
+                        u32::from_le_bytes(
+                            *input
+                                .get(rela.r_offset as usize + 4..)
+                                .and_then(|b| b.first_chunk::<4>())
+                                .ok_or_else(|| err("has out-of-bounds offset"))?,
+                        )
+                    } else {
+                        read32(dst, off)
+                    };
+                    let link = if rtype == R_LARCH_B26 { u32::from(original >> 26 == 0x15) } else { rd(original) };
+                    write32(dst, off, 0x4c00_0000 | link);
+                } else {
+                    patch32(dst, off, |w| j20(w, 0));
+                    patch32(dst, off + 4, |w| w & !0x03ff_ffe0);
+                }
+                continue;
+            }
+            let d = target.wrapping_sub(p) as i64;
             let d = if obj.elf32 { i64::from(d as i32) } else { d };
             let in_range = match rtype {
                 R_LARCH_B16 => fits(d, 18),

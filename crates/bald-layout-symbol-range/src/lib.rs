@@ -149,7 +149,7 @@ pub fn anchor_metadata(name: &[u8], lld: bool, explicit: bool) -> Option<(u8, u8
     if explicit {
         return None;
     }
-    if matches!(name, b"_DYNAMIC" | b"_GLOBAL_OFFSET_TABLE_") {
+    if matches!(name, b"_DYNAMIC" | b"_GLOBAL_OFFSET_TABLE_" | b"_PROCEDURE_LINKAGE_TABLE_") {
         Some((if lld { bald_elf_types::STT_NOTYPE } else { bald_elf_types::STT_OBJECT }, if lld { 2 } else { 0 }))
     } else if array_section(name).is_some()
         || lld

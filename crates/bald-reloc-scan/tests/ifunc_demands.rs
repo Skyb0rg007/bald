@@ -7,6 +7,7 @@ fn scan(ifunc_targets: Vec<GotTarget>, canonical: Option<Vec<GotTarget>>) -> Sca
     ScanResult {
         got: Vec::new(),
         relaxable_got: false,
+        narrow_got: false,
         ifunc_targets,
         canonical_ifuncs: canonical.map(Box::new),
         imports: Vec::new(),

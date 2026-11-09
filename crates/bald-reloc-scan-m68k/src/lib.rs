@@ -83,6 +83,7 @@ impl RelocScan for M68k {
     #[inline(always)]
     fn scan(&mut self, (op, width): (Op, usize), s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
+        out.narrow_got |= matches!(op, Op::GotPc | Op::GotOff) && width < 4;
         match op {
             // A word-sized address: RELATIVE in a PIC image, symbolic for
             // an import, or — in a position-dependent executable's
@@ -142,4 +143,46 @@ impl RelocScan for M68k {
             _ => EhField::Other,
         })
     }
+}
+
+/// Allocate narrow displacement slots before unrestricted addresses across all inputs.
+/// The second walk is confined to m68k; other architectures retain their scan path.
+#[cold]
+pub fn allocate_narrow(
+    files: &[bald_input_types::FileRef<'_>],
+    placements: &[&mut [Placement]],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    got: &mut bald_got_types::GotTable,
+) -> Result<()> {
+    let mut narrow = Vec::new();
+    for (fi, object) in files.iter().enumerate() {
+        for (si, section) in object.sections.iter().enumerate() {
+            if section.sh_flags & bald_elf_types::SHF_ALLOC == 0
+                || placements[fi][si].out_sec.output_section().is_none()
+            {
+                continue;
+            }
+            for rela in object.relas_for(si)? {
+                let Some((Op::GotOff | Op::GotPc, width @ (1 | 2))) = classify(rela.rtype()) else { continue };
+                let sym = rela.sym() as usize;
+                if object.sym_name(&object.symbols[sym]) == GOT_SYMBOL {
+                    continue;
+                }
+                let target = if sym >= object.first_global {
+                    bald_got_types::GotTarget::Global(resolution.file_globals[fi][sym - object.first_global])
+                } else {
+                    bald_got_types::GotTarget::Local(
+                        FileId::from_usize_unchecked(fi),
+                        bald_input_types::SymbolId::from_u32(rela.sym()),
+                    )
+                };
+                narrow.push((width, GotEntry::Addr(target)));
+            }
+        }
+    }
+    narrow.sort_by_key(|(width, _)| *width);
+    for (_, key) in narrow {
+        got.add(key);
+    }
+    Ok(())
 }

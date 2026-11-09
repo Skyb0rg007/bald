@@ -523,6 +523,8 @@ pub enum FragKind {
 pub struct EhFrames {
     /// ELF type of the first input, retained by GNU output.
     pub input_type: u32,
+    /// Largest input alignment, encoded as its power of two.
+    pub alignment_log2: u8,
     /// Shared: a relayout replays from a copy of the prepared layout, and
     /// the records only change while they are collected or converted.
     pub frags: std::sync::Arc<Vec<Frag>>,

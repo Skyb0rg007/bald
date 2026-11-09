@@ -325,7 +325,7 @@ pub fn assign_addresses<'link>(
             headers.auto(g.name) && matches!(g.def, Definition::LinkerDefined | Definition::WeakUndef)
         });
     let all_relocation_needed = missing_header
-        || (options.emit_relocs && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
+        || options.emit_relocs
         || resolution
             .undefined
             .iter()

@@ -96,6 +96,9 @@ pub fn collect(
         scan_options.arch.got_reserved()
     };
     got.size = reserved * got.word;
+    if scan_options.arch == bald_elf_types::Arch::M68k && per_file_got.iter().any(|scan| scan.narrow_got) {
+        bald_reloc_scan_m68k::allocate_narrow(files, placements, resolution, &mut got)?;
+    }
     let mut iplt = IpltTable::default();
     let mut ifunc_aliases = FxHashMap::default();
     let mut direct_ifuncs = rustc_hash::FxHashSet::default();
