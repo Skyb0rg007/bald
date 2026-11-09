@@ -906,3 +906,44 @@ fn gnu_pe_xdata_keeps_input_order() {
     gnu_link(&t, "x86_64", &["-e", "start", "-o", "x.exe", "x.o"]);
     assert_eq!(markers(&Image::read(&t.path("x.exe")), ".xdata", 3), [1, 2, 3]);
 }
+
+/// Severity: wrong-output (layout). When it auto-imports anything, GNU ld
+/// (`pe-dll.c` `pe_create_runtime_relocator_reference`) adds an input
+/// object `<out>_ertr000001.o` whose `.rdata` holds an RVA of
+/// `_pei386_runtime_relocator` (PE_IDATA5_SIZE bytes: 8 on x86-64, 4 on
+/// i386), placed by `*(.rdata)` ahead of the pseudo-relocation list; it is
+/// what pulls the relocator out of libmingw32.a. Repro: dlltool library
+/// for v.dll exporting `var DATA`, object defining `start` and
+/// `_pei386_runtime_relocator` (at `.text`+1) with `.data: .quad var`,
+/// `x86_64-w64-mingw32-ld -e start -lv` -> GNU `.rdata` 0x20 bytes: 0x1001
+/// (the relocator's RVA), 0, then the 0x18-byte v2 list; bald starts
+/// `.rdata` with the list. Offending code: `reserve` in
+/// crates/bald-pe-image-relocations/src/pseudo_reloc.rs reserves only the
+/// list (no relocator reference).
+#[test]
+fn gnu_pe_auto_import_references_the_runtime_relocator() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    std::fs::write(t.path("v.def"), "LIBRARY v.dll\nEXPORTS\nvar DATA\n").unwrap();
+    let output = Command::new("x86_64-w64-mingw32-dlltool")
+        .current_dir(t.dir.path())
+        .args(["-d", "v.def", "-l", "libv.a"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    gas(
+        &t,
+        "x86_64",
+        "a",
+        ".text\n.globl start\nstart: ret\n.globl _pei386_runtime_relocator\n_pei386_runtime_relocator: ret\n\
+         .data\n.quad var\n",
+    );
+    gnu_link(&t, "x86_64", &["-e", "start", "-o", "a.exe", "a.o", "-L.", "-lv"]);
+    let image = Image::read(&t.path("a.exe"));
+    let text = image.section(".text").unwrap().rva;
+    let rdata = image.section(".rdata").unwrap().rva;
+    assert_eq!(image.word(rdata), u64::from(text + 1), "the relocator reference opens .rdata");
+    assert_eq!((image.u32(rdata + 8), image.u32(rdata + 12), image.u32(rdata + 16)), (0, 0, 1), "v2 list header");
+}
