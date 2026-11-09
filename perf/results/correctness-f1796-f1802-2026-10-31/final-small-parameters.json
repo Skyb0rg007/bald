@@ -1,9 +1,0 @@
-{
-  "objects": 64,
-  "functions_per_object": 256,
-  "pairs": 21,
-  "warmup_pairs": 4,
-  "cpu_affinity": [
-    0
-  ]
-}

@@ -1,6 +1,0 @@
-==17038== Massif, a heap profiler
-==17038== Copyright (C) 2003-2024, and GNU GPL'd, by Nicholas Nethercote et al.
-==17038== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
-==17038== Command: /workspace/scratch/perf-names-final/merge_system rich 1
-==17038== 
-==17038== 
