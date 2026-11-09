@@ -24,6 +24,9 @@ instruction relaxation, and accept/refuse.
 | A34-GNUOPTS-14 | LoongArch: an empty writable section (the empty `.bss` GNU as always emits) stops cross-segment relaxation (`la.local` → `pcaddi`, GOT-load relaxation); GNU ld 2.44 relaxes | wrong-output (low) | `crates/bald-layout-relax-loongarch64/src/lib.rs` `plan_section` / `bald-layout-relax-drift` `Drift::margin` | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_14_loongarch_relaxation_survives_an_empty_bss` | failing |
 | A34-GNUOPTS-15 | x86-64 `-pie -z nocopyreloc`: a code `R_X86_64_PC32` to a library variable is refused ("input requires a COPY relocation"); GNU ld 2.42 writes a dynamic `R_X86_64_PC32` text relocation | rejection | GNU-mode `-z nocopyreloc` import rule (`nocopy_object_word` covers absolute words only) | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_15_pie_nocopyreloc_keeps_pc32_as_text_relocation` | failing |
 | A34-GNUOPTS-16 | x86 IBT PLT (`-z ibtplt`, or IBT-marked inputs as from Ubuntu gcc): `.plt.sec` placed after `.text`; GNU ld 2.42's script puts it right after `.plt`/`.plt.got`, before `.text` | wrong-output (low) | default-layout rank of the synthetic `.plt.sec` (`bald-layout-dyn-plt`) | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_16_plt_sec_precedes_text` | failing |
+| A34-GNUOPTS-17 | x86-64 `-shared`: GD/TLSDESC accesses of a symbol also accessed with IE keep `DTPMOD64`/`DTPOFF64`/`TLSDESC` slots and the `__tls_get_addr` call; GNU ld 2.42 merges the models ("IE at least once") and relaxes them to IE | wrong-output (low) | x86-64 TLS model selection in the relocation scan | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_17_shared_gd_relaxes_to_ie_when_ie_is_used` | failing |
+| A34-GNUOPTS-18 | `--section-ordering-file` fragments reduced to pattern ranks: symbol assignments in them (`hs = .;`) are not defined and `SORT(...)` is ignored; GNU ld 2.44 inserts the statements whole | wrong-output | `crates/bald-layout-bin-ordering/src/section_order.rs` `fragment`/`FragmentRanks` | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_18_section_ordering_fragment_assignments_and_sorting` | failing |
+| A34-GNUOPTS-19 | x86-only `-z` keywords applied on other emulations: i386 `-z lam-u48` writes an x86 LAM property, AArch64 `-z indirect-extern-access` a `1_needed` note, and `-z mark-plt/ibt/shstk/x86-64-v2/...` on AArch64 are silent; GNU ld says "-z X ignored" (fatal under `--fatal-warnings`) and changes nothing | wrong-output | `crates/bald-args-values/src/lib.rs` `handle_z` (target-independent keyword set) | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_19_x86_z_keywords_are_ignored_on_other_targets` | failing |
 
 ## Notes
 
@@ -34,3 +37,41 @@ instruction relaxation, and accept/refuse.
   `crates/bald-args/tests/backlog_401_options.rs` used a missing file with
   `--just-symbols` in GNU mode; GNU ld 2.42 reads that as an rpath ("no
   input files"), so the test now names an existing file for `ld`.
+- A34-GNUOPTS-04 also moves `.init_array.5` into `.data` for `.data : {
+  *(.init_array.5) }` (GNU 2.44 keeps it in `.init_array`, which precedes
+  `.data` in the script), so a constructor stops running; and
+  `.rodata : { *(.text.b) }` reorders `.text.b` within `.text` (GNU leaves
+  `.text` untouched).
+
+## Seen, not counted
+
+- Matched GNU ld: `-z interpose/nodelete/nodlopen/initfirst/global/
+  nodefaultlib/origin` with `-shared`/`-pie`/executables, `--audit`/`-P`/
+  `--depaudit`, `-f`/`-F` (and their exe refusal), rpath dedup and
+  `--enable/--disable-new-dtags`, `--spare-dynamic-tags`, `-z mark-plt`
+  tags and addends, `--sort-common[=ascending|descending]` (ties follow
+  GNU's hash order, not reproduced), `--sort-section` with and without
+  scripts, `-z start-stop-visibility`, `-z lam-*`/`-z ibt`/`-z shstk`
+  properties on x86-64, PLT FDEs and `--no-ld-generated-unwind-info`,
+  `--eh-frame-hdr` defaults, `-z text`/`notext` with IFUNC relocations,
+  `--dynamic-list-data/-cpp-new/-cpp-typeinfo` with `-Bsymbolic*`,
+  `-Bgroup`, `--copy-dt-needed-entries`, `--push-state`/`--pop-state`,
+  `-l:`/`-L=`/`$SYSROOT` with absolute operands, sysroot prefixing of
+  script `INPUT`/`GROUP`, `-rpath-link`/`-rpath`/`LD_LIBRARY_PATH`/
+  `LD_RUN_PATH`/DT_RUNPATH DT_NEEDED search order, RISC-V `--relax`/
+  `--no-relax`/`--no-relax-gp`, `-z call-nop=` on x86-64.
+- Deliberate and documented: `--enable-non-contiguous-regions` is refused
+  as unimplemented; AArch64 GNU-mode GOT relaxation to `adrp`/`add` (GNU ld
+  never relaxes); `-z keep-text-section-prefix` and `-Bsymbolic-non-weak*`
+  (not GNU options) are honoured; `.plt.got` folded into `.plt`.
+- GNU quirks not filed: GNU exports a `-R` file's undefined symbols and
+  hidden start/stop symbols in `.dynsym`; GNU's `lea pf(%rip)` to a DSO's
+  protected function in a non-PIE makes a non-canonical PLT reference; PC
+  relative `-R` references in a PIE get a load-biased `R_X86_64_RELATIVE`;
+  GNU 2.42 riscv refuses gp relaxation at exactly gp-0x800 (alignment
+  reserve); `-z now` folds `.got.plt` into `.got` in GNU's script (bald
+  keeps two sections); `.hash`/`.gnu.hash` bucket sizing.
+- Out of area, not filed: a writable input named `.rodata.*` sends the
+  whole `.rodata` output after `.data` (GNU keeps the script position and
+  makes `.rodata` WA) — default-layout rank by flags; PIE undefined weak
+  references without a DSO input stay static (same root as A34-DIAG-20).

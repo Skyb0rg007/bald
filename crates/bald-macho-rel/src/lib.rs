@@ -132,7 +132,17 @@ pub fn build_reusing(
         discard_locals,
         keep_private_externs,
     })?;
-    relocations::rewrite(objects, arch, &live, &layout.place, &mut layout.out, &layout.out_number, &sym_map, reuse)?;
+    relocations::rewrite(
+        objects,
+        arch,
+        &live,
+        &layout.place,
+        &layout.folded,
+        &mut layout.out,
+        &layout.out_number,
+        &sym_map,
+        reuse,
+    )?;
     bald_macho_rel_debug::rebase(objects, &layout.place, &mut layout.out)?;
     bald_macho_rel_support::eh_frame::extern_eh_frame_pairs(
         arch,

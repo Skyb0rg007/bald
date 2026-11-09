@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use bald_error::implementation::integer_context as int_context;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_atoms::Folds;
 use bald_macho_core::{MachoPlacements, Placement, checked_align_up};
@@ -21,26 +21,31 @@ pub(super) struct LayoutPlan {
     pub max_align: u32,
     pub filesize: u64,
     pub vmsize: u64,
+    /// Literal atoms coalesced into a representative: they share its
+    /// placement but contribute neither bytes nor relocations.
+    pub folded: FxHashSet<AtomId>,
 }
 
 pub(super) fn plan(objects: &[MachoObject], live: &Reachability) -> Result<LayoutPlan> {
     let folds = bald_macho_literal_fold::fold_literals(objects);
-    let Binned { mut out, place, segment_order } = bin_sections(objects, live, &folds)?;
+    let Binned { mut out, place, segment_order, folded } = bin_sections(objects, live, &folds)?;
     let Assigned { order, out_number, max_align, filesize, vmsize } = assign_addresses(&mut out, &segment_order)?;
-    copy_contents(objects, live, &place, &mut out)?;
-    Ok(LayoutPlan { out, place, order, out_number, max_align, filesize, vmsize })
+    copy_contents(objects, live, &place, &folded, &mut out)?;
+    Ok(LayoutPlan { out, place, order, out_number, max_align, filesize, vmsize, folded })
 }
 
 struct Binned {
     out: Vec<OutSect>,
     place: MachoPlacements,
     segment_order: FxHashMap<String, usize>,
+    folded: FxHashSet<AtomId>,
 }
 
 fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> Result<Binned> {
     let mut out = Vec::new();
     let mut by_name = FxHashMap::default();
     let mut segment_order = FxHashMap::default();
+    let mut folded = FxHashSet::default();
     let mut place = MachoPlacements::new(objects.iter().map(|object| object.sections.len()));
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
@@ -92,6 +97,7 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
                 && section.alignment_padding(representative.offset) == 0
             {
                 place.set(atom, Some(representative));
+                folded.insert(atom);
                 continue;
             }
             let offset = output
@@ -103,7 +109,7 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
             place.set(atom, Some(Placement { out_sec: output_index, offset }));
         }
     }
-    Ok(Binned { out, place, segment_order })
+    Ok(Binned { out, place, segment_order, folded })
 }
 
 struct Assigned {
@@ -163,12 +169,13 @@ fn copy_contents(
     objects: &[MachoObject],
     live: &Reachability,
     place: &MachoPlacements,
+    folded: &FxHashSet<AtomId>,
     out: &mut [OutSect],
 ) -> Result<()> {
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
             let atom = AtomId::from_indices_unchecked(object_index, section_index);
-            let Some(placement) = place.get(atom) else {
+            let Some(placement) = place.get(atom).filter(|_| !folded.contains(&atom)) else {
                 continue;
             };
             let output = out.get_mut(placement.out_sec.index()).with_context(|| {

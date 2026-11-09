@@ -788,3 +788,237 @@ fn gnu_pinned_reference_beside_a_script_versioned_definition_binds_the_library()
         case.readelf(&["--dyn-syms", "-W"], "out")
     );
 }
+
+/// Severity: wrong-output (writable CRT tables and extra sections relative
+/// to GNU ld 2.44).
+///
+/// Regression from commit d02a51250f ("Use GNU PE built-in section order
+/// and writable CRT tables", the A34-PE-05 repair). binutils 2.44's
+/// `ld/scripttempl/pep.sc` (and `pe.sc`) build `.ctors`/`.dtors` (with
+/// `___CTOR_LIST__`) and the whole `.CRT$X*` family (with the
+/// `___crt_x?_start__` markers) inside the read-only `.rdata` output
+/// section after `.rdata_runtime_pseudo_reloc`; 2.42 and earlier had a
+/// separate writable `.CRT`. A34-PE-05 was filed against the host's MinGW
+/// binutils 2.41.90, and its repair stopped merging `.CRT` into `.rdata`
+/// and made it writable, so the 2.44 behaviour bald's GNU PE personality
+/// reports (`MajorLinkerVersion` 2.44) and that
+/// `crates/bald/tests/audit3_pe.rs::gnu_pe_default_script_places_crt_and_ctor_tables_in_rdata`
+/// checks is lost (that test now fails: sections `.text .data .rdata .CRT
+/// .reloc`). Repro: an x86-64 COFF object with `.CRT$XCU` and `.ctors`
+/// words; `ld -m i386pep -e entry a.o`. Offending code:
+/// `crates/bald-pe-write-link/src/lib.rs` `link_output` (`.CRT` dropped
+/// from the GNU default-layout `deferred_merges`, `.CRT` made `0xc0000040`)
+/// and `bald-pe-write-prepare` `order_gnu_sections`.
+#[test]
+fn gnu_pe_crt_tables_stay_in_rdata_as_in_binutils_2_44() {
+    if !tools() || !have("llvm-readobj") {
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-w64-windows-gnu",
+        "crt",
+        ".text\n.globl entry\nentry:\n movl $42, %eax\n retq\ninit:\n retq\n\
+         .section .CRT$XCU,\"dr\"\n.quad init\n.section .ctors,\"dw\"\n.quad init\n.data\n.globl v\nv:\n .long 1\n",
+    );
+    case.ld(&["-m", "i386pep", "-e", "entry", &obj, "-o", "crt.exe"]);
+    let out = Command::new("llvm-readobj").arg("--sections").arg(case.path("crt.exe")).output().unwrap();
+    let names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Name: "))
+        .map(|name| name.split(' ').next().unwrap().to_owned())
+        .collect();
+    assert!(!names.iter().any(|name| name == ".CRT"), "binutils 2.44 builds .CRT inside .rdata: {names:?}");
+}
+
+/// Severity: wrong-output (script symbol value).
+///
+/// Regression introduced on main after bfe02468b3 (2026-11-08 18:09 UTC,
+/// whose full suite rerun `scripts/results/full-validation-rerun-2026-11-08`
+/// lists no failure of
+/// `crates/bald/tests/elf_gnu_open.rs::defined_reads_definitions_preceding_script_overrides`,
+/// which now fails) by one of the DEFINED-observation repairs since then:
+/// f2238889ba (`bald-layout-script-state` `defined`), 420ece43ab and
+/// 2701b09fde (`bald-elf-provide-facts/src/defined.rs` `record`). GNU ld
+/// 2.42/2.44 evaluate `DEFINED(common)` for an object's COMMON symbol as
+/// true even when a later script statement assigns the name (`p =
+/// DEFINED(common); common = 1;` gives `p` = 1), as they do for an
+/// ordinary or weak object definition (both still 1 in bald). bald's GNU
+/// mode now gives 0 for the COMMON (only when the later assignment
+/// exists). Repro: `.comm common,8,8`; script `p = DEFINED(common); common
+/// = 1;`; `ld -T s.t a.o`: GNU `p` = 1, bald 0.
+#[test]
+fn defined_sees_an_object_common_before_a_later_script_assignment() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm("x86_64-linux-gnu", "c", ".text\n.globl _start\n_start: nop\n.comm common,8,8\n");
+    std::fs::write(case.path("s.t"), "p = DEFINED(common); common = 1;\n").unwrap();
+    case.ld(&["-T", "s.t", &obj, "-o", "out"]);
+    let p = case.symbol("out", "-s", "p").expect("p is defined");
+    assert_eq!(u64::from_str_radix(&p[1], 16).unwrap(), 1, "GNU ld: DEFINED(common) is 1: {p:?}");
+}
+
+/// Severity: rejection (a link GNU ld accepts fails).
+///
+/// Incomplete repair of A34-ARCHDYN-10 (commit 48535e3fac, which marks
+/// uncopyable imports only for ppc64 in `bald-reloc-scan-ppc64`
+/// `record_attributes`): GNU ld's s390x and SPARC64 back ends, like
+/// ppc64's, never force a COPY relocation under `-z nocopyreloc`
+/// (`elf_s390_adjust_dynamic_symbol` / `_bfd_sparc_elf_adjust_dynamic_symbol`:
+/// `if (info->nocopyreloc) { h->non_got_ref = 0; return true; }`) and keep
+/// the absolute references as dynamic text relocations: GNU ld 2.44 links
+/// `larl %r1, pv` with `R_390_PC32DBL pv` and `sethi %hi(pv)/or %lo(pv)`
+/// with `R_SPARC_HI22`/`R_SPARC_LO10` (`DT_TEXTREL`). bald refuses "-z
+/// nocopyreloc: input requires a COPY relocation". (i386 already links
+/// with `R_386_32`; x86-64, AArch64 and RISC-V refuse in both linkers;
+/// m68k and SH-4 make the COPY in both.) Repro: `l.so` defines data `pv`;
+/// `m.o` references it absolutely; `ld -z nocopyreloc m.o l.so`.
+#[test]
+fn gnu_nocopyreloc_keeps_text_relocations_on_s390x_and_sparc64() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    for (tag, triple, code) in [
+        ("s390x", "s390x-linux-gnu", " larl %r1, pv\n"),
+        ("sparc64", "sparcv9-linux-gnu", " sethi %hi(pv), %g1\n or %g1, %lo(pv), %g1\n"),
+    ] {
+        case.asm(triple, &format!("{tag}-l"), ".data\n.globl pv\n.type pv,@object\n.size pv,4\npv: .long 5\n");
+        let lib = format!("lib{tag}.so");
+        case.ld(&["-shared", "-soname", &lib, &format!("{tag}-l.o"), "-o", &lib]);
+        case.asm(triple, &format!("{tag}-m"), &format!(".text\n.globl _start\n_start:\n{code}"));
+        let out = case.run("ld", &["-z", "nocopyreloc", &format!("{tag}-m.o"), &lib, "-o", &format!("{tag}.out")]);
+        assert!(
+            out.status.success(),
+            "{tag}: GNU ld keeps text relocations under -z nocopyreloc: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+/// Severity: accepts-invalid (the code computes the load address plus the
+/// absolute value).
+///
+/// Over-reach of commit 420ece43ab (the A34-ELFDYN-06 repair, which lets
+/// GNU-mode i386 `R_386_GOTOFF` bind locally to the output's own
+/// definitions in `bald-reloc-scan-i386`): the new arm matches any
+/// `Definition::Section` origin, and an object's absolute symbol (`abs1 =
+/// 0x5000`, `SHN_ABS`) is one, so `leal abs1@GOTOFF(%ebx)` in a `-pie` or
+/// `-shared` link is accepted and resolved relative to the GOT. GNU ld 2.42
+/// refuses "relocation R_386_GOTOFF against absolute symbol `abs1' ... is
+/// disallowed" and LLD 23 "cannot refer to absolute symbol";
+/// `crates/bald/tests/i386.rs::i386_pc_relative_references_to_absolute_symbols_are_refused_in_pic_output`
+/// fails at `gotoff -pie`. Repro: `.globl abs1; .hidden abs1; abs1 =
+/// 0x5000; leal abs1@GOTOFF(%ebx), %eax`; `ld -m elf_i386 -pie a.o`.
+#[test]
+fn gnu_i386_gotoff_to_an_absolute_symbol_is_refused_in_pic_output() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm(
+        "i386-linux-gnu",
+        "a",
+        ".text\n.globl _start\n_start:\n leal abs1@GOTOFF(%ebx), %eax\n ret\n.globl abs1\n.hidden abs1\nabs1 = 0x5000\n",
+    );
+    for kind in ["-pie", "-shared"] {
+        let out = case.run("ld", &["-m", "elf_i386", kind, &obj, "-o", "out"]);
+        assert!(!out.status.success(), "{kind}: GNU ld refuses R_386_GOTOFF against an absolute symbol");
+    }
+}
+
+/// Severity: crash (debug-build assertion; a release build exports by the
+/// stale classification).
+///
+/// Regression on main after bfe02468b3 (2026-11-08 18:09 UTC; the full
+/// suite rerun recorded then has no failure of
+/// `crates/bald/tests/elf_script_backlog.rs::implicit_version_blocks_merge_with_earlier_versions_and_explicit_scripts_apply_once`,
+/// which now fails), not bisected: the version-script commits since are
+/// 7a6525f6b6, 29b8ad8da9 (`bald-version-script-lex`), a1693889cd
+/// (`bald-version-script`), 420ece43ab and 2701b09fde. With a
+/// `--version-script` plus an implicit linker script's `VERSION { ... }`
+/// block, `localize_script_records` in
+/// `crates/bald-layout-assign-records/src/lib.rs` panics at its
+/// `debug_assert_eq!(class, script.classify_global(..))` (`left:
+/// Some(Base)`, `right: None`): the parse-time version class of an object
+/// symbol disagrees with the merged script's. GNU ld 2.42 links (`.dynsym`
+/// `alpha@@BASE beta@@NEXT`). Two `--version-script` options work. Repro:
+/// `base.ver` `BASE { global: alpha; };`, `implicit.ld` `VERSION { NEXT {
+/// global: beta; local: *; } BASE; }`; `ld -shared --version-script
+/// base.ver implicit.ld a.o`.
+#[test]
+fn version_script_beside_an_implicit_script_version_block_links() {
+    if !tools() {
+        return;
+    }
+    let case = Case::new();
+    let obj =
+        case.asm("x86_64-linux-gnu", "a", ".text\n.globl alpha,beta,hidden\nalpha: ret\nbeta: ret\nhidden: ret\n");
+    std::fs::write(case.path("base.ver"), "BASE { global: alpha; };\n").unwrap();
+    std::fs::write(case.path("implicit.ld"), "VERSION { NEXT { global: beta; local: *; } BASE; }\n").unwrap();
+    let out = case.run("ld", &["-shared", "--version-script", "base.ver", "implicit.ld", &obj, "-o", "out.so"]);
+    assert!(out.status.success(), "GNU ld links: {}", String::from_utf8_lossy(&out.stderr));
+    let exported = case.readelf(&["--dyn-syms", "-W"], "out.so");
+    assert!(exported.contains("alpha@@BASE") && exported.contains("beta@@NEXT"), "{exported}");
+}
+
+/// Severity: crash at run time (an IFUNC resolver reads a GOT slot the
+/// loader has not filled yet).
+///
+/// Regression from commit fdb8d052b8 ("Keep lld insertion ranks only where
+/// ifunc order observes them"): in the ld.lld personality, lld's symbol
+/// insertion ranks — which order `.dynsym` and, through it, the
+/// `R_X86_64_GLOB_DAT` records in `.rela.dyn` — are now computed only when
+/// an input *defines* an ifunc. A shared library that *imports* an ifunc
+/// observes that order too: glibc applies the library's records in order,
+/// and the imported resolver (in another library) calls back into this
+/// one, which reads its own GOT. LLD 23 inserts `cb sel api gif` and
+/// writes `GLOB_DAT sel` before `GLOB_DAT gif`; bald now writes `gif`
+/// first, so the resolver's `cb()` reads `sel` through an unrelocated slot
+/// and the program segfaults.
+/// `crates/bald/tests/ifunc_order.rs::sysv_imported_ifunc_observes_initialized_export`
+/// (which passed at bfe02468b3) now fails the same way. Repro (clang
+/// -fPIC): `libb.so` = `int cb(void); ... int gif(void)
+/// __attribute__((ifunc("r")));` whose resolver calls `cb`; `liba.so` =
+/// `int sel=1; int cb(void){return sel;} int gif(void); int api(void){int
+/// (*volatile p)(void)=gif; return p()*10+cb();}` linked `ld.lld -shared
+/// --hash-style=sysv consumer.o libb.so`. Offending code:
+/// `crates/bald-elf-prepare/src/lib.rs` (`ranks_observable`).
+#[test]
+fn lld_imported_ifunc_keeps_lld_dynamic_relocation_order() {
+    if !tools() || !have("clang") {
+        return;
+    }
+    let case = Case::new();
+    let cc = |name: &str, source: &str| {
+        std::fs::write(case.path(&format!("{name}.c")), source).unwrap();
+        let out = Command::new("clang")
+            .args(["-target", "x86_64-linux-gnu", "-fPIC", "-O0", "-c", &format!("{name}.c"), "-o"])
+            .arg(format!("{name}.o"))
+            .current_dir(&case.dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    cc(
+        "provider",
+        "int cb(void); static int one(void){return 1;} static int two(void){return 2;} \
+         static void *r(void){return cb()==1?one:two;} int gif(void) __attribute__((ifunc(\"r\")));",
+    );
+    cc(
+        "consumer",
+        "int sel=1; int cb(void){return sel;} int gif(void); int api(void){int (*volatile p)(void)=gif;return p()*10+cb();}",
+    );
+    for args in [
+        &["-shared", "--hash-style=sysv", "-o", "libb.so", "provider.o"][..],
+        &["-shared", "--hash-style=sysv", "-o", "liba.so", "consumer.o", "libb.so"],
+    ] {
+        let out = case.run("ld.lld", args);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let order: Vec<String> = case.dynamic_relocations("liba.so").into_iter().map(|(_, name)| name).collect();
+    let at = |name: &str| order.iter().position(|n| n == name).unwrap_or_else(|| panic!("no {name}: {order:?}"));
+    assert!(at("sel") < at("gif"), "LLD 23 relocates sel before the imported ifunc gif: {order:?}");
+}
