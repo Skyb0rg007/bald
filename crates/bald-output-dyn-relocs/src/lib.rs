@@ -730,8 +730,7 @@ fn non_pie_file_symbolic(
         let relas = object.relas_for(section_index)?;
         let relocation = &relas.at(site.relocation().index());
         let target = InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
-        if fixed_ifunc64
-            && relocation.rtype() == bald_elf_types::R_X86_64_64
+        if (layout.arch == Arch::Ppc64V1 || fixed_ifunc64 && relocation.rtype() == bald_elf_types::R_X86_64_64)
             && relocation.r_addend == 0
             && let Some(ifunc) =
                 bald_reloc::irelative_site(object, resolution, (layout.global_flags, Some(layout.iplt)), target)
