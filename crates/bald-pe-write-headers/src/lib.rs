@@ -701,7 +701,7 @@ mod tests {
             options.optional.file_alignment = 0x200;
             let mut file = vec![0u8; 0x200];
             write_headers(&mut file, &inputs(options, &sections, &[OutputSectionId::default()])).unwrap();
-            let section_header = 128 + 24 + 240;
+            let section_header = recorded_pe_offset(&file) + 24 + 240;
             assert_eq!(u32::from_le_bytes(file[section_header + 16..section_header + 20].try_into().unwrap()), 0);
             assert_eq!(u32::from_le_bytes(file[section_header + 20..section_header + 24].try_into().unwrap()), pointer);
         }
@@ -713,7 +713,8 @@ mod tests {
         let mut file = vec![0u8; 0x200];
         write_headers(&mut file, &inputs(options, &[], &[])).unwrap();
         assert_eq!(&file[..2], b"MZ");
-        assert_eq!(&file[128..132], b"PE\0\0");
+        let pe = recorded_pe_offset(&file);
+        assert_eq!(&file[pe..pe + 4], b"PE\0\0");
     }
 
     #[test]
