@@ -146,8 +146,12 @@ pub fn classify(
                 }
                 return Ok(if flags.got() { Outcome::Got } else { Outcome::Skip });
             }
+            let mut provided = false;
             let (symbol_type, size, is_import) = match dynamic_metadata(global_index, resolution, effective) {
-                Some(metadata) => (metadata.sym_type, metadata.size, true),
+                Some(metadata) => {
+                    provided = metadata.source.dso().is_some();
+                    (metadata.sym_type, metadata.size, true)
+                }
                 None => match global.def {
                     Definition::Section(reference) => {
                         let symbol = &files[reference.file.index()].symbols[reference.sym.index()];
@@ -164,8 +168,13 @@ pub fn classify(
                     | Definition::DiscardedCommon { .. } => return Ok(Outcome::Skip),
                 },
             };
+            // Only a library's own untyped definition, and not once a call
+            // reaches it through the PLT: an import no library answers
+            // (crtbegin's weak `__cxa_finalize` once --as-needed drops libc)
+            // has no definition to describe, and GNU ld says nothing.
             if !policy.lld
-                && is_import
+                && provided
+                && !flags.plt_call()
                 && symbol_type == STT_NOTYPE
                 && size == 0
                 && let Some(diagnostics) = policy.diagnostics

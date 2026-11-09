@@ -269,6 +269,27 @@ fn gnu_warns_about_an_untyped_unsized_dynamic_symbol() {
     );
 }
 
+/// Severity: rejection under `--fatal-warnings` (spurious warning).
+///
+/// The untyped-definition warning above is about a library's own
+/// definition. A weak import that no retained library answers (gcc's
+/// crtbeginS.o `__cxa_finalize` and `_ITM_*` once `--as-needed` drops the
+/// only library defining them) has no definition, and GNU ld 2.42 says
+/// nothing; bald warned, failing every such `--fatal-warnings` link.
+///
+/// Repro: `libd.so` defines function `w`; `.weak w; mov w@GOTPCREL(%rip),%rax`;
+/// `ld --fatal-warnings -shared s.o --as-needed libd.so`.
+#[test]
+fn gnu_does_not_warn_about_a_weak_import_no_library_answers() {
+    let Some(dir) = scratch("unbound") else { return };
+    assemble(&dir, "d", ".globl w\n.type w,@function\nw: ret\n");
+    assemble(&dir, "s", ".weak w\n.globl g\ng: mov w@GOTPCREL(%rip),%rax\n ret\n");
+    linked(&dir, "ld", &["-shared", "-soname", "libd.so", "d.o", "-o", "libd.so"]);
+    let out = link(&dir, "ld", &["--fatal-warnings", "-shared", "s.o", "--as-needed", "libd.so", "-o", "s.so"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && !stderr.contains("type and size"), "GNU ld links silently: {stderr}");
+}
+
 /// Severity: acceptance under `--fatal-warnings` (missing warning).
 ///
 /// GNU ld 2.42/2.44 (`ldelf.c` `ldelf_stat_needed`) warn "libb.so.2, needed
