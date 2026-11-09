@@ -104,7 +104,7 @@ impl Undefined {
                     if !symbol.is_undef() {
                         continue;
                     }
-                    let name = file.sym_name(symbol);
+                    let name = file.global_name(file.first_global + offset);
                     if wrapped.contains(name) {
                         found.wrapped.push(offset);
                     }

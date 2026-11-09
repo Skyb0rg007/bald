@@ -109,3 +109,8 @@ changes match GNU semantic references. See [performance.md](performance.md)
 for exact counters, binary hashes and the complete source guard. No
 full-workspace, shipping ThinLTO or hardware wall-time parity claim is made.
 No CI workflow was dispatched or rerun.
+
+The publication merge also preserves later upstream `07bb9e944b`, which reads
+`--wrap` symbol names using their existing parse-time lengths in three crates.
+That later change is outside the frozen `c172c4a513d8` performance and original
+36-suite receipts; those receipts do not claim to qualify the later revision.

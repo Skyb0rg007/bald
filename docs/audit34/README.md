@@ -137,7 +137,21 @@ from the historical audit counts.
 
 Running total: **531 distinct bugs** across six rounds.
 
+## Round 7
 
+| Area | Ledger entries | Counted | Fixed | Notes |
+|---|---|---|---|---|
+| PE resources and manifests (PERES) | 11 | 11 | 6 | MinGW manifest merging accepted invalid / dropped resources |
+| i386 deep dive (I386) | 10 | 10 | 0 | -04 wrong code (GOT32X with addend relaxed); -06 IBT `.iplt` lacks endbr32 |
+| Unfiled leads from earlier ledgers (LEADS) | 9 | 9 | 0 | -09 wrong run-time value (i386 GOTOFF to undefined weak) |
+| Scale / boundary inputs (SCALE) | 8 | 8 | 2 | three quadratic slowdowns; >4 GiB objects refused; Mach-O 256-section limit hit by name sorting |
+| TLS layout (TLSLAYOUT) | 7 | 7 | 1 | -07 SIGILL on ARMv5/v6 (fixed) |
+| Regressions since round 6 (FIXREGRESS4) | 4 | 4 | 0 | |
+| ppc64 deep dive (PPC64) | 4 | 3 | 1 | -04 ELFv1 IFUNC address inequality at run time; -03 shares A34-ARCHDYN-10's rule |
+| Crash hunting (PANICHUNT) | 1 | 1 | 0 | the round-6 RISC-V ALIGN panic lead; mutation fuzzing was not run (stopped by a safety classifier) |
+| **Total** | **54** | **53** | **10** | |
+
+Running total: **584 distinct bugs** across seven rounds.
 
 ## Confirmed 66-finding repair closeout — 2026-11-09
 

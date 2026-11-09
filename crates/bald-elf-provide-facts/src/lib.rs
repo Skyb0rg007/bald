@@ -250,8 +250,8 @@ impl<'a> RegularMentions<'a> {
             .fold(
                 || (vec![false; count], vec![false; count]),
                 |(mut mentioned, mut defined), file| {
-                    for sym in &file.symbols[file.first_global..] {
-                        let raw = file.sym_name(sym);
+                    for (index, sym) in file.symbols.iter().enumerate().skip(file.first_global) {
+                        let raw = file.global_name(index);
                         let definition = !sym.is_undef();
                         if lengths.binary_search(&raw.len()).is_ok()
                             && let Some(&slot) = slots.get(raw)

@@ -57,3 +57,22 @@ Tests are in `crates/bald/tests/audit34_scale.rs`.
   23 writes a truncated `NumberOfSections`).
 - Wasm: 100k functions and data segments (identical to wasm-ld 23 except the
   module name); the `-r` differences seen are the ones WASM.md already lists.
+- Exact `SHN_LORESERVE` boundary: `--unique=*` outputs with 65,273–65,288
+  sections (`e_shnum` escape from 0xff00 on, `e_shstrndx` escape, symbols in
+  sections 0xff00+ via `.symtab_shndx`) match GNU ld symbol for symbol;
+  `--emit-relocs` with 160k output sections (80k relocation sections) has
+  the same relocations as GNU ld.
+- `SHN_XINDEX` through the ELF32 and big-endian transcoders: i386, ppc32 and
+  s390x objects with 80k sections in final, `--unique=*` and `-r` links.
+- A 20k-member thin archive with 200-byte member names.
+- 300k mergeable strings with suffix pointers: every pointer reads back its
+  string in both personalities (bald never tail-merges, so `.rodata` is
+  larger than GNU ld's or LLD `-O2`'s; size only, not counted).
+- A 3 GiB TLS block: `R_X86_64_TPOFF32` overflow refused like both
+  references; `TPOFF64` values match.
+- 20k `--export-dynamic-symbol`, `--require-defined`, `-y`, `--defsym`, `-u`;
+  40k-edge `--call-graph-ordering-file`; 20k chained version nodes.
+- Mach-O 100k-entry `-exported_symbols_list`, `-unexported_symbols_list`
+  and `-order_file` (same order and export trie as ld64.lld 23).
+- PE: 32k `/EXPORT:` directives in `.drectve`, `/order`; MinGW
+  `--export-all-symbols` with 64k exports, and 66k refused like GNU ld.
