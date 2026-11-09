@@ -362,3 +362,71 @@ fn a34_i386_08_gd_to_ie_shares_an_existing_gotntpoff_slot() {
         assert!(relocs.contains("R_386_TLS_TPOFF ") && !relocs.contains("TPOFF32"), "{mode}: {relocs}");
     }
 }
+
+/// Severity: wrong-output (a function address of 0 written silently).
+/// Reference: LLD 23 treats an executable's `R_386_16`/`R_386_8` against a
+/// shared library's function like any absolute reference: the function gets
+/// a canonical PLT entry (its `.dynsym` `st_value` is the entry) and the field
+/// holds that address, range-checked (`relocation R_386_16 out of range:
+/// 4198848 is not in [-32768, 65535]` at the default image base; with
+/// `--image-base=0x1000` it writes `0x2180`, the canonical entry). GNU ld
+/// refuses both ("unresolvable R_386_16 relocation"). bald's ld.lld mode
+/// writes 0 and gives `dfun` a plain PLT entry (`st_value` 0), at any image
+/// base, so the out-of-range case links too.
+/// Repro: `.word dfun` in `_start`'s section, `dfun` from a shared library;
+/// `ld.lld -m elf_i386 --image-base=0x1000 -z norelro a.o libd.so` → field
+/// `00 00`, `dfun` UND with value 0.
+/// Offender: crates/bald-reloc-scan-i386/src/lib.rs (`R_386_16 | R_386_8`
+/// arm asks only `ImportKind::Direct` for a library symbol) and the apply's
+/// symbol value for it.
+#[test]
+fn a34_i386_09_lld_narrow_absolute_to_a_library_function_is_its_canonical_plt() {
+    let dir = scratch("narrowplt");
+    assemble(&dir, "d", ".text\n.globl dfun\n.type dfun,@function\ndfun: ret\n");
+    linked_as(&dir, "ld.lld", &["-shared", "d.o", "-soname", "libd.so", "-o", "libd.so"]);
+    assemble(&dir, "c", ".globl _start\n_start: ret\n.word dfun\n");
+    linked_as(&dir, "ld.lld", &["--image-base=0x1000", "-z", "norelro", "c.o", "libd.so", "-o", "out"]);
+    let start = function_bytes(&dir.join("out"), "_start");
+    let syms = tool("readelf", &["--dyn-syms", "-W"], &dir.join("out"));
+    let value = syms
+        .lines()
+        .find(|line| line.ends_with(" dfun"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|value| u64::from_str_radix(value, 16).ok())
+        .unwrap_or(0);
+    assert_ne!(value, 0, "dfun has no canonical PLT entry:\n{syms}\n{start:?}");
+    let dump = tool("objdump", &["-s", "-j", ".text"], &dir.join("out"));
+    let expected = format!("c3{:02x}{:02x}", value & 0xff, (value >> 8) & 0xff);
+    assert!(dump.contains(&expected), "want {expected} in\n{dump}");
+    let out = link_as(&dir, "ld.lld", &["c.o", "libd.so", "-o", "far"]);
+    assert!(!out.status.success(), "a canonical PLT address above 0xffff fit R_386_16");
+}
+
+/// Severity: accepts-invalid (low: a link-time value where the loader may
+/// bind another).
+/// Reference: LLD 23 refuses `R_386_16`/`R_386_8` against any preemptible
+/// symbol in a position-independent output, since no dynamic relocation it
+/// would emit there fills a read-only field: "relocation R_386_16 cannot be
+/// used against symbol 'asym'; recompile with -fPIC" for an exported
+/// absolute symbol in `-shared`, and the same for an undefined weak symbol
+/// in a `-pie` that links a shared library. bald's ld.lld mode refuses
+/// these against section symbols but writes the link-time value (0x40, or 0)
+/// for an absolute or undefined weak symbol, which the loader may bind
+/// elsewhere.
+/// Repro: `.word asym` in `.text`, `.globl asym; asym = 0x40`, `ld.lld -m
+/// elf_i386 -shared` → links; `.word wsym` (`.weak wsym`) with `-pie` and a
+/// shared library → links.
+/// Offender: crates/bald-reloc-scan-i386/src/lib.rs (`R_386_16 | R_386_8`
+/// arm: `s.moves()` ignores preemptibility).
+#[test]
+fn a34_i386_10_lld_narrow_absolute_to_a_preemptible_symbol_is_refused() {
+    let dir = scratch("narrowpre");
+    assemble(&dir, "d", ".text\n.globl dfun\n.type dfun,@function\ndfun: ret\n");
+    linked_as(&dir, "ld.lld", &["-shared", "d.o", "-soname", "libd.so", "-o", "libd.so"]);
+    assemble(&dir, "a", ".globl _start\n_start: ret\n.word asym\n.byte asym\n.globl asym\nasym = 0x40\n");
+    let out = link_as(&dir, "ld.lld", &["-shared", "a.o", "-o", "a.so"]);
+    assert!(!out.status.success(), "-shared: R_386_16 against the exported absolute `asym` linked");
+    assemble(&dir, "w", ".globl _start\n_start: ret\n.word wsym\n.weak wsym\n");
+    let out = link_as(&dir, "ld.lld", &["-pie", "w.o", "libd.so", "-o", "w"]);
+    assert!(!out.status.success(), "-pie: R_386_16 against the undefined weak `wsym` linked");
+}
