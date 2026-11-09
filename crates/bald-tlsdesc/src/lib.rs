@@ -31,7 +31,7 @@ pub fn configure(
         let code = plt.lazy.unwrap_or(plt.code);
         let code_offset = outsecs.secs[code].size;
         let pads = arch.is_aarch64() && plt.header_ibt;
-        outsecs.secs[code].size += if arch == Arch::X86_64 { 16 } else { 32 + u64::from(pads) * 16 };
+        outsecs.secs[code].size += if arch == Arch::X86_64 { 16 } else { 32 };
         let descriptors = outsecs.secs[plt.got].size;
         outsecs.secs[plt.got].size += count * got.word * 2;
         let resolver = got.size - count * got.word * 2;
@@ -105,7 +105,7 @@ pub fn write_code(
         bytes[10..12].copy_from_slice(&[0xff, 0x25]);
         bytes[12..].copy_from_slice(&jump.to_le_bytes());
     } else if arch.is_aarch64() {
-        let count = if lazy.pads { 12 } else { 8 };
+        let count = 8;
         let bytes =
             out.get_mut(at..at + count * 4).ok_or_else(|| anyhow::anyhow!("TLS resolver PLT exceeds output"))?;
         for word in bytes.chunks_exact_mut(4) {

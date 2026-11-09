@@ -6,7 +6,6 @@ use anyhow::{Context, Result, ensure};
 use bald_binary_read::lookup::ForwardLookup;
 use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
 use bald_coff::CoffObject;
-use bald_error::implementation::integer_context as int_context;
 
 use super::coff::Resource;
 use bald_pe_resource_values::names::Name;
@@ -65,7 +64,6 @@ fn read<'a>(object: &CoffObject<'a>, section: usize) -> Result<Vec<Resource<'a>>
                 let Name::Id(language) = language else {
                     anyhow::bail!("a language entry is named");
                 };
-                let language = u16::try_from(language).map_err(|e| int_context(e, "resource language is too large"))?;
                 let leaf = leaf as usize;
                 let size = u32_at(tree, leaf + 4).context("truncated data entry")? as usize;
                 let codepage = u32_at(tree, leaf + 8).context("truncated data entry")?;

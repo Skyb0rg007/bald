@@ -9,7 +9,13 @@ pub fn sort(rows: &mut [(usize, usize)], domain: usize) {
     if policy::selected(rows.len(), domain) && linear(rows, domain) {
         return;
     }
-    rows.sort_unstable();
+    // Equal rows are identical, so any unstable sort gives the same rows.
+    if rows.len() >= 1 << 15 && rayon::current_num_threads() > 1 {
+        use rayon::slice::ParallelSliceMut;
+        rows.par_sort_unstable();
+    } else {
+        rows.sort_unstable();
+    }
 }
 
 #[inline(never)]

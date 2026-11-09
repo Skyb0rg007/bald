@@ -9,14 +9,14 @@ use std::collections::BTreeMap;
 
 use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
 
-type Languages<'a> = BTreeMap<u16, (Cow<'a, [u8]>, u32, usize)>;
+type Languages<'a> = BTreeMap<u32, (Cow<'a, [u8]>, u32, usize, String)>;
 type Names<'a> = BTreeMap<Name, Languages<'a>>;
 
 /// One resource: its type, name and language path, payload and code page.
 pub(super) struct Resource<'a> {
     pub typ: Name,
     pub name: Name,
-    pub language: u16,
+    pub language: u32,
     pub data: &'a [u8],
     pub codepage: u32,
 }
@@ -139,7 +139,7 @@ fn res_resources(bytes: &[u8]) -> Option<Vec<Resource<'_>>> {
         if pos.checked_add(16)? != header.len() {
             return None;
         }
-        let language = u16_at(header, pos + 6)?;
+        let language = u32::from(u16_at(header, pos + 6)?);
         let end = start.checked_add(size)?;
         let data = bytes.get(start..end)?;
         resources.push(Resource { typ, name, language, data, codepage: 0 });
@@ -172,25 +172,14 @@ pub(super) fn object<'a>(
     }
     sources.extend(precompiled);
     let mut types: BTreeMap<Name, Names<'_>> = BTreeMap::new();
-    let mut owners: BTreeMap<String, String> = BTreeMap::new();
     let mut string_order = EncounterOrder::default();
     let mut type_sources = BTreeMap::new();
     let merge_types = gnu && sources.len() > 1;
     let mut next_data = 0;
-    let mut manifest_seen = false;
-    let mut standalone_default = false;
+    let manifest = |r: &Resource<'_>| r.typ == Name::Id(24) && r.name == Name::Id(1);
+    let nondefault = gnu && sources.iter().any(|(_, rs)| rs.iter().any(|r| manifest(r) && r.language != 0));
     for (source_index, (source, resources)) in sources.into_iter().enumerate() {
-        let manifest_languages: Vec<_> =
-            resources.iter().filter(|r| r.typ == Name::Id(24) && r.name == Name::Id(1)).map(|r| r.language).collect();
-        let only_default = manifest_languages == [0];
-        let ignore_default = gnu && manifest_seen && only_default;
-        if gnu && !manifest_languages.is_empty() {
-            if standalone_default && !only_default {
-                types.get_mut(&Name::Id(24))?.get_mut(&Name::Id(1))?.remove(&0);
-            }
-            standalone_default = !manifest_seen && only_default || standalone_default && only_default;
-            manifest_seen = true;
-        }
+        let ignore_default = nondefault && !resources.iter().any(|r| manifest(r) && r.language != 0);
         for resource in resources {
             if ignore_default && resource.language == 0 && resource.typ == Name::Id(24) && resource.name == Name::Id(1)
             {
@@ -217,9 +206,8 @@ pub(super) fn object<'a>(
             let languages = types.entry(resource.typ).or_default().entry(resource.name).or_default();
             match languages.entry(resource.language) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert((Cow::Borrowed(resource.data), resource.codepage, next_data));
+                    slot.insert((Cow::Borrowed(resource.data), resource.codepage, next_data, source.clone()));
                     next_data += 1;
-                    owners.insert(key, source.clone());
                 }
                 std::collections::btree_map::Entry::Occupied(mut slot) => {
                     if default_manifest {
@@ -231,7 +219,7 @@ pub(super) fn object<'a>(
                     {
                         slot.get_mut().0 = Cow::Owned(merged);
                     } else {
-                        duplicates.push(format!("duplicate resource: {key}, in {} and in {source}", owners[&key],));
+                        duplicates.push(format!("duplicate resource: {key}, in {} and in {source}", slot.get().3,));
                     }
                 }
             }
@@ -246,9 +234,7 @@ pub(super) fn object<'a>(
         if let (Some((&first, _)), Some((&last, _))) = (languages.first_key_value(), languages.last_key_value())
             && first != last
         {
-            let owner = |language| {
-                owners[&format!("type {}/name ID 1/language {language}", describe(&Name::Id(24), true))].clone()
-            };
+            let owner = |language| languages[&language].3.clone();
             duplicates.push(format!(
                 "duplicate non-default manifests with languages {first} in {} and {last} in {}",
                 owner(first),
@@ -282,7 +268,7 @@ pub(super) fn object<'a>(
                     name_dir,
                     string_order.name_at(typ, name),
                 )?;
-                for (li, (&language, (data, codepage, order))) in languages.iter().enumerate() {
+                for (li, (&language, (data, codepage, order, _))) in languages.iter().enumerate() {
                     leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage, *order));
                 }
             }
@@ -303,7 +289,7 @@ pub(super) fn object<'a>(
                 name_dir,
                 string_order.name_at(typ, name),
             )?;
-            for (li, (&language, (data, codepage, order))) in languages.iter().enumerate() {
+            for (li, (&language, (data, codepage, order, _))) in languages.iter().enumerate() {
                 leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage, *order));
             }
         }
@@ -330,7 +316,7 @@ pub(super) fn object<'a>(
     for (at, language, data, codepage, order) in leaves {
         let offset = resource.len();
         resource.resize(offset.checked_add(16)?, 0);
-        entry(&mut resource, at, u32::from(language), offset, false)?;
+        entry(&mut resource, at, language, offset, false)?;
         put32(&mut resource, offset + 4, u32::try_from(data.len()).ok()?);
         // GNU ld keeps each leaf's code page; lld's writer stores zero.
         put32(&mut resource, offset + 8, if gnu { codepage } else { 0 });
@@ -360,6 +346,18 @@ pub(super) fn object<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn precompiled_resource_language_ids_remain_u32() {
+        let row = Resource { typ: Name::Id(10), name: Name::Id(1), language: 0x10003, data: b"x", codepage: 0 };
+        let bytes =
+            super::object(&[], &[], vec![(String::new(), vec![row])], 0x8664, 0, (false, false), &mut Vec::new())
+                .unwrap();
+        let mut object = bald_coff::CoffObject::parse("resources", &bytes).unwrap();
+        let rows = super::super::tree::take(&mut object).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].language, 0x10003);
+    }
+
     #[test]
     fn equal_text_at_distinct_tree_nodes_keeps_each_encounter_position() {
         let name = |text: &str| Name::String(text.encode_utf16().collect());
