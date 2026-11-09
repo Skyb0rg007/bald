@@ -593,6 +593,12 @@ fn merges(inputs: &Inputs<'_, '_>) -> Vec<(Vec<u8>, u32)> {
         });
     let mut merges = merges;
     for (&name, &out) in &p.out_index {
+        // Keep aliases even when their original input had no contribution:
+        // an edit may materialize the empty .bss/.xdata for the first time.
+        let mut out = out;
+        while let Some(merged) = p.merged.get(out.index()).copied().flatten() {
+            out = merged.target;
+        }
         if p.outsecs[out.index()].name != name {
             merges.entry(name).or_insert(out.index() as u32);
         }
@@ -737,6 +743,14 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
             continue;
         };
         let name = prepared.outsecs[source].name.as_slice();
+        // These ordinary input aliases are already represented by the
+        // recorder's contribution coordinates and `merges` table. Deferring
+        // their placement must not disable the native proof that an eager
+        // default merge produced (including the empty .bss every object has).
+        let target = prepared.outsecs[merged.target.index()].name.as_slice();
+        if (name == b".bss" && target == b".data") || (name == b".xdata" && target == b".rdata") {
+            continue;
+        }
         // GNU's default runtime lists retain fixed geometry through the input
         // invariant checks; their sentinels remain outside input-owned slots.
         // GNU CRT shape changes require script-symbol replay; the ordered
