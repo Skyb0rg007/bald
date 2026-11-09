@@ -322,9 +322,38 @@ pub fn order_gnu_sections(outsecs: &[OutSec], order: &mut [OutputSectionId]) {
             b".rsrc" => 10,
             b".reloc" => 11,
             name if name.starts_with(b".debug_") => 12,
-            _ => 4,
+            _ => {
+                let chars = outsecs[index.index()].chars;
+                if chars & IMAGE_SCN_CNT_CODE != 0 {
+                    0
+                } else if chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
+                    5
+                } else if chars & IMAGE_SCN_MEM_WRITE != 0 {
+                    1
+                } else {
+                    2
+                }
+            }
         };
-        (rank, dwarf_rank(name), index)
+        let custom = !matches!(
+            name,
+            b".text"
+                | b".data"
+                | b".rdata"
+                | b".eh_frame"
+                | b".cvinfo"
+                | b".buildid"
+                | b".pdata"
+                | b".xdata"
+                | b".bss"
+                | b".edata"
+                | b".idata"
+                | b".CRT"
+                | b".tls"
+                | b".rsrc"
+                | b".reloc"
+        ) && !name.starts_with(b".debug_");
+        (rank, custom, bald_pe_section_order::dwarf_rank(name), index)
     });
 }
 
@@ -360,7 +389,15 @@ pub fn output_order_with_text(outsecs: &[OutSec], text: Option<OutputSectionId>)
         (
             section.chars & IMAGE_SCN_MEM_DISCARDABLE != 0,
             name.as_slice() == b".rsrc",
-            if renamed_text == Some(index) { 0 } else { order_key(name) },
+            if renamed_text == Some(index) {
+                0
+            } else if bald_pe_section_order::standard_characteristics(name)
+                .is_some_and(|chars| section.chars & bald_coff_types::OUTPUT_CHARACTERISTICS_MASK != chars)
+            {
+                13
+            } else {
+                order_key(name)
+            },
             name.as_slice(),
             index,
         )
@@ -393,36 +430,4 @@ fn reserve(
         section.chars |= chars;
     }
     (index, offset)
-}
-
-/// GNU ld's PE script order for the DWARF sections it names.
-fn dwarf_rank(name: &[u8]) -> usize {
-    const ORDER: &[&[u8]] = &[
-        b".debug_aranges",
-        b".debug_pubnames",
-        b".debug_info",
-        b".debug_abbrev",
-        b".debug_line",
-        b".debug_frame",
-        b".debug_str",
-        b".debug_loc",
-        b".debug_macinfo",
-        b".debug_weaknames",
-        b".debug_funcnames",
-        b".debug_typenames",
-        b".debug_varnames",
-        b".debug_pubtypes",
-        b".debug_ranges",
-        b".debug_types",
-        b".debug_addr",
-        b".debug_line_str",
-        b".debug_loclists",
-        b".debug_macro",
-        b".debug_names",
-        b".debug_rnglists",
-        b".debug_str_offsets",
-        b".debug_sup",
-        b".debug_gdb_scripts",
-    ];
-    ORDER.iter().position(|&known| known == name).unwrap_or(ORDER.len())
 }

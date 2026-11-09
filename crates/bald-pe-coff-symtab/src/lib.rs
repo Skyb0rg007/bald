@@ -194,67 +194,57 @@ fn long_section_name(offset: usize) -> Vec<u8> {
 fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
     const IMAGE_SYM_ABSOLUTE: i16 = -1;
     const FUNCTION: u16 = 0x20;
-    let mut aliases = FxHashSet::default();
-    let mut weak_symbols = Vec::new();
-    for (oi, object) in inputs.objects.iter().enumerate() {
-        let mut index = 0;
-        while index < object.symbols.len() {
-            let symbol = &object.symbols[index];
-            let at = index;
-            index += 1 + usize::from(symbol.aux_count);
-            let class = symbol.storage_class;
-            if symbol.section_number <= 0 {
-                if inputs.referenced_only && class == IMAGE_SYM_CLASS_WEAK_EXTERNAL && symbol.aux_count != 0 {
-                    let name = object.symbol_name(symbol);
-                    let resolved = inputs.definitions.get(name).map(|d| (d.rva, Some(d.out))).or_else(|| {
-                        name.strip_prefix(b".refptr.")
-                            .and_then(|bare| inputs.import_slots.get(bare))
-                            .map(|&rva| (rva, None))
-                    });
-                    if let Some((rva, out)) = resolved {
-                        let section = out
-                            .map(|id| (inputs.outsecs[id.index()].rva, inputs.section_numbers[id.index()] as i16))
-                            .or_else(|| section_at(inputs, rva));
-                        if let Some((base, number)) = section
-                            && number != 0
-                            && aliases.insert(name)
-                        {
-                            weak_symbols.push((Cow::Borrowed(name), rva - base, number, symbol.sym_type));
-                        }
-                    }
+    let mut aliases = if inputs.referenced_only { lld_input_symbols(inputs, table) } else { FxHashSet::default() };
+    if !inputs.referenced_only {
+        for (oi, object) in inputs.objects.iter().enumerate() {
+            let mut index = 0;
+            while index < object.symbols.len() {
+                let symbol = &object.symbols[index];
+                let at = index;
+                index += 1 + usize::from(symbol.aux_count);
+                let class = symbol.storage_class;
+                if symbol.section_number <= 0 {
+                    continue;
                 }
-                continue;
+                // Auxiliary section definitions are not named input symbols.
+                if !(class == IMAGE_SYM_CLASS_EXTERNAL
+                    || (class == IMAGE_SYM_CLASS_STATIC || class == IMAGE_SYM_CLASS_LABEL && !inputs.referenced_only)
+                        && !inputs.discard_locals)
+                {
+                    continue;
+                }
+                let rva = inputs.local_rvas[oi][at];
+                if rva == u64::MAX {
+                    continue;
+                }
+                let name = object.symbol_name(symbol);
+                if name.is_empty() || (class == IMAGE_SYM_CLASS_STATIC && symbol.aux_count != 0 && symbol.sym_type == 0)
+                {
+                    continue;
+                }
+                // An external definition resolution passed over (a duplicate,
+                // or one the linker's own replaced) is not the symbol.
+                if class == IMAGE_SYM_CLASS_EXTERNAL
+                    && !inputs.definitions.get(name).is_some_and(|definition| definition.is_source(oi, at))
+                {
+                    continue;
+                }
+                let placement = inputs.placements[oi][symbol.section_number as usize - 1];
+                let out = &inputs.outsecs[placement.out.index()];
+                let number = inputs.section_numbers[placement.out.index()];
+                if number == 0 || out.name.starts_with(b".debug_") {
+                    continue;
+                }
+                let class = if class == IMAGE_SYM_CLASS_LABEL { IMAGE_SYM_CLASS_STATIC } else { class };
+                let (base, number) = if rva >= out.rva {
+                    (out.rva, number as i16)
+                } else if let Some(section) = section_at(inputs, rva) {
+                    section
+                } else {
+                    continue;
+                };
+                table.push(name, rva - base, number, symbol.sym_type, class);
             }
-            // Auxiliary section definitions are not named input symbols.
-            if !(class == IMAGE_SYM_CLASS_EXTERNAL
-                || (class == IMAGE_SYM_CLASS_STATIC || class == IMAGE_SYM_CLASS_LABEL && !inputs.referenced_only)
-                    && !inputs.discard_locals)
-            {
-                continue;
-            }
-            let rva = inputs.local_rvas[oi][at];
-            if rva == u64::MAX {
-                continue;
-            }
-            let name = object.symbol_name(symbol);
-            if name.is_empty() || (class == IMAGE_SYM_CLASS_STATIC && symbol.aux_count != 0 && symbol.sym_type == 0) {
-                continue;
-            }
-            // An external definition resolution passed over (a duplicate,
-            // or one the linker's own replaced) is not the symbol.
-            if class == IMAGE_SYM_CLASS_EXTERNAL
-                && !inputs.definitions.get(name).is_some_and(|definition| definition.is_source(oi, at))
-            {
-                continue;
-            }
-            let placement = inputs.placements[oi][symbol.section_number as usize - 1];
-            let out = &inputs.outsecs[placement.out.index()];
-            let number = inputs.section_numbers[placement.out.index()];
-            if number == 0 || out.name.starts_with(b".debug_") {
-                continue;
-            }
-            let class = if class == IMAGE_SYM_CLASS_LABEL { IMAGE_SYM_CLASS_STATIC } else { class };
-            table.push(name, rva - out.rva, number as i16, symbol.sym_type, class);
         }
     }
     // These labels have one spelling and several addresses, unlike named
@@ -285,14 +275,17 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             })
             .collect()
     });
-    if aliases.is_empty() && inputs.alias_publics.is_empty() && paired_imports(inputs, table, referenced.as_ref()) {
+    if (inputs.referenced_only || aliases.is_empty())
+        && inputs.alias_publics.is_empty()
+        && paired_imports(inputs, table, referenced.as_ref())
+    {
         return;
     }
-    let mut linker: Vec<LinkerSymbol<'a>> = weak_symbols;
+    let mut linker: Vec<LinkerSymbol<'a>> = Vec::new();
     let mut place = |name: Cow<'a, [u8]>, rva: u64, out: Option<OutputSectionId>, kind: u16| {
         let in_out = out
             .map(|id| (inputs.outsecs[id.index()].rva, inputs.section_numbers[id.index()] as i16))
-            .filter(|&(_, number)| number != 0);
+            .filter(|&(base, number)| number != 0 && base <= rva);
         if let Some((base, number)) = in_out.or_else(|| section_at(inputs, rva)) {
             linker.push((name, rva - base, number, kind));
         }
@@ -317,18 +310,18 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
         place(Cow::Borrowed(name), definition.rva, Some(definition.out), 0);
     }
     for (name, &rva) in inputs.import_thunks {
-        if !inputs.definitions.contains_key(name.as_slice()) {
+        if !inputs.definitions.contains_key(name.as_slice()) && !aliases.contains(name.as_slice()) {
             place(Cow::Borrowed(name.as_slice()), rva, None, FUNCTION);
         }
     }
     for (name, &rva) in inputs.import_slots {
         let slot = [b"__imp_".as_slice(), name.as_slice()].concat();
-        if !inputs.definitions.contains_key(&slot) {
+        if !inputs.definitions.contains_key(&slot) && !aliases.contains(slot.as_slice()) {
             place(Cow::Owned(slot), rva, None, 0);
         }
     }
     for (&name, &value) in inputs.absolutes {
-        if !inputs.definitions.contains_key(name) {
+        if !inputs.definitions.contains_key(name) && !aliases.contains(name) {
             // GNU partial links keep missing names undefined in the table;
             // their site-dependent relocation fallback is not an ABS value.
             let (value, section) = if value == u64::MAX && inputs.unresolved.contains(name) {
@@ -370,6 +363,88 @@ fn symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) {
             table.push(&name, value, section, kind, IMAGE_SYM_CLASS_EXTERNAL);
         }
     }
+}
+
+// LLD walks input symbol slots, emitting a resolved global at its first name.
+fn lld_input_symbols<'a>(inputs: &'a Inputs<'_>, table: &mut Table<'_>) -> FxHashSet<&'a [u8]> {
+    let mut emitted = FxHashSet::default();
+    for (oi, object) in inputs.objects.iter().enumerate() {
+        let mut index = 0;
+        while index < object.symbols.len() {
+            let symbol = &object.symbols[index];
+            let at = index;
+            index += 1 + usize::from(symbol.aux_count);
+            let class = symbol.storage_class;
+            let name = object.symbol_name(symbol);
+            if name.is_empty()
+                || symbol.section_number == -2
+                || symbol.section_number > 0
+                    && object.is_droppable_section(symbol.section_number as usize - 1)
+                    && !object.is_kept_dwarf(symbol.section_number as usize - 1)
+                || matches!(name, b"@feat.00" | b"@comp.id")
+                || class == IMAGE_SYM_CLASS_LABEL
+                || class == IMAGE_SYM_CLASS_STATIC && (inputs.discard_locals || symbol.aux_count != 0)
+            {
+                continue;
+            }
+            let global = class == IMAGE_SYM_CLASS_EXTERNAL || class == IMAGE_SYM_CLASS_WEAK_EXTERNAL;
+            if global && emitted.contains(name) {
+                continue;
+            }
+            let (rva, owner, kind) = if global {
+                if let Some(definition) = inputs.definitions.get(name) {
+                    let kind = if let Some((file, sym)) = definition.source() {
+                        let Some(target) = inputs
+                            .objects
+                            .get(file)
+                            .and_then(|object| object.symbols.get(sym))
+                            .filter(|symbol| symbol.section_number > 0)
+                        else {
+                            continue;
+                        };
+                        target.sym_type
+                    } else {
+                        0
+                    };
+                    (definition.rva, Some(definition.out), kind)
+                } else if let Some(&value) = inputs.absolutes.get(name) {
+                    table.push(name, value, -1, symbol.sym_type, IMAGE_SYM_CLASS_EXTERNAL);
+                    emitted.insert(name);
+                    continue;
+                } else {
+                    continue;
+                }
+            } else if symbol.section_number == -1 {
+                table.push(name, u64::from(symbol.value), -1, symbol.sym_type, class);
+                continue;
+            } else if symbol.section_number > 0 {
+                (
+                    inputs.local_rvas[oi][at],
+                    Some(inputs.placements[oi][symbol.section_number as usize - 1].out),
+                    symbol.sym_type,
+                )
+            } else {
+                continue;
+            };
+            if rva == u64::MAX {
+                continue;
+            }
+            let section = owner
+                .and_then(|id| {
+                    let out = &inputs.outsecs[id.index()];
+                    let number = inputs.section_numbers[id.index()] as i16;
+                    (number != 0 && out.rva <= rva && !out.name.starts_with(b".debug_")).then_some((out.rva, number))
+                })
+                .or_else(|| section_at(inputs, rva));
+            if let Some((base, number)) = section {
+                table.push(name, rva - base, number, kind, if global { IMAGE_SYM_CLASS_EXTERNAL } else { class });
+                if global {
+                    emitted.insert(name);
+                }
+            }
+        }
+    }
+    emitted
 }
 
 // Paired thunk/IAT namespaces share one bytewise bare-name order.
@@ -801,8 +876,18 @@ mod tests {
         image[60..64].copy_from_slice(&0x80u32.to_le_bytes());
         image[0xa0..0xa4].copy_from_slice(&4u32.to_le_bytes()); // VirtualSize
         append(&mut image, &inputs, &mut Vec::new());
-        assert!(image[0x98..0xa0].starts_with(b"//"));
+        // GNU ld 2.44 and LLD 23 put section names before symbol names.
+        // The huge symbol therefore leaves this first section at offset 4.
+        assert_eq!(&image[0x98..0xa0], b"/4\0\0\0\0\0\0");
         assert_eq!(&image[0xa0..0xa4], &4u32.to_le_bytes());
-        assert!(image.ends_with(b".longsection\0"));
+        let symbols = u32::from_le_bytes(image[0x8c..0x90].try_into().unwrap()) as usize;
+        let count = u32::from_le_bytes(image[0x90..0x94].try_into().unwrap()) as usize;
+        let strings = symbols + count * 18;
+        assert_eq!(count, 1);
+        assert_eq!(&image[strings + 4..strings + 17], b".longsection\0");
+        assert_eq!(&image[symbols + 4..symbols + 8], &17u32.to_le_bytes());
+        assert_eq!(u32::from_le_bytes(image[strings..strings + 4].try_into().unwrap()), 10_000_018);
+        assert!(image[strings + 17..image.len() - 1].iter().all(|byte| *byte == b'x'));
+        assert_eq!(image.last(), Some(&0));
     }
 }

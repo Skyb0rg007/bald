@@ -29,6 +29,15 @@ pub fn ignored_local(symbol: &bald_coff_types::Symbol, placements: &[Placement])
         && placements.get(symbol.section_number as usize - 1).is_some_and(Placement::discarded)
 }
 
+/// Debug-only symbols and symbols in input sections the reader discards do
+/// not denote unresolved references, even if another object defines the name.
+pub fn discarded_input_symbol(o: &CoffObject<'_>, symbol: &Symbol, placements: &[Placement]) -> bool {
+    symbol.section_number == -2
+        || symbol.section_number > 0
+            && placements.get(symbol.section_number as usize - 1).is_some_and(Placement::discarded)
+            && o.is_droppable_section(symbol.section_number as usize - 1)
+}
+
 pub struct RelocTargetContext<'a, 'data> {
     pub objects: &'a [CoffObject<'data>],
     pub absolutes: &'a FxHashMap<&'data [u8], u64>,
@@ -68,6 +77,16 @@ pub fn resolve_target(
             )
         })?;
         return Ok(RelocTarget { unresolved: false, absolute: false, rva, out: Some(placement.out) });
+    }
+    if discarded_input_symbol(o, sym, context.placements) {
+        if discarded_local == DiscardedLocal::Ignore {
+            return Ok(RelocTarget { unresolved: false, absolute: true, rva: 0, out: None });
+        }
+        bail!(
+            "{}: relocation against symbol `{}` in a discarded section",
+            o.name,
+            String::from_utf8_lossy(o.symbol_name(sym))
+        );
     }
     if sym.section_number == IMAGE_SYM_ABSOLUTE && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
         return Ok(RelocTarget { unresolved: false, absolute: true, rva: sym.value as u64, out: None });

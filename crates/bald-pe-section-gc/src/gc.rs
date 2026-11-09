@@ -204,6 +204,7 @@ pub fn retain_reachable_reusing<'a>(
             choices.insert_imported::<false>(objects, alias, options.prefer_nonzero_weak, Some(options.imports));
         }
     }
+    choices.finish(objects);
     let weak = choices.names;
     let mut local_weak = Vec::new();
     for alias in choices.local {

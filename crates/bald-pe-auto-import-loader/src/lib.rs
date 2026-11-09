@@ -26,7 +26,7 @@ impl<'a> Plan<'a> {
             return Ok(());
         }
         let original = prepared.traditional_import.map_or(prepared.idata_plan.dir_size, |i| i.dir_size);
-        ensure!(original >= 20 && original.is_multiple_of(20), "invalid auto-import directory size");
+        ensure!(original >= 20, "invalid auto-import directory size");
         let count = self.entries.len() as u64;
         let width = if prepared.i386 { 4 } else { 8 };
         let lookup = count
@@ -70,10 +70,19 @@ impl<'a> Plan<'a> {
         };
         let start = file_offset(original[0])?;
         let size = usize::try_from(original[1])?;
-        let descriptors = file
+        let directory = file
             .get(start..start.checked_add(size).context("import directory overflow")?)
-            .context("truncated import directory")?
-            .to_vec();
+            .context("truncated import directory")?;
+        // GNU's directory span can include the ILT, IAT and strings. Its
+        // terminator, not the end of that span, ends the descriptor array.
+        let null = directory
+            .as_chunks::<20>()
+            .0
+            .iter()
+            .position(|descriptor| descriptor.iter().all(|&byte| byte == 0))
+            .context("auto-import directory has no null descriptor")?;
+        let size = (null + 1) * 20;
+        let descriptors = directory[..size].to_vec();
         let mut fixes = Vec::with_capacity(self.entries.len());
         for &(name, out, offset) in &self.entries {
             let indirect = [b"__imp_".as_slice(), name].concat();

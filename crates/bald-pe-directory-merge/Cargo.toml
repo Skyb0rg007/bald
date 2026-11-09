@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 anyhow.workspace = true
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-coff = { path = "../bald-coff" }

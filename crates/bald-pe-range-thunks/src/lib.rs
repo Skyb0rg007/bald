@@ -142,6 +142,43 @@ pub fn sites<'a>(
             || upper.saturating_add(u64::from(site.addend().unsigned_abs())) >= 1u64 << (site.bits - 1)
             || unresolved.is_some_and(|unresolved| matches!(site.target, Target::Name(name, _) if unresolved(name)))
     });
+    if !sites.is_empty() {
+        let island_padding =
+            sections.outsecs.iter().map(|section| section.align).max().unwrap_or(1).saturating_mul(sites.len() as u64);
+        let movement = thunk_bytes.saturating_add(island_padding);
+        let mut definitions = FxHashMap::default();
+        for (oi, object) in objects.iter().enumerate() {
+            for symbol in &object.symbols {
+                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
+                    let placement = sections.placements[oi][symbol.section_number as usize - 1];
+                    if !placement.dropped {
+                        definitions
+                            .entry(object.symbol_name(symbol))
+                            .or_insert((placement.out, placement.off + u64::from(symbol.value)));
+                    }
+                }
+            }
+        }
+        sites.retain(|site| {
+            let target = match site.target {
+                Target::Name(name, addend) => definitions.get(name).map(|&(out, off)| (out, off, addend)),
+                Target::Local(oi, si, addend) => {
+                    objects[oi].symbols.get(si).filter(|symbol| symbol.section_number > 0).map(|symbol| {
+                        let p = sections.placements[oi][symbol.section_number as usize - 1];
+                        (p.out, p.off + u64::from(symbol.value), addend)
+                    })
+                }
+                Target::Absolute(..) | Target::Unique(_) => None,
+            };
+            let source = sections.placements[site.object][site.section];
+            target.is_none_or(|(out, off, addend)| {
+                out != source.out
+                    || (off as i128 + i128::from(addend as i32) - i128::from(source.off + site.offset)).unsigned_abs()
+                        + u128::from(movement)
+                        >= 1u128 << (site.bits - 1)
+            })
+        });
+    }
     Ok(sites)
 }
 

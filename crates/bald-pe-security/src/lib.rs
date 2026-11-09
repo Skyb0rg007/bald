@@ -53,6 +53,7 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
         .enumerate()
         .map(|(oi, object)| {
             let mut entries: [Vec<Target>; 5] = std::array::from_fn(|_| Vec::new());
+            let mut invalid_index = false;
             let features = object
                 .symbols
                 .iter()
@@ -67,30 +68,22 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                 for (si, section) in object.sections.iter().enumerate() {
                     if object.section_name_at(si) == b".sxdata" {
                         let data = object.section_data(section);
-                        ensure!(
-                            data.len().is_multiple_of(4),
-                            "{}: malformed SafeSEH symbol-index section",
-                            object.name
-                        );
+                        if !data.len().is_multiple_of(4) {
+                            invalid_index = true;
+                        }
                         for bytes in data.as_chunks::<4>().0 {
                             let index = u32::from_le_bytes(*bytes);
-                            ensure!(
-                                (index as usize) < object.symbols.len(),
-                                "{}: .sxdata names symbol {index} past the table",
-                                object.name
-                            );
-                            ensure!(
-                                object.symbols[index as usize].storage_class != 0,
-                                "{}: SafeSEH metadata references an auxiliary symbol",
-                                object.name
-                            );
+                            if object.symbols.get(index as usize).is_none_or(|symbol| symbol.storage_class == 0) {
+                                invalid_index = true;
+                                continue;
+                            }
                             entries[SAFE_SEH].push(Target::Input(oi, SymbolId::from_u32(index), true));
                         }
                     }
                 }
             }
             if !opts.guard_cf {
-                return Ok((cf, entries));
+                return Ok((cf, entries, invalid_index));
             }
             let roles = comdat_info(object)?;
             for (si, section) in object.sections.iter().enumerate() {
@@ -116,11 +109,17 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                         continue;
                     }
                     let data = object.section_data(section);
-                    ensure!(data.len().is_multiple_of(4), "{}: malformed CFG symbol-index section", object.name);
+                    if !data.len().is_multiple_of(4) {
+                        invalid_index = true;
+                    }
                     for bytes in data.as_chunks::<4>().0 {
                         let index = u32::from_le_bytes(*bytes);
-                        let symbol = object.symbols.get(index as usize).context("CFG symbol index is out of range")?;
-                        ensure!(symbol.storage_class != 0, "CFG metadata references an auxiliary symbol");
+                        let Some(symbol) =
+                            object.symbols.get(index as usize).filter(|symbol| symbol.storage_class != 0)
+                        else {
+                            invalid_index = true;
+                            continue;
+                        };
                         entries[kind].push(Target::Input(oi, SymbolId::from_u32(index), true));
                         if kind == 1 {
                             let name = object
@@ -149,13 +148,16 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                     }
                 }
             }
-            Ok((cf, entries))
+            Ok((cf, entries, invalid_index))
         })
         .collect();
     let mut instrumented = false;
     let mut cf_owners = Vec::new();
     for (oi, scanned) in scanned.into_iter().enumerate() {
-        let (cf, entries) = scanned?;
+        let (cf, entries, invalid_index) = scanned?;
+        if invalid_index {
+            prepared.warnings.push(format!("{}: ignoring invalid CFG/SafeSEH symbol indices", objects[oi].name));
+        }
         instrumented |= cf;
         if cf && opts.incremental && opts.incremental_record {
             cf_owners.push(oi as u32);

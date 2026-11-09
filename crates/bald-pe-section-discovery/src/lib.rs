@@ -167,13 +167,19 @@ pub fn discover<'a>(
                 } else {
                     sh.characteristics & 0xFF00_00E0
                 };
-                let class = if split { chars } else { chars & 0x80 };
+                let class = if split {
+                    chars
+                } else if gnu_ld && cn == b".data" {
+                    0
+                } else {
+                    chars & 0x80
+                };
                 let idx = match out_index.get(cn) {
                     Some(&idx)
                         if if split {
                             outsecs[idx.index()].chars == chars
                         } else {
-                            outsecs[idx.index()].chars & 0x80 == class
+                            gnu_ld && cn == b".data" || outsecs[idx.index()].chars & 0x80 == class
                         } =>
                     {
                         idx
@@ -194,6 +200,9 @@ pub fn discover<'a>(
                 }
                 let os = &mut outsecs[idx.index()];
                 os.chars |= chars;
+                if gnu_ld && cn == b".data" && os.chars & bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA != 0 {
+                    os.chars &= !bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+                }
                 let a = align_of_characteristics(sh.characteristics)
                     .max(if guard_cf && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 { 16 } else { 1 });
                 os.align = os.align.max(a);

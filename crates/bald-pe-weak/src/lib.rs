@@ -58,6 +58,38 @@ pub struct Selection<'a> {
     imports: std::cell::OnceCell<FxHashMap<Vec<u8>, usize>>,
 }
 impl<'a> Selection<'a> {
+    /// LLD permits an anti-dependency as the starting alias, but does not
+    /// traverse one reached through another weak alias. Preserve this boundary
+    /// in the ordinary name map, after later real definitions are known.
+    pub fn finish(&mut self, objects: &'a [CoffObject<'a>]) {
+        if self.gnu_ld || self.anti.is_empty() {
+            return;
+        }
+        let definitions: FxHashSet<&[u8]> = objects
+            .iter()
+            .flat_map(|object| {
+                object
+                    .symbols
+                    .iter()
+                    .filter(|symbol| {
+                        symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            && (symbol.section_number > 0
+                                || symbol.section_number == IMAGE_SYM_ABSOLUTE
+                                || symbol.common_size().is_some())
+                    })
+                    .map(|symbol| object.symbol_name(symbol))
+            })
+            .collect();
+        for (&name, fallback) in &mut self.names {
+            if self.anti.contains_key(*fallback) && !definitions.contains(*fallback) {
+                *fallback = name;
+            }
+        }
+        for (name, fallback) in &mut self.ordered {
+            *fallback = self.names[*name];
+        }
+    }
+
     /// Strict lld-link weak aliases replace an earlier conflicting fallback,
     /// even when /FORCE:MULTIPLE turns their duplicate error into a warning.
     pub fn last_wins(mut self, last: bool) -> Self {
@@ -232,4 +264,89 @@ mod tests {
             assert!(!imported(b"other", 6));
         }
     }
+}
+
+/// lld-link's duplicate weak definitions, without `/lld-allow-duplicate-weak`
+/// (outside its MinGW mode): a name two objects give weak definitions
+/// (weak externals) with different fallbacks, and no strong definition, is
+/// a duplicate symbol, as GCC's `.weak.<name>.<other>` fallbacks make it.
+pub fn duplicate_weak_definitions(objects: &[CoffObject<'_>], absolute_names: &FxHashSet<&[u8]>) -> Vec<String> {
+    #[derive(PartialEq)]
+    enum Target<'a> {
+        External(&'a [u8]),
+        Local(*const bald_coff_types::Symbol),
+    }
+    let mut first = FxHashMap::default();
+    let weak_names: FxHashSet<&[u8]> = objects
+        .iter()
+        .flat_map(|object| {
+            object
+                .symbols
+                .iter()
+                .filter(|symbol| symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
+                .map(|symbol| object.symbol_name(symbol))
+        })
+        .collect();
+    if weak_names.is_empty() {
+        return Vec::new();
+    }
+    let mut absolute = FxHashSet::default();
+    let mut strong = FxHashSet::default();
+    let mut duplicates = Vec::new();
+    for object in objects {
+        // COFF reads all ordinary definitions before applying this object's
+        // weak auxiliary records, irrespective of their symbol-table order.
+        if !absolute_names.is_empty() {
+            absolute.extend(
+                object
+                    .symbols
+                    .iter()
+                    .filter(|symbol| {
+                        symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            && symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+                    })
+                    .map(|symbol| object.symbol_name(symbol)),
+            );
+        }
+        strong.extend(
+            object
+                .symbols
+                .iter()
+                .filter(|symbol| symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0)
+                .map(|symbol| object.symbol_name(symbol))
+                .filter(|name| weak_names.contains(name)),
+        );
+        for (index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+                continue;
+            }
+            let Some((id, search)) = object.weak_external(SymbolId::from_usize_unchecked(index)) else {
+                continue;
+            };
+            if search == bald_coff_types::IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
+                continue;
+            }
+            let Some(fallback) = object.symbols.get(id.index()) else {
+                continue;
+            };
+            let target = if fallback.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
+                Target::External(object.symbol_name(fallback))
+            } else {
+                Target::Local(fallback as *const _)
+            };
+            let name = object.symbol_name(symbol);
+            match first.get(name) {
+                None => _ = first.insert(name, target),
+                Some(previous) if *previous != target && !strong.contains(name) && !absolute.contains(name) => {
+                    duplicates.push(format!(
+                        "duplicate symbol: {}\n>>> defined at {}",
+                        String::from_utf8_lossy(name),
+                        object.name
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    duplicates
 }

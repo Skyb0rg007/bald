@@ -102,13 +102,12 @@ impl<'a> CoffObject<'a> {
             let o = sec_off + i * 40;
             let sh: SectionHeader =
                 bald_binary_read::pod(data, o).with_context(|| format!("{name}: truncated section header {i}"))?;
-            // A section that claims raw data must have it in the file: layout
-            // reserves size_of_raw_data whether the bytes exist or not.
-            // Uninitialized (.bss-style) sections store nothing.
-            if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0 && sh.size_of_raw_data != 0 {
-                if sh.pointer_to_raw_data == 0 {
-                    bail!("{name}: initialized section {i} has {} bytes but no raw-data pointer", sh.size_of_raw_data);
-                }
+            // A zero raw-data pointer denotes a virtual, zero-filled section,
+            // even when the producer marks it as initialized data.
+            if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+                && sh.size_of_raw_data != 0
+                && sh.pointer_to_raw_data != 0
+            {
                 if bald_binary_read::range_end(data, sh.pointer_to_raw_data as usize, sh.size_of_raw_data as usize)
                     .is_none()
                 {
@@ -278,6 +277,8 @@ impl<'a> CoffObject<'a> {
             };
             if section_name == b".drectve" {
                 let raw = section_bytes(data, section);
+                directives.clear();
+                raw_directives = RawSectionsCache::default();
                 raw_directives.push(raw);
                 bald_coff_directives::append_section(raw, i as u32, &mut directives);
             }
@@ -708,12 +709,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_initialized_data_without_a_file_pointer() {
+    fn initialized_data_without_a_file_pointer_is_virtual() {
         let mut bytes = object(60, 1, 0, 0);
         put32(&mut bytes, 20 + 16, 4);
         put32(&mut bytes, 20 + 36, IMAGE_SCN_CNT_INITIALIZED_DATA);
-        let error = CoffObject::parse("bad.obj", &bytes).err().unwrap().to_string();
-        assert!(error.contains("no raw-data pointer"), "{error}");
+        let object = CoffObject::parse("virtual.obj", &bytes).unwrap();
+        assert_eq!(object.sections[0].size_of_raw_data, 4);
+        assert!(object.section_data(&object.sections[0]).is_empty());
     }
 
     #[test]

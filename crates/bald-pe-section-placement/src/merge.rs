@@ -133,6 +133,18 @@ pub(super) fn apply<'a>(
         resolved.push((from, target));
     }
     if defaults != DefaultMerges::None {
+        // Renaming an ordinary section to an absent output preserves its identity.
+        // Reserving directories later must not turn that rename into a merge.
+        for &(from, to) in &resolved {
+            if !directory(from)
+                && !directory(to)
+                && !plan.out_index.contains_key(to)
+                && let Some(&source) = plan.out_index.get(from)
+            {
+                plan.outsecs[source.index()].name = to.to_vec();
+                plan.out_index.insert(to, source);
+            }
+        }
         plan.deferred_merges = resolved;
         return Ok(());
     }

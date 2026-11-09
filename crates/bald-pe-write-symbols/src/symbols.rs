@@ -4,7 +4,7 @@ use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_READ,
-    IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED, SymbolId,
+    IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED,
 };
 use bald_pe_names::names::NameMap;
 use bald_pe_section_plan::SectionPlan;
@@ -90,6 +90,7 @@ pub fn plan<'a>(
     for (oi, _) in objects.iter().enumerate() {
         choices.add_object::<true>(objects, oi, prefer_nonzero_weak, Some(imports))?;
     }
+    choices.finish(objects);
     let weak_aliases = choices.ordered;
     let local_weak = choices.local;
     let coff_weak_by_source = choices.names;
@@ -128,6 +129,7 @@ pub fn plan<'a>(
         &mut defined,
         script.and_then(bald_script_sections::Sections::common_place),
         if stdcall.msvc { 32 } else { 16 },
+        gnu_ld,
     )?;
     if let Some(one_hop) = one_hop {
         one_hop_alternate_names(objects, &mut directive_aliases, (&defined, &coff_weak_by_source), one_hop);
@@ -312,72 +314,6 @@ impl<'o, 'a> LazyTable<'o, 'a> {
         any
     }
 }
-/// lld-link's duplicate weak definitions, without `/lld-allow-duplicate-weak`
-/// (outside its MinGW mode): a name two objects give weak definitions
-/// (weak externals) with different fallbacks, and no strong definition, is
-/// a duplicate symbol, as GCC's `.weak.<name>.<other>` fallbacks make it.
-pub fn duplicate_weak_definitions(
-    objects: &[CoffObject<'_>],
-    defined: &NameMap<'_, ()>,
-    absolute_names: &FxHashSet<&[u8]>,
-) -> Vec<String> {
-    #[derive(PartialEq)]
-    enum Target<'a> {
-        External(&'a [u8]),
-        Local(*const bald_coff_types::Symbol),
-    }
-    let mut first = FxHashMap::default();
-    let mut absolute = FxHashSet::default();
-    let mut duplicates = Vec::new();
-    for object in objects {
-        // COFF reads all ordinary definitions before applying this object's
-        // weak auxiliary records, irrespective of their symbol-table order.
-        if !absolute_names.is_empty() {
-            absolute.extend(
-                object
-                    .symbols
-                    .iter()
-                    .filter(|symbol| {
-                        symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                            && symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
-                    })
-                    .map(|symbol| object.symbol_name(symbol)),
-            );
-        }
-        for (index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL {
-                continue;
-            }
-            let Some((id, search)) = object.weak_external(SymbolId::from_usize_unchecked(index)) else {
-                continue;
-            };
-            if search == bald_coff_types::IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
-                continue;
-            }
-            let Some(fallback) = object.symbols.get(id.index()) else {
-                continue;
-            };
-            let target = if fallback.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
-                Target::External(object.symbol_name(fallback))
-            } else {
-                Target::Local(fallback as *const _)
-            };
-            let name = object.symbol_name(symbol);
-            match first.get(name) {
-                None => _ = first.insert(name, target),
-                Some(previous) if *previous != target && !defined.contains_key(name) && !absolute.contains(name) => {
-                    duplicates.push(format!(
-                        "duplicate symbol: {}\n>>> defined at {}",
-                        String::from_utf8_lossy(name),
-                        object.name
-                    ))
-                }
-                Some(_) => {}
-            }
-        }
-    }
-    duplicates
-}
 fn synthesize_runtime_list<'a>(
     sections: &mut SectionPlan<'a>,
     defined: &mut NameMap<'a, ()>,
@@ -450,6 +386,7 @@ fn allocate_commons<'a>(
     defined: &mut NameMap<'a, ()>,
     common_place: Option<bald_script_sections::Place<'a>>,
     max_align: u64,
+    gnu_ld: bool,
 ) -> Result<CommonLayout<'a>> {
     if matches!(common_place, Some(bald_script_sections::Place::Discard)) {
         return Ok((FxHashMap::default(), None, Vec::new()));
@@ -458,7 +395,7 @@ fn allocate_commons<'a>(
         Some(bald_script_sections::Place::Into { name, .. }) => name,
         _ => b".bss",
     };
-    let mut commons = collect_commons(objects, defined, max_align);
+    let mut commons = collect_commons(objects, defined, max_align, gnu_ld);
     if commons.is_empty() {
         return Ok((FxHashMap::default(), None, Vec::new()));
     }
@@ -486,10 +423,14 @@ fn allocate_commons<'a>(
     let mut spans = Vec::with_capacity(commons.len());
     for &(name, size, align) in &commons {
         let offset = align_up(output.size, align);
-        placements.insert(name, offset);
+        if !defined.contains_key(name) {
+            placements.insert(name, offset);
+        }
         spans.push((offset, size));
         output.size = offset + size;
         output.align = output.align.max(align);
+    }
+    for &name in placements.keys() {
         defined.insert(name, ());
     }
     Ok((placements, Some(index), spans))
@@ -543,24 +484,41 @@ fn collect_commons<'a>(
     objects: &'a [CoffObject<'a>],
     defined: &NameMap<'a, ()>,
     max_align: u64,
+    gnu_ld: bool,
 ) -> Vec<(&'a [u8], u64, u64)> {
     let mut commons: Vec<(&[u8], u64, u64)> = Vec::new();
     let mut indices: FxHashMap<&[u8], usize> = FxHashMap::default();
+    let mut strong = FxHashSet::default();
     for object in objects {
+        if !gnu_ld {
+            strong.extend(
+                object
+                    .symbols
+                    .iter()
+                    .filter(|symbol| symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number != 0)
+                    .map(|symbol| object.symbol_name(symbol)),
+            );
+        }
         for symbol in &object.symbols {
             let Some(size) = symbol.common_size() else {
                 continue;
             };
             let name = object.symbol_name(symbol);
-            if defined.contains_key(name) {
+            if if gnu_ld { defined.contains_key(name) } else { strong.contains(name) } {
                 continue;
             }
             let size = size as u64;
             let align = size.next_power_of_two().clamp(1, max_align);
             match indices.get(name) {
+                Some(&index) if !gnu_ld && size > commons[index].1 => {
+                    indices.insert(name, commons.len());
+                    commons.push((name, size, align));
+                }
                 Some(&index) => {
-                    commons[index].1 = commons[index].1.max(size);
-                    commons[index].2 = commons[index].2.max(align);
+                    if gnu_ld {
+                        commons[index].1 = commons[index].1.max(size);
+                        commons[index].2 = commons[index].2.max(align);
+                    }
                 }
                 None => {
                     indices.insert(name, commons.len());
@@ -611,7 +569,7 @@ pub fn export_roots<'a>(exports: &'a [bald_pe_export_request::ExportRequest], en
     exports.iter().filter_map(|r| (!r.forwarder).then_some(r.target.as_slice())).chain([entry.as_bytes()]).collect()
 }
 pub fn check_duplicate_weak(objects: &[CoffObject<'_>], symbols: &SymbolPlan<'_>, warn: bool) -> Result<Vec<String>> {
-    let duplicates = duplicate_weak_definitions(objects, &symbols.defined, &symbols.absolute_names);
+    let duplicates = bald_pe_weak::duplicate_weak_definitions(objects, &symbols.absolute_names);
     if let Some(first) = duplicates.first().filter(|_| !warn) {
         anyhow::bail!("{first}");
     }

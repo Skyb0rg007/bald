@@ -223,7 +223,8 @@ fn apply_section(
         if discarded_local == DiscardedLocal::Ignore
             && target.absolute
             && target.rva == 0
-            && bald_pe_resolve_target::ignored_local(symbol, placements)
+            && (bald_pe_resolve_target::ignored_local(symbol, placements)
+                || bald_pe_resolve_target::discarded_input_symbol(object, symbol, placements))
         {
             bald_pe_relocation_routing::discarded::field(
                 file,
