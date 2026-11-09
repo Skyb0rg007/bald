@@ -45,11 +45,15 @@ pub(super) fn direct(objects: &[CoffObject<'_>], prepared: &Prepared<'_>, tables
         .flat_map(|table| &table.entries)
         .filter_map(|entry| if let Target::Named(name) = entry { Some(name.as_slice()) } else { None })
         .collect();
+    let lengths = wanted.iter().fold((usize::MAX, 0), |(min, max), name| (min.min(name.len()), max.max(name.len())));
     let mut named = FxHashMap::default();
     if !wanted.is_empty() {
         for (oi, object) in objects.iter().enumerate() {
             for (si, symbol) in object.symbols.iter().enumerate() {
-                if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+                if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+                    || (symbol.name_len as usize) < lengths.0
+                    || (symbol.name_len as usize) > lengths.1
+                {
                     continue;
                 }
                 let name = object.symbol_name(symbol);

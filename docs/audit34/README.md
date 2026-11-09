@@ -83,3 +83,16 @@ Round 4 adds **68 distinct bugs**. A34-FIXREGRESS-15 showed that A34-PE-05
 was filed against MinGW binutils 2.41.90 and is contradicted by binutils
 2.44's `pep.sc`, so A34-PE-05 is withdrawn from the count. Running total:
 **414 distinct bugs** across four rounds.
+
+## Scoped repair closeout
+
+The repair scope was frozen through `28cafac781`, as requested: all round-3
+entries plus FIXREGRESS 01–15, GNUOPTS 01–18, LLDOPTS 01–14,
+LLDLINKOPTS 01–17 and MACHOREL 01–03. The tested fix snapshot is
+`637a9f3ae1`; all 171 scoped end-to-end tests passed without skip messages.
+
+[Validation, timings and reproducible commands](../../scripts/results/audit34-round3-fixes-2026-11-09/README.md)
+are retained for that exact snapshot. Concurrent upstream qualification and
+later findings were preserved during integration. Their current status is
+recorded in these ledgers; the report's later-arrival list is a historical
+scope-boundary record, not an exhaustive current-open inventory.

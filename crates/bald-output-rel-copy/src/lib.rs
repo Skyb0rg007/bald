@@ -169,9 +169,13 @@ pub fn copy(
         }
     }
     bald_output_rel_metadata::unwind::bridge(unwind, offsets, out)?;
-    for (index, section) in outsecs.iter().enumerate() {
-        if section.flags & SHF_EXECINSTR != 0 && !section.is_nobits() {
-            code.push((index, section.size, section.size));
+    // Ordinary partial links end at their final input span. Only script
+    // location-counter/data statements can leave an unrepresented tail.
+    if !bin.script_plans.is_empty() {
+        for (index, section) in outsecs.iter().enumerate() {
+            if section.flags & SHF_EXECINSTR != 0 && !section.is_nobits() {
+                code.push((index, section.size, section.size));
+            }
         }
     }
     bald_elf_code_fill::fill_gaps_for(arch, lld, out, code, offsets)

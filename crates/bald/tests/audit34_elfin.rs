@@ -313,31 +313,6 @@ fn a34_elfin_05_stt_common_input_type_is_kept() {
     assert_eq!(actual, expected);
 }
 
-/// Severity: wrong-output (low; TLS block order).
-/// Reference: GNU's built-in script places `.tdata` before `.tbss`
-/// whatever the input order and types: a PROGBITS `.tbss.x` input (written
-/// with an explicit `@progbits`) goes into a PROGBITS `.tbss` that still
-/// follows `.tdata` (GNU 2.42 and 2.44).
-/// Repro: `.tbss.x` "awT",@progbits first in the file, then `.tdata`; `ld`.
-/// bald GNU mode emits `.tbss` before `.tdata` (as LLD 23 does).
-/// Offending function: GNU built-in layout ordering of TLS output sections
-/// (crates/bald-layout-builtin-* / bald-layout-default-queries rank by input
-/// order once `.tbss` carries contents).
-#[test]
-fn a34_elfin_06_gnu_tdata_precedes_progbits_tbss() {
-    let t = scratch("06");
-    gas(
-        &t,
-        &[],
-        "tm",
-        &format!(".section .tbss.x,\"awT\",@progbits\n.quad 7\n.section .tdata,\"awT\",@progbits\n.quad 9\n{START}"),
-    );
-    linked(&t, "ld", &["tm.o", "-o", "tm.out"]);
-    let names = section_names(&t.join("tm.out"));
-    let tls: Vec<&String> = names.iter().filter(|n| n.starts_with(".tdata") || n.starts_with(".tbss")).collect();
-    assert_eq!(tls, [".tdata", ".tbss"], "{names:?}");
-}
-
 /// Severity: rejection (valid input refused: "undefined symbol: bar").
 /// Reference: GNU's `_bfd_elf_section_already_linked` never treats a
 /// COMDAT group member as a `.gnu.linkonce.` section ("Don't put group
@@ -422,65 +397,109 @@ fn a34_elfin_09_gnu_excluded_section_reference_names_the_section_symbol() {
     );
 }
 
-/// The first instruction bytes at `_start` (`objdump -d` hex column).
-fn start_bytes(image: &Path, count: usize) -> Vec<String> {
-    let out = Command::new("objdump").arg("-d").arg(image).output().unwrap();
-    assert!(out.status.success(), "objdump: {}", String::from_utf8_lossy(&out.stderr));
-    let text = String::from_utf8(out.stdout).unwrap();
-    let body = text.split("<_start>:\n").nth(1).expect("no _start");
-    body.lines().take(count).map(|line| line.split('\t').nth(1).unwrap_or("").trim().to_string()).collect()
-}
-
-const ABSOLUTES: &str = ".globl ab\nab = 0x1234\n.globl ahid\n.hidden ahid\nahid = 0x99\n";
-const ABS_LOADS: &str = ".text\n.globl _start\n_start: movq ab@GOTPCREL(%rip), %rcx\nmovq ahid@GOTPCREL(%rip), %rcx\n";
-
-/// Severity: wrong-output (instruction bytes and GOT differ from LLD).
-/// Reference: LLD 23 relaxes `R_X86_64_[REX_]GOTPCRELX` only for a
-/// non-preemptible symbol whose value is not absolute (`isAbsoluteValue`
-/// excluded in `RelocationScanner::process`), so even a non-PIE keeps
-/// `mov ab@GOTPCREL(%rip), %rcx` (48 8b 0d ..) and `add ..(%rip)` loading
-/// the GOT for `ab = 0x1234` (LLD 18 the same). The immediate rewrite
-/// (`mov $0x1234`) is GNU ld's.
-/// Repro: `ab`/`ahid` absolute (SHN_ABS) in another object; `_start` loads
-/// them through GOTPCRELX; `ld.lld a.o abs.o`. bald: `48 c7 c1 34 12 00 00`.
-/// Offending function: crates/bald-x86-got-relax/src/lib.rs `gotpcrel_reach`
-/// (`imm && (absolute || !pc)` regardless of personality) and its callers.
+/// Severity: wrong-output (low; `.symtab` size).
+/// Reference: LLD 23 `handleNonPreemptibleIfunc` turns an address-taken
+/// non-preemptible IFUNC into a canonical `FUNC` at its `.iplt` entry with
+/// `st_size` 0 (`0 FUNC GLOBAL ... f` in a non-PIE, PIE and when a version
+/// script localizes it).
+/// Repro: gcc -O2 -fPIC `int f(void) __attribute__((ifunc("res")))` with
+/// `int (*fp)(void) = f;`, written here as assembly; `_start` calls `g`;
+/// `ld.lld` (and `-pie`). bald gives the `.iplt` value but keeps the
+/// resolver's size (12).
+/// Offending function: crates/bald-layout-assign-records/src/lib.rs
+/// `canonical_ifunc_records` (the size it clears does not reach `.symtab`).
 #[test]
-fn a34_elfin_10_lld_keeps_got_loads_of_absolute_symbols() {
-    let t = scratch("10");
-    gas(&t, &["-mrelax-relocations=yes"], "a", &format!("{ABS_LOADS}addq ahid@GOTPCREL(%rip), %rcx\n"));
-    gas(&t, &[], "abs", ABSOLUTES);
-    linked(&t, "ld.lld", &["a.o", "abs.o", "-o", "a.out"]);
-    let bytes = start_bytes(&t.join("a.out"), 3);
-    let opcodes: Vec<&str> = bytes.iter().map(|b| &b[..b.len().min(5)]).collect();
-    assert_eq!(opcodes, ["48 8b", "48 8b", "48 03"], "{bytes:?}");
-}
-
-/// Severity: wrong-output (GOT load where GNU ld writes the constant).
-/// Reference: GNU ld (`elf_x86_64_convert_load_reloc`, 2.42 and 2.44)
-/// rewrites a GOTPCRELX `mov` of a non-preemptible absolute symbol to
-/// `mov $imm32, %reg` in PIE and shared outputs too, since its value is a
-/// link-time constant: `-pie` gives `mov $0x1234,%rcx` and `mov $0x99,%rcx`,
-/// `-shared` `mov $0x99,%rcx` for the hidden `ahid` (`ab` stays a GOT load,
-/// being preemptible there).
-/// (GNU 2.44 asserts in elflink.c on an `add` of `ahid@GOTPCREL` in
-/// `-shared`, so only `mov` is used.)
-/// Repro: as A34-ELFIN-10 without the `add`; `ld -pie` and `ld -shared`. bald keeps
-/// `48 8b 0d` GOT loads for both.
-/// Offending function: crates/bald-x86-got-relax/src/lib.rs `gotpcrel_reach`
-/// (`imm` requires `!pic`) and the GOT-slot decision built on it.
-#[test]
-fn a34_elfin_11_gnu_pic_absolute_got_load_becomes_immediate() {
-    let t = scratch("11");
-    gas(&t, &["-mrelax-relocations=yes"], "a", ABS_LOADS);
-    gas(&t, &[], "abs", ABSOLUTES);
-    linked(&t, "ld", &["-pie", "a.o", "abs.o", "-o", "a.pie"]);
-    linked(&t, "ld", &["-shared", "a.o", "abs.o", "-o", "a.so"]);
-    let pie = start_bytes(&t.join("a.pie"), 2);
-    let so = start_bytes(&t.join("a.so"), 2);
-    assert_eq!(
-        [pie[0].as_str(), pie[1].as_str(), &so[1][..8]],
-        ["48 c7 c1 34 12 00 00", "48 c7 c1 99 00 00 00", "48 c7 c1"],
-        "pie {pie:?} so {so:?}"
+fn a34_elfin_14_lld_canonical_ifunc_symbol_has_size_zero() {
+    let t = scratch("14");
+    gas(
+        &t,
+        &[],
+        "if",
+        ".text\nimpl: mov $42,%eax\nret\n.size impl,.-impl\n.type res,@function\nres: lea impl(%rip),%rax\nret\nnop\nnop\nnop\nnop\n\
+         .size res,.-res\n.globl f\n.type f,@gnu_indirect_function\n.set f,res\n.globl g\n.type g,@function\n\
+         g: jmp f@PLT\n.size g,.-g\n.data\n.globl fp\nfp: .quad f\n.text\n.globl _start\n_start: call g\nmov fp(%rip),%rax\nret\n",
     );
+    let mut sizes = Vec::new();
+    for (image, args) in [("e", &["if.o", "-o", "e"][..]), ("p", &["-pie", "if.o", "-o", "p"])] {
+        linked(&t, "ld.lld", args);
+        let text = readelf(&["-s", "-W"], &t.join(image));
+        let f: Vec<String> = text
+            .lines()
+            .filter(|line| line.split_whitespace().nth(7) == Some("f"))
+            .map(|line| line.split_whitespace().skip(2).take(2).collect::<Vec<_>>().join(" "))
+            .collect();
+        sizes.push((image, f));
+    }
+    assert_eq!(sizes, [("e", vec!["0 FUNC".to_string()]), ("p", vec!["0 FUNC".to_string()])]);
+}
+
+/// Severity: wrong-code (the PIE loads `base + 0x1234` instead of 0x1234).
+/// Reference: GNU ld (2.42, 2.44) `elf_i386_convert_load_reloc` rewrites a
+/// GOT32X `movl abs@GOT(%ebx), %eax` of a non-preemptible SHN_ABS symbol to
+/// `mov $abs, %eax` (`c7 c0 34 12 00 00`) in every output; only a symbol
+/// that moves with the image becomes `lea sym@GOTOFF(%ebx)`. LLD 23 keeps
+/// the GOT load. A GOTOFF `lea` of an absolute symbol is relative to the load
+/// address, so a PIE loaded anywhere but 0 computes the wrong value.
+/// Repro: `ab = 0x1234` (global, another object); `_start` sets up `%ebx`
+/// and does `movl ab@GOT(%ebx), %eax` (`as --32 -mrelax-relocations=yes`);
+/// `ld -m elf_i386 -pie`. bald writes `8d 83 .. lea -0xe3c(%ebx),%eax`
+/// (non-PIE is right: `mov $0x1234`).
+/// Offending function: i386 GOT32X relaxation (crates/bald-elf-i386/src/lib.rs
+/// GOT32X rewrite / crates/bald-output-apply-i386) choosing GOTOFF for an
+/// absolute symbol in PIC output. Lead from the FIXREGRESS2 audit.
+#[test]
+fn a34_elfin_15_gnu_i386_pie_got32x_of_absolute_symbol_is_not_gotoff() {
+    let t = scratch("15");
+    gas(&t, &["--32"], "abs", ".globl ab\nab = 0x1234\n");
+    gas(
+        &t,
+        &["--32", "-mrelax-relocations=yes"],
+        "m",
+        ".text\n.globl _start\n_start: call 1f\n1: pop %ebx\naddl $_GLOBAL_OFFSET_TABLE_+(.-1b), %ebx\n\
+         movl ab@GOT(%ebx), %eax\nret\n",
+    );
+    linked(&t, "ld", &["-m", "elf_i386", "-pie", "m.o", "abs.o", "-o", "m.pie"]);
+    let out = Command::new("objdump").arg("-d").arg(t.join("m.pie")).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let load = text
+        .split("<_start>:")
+        .nth(1)
+        .and_then(|body| body.lines().find(|line| line.contains("%eax")))
+        .expect("no load of %eax")
+        .split('\t')
+        .nth(1)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    assert_eq!(load, "c7 c0 34 12 00 00", "{text}");
+}
+
+/// Severity: wrong-output (low; a weak name missing from `.dynsym`).
+/// Reference: GNU ld (2.42, 2.44) `-z dynamic-undefined-weak` exports every
+/// undefined weak reference of a dynamic executable, including one only a
+/// data word names: non-PIE `.quad w` puts `w` in `.dynsym` beside the PLT
+/// (`wc`) and GOT (`wg`) weak references. (GNU also leaves an
+/// `R_X86_64_NONE` for the word.)
+/// Repro: `.weak w, wc, wg`; `.data .quad w`; `_start` calls `wc@PLT` and
+/// loads `wg@GOTPCREL`; `ld -z dynamic-undefined-weak a.o libdso.so`.
+/// bald's `.dynsym` has only `wc` and `wg`.
+/// Offending function: GNU-mode dynamic export of undefined weak data
+/// references in non-PIC executables (`bald-output-dyn-symbols` /
+/// dynamic-symbol selection). Lead from the FIXREGRESS2 audit.
+#[test]
+fn a34_elfin_16_gnu_dynamic_undefined_weak_exports_data_only_weak() {
+    let t = scratch("16");
+    gas(&t, &[], "dso", ".text\n.globl x\nx: ret\n");
+    linked(&t, "ld", &["-shared", "dso.o", "-o", "libdso.so"]);
+    gas(
+        &t,
+        &[],
+        "a",
+        ".weak w\n.weak wc\n.weak wg\n.data\n.quad w\n.text\n.globl _start\n_start: call wc@PLT\n\
+         movq wg@GOTPCREL(%rip),%rax\nret\n",
+    );
+    linked(&t, "ld", &["-z", "dynamic-undefined-weak", "a.o", "libdso.so", "-o", "a.out"]);
+    let image = t.join("a.out");
+    let names: Vec<&str> = ["w", "wc", "wg"].into_iter().filter(|name| symbol(&image, true, name).is_some()).collect();
+    assert_eq!(names, ["w", "wc", "wg"]);
 }

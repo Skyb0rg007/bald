@@ -153,6 +153,11 @@ fn lea_targets(image: &Path, count: usize) -> Vec<u64> {
 
 /// The names in the image's COFF symbol table, in table order.
 fn image_symbol_names(image: &Path) -> Vec<String> {
+    image_symbols(image).into_iter().map(|(name, _)| name).collect()
+}
+
+/// `(name, type)` of each record in the image's COFF symbol table.
+fn image_symbols(image: &Path) -> Vec<(String, u16)> {
     let file = std::fs::read(image).unwrap();
     let coff = read_u32(&file, 0x3c) as usize + 4;
     let table = read_u32(&file, coff + 8) as usize;
@@ -170,7 +175,7 @@ fn image_symbol_names(image: &Path) -> Vec<String> {
         } else {
             record[..8].iter().copied().take_while(|&byte| byte != 0).collect()
         };
-        names.push(String::from_utf8(name).unwrap());
+        names.push((String::from_utf8(name).unwrap(), u16::from_le_bytes([record[14], record[15]])));
         index += 1 + usize::from(record[17]);
     }
     names
@@ -316,7 +321,11 @@ fn a34_coffin_04_large_input_alignment_does_not_move_the_section() {
 /// other object's definition. Repro: dbg.obj (`main: lea rax,[rip+dbg]`,
 /// `dbg` EXTERNAL in section -2) and def.obj defining `dbg` in `.text`;
 /// `lld-link dbg.obj def.obj` -> LLD 23 "error: relocation against symbol
-/// in discarded section: dbg"; bald links against def.obj's `dbg`.
+/// in discarded section: dbg"; bald links against def.obj's `dbg`. With
+/// `/lldmingw` (or `ld.lld -m i386pep`) LLD links both with and without
+/// def.obj and leaves the field 0 (MinGW ignores relocations against
+/// discarded symbols); bald binds to def.obj's `dbg`, or fails with
+/// "undefined symbol `dbg`".
 /// Offending code: `resolve_target`, crates/bald-pe-resolve-target/src/lib.rs
 /// (falls through to `resolve_name`).
 #[test]
@@ -333,6 +342,11 @@ fn a34_coffin_05_debug_section_symbols_do_not_bind_by_name() {
     let definition = definition.write(&t, "def.obj");
     let (output, _) = lld_link(&t, "a.exe", &[&user, &definition], &[]);
     assert!(!output.status.success(), "LLD 23 rejects the relocation against the IMAGE_SYM_DEBUG symbol");
+    // MinGW mode ignores relocations against discarded symbols: the field
+    // resolves to 0 and the link succeeds, with or without def.obj.
+    let image = linked(&t, "m.exe", &[&user, &definition], &["/lldmingw"]);
+    assert_eq!(pe_section(&image, b".text").1[3..7], [0; 4], "LLD 23 /lldmingw leaves the field 0");
+    linked(&t, "m1.exe", &[&user], &["/lldmingw"]);
 }
 
 /// Severity: wrong-output (image symbol table). LLD's
@@ -342,11 +356,14 @@ fn a34_coffin_05_debug_section_symbols_do_not_bind_by_name() {
 /// EXTERNAL and STATIC symbols and recognises section definitions by type 0,
 /// so a static function carrying a function-definition aux record (as GNU
 /// `as` emits for `.def f; .scl 3; .type 32`) is written and FUNCTION-class
-/// `.bf`/`.ef` records are dropped. Repro: `main`, static function `sf` (type
-/// 0x20, one function aux), `.bf`/`.ef` (class 101, one aux each), static
-/// `sv`; `lld-link a.obj /debug:dwarf` -> LLD 23 symbols `main .bf .ef sv`,
-/// bald `main sf sv` (the same with GNU as objects under `ld.lld -m
-/// i386pep`). Offending code: `symbols`, crates/bald-pe-coff-symtab/src/lib.rs
+/// `.bf`/`.ef` records are dropped; local (STATIC) absolute symbols, which
+/// LLD writes as `DefinedAbsolute` unless named `@feat.00`/`@comp.id`, are
+/// dropped too. Repro: `main`, static function `sf` (type 0x20, one function
+/// aux), `.bf`/`.ef` (class 101, one aux each), static `sv`, static absolute
+/// `@feat.00` and `abs_l`; `lld-link a.obj /debug:dwarf` -> LLD 23 symbols
+/// `main .bf .ef sv abs_l`, bald `main sf sv` (the same with GNU as objects
+/// under `ld.lld -m i386pep`; a full mingw-w64 CRT link gains 11 static
+/// functions such as `__report_error`). Offending code: `symbols`, crates/bald-pe-coff-symtab/src/lib.rs
 /// (the storage-class filter).
 #[test]
 fn a34_coffin_06_image_symbol_table_takes_lld_storage_classes() {
@@ -358,9 +375,11 @@ fn a34_coffin_06_image_symbol_table_takes_lld_storage_classes() {
     object.symbol(".bf", 5, 1, 0, FUNCTION_CLASS, &[[0; 18]]);
     object.symbol(".ef", 6, 1, 0, FUNCTION_CLASS, &[[0; 18]]);
     object.symbol("sv", 6, 1, 0, STATIC, &[]);
+    object.symbol("@feat.00", 0, -1, 0, STATIC, &[]);
+    object.symbol("abs_l", 0x55, -1, 0, STATIC, &[]);
     let input = object.write(&t, "a.obj");
     let image = linked(&t, "a.exe", &[&input], &["/debug:dwarf"]);
-    assert_eq!(image_symbol_names(&image), ["main", ".bf", ".ef", "sv"], "LLD 23 image symbol table");
+    assert_eq!(image_symbol_names(&image), ["main", ".bf", ".ef", "sv", "abs_l"], "LLD 23 image symbol table");
 }
 
 /// Severity: wrong-output (invalid link accepted). LLD's
@@ -406,19 +425,38 @@ fn a34_coffin_08_weak_name_with_a_definition_is_written_once() {
     assert_eq!(image_symbol_names(&image), ["main", "d1", "a"], "LLD 23 image symbol table");
 }
 
-/// Severity: wrong-output (image symbol table order). LLD writes a resolved
-/// weak alias where its object's symbol table lists it (the alias becomes a
-/// copy of its target's `Defined` in that object's symbol list), so it sits
-/// among that object's symbols. bald collects resolved weak aliases into the
-/// name-sorted linker-symbol list written after every input symbol. Repro:
-/// w1.obj (`main`, `d1`, `a` weak -> `d1`), w2.obj (`d2`, `a` weak -> `d2`);
-/// `lld-link w1.obj w2.obj /debug:dwarf /lldmingw` (MinGW allows the
-/// duplicate weak alias; `ld.lld -m i386pep` likewise) -> LLD 23 symbols
-/// `main d1 a d2`, bald `main d1 d2 a`. Offending code: `symbols`,
-/// crates/bald-pe-coff-symtab/src/lib.rs (`weak_symbols` seeds `linker`).
+/// Severity: wrong-output (image symbol table order). LLD's
+/// `createSymbolAndStringTable` walks each object's symbol list in input
+/// order and writes every symbol that resolves to a definition the first
+/// time any object names it, whether that object defines it, only
+/// references it, or holds a weak alias for it (the alias becomes a copy
+/// of its target's `Defined`). bald writes an input definition where its
+/// defining object lists it and resolved weak aliases in the name-sorted
+/// linker-symbol list after every input symbol. Repro 1: o1.obj (`main`
+/// calling undefined `f`, then `g`), o2.obj (`h`, `f`); `lld-link o1.obj
+/// o2.obj /debug:dwarf` -> LLD 23 symbols `main f g h`, bald `main g h f`.
+/// Repro 2: w1.obj (`main`, `d1`, `a` weak -> `d1`), w2.obj (`d2`, `a` weak
+/// -> `d2`); `lld-link w1.obj w2.obj /debug:dwarf /lldmingw` (MinGW allows
+/// the duplicate weak alias; `ld.lld -m i386pep` likewise, where the
+/// symbol table is on by default and a full mingw-w64 CRT link differs in
+/// most of its 600 entries) -> LLD 23 `main d1 a d2`, bald `main d1 d2 a`.
+/// Offending code: `symbols`, crates/bald-pe-coff-symtab/src/lib.rs.
 #[test]
-fn a34_coffin_09_weak_aliases_stay_with_their_object_symbols() {
+fn a34_coffin_09_symbols_are_written_where_first_named() {
     let t = P::new();
+    let mut first = Coff::new(AMD64);
+    first.section(".text", TEXT, &[0xe8, 0, 0, 0, 0, 0xc3, 0xc3], &[(1, 1, REL32)]);
+    first.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    first.symbol("f", 0, 0, 0x20, EXTERNAL, &[]);
+    first.symbol("g", 6, 1, 0x20, EXTERNAL, &[]);
+    let first = first.write(&t, "o1.obj");
+    let mut second = Coff::new(AMD64);
+    second.section(".text", TEXT, &[0xc3, 0xc3], &[]);
+    second.symbol("h", 1, 1, 0x20, EXTERNAL, &[]);
+    second.symbol("f", 0, 1, 0x20, EXTERNAL, &[]);
+    let second = second.write(&t, "o2.obj");
+    let image = linked(&t, "o.exe", &[&first, &second], &["/debug:dwarf"]);
+    assert_eq!(image_symbol_names(&image), ["main", "f", "g", "h"], "LLD 23 image symbol table");
     let w1 = weak_caller(&t, "w1.obj", "d1");
     let w2 = weak_definition(&t, "w2.obj", "d2");
     let image = linked(&t, "a.exe", &[&w1, &w2], &["/debug:dwarf", "/lldmingw"]);
@@ -460,4 +498,263 @@ fn a34_coffin_10_invalid_guard_and_safeseh_indices_are_ignored() {
     linked(&t, "aux.exe", &[&aux], &["/guard:cf"]);
     let seh = guarded("seh.obj", I386, ".sxdata", 1, 99);
     linked(&t, "seh.exe", &[&seh], &["/machine:x86"]);
+}
+
+/// Severity: wrong-output (data layout). LLD merges output sections
+/// (`/merge`, and `.bss` into `.data` by default) before addresses are
+/// assigned, so every merged chunk is placed after the previous one at its
+/// own alignment. bald appends the merged section as a block aligned to its
+/// largest member, so a 64-byte-aligned chunk anywhere in `.bss` moves all
+/// of `.bss` (likewise `/aligncomm` on a common). Repro: `.data` of 16
+/// bytes, `.bss` A (4 bytes, align 4) and `.bss` B (4 bytes, align 64);
+/// `lld-link a.obj` -> LLD 23 A=0x2010 B=0x2040, bald A=0x2040 B=0x2080
+/// (the same with `.foo` sections and `/merge:.foo=.data`, or a common `x`
+/// raised by `/aligncomm:x,6` after a 32-byte `.bss`). Offending code:
+/// crates/bald-pe-directory-merge/src/lib.rs (`offset = align(target.size,
+/// source_align)` for the whole source section).
+#[test]
+fn a34_coffin_11_merged_chunks_keep_their_own_alignment() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    let code = [0x48, 0x8d, 0x05, 0, 0, 0, 0, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3];
+    object.section(".text", TEXT, &code, &[(3, 1, REL32), (10, 2, REL32)]);
+    object.section(".data", DATA, &[1; 16], &[]);
+    let a = object.section(".bss", 0xC030_0080, &[], &[]);
+    let b = object.section(".bss", 0xC070_0080, &[], &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("A", 0, a, 0, EXTERNAL, &[]);
+    object.symbol("B", 0, b, 0, EXTERNAL, &[]);
+    let mut bytes = object.bytes();
+    // SizeOfRawData of the two uninitialized sections (headers 3 and 4).
+    for header in [2, 3] {
+        let at = 20 + 40 * header + 16;
+        bytes[at..at + 4].copy_from_slice(&4u32.to_le_bytes());
+    }
+    let input = t.path("a.obj");
+    std::fs::write(&input, bytes).unwrap();
+    let image = linked(&t, "a.exe", &[&input], &[]);
+    assert_eq!(lea_targets(&image, 2), [0x2010, 0x2040], "LLD 23 addresses of A and B");
+}
+
+/// Severity: wrong-output (valid link rejected). An initialized-data
+/// section with a nonzero SizeOfRawData and PointerToRawData 0 has no file
+/// contents; LLVM's `COFFObjectFile::getSectionContents` returns no bytes
+/// for it ("a virtual section won't have any in-file content") and LLD
+/// writes the section as zeros (GNU ld 2.42 links it too). bald rejects the
+/// object. GNU as 2.41.90 writes exactly this for `.section .data,"bw"`
+/// followed by `.data` contents in the same file (`.data`, 0xC0500040, 80
+/// bytes, no file data), so the GNU personality rejects real objects too. Repro: `.text` plus a `.foo` (0xC0300040) of 4 bytes with no raw
+/// data pointer; `lld-link a.obj` -> LLD 23 links (`.foo` zero-filled);
+/// bald "initialized section 1 has 4 bytes but no raw-data pointer".
+/// Offending code: `CoffObject::parse`, crates/bald-coff/src/lib.rs.
+#[test]
+fn a34_coffin_12_initialized_section_without_file_data_is_zero_filled() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3], &[(3, 1, REL32)]);
+    let foo = object.section(".foo", DATA, &[], &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("d", 0, foo, 0, EXTERNAL, &[]);
+    let mut bytes = object.bytes();
+    bytes[20 + 40 + 16..20 + 40 + 20].copy_from_slice(&4u32.to_le_bytes());
+    let input = t.path("a.obj");
+    std::fs::write(&input, bytes).unwrap();
+    let image = linked(&t, "a.exe", &[&input], &[]);
+    assert_eq!(pe_section(&image, b".foo").1[..4], [0; 4]);
+}
+
+/// Severity: wrong-output (directives). LLD's `ObjFile::initializeChunks`
+/// assigns `directives` for each `.drectve` section it meets, so only the
+/// last `.drectve` section of an object takes effect (lld-link and `ld.lld
+/// -m i386pep` alike). bald applies every one. Repro: an object with two
+/// `.drectve` sections, ` /export:foo` then ` /export:bar`; `lld-link
+/// /dll /noentry a.obj` -> LLD 23 exports only `bar`; bald exports `bar`
+/// and `foo`. Offending code: `CoffObject::parse`, crates/bald-coff/src/lib.rs
+/// (`append_section` for every `.drectve`).
+#[test]
+fn a34_coffin_13_only_the_last_directive_section_counts() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0xc3, 0xc3, 0xc3], &[]);
+    object.section(".drectve", 0xa00, b" /export:foo", &[]);
+    object.section(".drectve", 0xa00, b" /export:bar", &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("foo", 1, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("bar", 2, 1, 0x20, EXTERNAL, &[]);
+    let input = object.write(&t, "a.obj");
+    let image = t.path("a.dll");
+    let output = bald_as_lld_link(t.dir.path())
+        .env("BALD_CACHE", "0")
+        .args(["/dll", "/noentry", "/nodefaultlib"])
+        .arg(format!("/out:{}", image.display()))
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let file = std::fs::read(&image).unwrap();
+    let coff = read_u32(&file, 0x3c) as usize + 4;
+    let export_rva = read_u32(&file, coff + 20 + 112) as u64;
+    let (rdata, contents) = pe_section(&image, b".rdata");
+    let directory = (export_rva - rdata) as usize;
+    assert_eq!(read_u32(&contents, directory + 24), 1, "LLD 23 exports only `bar`");
+}
+
+/// Severity: wrong-output (image symbol table, low). A resolved weak alias
+/// is, in LLD, a byte copy of its target's `Defined` (`resolveWeakAlias`
+/// memcpys the symbol and keeps only the name), so its image symbol record
+/// carries the target's COFF type. bald writes the weak external's own
+/// type. GCC's `__attribute__((weak)) int weakf(void) {...}` makes exactly
+/// this: GNU as emits `weakf` (type 0x20, WEAK_EXTERNAL) -> `.weak.weakf.main`
+/// (type 0); `ld.lld -m i386pep` -> LLD 23 `weakf` type 0, bald 0x20. Repro:
+/// `main` calling `a`, `a` weak external of type 0x20 -> `d1` (type 0);
+/// `lld-link a.obj /debug:dwarf` -> LLD 23 `a` type 0, bald 0x20. Offending
+/// code: `symbols`, crates/bald-pe-coff-symtab/src/lib.rs (`weak_symbols`
+/// takes `symbol.sym_type` of the weak record).
+#[test]
+fn a34_coffin_14_weak_alias_symbols_take_the_target_type() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0xe8, 0, 0, 0, 0, 0xc3, 0xc3, 0xc3], &[(1, 2, REL32)]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    let d1 = object.symbol("d1", 5, 1, 0, EXTERNAL, &[]);
+    let mut aux = [0u8; 18];
+    aux[..4].copy_from_slice(&d1.to_le_bytes());
+    aux[4..8].copy_from_slice(&1u32.to_le_bytes());
+    object.symbol("a", 0, 0, 0x20, WEAK_EXTERNAL, &[aux]);
+    let input = object.write(&t, "a.obj");
+    let image = linked(&t, "a.exe", &[&input], &["/debug:dwarf"]);
+    let symbols = image_symbols(&image);
+    let weak = symbols.iter().find(|(name, _)| name == "a").expect("`a` in the symbol table");
+    assert_eq!(weak.1, 0, "LLD 23 gives `a` its target's type: {symbols:?}");
+}
+
+/// Severity: wrong-output (layout). LLD keys output sections by name *and*
+/// characteristics (`Writer::createSections`): only an input section whose
+/// characteristics match a well-known section's (`.text` = code|read|
+/// execute, `.bss` = uninitialized|read|write, ...) joins it at that
+/// section's fixed place; a `.text` flagged code + initialized data or a
+/// `.bss` flagged initialized data becomes a separate output section placed
+/// with the custom sections, in name order after the well-known ones. bald
+/// splits them out but keeps them at the well-known position. Repro: `.text`
+/// flagged 0x60500060 (entry `main`) and an `.rdata`; `lld-link a.obj` ->
+/// LLD 23 `.rdata` 0x1000, `.text` 0x2000; bald `.text` 0x1000, `.rdata`
+/// 0x2000. With a normal `.text`, a second `.text` (0x60500060) and
+/// `.rdata`: LLD `.text .rdata .text`, bald `.text .text .rdata`; `.bss`
+/// flagged 0xC0300040 with data under `ld.lld -m i386pep`: LLD puts it after
+/// `.rdata`/`.buildid`, bald right after `.text`. Offending code:
+/// `output_order_with_text`, crates/bald-pe-write-prepare/src/synthetics.rs.
+#[test]
+fn a34_coffin_15_variant_flagged_standard_names_sort_with_custom_sections() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", 0x6050_0060, &[0xc3], &[]);
+    object.section(".rdata", 0x4030_0040, &[0x11; 4], &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    let input = object.write(&t, "a.obj");
+    let image = linked(&t, "a.exe", &[&input], &["/opt:noref"]);
+    assert_eq!((pe_section(&image, b".rdata").0, pe_section(&image, b".text").0), (0x1000, 0x2000), "LLD 23 RVAs");
+}
+
+/// Severity: wrong-output (valid link rejected). In MinGW mode LLD ignores
+/// relocations whose target is a symbol in a discarded section
+/// (`maybeReportRelocationToDiscarded` returns early `if (isMinGW)`; GCC
+/// objects keep such leftovers): the field gets 0. bald treats a symbol
+/// defined in a dropped IMAGE_SCN_LNK_INFO section as undefined and fails.
+/// Repro: `main: lea rax,[rip+d]` with `d` in a `.foo` flagged
+/// LNK_INFO|initialized data (0xC0000240); `lld-link /lldmingw a.obj` (or
+/// `ld.lld -m i386pep`) -> LLD 23 links, field 0; bald "undefined symbol
+/// `d`". (Plain lld-link rejects it in both, as "relocation against symbol
+/// in discarded section".) Offending code: relocation target resolution for
+/// dropped sections, crates/bald-pe-resolve-target/src/lib.rs (and the
+/// undefined-symbol check before it).
+#[test]
+fn a34_coffin_16_mingw_ignores_relocations_against_dropped_info_sections() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3], &[(3, 1, REL32)]);
+    let info = object.section(".foo", 0xC000_0240, &[0x11; 8], &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("d", 0, info, 0, EXTERNAL, &[]);
+    let input = object.write(&t, "a.obj");
+    let image = linked(&t, "a.exe", &[&input], &["/lldmingw"]);
+    assert_eq!(pe_section(&image, b".text").1[3..7], [0; 4], "LLD 23 leaves the field 0");
+}
+
+/// Severity: crash. With an image symbol table (`ld.lld -m i386pep`, which
+/// writes one by default, or `lld-link /lldmingw /debug:dwarf`), an object
+/// whose `.data` sections are an uninitialized one followed by an
+/// initialized one (two `.data` output sections) panics with "attempt to
+/// subtract with overflow" at crates/bald-pe-coff-symtab/src/lib.rs:297
+/// (`rva - base` in `symbols`' `place` closure: a linker definition's RVA
+/// lies below the start of the output section it names). LLD 23 links it
+/// (`.data` 0x4000 holding the 8 initialized bytes, `.data` 0x5000 of 0x40).
+/// Repro: `.text` (`main`), `.data` 0xC0000080 of 64 bytes, `.data`
+/// 0xC0000040 of 8 bytes; `ld.lld -m i386pep -e main a.obj`. Offending code:
+/// `symbols`, crates/bald-pe-coff-symtab/src/lib.rs.
+#[test]
+fn a34_coffin_17_split_data_sections_do_not_crash_the_symbol_table() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0xc3], &[]);
+    object.section(".data", 0xC000_0080, &[], &[]);
+    object.section(".data", 0xC000_0040, &[0x22; 8], &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    let mut bytes = object.bytes();
+    bytes[20 + 40 + 16..20 + 40 + 20].copy_from_slice(&64u32.to_le_bytes());
+    let input = t.path("a.obj");
+    std::fs::write(&input, bytes).unwrap();
+    linked(&t, "a.exe", &[&input], &["/lldmingw", "/debug:dwarf"]);
+}
+
+/// Count the section headers called `name`.
+fn section_count(image: &Path, name: &[u8]) -> usize {
+    let file = std::fs::read(image).unwrap();
+    let coff = read_u32(&file, 0x3c) as usize + 4;
+    let count = u16::from_le_bytes([file[coff + 2], file[coff + 3]]) as usize;
+    let optional = u16::from_le_bytes([file[coff + 16], file[coff + 17]]) as usize;
+    (0..count)
+        .map(|index| coff + 20 + optional + 40 * index)
+        .filter(|&header| {
+            let raw = &file[header..header + 8];
+            &raw[..raw.iter().position(|&byte| byte == 0).unwrap_or(8)] == name
+        })
+        .count()
+}
+
+/// Severity: wrong-output (layout). GNU ld's default i386pep script places
+/// input sections by name (`.data : { *(.data) *(.data2) *(SORT(.data$*))
+/// ... }`), so every input `.data` lands in the one `.data` output section,
+/// whatever its flags; an uninitialized `.data` input just contributes
+/// zeros. bald's GNU personality splits `.data` inputs with different
+/// content flags into two `.data` output sections (LLD's rule). Repro:
+/// `.text` (`main: lea rax,[rip+d]`), `.data` 0xC0000080 of 64 bytes, then
+/// `.data` 0xC0000040 of 8 bytes holding `d`; `x86_64-w64-mingw32-ld -e
+/// main a.obj` (GNU ld 2.41.90; the script rule is the same in 2.44) -> one
+/// `.data` of 0x48 bytes, `d` at `.data`+0x40; bald writes `.data` (0x40)
+/// and `.data` (8). Offending code: GNU placement of same-named inputs,
+/// crates/bald-pe-section-discovery/src/lib.rs (`gnu_placement`).
+#[test]
+fn a34_coffin_18_gnu_collects_every_data_input_into_one_section() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3], &[(3, 1, REL32)]);
+    object.section(".data", 0xC000_0080, &[], &[]);
+    let data = object.section(".data", 0xC000_0040, &[0x22; 8], &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("d", 0, data, 0, EXTERNAL, &[]);
+    let mut bytes = object.bytes();
+    bytes[20 + 40 + 16..20 + 40 + 20].copy_from_slice(&64u32.to_le_bytes());
+    let input = t.path("a.obj");
+    std::fs::write(&input, bytes).unwrap();
+    let image = t.path("a.exe");
+    let output = std::process::Command::new(bald_test_support_base::bald_executable())
+        .env("BALD_CACHE", "0")
+        .args(["--no-fork", "-m", "i386pep", "-e", "main", "-o"])
+        .arg(&image)
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(section_count(&image, b".data"), 1, "GNU ld writes one `.data`");
+    assert_eq!(lea_targets(&image, 1)[0], pe_section(&image, b".data").0 + 0x40, "GNU ld: d at .data+0x40");
 }

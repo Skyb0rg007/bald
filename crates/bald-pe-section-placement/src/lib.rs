@@ -30,8 +30,13 @@ pub fn place<'a>(
         let section = input.section().index();
         let sh = &objects[object].sections[section];
         let os = &mut outsecs[out.index()];
-        let align = align_of_characteristics(sh.characteristics)
-            .max(if aligned.contains(&input) && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 { 16 } else { 1 });
+        let align = align_of_characteristics(sh.characteristics).max(
+            if guard_cf && aligned[object][section] && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 {
+                16
+            } else {
+                1
+            },
+        );
         // `/FUNCTIONPADMIN`: room for a hot patch's jump ahead of the code.
         let padding = if sh.characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE != 0 {
             u64::from(objects[object].hotpatch_padding)
