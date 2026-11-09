@@ -226,7 +226,13 @@ pub fn lld_link_import_library(
 }
 
 fn write_import_library(machine: u16, dll_name: &[u8], exports: &[ExportSymbol], naming: Naming) -> Result<Vec<u8>> {
-    let (members, index_symbols) = import_members(machine, dll_name, exports, naming)?;
+    let (members, mut index_symbols) = import_members(machine, dll_name, exports, naming)?;
+    if matches!(naming, Naming::Msvc { .. }) {
+        // LLVM's COFF archive index names each symbol once, for the first
+        // member that defines it.
+        let mut seen = std::collections::HashSet::new();
+        index_symbols.retain(|(name, _)| seen.insert(name.clone()));
+    }
     bald_pe_implib_archive::write(dll_name, &members, &index_symbols)
 }
 

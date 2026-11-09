@@ -47,3 +47,28 @@ fn a34_implib_04_first_linker_member_lists_imp_slot_before_thunk() {
     let f1: Vec<&str> = index.iter().filter(|(_, name)| name.ends_with("f1")).map(|(_, name)| name.as_str()).collect();
     assert_eq!(f1, ["__imp_f1", "f1"]);
 }
+
+/// Severity: wrong-output (duplicate archive-index entries; a librarian
+/// that binary-searches the sorted second linker member, as link.exe
+/// does, may bind `f5` to the EXPORTAS member and import `x4`).
+/// Reference: LLVM's COFF archive writer (`getSymbols` with a `SymMap`)
+/// enters each symbol name once, for the first member defining it, in both
+/// linker members. Repro: `printf 'LIBRARY t.dll\nEXPORTS\n f5\n f5
+/// EXPORTAS x4\n' > t.def; lld-link /dll /noentry o.obj /def:t.def
+/// /implib:t.lib` (two exports: lld-link 23 uniquifies by export name,
+/// `f5` and `x4`) -> LLD 23: 5 index symbols, `f5`/`__imp_f5` once, for
+/// the first short member; bald: 7, `f5` and `__imp_f5` twice, once per
+/// member. Offending code: `write_import_library` in
+/// crates/bald-pe-implib/src/lib.rs (passes every member's symbols to
+/// `bald_pe_implib_archive::write` without dropping repeated names).
+#[test]
+fn a34_implib_05_archive_index_names_each_symbol_once() {
+    let mut renamed = symbol("f5");
+    renamed.renames =
+        Some(Box::new(bald_pe_write_types::ExportRenames { export_as: Some("x4".into()), ..Default::default() }));
+    let archive = lld_link_import_library(IMAGE_FILE_MACHINE_AMD64, b"t.dll", &[symbol("f5"), renamed], false).unwrap();
+    let index = first_linker_member(&archive);
+    let f5: Vec<&(u32, String)> = index.iter().filter(|(_, name)| name.ends_with("f5")).collect();
+    assert_eq!(f5.len(), 2, "each of `f5` and `__imp_f5` once: {index:?}");
+    assert_eq!(f5[0].0, f5[1].0, "both for the first member: {index:?}");
+}
