@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};
 
-const TARGETS: &str = "[ arm64-macos, x86_64-macos, arm64-ios, arm64-tvos, arm64-watchos ]";
+const TARGETS: &str = "[ arm64-macos, x86_64-macos, arm64-ios, arm64-ios-simulator, arm64-tvos, arm64-watchos ]";
 
 /// A libSystem stub exporting `_puts` for every target the tests use.
 fn system_stub(t: &Md) -> PathBuf {
@@ -64,8 +64,13 @@ const POINTERS: &str = "\t.globl _main\n_main:\n\tbl _puts\n\tret\n\
 /// `shouldEmitChainedFixups` table has iOS 13.4, tvOS 14.0, watchOS 7.0.
 /// Both write LC_DYLD_CHAINED_FIXUPS for an arm64 iOS 14.0, tvOS 14.0 or
 /// watchOS 7.0 executable; bald writes LC_DYLD_INFO_ONLY (rebase/bind
-/// opcodes) until iOS/tvOS 15 and watchOS 8. Repro: link `POINTERS` with
-/// `-arch arm64 -platform_version ios 14.0 14.0`. Offending code:
+/// opcodes) until iOS/tvOS 15 and watchOS 8. In the other direction, an
+/// iOS-simulator 15.x dylib or bundle gets chained fixups from bald while
+/// both references write classic opcodes (ld64: "Disable for
+/// simulator-related code for 2021" for dylibs/bundles below 2022Fall;
+/// ld64.lld: iOS simulator from 16.0). Repro: link `POINTERS` with
+/// `-arch arm64 -platform_version ios 14.0 14.0`, and with `-dylib
+/// -platform_version ios-simulator 15.0 15.0`. Offending code:
 /// `crates/bald-macho-core/src/lib.rs` `chained_fixups_by_default`
 /// (device thresholds 15/15/8, ld64's pre-backdeploy 2021Fall set).
 #[test]
@@ -90,6 +95,13 @@ fn chained_fixups_default_follows_backdeployed_device_minimums() {
         if !load_commands(&out).contains("LC_DYLD_CHAINED_FIXUPS") {
             failures.push(format!("{platform} {version}: no LC_DYLD_CHAINED_FIXUPS"));
         }
+    }
+    let object = assemble(&t, "arm64-apple-ios15-simulator", "sim.s", POINTERS);
+    let out = t.path("sim.dylib");
+    let args = ["-arch", "arm64", "-dylib", "-platform_version", "ios-simulator", "15.0", "15.0"];
+    assert_success(&bald(&args, &[&object, &stub], &out), "bald");
+    if load_commands(&out).contains("LC_DYLD_CHAINED_FIXUPS") {
+        failures.push("ios-simulator 15.0 dylib: LC_DYLD_CHAINED_FIXUPS".to_string());
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
@@ -379,4 +391,42 @@ fn sdk_version_is_refused_for_zippered_output() {
     ];
     let result = bald(&args, &[&object], &out);
     assert!(!result.status.success(), "-sdk_version was accepted for a zippered dylib:\n{}", load_commands(&out));
+}
+
+/// Severity: wrong-output (low; an extra load command). Input: any.
+///
+/// ld64 writes LC_SOURCE_VERSION only when `fSourceVersionLoadCommand` is
+/// set: never with `-no_source_version`, and by default only for
+/// deployment targets of `version2012` (macOS 10.8, iOS 6) or later
+/// (`Options::reconfigureDefaults`). ld64.lld 23 never writes it. bald
+/// writes it unconditionally and lists `-no_source_version` among the
+/// options it ignores, so both `-no_source_version` and an x86_64 macOS
+/// 10.7 target still get LC_SOURCE_VERSION. Repro: `_main: ret` with
+/// `-no_source_version`, or `-arch x86_64 -platform_version macos 10.7
+/// 10.7`. Offending code: `crates/bald-args-macho/src/obsolete.rs`
+/// (`-no_source_version` ignored) and the unconditional LC_SOURCE_VERSION
+/// in `crates/bald-macho-commands/src/lib.rs`.
+#[test]
+fn source_version_command_follows_ld64_rules() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = Md::new();
+    let stub = system_stub(&t);
+    let mut present = Vec::new();
+    for (arch, triple, version, extra) in [
+        ("arm64", "arm64-apple-macos13", "13", Some("-no_source_version")),
+        ("x86_64", "x86_64-apple-macos10.7", "10.7", None),
+    ] {
+        let object = assemble(&t, triple, &format!("{arch}.s"), "\t.globl _main\n_main:\n\tret\n");
+        let out = t.path(&format!("{arch}.out"));
+        let mut args = vec!["-arch", arch, "-platform_version", "macos", version, version];
+        args.extend(extra);
+        assert_success(&bald(&args, &[&object, &stub], &out), "bald");
+        if load_commands(&out).contains("LC_SOURCE_VERSION") {
+            present.push(format!("{arch} macOS {version} {extra:?}"));
+        }
+    }
+    assert!(present.is_empty(), "LC_SOURCE_VERSION written where ld64 omits it: {present:?}");
 }
