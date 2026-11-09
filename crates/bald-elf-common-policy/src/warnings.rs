@@ -18,51 +18,53 @@ pub fn warn_common(
     if !resolution.has_common || (lld && !requested) {
         return;
     }
-    let mut commons: Vec<GlobalId> = files
-        .par_iter()
-        .enumerate()
-        .flat_map_iter(|(file, object)| {
-            let globals = &resolution.file_globals[file];
-            object.symbols[object.first_global.min(object.symbols.len())..]
-                .iter()
-                .zip(globals.iter())
-                .filter(|(symbol, _)| symbol.is_common())
-                .map(|(_, &global)| global)
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    commons.par_sort_unstable();
-    let weak_definitions: rustc_hash::FxHashSet<GlobalId> = if lld {
-        files
-            .iter()
+    let mut messages = Vec::new();
+    if requested {
+        let mut commons: Vec<GlobalId> = files
+            .par_iter()
             .enumerate()
-            .flat_map(|(file, object)| {
+            .flat_map_iter(|(file, object)| {
+                let globals = &resolution.file_globals[file];
                 object.symbols[object.first_global.min(object.symbols.len())..]
                     .iter()
-                    .zip(resolution.file_globals[file].iter())
-                    .filter(|(symbol, _)| {
-                        !symbol.is_undef() && !symbol.is_common() && symbol.binding() == bald_elf_types::STB_WEAK
-                    })
-                    .map(|(_, &id)| id)
+                    .zip(globals.iter())
+                    .filter(|(symbol, _)| symbol.is_common())
+                    .map(|(_, &global)| global)
+                    .collect::<Vec<_>>()
             })
-            .collect()
-    } else {
-        rustc_hash::FxHashSet::default()
-    };
-    let mut messages = Vec::new();
-    for run in commons.chunk_by(|a, b| a == b) {
-        let global = &resolution.globals[run[0].index()];
-        let name = diagnostics.symbol(global.name);
-        let dynamic =
-            (!lld).then(|| dsos.iter().find_map(|dso| dso.definition(global.name).map(|sym| (*sym, dso)))).flatten();
-        if requested
-            && (matches!(global.def, Definition::Section(_) | Definition::Dynamic { .. })
+            .collect();
+        commons.par_sort_unstable();
+        let weak_definitions: rustc_hash::FxHashSet<GlobalId> = if lld {
+            files
+                .iter()
+                .enumerate()
+                .flat_map(|(file, object)| {
+                    object.symbols[object.first_global.min(object.symbols.len())..]
+                        .iter()
+                        .zip(resolution.file_globals[file].iter())
+                        .filter(|(symbol, _)| {
+                            !symbol.is_undef() && !symbol.is_common() && symbol.binding() == bald_elf_types::STB_WEAK
+                        })
+                        .map(|(_, &id)| id)
+                })
+                .collect()
+        } else {
+            rustc_hash::FxHashSet::default()
+        };
+        for run in commons.chunk_by(|a, b| a == b) {
+            let global = &resolution.globals[run[0].index()];
+            let name = diagnostics.symbol(global.name);
+            let dynamic = (!lld)
+                .then(|| dsos.iter().find_map(|dso| dso.definition(global.name).map(|sym| (*sym, dso))))
+                .flatten();
+            if matches!(global.def, Definition::Section(_) | Definition::Dynamic { .. })
                 || dynamic.is_some()
-                || weak_definitions.contains(&run[0]))
-        {
-            messages.push(format!("common of `{name}' overridden by definition"));
-        } else if requested && run.len() > 1 {
-            messages.push(format!("multiple common of `{name}'"));
+                || weak_definitions.contains(&run[0])
+            {
+                messages.push(format!("common of `{name}' overridden by definition"));
+            } else if run.len() > 1 {
+                messages.push(format!("multiple common of `{name}'"));
+            }
         }
     }
     if !lld {
