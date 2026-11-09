@@ -1,5 +1,4 @@
-//! INSERT scripts change the builtin geometry, then replay until addresses,
-//! physical ranges and the program-header reservation agree.
+//! Replay INSERT geometry until addresses, physical ranges and the header reservation agree.
 use crate::{AddressInputs, AssignedAddresses};
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;

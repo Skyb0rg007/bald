@@ -120,7 +120,7 @@ fn restore(bytes: &[u8], i: &mut BuiltinLayout<'_, '_>) -> Option<()> {
     Some(())
 }
 pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> anyhow::Result<()> {
-    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v13"));
+    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v14"));
     if let Some((session, key)) = session.zip(key)
         && let Some(bytes) = session.probe_plan("layout", key)
         && restore(&bytes, &mut input).is_some()
@@ -235,10 +235,6 @@ pub fn positional_snapshot(
         (execute_only, lld, control.xosegment),
         (false, gnu_insert, true, base),
     );
-    let apart = magic == bald_args_elf::Magic::Normal
-        && !headerless
-        && control.headers_off_code(arch)
-        && headers_apart(&segments, outsecs, order, (section_start, control, rosegment, true), base, page);
     let relro_enabled = relro && (dynamic || !headerless);
     let ordinary_relro = relro_enabled
         && order.iter().any(|id| {
@@ -247,6 +243,24 @@ pub fn positional_snapshot(
                 && section.size != 0
                 && bald_layout_builtin_segments::in_relro_for(section, now, control.ld_lld)
         });
+    let header_size_hint = if section_start.is_empty() {
+        0
+    } else {
+        let loads = bald_layout_segments::mapped_load_count(&segments, outsecs, order, true);
+        let count = loads as u64 + extra_phdrs - u64::from(relro_phdr) + u64::from(ordinary_relro);
+        (ehdr_size(arch) + count * phdr_size(arch)).max(minimum_headers)
+    };
+    let apart = magic == bald_args_elf::Magic::Normal
+        && !headerless
+        && control.headers_off_code(arch)
+        && headers_apart(
+            &segments,
+            outsecs,
+            order,
+            (section_start, control, rosegment, true),
+            base,
+            (page, header_size_hint),
+        );
     let loads = if !lld {
         bald_layout_segments::mapped_load_count(
             &segments,
@@ -362,6 +376,6 @@ mod cache_version_tests {
             relro_start: &mut None,
             relro_end: &mut 0,
         };
-        assert_ne!(proof(&input, b"elf-builtin-addresses-v7"), proof(&input, b"elf-builtin-addresses-v13"));
+        assert_ne!(proof(&input, b"elf-builtin-addresses-v7"), proof(&input, b"elf-builtin-addresses-v14"));
     }
 }

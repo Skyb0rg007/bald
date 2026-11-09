@@ -726,7 +726,7 @@ pub fn headers_apart(
     order: &[OutputSectionId],
     (section_start, control, rosegment, scriptless): (&[(String, u64)], &LayoutControl, bool, bool),
     base: u64,
-    page: u64,
+    (page, header_size): (u64, u64),
 ) -> bool {
     let requested = user_placement::segment_addresses(
         control,
@@ -777,8 +777,10 @@ pub fn headers_apart(
     {
         return true;
     }
-    if (detached.iter().zip(&placed)).any(|(&d, at)| d && at.is_some_and(|at| at < base)) {
-        return !control.ld_lld;
+    if let Some(index) = (detached.iter().zip(&placed)).position(|(&d, at)| d && at.is_some_and(|at| at < base)) {
+        return !control.ld_lld
+            && segments[index].flags & PF_X != 0
+            && placed[index].unwrap() & (page - 1) < header_size;
     }
     let Some((addr, index)) = user_placement::named_low_segment(&placed, &detached, base)
         .or_else(|| Some((placed.first().copied().flatten()?, 0)))
