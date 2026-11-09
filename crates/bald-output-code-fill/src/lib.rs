@@ -415,6 +415,7 @@ struct FileFill {
     found: Vec<(OutputSectionId, u64, u64)>,
     gaps: Vec<(OutputSectionId, u64, u64)>,
     extents: Vec<(OutputSectionId, u64, u64, bool)>,
+    index: Option<Box<rustc_hash::FxHashMap<OutputSectionId, usize>>>,
 }
 
 impl FileFill {
@@ -422,8 +423,13 @@ impl FileFill {
         if keep {
             self.found.push((section, offset, size));
         }
-        // A file contributes to very few executable output sections.
-        match self.extents.iter_mut().find(|extent| extent.0 == section) {
+        // Ordinary files contribute to few outputs. Index only the large
+        // --unique case, preserving the allocation-free small-file walk.
+        let position = match &self.index {
+            Some(index) => index.get(&section).copied(),
+            None => self.extents.iter().position(|extent| extent.0 == section),
+        };
+        match position.map(|index| &mut self.extents[index]) {
             Some((_, _, at, jumbled)) => {
                 if offset < *at {
                     *jumbled = true;
@@ -432,7 +438,16 @@ impl FileFill {
                 }
                 *at = (*at).max(offset + size);
             }
-            None => self.extents.push((section, offset, offset + size, false)),
+            None => {
+                let position = self.extents.len();
+                self.extents.push((section, offset, offset + size, false));
+                if let Some(index) = &mut self.index {
+                    index.insert(section, position);
+                } else if self.extents.len() == 8 {
+                    self.index =
+                        Some(Box::new(self.extents.iter().enumerate().map(|(i, extent)| (extent.0, i)).collect()));
+                }
+            }
         }
     }
 }

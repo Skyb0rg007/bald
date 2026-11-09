@@ -237,6 +237,7 @@ pub fn run<'link>(
                 (file_indices, dso_indices, None),
                 (resolve.symbols.ld_lld, resolve.shared),
                 gc.version_script,
+                diag,
             )?;
         }
         bald_resolve_dso_types::apply_common_provides(&mut result, &script_symbols, resolve.symbols.ld_lld);

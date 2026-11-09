@@ -69,6 +69,7 @@ pub fn finish(
     positions: (&[usize], &[usize], Option<&[u32]>),
     (lld, shared): (bool, bool),
     version_script: Option<&bald_version_script::VersionScript>,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> anyhow::Result<()> {
     if resolution.has_common {
         bald_resolve_dso_commons::bind(
@@ -86,7 +87,7 @@ pub fn finish(
     if lld {
         return Ok(());
     }
-    apply(resolution, files, discarded, libraries, positions, shared)?;
+    apply(resolution, files, discarded, libraries, positions, shared, diagnostics)?;
     if !shared && let Some(script) = version_script {
         versions::filter(resolution, files, libraries, positions, script);
     }
@@ -103,14 +104,23 @@ fn apply(
     (dsos, needed): (&[SharedObject<'_>], &[SharedObject<'_>]),
     (file_positions, dso_positions, arrivals): (&[usize], &[usize], Option<&[u32]>),
     shared: bool,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> anyhow::Result<()> {
     let libraries: Vec<_> = dsos.iter().chain(needed).collect();
-    // Shared output exports all its definitions; only TLS collisions
-    // between native or shared definitions need this policy pass there.
+    // Ordinary objects precede their libraries. Only a library read before
+    // a regular definition can produce GNU's type-change warning.
     let native_tls =
         shared && resolution.globals.iter().any(|global| global.tls & bald_resolve_types::TLS_REFERENCE != 0);
     if shared && !native_tls && !libraries.iter().any(|library| library.has_tls_definitions) {
-        return Ok(());
+        let last_regular = file_positions.iter().copied().max().unwrap_or(0);
+        let earlier_library = dsos.iter().enumerate().any(|(index, library)| {
+            !library.as_needed
+                && position(dso_positions.get(index).copied().unwrap_or(usize::MAX), arrivals)
+                    < position(last_regular, arrivals)
+        });
+        if diagnostics.silenced() || !earlier_library {
+            return Ok(());
+        }
     }
     // Only actual default-version definitions need the extra single-@ key.
     // Ordinary objects skip both the name scan and auxiliary allocation.
@@ -128,22 +138,18 @@ fn apply(
             }
         }
     }
-    let (mut cache, regular) = if shared {
-        (Vec::new(), false)
-    } else {
-        lookups::collect(
-            dsos,
-            needed,
-            |name| resolution.lookup_idx(name),
-            |id| {
-                matches!(
-                    resolution.globals[id.index()].def,
-                    Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
-                )
-            },
-            versioned.then_some(&default_names),
-        )
-    };
+    let (mut cache, regular) = lookups::collect(
+        dsos,
+        needed,
+        |name| resolution.lookup_idx(name),
+        |id| {
+            matches!(
+                resolution.globals[id.index()].def,
+                Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
+            )
+        },
+        versioned.then_some(&default_names),
+    );
     // Most DSO-heavy links only import these names. The lookup already proves
     // there is no regular definition/history to replay, and a single library
     // cannot have the cross-library TLS conflict checked below.
@@ -159,13 +165,7 @@ fn apply(
         for (ordinal, (&name, symbol)) in library.defs.iter().enumerate() {
             let tls_collision = symbol.sym_type == STT_TLS
                 && libraries.iter().any(|other| other.definition(name).is_some_and(|other| other.sym_type != STT_TLS));
-            let global = if shared {
-                (tls_collision || native_tls || symbol.sym_type == STT_TLS)
-                    .then(|| resolution.lookup_idx(name))
-                    .flatten()
-            } else {
-                cache[offset + ordinal]
-            };
+            let global = cache[offset + ordinal];
             let native_tls_collision = global.is_some_and(|id| {
                 let global = &resolution.globals[id.index()];
                 matches!(global.def, Definition::Section(_))
@@ -404,6 +404,15 @@ fn apply(
                             } else {
                                 mismatch(candidate.name, &libraries[provider].name, files[file].name)
                             });
+                        }
+                        if conflict(kind, symbol.sym_type) && !libraries[provider].as_needed {
+                            diagnostics.warn(format_args!(
+                                "type of symbol `{}' changed from {} to {} in {}",
+                                String::from_utf8_lossy(candidate.name),
+                                symbol.sym_type,
+                                kind,
+                                files[file].name
+                            ));
                         }
                         if rank == RANK_COMMON && visibility == 0 && libraries[provider].displaces_common(symbol) {
                             continue;

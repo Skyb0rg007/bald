@@ -25,7 +25,7 @@ pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: Globa
     }
     gidx
 }
-/// LLD redirects a shared spelling through the matching declared output version.
+/// A declared output version alone does not bind an unloaded provider's reference.
 pub fn lookup_export(
     resolution: &Resolution<'_>,
     name: &[u8],
@@ -43,8 +43,7 @@ pub fn lookup_export(
         let global = &resolution.globals[id.index()];
         let matches = match super::split_symver(global.name).1 {
             Some((bound, true)) => bound == version,
-            None => matches!(script.classify(base), Some(bald_version_script::ExportVersion::Node(node))
-                if script.nodes[node].name().is_some_and(|bound| bound == version)),
+            None => false,
             Some((_, false)) => false,
         };
         matches.then_some(id)
