@@ -196,3 +196,155 @@ fn ppc64_elfv1_partial_link_adds_no_synthetic_dot_symbols() {
         assert!(names.iter().any(|name| name == "f"), "{linker}: {names:?}");
     }
 }
+
+/// Severity: accepts-invalid (low).
+///
+/// Reference: LLD 23 (`LinkerDriver::inferMachineType`) cannot pick a
+/// target when the only inputs are `-b binary` blobs and no `-m` is given,
+/// and fails "target emulation unknown: -m or at least one .o file
+/// required", for `-r` and final links alike. (GNU ld uses its default
+/// emulation and links, which bald's GNU personality matches.)
+///
+/// Repro: `head -c 5 /dev/urandom > blob.bin; ld.lld -r -b binary blob.bin
+/// -o r.o` → LLD 23 exit 1; bald as `ld.lld` writes an x86-64 `r.o` and
+/// exits 0 (also without `-r`, and with `-shared`).
+///
+/// Offender: the ld.lld machine inference falls back to the host machine
+/// for the object `bald-input-binary-object` `binary_object` synthesizes.
+#[test]
+fn lld_binary_only_partial_link_without_emulation_is_refused() {
+    let case = Case::new();
+    std::fs::write(case.dir.join("blob.bin"), b"\x01\x02\x03\x04\x05").unwrap();
+    for args in [&["-r", "-b", "binary", "blob.bin", "-o", "r.o"][..], &["-b", "binary", "blob.bin", "-o", "x"]] {
+        let out = Command::new(case.dir.join("ld.lld"))
+            .arg("--no-fork")
+            .args(args)
+            .current_dir(&case.dir)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "ld.lld {args:?}: {stderr}");
+        assert!(stderr.contains("target emulation unknown"), "ld.lld {args:?}: {stderr}");
+    }
+    // With an emulation the same partial link is fine.
+    case.link("ld.lld", &["-m", "elf_x86_64", "-r", "-b", "binary", "blob.bin", "-o", "r.o"]);
+}
+
+fn uleb(mut value: u64, out: &mut Vec<u8>) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn sleb(mut value: i64, out: &mut Vec<u8>) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if (value == 0 && byte & 0x40 == 0) || (value == -1 && byte & 0x40 != 0) {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+/// Rewrite every `SHT_RELA` table of the ELF64 little-endian object at
+/// `path` as an `SHT_CREL` table (LLVM's encoding, shift 0, explicit addends)
+/// in place.
+fn rela_to_crel(path: &std::path::Path) {
+    const SHT_RELA: u32 = 4;
+    const SHT_CREL: u32 = 0x4000_0014;
+    let mut data = std::fs::read(path).unwrap();
+    let u16_at = |d: &[u8], at: usize| u16::from_le_bytes(d[at..at + 2].try_into().unwrap());
+    let u32_at = |d: &[u8], at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap());
+    let u64_at = |d: &[u8], at: usize| u64::from_le_bytes(d[at..at + 8].try_into().unwrap());
+    let shoff = u64_at(&data, 0x28) as usize;
+    let shnum = usize::from(u16_at(&data, 0x3c));
+    for index in 0..shnum {
+        let header = shoff + index * 64;
+        if u32_at(&data, header + 4) != SHT_RELA {
+            continue;
+        }
+        let (offset, size) = (u64_at(&data, header + 24) as usize, u64_at(&data, header + 32) as usize);
+        let count = size / 24;
+        let mut encoded = Vec::new();
+        uleb((count as u64) << 3 | 4, &mut encoded);
+        let (mut at, mut symbol, mut kind, mut addend) = (0u64, 0u64, 0u64, 0i64);
+        for entry in 0..count {
+            let base = offset + entry * 24;
+            let r_offset = u64_at(&data, base);
+            let info = u64_at(&data, base + 8);
+            let r_addend = u64_at(&data, base + 16) as i64;
+            let (sym, ty) = (info >> 32, info & 0xffff_ffff);
+            let delta = r_offset - at;
+            at = r_offset;
+            let flags = u8::from(sym != symbol) | (u8::from(ty != kind) << 1) | (u8::from(r_addend != addend) << 2);
+            let first = ((delta << 3) as u8) | flags;
+            if delta < 0x10 {
+                encoded.push(first);
+            } else {
+                encoded.push(first | 0x80);
+                uleb(delta >> 4, &mut encoded);
+            }
+            if flags & 1 != 0 {
+                sleb(sym as i64 - symbol as i64, &mut encoded);
+                symbol = sym;
+            }
+            if flags & 2 != 0 {
+                sleb(ty as i64 - kind as i64, &mut encoded);
+                kind = ty;
+            }
+            if flags & 4 != 0 {
+                sleb(r_addend.wrapping_sub(addend), &mut encoded);
+                addend = r_addend;
+            }
+        }
+        assert!(encoded.len() <= size);
+        data[offset..offset + encoded.len()].copy_from_slice(&encoded);
+        data[header + 4..header + 8].copy_from_slice(&SHT_CREL.to_le_bytes());
+        data[header + 32..header + 40].copy_from_slice(&(encoded.len() as u64).to_le_bytes());
+        data[header + 48..header + 56].copy_from_slice(&1u64.to_le_bytes());
+        data[header + 56..header + 64].copy_from_slice(&1u64.to_le_bytes());
+    }
+    std::fs::write(path, data).unwrap();
+}
+
+/// Severity: wrong-output (low; the partial object loses the compact
+/// relocation encoding its inputs used).
+///
+/// Reference: LLD 23 copies the relocations of a `-r` link in the
+/// encoding of the input relocation section: CREL inputs (`.crel.text`,
+/// `SHT_CREL`) give `.crel.*` output tables (an output section whose
+/// relocations all come from RELA inputs keeps `.rela.*`). bald as ld.lld
+/// decodes the CREL tables and writes every output table as `SHT_RELA`.
+///
+/// Repro: assemble `.text\n.globl _start\n_start: call f\n call g\n.data\n
+/// .quad _start` with llvm-mc, rewrite its `.rela.*` sections as `SHT_CREL`
+/// (LLVM's encoding), then `ld.lld -r c.o -o r.o` → LLD 23: `.crel.text`
+/// and `.crel.data` (type 0x40000014), no `SHT_RELA`; bald: `.rela.text` and
+/// `.rela.data`.
+///
+/// Offender: `bald-output-rel` writes every planned relocation table as
+/// RELA (or REL) regardless of the input relocation encoding.
+#[test]
+fn lld_partial_link_keeps_crel_relocation_tables() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skip: llvm-mc or llvm-readelf unavailable");
+        return;
+    }
+    let case = Case::new();
+    case.assemble("x86_64", "c", ".text\n.globl _start\n_start: call f\n call g\n.data\n.quad _start\n");
+    rela_to_crel(&case.dir.join("c.o"));
+    case.link("ld.lld", &["-r", "c.o", "-o", "r.o"]);
+    let out = Command::new("readelf").args(["-SW", "r.o"]).current_dir(&case.dir).output().unwrap();
+    let headers = String::from_utf8(out.stdout).unwrap();
+    assert!(!headers.contains(" RELA "), "{headers}");
+    assert!(headers.contains(".crel.text"), "{headers}");
+}
