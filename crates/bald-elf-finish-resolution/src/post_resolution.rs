@@ -319,17 +319,26 @@ pub fn align_icf_members<'link>(files: &mut [FileRef<'link>], folds: &[SectionFo
     if !enabled {
         return;
     }
+    // Every fold reads two cold section headers, and few are stricter than
+    // the member kept: find those in parallel (Chrome release: 10 ms serial).
+    let stricter: Vec<_> = {
+        use rayon::prelude::*;
+        let files: &[FileRef<'link>] = files;
+        folds
+            .par_iter()
+            .filter_map(|fold| {
+                let (removed, kept) = (fold.removed(), fold.representative());
+                let align = files[removed.file().index()].sections[removed.section().index()].sh_addralign;
+                let section = &files[kept.file().index()].sections[kept.section().index()];
+                (align > section.sh_addralign).then_some((kept, align))
+            })
+            .collect()
+    };
     let mut changes = rustc_hash::FxHashMap::default();
-    for fold in folds {
-        let removed = fold.removed();
-        let kept = fold.representative();
-        let align = files[removed.file().index()].sections[removed.section().index()].sh_addralign;
-        let section = &files[kept.file().index()].sections[kept.section().index()];
-        if align > section.sh_addralign {
-            let headers =
-                changes.entry(kept.file().index()).or_insert_with(|| files[kept.file().index()].sections.to_vec());
-            headers[kept.section().index()].sh_addralign = headers[kept.section().index()].sh_addralign.max(align);
-        }
+    for (kept, align) in stricter {
+        let headers =
+            changes.entry(kept.file().index()).or_insert_with(|| files[kept.file().index()].sections.to_vec());
+        headers[kept.section().index()].sh_addralign = headers[kept.section().index()].sh_addralign.max(align);
     }
     for (index, headers) in changes {
         let file = files[index];
