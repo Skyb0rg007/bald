@@ -510,3 +510,41 @@ fn a34_lldlinkopts_16_arm64_delay_helper_has_no_pdata() {
     let image = link(&t, "d.exe", &[&object, &lib], &["/delayload:k.dll"]);
     assert!(!pe_has_section(&image, b".pdata"), "no unwind record for the ARM64 tail-merge helper");
 }
+
+/// Severity: wrong-output (identical data not folded). LLD's
+/// `ICF::isEligible` folds code, `.pdata`/`.xdata` and vtables, and then
+/// "anything else not in an address-significance table" (`!keepUnique`):
+/// read-only COMDAT data that no `.llvm_addrsig` entry names is folded under
+/// `/OPT:ICF` (the default with `/OPT:REF`). Repro: two `.rdata` COMDATs
+/// `ca`/`cb` with equal contents, an empty `.addrsig`, code taking both
+/// addresses; `lld-link a.obj` -> LLD 23 folds them (`.rdata` 0x10, both
+/// `lea`s reach 0x140002000); bald keeps both (0x20). Offender:
+/// crates/bald-pe-icf-candidates/src/lib.rs `eligible` (read-only data
+/// other than unwind info and vtables is never a candidate).
+#[test]
+fn a34_lldlinkopts_17_icf_folds_read_only_data_without_address_significance() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = x64(
+        &t,
+        "icf",
+        r#"	.addrsig
+	.text
+	.globl mainCRTStartup
+mainCRTStartup:
+	leaq ca(%rip), %rax
+	leaq cb(%rip), %rcx
+	ret
+	.section .rdata,"dr",one_only,ca
+	.globl ca
+ca: .long 1, 2, 3, 4
+	.section .rdata,"dr",one_only,cb
+	.globl cb
+cb: .long 1, 2, 3, 4
+"#,
+    );
+    let image = link(&t, "i.exe", &[&object], &[]);
+    assert_eq!(section_extent(&image, b".rdata").1, 0x10, "ca and cb fold into one copy");
+}
