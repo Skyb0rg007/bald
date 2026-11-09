@@ -284,7 +284,7 @@ impl PreLayout<'_> {
 
     pub fn merge_prescan(&self) -> Option<&Prescanned<'_>> {
         match self {
-            Self::Pre(pre) => Some(&pre.merge),
+            Self::Pre(pre) => pre.merge.as_ref(),
             Self::Core(_) => None,
         }
     }
@@ -293,7 +293,7 @@ impl PreLayout<'_> {
     pub fn merged_bytes(&self) -> u64 {
         match self {
             Self::Core(core) => core.prescanned.as_ref().map_or(0, PreDedup::merged_bytes),
-            Self::Pre(pre) => pre.merge.dedup.merged_bytes(),
+            Self::Pre(pre) => pre.merge.as_ref().map_or(0, |merge| merge.dedup.merged_bytes()),
         }
     }
 }
@@ -302,7 +302,9 @@ impl PreLayout<'_> {
 /// after GC or ICF.
 pub struct PreLayoutPrescan<'link> {
     pub class: PreClass<'link>,
-    pub merge: Prescanned<'link>,
+    /// Merge strings scanned before GC, for ICF; binning scans the
+    /// surviving sections itself otherwise.
+    pub merge: Option<Prescanned<'link>>,
 }
 
 const _: () = assert!(std::mem::size_of::<PreLayout<'static>>() <= 16);

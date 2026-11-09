@@ -73,11 +73,14 @@ impl MergeNameId {
 const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<MergeNameId>()];
 
 /// Preserve file/section order in both ordinary and pipelined prescans.
-fn collect_merge_inputs(pre: &PreClass) -> Vec<InputSectionId> {
+/// `discarded`, when given, drops the merge sections GC swept since the
+/// classification.
+fn collect_merge_inputs(pre: &PreClass, discarded: Option<&[Option<Vec<bool>>]>) -> Vec<InputSectionId> {
     let mut merge_inputs: Vec<InputSectionId> = Vec::new();
     for (fi, pfile) in pre.per_file.iter().enumerate() {
+        let mask = discarded.and_then(|discarded| discarded[fi].as_deref());
         for (shndx, class) in pfile.active.iter() {
-            if matches!(class, PreSec::Merge) {
+            if matches!(class, PreSec::Merge) && !mask.is_some_and(|mask| mask[shndx]) {
                 merge_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
             }
         }
@@ -95,7 +98,16 @@ pub fn prescan_merge<'link>(
     files: &[FileRef<'link>],
     pre: &PreClass,
 ) -> Result<Prescanned<'link>> {
-    let merge_inputs = collect_merge_inputs(pre);
+    prescan_merge_inputs(storage, cache_session, files, pre, collect_merge_inputs(pre, None))
+}
+
+fn prescan_merge_inputs<'link>(
+    storage: &'link LinkStorage,
+    cache_session: CacheRecorder<'link>,
+    files: &[FileRef<'link>],
+    pre: &PreClass,
+    merge_inputs: Vec<InputSectionId>,
+) -> Result<Prescanned<'link>> {
     let scanned = scan_merge_sections_dispatch(storage, cache_session.read(), files, &merge_inputs)?;
     let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned, pre.naming)?;
     Ok(Prescanned { merge_inputs, dedup })
@@ -111,7 +123,18 @@ pub fn prescan_merge_pipelined<'link>(
     loaded_indices: &[usize],
     pipeline: &MergePipeline<'link>,
 ) -> Result<Prescanned<'link>> {
-    let merge_inputs = collect_merge_inputs(pre);
+    let merge_inputs = collect_merge_inputs(pre, None);
+    prescan_merge_pipelined_inputs(storage, cache_session, files, pre, (loaded_indices, pipeline), merge_inputs)
+}
+
+fn prescan_merge_pipelined_inputs<'link>(
+    storage: &'link LinkStorage,
+    cache_session: CacheRecorder<'link>,
+    files: &[FileRef<'link>],
+    pre: &PreClass,
+    (loaded_indices, pipeline): (&[usize], &MergePipeline<'link>),
+    merge_inputs: Vec<InputSectionId>,
+) -> Result<Prescanned<'link>> {
     let scanned = scan_merge_sections_dispatch_pipelined(
         storage,
         cache_session.read(),
@@ -132,12 +155,12 @@ pub fn prescan_merge_with<'link>(
     files: &[FileRef<'link>],
     pre: &PreClass,
     pipeline: Option<(&[usize], &MergePipeline<'link>)>,
+    discarded: &[Option<Vec<bool>>],
 ) -> Result<Prescanned<'link>> {
+    let merge_inputs = collect_merge_inputs(pre, Some(discarded));
     match pipeline {
-        Some((loaded_indices, pipeline)) => {
-            prescan_merge_pipelined(storage, cache_session, files, pre, loaded_indices, pipeline)
-        }
-        None => prescan_merge(storage, cache_session, files, pre),
+        Some(pipeline) => prescan_merge_pipelined_inputs(storage, cache_session, files, pre, pipeline, merge_inputs),
+        None => prescan_merge_inputs(storage, cache_session, files, pre, merge_inputs),
     }
 }
 

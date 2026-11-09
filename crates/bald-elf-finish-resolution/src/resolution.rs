@@ -328,12 +328,17 @@ pub fn run<'link>(
             let storage = input_context.storage();
             let cache = input_context.cache_recorder();
             if pre_layout.prescan_merges {
-                let merge = match merge_pipeline {
-                    Some((loaded_indices, pipeline)) => {
-                        prescan_merge_pipelined(storage, cache, files, &pre, loaded_indices, pipeline)?
-                    }
-                    _ => bald_layout_bin_merge_dedup::prescan_merge(storage, cache, files, &pre)?,
-                };
+                // Only ICF reads merge strings before GC settles which
+                // merge sections live; otherwise binning scans the survivors.
+                let merge = pre_layout
+                    .icf
+                    .then(|| match merge_pipeline {
+                        Some((loaded_indices, pipeline)) => {
+                            prescan_merge_pipelined(storage, cache, files, &pre, loaded_indices, pipeline)
+                        }
+                        _ => bald_layout_bin_merge_dedup::prescan_merge(storage, cache, files, &pre),
+                    })
+                    .transpose()?;
                 Ok(Some(PreLayout::Pre(Box::new(PreLayoutPrescan { class: pre, merge }))))
             } else {
                 let merge =
