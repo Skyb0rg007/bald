@@ -23,3 +23,47 @@ Verification: every test fails on `0d6ae9922b` main for the stated reason
 (run through `/home/user/bald`'s `cargo test -p bald --test audit34_riscv`);
 the expected behaviour was checked against GNU ld 2.44 and LLD 23.1.1 with
 the same llvm-mc objects.
+
+Not filed (deliberate, documented, already filed, or reference bugs):
+
+- GNU mode relaxes TLS descriptors to IE/LE in executables, as LLD 23 does;
+  GNU ld 2.44 keeps descriptors (`R_RISCV_TLSDESC`, even in `-static`), which
+  glibc 2.39 cannot load ("unexpected reloc type 0x0c"). Documented.
+- GNU ld 2.44 does not know `GNU_PROPERTY_RISCV_FEATURE_1_AND` (warns and
+  concatenates the notes); bald merges it as LLD 23 and binutils 2.45 do.
+  ld.lld mode refuses `-z zicfilp=unlabeled|func-sig` outright ("not
+  implemented"), an explicit limitation; neither reference makes `lpad` PLTs.
+- Undefined `.symtab` entries drop `STO_RISCV_VARIANT_CC` (`.dynsym` keeps
+  it): same root cause as A34-PPC64-02.
+- GNU ld's `jalr ra, 0(zero)` for every call to an undefined weak function
+  (bald: only beyond `auipc` reach; same target), GNU's `-1` in
+  `.got.plt[0]`, `.plt`/`.got` `sh_entsize` 0 (all arches), the glibc
+  interpreter path instead of `/lib/ld.so.1`, a read-only static `.got`, and
+  RELRO starting on a page (all arches): layout/metadata only or documented.
+- ld.lld mode puts IRELATIVE at the end of `.rela.plt` (RELOCPACK: deliberate).
+- LLD 23 mishandles interleaved TLSDESC sequences (one in-flight state) and
+  links `%hi` of a copy-relocated symbol in a PIE; GNU ld 2.44 writes
+  `R_RISCV_RELATIVE` for a GOT slot of an absolute symbol in a PIE, makes a
+  PIE's `%pcrel_hi` of an undefined weak symbol the load base, and
+  segfaults on some refused links: reference bugs, bald is right.
+
+Clean (no divergence found): run-time behaviour under qemu (C and C++:
+exceptions, `std::thread`, `thread_local`, every `-ftls-model`, `-fno-plt`,
+medlow/medany, IFUNC with pointer equality in `-static`/non-PIE/PIE and from
+a library, copy relocations, canonical PLTs, undefined weak references,
+`dlopen` of a TLS library, clang `-mtls-dialect=desc` executables) in both
+personalities; PLT0/PLT entry bytes (rv64 and rv32, LE and BE), lazy
+`.got.plt` slots, `DT_RISCV_VARIANT_CC` (non-PIE canonical, PIE, `-shared`,
+`-z now`), JUMP_SLOT `st_value` publication, copy relocations and
+`-z nocopyreloc`; GD/IE/LE GOT contents and dynamic records (rv64, rv32,
+`-static`, `-pie`, `-shared`), TLS GOT addends; TLSDESC descriptor slots and
+IE/LE rewrites (rv64 and rv32, LLD's `lui`/`addi` threshold); PCREL_LO12
+pairing (label in another section, missing HI20, `lui` at the label,
+multiple LO12 per HI20, global labels, addends in both personalities);
+PC-relative and absolute fields against absolute, hidden, preemptible and
+undefined weak symbols in every output kind; `R_RISCV_32` in rv64 PIC,
+`R_RISCV_64` RELATIVE/symbolic, rv32 `R_RISCV_64`; GOT_HI20 local/import/
+absolute; `R_RISCV_PLT32`/`GOT32_PCREL` in ld.lld mode; `-z notext`/`-z text`;
+`__global_pointer$` (GNU script and LLD `.sdata + 0x800`) and small-data
+placement; `-z separate-code`/`max-page-size`; `-r` and `--emit-relocs`
+relocation records.
