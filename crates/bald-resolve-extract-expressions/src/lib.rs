@@ -175,7 +175,12 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
         let (_, defs) = observations(files, Some(&eager), &wanted, plan.lld);
         current.reads.retain(|read| read_enabled(read, &defs));
     }
-    loop {
+    // `active` only grows, so a pass that ends where it began has settled:
+    // reads a guard drops early in a pass and the provider loop restores
+    // are no change (comparing within the pass oscillated forever).
+    for _ in 0..=plan.reads.len() + plan.provides.len() * 2 + 2 {
+        let start = current.reads.clone();
+        let active_before = active.iter().filter(|&&on| on).count();
         let mut query;
         let reading = if current.reads.iter().any(|read| read.guard.is_some()) {
             query = current.clone();
@@ -212,13 +217,10 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
                 refs.entry(name.clone()).or_insert(position);
             }
         }
-        let before = current.reads.len();
         current.reads.retain(|read| read_enabled(read, &defs));
-        let mut changed = before != current.reads.len();
         for read in &plan.reads {
             if read_enabled(read, &defs) && !current.reads.contains(read) {
                 current.reads.push(read.clone());
-                changed = true;
             }
         }
         for step in 0..plan.provides.len() {
@@ -239,7 +241,6 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
                 for read in &provide.reads {
                     if read_enabled(read, &defs) && !current.reads.contains(read) {
                         current.reads.push(read.clone());
-                        changed = true;
                     }
                 }
             }
@@ -255,13 +256,17 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
                 defs.entry(provide.name.as_bytes().to_vec()).or_insert(provide.position);
             }
         }
-        if !changed {
+        let settled = active.iter().filter(|&&on| on).count() == active_before
+            && current.reads.len() == start.len()
+            && current.reads.iter().all(|read| start.contains(read));
+        if settled {
             for read in &mut current.reads {
                 read.guard = None;
             }
             return Ok(current);
         }
     }
+    anyhow::bail!("linker script expressions keep changing which symbols they read")
 }
 
 /// Add expression references to the same per-input queue as ordinary

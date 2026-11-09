@@ -365,6 +365,7 @@ pub fn bind_value(
     use bald_script_expr::eval::SymbolSection;
     match (inputs.stripped_reference(&section, outputs), section) {
         (Some(index), _) => {
+            dots.finals.remove(name);
             let owner = bind_dot(dots, inputs, outputs, name, Some(&bald_script_env::SectionRef::Output(index as u32)));
             // Keep the measured base while pending names await a surviving owner.
             // Otherwise GNU reads this address as a body-relative scalar in aliases.
@@ -374,8 +375,19 @@ pub fn bind_value(
                 owner
             }
         }
-        (None, SymbolSection::Dot) => bind_dot(dots, inputs, outputs, name, context),
+        (None, SymbolSection::Dot) => {
+            let owner = bind_dot(dots, inputs, outputs, name, context);
+            dots.defer = !inputs.lld;
+            if !dots.defer {
+                return owner;
+            }
+            // GNU evaluates the script with this value absolute; the owner
+            // is the symbol table's (`ldexp_finalize_syms`).
+            dots.finals.insert(name.to_vec(), owner);
+            SymbolSection::Dot
+        }
         (None, section) => {
+            dots.finals.remove(name);
             bald_script_symbol_types::offsets::capture(section, outputs, placed, inputs.relocatable && inputs.lld)
         }
     }

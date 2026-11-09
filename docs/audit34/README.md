@@ -203,3 +203,53 @@ increase 0.834612%, below 1%); the rejected 7ae run remains historical evidence.
 | **Total** | **41** | **31** | **6** | |
 
 Running total: **650 distinct bugs** across nine rounds.
+
+## Round 10 — strict correctness criteria
+
+Only bugs with real consequences were filed: (A) the program runs wrong or
+crashes, (B) the linker crashes or hangs, (C) a real consumer (loader,
+debugger, unwinder) fails on the output, (D) a valid link is refused.
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-LOADERSEM-01 | A | IFUNC's IRELATIVE dropped when the output has no PLT entries (e.g. `gcc -fno-plt`): wrong values / segfault on x86-64 and AArch64; regression from 3e375755f9. A34-CCFLAGS-01 is a second repro of the same root cause. |
+| A34-SYMRUN-04 | A | GNU-mode x86-64 gnu2 TLSDESC local-dynamic relaxes to the wrong offset: reads the wrong thread-local; regression from 3e375755f9 |
+| A34-SYMRUN-01 | A | GNU-mode PIE/static-PIE GOT slot of a `--defsym` absolute gets RELATIVE on LoongArch, ppc32/ppc64, AArch64 with RELR: reads base + value |
+| A34-FIXREGRESS7-02 | A | GNU-mode ARM `.word thumb_fn+1` gives `+2`: branching through it crashes (SIGBUS) |
+| A34-LOADERSEM-02 | A | GNU-mode AArch64 honours `-z nodynamic-undefined-weak` (GNU ignores it): LD_PRELOAD'ed weak function never binds |
+| A34-FIXREGRESS7-01 | A/C | GNU-mode x86-64 lazy TLSDESC descriptors placed inside RELRO: SIGSEGV on glibc ≤ 2.33 (shown structurally; host glibc resolves eagerly) |
+| A34-SYMRUN-03 | C | GNU-mode s390x `-z nocopyreloc` text relocation written as `R_390_64` over a 4-byte immediate: SIGILL |
+| A34-PERUN-01 | C | GNU-mode PE with sub-page section alignment: `.bss` breaks flat mapping, loader refuses the image (GNU ld and LLD also fail this command line) |
+| A34-SYMRUN-02 | D | GNU-mode AArch64 non-PIE refuses a data word naming a library's protected function |
+
+Clean under strict criteria: MACHOSEM (≈2,800 random Mach-O programs compared
+semantically with ld64.lld), PERUN otherwise (MinGW/lld-link programs under
+wine, x64 and i686), LOADERSEM otherwise (multi-DSO loader semantics),
+CCFLAGS otherwise (sanitizers, coverage, XRay, CET/BTI, split DWARF ...).
+
+Round 10 adds **9 distinct strict-criteria bugs** (8 A/C, 1 D). Running total
+across all rounds: **659 distinct bugs**.
+
+## Round 11 — strict correctness criteria
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-SCRIPTRUN-02 | A | ld.lld-mode static / static-PIE with `-z separate-code`: PT_TLS under-aligned, program segfaults (after the A34-TLSLAYOUT-03 repair) |
+| A34-SCRIPTRUN-06 | A | ld.lld-mode INSERT after `.eh_frame`: `.tbss` keeps a stale address below a moved `.tdata`, segfault |
+| A34-SCRIPTRUN-07 | A | GNU-mode INSERT: data command reading `ADDR()` of a later removed section stores a wrong value |
+| A34-RELOCRUN-05 | A | GNU-mode i386 non-PIE: data pointer to a library function differs from its PC-relative address |
+| A34-TLSRUN-01 | A | GNU-mode LoongArch `-shared -Bsymbolic-functions`: exported TLS bound locally, library reads its own copy (follows 2.42, not 2.44) |
+| A34-FIXREGRESS8-01 | A | GNU-mode default script given with `-T`: `_end` a page past `.bss`, programs walking `.bss` segfault |
+| A34-RELOCRUN-01 | B | GNU-mode static link with an undefined weak and no `.symtab` (`-s`, or large outputs) panics; regression from 3e375755f9 (fixed in 6d82d4b1cb; A34-LTORUN-01 is the same bug) |
+| A34-SCRIPTRUN-01, -03, -04, -05 | D | valid script links refused (`.rela.dyn` holding `.rela.iplt`; dropped ONLY_IF symbol; RISC-V and x86-64 PIE INSERT "do not settle") |
+| A34-RELOCRUN-02, -03, -04 | D | ppc64 `REL16DX_HA` and `D34` refused in GNU mode; ld.lld-mode LoongArch far GOT load refused (regression from the A34-LLDOPTS-09 repair) |
+| A34-LTORUN-02 | D | GNU-mode LTO partitions: untyped reference to a TLS variable refused |
+
+Clean under strict criteria: GCICFRUN (1,263 random programs, unsafe-fold and
+GC-root cases across ELF/PE/Mach-O), LTORUN otherwise (≈1,900 random mixed
+IR/native programs, cache edit sequences), TLSRUN otherwise (10 targets ×
+models × outputs, ≈840 random layouts), RELOCRUN otherwise (≈9,000 random
+relocation programs on 14 targets).
+
+Round 11 adds **15 distinct strict-criteria bugs** (6 A, 1 B, 8 D). Running
+total: **674 distinct bugs**.

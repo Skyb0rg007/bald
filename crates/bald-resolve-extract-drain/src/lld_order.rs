@@ -3,10 +3,12 @@ use crate::serial_step;
 use anyhow::Result;
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols};
 use bald_resolve_extract_queue::ReadDefinition;
+use bald_resolve_extract_queue::repeats::Repeats;
 use bald_resolve_extract_queue::{Cause, QueueEntry};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_waiting::Waiting;
 use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
+type Bindings = rustc_hash::FxHashMap<usize, Binding>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Binding {
     Unseen,
@@ -38,23 +40,38 @@ where
     let reference_order = bald_resolve_extract_queue::order::ReferenceOrder::new(read_definitions);
     // The references queued so far, by when lld takes them up (sorted once:
     // there are many), and deferred references in stable per-input queues.
-    let mut read: Vec<(usize, usize)> = (queue.iter().enumerate().skip(*head))
-        .map(|(position, entry)| {
-            // Option/glob roots were queued first, so the stable queue rank
-            // puts script reads after them at the same end-of-input frontier.
-            let referrer = if entry.late_expression {
-                end
-            } else if entry.early {
-                0
-            } else {
-                match causes.get(position) {
-                    Some(&(_, WhyReferrer::File(file))) => file.index(),
-                    _ => end,
-                }
-            };
-            (when(entry, referrer), position)
-        })
+    // Only DSO demands need binding history; ordinary archive links allocate nothing.
+    let mut regular_bindings: Bindings = read_definitions
+        .iter()
+        .filter(|event| event.reference)
+        .map(|event| (std::ptr::from_ref(event.state) as usize, Binding::Unseen))
         .collect();
+    // A repeat of a pending plain reference decides nothing (see `Repeats`),
+    // unless a report reads its cause or a DSO's reference binds its name.
+    let mut repeats = Repeats::new(chosen.lld_omit_member_causes, lazy.name_key_bound());
+    let binds = |bindings: &Bindings, name: bald_resolve_lazy_table::EntryRef<'table>| {
+        bindings.contains_key(&(std::ptr::from_ref(name.state(lazy)) as usize))
+    };
+    let mut read = Vec::with_capacity(queue.len() - *head);
+    for (position, entry) in queue.iter_mut().enumerate().skip(*head) {
+        // Option/glob roots were queued first, so the stable queue rank
+        // puts script reads after them at the same end-of-input frontier.
+        let referrer = if entry.late_expression {
+            end
+        } else if entry.early {
+            0
+        } else {
+            match causes.get(position) {
+                Some(&(_, WhyReferrer::File(file))) => file.index(),
+                _ => end,
+            }
+        };
+        let at = when(entry, referrer);
+        let name = entry.entry;
+        if !repeats.skip(entry, at, || binds(&regular_bindings, name)) {
+            read.push((at, position));
+        }
+    }
     bald_resolve_extract_waiting::initial::sort(&mut read, end.saturating_add(1));
     let mut next_read = 0;
     let mut waiting = Waiting::new(live.len());
@@ -62,12 +79,6 @@ where
     let mut now = 0;
     let mut defined = 0;
     let mut stack = Vec::new();
-    // Only DSO demands need binding history; ordinary archive links allocate nothing.
-    let mut regular_bindings: rustc_hash::FxHashMap<usize, Binding> = read_definitions
-        .iter()
-        .filter(|event| event.reference)
-        .map(|event| (std::ptr::from_ref(event.state) as usize, Binding::Unseen))
-        .collect();
     let mut eager_strong = rustc_hash::FxHashMap::<usize, usize>::default();
     if !regular_bindings.is_empty() {
         for (position, entry) in queue.iter().enumerate() {
@@ -220,7 +231,13 @@ where
                 at if at == now => stack.push(position),
                 // One to a member extracted by then settles nothing.
                 _ if live[queue[position].target()] => {}
-                at => waiting.push((at, position)),
+                // Read after `now`, so when its provider is.
+                at => {
+                    let name = queue[position].entry;
+                    if !repeats.skip(&mut queue[position], at, || binds(&regular_bindings, name)) {
+                        waiting.push((at, position));
+                    }
+                }
             }
         }
         stack[first..].reverse();

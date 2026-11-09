@@ -2,6 +2,7 @@
 //! states it is settled by.
 
 pub mod order;
+pub mod repeats;
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_providers::MemberIndex;
 use bald_resolve_lazy_table::{Definition, EntryRef, LazyTable};

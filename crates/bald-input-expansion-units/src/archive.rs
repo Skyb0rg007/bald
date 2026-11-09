@@ -176,10 +176,18 @@ pub fn expand<'link>(
         if !proven {
             anyhow::ensure!(index.validate().is_some(), "{path}: malformed GNU archive index");
         }
-        pending
-            .into_iter()
-            .map(|pending| construct(pending.member, pending.offset, pending.scan, proven))
-            .collect::<Result<_>>()?
+        if rayon::current_num_threads() == 1 {
+            pending
+                .into_iter()
+                .map(|pending| construct(pending.member, pending.offset, pending.scan, proven))
+                .collect::<Result<_>>()?
+        } else {
+            pending
+                .into_par_iter()
+                .with_min_len(min_len)
+                .map(|pending| construct(pending.member, pending.offset, pending.scan, proven))
+                .collect::<Result<_>>()?
+        }
     } else {
         members
             .into_par_iter()
