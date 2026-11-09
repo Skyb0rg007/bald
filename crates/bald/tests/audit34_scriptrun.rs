@@ -340,3 +340,118 @@ int main(void) {
         assert!(out.contains(line), "missing {line:?} in {out}");
     }
 }
+
+/// Severity: build break (category D: valid link refused).
+/// Reference: GNU ld 2.44 (and 2.42) link an x86-64 PIE with the single
+/// fragment `SECTIONS { .alsec : { . = ALIGN(64); al_sym = .; LONG(0) } }
+/// INSERT BEFORE .data;` (a section whose size depends on its own address,
+/// placed after the RELRO region the built-in script page-aligns with
+/// `DATA_SEGMENT_RELRO_END`); the program prints `al_ok=1`.
+/// Repro: `gcc -pie prog.c -Wl,-T,al.ld` with bald as `ld`:
+/// "error[invalid-invocation]: INSERT addresses and program headers do not
+/// settle". It links with `-z norelro`, `-no-pie` or `-static-pie`. Found
+/// by random script generation (seed 659), every other statement removed.
+/// Different trigger from A34-SCRIPTRUN-04 (no relaxation involved here;
+/// RISC-V's case also fails with `-z norelro`).
+/// Offender: `crates/bald-layout-assign-addresses/src/insert.rs` settle loop
+/// (RELRO end alignment vs the address-dependent `ALIGN` padding of the
+/// inserted section oscillates).
+#[test]
+fn a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles() {
+    if !have("gcc") {
+        return;
+    }
+    let dir = scratch("05");
+    std::fs::write(
+        dir.join("al.ld"),
+        "SECTIONS { .alsec : { . = ALIGN(64); al_sym = .; LONG(0) } } INSERT BEFORE .data;\n",
+    )
+    .unwrap();
+    let program = "#include <stdio.h>\n#include <stdint.h>\nextern char al_sym[];\n\
+                   int main(void) { printf(\"al_ok=%d\\n\", (int)((uintptr_t)al_sym % 64 == 0)); return 0; }\n";
+    gcc_link(&dir, program, &["-pie", "-Wl,-T,al.ld"], "prog")
+        .unwrap_or_else(|err| panic!("GNU ld 2.44 links this PIE; bald refused: {err}"));
+    assert_eq!(run(&dir, "prog"), (Some(0), "al_ok=1\n".to_owned()));
+}
+
+/// Severity: wrong-output (category A: the program segfaults).
+/// Reference: LLD 23 lays `.tbss` out right after `.tdata` (PT_TLS covers
+/// both) whatever an `INSERT AFTER .eh_frame` section before them does;
+/// `gcc -static-pie -fuse-ld=lld prog.c -Wl,-T,reg.ld` with
+/// `SECTIONS { reg40 ALIGN(256) : { LONG(1) } } INSERT AFTER .eh_frame;`
+/// prints `5 7` for every size of the `filler` array.
+/// Repro: the same with bald as ld.lld. When `reg40` lands exactly on a page
+/// boundary (filler of 769 bytes here: `reg40` at 0xae000), `.tdata` moves
+/// on to 0xaf008 but `.tbss` keeps its earlier address 0xae020 -- below
+/// `.tdata`, outside PT_TLS's file image -- so the TLS block is wrong and
+/// the program dies with SIGSEGV (`-static` likewise: `.tdata` 0x2a6008,
+/// `.tbss` 0x2a5020). Found by random script generation (seed 463, a C++
+/// program crashing in `malloc` from `_dl_non_dynamic_init`). The test scans
+/// filler sizes (at `-O0`; 769 bytes breaks here) so it does not
+/// depend on one exact libc layout.
+/// Offender: ld.lld-mode INSERT address assignment of `.tbss` (placed from a
+/// stale `.tdata` address after the RW segment start moves a page;
+/// `crates/bald-layout-assign-addresses/src/insert.rs`).
+#[test]
+fn a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata() {
+    if !have("gcc") || !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {
+        return;
+    }
+    let dir = scratch("06");
+    std::fs::write(dir.join("reg.ld"), "SECTIONS { reg40 ALIGN(256) : { LONG(1) } } INSERT AFTER .eh_frame;\n")
+        .unwrap();
+    let mut broken = Vec::new();
+    for step in 0..18 {
+        let program = format!(
+            "#include <stdio.h>\n__thread long td = 5;\n__thread long tb[4];\n\
+             const char filler[{}] = {{1}};\n\
+             int main(void) {{ tb[2] = 7; printf(\"%ld %ld\\n\", td, tb[2]); return 0; }}\n",
+            step * 256 + 1
+        );
+        let out = format!("prog{step}");
+        let source = format!("{out}.c");
+        cc_link(&dir, "gcc", &["-O0"], &[(&source, &program)], &["-static-pie", "-fuse-ld=lld", "-Wl,-T,reg.ld"], &out)
+            .unwrap();
+        let result = run(&dir, &out);
+        if result != (Some(0), "5 7\n".to_owned()) {
+            broken.push((step * 256 + 1, result));
+        }
+    }
+    assert!(broken.is_empty(), "programs with these filler sizes run wrong (LLD 23: all print `5 7`): {broken:?}");
+}
+
+/// Severity: wrong-output (category A: wrong value read from a data command).
+/// Reference: GNU ld 2.44 (and 2.42) evaluate data commands in the final
+/// pass, so a `QUAD(ADDR(.reg))` in a section placed *before* `.reg` sees
+/// `.reg`'s final address even when `.reg` ends up empty and is removed
+/// (its address is where `.` stood, the value `PROVIDE(start_rs0 = .)`
+/// inside it gets): with the two `INSERT` fragments below, `gcc -no-pie`
+/// prints `0 0 1` (`ADDR(.reg) - start_rs0`, `SIZEOF(.reg)`,
+/// `QUAD(ADDR(.reg)) == start_rs0`).
+/// Repro: bald as `ld` prints `-4202752 0 1` (at `-O0`: `-4203008 0 0`):
+/// the forward `ADDR()` of the removed section reads 0 in the first data
+/// command (a top-level
+/// `x = ADDR(.reg)` after it, or a backward reference, or the same layout
+/// written as one full `-T` script, all give the right value). Found by
+/// random script generation (seeds 459, 713, 749, 780: x86-64 and AArch64,
+/// PIE and non-PIE).
+/// Offender: GNU-mode INSERT data-command evaluation
+/// (`crates/bald-layout-assign-addresses/src/insert.rs` `data_writes` input
+/// for removed output sections referenced ahead of their position).
+#[test]
+fn a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_section() {
+    if !have("gcc") {
+        return;
+    }
+    let dir = scratch("07");
+    std::fs::write(
+        dir.join("dq.ld"),
+        "SECTIONS { .dcmd ALIGN(8) : { dc_start = .; QUAD(ADDR(.reg) - start_rs0) QUAD(SIZEOF(.reg)) QUAD(ADDR(.reg)) } } INSERT BEFORE .rodata;\n\
+         SECTIONS { .reg ALIGN(256) : { PROVIDE(start_rs0 = .); *(.nothing) } } INSERT BEFORE .init_array;\n",
+    )
+    .unwrap();
+    let program = "#include <stdio.h>\nextern long dc_start[];\nextern char start_rs0[];\n\
+                   int main(void) { printf(\"%ld %ld %d\\n\", dc_start[0], dc_start[1], dc_start[2] == (long)start_rs0); return 0; }\n";
+    gcc_link(&dir, program, &["-no-pie", "-Wl,-T,dq.ld"], "prog").unwrap();
+    assert_eq!(run(&dir, "prog"), (Some(0), "0 0 1\n".to_owned()));
+}
