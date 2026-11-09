@@ -216,3 +216,30 @@ fn marked_and_older_unmarked_rows_round_trip_and_all_bits_are_sealed() {
         });
     }
 }
+
+#[test]
+fn indexed_native_walk_preserves_complete_rows_and_metadata() {
+    for length in 0..40 {
+        let name = vec![b'f'; length];
+        for (info, section) in [(0x12, 1), (0x22, 1), (0x11, 0xfff2), (0x12, 0)] {
+            let bytes = object(&name, info, section, b".text", 1, 6);
+            let storage = LinkStorage::new();
+            let plain = scan_member_retained(&storage, "plain.o", &bytes).unwrap();
+            let names = if section == 0 { vec![] } else { vec![name.as_slice()] };
+            let (indexed, matches) =
+                bald_input_scan::scan_indexed_member(&storage, "indexed.o", &bytes, &names).unwrap();
+            assert!(matches);
+            assert_eq!(indexed.symbols.len(), plain.symbols.len());
+            assert_eq!(indexed.symbols[0].name(), plain.symbols[0].name());
+            assert_eq!(bytemuck::cast_slice::<_, u8>(indexed.metadata), bytemuck::cast_slice::<_, u8>(plain.metadata));
+            if section != 0 {
+                for wrong in [b"different".as_slice(), b"f\0suffix"] {
+                    let (indexed, matches) =
+                        bald_input_scan::scan_indexed_member(&storage, "stale.o", &bytes, &[wrong]).unwrap();
+                    assert!(!matches);
+                    assert_eq!(indexed.symbols[0].name(), plain.symbols[0].name());
+                }
+            }
+        }
+    }
+}

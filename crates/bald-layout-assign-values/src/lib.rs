@@ -399,6 +399,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         !self.symbols.script_syms.contains_key(name),
                     ))
                 })
+                .or_else(|| {
+                    // With only COMMON/BSS storage, the byte before _edata
+                    // lies in a page gap; GNU attributes the boundary to BSS.
+                    if !self.lld && matches!(name, b"_edata" | b"edata") && !self.symbols.script_syms.contains_key(name)
+                    {
+                        self.section_of_value(value)
+                    } else {
+                        None
+                    }
+                })
                 .map_or((SHN_ABS, 0), symbol_section)
         };
         match self.symbols.script_sym_sections.get(name) {

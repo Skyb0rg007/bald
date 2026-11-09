@@ -47,7 +47,8 @@ pub fn expand<'link>(
         .zip(member_spans.into_par_iter())
         .with_min_len(min_len)
         .map(|(member, (offset, _))| {
-            if index.as_ref().is_some_and(|index| index.names(offset).is_empty()) {
+            let indexed = index.as_ref().map(|index| index.names(offset));
+            if indexed.is_some_and(<[_]>::is_empty) {
                 return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
                     arena.boxed_borrowed(MemberUnit {
                         grouped: grouped.into(),
@@ -114,7 +115,7 @@ pub fn expand<'link>(
                 );
             }
             if missing {
-                let names = index.as_ref().unwrap().names(offset);
+                let names = indexed.unwrap();
                 let (syms, meta) = bald_input_scan::retain_summary(
                     storage,
                     storage.name_hash().keys(),
@@ -156,7 +157,7 @@ pub fn expand<'link>(
                 member.data,
                 (archive_name_len, rank),
                 Some(offset),
-                index.as_ref().map(|index| index.names(offset)),
+                indexed,
             )?;
             if grouped {
                 match &unit {

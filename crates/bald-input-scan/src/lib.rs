@@ -1,3 +1,4 @@
+mod indexed;
 pub mod object_only;
 use anyhow::{Context, Result, anyhow, bail};
 
@@ -292,7 +293,8 @@ pub fn scan_member_retained<'link>(
     name: &str,
     data: &'link [u8],
 ) -> Result<MemberScan<'link>> {
-    let mut scan = scan_member_impl(storage, name, data, true)?;
+    let mut matched = false;
+    let mut scan = scan_member_impl::<false>(storage, name, data, true, &[], &mut matched)?;
     if scan.is_lto && scan.has_object_only {
         scan = object_only::with_native_symbols(storage, name, data, scan)?;
     }
@@ -302,11 +304,30 @@ pub fn scan_member_retained<'link>(
     Ok(scan)
 }
 
+/// Validate an ordinary GNU index during the native summary's existing walk.
+/// Reordered indexes and IR summaries leave the caller a cold set comparison.
+pub fn scan_indexed_member<'link>(
+    storage: &'link LinkStorage,
+    name: &str,
+    data: &'link [u8],
+    names: &[&[u8]],
+) -> Result<(MemberScan<'link>, bool)> {
+    let mut matched = false;
+    let mut scan = scan_member_impl::<true>(storage, name, data, true, names, &mut matched)?;
+    if scan.is_lto && scan.has_object_only {
+        scan = object_only::with_native_symbols(storage, name, data, scan)?;
+    }
+    if scan.has_deplibs {
+        storage.note_dependent_libraries();
+    }
+    Ok((scan, matched))
+}
+
 /// Scan the proxy ELF symbols of a fat LTO object that the plugin declined,
 /// rather than its IR symbols. These rows must remain parallel to the ELF
 /// symbol table because full parsing can reuse them.
 pub fn scan_elf_member<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8]) -> Result<MemberScan<'link>> {
-    scan_member_impl(storage, name, data, false)
+    scan_member_impl::<false>(storage, name, data, false, &[], &mut false)
 }
 
 /// Whether an LTO input has no machine code to link without a plugin: LLVM
@@ -336,11 +357,13 @@ fn checked_elf64_view<'a>(name: &str, data: &'a [u8]) -> Result<Elf64View<'a>> {
     }
 }
 
-fn scan_member_impl<'link>(
+fn scan_member_impl<'link, const INDEXED: bool>(
     storage: &'link LinkStorage,
     name: &str,
     data: &'link [u8],
     prefer_lto_symbols: bool,
+    indexed: &[&[u8]],
+    matched: &mut bool,
 ) -> Result<MemberScan<'link>> {
     validate_compact_object(name, data)?;
     let name_hash_keys = storage.name_hash().keys();
@@ -490,6 +513,8 @@ fn scan_member_impl<'link>(
                 )
             }
         });
+        let mut index_row = 0usize;
+        let mut index_matches = true;
         for (gi, symbol) in symtab.globals().enumerate() {
             let st_name = symbol.name_offset();
             if st_name as usize >= strtab.len() {
@@ -502,8 +527,19 @@ fn scan_member_impl<'link>(
             let st_shndx = symbol.section_index();
             // Find the NUL and build both hashes in the summary's first walk.
             // Resolution and any later full parse consume these exact bits.
-            let (nm, h, c) = c_str_hash2(name_hash_keys, strtab, st_name);
             let undefined = st_shndx == SHN_UNDEF;
+            let (nm, h, c) = if INDEXED && !undefined {
+                let expected = indexed.get(index_row).copied();
+                index_row += 1;
+                if let Some(nm) = expected.and_then(|expected| indexed::checked_name(strtab, st_name, expected)) {
+                    (nm, name_bytes_hash(nm), name_confirm(name_hash_keys, nm))
+                } else {
+                    index_matches = false;
+                    c_str_hash2(name_hash_keys, strtab, st_name)
+                }
+            } else {
+                c_str_hash2(name_hash_keys, strtab, st_name)
+            };
             // Local visibility also prevents a shared definition from
             // displacing a tentative definition in a selected member.
             let local = symbol.other() & 3 != 0;
@@ -579,6 +615,7 @@ fn scan_member_impl<'link>(
             first.flags |= GsymMeta::PLAIN_NATIVE_MEMBER;
         }
         meta = globals;
+        *matched = INDEXED && !lto && index_matches && index_row == indexed.len();
     }
     Ok(MemberScan {
         has_deplibs,

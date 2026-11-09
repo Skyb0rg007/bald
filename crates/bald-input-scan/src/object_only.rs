@@ -36,7 +36,7 @@ pub(super) fn with_native_symbols<'link>(
     let mut symbols = scan.symbols.to_vec();
     let mut metadata = scan.metadata.to_vec();
     for payload in payloads(storage, name, data)? {
-        let native = scan_member_impl(storage, name, payload, false)?;
+        let native = scan_member_impl::<false>(storage, name, payload, false, &[], &mut false)?;
         ensure!(
             !native.is_lto && !native.has_object_only,
             "{name}: native partial payload contains IR or nested payloads"

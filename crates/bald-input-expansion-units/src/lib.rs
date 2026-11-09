@@ -72,8 +72,11 @@ fn lazy_indexed_unit_at<'link>(
     archive_offset: Option<usize>,
     indexed: Option<&[&'link [u8]]>,
 ) -> Result<RawInput<'link>> {
-    let mut scan = scan_member_retained(storage, name, data)?;
-    if let Some(names) = indexed {
+    let (mut scan, matched) = match indexed {
+        Some(names) => bald_input_scan::scan_indexed_member(storage, name, data, names)?,
+        None => (scan_member_retained(storage, name, data)?, true),
+    };
+    if let Some(names) = indexed.filter(|_| !matched) {
         let definition = |symbol: &&bald_input_types::LazySym<'_>| {
             matches!(
                 symbol,
@@ -82,10 +85,9 @@ fn lazy_indexed_unit_at<'link>(
                     | bald_input_types::LazySym::Common(_)
             )
         };
-        // GNU ar emits native definitions in symbol-table order. Correct,
-        // ordinary indexes need only this linear equality check, no sorting
-        // or per-definition lookup. Reordered/stale indexes take the cold path.
-        if !scan.symbols.iter().filter(definition).map(|symbol| symbol.name()).eq(names.iter().copied()) {
+        // Reordered and stale indexes use a set projection; ordinary native
+        // indexes were already checked during the symbol scan.
+        {
             let mut names = names.to_vec();
             names.sort_unstable();
             let unindexed = |symbol: &bald_input_types::LazySym<'_>| {
