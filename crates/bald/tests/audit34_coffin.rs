@@ -541,7 +541,9 @@ fn a34_coffin_11_merged_chunks_keep_their_own_alignment() {
 /// contents; LLVM's `COFFObjectFile::getSectionContents` returns no bytes
 /// for it ("a virtual section won't have any in-file content") and LLD
 /// writes the section as zeros (GNU ld 2.42 links it too). bald rejects the
-/// object. Repro: `.text` plus a `.foo` (0xC0300040) of 4 bytes with no raw
+/// object. GNU as 2.41.90 writes exactly this for `.section .data,"bw"`
+/// followed by `.data` contents in the same file (`.data`, 0xC0500040, 80
+/// bytes, no file data), so the GNU personality rejects real objects too. Repro: `.text` plus a `.foo` (0xC0300040) of 4 bytes with no raw
 /// data pointer; `lld-link a.obj` -> LLD 23 links (`.foo` zero-filled);
 /// bald "initialized section 1 has 4 bytes but no raw-data pointer".
 /// Offending code: `CoffObject::parse`, crates/bald-coff/src/lib.rs.
@@ -702,4 +704,57 @@ fn a34_coffin_17_split_data_sections_do_not_crash_the_symbol_table() {
     let input = t.path("a.obj");
     std::fs::write(&input, bytes).unwrap();
     linked(&t, "a.exe", &[&input], &["/lldmingw", "/debug:dwarf"]);
+}
+
+/// Count the section headers called `name`.
+fn section_count(image: &Path, name: &[u8]) -> usize {
+    let file = std::fs::read(image).unwrap();
+    let coff = read_u32(&file, 0x3c) as usize + 4;
+    let count = u16::from_le_bytes([file[coff + 2], file[coff + 3]]) as usize;
+    let optional = u16::from_le_bytes([file[coff + 16], file[coff + 17]]) as usize;
+    (0..count)
+        .map(|index| coff + 20 + optional + 40 * index)
+        .filter(|&header| {
+            let raw = &file[header..header + 8];
+            &raw[..raw.iter().position(|&byte| byte == 0).unwrap_or(8)] == name
+        })
+        .count()
+}
+
+/// Severity: wrong-output (layout). GNU ld's default i386pep script places
+/// input sections by name (`.data : { *(.data) *(.data2) *(SORT(.data$*))
+/// ... }`), so every input `.data` lands in the one `.data` output section,
+/// whatever its flags; an uninitialized `.data` input just contributes
+/// zeros. bald's GNU personality splits `.data` inputs with different
+/// content flags into two `.data` output sections (LLD's rule). Repro:
+/// `.text` (`main: lea rax,[rip+d]`), `.data` 0xC0000080 of 64 bytes, then
+/// `.data` 0xC0000040 of 8 bytes holding `d`; `x86_64-w64-mingw32-ld -e
+/// main a.obj` (GNU ld 2.41.90; the script rule is the same in 2.44) -> one
+/// `.data` of 0x48 bytes, `d` at `.data`+0x40; bald writes `.data` (0x40)
+/// and `.data` (8). Offending code: GNU placement of same-named inputs,
+/// crates/bald-pe-section-discovery/src/lib.rs (`gnu_placement`).
+#[test]
+fn a34_coffin_18_gnu_collects_every_data_input_into_one_section() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3], &[(3, 1, REL32)]);
+    object.section(".data", 0xC000_0080, &[], &[]);
+    let data = object.section(".data", 0xC000_0040, &[0x22; 8], &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("d", 0, data, 0, EXTERNAL, &[]);
+    let mut bytes = object.bytes();
+    bytes[20 + 40 + 16..20 + 40 + 20].copy_from_slice(&64u32.to_le_bytes());
+    let input = t.path("a.obj");
+    std::fs::write(&input, bytes).unwrap();
+    let image = t.path("a.exe");
+    let output = std::process::Command::new(bald_test_support_base::bald_executable())
+        .env("BALD_CACHE", "0")
+        .args(["--no-fork", "-m", "i386pep", "-e", "main", "-o"])
+        .arg(&image)
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(section_count(&image, b".data"), 1, "GNU ld writes one `.data`");
+    assert_eq!(lea_targets(&image, 1)[0], pe_section(&image, b".data").0 + 0x40, "GNU ld: d at .data+0x40");
 }
