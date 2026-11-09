@@ -310,3 +310,74 @@ fn lld_script_with_more_loads_than_predicted_sizes_the_header_table() {
     assert!(header_vaddr == 0 && header_filesz >= 64 + filesz, "the first LOAD maps the table:\n{headers}");
     assert!(loads.iter().any(|&(vaddr, _, _, memsz)| vaddr == 0x300 && memsz == 85), "{headers}");
 }
+
+/// `(name, value, section index)` of `.symtab` symbols named in `names`.
+fn symtab_entries(image: &Path, names: &[&str]) -> Vec<(String, u64, String)> {
+    let mut found: Vec<(String, u64, String)> = readelf_stdout(&["-sW"], image)
+        .lines()
+        .map(str::split_whitespace)
+        .map(Iterator::collect::<Vec<_>>)
+        .filter(|fields| fields.len() >= 8 && names.contains(&fields[7]))
+        .map(|fields| (fields[7].to_string(), u64::from_str_radix(fields[1], 16).unwrap(), fields[6].to_string()))
+        .collect();
+    found.sort();
+    found
+}
+
+/// Severity: wrong-output (a symbol's value is off by a whole section base).
+/// GNU ld keeps a symbol assigned from `.` outside every output section
+/// absolute while it evaluates the script (`update_definedness` records the
+/// section `ldexp_finalize_syms` moves it into only for the symbol table),
+/// so inside a later output section, where absolute symbols read as
+/// numbers, `s = s1;` is `.foo + s1`: GNU ld 2.42 gives `s` 0x400108 and
+/// `MAX(s1, .)` 0x400108, with `s1` itself in `.data` (0x200008). bald gave
+/// `s1` its final section while still evaluating, so `s` was 0x200008.
+/// Found by differential fuzzing of random `SECTIONS` scripts.
+#[test]
+fn gnu_top_level_dot_symbol_reads_as_a_number_inside_a_later_section() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("dotsym.s", ".data\n.quad 1\n.section .foo,\"aw\"\n.quad 2\n", &[]);
+    let script = "SECTIONS { . = 0x200000; .data : { *(.data) } s1 = .; . = ALIGN(0x100);\n\
+                  .foo : { *(.foo) s = s1; e = MAX(s1, .); } after = s1 + 4; }\n";
+    let image = link(&t, "ld", script, &[&object], &["-e", "0"]);
+    let (data, foo) = (section(&image, ".data"), section(&image, ".foo"));
+    assert_eq!((data.1, foo.1), (0x200000, 0x200100));
+    let entries = symtab_entries(&image, &["after", "e", "s", "s1"]);
+    let values: Vec<(&str, u64)> = entries.iter().map(|(name, value, _)| (name.as_str(), *value)).collect();
+    assert_eq!(values, [("after", 0x20000c), ("e", 0x400108), ("s", 0x400108), ("s1", 0x200008)]);
+    let sections: Vec<&str> = entries.iter().map(|(_, _, ndx)| ndx.as_str()).collect();
+    assert_eq!(sections, ["ABS", "2", "2", "1"], "{entries:?}");
+}
+
+/// Severity: wrong-output (layout).
+/// An output section left empty but for symbol assignments is removed, and
+/// GNU ld starts the next output section where the removed one began even
+/// when its `: ALIGN(n)` moved `.` for those assignments (a top-level
+/// statement in between sees the moved `.`), as bald already did for an
+/// addressed one. GNU ld 2.42: `a` = 0x8008, `.tail` at 0x8001; with
+/// `after = .;` in between, `after` = `.tail` = 0x8008. bald put `.tail` at
+/// 0x8008 in both. Found by differential fuzzing of random `SECTIONS`
+/// scripts.
+#[test]
+fn gnu_removed_aligned_empty_section_does_not_move_the_next_section() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("emptyalign.s", ".text\n.globl _start\n_start: ret\n.section .tl,\"aw\"\n.byte 2\n", &[]);
+    for (between, tail) in [("", 0x8001), ("after = .;", 0x8008)] {
+        let script = format!(
+            "SECTIONS {{ .text 0x8000 : {{ *(.text) }} .empty : ALIGN(8) {{ a = .; }} {between}\n\
+             .tail : {{ t = ABSOLUTE(.); *(.tl) }} /DISCARD/ : {{ *(.data .bss) }} }}\n"
+        );
+        let image = link(&t, "ld", &script, &[&object], &[]);
+        assert_eq!(sym_addr(&image, "a"), 0x8008, "{between}");
+        assert_eq!(sym_addr(&image, "t"), tail, "{between}");
+        assert_eq!(section(&image, ".tail").1, tail, "{between}");
+    }
+}

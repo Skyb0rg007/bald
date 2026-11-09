@@ -391,7 +391,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if !has_assignments && (inputs.lld || output.addr.is_some()) {
                     self.ignored_dot.get_or_insert(before);
                 }
-                if output.addr.is_some() {
+                if bald_layout_script_empty::resumes_next(inputs.lld, has_assignments, output) {
                     self.section_resume.get_or_insert(before);
                 }
             }

@@ -33,3 +33,11 @@ impl EmptySections {
 pub fn absent_dot(lld: bool, assignments: bool, addressed: bool, before: u64, body: u64) -> u64 {
     if (lld && !assignments) || (!lld && !addressed) { before } else { body }
 }
+
+/// Whether the output section after a removed empty one starts where the
+/// removed one began. A following assignment sees the moved dot, but GNU
+/// starts the next section at the old one after an address, or after an
+/// `ALIGN` it applied for the removed section's assignments.
+pub fn resumes_next(lld: bool, assignments: bool, output: &bald_script_sections::OutputSection) -> bool {
+    output.addr.is_some() || !lld && assignments && output.align.is_some()
+}

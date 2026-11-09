@@ -64,6 +64,13 @@ pub struct DotSections {
     pub prefer_next: bool,
     pub found_end: bool,
     pub pending: Vec<Vec<u8>>,
+    /// GNU's `section_for_dot` owners of absolute dot values. ld keeps such a
+    /// symbol absolute while it evaluates the script (`update_definedness`
+    /// records only the final section), so the pass reads it as absolute
+    /// and the owner applies when the pass finishes. `Dot` marks a name
+    /// still waiting for one.
+    pub finals: FxHashMap<Vec<u8>, SymbolSection>,
+    pub defer: bool,
 }
 pub fn dot_in(section: usize) -> SymbolSection {
     SymbolSection::DotIn(SectionRef::Output(section as u32))
@@ -74,7 +81,21 @@ impl DotSections {
         if let Some(previous) = self.previous {
             let owner = dot_in(previous);
             for name in std::mem::take(&mut self.pending) {
-                symbols.insert(name, owner.clone());
+                self.settle(name, owner.clone(), symbols);
+            }
+        }
+        for (name, owner) in std::mem::take(&mut self.finals) {
+            if owner != SymbolSection::Dot && symbols.get(&name) == Some(&SymbolSection::Dot) {
+                symbols.insert(name, owner);
+            }
+        }
+    }
+
+    fn settle(&mut self, name: Vec<u8>, owner: SymbolSection, symbols: &mut FxHashMap<Vec<u8>, SymbolSection>) {
+        match self.finals.get_mut(&name) {
+            Some(slot) if self.defer => *slot = owner,
+            _ => {
+                symbols.insert(name, owner);
             }
         }
     }
@@ -92,7 +113,7 @@ impl DotSections {
         }
         let owner = dot_in(section);
         for name in std::mem::take(&mut self.pending) {
-            symbols.insert(name, owner.clone());
+            self.settle(name, owner.clone(), symbols);
         }
         self.previous = Some(section);
         self.prefer_next = false;

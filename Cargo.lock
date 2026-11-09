@@ -3794,11 +3794,11 @@ dependencies = [
 name = "bald-input-archive"
 version = "1.0.0"
 dependencies = [
- "bald-input-cache-state",
  "anyhow",
  "bald-ar",
  "bald-byte-search",
  "bald-error",
+ "bald-input-cache-state",
  "bald-input-file-name",
  "bald-input-load",
  "bald-input-origin",
@@ -6454,6 +6454,7 @@ name = "bald-layout-script-empty"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-script-sections",
  "bald-script-symbol-types",
  "rustc-hash",
 ]
