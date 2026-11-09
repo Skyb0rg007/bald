@@ -27,7 +27,7 @@ pub fn write_iplt(out: &mut [u8], layout: RelocationLayout<'_, '_>, dynamic: Rel
     if rela_plt.is_nobits() {
         return Ok(());
     }
-    let word_size = layout.arch.word_size();
+    let word_size = if layout.arch == Arch::Ppc64V1 { bald_elf_ppc64::V1_DESCRIPTOR } else { layout.arch.word_size() };
     let stride = layout.arch.reloc_entry_size();
     let igot = &layout.outsecs[ifunc_sections.igot];
     let descriptors = if dynamic.tlsdesc_lazy { u64::from(layout.got.tlsdesc_count) } else { 0 };
