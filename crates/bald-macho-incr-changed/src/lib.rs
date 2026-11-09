@@ -462,6 +462,7 @@ mod tests {
         let snapshot = Snapshot {
             uuid: [0; 16],
             generation: [0; 16],
+            unsigned_hashes: Vec::new(),
             direct_files: Vec::new(),
             files: vec![FileRecord {
                 path: "libx.a".into(),

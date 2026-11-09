@@ -570,6 +570,11 @@ pub fn prepare(
             let placement =
                 Placement { out_sec: OutputSectionId::from_usize_unchecked(out), offset: addr - section.addr };
             placements.set(AtomId::from_indices_unchecked(object_index, atom_index), Some(placement));
+            // Runtime fixup collection uses the output parts to distinguish
+            // owners of coalesced bytes. Plain byte-only atoms need no rows.
+            if !atom.relocs.is_empty() {
+                out_secs[out].parts.push((AtomId::from_indices_unchecked(object_index, atom_index), placement.offset));
+            }
             let slot = reuse.map_or(need, |(changed, index)| old_atoms[changed][index].slot);
             placed.push((
                 object_index,
@@ -587,6 +592,9 @@ pub fn prepare(
                 },
             ));
         }
+    }
+    for section in &mut out_secs {
+        section.parts.sort_unstable_by_key(|(_, offset)| *offset);
     }
     if bald_macho_incr_live::placement::frees_fixed_entry(&old_atoms, &taken, &out_secs) {
         return fail("a changed object drops an entry of a section that keeps no room");

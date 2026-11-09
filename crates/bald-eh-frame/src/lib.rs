@@ -129,7 +129,7 @@ pub fn collect_with_policy<'link>(
                 Err(_) if !policy.lld => {
                     if policy.header {
                         diagnostics.warn(format_args!(
-                            "{}: error in .eh_frame; no .eh_frame_hdr table will be created",
+                            "error in {}(.eh_frame); no .eh_frame_hdr table will be created",
                             obj.name
                         ));
                     }

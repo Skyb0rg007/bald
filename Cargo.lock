@@ -11764,6 +11764,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -14070,6 +14071,7 @@ dependencies = [
  "bald-pe-section-discovery",
  "bald-pe-section-gc",
  "bald-pe-section-icf",
+ "bald-pe-section-order",
  "bald-pe-section-plan",
  "bald-pe-weak",
  "bald-pe-write-exports",

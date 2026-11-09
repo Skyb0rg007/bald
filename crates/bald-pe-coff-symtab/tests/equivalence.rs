@@ -34,6 +34,35 @@ fn object_bytes(names: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
+fn records(bytes: &[u8]) -> Vec<(Vec<u8>, u32, i16, u16, u8)> {
+    let pe = u32::from_le_bytes(bytes[60..64].try_into().unwrap()) as usize;
+    let at = u32::from_le_bytes(bytes[pe + 12..pe + 16].try_into().unwrap()) as usize;
+    let count = u32::from_le_bytes(bytes[pe + 16..pe + 20].try_into().unwrap()) as usize;
+    let strings = at + count * 18;
+    bytes[at..strings]
+        .as_chunks::<18>()
+        .0
+        .iter()
+        .take(20)
+        .map(|record| {
+            let name = if record[..4] == [0; 4] {
+                let offset = strings + u32::from_le_bytes(record[4..8].try_into().unwrap()) as usize;
+                let tail = &bytes[offset..];
+                tail[..tail.iter().position(|b| *b == 0).unwrap()].to_vec()
+            } else {
+                record[..8].split(|b| *b == 0).next().unwrap().to_vec()
+            };
+            (
+                name,
+                u32::from_le_bytes(record[8..12].try_into().unwrap()),
+                i16::from_le_bytes(record[12..14].try_into().unwrap()),
+                u16::from_le_bytes(record[14..16].try_into().unwrap()),
+                record[16],
+            )
+        })
+        .collect()
+}
+
 fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoIterator<Item = u16>) {
     let names: Vec<_> = (0..count)
         .map(|i| {
@@ -144,13 +173,22 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
         let mut expected_warnings = actual_warnings.clone();
         append(&mut actual, &inputs, &mut actual_warnings);
         reference::append(&mut expected, &inputs, &mut expected_warnings);
-        assert_eq!(actual, expected, "count={count} seed={seed} flags={flags}");
+        if actual != expected && count <= 17 {
+            eprintln!("actual records {:?}\nexpected records {:?}", records(&actual), records(&expected));
+        }
+        assert!(
+            actual == expected,
+            "count={count} seed={seed} flags={flags}; first differing byte {:?}; lengths {} / {}",
+            actual.iter().zip(&expected).position(|(a, b)| a != b),
+            actual.len(),
+            expected.len()
+        );
         assert_eq!(actual_warnings, expected_warnings);
     }
 }
 
 #[test]
-fn all_symbol_and_section_filters_match_original_bytes() {
+fn all_symbol_and_section_filters_match_reference_bytes() {
     for workers in [1, 4] {
         rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
             for count in [0, 1, 2, 17, 64] {
@@ -163,7 +201,7 @@ fn all_symbol_and_section_filters_match_original_bytes() {
 }
 
 #[test]
-fn sharded_definitions_match_original_bytes() {
+fn sharded_definitions_match_reference_bytes() {
     for workers in [1, 4] {
         rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
             compare(17000, 7, 2, [1, 3, 65, 67, 129, 131]);

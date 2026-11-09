@@ -22,6 +22,8 @@ pub struct Snapshot {
     /// The full cache recording: identical image bytes can have different
     /// input coordinates or patch policies. Null links and patches retain it.
     pub generation: [u8; 16],
+    /// Page hashes for unsigned output; signed images carry these in their signature.
+    pub unsigned_hashes: Vec<[u8; 32]>,
     /// Snapshot files by direct-input position. Names can change on null links
     /// without changing which input contribution each position represents.
     pub direct_files: Vec<Option<usize>>,
@@ -85,14 +87,15 @@ pub struct AtomRecord {
     pub output: u64,
 }
 
-// Version 4 invalidates plain atom coordinates after general placement.
-const MAGIC: &[u8; 8] = b"BMOPATC4";
+// Version 5 records unsigned output page hashes alongside the image identity.
+const MAGIC: &[u8; 8] = b"BMOPATC5";
 
 impl Snapshot {
     pub fn encode(&self) -> Vec<u8> {
         // Snapshots are saved on every patch. Reserve their final size once
         // rather than repeatedly growing and copying the metadata buffer.
-        let size = 56
+        let size = 64
+            + self.unsigned_hashes.len() * 32
             + self.direct_files.len() * 8
             + self
                 .files
@@ -118,6 +121,8 @@ impl Snapshot {
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&self.uuid);
         out.extend_from_slice(&self.generation);
+        write_usize(&mut out, self.unsigned_hashes.len());
+        out.extend_from_slice(self.unsigned_hashes.as_flattened());
         write_usize(&mut out, self.direct_files.len());
         for file in &self.direct_files {
             write_u64(&mut out, file.map_or(u64::MAX, |index| index as u64));
@@ -181,6 +186,7 @@ impl Snapshot {
         let mut input = Cursor::new(bytes.strip_prefix(MAGIC.as_slice())?);
         let uuid = input.array()?;
         let generation = input.array()?;
+        let unsigned_hashes = (0..input.count(32)?).map(|_| input.array()).collect::<Option<Vec<_>>>()?;
         let direct_files = (0..input.count(8)?)
             .map(|_| match input.word()? {
                 u64::MAX => Some(None),
@@ -234,6 +240,7 @@ impl Snapshot {
         (input.is_done() && direct_files.iter().flatten().all(|&index| index < files.len())).then_some(Self {
             uuid,
             generation,
+            unsigned_hashes,
             direct_files,
             files,
         })
@@ -265,6 +272,7 @@ mod tests {
         let snapshot = Snapshot {
             uuid: [7; 16],
             generation: [11; 16],
+            unsigned_hashes: Vec::new(),
             direct_files: vec![Some(0), None],
             files: vec![FileRecord {
                 path: "lib.rlib".into(),
@@ -298,6 +306,15 @@ mod tests {
         let bytes = snapshot.encode();
         assert_eq!(bytes, include_bytes!("../tests/fixtures/snapshot.bin"));
         let decoded = Snapshot::decode(&bytes).unwrap();
+        assert_eq!(decoded.encode(), bytes);
+        for cut in 0..bytes.len() {
+            assert!(Snapshot::decode(&bytes[..cut]).is_none());
+        }
+        let mut unsigned = snapshot;
+        unsigned.unsigned_hashes = vec![[3; 32], [4; 32]];
+        let bytes = unsigned.encode();
+        let decoded = Snapshot::decode(&bytes).unwrap();
+        assert_eq!(decoded.unsigned_hashes, unsigned.unsigned_hashes);
         assert_eq!(decoded.encode(), bytes);
         for cut in 0..bytes.len() {
             assert!(Snapshot::decode(&bytes[..cut]).is_none());

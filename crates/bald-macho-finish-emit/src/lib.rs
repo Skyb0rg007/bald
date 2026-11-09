@@ -142,6 +142,11 @@ pub struct PendingSignature {
     main_binary: bool,
 }
 impl PendingSignature {
+    /// Unsigned images retain their page hashes in the incremental cache.
+    pub fn unsigned(&self) -> bool {
+        self.size == 0
+    }
+
     /// The bytes `complete_signature` writes: whole hashing pages holding the
     /// UUID field, and the signature. Every other byte is final already.
     pub fn deferred(&self, image: &[u8]) -> [std::ops::Range<usize>; 2] {
@@ -162,16 +167,16 @@ pub fn complete_signature(
     linkedit: &mut [u8],
     linkedit_start: usize,
     signature: &PendingSignature,
-    mut hashes: Vec<[u8; 32]>,
+    hashes: &mut [[u8; 32]],
 ) -> Result<Option<[u8; 16]>> {
     let code_signature = signature.code_signature;
-    let uuid_field = write_uuid(image, &hashes)?;
+    let uuid_field = write_uuid(image, hashes)?;
     let uuid = uuid_field.as_ref().and_then(|field| image.get(field.clone())?.try_into().ok());
     if signature.size == 0 {
         return Ok(uuid);
     }
     if let Some(field) = uuid_field {
-        bald_macho_sign::rehash_pages(image, &mut hashes, field);
+        bald_macho_sign::rehash_pages(image, hashes, field);
     }
     let blob = bald_macho_sign::build_with_hashes(
         &signature.identifier,
@@ -180,7 +185,7 @@ pub fn complete_signature(
         0,
         signature.exec_limit,
         signature.main_binary,
-        &hashes,
+        hashes,
     )?;
     if blob.len() != signature.size {
         anyhow::bail!(

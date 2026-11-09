@@ -14,7 +14,7 @@ pub(crate) fn rebuild(
 ) -> Result<Tail, String> {
     let start = image.segment("__LINKEDIT").ok_or("no __LINKEDIT")?.fileoff;
     let layout = LinkeditLayout::new(start, payload, Path::new("a.out"), false).map_err(|error| error.to_string())?;
-    let code_limit = layout.file_end.next_multiple_of(16);
+    let code_limit = if image.signature.command == 0 { layout.file_end } else { layout.file_end.next_multiple_of(16) };
     let mut pieces = layout.pieces(payload);
     pieces.sort_by_key(|&(offset, _)| offset);
     let mut cursor = start;

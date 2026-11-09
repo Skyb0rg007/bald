@@ -20,6 +20,7 @@ pub struct PatchSource<'link> {
     /// Each output section's file offset, by output section index.
     pub section_offsets: Vec<u64>,
     /// What an `--incremental` image's state also reads.
+    pub unsigned_hashes: Vec<[u8; 32]>,
     pub incremental: Option<IncrementalSource<'link>>,
 }
 
@@ -55,6 +56,7 @@ impl<'link> PatchSource<'link> {
             folds: std::mem::take(folds),
             section_offsets,
             incremental,
+            unsigned_hashes: Vec::new(),
         }
     }
 
@@ -83,7 +85,7 @@ pub fn record(
     generation: [u8; 16],
     direct_files: Vec<Option<usize>>,
     files: &[InputFile<'_>],
-    linked: &PatchSource<'_>,
+    linked: &mut PatchSource<'_>,
 ) -> Snapshot {
     let mut by_name: FxHashMap<&str, Option<usize>> =
         FxHashMap::with_capacity_and_hasher(linked.objects.len(), Default::default());
@@ -131,7 +133,7 @@ pub fn record(
             },
         })
         .collect();
-    Snapshot { uuid, generation, direct_files, files }
+    Snapshot { uuid, generation, unsigned_hashes: std::mem::take(&mut linked.unsigned_hashes), direct_files, files }
 }
 
 /// A member's own name, inside the archive's `path(...)`.

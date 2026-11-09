@@ -619,7 +619,7 @@ pub fn patch(
         &uses,
     )?;
     phase("patch-linkedit");
-    let signature = bald_macho_incr_sign::sign(&file, &image, &mut overlay, &tail)?;
+    let signature = bald_macho_incr_sign::sign(&file, &image, &mut overlay, &tail, &mut snapshot.unsigned_hashes)?;
     phase("patch-sign");
 
     // Every change is proven: write it.

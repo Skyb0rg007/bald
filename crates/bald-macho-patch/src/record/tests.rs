@@ -52,6 +52,7 @@ fn stable_snapshots_keep_linked_bytes_when_the_original_path_is_rewritten() {
             placements: MachoPlacements::new([]),
             folds: Default::default(),
             section_offsets: Vec::new(),
+            unsigned_hashes: Vec::new(),
             incremental: None,
         };
         record_after_link(&context, vec![input.clone()], vec![Some(0)], source, output, Some(uuid));

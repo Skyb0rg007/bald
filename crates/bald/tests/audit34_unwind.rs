@@ -211,14 +211,18 @@ fn gnu_refuses_absolute_32bit_fde_pointer_in_shared_object() {
 /// suspect layouts).
 #[test]
 fn gnu_refuses_partially_overlapping_fdes() {
-    let dir = scratch("overlap");
-    let source = format!(
-        ".text\n.globl _start\n_start: .fill 8,1,0x90\n{}",
-        raw_eh_frame(1, "zR", 0x1b, ".long", &[("_start-.", 4), ("_start+2-.", 4)])
-    );
-    assemble(&dir, "o", &source);
-    let out = link(&dir, "ld", &["o.o", "-o", "out", "--eh-frame-hdr"]);
-    assert!(!out.status.success(), "GNU ld refuses overlapping FDEs");
+    for target in ["_start", "local"] {
+        let dir = scratch(target);
+        let first = format!("{target}-.");
+        let second = format!("{target}+2-.");
+        let source = format!(
+            ".text\n.globl _start\n_start:\nlocal: .fill 8,1,0x90\n{}",
+            raw_eh_frame(1, "zR", 0x1b, ".long", &[(&first, 4), (&second, 4)])
+        );
+        assemble(&dir, "o", &source);
+        let out = link(&dir, "ld", &["o.o", "-o", "out", "--eh-frame-hdr"]);
+        assert!(!out.status.success(), "GNU ld refuses overlapping FDEs naming {target}");
+    }
 }
 
 /// Severity: wrong-output (fold decisions depend on an earlier link).
@@ -292,6 +296,14 @@ fn gnu_writes_no_eh_frame_hdr_for_a_renamed_eh_frame() {
     let out = Command::new("readelf").args(["-S", "-l", "-W"]).arg(dir.join("out")).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(!text.contains(".eh_frame_hdr") && !text.contains("GNU_EH_FRAME"), "{text}");
+    // An explicit description that retains the output name still gets a
+    // header; merely claiming the input is not the same as renaming it.
+    let script = std::fs::read_to_string(dir.join("r.lds")).unwrap().replace(".myeh :", ".eh_frame :");
+    std::fs::write(dir.join("r.lds"), script).unwrap();
+    linked(&dir, "ld", &["r.o", "-T", "r.lds", "--eh-frame-hdr", "-o", "same"]);
+    let out = Command::new("readelf").args(["-S", "-l", "-W"]).arg(dir.join("same")).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains(".eh_frame_hdr") && text.contains("GNU_EH_FRAME"), "{text}");
 }
 
 /// Severity: wrong-output (keeps dead code; can fail a link GNU ld completes).
@@ -348,4 +360,33 @@ fn gnu_zero_range_pruning_preserves_riscv_relocation_computed_ranges() {
     assert!(String::from_utf8_lossy(&relocations.stdout).contains("R_RISCV_ADD32"));
     linked(&dir, "ld", &["r.o", "-o", "out", "--eh-frame-hdr"]);
     assert_eq!(fdes(&dir.join("out")).len(), 1, "relocated nonempty range must remain");
+}
+
+/// Severity: wrong-output (runtime: unwinding stops early).
+/// Reference: LLD 23's ICF folds empty sections too: clang's
+/// `-ffunction-sections` body of `void e(void){ __builtin_unreachable(); }`
+/// is an empty `.text.e` with a zero-length FDE, and LLD folds every such
+/// section into the object's empty `.text`, dropping their FDEs. bald's
+/// ld.lld mode never considers a zero-size section, so the zero-length
+/// FDEs stay, and LLD's one-row-per-address `.eh_frame_hdr` then points the
+/// next function's address at an empty FDE: `_Unwind_Backtrace` from that
+/// function returns 2 frames (LLD 23: 7).
+/// Repro: empty `.text.e0`/`.text.e1` with FDEs plus `_start`; `ld.lld
+/// --icf=all --print-icf-sections` → LLD: "removing identical section
+/// (.text.e0)" and "(.text.e1)"; bald: neither.
+/// Offender: `crates/bald-icf-candidates/src/lib.rs` `collect_candidates`
+/// (`s.sh_size == 0` skips the section before the candidate checks).
+#[test]
+fn lld_icf_folds_empty_function_sections() {
+    let dir = scratch("icfempty");
+    assemble(
+        &dir,
+        "e",
+        ".text\n.section .text._start,\"ax\",@progbits\n.globl _start\n_start:\n.cfi_startproc\nret\n.cfi_endproc\n\
+         .section .text.e0,\"ax\",@progbits\n.globl e0\ne0:\n.cfi_startproc\n.cfi_endproc\n\
+         .section .text.e1,\"ax\",@progbits\n.globl e1\ne1:\n.cfi_startproc\n.cfi_endproc\n",
+    );
+    let out = linked(&dir, "ld.lld", &["e.o", "-o", "out", "--icf=all", "--print-icf-sections"]);
+    let report = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(report.contains("(.text.e1)"), "empty sections are not folded: {report:?}");
 }

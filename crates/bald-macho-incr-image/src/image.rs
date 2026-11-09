@@ -158,7 +158,7 @@ impl OutputImage {
         Some(stubs)
     }
 
-    /// The image's commands, if it is a 64-bit, chained-fixup, signed image
+    /// The image's commands, if it is a 64-bit, chained-fixup image
     /// with a symbol table: what an incremental bald link writes.
     pub fn read(file: &File) -> Option<Self> {
         let mut head = vec![0; 32];
@@ -256,9 +256,13 @@ impl OutputImage {
                 _ => {}
             }
         }
-        let [chained, exports, function_starts, data_in_code, signature] = linkedit;
-        if (chained.command == 0) == dyld_info.is_none() || signature.command == 0 {
+        let [chained, exports, function_starts, data_in_code, mut signature] = linkedit;
+        if (chained.command == 0) == dyld_info.is_none() {
             return None;
+        }
+        let file_len = file.metadata().ok()?.len();
+        if signature.command == 0 {
+            signature.offset = u32::try_from(file_len).ok()?;
         }
         Some(Self {
             head,
@@ -274,7 +278,7 @@ impl OutputImage {
             function_starts,
             data_in_code,
             signature,
-            file_len: file.metadata().ok()?.len(),
+            file_len,
             dylibs,
         })
     }

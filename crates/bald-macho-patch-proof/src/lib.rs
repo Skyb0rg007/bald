@@ -90,8 +90,12 @@ pub fn prove<'link>(
             }
         }
     }
-    let image::Signed { writes, uuid, zeros, prewritten } =
-        pages.sign(&image, early).ok_or_else(|| String::from("the output's signature cannot be updated"))?;
+    let image::Signed { writes, uuid, zeros, prewritten, unsigned_hashes } = pages
+        .sign(&image, early, &mut snapshot.unsigned_hashes)
+        .ok_or_else(|| String::from("the output's signature cannot be updated"))?;
+    if let Some(hashes) = unsigned_hashes {
+        snapshot.unsigned_hashes = hashes;
+    }
     Ok(Plan {
         source: file,
         snapshot,
