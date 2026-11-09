@@ -39,7 +39,7 @@ Two changes are made to Wild's harness, both switched on only by
 BALD_WILD_UNDER_TEST: links that it would run in-process through libwild go
 through the `wild` binary instead (so through Bald), and the check that the
 output's .comment names Wild is skipped. linker-diff runs with the keys in
-scripts/results/wild-testsuite/diff-ignore.txt ignored: differences already
+scripts/expectations/wild-testsuite/diff-ignore.txt ignored: differences already
 recorded in ff79dcc5d:CORRECTNESS-BACKLOG.md, or ones that are Bald's choice (its PLT
 format, which linker-diff cannot parse, or its relaxations).
 
@@ -154,7 +154,7 @@ def run(tests, source, work, side, arch, env):
     ignore = []
     if side == "bald":
         ignore = [line.split("\t")[0] for line in
-                  (ROOT / "scripts" / "results" / "wild-testsuite" / "diff-ignore.txt")
+                  (ROOT / "scripts" / "expectations" / "wild-testsuite" / "diff-ignore.txt")
                   .read_text().splitlines() if line.strip() and not line.startswith("#")]
     config.write_text(f"run_all_diffs = true\nllvm_tools_dir = \"/usr/bin\"\n"
                       f"diff_ignore = {json.dumps(ignore)}\n")

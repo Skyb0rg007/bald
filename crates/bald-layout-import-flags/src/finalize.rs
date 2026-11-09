@@ -30,22 +30,13 @@ pub fn finalize_global_flags(
         for gidx in preemptible.iter() {
             let global = &resolution.globals[gidx.index()];
             let protected_object = global.visibility() == 3
-                && match global.def {
-                    Definition::Section(r) => {
-                        let file = &_files[r.file.index()];
-                        let kind = file.symbols[r.sym.index()].sym_type();
-                        kind == bald_elf_types::STT_OBJECT
-                            || kind == bald_elf_types::STT_FUNC
-                                && matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64)
-                    }
-                    Definition::Common { .. }
-                    | Definition::LinkerDefined
-                    | Definition::Absolute { .. }
-                    | Definition::WeakUndef
-                    | Definition::DeferredUndef
-                    | Definition::Dynamic { .. }
-                    | Definition::DiscardedCommon { .. } => false,
-                };
+                && global.def.section().is_some_and(|r| {
+                    let file = &_files[r.file.index()];
+                    let kind = file.symbols[r.sym.index()].sym_type();
+                    kind == bald_elf_types::STT_OBJECT
+                        || kind == bald_elf_types::STT_FUNC
+                            && matches!(file.e_machine, bald_elf_types::EM_386 | bald_elf_types::EM_X86_64)
+                });
             if !protected_object {
                 global_flags[gidx.index()] &= !GF_BASE_REL;
             }

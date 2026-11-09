@@ -276,7 +276,7 @@ uv run --managed-python --script scripts/test-pe-def-boundaries.py target/releas
 uv run --managed-python --script scripts/test-pe-def-eof.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-pe-def-identities.py target/release/bald || exit 1
 python3 scripts/test-correctness-def-round2.py --bald target/release/bald --output /dev/null || exit 1
-python3 scripts/results/backlog-round2-def-2026-10-25/whole-import.py target/release/bald /dev/null || exit 1
+python3 scripts/test-correctness-def-whole-import.py target/release/bald /dev/null || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-pe.py target/release/bald -k f14 || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-elf.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-expanded-pe.py target/release/bald || exit 1

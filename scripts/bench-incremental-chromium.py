@@ -87,7 +87,7 @@ def link(bald: Path, arguments: str, build: Path, log: Path) -> tuple[float, str
 
 
 def probe(repo: Path, script: str, build: Path, results: Path, log: Path) -> bool:
-    path = repo / 'scripts/results/windows-2026-09-05' / script
+    path = repo / 'scripts/windows-probes' / script
     command = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
                f"& '{path}' -Arms bald -Build '{build}' -Results '{results}'"]
     return run(command, repo, log, timeout=1800) == 0

@@ -1,6 +1,0 @@
-==15549== Massif, a heap profiler
-==15549== Copyright (C) 2003-2024, and GNU GPL'd, by Nicholas Nethercote et al.
-==15549== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
-==15549== Command: /workspace/scratch/perf-before/merge_system rich 1
-==15549== 
-==15549== 

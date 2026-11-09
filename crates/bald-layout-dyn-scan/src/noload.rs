@@ -51,16 +51,7 @@ pub(super) fn filter_sites(
                     if flags[id.index()] & (local | bald_reloc_scan::GF_INTERPOSABLE) != local {
                         None
                     } else {
-                        match resolution.globals[id.index()].def {
-                            bald_resolve_types::Definition::Section(origin) => Some(origin),
-                            bald_resolve_types::Definition::Common { .. }
-                            | bald_resolve_types::Definition::DiscardedCommon { .. }
-                            | bald_resolve_types::Definition::LinkerDefined
-                            | bald_resolve_types::Definition::Absolute { .. }
-                            | bald_resolve_types::Definition::WeakUndef
-                            | bald_resolve_types::Definition::DeferredUndef
-                            | bald_resolve_types::Definition::Dynamic { .. } => None,
-                        }
+                        resolution.globals[id.index()].def.section()
                     }
                 };
                 let identity = |origin: InputSymbolId| {

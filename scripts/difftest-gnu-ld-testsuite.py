@@ -25,7 +25,7 @@ there is none. Results, with -TRIPLE after each name for a --target run:
     WORK/bald-passes.txt          the cases Bald passes, one per line
 
 With --expect FILE (a previous bald-passes.txt, such as the checked-in
-scripts/results/gnu-ld-testsuite/bald-passes.txt), the run fails only when
+scripts/expectations/gnu-ld-testsuite/bald-passes.txt), the run fails only when
 a case in FILE no longer passes: the gate for nightly runs, which new
 passes do not trip. --update rewrites FILE with this run's passes.
 

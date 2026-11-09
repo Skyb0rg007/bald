@@ -73,7 +73,7 @@ pub fn report(
     } else {
         // Empty backend inputs depend on the target and output kind.
         let x86 = matches!(opts.arch, Arch::X86 | Arch::X86_64);
-        let ppc64 = matches!(opts.arch, Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc64Be);
+        let ppc64 = opts.arch.is_ppc64();
         let ppc32 = opts.arch == Arch::Ppc32;
         let pic_only = ppc64
             || ppc32

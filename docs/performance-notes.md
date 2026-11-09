@@ -277,16 +277,15 @@ before trying to remove it.
 Each was screened on the large-C++ matrix with matched fork modes and
 rejected; runtime source and PGO stayed unchanged.
 
-| Candidate | Observation | Record |
-|---|---|---|
-| Relocation prefetch; XXH3 merge hashing | All twelve plain-build comparisons inconclusive | [follow-up](../scripts/results/mold-followup-2026-09-21/README.md) |
-| Prefetch plus XXH3 together | 64 pairs per case: Godot reused output improves, Blender debug reused output regresses | [bundle](../scripts/results/mold-bundle-2026-09-21/README.md) |
-| Select that bundle for a 2–8 GiB input census | Both dispatch implementations regress Godot reuse | [dispatch](../scripts/results/mold-dispatch-2026-09-21/README.md) |
-| Archive-scan sharing, 48-worker placement and stored-string prefetch, all eight combinations | No bundle passes the no-regression rule. Wider workers regress Blender debug fresh/no-fork; archive sharing's ~0.9% aggregate gain hides a Blender release reuse/fork regression | [combinations](../scripts/results/inconclusive-combinations-2026-09-21/README.md) |
+| Candidate | Observation |
+|---|---|
+| Relocation prefetch; XXH3 merge hashing | All twelve plain-build comparisons inconclusive |
+| Prefetch plus XXH3 together | 64 pairs per case: Godot reused output improves, Blender debug reused output regresses |
+| Select that bundle for a 2–8 GiB input census | Both dispatch implementations regress Godot reuse |
+| Archive-scan sharing, 48-worker placement and stored-string prefetch, all eight combinations | No bundle passes the no-regression rule. Wider workers regress Blender debug fresh/no-fork; archive sharing's ~0.9% aggregate gain hides a Blender release reuse/fork regression |
 
 Selective distinct-count sizing of merge tables was kept: it saves 492 MiB
-(3.30%) peak RSS on Blender debug with no clear latency change
-([record](../scripts/results/merge-allocation-2026-09-21/README.md)).
+(3.30%) peak RSS on Blender debug with no clear latency change.
 
 ## Profile-tail campaign on the i9 (2026-10-08)
 
@@ -356,8 +355,7 @@ The final density/node-ID comparator still defines the same complete order.
 Twelve balanced A/B rounds, Rust 1.99 release profile, five-CPU Linux container:
 sparse graphs took 0.836 times baseline (95% paired interval 0.823–0.849).
 Mixed and chain cases were neutral (0.997 and 0.994); isolated zero-weight
-edges measured 1.026 (0.998–1.056). All fingerprints matched. Full samples and
-binary hashes are in `docs/perf/2026-10-25/c3.json`. These are component timings,
+edges measured 1.026 (0.998–1.056). All fingerprints matched. These are component timings,
 not end-to-end linker claims. The existing randomized C³ reference tests,
 including saturating weights, rounded density ties and zero-size nodes, passed.
 
@@ -391,8 +389,7 @@ original scan at `1b7e1e96b`:
 The empty-table cost rises about one nanosecond (6 to 7 ns); all nonempty
 fixtures improve. Fixtures are built outside timers, and the driver verifies
 identical output lengths and input fingerprints. Tiny cases run a million
-iterations per sample. Full samples, binary hashes and host information are
-in `docs/perf/2026-10-25/android-scan.json`. Reproduce by freezing the `scan`
+iterations per sample. Reproduce by freezing the `scan`
 executables from `cargo bench -p bald-android-relocs --bench scan --no-run`,
 then running `scripts/bench-components.py --suite android-scan --before DIR
 --after DIR --rounds 16 --cpu 0 --output FILE`.
@@ -415,8 +412,7 @@ On a 16,384-name rich index, measured peak heap falls 10.8% and whole-process
 instructions fall 2.2%. Twelve balanced timing rounds show modest gains or
 neutral results on larger cases and 15–27% gains on tiny/empty cases; one
 system-allocator fixture regresses about 1%, with neutral bump-allocator time.
-Exact output comparisons pass. Full evidence, caveats and reproduction are in
-[the component report](perf/2026-10-25/debug-names/README.md).
+Exact output comparisons pass.
 
 ## Component audit: cardinality exponent construction (2026-10-25)
 
@@ -426,8 +422,7 @@ range stays normal and exactly representable; estimates, summation order and
 rounding are unchanged. Sixteen balanced component rounds show 3.5–4.5x faster
 capacity queries across seven cases (about 1.5 microseconds to 0.41 microseconds
 for typical sketches). No allocation or table is added. Differential tests
-against the previous formula and dependent merge-sketch tests pass. See
-[measurements and reproduction](perf/2026-10-25/cardinality/README.md).
+against the previous formula and dependent merge-sketch tests pass.
 
 ## Component audit: empty zlib streams (2026-10-25)
 
@@ -439,8 +434,7 @@ from about 13 microseconds to 30 nanoseconds; whole-process diagnostic peak
 heap falls 91% and instructions fall 98% for a 100-call benchmark. Nonempty
 compression has no algorithm change. The ordinary component matrix exposed
 code-layout-sensitive shifts in unchanged controls; fixed-alignment diagnostic
-builds isolate that effect. Full results and caveats are in
-[the report](perf/2026-10-25/zlib-empty/README.md).
+builds isolate that effect.
 
 ## Component audit: one-allocation PDB source-name normalization (2026-10-25)
 
@@ -452,7 +446,7 @@ improve. Allocation requests and requested bytes halve in the isolated
 normalizer. Complete 64-source descriptor construction makes exactly 64 fewer
 allocations, with identical stream bytes. Unicode/control-byte tests and
 PE-PDB downstream tests pass. Several table-buffer and record-padding
-experiments were rejected. See [evidence and reproduction](perf/2026-10-25/pdb-normalize/README.md).
+experiments were rejected.
 
 ## Component audit: coalesced fragment-liveness masks (2026-10-25)
 
@@ -463,7 +457,7 @@ retaining zeroed allocation and the get/mark paths. Sixteen paired component
 rounds show about 15% faster construction on that case and 3% on short-fragment
 inputs; most controls are neutral. Peak diagnostic heap stays identical and
 whole-process guest instructions fall about 0.93%. Exact-bit, padding and
-concurrent-mark tests pass. See [the evidence and caveats](perf/2026-10-25/fragment-live/README.md).
+concurrent-mark tests pass.
 
 ## Component audit: vector AES output digests (2026-10-25)
 
@@ -473,8 +467,7 @@ eight paired component rounds measure 1 MiB chunks at 0.767 times old runtime
 dispatch (95% interval 0.738–0.798), and 4 KiB at 0.689 (0.679–0.699).
 Buffers below 1 KiB retain AES-NI. Full-link screens remain inconclusive,
 including several slower point estimates; no whole-link gain is claimed.
-A repeated-discarded-symbol COMDAT cache was rejected. See
-[measurements and reproduction](../scripts/results/vector-aes-2026-10-25/README.md).
+A repeated-discarded-symbol COMDAT cache was rejected.
 
 ## Whole links: bound the packed output-name cache (2026-10-25)
 
@@ -485,7 +478,7 @@ independent-copy blocks on Ryzen 9 7950X3D confirm 2.70% lower whole-link
 latency on custom sections with one worker and fresh ext4 output; the adjusted
 upper change bound is −2.59%. Ordinary-object and A/A controls pass the 1%
 budget. Four-worker campaigns remain unqualified because their A/A parity
-checks fail. See [evidence and limits](../scripts/results/packed-name-cache-2026-10-25/README.md).
+checks fail.
 
 ## Whole links: medium debug-string merge strategy (2026-10-25)
 
@@ -496,5 +489,4 @@ maps. Thirty-two fixed independent-copy blocks on Ryzen 9 7950X3D confirm
 output; the adjusted change interval is −2.46% to −0.86%. LLVM without GC and
 both A/A equivalence controls pass the 1% budget. All 14 development scorecard
 outputs remain correct and byte-identical. Rival screens favor Bald on the
-affected case, but no new canonical aggregate score is claimed. See
-[raw records, bounds and reproduction](../scripts/results/medium-merge-2026-10-25/README.md).
+affected case, but no new canonical aggregate score is claimed.

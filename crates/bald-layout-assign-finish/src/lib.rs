@@ -279,8 +279,8 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         let dynamic_gnu = !static_gnu
             && !iplt.slots.is_empty()
             && dyn_info.as_ref().is_some_and(|info| {
-                info.metadata.dynsyms.iter().any(|&id| match resolution.globals[id.index()].def {
-                    Definition::Section(input) => {
+                info.metadata.dynsyms.iter().any(|&id| {
+                    resolution.globals[id.index()].def.section().is_some_and(|input| {
                         let sym = &files[input.file.index()].symbols[input.sym.index()];
                         sym.binding() == STB_GNU_UNIQUE
                             || sym.sym_type() == STT_GNU_IFUNC
@@ -288,14 +288,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                                     || arch == Arch::Ppc64V1
                                     || (arch == Arch::X86_64 || arch.is_aarch64() || arch.is_riscv())
                                         && !iplt.canonical.contains(&GotTarget::global(id)))
-                    }
-                    Definition::Common { .. }
-                    | Definition::LinkerDefined
-                    | Definition::Absolute { .. }
-                    | Definition::WeakUndef
-                    | Definition::DeferredUndef
-                    | Definition::Dynamic { .. }
-                    | Definition::DiscardedCommon { .. } => false,
+                    })
                 })
             });
         if static_gnu || dynamic_gnu { bald_elf_types::ELFOSABI_GNU } else { 0 }

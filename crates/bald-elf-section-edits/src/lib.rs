@@ -241,17 +241,12 @@ pub fn check_script_discarded_references(
             }
         });
     }
-    let defined_in_gone = |global: &bald_resolve_types::Global| match global.def {
-        Definition::Section(r) => files[r.file.index()]
-            .sym_real_section(r.sym.index())
-            .is_some_and(|section| gone[r.file.index()].get(section.index()) == Some(&true)),
-        Definition::Common { .. }
-        | Definition::LinkerDefined
-        | Definition::Absolute { .. }
-        | Definition::WeakUndef
-        | Definition::DeferredUndef
-        | Definition::Dynamic { .. }
-        | Definition::DiscardedCommon { .. } => false,
+    let defined_in_gone = |global: &bald_resolve_types::Global| {
+        global.def.section().is_some_and(|r| {
+            files[r.file.index()]
+                .sym_real_section(r.sym.index())
+                .is_some_and(|section| gone[r.file.index()].get(section.index()) == Some(&true))
+        })
     };
     let local_partial = relocatable && !lld && script.is_some();
     if !local_partial

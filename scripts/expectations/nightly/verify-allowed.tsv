@@ -1,0 +1,15 @@
+# Rule and output file name of each output-verifier rejection the nightly
+# verify stage accepts: GNU ld behaviour bald reproduces on purpose, which
+# elf_verify.py's reference-free rules do not allow for.
+#
+# A rejected ONLY_IF section's assignment leaves its undefined symbol the
+# value it computed, as in GNU ld (rejected_constraints_evaluate_...).
+undefined-with-value	rejected-symbols.out
+# Input sections named like linker-made ones join them after the linker's
+# contents, as GNU ld takes them (inputs_named_like_linker_sections_...).
+entsize	out
+symbol-section	out
+gnu-hash	out
+versym	out
+# A script host section holding .dynsym and other contents.
+entsize	synthetic-constraints.out

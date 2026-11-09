@@ -401,7 +401,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         )?
     } else if arch == Arch::Ppc32 && !args.elf.linking.ld_lld {
         flags::ppc32(object_flags)?
-    } else if !args.elf.linking.ld_lld && matches!(arch, Arch::Aarch64 | Arch::Aarch64Be) {
+    } else if !args.elf.linking.ld_lld && arch.is_aarch64() {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     } else {
         0
@@ -491,8 +491,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && !args.elf.linking.ld_lld
         && let Some(exec) = args.elf.layout.execstack
     {
-        let first_missing = matches!(arch, Arch::Aarch64 | Arch::Aarch64Be)
-            || files.first().is_some_and(|file| file.section_features.stack_note().is_none());
+        let first_missing =
+            arch.is_aarch64() || files.first().is_some_and(|file| file.section_features.stack_note().is_none());
         let mut stack = bald_elf_stack_policy::gnu(files, arch.e_machine(), 0, true);
         stack.exec |= first_missing && exec;
         stack.header |= first_missing;
@@ -819,7 +819,7 @@ fn validate_target_options(
             Family::Arm => matches!(arch, Arch::Arm | Arch::ArmBe),
             Family::Aarch64 => arch.is_aarch64(),
             Family::Riscv => arch.is_riscv(),
-            Family::Ppc64 => matches!(arch, Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1),
+            Family::Ppc64 => arch.is_ppc64(),
         };
         if supported && name == "zicfilp" {
             if args.elf.linking.ld_lld {

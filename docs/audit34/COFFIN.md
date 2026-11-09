@@ -27,3 +27,41 @@ with `CARGO_BIN_EXE_bald` pointing at a wrapper for the reference lld-link.
 | A34-COFFIN-16 | MinGW (`/lldmingw`, `ld.lld -m i386pep`): a relocation against a symbol in a dropped LNK_INFO section fails as "undefined symbol"; LLD MinGW ignores relocations against discarded symbols (field 0) | wrong-output (valid link rejected) | crates/bald-pe-resolve-target/src/lib.rs (dropped-section targets) | crates/bald/tests/audit34_coffin.rs::a34_coffin_16_mingw_ignores_relocations_against_dropped_info_sections | failing |
 | A34-COFFIN-17 | Image symbol table panics ("attempt to subtract with overflow", coff-symtab lib.rs:297) for an object with an uninitialized `.data` before an initialized one (two `.data` outputs) under `ld.lld -m i386pep` / `lld-link /lldmingw /debug:dwarf` | crash | crates/bald-pe-coff-symtab/src/lib.rs `symbols` (`place`: `rva - base`) | crates/bald/tests/audit34_coffin.rs::a34_coffin_17_split_data_sections_do_not_crash_the_symbol_table | failing |
 | A34-COFFIN-18 | GNU personality splits `.data` inputs with different content flags (uninitialized then initialized) into two `.data` output sections; GNU ld's `*(.data)` collects them into one (vs GNU ld 2.41.90; same script rule in 2.44) | wrong-output (layout) | crates/bald-pe-section-discovery/src/lib.rs `gnu_placement` | crates/bald/tests/audit34_coffin.rs::a34_coffin_18_gnu_collects_every_data_input_into_one_section | failing |
+| A34-COFFIN-19 | GNU personality puts orphan (unscripted) sections in name order after `.rdata` (and `.bss` after them); GNU ld's `place_orphan` puts each after the section of its kind: `.text .zcode .data .adata .rdata .brdata .bss .cbss` (vs GNU ld 2.41.90) | wrong-output (layout) | crates/bald-pe-write-prepare/src/synthetics.rs `output_order_with_text` (GNU custom sections) | crates/bald/tests/audit34_coffin.rs::a34_coffin_19_gnu_orphans_follow_the_section_of_their_kind | failing |
+| A34-COFFIN-20 | ARM64: thunk islands reserved (and kept) for every short branch to an external symbol whose estimated image span exceeds its range (TBZ ±32 KiB, B.cond/CBZ ±1 MiB), even when it reaches its target; LLD adds thunks only for branches actually out of range (`.text` 0x14 vs 0x24 bytes) | wrong-output (code layout) | crates/bald-pe-range-thunks/src/lib.rs `sites`/`place` | crates/bald/tests/audit34_coffin.rs::a34_coffin_20_arm64_thunks_only_for_branches_out_of_range | failing |
+
+## Checked and matching LLD 23
+
+Weak externals with each search characteristic (NOLIBRARY, LIBRARY, ALIAS,
+ANTI_DEPENDENCY), with or without an archive defining the name (no member is
+pulled; a member loaded for another reason wins), fallbacks that are local,
+section symbols, absolute, common, undefined or in a losing COMDAT, chains,
+cycles, same-object `anti`/`reg` pairs; commons from archives and against
+archive definitions, size-derived alignment cap 32, `/align`; absolute
+symbols under ADDR64/ADDR32/ADDR32NB/REL32/REL32_N/SECTION (SECREL refused)
+on x64, i386 and ARM64, and absolute duplicates; IMAGE_SCN_LNK_REMOVE,
+LNK_INFO, LNK_NRELOC_OVFL (70,000 relocations), ALIGN_1..8192, no ALIGN bits
+(16), NO_PAD, discardable code, mixed `.data` flags; bigobj with 70,000
+sections (also inside an llvm-lib archive); `@feat.00` SafeSEH and guard
+flags with `.sxdata`/`.gfids$y` (valid tables); `.drectve` quoting,
+`/EXPORT:a=b`, ordinals, NONAME/PRIVATE/DATA, duplicates, `/INCLUDE`,
+`/MERGE`, `/SECTION`, `/ALTERNATENAME`, `/DEFAULTLIB`, NUL/tab/newline
+separators, UTF-8 BOM, non-LNK_INFO `.drectve`; COMDAT ANY/NODUPLICATES/
+SAME_SIZE/EXACT_MATCH/LARGEST (equal and different sizes), associative
+chains, assoc-to-non-COMDAT, self/cyclic assoc errors, static leaders;
+long section names (`/n`, `/000n`, `//base64`), string-table size errors;
+ARM64 PAGEBASE/PAGEOFFSET/SECREL_* /BRANCH*/REL32/ADDR*; SECREL/SECTION into
+merged sections; unsupported relocation types.
+
+Not filed (bald stricter than LLD on malformed input, or LLD wrong): LLD
+segfaults on out-of-range relocation symbol indices and aux-less weak
+externals (bald errors); associative COMDAT parents 0 or past the table, a
+section name offset 0, an aux count past the table, and relocations past
+the section end are accepted by LLD and rejected by bald; IMAGE_REL_AMD64/
+ARM64_ABSOLUTE is an error in LLD 23 and ignored by bald (as the spec says);
+ARM64 ADRP to a far absolute wraps in LLD; a relocation in an uninitialized
+section gets a base relocation in LLD and nothing in bald. GNU ld 2.41.90
+segfaults on weak-alias chains, so GNU weak semantics were not compared;
+GNU common-symbol order follows BFD hash traversal and was not compared.
+`crates/bald-pe-write-headers` `tests::writes_a_minimal_header` fails on main
+independently of this audit (expects `PE\0\0` at 128).

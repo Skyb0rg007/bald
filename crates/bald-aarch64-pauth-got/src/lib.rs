@@ -165,16 +165,7 @@ impl DynamicGot<'_, '_> {
         let value = || bald_reloc::got_target_value(target, resolution, self.values);
         let origin = match target {
             GotTarget::Local(file, sym) => Some(InputSymbolId::new(file, sym)),
-            GotTarget::Global(global) => match resolution.globals[global.index()].def {
-                Definition::Section(origin) => Some(origin),
-                Definition::Common { .. }
-                | Definition::LinkerDefined
-                | Definition::Absolute { .. }
-                | Definition::WeakUndef
-                | Definition::DeferredUndef
-                | Definition::Dynamic { .. }
-                | Definition::DiscardedCommon { .. } => None,
-            },
+            GotTarget::Global(global) => resolution.globals[global.index()].def.section(),
         };
         let resolver = if let Some(origin) = origin {
             bald_pauth_data::ifunc_resolver(self.files, origin, self.outsecs, self.placements, self.deletions)?

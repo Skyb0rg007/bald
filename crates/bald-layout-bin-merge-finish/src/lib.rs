@@ -283,16 +283,7 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let Some(&gidx) = resolution.file_globals[fi].get(input_sym - obj.first_global) else {
                     continue;
                 };
-                match resolution.globals[gidx.index()].def {
-                    Definition::Section(origin) => Some(origin),
-                    Definition::Common { .. }
-                    | Definition::LinkerDefined
-                    | Definition::Absolute { .. }
-                    | Definition::WeakUndef
-                    | Definition::DeferredUndef
-                    | Definition::Dynamic { .. }
-                    | Definition::DiscardedCommon { .. } => None,
-                }
+                resolution.globals[gidx.index()].def.section()
             };
             let Some(target) = target else {
                 continue;

@@ -1,6 +1,0 @@
-==41654== Massif, a heap profiler
-==41654== Copyright (C) 2003-2024, and GNU GPL'd, by Nicholas Nethercote et al.
-==41654== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
-==41654== Command: /workspace/scratch/perf-before/streams zlib6-0-words 100
-==41654== 
-==41654== 

@@ -15,9 +15,9 @@ pub fn validate(
     owners: &FxHashMap<Vec<u8>, SymbolSection>,
     (arch, lld): (Arch, bool),
 ) -> Result<()> {
-    let primary = if matches!(arch, Arch::Aarch64 | Arch::Aarch64Be) {
+    let primary = if arch.is_aarch64() {
         R_AARCH64_ABS32
-    } else if matches!(arch, Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be) {
+    } else if arch.is_riscv() {
         R_RISCV_32
     } else if arch == Arch::X86 && !lld {
         bald_elf_types::R_386_16
@@ -32,7 +32,7 @@ pub fn validate(
             }
             for rela in object.relas_for(si)? {
                 let rtype = rela.rtype();
-                let riscv_low12 = matches!(arch, Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be)
+                let riscv_low12 = arch.is_riscv()
                     && !lld
                     && matches!(rtype, bald_elf_types::R_RISCV_LO12_I | bald_elf_types::R_RISCV_LO12_S);
                 let low12 = arch.is_aarch64()

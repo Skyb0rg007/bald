@@ -12,29 +12,29 @@
 #   suite      `cargo test -p bald`, minus the cases that need LLVM 22
 #   llvm22     those cases, with LLVM 22 first on PATH
 #   verify     the suite with verify-output.py checking every output; fails
-#              on a rejection not in scripts/results/nightly/verify-allowed.tsv
+#              on a rejection not in scripts/expectations/nightly/verify-allowed.tsv
 #   relink     the suite with verify-relink.py: every link's null and patch
 #              relinks against full links (BALD_RELINK_SAMPLE thins it)
 #   gnu-ld     binutils' own `make check-ld` with bald as ld, failing when a
-#              case in scripts/results/gnu-ld-testsuite/bald-passes.txt
+#              case in scripts/expectations/gnu-ld-testsuite/bald-passes.txt
 #              stops passing
 #   gnu-ld-cross  the same for the AArch64, RISC-V, LoongArch and POWER
 #              cross targets, gated on bald-passes-TRIPLE.txt beside it
 #   gold       GNU gold's separate native end-to-end suite; regression gate
-#              in scripts/results/gold-testsuite/bald-passes.txt
+#              in scripts/expectations/gold-testsuite/bald-passes.txt
 #   ld64       opt-in on macOS: Apple's suite against the public SDK;
 #              survey mode until BALD_LD64_EXPECT names an observed pass gate
 #   ld64-cross  SDK-free Apple fixtures on arm64/x86-64, using LLD and Unicorn;
-#              gate in scripts/results/ld64-cross/bald-passes.txt
+#              gate in scripts/expectations/ld64-cross/bald-passes.txt
 #   rad        RAD Linker's original Linux-enabled PE/COFF tests;
-#              gate in scripts/results/rad-testsuite/bald-passes-linux.txt
+#              gate in scripts/expectations/rad-testsuite/bald-passes-linux.txt
 #   mold       mold's test suite with bald as ld and as ld.lld, GNU ld and
 #              LLD as the references, on x86-64 and under QEMU on AArch64,
 #              RISC-V, LoongArch and POWER; fails when a test in
-#              scripts/results/mold-testsuite/bald-passes.txt stops passing
+#              scripts/expectations/mold-testsuite/bald-passes.txt stops passing
 #   wild       Wild's integration tests with bald standing in for wild, on
 #              the same architectures; fails when a test in
-#              scripts/results/wild-testsuite/bald-passes.txt stops passing
+#              scripts/expectations/wild-testsuite/bald-passes.txt stops passing
 #   fuzz       every scripts/fuzz-*.py for $BALD_FUZZ_SECONDS (default 300)
 #              each, seed $BALD_FUZZ_SEED (default the day of the year);
 #              fuzz-relocations only with BALD_FUZZ_CONTROL, a baseline bald
@@ -114,7 +114,7 @@ stage_verify() {
   rm -f "$log"
   BALD_INTERNAL_VERIFY_OUTPUT=$root/scripts/verify-output.py BALD_VERIFY_LOG=$log \
     BALD_VERIFY_KEEP=$out/verify-rejected "${cargo_test[@]}" -- "${skip_llvm22[@]}"
-  python3 - "$log" scripts/results/nightly/verify-allowed.tsv <<'EOF'
+  python3 - "$log" scripts/expectations/nightly/verify-allowed.tsv <<'EOF'
 import json, os, sys
 allowed = {tuple(line.rstrip("\n").split("\t")[:2]) for line in open(sys.argv[2])
            if line.strip() and not line.startswith("#")}
@@ -160,13 +160,13 @@ EOF
 
 stage_gnu-ld() {
   python3 scripts/difftest-gnu-ld-testsuite.py "${BALD_GNU_LD_WORK:-$out/gnu-ld}" \
-    --bald target/ci-test/bald --expect scripts/results/gnu-ld-testsuite/bald-passes.txt
+    --bald target/ci-test/bald --expect scripts/expectations/gnu-ld-testsuite/bald-passes.txt
 }
 
 stage_gold() {
   uv run --managed-python --script scripts/difftest-gold-testsuite.py "${BALD_GOLD_WORK:-$out/gold}" \
-    --bald target/ci-test/bald --expect scripts/results/gold-testsuite/bald-passes.txt \
-    --semantic-expect scripts/results/gold-testsuite/semantic-passes.txt
+    --bald target/ci-test/bald --expect scripts/expectations/gold-testsuite/bald-passes.txt \
+    --semantic-expect scripts/expectations/gold-testsuite/semantic-passes.txt
 }
 
 stage_ld64() {
@@ -180,13 +180,13 @@ stage_ld64() {
 
 stage_ld64-cross() {
   uv run --managed-python --script scripts/difftest-ld64-testsuite.py "${BALD_LD64_CROSS_WORK:-$out/ld64-cross}" \
-    --mode cross --bald target/ci-test/bald --expect scripts/results/ld64-cross/bald-passes.txt \
-    --assertions-expect scripts/results/ld64-cross/bald-assertions.txt
+    --mode cross --bald target/ci-test/bald --expect scripts/expectations/ld64-cross/bald-passes.txt \
+    --assertions-expect scripts/expectations/ld64-cross/bald-assertions.txt
 }
 
 stage_rad() {
   uv run --managed-python --script scripts/difftest-rad-testsuite.py "${BALD_RAD_WORK:-$out/rad}" \
-    --bald target/ci-test/bald --expect scripts/results/rad-testsuite/bald-passes-linux.txt
+    --bald target/ci-test/bald --expect scripts/expectations/rad-testsuite/bald-passes-linux.txt
 }
 
 cross_targets=(aarch64-linux-gnu riscv64-linux-gnu loongarch64-linux-gnu powerpc64le-linux-gnu)
@@ -197,7 +197,7 @@ stage_gnu-ld-cross() {
     echo "== $target"
     python3 scripts/difftest-gnu-ld-testsuite.py "${BALD_GNU_LD_WORK:-$out/gnu-ld}" \
       --target "$target" --bald target/ci-test/bald \
-      --expect "scripts/results/gnu-ld-testsuite/bald-passes-$target.txt" || failed=1
+      --expect "scripts/expectations/gnu-ld-testsuite/bald-passes-$target.txt" || failed=1
   done
   return $failed
 }
@@ -206,14 +206,14 @@ stage_mold() {
   PATH=${BALD_TEST_CROSS_BIN:?run provision-test-env.sh}:$PATH \
     python3 scripts/difftest-mold-testsuite.py "${BALD_MOLD_WORK:-$out/mold}" \
     --bald target/ci-test/bald --gnu-ld "${BALD_REFERENCE_GNU_LD:-/usr/bin/ld.bfd}" \
-    --arch all --expect scripts/results/mold-testsuite/bald-passes.txt
+    --arch all --expect scripts/expectations/mold-testsuite/bald-passes.txt
 }
 
 stage_wild() {
   PATH=${BALD_TEST_CROSS_BIN:?run provision-test-env.sh}:$PATH \
     python3 scripts/difftest-wild-testsuite.py "${BALD_WILD_WORK:-$out/wild}" \
     --bald target/ci-test/bald --arch all \
-    --expect scripts/results/wild-testsuite/bald-passes.txt
+    --expect scripts/expectations/wild-testsuite/bald-passes.txt
 }
 
 stage_fuzz() {

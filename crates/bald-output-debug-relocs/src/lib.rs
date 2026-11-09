@@ -55,9 +55,7 @@ impl Tombstones {
 
     #[cold]
     pub fn write(&self, rtype: u32, dst: &mut [u8], offset: usize, value: u64) -> Result<bool> {
-        if matches!(self.arch, Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be)
-            && rtype == bald_elf_types::R_RISCV_SET_ULEB128
-        {
+        if self.arch.is_riscv() && rtype == bald_elf_types::R_RISCV_SET_ULEB128 {
             let (_, len) = bald_output_apply_util::riscv::read_uleb128(dst, offset)?;
             anyhow::ensure!(
                 bald_binary_write::write_uleb128_fixed(&mut dst[offset..offset + len], value),

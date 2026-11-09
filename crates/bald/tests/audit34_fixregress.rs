@@ -834,7 +834,7 @@ fn gnu_pe_crt_tables_stay_in_rdata_as_in_binutils_2_44() {
 /// Severity: wrong-output (script symbol value).
 ///
 /// Regression introduced on main after bfe02468b3 (2026-11-08 18:09 UTC,
-/// whose full suite rerun `scripts/results/full-validation-rerun-2026-11-08`
+/// whose full suite rerun, `431a45deb:scripts/results/full-validation-rerun-2026-11-08`,
 /// lists no failure of
 /// `crates/bald/tests/elf_gnu_open.rs::defined_reads_definitions_preceding_script_overrides`,
 /// which now fails) by one of the DEFINED-observation repairs since then:

@@ -180,16 +180,6 @@ release or loader works.
 - WASI memory64 applications: WASI SDK 33 has no wasm64 sysroot. The
   resolution corpus covers freestanding memory64 code.
 
-## Records
+## Performance
 
-Acceptance records in `scripts/results/wasm-2026-09-11/` (inputs, matrices and
-reference differences): [applications](../../scripts/results/wasm-2026-09-11/application-compatibility.md),
-[WASI SDK 33 Lua](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33.md) and
-[its LTO](../../scripts/results/wasm-2026-09-11/lua-wasi-sdk33-lto.md),
-[upstream Lua and resolution corpus](../../scripts/results/wasm-2026-09-11/upstream-and-stress.md),
-[malformed inputs](../../scripts/results/wasm-2026-09-11/malformed-inputs.md),
-[Emscripten SDK LTO](../../scripts/results/wasm-2026-09-11/emscripten-sdk-lto.md),
-[package isolation](../../scripts/results/wasm-2026-09-11/isolated-lto.md),
-[independent SDK build](../../scripts/results/wasm-2026-09-11/native-validation.md) and
-[Wasmtime, Wine and older Linux](../../scripts/results/wasm-2026-09-11/host-gaps.md).
 Current performance is tracked by the [benchmark guide](../../scripts/WASM-BENCHMARKS.md).

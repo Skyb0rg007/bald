@@ -76,8 +76,7 @@ The broad integration run is not fully green:
 
 - **12 linker-script assertions** reproduce the existing baseline behavior for
   common alignment, note placement/alignment, backend boundaries and synthetic
-  section sizes. Before-change reproductions are retained under
-  [`baseline-script-failures`](../scripts/results/cold-link-symbol-roots-2026-10-18/baseline-script-failures/).
+  section sizes.
 - **Two PE archive-selection assertions** reproduce the earlier baseline:
   `pe_archive_index_priority_is_proven_independently_of_member_order` observes
   provider 1 instead of 2; `pe_archive_reordering_reselects_providers_even_with_symbol_edits`

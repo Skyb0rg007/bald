@@ -43,7 +43,7 @@ def runtime_files(build: Path) -> list[Path]:
 
 
 def validation_context(repo: Path, build: Path, inputs: str, response: Path, evidence: Path) -> dict:
-    probes = repo / "scripts" / "results" / "windows-2026-09-05"
+    probes = repo / "scripts" / "windows-probes"
     debugger = Path(r"C:\bald-tools\llvm-22.1.8\bin")
     return {
         "schema": "bald.chromium-iteration", "input_inventory_sha256": inputs,

@@ -106,6 +106,23 @@ pub enum Definition {
     DiscardedCommon { size: u64 },
 }
 
+impl Definition {
+    /// The defining input symbol, for a definition in an input section.
+    #[inline]
+    pub const fn section(&self) -> Option<InputSymbolId> {
+        match *self {
+            Self::Section(symbol) => Some(symbol),
+            Self::Common { .. }
+            | Self::LinkerDefined
+            | Self::Absolute { .. }
+            | Self::WeakUndef
+            | Self::DeferredUndef
+            | Self::Dynamic { .. }
+            | Self::DiscardedCommon { .. } => None,
+        }
+    }
+}
+
 // Resolution stores one definition per global symbol, so keep the typed
 // dynamic-provider state from growing this hot table.
 const _: [(); 24] = [(); std::mem::size_of::<Definition>()];

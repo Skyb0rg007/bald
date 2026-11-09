@@ -1,6 +1,0 @@
-==62361== Massif, a heap profiler
-==62361== Copyright (C) 2003-2024, and GNU GPL'd, by Nicholas Nethercote et al.
-==62361== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
-==62361== Command: /workspace/scratch/frag-live-A/live large-128 1000
-==62361== 
-==62361== 

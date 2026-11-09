@@ -26,6 +26,13 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
     // ld.lld never reports a symbol named only by an R_*_NONE (type 0 on
     // every machine), such as ARM exidx's `__aeabi_unwind_cpp_pr0` marker.
     let skip_none = inputs.ld_lld;
+    let target_discarded = |target: bald_input_types::InputSectionId| {
+        inputs
+            .discarded
+            .get(target.file().index())
+            .and_then(Option::as_ref)
+            .is_some_and(|mask| mask.get(target.section().index()).copied().unwrap_or(false))
+    };
     let per_file: Vec<(Vec<GlobalId>, Vec<GlobalId>)> = inputs
         .files
         .par_iter()
@@ -81,15 +88,7 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
                                     bald_input_types::FileId::from_usize_unchecked(file_index),
                                     symbol as u32,
                                 )
-                                .is_some_and(|(target, _)| {
-                                    inputs
-                                        .discarded
-                                        .get(target.file().index())
-                                        .and_then(Option::as_ref)
-                                        .and_then(|mask| mask.get(target.section().index()))
-                                        .copied()
-                                        .unwrap_or(false)
-                                })
+                                .is_some_and(|(target, _)| target_discarded(target))
                             });
                             object
                                 .section_bytes(section)
@@ -120,15 +119,7 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
                                             bald_input_types::FileId::from_usize_unchecked(file_index),
                                             symbol as u32,
                                             true,
-                                            |target| {
-                                                inputs
-                                                    .discarded
-                                                    .get(target.file().index())
-                                                    .and_then(Option::as_ref)
-                                                    .and_then(|mask| mask.get(target.section().index()))
-                                                    .copied()
-                                                    .unwrap_or(false)
-                                            },
+                                            target_discarded,
                                         )
                                     })
                                 });

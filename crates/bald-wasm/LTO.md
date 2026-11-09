@@ -40,8 +40,7 @@ and the Mach-O C API fallback.
 Cross-version checks on macOS built Bald against LLVM 18.1.8 and 23.1.0 and
 linked full/ThinLTO inputs with the other runtime in each direction. This is
 coverage of those builds, not a promise that arbitrary vendor builds or future
-C++ SDK APIs are compatible. See the dated
-[audit evidence](../../scripts/results/llvm-user-audit-2026-10-25/report.txt).
+C++ SDK APIs are compatible.
 
 ## Backend selection
 
