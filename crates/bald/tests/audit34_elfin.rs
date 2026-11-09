@@ -432,3 +432,74 @@ fn a34_elfin_14_lld_canonical_ifunc_symbol_has_size_zero() {
     }
     assert_eq!(sizes, [("e", vec!["0 FUNC".to_string()]), ("p", vec!["0 FUNC".to_string()])]);
 }
+
+/// Severity: wrong-code (the PIE loads `base + 0x1234` instead of 0x1234).
+/// Reference: GNU ld (2.42, 2.44) `elf_i386_convert_load_reloc` rewrites a
+/// GOT32X `movl abs@GOT(%ebx), %eax` of a non-preemptible SHN_ABS symbol to
+/// `mov $abs, %eax` (`c7 c0 34 12 00 00`) in every output; only a symbol
+/// that moves with the image becomes `lea sym@GOTOFF(%ebx)`. LLD 23 keeps
+/// the GOT load. A GOTOFF `lea` of an absolute symbol is relative to the load
+/// address, so a PIE loaded anywhere but 0 computes the wrong value.
+/// Repro: `ab = 0x1234` (global, another object); `_start` sets up `%ebx`
+/// and does `movl ab@GOT(%ebx), %eax` (`as --32 -mrelax-relocations=yes`);
+/// `ld -m elf_i386 -pie`. bald writes `8d 83 .. lea -0xe3c(%ebx),%eax`
+/// (non-PIE is right: `mov $0x1234`).
+/// Offending function: i386 GOT32X relaxation (crates/bald-elf-i386/src/lib.rs
+/// GOT32X rewrite / crates/bald-output-apply-i386) choosing GOTOFF for an
+/// absolute symbol in PIC output. Lead from the FIXREGRESS2 audit.
+#[test]
+fn a34_elfin_15_gnu_i386_pie_got32x_of_absolute_symbol_is_not_gotoff() {
+    let t = scratch("15");
+    gas(&t, &["--32"], "abs", ".globl ab\nab = 0x1234\n");
+    gas(
+        &t,
+        &["--32", "-mrelax-relocations=yes"],
+        "m",
+        ".text\n.globl _start\n_start: call 1f\n1: pop %ebx\naddl $_GLOBAL_OFFSET_TABLE_+(.-1b), %ebx\n\
+         movl ab@GOT(%ebx), %eax\nret\n",
+    );
+    linked(&t, "ld", &["-m", "elf_i386", "-pie", "m.o", "abs.o", "-o", "m.pie"]);
+    let out = Command::new("objdump").arg("-d").arg(t.join("m.pie")).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let load = text
+        .split("<_start>:")
+        .nth(1)
+        .and_then(|body| body.lines().find(|line| line.contains("%eax")))
+        .expect("no load of %eax")
+        .split('\t')
+        .nth(1)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    assert_eq!(load, "c7 c0 34 12 00 00", "{text}");
+}
+
+/// Severity: wrong-output (low; a weak name missing from `.dynsym`).
+/// Reference: GNU ld (2.42, 2.44) `-z dynamic-undefined-weak` exports every
+/// undefined weak reference of a dynamic executable, including one only a
+/// data word names: non-PIE `.quad w` puts `w` in `.dynsym` beside the PLT
+/// (`wc`) and GOT (`wg`) weak references. (GNU also leaves an
+/// `R_X86_64_NONE` for the word.)
+/// Repro: `.weak w, wc, wg`; `.data .quad w`; `_start` calls `wc@PLT` and
+/// loads `wg@GOTPCREL`; `ld -z dynamic-undefined-weak a.o libdso.so`.
+/// bald's `.dynsym` has only `wc` and `wg`.
+/// Offending function: GNU-mode dynamic export of undefined weak data
+/// references in non-PIC executables (`bald-output-dyn-symbols` /
+/// dynamic-symbol selection). Lead from the FIXREGRESS2 audit.
+#[test]
+fn a34_elfin_16_gnu_dynamic_undefined_weak_exports_data_only_weak() {
+    let t = scratch("16");
+    gas(&t, &[], "dso", ".text\n.globl x\nx: ret\n");
+    linked(&t, "ld", &["-shared", "dso.o", "-o", "libdso.so"]);
+    gas(
+        &t,
+        &[],
+        "a",
+        ".weak w\n.weak wc\n.weak wg\n.data\n.quad w\n.text\n.globl _start\n_start: call wc@PLT\n\
+         movq wg@GOTPCREL(%rip),%rax\nret\n",
+    );
+    linked(&t, "ld", &["-z", "dynamic-undefined-weak", "a.o", "libdso.so", "-o", "a.out"]);
+    let image = t.join("a.out");
+    let names: Vec<&str> = ["w", "wc", "wg"].into_iter().filter(|name| symbol(&image, true, name).is_some()).collect();
+    assert_eq!(names, ["w", "wc", "wg"]);
+}
