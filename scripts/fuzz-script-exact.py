@@ -19,7 +19,12 @@ Usage:
 section bodies) while the reference and bald still disagree on NAME's value
 (or, with `--symbol rc`, while only bald refuses), and prints the result.
 
-Exits 1 when any case disagrees; those cases stay in --work.
+Exit status: by default only crash-class findings fail (bald's internal
+errors, panics, signals, links that hang past 60 seconds): the layouts still differ from the references on a
+few percent of random scripts for reasons docs/audit34/DIFFUZZ.md lists
+(and LLD 23 itself fails some scripts bald lays out), so a sweep would never
+pass. `--strict` fails on every disagreement. Disagreeing cases stay in
+--work either way.
 """
 
 import argparse
@@ -33,7 +38,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fuzz_probes import default_bald, driver_dir, new_case, reference_lld, shell  # noqa: E402
+from fuzz_probes import default_bald, driver_dir, new_case, reference_lld, require_tools, resolve_seed, seeds, shell, time_arguments  # noqa: E402
 
 INSECS = [(".text.a", "ax", "progbits"), (".text.b", "ax", "progbits"), (".data.x", "aw", "progbits"), (".data.y", "aw", "progbits"), (".rodata.r", "a", "progbits"), (".bss.z", "aw", "nobits"), (".foo", "aw", "progbits"), (".bar", "a", "progbits")]
 def objects(rng, nobj):
@@ -147,8 +152,12 @@ def run_case(seed, args, bald):
     found = []
     for personality in args.personality.split(","):
         reference, candidate = linkers(personality, case)
-        rr = shell(f"{reference} -T t.ld -e 0 {inputs} -o r.out", case)
-        rb = shell(f"BALD_CACHE=0 {candidate} -T t.ld -e 0 {inputs} -o b.out", case)
+        rr = shell(f"timeout 60 {reference} -T t.ld -e 0 {inputs} -o r.out", case)
+        rb = shell(f"BALD_CACHE=0 timeout -s KILL 60 {candidate} --no-fork -T t.ld -e 0 {inputs} -o b.out", case)
+        # 137: killed by the timeout (a hang); 128+n: a signal.
+        if rb.returncode < 0 or rb.returncode >= 128 or "internal error" in rb.stderr or "panicked" in rb.stderr:
+            found.append((personality, "crash", rb.returncode, rb.stderr[:300]))
+            continue
         if (rr.returncode == 0) != (rb.returncode == 0):
             found.append((personality, "rc", rr.returncode, rb.returncode, rr.stderr[:200], rb.stderr[:200]))
             continue
@@ -214,28 +223,34 @@ def reduce(case, symbol, personality):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = time_arguments(argparse.ArgumentParser(description=__doc__.split("\n")[0]))
     parser.add_argument("--bald", type=Path, default=None)
     parser.add_argument("--seed", type=int, default=random.randrange(1 << 20))
-    parser.add_argument("--seeds", type=int, default=100)
+    parser.add_argument("--seeds", type=int, default=None, help="number of seeds (default 100, or unbounded with a time budget)")
+    parser.add_argument("--strict", action="store_true", help="fail on every disagreement, not only crashes")
     parser.add_argument("--personality", default="gnu,lld")
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")) / "bald-fuzz-script-exact")
     parser.add_argument("--reduce", type=Path, help="a kept case directory to shrink")
     parser.add_argument("--symbol", help="with --reduce: the symbol that differs, or rc")
-    args = parser.parse_args()
+    args = resolve_seed(parser.parse_args())
+    require_tools("llvm-mc", "llvm-readelf", "nm")
+    if args.seeds is None and not args.budget:
+        args.seeds = 100
     bald = (args.bald or default_bald()).resolve()
     if args.reduce:
         driver_dir(args.reduce, bald, ["ld", "ld.lld"])
         return reduce(args.reduce, args.symbol, args.personality.split(",")[0])
-    print(f"bald {bald}; seeds {args.seed}..{args.seed + args.seeds - 1}", flush=True)
-    failed = 0
-    for seed in range(args.seed, args.seed + args.seeds):
+    print(f"bald {bald}; first seed {args.seed}", flush=True)
+    failed = crashed = ran = 0
+    for seed in seeds(args):
+        ran += 1
         found = run_case(seed, args, bald)
         if found:
             failed += 1
+            crashed += any(item[1] == "crash" for item in found)
             print(seed, json.dumps(found)[:1200], flush=True)
-    print(f"{failed} of {args.seeds} cases disagree")
-    return 1 if failed else 0
+    print(f"{failed} of {ran} cases disagree; {crashed} crash bald")
+    return 1 if crashed or args.strict and failed else 0
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fuzz_probes import common_arguments, compare, default_bald, driver_dir, failure, new_case, reference_lld, seeds, shell  # noqa: E402
+from fuzz_probes import require_tools, resolve_seed, common_arguments, compare, default_bald, driver_dir, failure, new_case, reference_lld, seeds, shell  # noqa: E402
 
 def gen(rng, nobj):
     names_g = [f"_g{i}" for i in range(rng.randint(3, 15))]
@@ -158,17 +158,19 @@ def run_case(seed, args, bald, reference):
 def main():
     parser = common_arguments(argparse.ArgumentParser(description=__doc__.split("\n")[0]))
     parser.add_argument("--arch", choices=["arm64", "x86_64"], default="arm64")
-    args = parser.parse_args()
+    args = resolve_seed(parser.parse_args())
+    require_tools("llvm-mc", "llvm-nm", "llvm-objdump", "llvm-ar")
     bald = (args.bald or default_bald()).resolve()
     reference = str(reference_lld("ld64.lld"))
-    print(f"bald {bald}; reference {reference}; seeds {args.seed}..{args.seed + args.seeds - 1}", flush=True)
-    failed = 0
+    print(f"bald {bald}; reference {reference}; first seed {args.seed}", flush=True)
+    failed = ran = 0
     for seed in seeds(args):
+        ran += 1
         found = run_case(seed, args, bald, reference)
         if found:
             failed += 1
             print(seed, json.dumps(found)[:1500], flush=True)
-    print(f"{failed} of {args.seeds} cases disagree")
+    print(f"{failed} of {ran} cases disagree")
     return 1 if failed else 0
 
 

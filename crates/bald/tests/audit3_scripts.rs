@@ -381,3 +381,46 @@ fn gnu_removed_aligned_empty_section_does_not_move_the_next_section() {
         assert_eq!(section(&image, ".tail").1, tail, "{between}");
     }
 }
+
+/// Severity: hang (the link never finishes).
+/// A guarded read (`DEFINED(s3) ? s5 : (s5 - s3)`) of a symbol a
+/// `PROVIDE` defines made archive-extraction planning loop forever: each
+/// pass dropped the read before crediting the provider and restored it
+/// after, so the fixed point always saw a change. GNU ld 2.42 reports the
+/// undefined `s4` in the address expression at once. Found by
+/// `scripts/fuzz-script-exact.py` (seed 12379).
+#[test]
+fn gnu_guarded_read_of_a_provided_symbol_settles() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("guarded.s", ".section .text.a,\"ax\"\n.globl _start\n_start: ret\n", &[]);
+    let script = t.path("script.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS {\n.text : ALIGN(0x1000) { *(.text.a) s2 = DEFINED(nosuch) ? (s1) : MAX(ALIGN(0x1000), ALIGN(2)); }\n\
+         PROVIDE(s3 = s2);\n\
+         .bss (s4 << 1) : { PROVIDE_HIDDEN(s6 = MIN(s5, DEFINED(s3) ? s5 : (s5 - s3))); *(.bss.z) s7 = s6; }\n}\n",
+    )
+    .unwrap();
+    let linker = t.path("ld");
+    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    let mut child = Command::new(&linker)
+        .env("BALD_CACHE", "0")
+        .arg("-T")
+        .arg(&script)
+        .arg(&object)
+        .arg("-o")
+        .arg(t.path("image"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status = bald_test_support_base::wait_child(&mut child, std::time::Duration::from_secs(60));
+    let status = status.expect("bald hangs planning the script's symbol reads");
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(child.stderr.as_mut().unwrap(), &mut stderr).unwrap();
+    assert!(!status.success() && stderr.contains("`s4`"), "GNU ld reports the undefined s4: {stderr}");
+}

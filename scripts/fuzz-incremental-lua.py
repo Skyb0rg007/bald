@@ -39,7 +39,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fuzz_probes import default_bald  # noqa: E402
+from fuzz_probes import default_bald, require_tools, resolve_seed, time_arguments  # noqa: E402
 
 PROBES = 24
 WORKLOAD = r'''
@@ -74,7 +74,8 @@ def host_source():
 def find_lua():
     found = sorted(glob.glob(os.path.expanduser("~/.cargo/registry/src/*/lua-src-*/lua-5.4*")))
     if not found:
-        raise SystemExit("no Lua 5.4 source: pass --lua-src DIR, or cargo fetch the lua-src crate (see --help)")
+        print("skipping: no Lua 5.4 source (pass --lua-src DIR, or cargo fetch the lua-src crate; see --help)")
+        sys.exit(0)
     return Path(found[-1])
 
 
@@ -82,7 +83,7 @@ class Session:
     def __init__(self, args, bald):
         self.rng = random.Random(args.seed)
         self.args = args
-        self.src = (args.lua_src or find_lua()).resolve()
+        self.src = args.lua_src.resolve()
         self.files = sorted(p.name for p in self.src.glob("*.c") if p.name not in ("lua.c", "luac.c"))
         self.work = args.work / f"{args.cross or 'native'}-{args.seed}"
         shutil.rmtree(self.work, ignore_errors=True)
@@ -173,17 +174,24 @@ class Session:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = time_arguments(argparse.ArgumentParser(description=__doc__.split("\n")[0]))
     parser.add_argument("--bald", type=Path)
     parser.add_argument("--seed", type=int, default=random.randrange(1 << 20))
-    parser.add_argument("--steps", type=int, default=50)
+    parser.add_argument("--steps", type=int, default=None, help="edits (default 50, or unbounded with a time budget)")
     parser.add_argument("--cflags", default="-O2 -fPIE")
     parser.add_argument("--ldflags", default="-pie -Wl,--incremental")
     parser.add_argument("--personality", choices=["ld", "ld.lld"], default="ld")
     parser.add_argument("--cross", choices=["aarch64", "riscv64"])
     parser.add_argument("--lua-src", type=Path)
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")) / "bald-fuzz-incremental-lua")
-    args = parser.parse_args()
+    args = resolve_seed(parser.parse_args())
+    compiler = f"{args.cross}-linux-gnu-gcc" if args.cross else "gcc"
+    require_tools(compiler, *([f"qemu-{args.cross}-static"] if args.cross else []))
+    if args.lua_src is None:
+        args.lua_src = find_lua()
+    import time
+    deadline = time.monotonic() + args.budget if args.budget else None
+    steps = args.steps if args.steps is not None else (1 << 30 if deadline else 50)
     session = Session(args, (args.bald or default_bald()).resolve())
     print(f"seed {args.seed}; Lua {session.src}; work {session.work}", flush=True)
     for name in session.files:
@@ -191,7 +199,9 @@ def main():
     result = session.sh(f"{session.cc} {args.cflags} -I{session.src} -c host.c -o host.o")
     if result.returncode or session.link("inc", True).returncode:
         raise SystemExit(f"initial build failed: {result.stderr[:500]}")
-    for step in range(args.steps):
+    for step in range(steps):
+        if deadline and time.monotonic() > deadline:
+            break
         name, what = session.edit()
         if name is None:
             continue

@@ -58,7 +58,10 @@ Tests: `crates/bald/tests/audit3_scripts.rs`, `crates/bald/tests/audit34_dsoin.r
 Harnesses: `scripts/fuzz-symbolized-elf.py`, `fuzz-symbolized-pe.py`,
 `fuzz-symbolized-macho.py` (shared code in `scripts/fuzz_probes.py`),
 `scripts/fuzz-script-exact.py` (with `--reduce`) and
-`scripts/fuzz-incremental-lua.py`; see `scripts/README.md`.
+`scripts/fuzz-incremental-lua.py`; see `scripts/README.md`. All five run
+in `scripts/test-all.sh --full` (and nightly's fuzz stage) under the
+`FUZZ_SECS` budget; the script fuzzer gates only on crashes and hangs
+there (`--strict` gates on every disagreement).
 
 | ID | Title | Severity | Location | Test | Status |
 |----|-------|----------|----------|------|--------|
@@ -66,6 +69,7 @@ Harnesses: `scripts/fuzz-symbolized-elf.py`, `fuzz-symbolized-pe.py`,
 | A34-DIFFUZZ-02 | ld.lld mode: a script whose addresses split more LOADs than lld's flag-based prediction (`.bss 0x300` below `.text` with an orphan `.data` between) reserved a program-header table one entry short; PT_PHDR no longer fitted and the link failed "internal error: planned and emitted real program-header counts differ" (3 of 400 fuzzed scripts; LLD 23 links them, one with a corrupt `p_memsz`) | rejection (internal error) | `crates/bald-layout-script-pass/src/lib.rs` (header count vs. real headers) | `audit3_scripts.rs::lld_script_with_more_loads_than_predicted_sizes_the_header_table` | fixed |
 | A34-DIFFUZZ-03 | GNU mode: a symbol assigned from `.` outside every output section (or from `ABSOLUTE(.)`) took its final section while the script was still evaluated; GNU keeps it absolute until `ldexp_finalize_syms`, so inside a later output section (where absolute symbols read as numbers) `s = s1;`, `MAX(s1, .)`, `s1 & m`, `DEFINED(s1) ? s1 : 0` and `. - s1` all differed by a section base (e.g. 0x200008 vs GNU's 0x400108) | wrong-output | `crates/bald-layout-script-regions/src/lib.rs` `bind_value`, `crates/bald-script-symbol-types/src/offsets.rs` `DotSections` | `audit3_scripts.rs::gnu_top_level_dot_symbol_reads_as_a_number_inside_a_later_section` | fixed |
 | A34-DIFFUZZ-04 | GNU mode: after an output section left empty but for assignments and removed, the next output section started at the `: ALIGN(n)`-moved `.`; GNU ld starts it where the removed section began (an intervening top-level statement still sees the moved `.`), as bald already did after an address expression | wrong-output (layout) | `crates/bald-layout-script-walk/src/walker.rs` absent-section path, `crates/bald-layout-script-empty/src/lib.rs` `resumes_next` | `audit3_scripts.rs::gnu_removed_aligned_empty_section_does_not_move_the_next_section` | fixed |
+| A34-DIFFUZZ-05 | GNU mode: archive-extraction planning looped forever (100% CPU, the link never finished) on a script with a guarded read of a `PROVIDE`d symbol (`PROVIDE(s3 = s2); … DEFINED(s3) ? s5 : (s5 - s3)`): each fixed-point pass dropped the read before crediting the provider and restored it after, so every pass saw a change. GNU ld 2.42 reports the script's error at once. Found by `fuzz-script-exact.py` once it ran under a time budget | hang | `crates/bald-resolve-extract-expressions/src/lib.rs` `expand` (settles when a pass ends where it began; bounded) | `audit3_scripts.rs::gnu_guarded_read_of_a_provided_symbol_settles` | fixed |
 
 Verification: each test fails on the code before its repair and passes
 after; the repairs were checked against 53 script/layout suites (566

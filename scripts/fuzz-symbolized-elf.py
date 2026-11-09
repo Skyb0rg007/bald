@@ -29,7 +29,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fuzz_probes import (  # noqa: E402
-    ELF_TARGETS, common_arguments, compare, default_bald, driver_dir, elf_objects, elf_probes, failure,
+    ELF_TARGETS, require_tools, resolve_seed, common_arguments, compare, default_bald, driver_dir, elf_objects, elf_probes, failure,
     new_case, reference_lld, seeds, shell,
 )
 
@@ -100,20 +100,22 @@ def run_case(seed, args, target, bald, references):
 def main():
     parser = common_arguments(argparse.ArgumentParser(description=__doc__.split("\n")[0]))
     parser.add_argument("--arch", choices=sorted(ELF_TARGETS), default="x86_64")
-    args = parser.parse_args()
+    args = resolve_seed(parser.parse_args())
+    require_tools("llvm-mc", "llvm-readelf", "ar")
     target = ELF_TARGETS[args.arch]
     bald = (args.bald or default_bald()).resolve()
     gnu = shutil.which(target.gnu_ld) if target.gnu_ld else None
     references = {"gnu": gnu, "lld": str(reference_lld("ld.lld"))}
     print(f"bald {bald}; GNU reference {gnu or '(none for this target)'}; LLD {references['lld']}; "
-          f"seeds {args.seed}..{args.seed + args.seeds - 1}", flush=True)
-    failed = 0
+          f"first seed {args.seed}", flush=True)
+    failed = ran = 0
     for seed in seeds(args):
+        ran += 1
         found = run_case(seed, args, target, bald, references)
         if found:
             failed += 1
             print(seed, json.dumps(found)[:1500], flush=True)
-    print(f"{failed} of {args.seeds} cases disagree")
+    print(f"{failed} of {ran} cases disagree")
     return 1 if failed else 0
 
 

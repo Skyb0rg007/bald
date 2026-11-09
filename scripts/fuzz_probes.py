@@ -292,13 +292,42 @@ def new_case(work, name):
 
 
 def seeds(args):
-    return range(args.seed, args.seed + args.seeds)
+    """Seeds to run: --seeds of them, or as many as fit the time budget."""
+    import time
+    deadline = time.monotonic() + args.budget if args.budget else None
+    count = args.seeds if args.seeds is not None else (1 << 30 if deadline else 50)
+    for seed in range(args.seed, args.seed + count):
+        if deadline and time.monotonic() > deadline:
+            return
+        yield seed
+
+
+def resolve_seed(args):
+    """The positional seed (the sweep convention) wins over --seed."""
+    if args.seed_arg is not None:
+        args.seed = args.seed_arg
+    return args
+
+
+def require_tools(*tools):
+    """Skip (exit 0, as the sweeps expect) when a tool is missing."""
+    missing = [tool for tool in tools if shutil.which(tool) is None]
+    if missing:
+        print(f"skipping: {', '.join(missing)} not found")
+        sys.exit(0)
+
+
+def time_arguments(parser):
+    parser.add_argument("budget", nargs="?", type=float, default=None, help="seconds to run (the sweep convention)")
+    parser.add_argument("seed_arg", nargs="?", type=int, default=None, metavar="seed", help="first seed")
+    return parser
 
 
 def common_arguments(parser):
+    time_arguments(parser)
     parser.add_argument("--bald", type=Path, default=None, help="bald executable (default: target/{ci-test,release,debug}/bald)")
     parser.add_argument("--seed", type=int, default=random.randrange(1 << 20), help="first seed")
-    parser.add_argument("--seeds", type=int, default=50, help="number of seeds")
+    parser.add_argument("--seeds", type=int, default=None, help="number of seeds (default 50, or unbounded with a time budget)")
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")) / "bald-fuzz-probes",
                         help="case directories; disagreeing cases are kept here")
     return parser
