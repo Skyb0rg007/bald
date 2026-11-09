@@ -24,3 +24,23 @@ Method: programs whose code is placed far apart (NOBITS `.space` padding,
   virtual calls, calls from far code to PLT entries, address equality of a
   far function seen from the executable, the far TU and the library.
   All four linkers gave the same output.
+- glibc C programs with 33–132 MiB pads in the executable and its shared
+  library (far calls into PLT entries, callbacks from libc's `qsort` into far
+  code, tail calls, pointer equality across modules) on ppc64le (also
+  `-mcpu=pwr10`), ppc64 ELFv1, ARM and Thumb, s390x and LoongArch
+  (`-mcmodel=medium`); `-r` of the far code by bald (both personalities) or
+  GNU ld, then the final link by each of them.
+- Linker scripts that put `.text` and `.data` at separate distant addresses
+  (`. = 0x20000000;`) on AArch64, Thumb (also `--pic-veneer`) and ppc64le
+  (with TOC-relative loads and function-pointer calls).
+- x86-64 `-mcmodel=medium` and `large` with 3 GiB of `.lbss`, PIE, non-PIE,
+  static and static-pie, and a shared library holding its own large `.lbss`.
+
+## Not counted
+
+- LoongArch `R_LARCH_B26` past ±128 MiB: refused by bald, GNU ld 2.44 and
+  LLD 23 alike.
+- ppc64 multiple TOCs: not supported (documented in `docs/compatibility.md`).
+- RISC-V `R_RISCV_ALIGN` after odd-length data in a relaxable section: the
+  gas 2.42 output does not actually align it (GNU ld's result hangs), so the
+  input is broken; bald and LLD 23 both refuse it.
