@@ -38,16 +38,6 @@ impl Facts {
         );
     }
 }
-#[inline]
-fn symbol_name<'a>(symbol: &LazySym<'a>) -> &'a [u8] {
-    match symbol {
-        LazySym::StrongUndef(name)
-        | LazySym::WeakUndef(name)
-        | LazySym::Def(name)
-        | LazySym::StrongDef(name)
-        | LazySym::Common(name) => name,
-    }
-}
 fn earlier<T: Ord + Copy>(slot: &mut Option<T>, at: T) {
     *slot = Some(slot.map_or(at, |old| old.min(at)));
 }
@@ -348,7 +338,7 @@ impl State {
                 let matched = match (entry, &*key) {
                     (Some(entry), Key::Table(key)) => entry.key() == *key,
                     (Some(_), Key::Missing(_)) => false,
-                    (None, key) => self.names.get(symbol_name(&symbols[index])) == Some(key),
+                    (None, key) => self.names.get(symbols[index].name()) == Some(key),
                 };
                 if matched {
                     fact.extracted(visit, &symbols[index]);
@@ -357,9 +347,8 @@ impl State {
             return;
         }
         for (index, entry) in entries.iter().take(symbols.len()).enumerate() {
-            let key = entry
-                .map(|entry| Key::Table(entry.key()))
-                .or_else(|| self.names.get(symbol_name(&symbols[index])).copied());
+            let key =
+                entry.map(|entry| Key::Table(entry.key())).or_else(|| self.names.get(symbols[index].name()).copied());
             if let Some(fact) = key.and_then(|key| self.facts.get_mut(&key)) {
                 fact.extracted(visit, &symbols[index]);
             }

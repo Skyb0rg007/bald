@@ -362,11 +362,7 @@ fn gnu_definition_walk_skips_only_proven_unused_names() {
     let metadata: Vec<_> = syms
         .iter()
         .map(|symbol| {
-            let (LazySym::Def(name)
-            | LazySym::StrongDef(name)
-            | LazySym::StrongUndef(name)
-            | LazySym::WeakUndef(name)
-            | LazySym::Common(name)) = symbol;
+            let name = symbol.name();
             GsymMeta { len: name.len() as u32, h: name_hash(name), c: name_confirm(keys, name), flags: 0 }
         })
         .collect();

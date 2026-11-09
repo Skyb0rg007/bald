@@ -482,3 +482,40 @@ fn gnu_nested_script_rejects_output_sections() {
     case.write("sub.ld", "x_sym = 1;\n");
     case.link("ld", &["a.o", "main.ld", "-o", "out"]);
 }
+
+/// Severity: wrong-output.
+/// Rule (GNU ld 2.44, `ldelf_place_orphan`): with a script
+/// `SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .interp : {...} .text : {...}
+/// .data : {...} }`, the linker-made read-only dynamic sections are orphans
+/// placed after the last read-only data statement, `.interp`, and the
+/// relocation orphan after `.plt`: `.interp .dynsym .dynstr .gnu.hash .text
+/// .plt .rela.dyn` (PIE, non-PIE and `-shared` alike). bald matches for
+/// `-pie`, but a non-PIE executable gets `.interp .text .plt .rela.dyn
+/// .dynsym .dynstr .gnu.hash` and `-shared` (empty `.interp`) gets
+/// `.rela.dyn .dynsym .dynstr .gnu.hash .text .plt`.
+/// Offender: GNU-mode placement of linker-made dynamic sections under a
+/// script (claimed linker sections, outside
+/// crates/bald-layout-script-orphans/src/lib.rs:positions).
+#[test]
+fn gnu_dynamic_orphans_follow_interp_description() {
+    let case = Case::new();
+    case.assemble("g.o", ".globl g\n.text\ng: ret\n");
+    case.link("ld", &["-shared", "g.o", "-o", "libg.so"]);
+    case.assemble("a.o", ".globl f\n.text\nf: call g@PLT\n ret\n.data\n.quad f\n");
+    case.write(
+        "t.ld",
+        "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .interp : { *(.interp) } .text : { *(.text) } .data : { *(.data) } }\n",
+    );
+    let expected = [".dynsym", ".dynstr", ".gnu.hash", ".text", ".plt", ".rela.dyn", ".data"];
+    for mode in [&["-dynamic-linker", "/x"][..], &["-shared"]] {
+        let args = [mode, &["--hash-style=gnu", "-e", "f", "a.o", "libg.so", "-T", "t.ld", "-o", "out"]].concat();
+        case.link("ld", &args);
+        let order: Vec<String> = case
+            .sections("out")
+            .into_iter()
+            .map(|(name, ..)| name)
+            .filter(|name| expected.contains(&name.as_str()))
+            .collect();
+        assert_eq!(order, expected, "{mode:?}: {:?}", case.sections("out"));
+    }
+}

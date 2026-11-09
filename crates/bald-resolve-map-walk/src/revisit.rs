@@ -116,7 +116,7 @@ impl Revisit {
                         if meta.get(index).is_some_and(|meta| bloom & (1 << (meta.h & 63)) == 0) {
                             continue;
                         }
-                        self.note(name(symbol), visit, matches!(symbol, LazySym::WeakUndef(_)));
+                        self.note(symbol.name(), visit, matches!(symbol, LazySym::WeakUndef(_)));
                     }
                 }
                 ExtractionView::Dso(dso) => {
@@ -163,7 +163,7 @@ impl Revisit {
             if self.bloom & (1 << (metadata.h & 63)) == 0 {
                 continue;
             }
-            if let Some(first) = self.names.get_mut(name(symbol)) {
+            if let Some(first) = self.names.get_mut(symbol.name()) {
                 let strong = matches!(symbol, LazySym::StrongUndef(_));
                 let previous = if strong { first.binding } else { first.any };
                 if previous.is_none_or(|first| first > visit)
@@ -177,14 +177,5 @@ impl Revisit {
     }
     pub(super) fn grew(&self, point: (Visit, u32)) -> bool {
         self.growth == Some(point)
-    }
-}
-fn name<'a>(symbol: &LazySym<'a>) -> &'a [u8] {
-    match symbol {
-        LazySym::StrongUndef(name)
-        | LazySym::WeakUndef(name)
-        | LazySym::Common(name)
-        | LazySym::StrongDef(name)
-        | LazySym::Def(name) => name,
     }
 }

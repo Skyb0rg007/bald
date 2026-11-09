@@ -38,13 +38,7 @@ fn raised_lazy_states_replace_flags_except_for_common_queries_across_replay() {
             symbols.push(LazySym::Common(b"provided"));
         }
         fn names<'a>(s: &LazySym<'a>) -> &'a [u8] {
-            match s {
-                LazySym::StrongDef(n)
-                | LazySym::StrongUndef(n)
-                | LazySym::Common(n)
-                | LazySym::WeakUndef(n)
-                | LazySym::Def(n) => n,
-            }
+            s.name()
         }
         let metadata: Vec<_> = symbols
             .iter()

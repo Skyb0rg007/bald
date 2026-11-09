@@ -14,13 +14,7 @@ fn select(symbols: &[&[LazySym<'_>]], libcalls: &[&str]) -> Selection {
             symbols
                 .iter()
                 .map(|symbol| {
-                    let name = match symbol {
-                        LazySym::Def(name)
-                        | LazySym::StrongDef(name)
-                        | LazySym::Common(name)
-                        | LazySym::StrongUndef(name)
-                        | LazySym::WeakUndef(name) => *name,
-                    };
+                    let name = symbol.name();
                     GsymMeta { len: name.len() as u32, flags: 0, h: name_hash(name), c: name_confirm(keys, name) }
                 })
                 .collect()

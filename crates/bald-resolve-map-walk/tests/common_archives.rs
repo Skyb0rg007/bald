@@ -26,13 +26,7 @@ fn common_history_keeps_all_provider_members_and_skips_unrelated_archives() {
                     symbols
                         .iter()
                         .map(|symbol| {
-                            let name = match symbol {
-                                LazySym::StrongDef(n)
-                                | LazySym::Def(n)
-                                | LazySym::Common(n)
-                                | LazySym::StrongUndef(n)
-                                | LazySym::WeakUndef(n) => *n,
-                            };
+                            let name = symbol.name();
                             GsymMeta {
                                 h: name_bytes_hash(name),
                                 c: name_confirm(keys, name),

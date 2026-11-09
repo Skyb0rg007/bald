@@ -414,6 +414,20 @@ pub enum LazySym<'link> {
     Common(&'link [u8]),
 }
 
+impl<'link> LazySym<'link> {
+    /// The symbol's name, whatever its kind.
+    #[inline]
+    pub const fn name(&self) -> &'link [u8] {
+        match *self {
+            Self::StrongUndef(name)
+            | Self::WeakUndef(name)
+            | Self::Def(name)
+            | Self::StrongDef(name)
+            | Self::Common(name) => name,
+        }
+    }
+}
+
 /// A parsed object, shared by reference for the rest of the link. Objects
 /// live in the arena where they were parsed; the dense per-file tables all
 /// hold these two-word borrows, so nothing ever moves a parsed object again.
