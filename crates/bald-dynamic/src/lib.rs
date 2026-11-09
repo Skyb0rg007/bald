@@ -165,7 +165,7 @@ impl<'link> SharedObject<'link> {
             for &strong in self.defs.values().filter(|s| !s.weak && s.sym_type == bald_elf_types::STT_OBJECT) {
                 let candidate = (strong.size, self.definition_index(strong), strong.protected);
                 if let Some(previous) = aliases.get_mut(&(strong.shndx, strong.value))
-                    && candidate >= *previous
+                    && (candidate.0, candidate.1) >= (previous.0, previous.1)
                 {
                     *previous = candidate;
                 }
