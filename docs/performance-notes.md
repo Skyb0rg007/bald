@@ -508,6 +508,9 @@ Mold README links are byte-identical.
 | Join the lazy definitions LLD's version checks read (1.5M names) in parallel | parse phase 7-24 ms | 3-4 ms |
 | Append file seeds to the queue in place instead of extending from a flattened copy (24 MB) | 6-10 ms | 3-6 ms |
 | Fill the name table's 1.5M state and provider slots in parallel; key each shard's provider lists (41,590 names) on its own worker | 13 ms of 30 | about 2 ms |
+| Fill the 40 MB of resolved-symbol slots in parallel | 4-6 ms | under 1 ms |
+| Stamp the 23,821 extracted members' load order (a copy of each object record) in parallel | 10 ms | about 1 ms |
+| After ICF, find the folds stricter than their kept member in parallel (two cold section headers a fold) | 10 ms | about 1 ms |
 
 What remains of the drain is `append_references`: 2.78M symbols of the
 23,821 extracted members, 30-43 ms, about 11 ns a symbol. Nearly every
@@ -524,6 +527,23 @@ Branch misses are about 0.46 a symbol (two jump tables on the symbol kind).
 A per-member list of resolved definitions and references, built in parallel
 before the drain, would shorten the walk but costs 8 bytes a symbol for
 every lazy member, extracted or not; it was not built.
+
+Serial stretches that remain in that link, found by counting busy threads
+in 5 ms slices of a profile (times include about 40% profiling overhead):
+
+| Where | Time | Why it is left |
+|---|---:|---|
+| Digest and discard of the output's last chunks (`write_parallel`) | 45-50 ms | Bound by the page-cache lock every discarded page takes; executable chunks cannot be hashed before code fill ends |
+| `gc_pre::precompute_pipelined` assembling per-file pieces | 10-15 ms | The other side of its join finishes first. Moving 43,000 pieces written by other workers costs a cache miss each; a parallel version must scatter the per-file FDE vectors by file |
+| `append_references` in the ordered drain | 30-43 ms | See above; parsing overlaps it |
+| Building the drain's read list (512,000 seeds, one pass) | 5 ms | Order-dependent |
+| ICF's own serial steps, `got_reach::extend_far_targets`, `build_jobs` | about 5 ms each | Not examined |
+
+Profiles taken while other jobs load the machine mislead here: the driver
+thread then waits 8-27 ms at a time in `folio_wait_bit_common` under
+`filemap_fault` (the linker's own text and mapped inputs, evicted and read
+back), and allocating threads spin in direct reclaim (`ext4_es_scan`). Both
+look like serial stretches of the link and are not.
 
 ## Huge-page advice when free huge memory runs out (2026-11-09)
 
