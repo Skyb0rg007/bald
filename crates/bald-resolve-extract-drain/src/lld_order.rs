@@ -84,6 +84,14 @@ where
         let position = match stack.pop() {
             Some(position) => position,
             None => {
+                // Reads visit the queue out of position order: fetch an
+                // entry and its cause early, then, once cached, its state.
+                if let Some(&(_, far)) = read.get(next_read + 32) {
+                    bald_parallel_write::prefetch_read(&queue[far]);
+                    if let Some(cause) = causes.get(far) {
+                        bald_parallel_write::prefetch_read(cause);
+                    }
+                }
                 if let Some(&(_, ahead)) = read.get(next_read + 16) {
                     queue[ahead].entry.prefetch(lazy);
                 }

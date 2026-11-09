@@ -18,16 +18,26 @@ pub(super) fn apply<'a>(
     // COFF processes CLI options, then defaults, then input .drectve records.
     for command_line in [true, false] {
         if !command_line && defaults != DefaultMerges::None {
+            // lld-link adds each default with parseMerge, which warns when a
+            // user rule already sends the section elsewhere.
+            let mut default = |from: &'a [u8], to: &'a [u8]| {
+                let previous = *rules.entry(from).or_insert(to);
+                if previous != to {
+                    plan.warnings.push(format!(
+                        "{}={}: already merged into {}",
+                        String::from_utf8_lossy(from),
+                        String::from_utf8_lossy(to),
+                        String::from_utf8_lossy(previous)
+                    ));
+                }
+            };
             for from in [b".idata".as_slice(), b".didat", b".edata", b".xdata", b".00cfg"] {
-                rules.entry(from).or_insert(b".rdata");
+                default(from, b".rdata");
             }
-            let previous = *rules.entry(b".bss").or_insert(b".data");
-            if previous != b".data" {
-                plan.warnings.push(format!(".bss=.data: already merged into {}", String::from_utf8_lossy(previous)));
-            }
+            default(b".bss", b".data");
             if defaults == DefaultMerges::MinGw {
                 for from in [b".ctors".as_slice(), b".dtors", b".CRT"] {
-                    rules.entry(from).or_insert(b".rdata");
+                    default(from, b".rdata");
                 }
             }
         }

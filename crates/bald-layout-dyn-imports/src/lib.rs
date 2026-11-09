@@ -150,8 +150,10 @@ pub fn classify(
             let mut untyped = false;
             let (symbol_type, size, is_import) = match dynamic_metadata(global_index, resolution, effective) {
                 Some(metadata) => {
+                    // GNU warns only for a provided untyped definition with no PLT call.
                     untyped = !policy.lld
                         && metadata.source.dso().is_some()
+                        && !flags.plt_call()
                         && metadata.sym_type == STT_NOTYPE
                         && metadata.size == 0;
                     (metadata.sym_type, metadata.size, true)

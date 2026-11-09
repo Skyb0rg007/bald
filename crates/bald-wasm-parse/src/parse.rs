@@ -110,6 +110,10 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                             // (`-mcpu=bleeding-edge`) still have one memory,
                             // and a second one is refused where it is read.
                             let feature = s.name()?;
+                            ensure!(
+                                o.features.iter().all(|(_, seen)| *seen != feature),
+                                "target features section contains repeated feature \"{feature}\""
+                            );
                             if feature == "memory64" && prefix == b'+' {
                                 o.memory64 = true;
                             }
