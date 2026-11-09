@@ -830,6 +830,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 // linker-defined values in the target's modular address space.
                 let value = if self.prep.arch.is_32bit() { u64::from(value as u32) } else { value };
                 global.value = SymbolValue::resolved(value);
+                // GNU's default-script `PROVIDE_HIDDEN` bounds: local, default visibility.
+                let gnu_local = !self.lld
+                    && original.is_none()
+                    && bald_elf_reserved_symbols::local_symbol(global.name)
+                    && !self.symbols.script_syms.contains_key(global.name);
                 let emit = shndx != SHN_UNDEF
                     || original.is_some_and(|o| {
                         (!o.hidden && o.original.is_some() && self.shared)
@@ -844,17 +849,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         symbol: Sym {
                             st_name: index,
                             st_info: (original.map_or(
-                                if script_hidden
-                                    || global.name == b"_TLS_MODULE_BASE_"
-                                    || toc
-                                    || ehdr
-                                    || !self.lld
-                                        && (global.name == b"__GNU_EH_FRAME_HDR"
-                                            || global.name.starts_with(b"__preinit_array_")
-                                            || global.name.starts_with(b"__init_array_")
-                                            || global.name.starts_with(b"__fini_array_"))
-                                        && !self.symbols.script_syms.contains_key(global.name)
-                                {
+                                if script_hidden || global.name == b"_TLS_MODULE_BASE_" || toc || ehdr || gnu_local {
                                     STB_LOCAL
                                 } else {
                                     STB_GLOBAL
@@ -878,7 +873,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 },
                             st_other: if ehdr && self.lld {
                                 2
-                            } else if original.is_some_and(|o| o.hidden) || script_hidden {
+                            } else if original.is_some_and(|o| o.hidden) || script_hidden || gnu_local {
                                 0
                             } else {
                                 global.visibility()

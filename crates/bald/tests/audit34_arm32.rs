@@ -180,3 +180,40 @@ fn a34_arm32_03_pic_data_word_to_local_ifunc_has_one_irelative() {
         assert_eq!(section_flags(&dir.join("a.out"), ".iplt"), None, "{mode}: GNU ld makes no .iplt");
     }
 }
+
+/// `(binding, visibility)` of a `.symtab` entry, as `llvm-readelf -s` prints.
+fn symtab_entry(image: &Path, name: &str) -> Option<(String, String)> {
+    let symbols = tool("llvm-readelf", &["-s", "-W"], image);
+    symbols.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        // Num: Value Size Type Bind Vis Ndx Name
+        (fields.len() == 8 && fields[7] == name).then(|| (fields[4].to_owned(), fields[5].to_owned()))
+    })
+}
+
+/// Severity: wrong-output (low, `.symtab` metadata).
+/// Reference: GNU ld's default scripts define `__exidx_start`/`__exidx_end`
+/// around `.ARM.exidx` and `__rel_iplt_start`/`__rel_iplt_end` around
+/// `.rel.iplt` with `PROVIDE_HIDDEN`, so GNU ld 2.44 writes them `LOCAL
+/// DEFAULT` in `.symtab`, as it (and bald) do `__init_array_start`.
+/// Repro: a static `ld` link of an object naming all three; bald writes
+/// `GLOBAL DEFAULT __exidx_start` and `GLOBAL HIDDEN __rel_iplt_start`
+/// (x86-64's `__rela_iplt_start` likewise).
+/// Offender: crates/bald-layout-assign-values/src/lib.rs (the GNU-mode list
+/// of local linker-defined names; bald-elf-reserved-symbols `local_symbol`).
+#[test]
+fn a34_arm32_04_gnu_provide_hidden_bounds_are_local() {
+    let dir = scratch("bounds");
+    assemble(
+        &dir,
+        "a",
+        " .text\n .globl _start\n .type _start,%function\n_start:\n ldr r0, =__exidx_start\n ldr r1, =__exidx_end\n\
+         ldr r2, =__rel_iplt_start\n ldr r3, =__init_array_start\n bx lr\n",
+    );
+    linked_as(&dir, "ld", &["a.o", "-o", "a.out"]);
+    let image = dir.join("a.out");
+    for name in ["__exidx_start", "__exidx_end", "__rel_iplt_start", "__init_array_start"] {
+        let entry = symtab_entry(&image, name).unwrap_or_else(|| panic!("{name} is not in .symtab"));
+        assert_eq!(entry, ("LOCAL".to_owned(), "DEFAULT".to_owned()), "{name}");
+    }
+}

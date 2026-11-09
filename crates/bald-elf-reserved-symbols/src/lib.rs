@@ -198,8 +198,17 @@ pub fn eh_frame_hdr(
 
 /// GNU synthetic definitions that stay local in the static symbol table.
 pub fn local_symbol(name: &[u8]) -> bool {
-    matches!(name, b"__ehdr_start" | b"__GNU_EH_FRAME_HDR")
-        || name.starts_with(b"__preinit_array_")
+    matches!(
+        name,
+        b"__ehdr_start"
+            | b"__GNU_EH_FRAME_HDR"
+            | b"__exidx_start"
+            | b"__exidx_end"
+            | b"__rel_iplt_start"
+            | b"__rel_iplt_end"
+            | b"__rela_iplt_start"
+            | b"__rela_iplt_end"
+    ) || name.starts_with(b"__preinit_array_")
         || name.starts_with(b"__init_array_")
         || name.starts_with(b"__fini_array_")
 }
