@@ -1,0 +1,148 @@
+{
+  "binaries": {
+    "control": {
+      "path": "/tmp/bald-failing100-perf-base",
+      "sha256": "4a2bdb2ae985c7dd403be26b68421a39fb43326d6bf83f84f2bcef2b43e06b28"
+    },
+    "candidate": {
+      "path": "/tmp/bald-failing100-perf-candidate",
+      "sha256": "5ecd3a3593d1714336731ca27a9ffd8b90e93e3956ce17c83690e273b3830881"
+    }
+  },
+  "fixtures": {
+    "patch-41.o": "0cecbd2b80ae8dbd95f618e2e20a555c176f8052b839390bc0a0e382d7a6e6b7",
+    "patch-42.o": "00556eb07d9561bbba2563fbab14d6893b043e14b116c76f745bdb96eea9500c",
+    "elf.o": "3cf1c9fca000c466114a7883605946fd377d164b2c49484110a3ebbb140319cf",
+    "macho.o": "72aed47bea186aaace4daaa824406bd24de3912cbebd5dafa794940b2a76ec15",
+    "pe.o": "38d72b5cd7f1ed426c5a4b8329ae6c795b70daac50610fa3995333d9d8812fa7"
+  },
+  "events": "Callgrind Ir",
+  "rounds": 3,
+  "strict_instruction_budget": 1.01,
+  "wall_qualification": false,
+  "structural_only": [
+    "pe",
+    "macho"
+  ],
+  "cases": [
+    {
+      "case": "elf",
+      "paired": [
+        {
+          "pair": 0,
+          "control": {
+            "instructions": 8540733,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 8641003,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          }
+        },
+        {
+          "pair": 1,
+          "candidate": {
+            "instructions": 8640390,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          },
+          "control": {
+            "instructions": 8541084,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          }
+        },
+        {
+          "pair": 2,
+          "control": {
+            "instructions": 8543207,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 8641814,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          }
+        }
+      ],
+      "output_sha256": "610764e8b80d3ba9d2553ec82fea31de815b9904b2cc32d86937cb03f30348c0",
+      "instruction_ratio": 1.0116268614147805,
+      "strict_budget_pass": false
+    }
+  ],
+  "valgrind": {
+    "path": "/workspace/.bald-tools/valgrind/usr/bin/valgrind",
+    "sha256": "4652774bd116cb49951ef74115ad4237cad5021b2bd4d80002f09d986ec438b9",
+    "version": "valgrind-3.24.0"
+  },
+  "host": {
+    "system": "Linux",
+    "node": "60bef0bc6f4e",
+    "release": "6.18.57",
+    "version": "#1 SMP Tue Oct 20 21:56:04 UTC 2026",
+    "machine": "x86_64"
+  },
+  "filesystem": "overlayfs",
+  "declared_cases": [
+    "elf"
+  ],
+  "measurement_mode": "instruction-only",
+  "disk_reserve_policy": "10% output safety, no wall samples"
+}

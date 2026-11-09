@@ -1,0 +1,65 @@
+{
+  "production_commit": "8883f999a00d28edc28cbcb381f93c4f497690ef",
+  "checks": [
+    {
+      "check": "cargo check --locked -p bald",
+      "result": "pass"
+    },
+    {
+      "check": "cargo fmt --all -- --check",
+      "result": "pass"
+    },
+    {
+      "check": "cargo clippy --locked --no-deps -- -D warnings (affected package batches)",
+      "result": "pass",
+      "scope": "102 packages before integration; 70 unique integration packages, with overlap between batches"
+    },
+    {
+      "check": "focused integration unit tests",
+      "result": "pass",
+      "methods": 36,
+      "scope": "latest EH/cross-reference and PE changes; additional earlier focused checks are not counted in the 100 regression methods"
+    },
+    {
+      "check": "python3 scripts/check-crate-size.py",
+      "result": "pass",
+      "first_party_crates": 1157,
+      "limit_src_lines_per_crate": 1000
+    },
+    {
+      "check": "python3 scripts/check-path-attributes.py",
+      "result": "pass"
+    },
+    {
+      "check": "python3 scripts/check-wildcard-imports.py",
+      "result": "pass"
+    },
+    {
+      "check": "python3 scripts/check-git-size.py",
+      "result": "pass"
+    },
+    {
+      "check": "git diff --check",
+      "result": "pass"
+    },
+    {
+      "check": "cargo check and clippy --no-deps -D warnings for five incoming merge-prescan packages",
+      "result": "pass"
+    },
+    {
+      "check": "bald-layout-bin-merge-dedup ordered_expansion_matches_shard_order_expansion",
+      "result": "pass",
+      "methods": 1
+    },
+    {
+      "check": "current-source expanded and merge-GC/ICF integration controls",
+      "result": "pass",
+      "methods": 14,
+      "artifacts": [
+        "expanded-controls.json",
+        "prescan-controls.json"
+      ]
+    }
+  ],
+  "ci_dispatched": false
+}

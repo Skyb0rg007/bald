@@ -1,0 +1,584 @@
+{
+  "binaries": {
+    "control": {
+      "path": "/tmp/bald-failing100-perf-base",
+      "sha256": "4a2bdb2ae985c7dd403be26b68421a39fb43326d6bf83f84f2bcef2b43e06b28"
+    },
+    "candidate": {
+      "path": "/tmp/bald-failing100-perf-candidate",
+      "sha256": "1d31a1887ccd033cb1e74ba2b02ca63c208e4f7c977e2d505613db1e86bdc3a6"
+    }
+  },
+  "fixtures": {
+    "patch-41.o": "0cecbd2b80ae8dbd95f618e2e20a555c176f8052b839390bc0a0e382d7a6e6b7",
+    "patch-42.o": "00556eb07d9561bbba2563fbab14d6893b043e14b116c76f745bdb96eea9500c",
+    "elf.o": "3cf1c9fca000c466114a7883605946fd377d164b2c49484110a3ebbb140319cf",
+    "macho.o": "72aed47bea186aaace4daaa824406bd24de3912cbebd5dafa794940b2a76ec15",
+    "pe.o": "38d72b5cd7f1ed426c5a4b8329ae6c795b70daac50610fa3995333d9d8812fa7"
+  },
+  "events": "Callgrind Ir",
+  "rounds": 3,
+  "strict_instruction_budget": 1.01,
+  "wall_qualification": false,
+  "structural_only": [
+    "pe",
+    "macho"
+  ],
+  "cases": [
+    {
+      "case": "elf",
+      "paired": [
+        {
+          "pair": 0,
+          "control": {
+            "instructions": 8544493,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 8529549,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          }
+        },
+        {
+          "pair": 1,
+          "candidate": {
+            "instructions": 8531875,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          },
+          "control": {
+            "instructions": 8540199,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          }
+        },
+        {
+          "pair": 2,
+          "control": {
+            "instructions": 8543430,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 8531226,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/ld.lld",
+              "--no-fork",
+              "--threads=1",
+              "-e",
+              "_start",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-elf",
+              "/workspace/bald/target/failing100-performance-controls/elf.o"
+            ]
+          }
+        }
+      ],
+      "output_sha256": "610764e8b80d3ba9d2553ec82fea31de815b9904b2cc32d86937cb03f30348c0",
+      "instruction_ratio": 0.9985715339155351,
+      "strict_budget_pass": true
+    },
+    {
+      "case": "pe",
+      "paired": [
+        {
+          "pair": 0,
+          "control": {
+            "instructions": 11408918,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/failing100-performance-controls/cold-pe",
+              "/workspace/bald/target/failing100-performance-controls/pe.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 11445395,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/failing100-performance-controls/cold-pe",
+              "/workspace/bald/target/failing100-performance-controls/pe.o"
+            ]
+          }
+        },
+        {
+          "pair": 1,
+          "candidate": {
+            "instructions": 11445436,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/failing100-performance-controls/cold-pe",
+              "/workspace/bald/target/failing100-performance-controls/pe.o"
+            ]
+          },
+          "control": {
+            "instructions": 11408922,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/failing100-performance-controls/cold-pe",
+              "/workspace/bald/target/failing100-performance-controls/pe.o"
+            ]
+          }
+        },
+        {
+          "pair": 2,
+          "control": {
+            "instructions": 11408922,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/failing100-performance-controls/cold-pe",
+              "/workspace/bald/target/failing100-performance-controls/pe.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 11445397,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/lld-link",
+              "--no-fork",
+              "--threads=1",
+              "/entry:entry",
+              "/subsystem:console",
+              "/nodefaultlib",
+              "/timestamp:0",
+              "/out:/workspace/bald/target/failing100-performance-controls/cold-pe",
+              "/workspace/bald/target/failing100-performance-controls/pe.o"
+            ]
+          }
+        }
+      ],
+      "output_sha256": "3afab1d9987d5de59387eceeba19f80171d14d77eaa946fd078b431c927ea278",
+      "instruction_ratio": 1.0031972357063133,
+      "strict_budget_pass": true
+    },
+    {
+      "case": "macho",
+      "paired": [
+        {
+          "pair": 0,
+          "control": {
+            "instructions": 38106937,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-macho",
+              "/workspace/bald/target/failing100-performance-controls/macho.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 38092392,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-macho",
+              "/workspace/bald/target/failing100-performance-controls/macho.o"
+            ]
+          }
+        },
+        {
+          "pair": 1,
+          "candidate": {
+            "instructions": 38112985,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-macho",
+              "/workspace/bald/target/failing100-performance-controls/macho.o"
+            ]
+          },
+          "control": {
+            "instructions": 38091459,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-macho",
+              "/workspace/bald/target/failing100-performance-controls/macho.o"
+            ]
+          }
+        },
+        {
+          "pair": 2,
+          "control": {
+            "instructions": 38093787,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/control/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-macho",
+              "/workspace/bald/target/failing100-performance-controls/macho.o"
+            ]
+          },
+          "candidate": {
+            "instructions": 38098317,
+            "wall_ms": null,
+            "command": [
+              "/workspace/bald/target/failing100-performance-controls/candidate/ld64.lld",
+              "--no-fork",
+              "--threads=1",
+              "-dylib",
+              "-arch",
+              "x86_64",
+              "-platform_version",
+              "macos",
+              "11",
+              "11",
+              "-install_name",
+              "/usr/lib/performance-control.dylib",
+              "-no_fixup_chains",
+              "-o",
+              "/workspace/bald/target/failing100-performance-controls/cold-macho",
+              "/workspace/bald/target/failing100-performance-controls/macho.o"
+            ]
+          }
+        }
+      ],
+      "output_sha256": "6e9297f8704c4f904eb7c5bb758c0734c66169e9063c2646315f63948d39ab7c",
+      "instruction_ratio": 1.0001189170296982,
+      "strict_budget_pass": true
+    }
+  ],
+  "valgrind": {
+    "path": "/workspace/.bald-tools/valgrind/usr/bin/valgrind",
+    "sha256": "4652774bd116cb49951ef74115ad4237cad5021b2bd4d80002f09d986ec438b9",
+    "version": "valgrind-3.24.0"
+  },
+  "host": {
+    "system": "Linux",
+    "node": "60bef0bc6f4e",
+    "release": "6.18.57",
+    "version": "#1 SMP Tue Oct 20 21:56:04 UTC 2026",
+    "machine": "x86_64"
+  },
+  "filesystem": "overlayfs",
+  "declared_cases": [
+    "elf",
+    "pe",
+    "macho",
+    "sparse"
+  ],
+  "measurement_mode": "instruction-only",
+  "disk_reserve_policy": "10% output safety, no wall samples",
+  "sparse_macho": {
+    "paired": [
+      {
+        "pair": 0,
+        "control": {
+          "instructions": 83083418,
+          "wall_ms": null,
+          "patch_link": false,
+          "command": [
+            "/workspace/bald/target/failing100-performance-controls/control/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/failing100-performance-controls/control/sparse.dylib",
+            "/workspace/bald/target/failing100-performance-controls/macho.o",
+            "/workspace/bald/target/failing100-performance-controls/control/helper.o"
+          ],
+          "stderr": "bald: fast relink declined: proof: the output is not an incremental image bald wrote\nbald:    parse:    1.318 ms  x2.60 cpus     869 flt  +  0.2MB (total 1.318 ms)\nbald:  extract:    0.022 ms  x0.98 cpus       0 flt  +  0.0MB (total 1.341 ms)\nbald:   dylibs:    0.144 ms  x1.00 cpus       9 flt  +  0.0MB (total 1.485 ms)\nbald: macho-icf:    1.275 ms  x1.00 cpus     383 flt  +  0.0MB (total 2.760 ms)\nbald: macho-merge:    0.542 ms  x1.00 cpus      84 flt  +  0.0MB (total 3.302 ms)\nbald: macho-resolve:    0.168 ms  x1.00 cpus      32 flt  +  0.0MB (total 3.470 ms)\nbald: macho-layout:    0.178 ms  x1.00 cpus       9 flt  +  0.0MB (total 3.648 ms)\nbald: macho-relocate:    0.848 ms  x1.00 cpus     134 flt  +  0.0MB (total 4.497 ms)\nbald: macho-blobs:    0.022 ms  x0.95 cpus       1 flt  +  0.0MB (total 4.519 ms)\nbald: macho-symtab:    0.566 ms  x2.02 cpus      46 flt  +  0.0MB (total 5.085 ms)\nbald: macho-commands:    0.472 ms  x1.91 cpus       7 flt  +  0.0MB (total 5.557 ms)\nbald: incremental export-metadata: reused 1 groups, rebuilt 0 groups\nbald: incremental layout: reused 1 groups, rebuilt 0 groups\nbald: incremental replan: reused 2 chunks (55868 bytes; 0 relocated), rebuilt 0 chunks; planning dependencies checked\nbald: macho-write:    0.078 ms  x0.99 cpus       5 flt  +  0.0MB (total 5.634 ms)\n"
+        },
+        "candidate": {
+          "instructions": 20388611,
+          "wall_ms": null,
+          "patch_link": true,
+          "command": [
+            "/workspace/bald/target/failing100-performance-controls/candidate/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/failing100-performance-controls/candidate/sparse.dylib",
+            "/workspace/bald/target/failing100-performance-controls/macho.o",
+            "/workspace/bald/target/failing100-performance-controls/candidate/helper.o"
+          ],
+          "stderr": "bald: patch-load:    0.554 ms  x4.64 cpus     821 flt  +  0.0MB (total 0.554 ms)\nbald: patch-place:    0.107 ms  x0.99 cpus      16 flt  +  0.0MB (total 0.661 ms)\nbald: patch-relocate:    0.046 ms  x1.00 cpus       5 flt  +  0.0MB (total 0.707 ms)\nbald: patch-tables:    0.206 ms  x1.00 cpus      45 flt  +  0.0MB (total 0.913 ms)\nbald: patch-linkedit:    0.359 ms  x1.00 cpus     165 flt  +  0.0MB (total 1.272 ms)\nbald: patch-sign:    0.109 ms  x0.99 cpus       1 flt  +  0.0MB (total 1.381 ms)\nbald: patch-link:    0.156 ms  x1.00 cpus       6 flt  +  0.0MB (total 1.537 ms)\n"
+        }
+      },
+      {
+        "pair": 1,
+        "candidate": {
+          "instructions": 20381156,
+          "wall_ms": null,
+          "patch_link": true,
+          "command": [
+            "/workspace/bald/target/failing100-performance-controls/candidate/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/failing100-performance-controls/candidate/sparse.dylib",
+            "/workspace/bald/target/failing100-performance-controls/macho.o",
+            "/workspace/bald/target/failing100-performance-controls/candidate/helper.o"
+          ],
+          "stderr": "bald: patch-load:    0.567 ms  x4.83 cpus     813 flt  +  0.0MB (total 0.567 ms)\nbald: patch-place:    0.105 ms  x1.00 cpus      15 flt  +  0.0MB (total 0.672 ms)\nbald: patch-relocate:    0.044 ms  x0.99 cpus       4 flt  +  0.0MB (total 0.716 ms)\nbald: patch-tables:    0.125 ms  x1.00 cpus      43 flt  +  0.0MB (total 0.841 ms)\nbald: patch-linkedit:    0.323 ms  x1.00 cpus     164 flt  +  0.0MB (total 1.164 ms)\nbald: patch-sign:    0.136 ms  x1.01 cpus       2 flt  +  0.0MB (total 1.300 ms)\nbald: patch-link:    0.150 ms  x1.00 cpus       5 flt  +  0.0MB (total 1.450 ms)\n"
+        },
+        "control": {
+          "instructions": 83079821,
+          "wall_ms": null,
+          "patch_link": false,
+          "command": [
+            "/workspace/bald/target/failing100-performance-controls/control/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/failing100-performance-controls/control/sparse.dylib",
+            "/workspace/bald/target/failing100-performance-controls/macho.o",
+            "/workspace/bald/target/failing100-performance-controls/control/helper.o"
+          ],
+          "stderr": "bald: fast relink declined: proof: the output is not an incremental image bald wrote\nbald:    parse:    1.248 ms  x4.31 cpus     871 flt  +  0.2MB (total 1.248 ms)\nbald:  extract:    0.038 ms  x0.99 cpus       1 flt  +  0.0MB (total 1.286 ms)\nbald:   dylibs:    0.183 ms  x1.00 cpus       6 flt  +  0.0MB (total 1.469 ms)\nbald: macho-icf:    0.977 ms  x1.00 cpus     381 flt  +  0.0MB (total 2.446 ms)\nbald: macho-merge:    0.501 ms  x1.00 cpus      85 flt  +  0.0MB (total 2.947 ms)\nbald: macho-resolve:    0.195 ms  x1.00 cpus      32 flt  +  0.0MB (total 3.142 ms)\nbald: macho-layout:    0.206 ms  x1.01 cpus      10 flt  +  0.0MB (total 3.348 ms)\nbald: macho-relocate:    0.694 ms  x1.00 cpus     130 flt  +  0.0MB (total 4.043 ms)\nbald: macho-blobs:    0.025 ms  x1.00 cpus       4 flt  +  0.0MB (total 4.068 ms)\nbald: macho-symtab:    0.490 ms  x1.00 cpus      33 flt  +  0.0MB (total 4.558 ms)\nbald: macho-commands:    0.972 ms  x2.78 cpus      29 flt  +  0.0MB (total 5.530 ms)\nbald: incremental export-metadata: reused 1 groups, rebuilt 0 groups\nbald: incremental layout: reused 1 groups, rebuilt 0 groups\nbald: incremental replan: reused 2 chunks (55868 bytes; 0 relocated), rebuilt 0 chunks; planning dependencies checked\nbald: macho-write:    0.103 ms  x1.00 cpus       5 flt  +  0.0MB (total 5.633 ms)\n"
+        }
+      },
+      {
+        "pair": 2,
+        "control": {
+          "instructions": 83086233,
+          "wall_ms": null,
+          "patch_link": false,
+          "command": [
+            "/workspace/bald/target/failing100-performance-controls/control/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/failing100-performance-controls/control/sparse.dylib",
+            "/workspace/bald/target/failing100-performance-controls/macho.o",
+            "/workspace/bald/target/failing100-performance-controls/control/helper.o"
+          ],
+          "stderr": "bald: fast relink declined: proof: the output is not an incremental image bald wrote\nbald:    parse:    0.964 ms  x3.12 cpus     867 flt  +  0.2MB (total 0.964 ms)\nbald:  extract:    0.033 ms  x0.97 cpus       2 flt  +  0.0MB (total 0.998 ms)\nbald:   dylibs:    0.144 ms  x1.01 cpus       8 flt  +  0.0MB (total 1.142 ms)\nbald: macho-icf:    0.970 ms  x1.00 cpus     381 flt  +  0.0MB (total 2.112 ms)\nbald: macho-merge:    0.583 ms  x1.00 cpus      85 flt  +  0.0MB (total 2.695 ms)\nbald: macho-resolve:    0.183 ms  x1.00 cpus      32 flt  +  0.0MB (total 2.879 ms)\nbald: macho-layout:    0.183 ms  x1.00 cpus      10 flt  +  0.0MB (total 3.061 ms)\nbald: macho-relocate:    0.760 ms  x1.00 cpus      73 flt  +  0.0MB (total 3.821 ms)\nbald: macho-blobs:    0.054 ms  x0.44 cpus       4 flt  +  0.0MB (total 3.875 ms)\nbald: macho-symtab:    0.916 ms  x1.07 cpus     104 flt  +  0.0MB (total 4.791 ms)\nbald: macho-commands:    0.481 ms  x2.29 cpus      12 flt  +  0.0MB (total 5.272 ms)\nbald: incremental export-metadata: reused 1 groups, rebuilt 0 groups\nbald: incremental layout: reused 1 groups, rebuilt 0 groups\nbald: incremental replan: reused 2 chunks (55868 bytes; 0 relocated), rebuilt 0 chunks; planning dependencies checked\nbald: macho-write:    0.076 ms  x0.99 cpus       5 flt  +  0.0MB (total 5.348 ms)\n"
+        },
+        "candidate": {
+          "instructions": 20383008,
+          "wall_ms": null,
+          "patch_link": true,
+          "command": [
+            "/workspace/bald/target/failing100-performance-controls/candidate/ld64.lld",
+            "--no-fork",
+            "--threads=1",
+            "--stats",
+            "--incremental",
+            "-dylib",
+            "-arch",
+            "x86_64",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "-install_name",
+            "/usr/lib/performance-sparse.dylib",
+            "-no_fixup_chains",
+            "-o",
+            "/workspace/bald/target/failing100-performance-controls/candidate/sparse.dylib",
+            "/workspace/bald/target/failing100-performance-controls/macho.o",
+            "/workspace/bald/target/failing100-performance-controls/candidate/helper.o"
+          ],
+          "stderr": "bald: patch-load:    0.557 ms  x4.31 cpus     813 flt  +  0.0MB (total 0.557 ms)\nbald: patch-place:    0.099 ms  x0.99 cpus      14 flt  +  0.0MB (total 0.656 ms)\nbald: patch-relocate:    0.040 ms  x1.00 cpus       4 flt  +  0.0MB (total 0.696 ms)\nbald: patch-tables:    0.113 ms  x1.00 cpus      44 flt  +  0.0MB (total 0.809 ms)\nbald: patch-linkedit:    0.309 ms  x1.00 cpus     166 flt  +  0.0MB (total 1.119 ms)\nbald: patch-sign:    0.108 ms  x1.00 cpus       2 flt  +  0.0MB (total 1.227 ms)\nbald: patch-link:    0.147 ms  x1.00 cpus       5 flt  +  0.0MB (total 1.374 ms)\n"
+        }
+      }
+    ],
+    "comparison": "requested incremental; baseline refusal is explicit",
+    "instruction_ratio": 0.24532353031337936
+  }
+}

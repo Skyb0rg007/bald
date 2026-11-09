@@ -1,9 +1,11 @@
 {
   "baseline_commit": "28416f0f90",
   "baseline_binary_sha256": "df2f3311259905d22b0b05111472f043b50ed73581237c5fcc9f48eb65e25886",
-  "rule": "100 tests proven failing on the frozen current-main baseline:66 newaudit,7directolderwitnesses,20validMachOincremental,7PEmetadata/interiorincremental;passingandreference-staletestsdonotcount.",
+  "rule": "Exactly 100 methods that failed against frozen baseline 28416f0f90: 66 new audit methods, 6 older witnesses, 19 Mach-O incremental methods, and 9 PE incremental methods. Passing methods and reference-stale expectations do not count.",
   "excluded": {
-    "macho_incremental_binding_safety::new_weak_copies_of_dead_archive_definitions_require_replanning": "Expected99contradictsLLD23.1.1actual41;reference/macho-weak-stale.json"
+    "macho_incremental_binding_safety::new_weak_copies_of_dead_archive_definitions_require_replanning": "Expected 99 contradicts LLD 23.1.1 result 41; see reference/macho-weak-stale.json.",
+    "incremental_macho_reexport_discovery::direct_export_precedes_private_inline_reexport": "Expected ordinal 2 contradicts LLD 23.1.1 ordinal 1; see reference/macho-reexport/.",
+    "elf_relocation_coordinates::subalign_keeps_unaligned_sites_out_of_relr_without_disabling_other_packing": "Word-alignment expectation contradicts GNU 2.44 and LLD 23 RELR packing at even addresses with SUBALIGN 2/4; see reference/relr-subalign.json."
   },
   "tests": [
     {
@@ -491,13 +493,6 @@
     },
     {
       "package": "bald",
-      "target": "elf_relocation_coordinates",
-      "name": "subalign_keeps_unaligned_sites_out_of_relr_without_disabling_other_packing",
-      "group": "regression-neighbor",
-      "source": "crates/bald/tests/elf_relocation_coordinates.rs"
-    },
-    {
-      "package": "bald",
       "target": "elf_cross_relocation_contracts",
       "name": "ppc64_toc_words_ignore_the_encoded_symbol_in_both_byte_orders",
       "group": "regression-neighbor",
@@ -558,13 +553,6 @@
       "name": "x86_64_patched_tlv_loads_of_defined_variables_become_leaq",
       "group": "incremental",
       "source": "crates/bald/tests/incremental_macho_pc_forms.rs"
-    },
-    {
-      "package": "bald",
-      "target": "incremental_macho_reexport_discovery",
-      "name": "direct_export_precedes_private_inline_reexport",
-      "group": "incremental",
-      "source": "crates/bald/tests/incremental_macho_reexport_discovery.rs"
     },
     {
       "package": "bald",
@@ -705,6 +693,53 @@
       "name": "entry_references_with_trailing_immediates_still_allow_thunks",
       "group": "incremental",
       "source": "crates/bald/tests/macho_interior_relink.rs"
+    },
+    {
+      "package": "bald",
+      "target": "incremental_pe_default_merges",
+      "name": "default_aliases_and_generated_exports_keep_native_patch_proofs",
+      "group": "incremental",
+      "source": "crates/bald/tests/incremental_pe_default_merges.rs"
+    },
+    {
+      "package": "bald",
+      "target": "incremental_pe_ordered_blocks",
+      "name": "merged_registries_reflow_independently_across_repeated_edits",
+      "group": "incremental",
+      "source": "crates/bald/tests/incremental_pe_ordered_blocks.rs"
     }
-  ]
+  ],
+  "replacement": {
+    "removed": {
+      "package": "bald",
+      "target": "incremental_macho_reexport_discovery",
+      "name": "direct_export_precedes_private_inline_reexport",
+      "group": "incremental",
+      "source": "crates/bald/tests/incremental_macho_reexport_discovery.rs"
+    },
+    "replacement": {
+      "package": "bald",
+      "target": "incremental_pe_default_merges",
+      "name": "default_aliases_and_generated_exports_keep_native_patch_proofs",
+      "group": "incremental",
+      "source": "crates/bald/tests/incremental_pe_default_merges.rs"
+    },
+    "reason": "Reference-stalefailuremustnotcount; replacementalsoprovenfailingontheoriginalbaselineandfixedbyproof-aliasrepair."
+  },
+  "replacement_relr": {
+    "removed": {
+      "package": "bald",
+      "target": "elf_relocation_coordinates",
+      "name": "subalign_keeps_unaligned_sites_out_of_relr_without_disabling_other_packing",
+      "group": "regression-neighbor",
+      "source": "crates/bald/tests/elf_relocation_coordinates.rs"
+    },
+    "replacement": {
+      "package": "bald",
+      "target": "incremental_pe_ordered_blocks",
+      "name": "merged_registries_reflow_independently_across_repeated_edits",
+      "group": "incremental",
+      "source": "crates/bald/tests/incremental_pe_ordered_blocks.rs"
+    }
+  }
 }
