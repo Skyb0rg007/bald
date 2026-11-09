@@ -420,3 +420,36 @@ fn lld_warn_common_reports_a_weak_definition_meeting_a_common() {
     assemble(&dir, "wk", ".weak x\n.data\n.p2align 3\nx: .quad 1\n.size x,8\n.type x,@object\n");
     assert_fails(&dir, "ld.lld", &["s.o", "c2.o", "wk.o", "--warn-common", "--fatal-warnings", "-o", "out"]);
 }
+
+/// Severity: acceptance under `--fatal-warnings` / missing warning (GNU mode).
+/// Reference: GNU ld 2.42 warns "<output> has a LOAD segment with RWX
+/// permissions" by default for script layouts too: `-T x.ld` with
+/// `SECTIONS { .text : { *(.text) } .data : { *(.data) } }` (one RWE LOAD),
+/// also with a `PHDRS` command, `-shared`, and on aarch64/riscv64 GNU ld.
+/// So `--fatal-warnings` fails such a link. bald warns only for its
+/// built-in layout (or when `--warn-rwx-segments` is given explicitly).
+/// Repro: `ld a.o -T x.ld --fatal-warnings -o y` → GNU rc 1; bald rc 0, no warning (LOAD is `RWE` in both).
+/// Offending code: `crates/bald-elf-finish/src/lib.rs` (`rwx_segments.warn` requires
+/// `script_sections.is_none() || defsyms_only || warn_rwx_explicit || error_rwx_segments`).
+#[test]
+fn gnu_warns_about_an_rwx_segment_from_a_linker_script() {
+    let dir = scratch("rwx-script");
+    assemble(&dir, "a", ".globl _start\n_start: ret\n.data\n.quad 2\n");
+    std::fs::write(dir.join("x.ld"), "SECTIONS { .text : { *(.text) } .data : { *(.data) } }\n").unwrap();
+    assert_fails(&dir, "ld", &["a.o", "-T", "x.ld", "--fatal-warnings", "-o", "out"]);
+}
+
+/// Severity: acceptance under `--fatal-warnings` / missing warning (GNU mode).
+/// Reference: GNU ld 2.42 warns "section `.bss' type changed to PROGBITS"
+/// when a script data statement (`LONG(0)`) gives a NOBITS output section
+/// contents. bald converts the section the same way but says nothing.
+/// Repro: `SECTIONS { .text : { *(.text) } .bss : { *(.bss) LONG(0) } }` with
+/// `--no-warn-rwx-segments --fatal-warnings` → GNU rc 1; bald rc 0.
+/// Offending code: script data-statement handling (`bald-layout-script-*`) has no such warning.
+#[test]
+fn gnu_warns_when_a_data_statement_turns_bss_into_progbits() {
+    let dir = scratch("bss-progbits");
+    assemble(&dir, "a", ".globl _start\n_start: ret\n.bss\n.zero 8\n");
+    std::fs::write(dir.join("x.ld"), "SECTIONS { .text : { *(.text) } .bss : { *(.bss) LONG(0) } }\n").unwrap();
+    assert_fails(&dir, "ld", &["a.o", "-T", "x.ld", "--no-warn-rwx-segments", "--fatal-warnings", "-o", "out"]);
+}
