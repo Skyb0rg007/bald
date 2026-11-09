@@ -195,7 +195,7 @@ pub fn collect_candidates<'link>(
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     mode: IcfMode,
-    arch: Arch,
+    (arch, lld): (Arch, bool),
     keep_unique: &FxHashSet<InputSectionId>,
     significant: Option<&AddressSignificance>,
 ) -> CandidateLocations<'link> {
@@ -228,7 +228,9 @@ pub fn collect_candidates<'link>(
                     scan.eh_frames.push(SectionId::from_usize_unchecked(si));
                     continue;
                 }
-                if s.sh_type != SHT_PROGBITS || s.sh_size == 0 {
+                // LLD folds empty functions too; their zero-length FDEs
+                // must follow the same folded ownership as nonempty code.
+                if s.sh_type != SHT_PROGBITS || (!lld && s.sh_size == 0) {
                     continue;
                 }
                 // Whole-function .text sections, and under `all` also
