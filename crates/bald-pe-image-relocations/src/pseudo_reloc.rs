@@ -235,16 +235,12 @@ impl Table<'_> {
         let Some((out, offset, size)) = prepared.runtime_pseudo_reloc.filter(|&(_, _, size)| size != 0) else {
             return Ok(());
         };
+        let name: &[u8] = if prepared.i386 { b"__pei386_runtime_relocator" } else { b"_pei386_runtime_relocator" };
         ensure!(
-            self.entries.is_empty()
-                || self.runtime_relocator_known
-                || [b"_pei386_runtime_relocator".as_slice(), b"__pei386_runtime_relocator"]
-                    .iter()
-                    .any(|name| symbols.definitions.contains_key(name)),
+            self.entries.is_empty() || self.runtime_relocator_known || symbols.definitions.contains_key(name),
             "auto-import requires the MinGW runtime function `_pei386_runtime_relocator`"
         );
         if let Some((reference, offset)) = self.relocator_reference {
-            let name: &[u8] = if prepared.i386 { b"__pei386_runtime_relocator" } else { b"_pei386_runtime_relocator" };
             let relocator = symbols.definitions.get(name).context("missing runtime relocator definition")?;
             let at = usize::try_from(prepared.outsecs[reference.index()].file_off + offset)?;
             let width = if prepared.i386 { 4 } else { 8 };

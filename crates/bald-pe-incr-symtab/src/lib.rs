@@ -767,13 +767,17 @@ pub fn public_bounds(state: &State) -> Vec<(Vec<u8>, u64, u32)> {
         })
         .collect()
 }
-/// Retired IAT slots also retire their generated GNU bounds; input definitions win.
+/// Refresh GNU IAT bounds, including an empty retained `.idata`; input definitions win.
 pub fn refresh_iat(state: &mut State, headers: &Headers, image: &Image<'_>) -> Result<Vec<u128>, String> {
     let policy = bald_pe_incr_symbol_policy::decode(&state.symtab_policy)?;
     if policy.flags & 8 == 0 {
         return Ok(Vec::new());
     }
     let (rva, size) = current_iat(headers, image)?;
+    let empty = (size == 0)
+        .then(|| state.outputs.iter().enumerate().find(|(_, out)| out.name == b".idata" && out.rva != 0))
+        .flatten()
+        .map(|(out, output)| Resolved::Defined { rva: output.rva + output.size, out: out as u32 });
     let mut changes = Vec::new();
     for (name, address) in [(b"__IAT_start__".as_slice(), rva), (b"__IAT_end__".as_slice(), rva + size)] {
         let key = name_key(name);
@@ -786,7 +790,7 @@ pub fn refresh_iat(state: &mut State, headers: &Headers, image: &Image<'_>) -> R
             continue;
         }
         let value = if size == 0 {
-            Resolved::Gone
+            empty.unwrap_or(Resolved::Gone)
         } else {
             let out = state
                 .outputs

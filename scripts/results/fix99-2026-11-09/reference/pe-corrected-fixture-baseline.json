@@ -1,0 +1,110 @@
+{
+  "binary": "/tmp/bald-remaining-latest",
+  "binary_sha256": "698bf2d961c5844dfd5b90f71778d2d552738b4067402aeb7637f6c7fb468189",
+  "harness_sha256": {
+    "incremental_pe_absolute_import": "96f3e88e7a52c39c429c00321580493291d5f9a79b4b0d3887eb9de162c2b1d4",
+    "incremental_pe_auto_import": "e73e20de8e3e302ebc977d24e4764287da0f65ec7c4133b11c6a8ae90b067497",
+    "incremental_pe_common_archives": "2c83e74d0bcd18455a7ad332fdcf176e1818d5faac13c2969e87d336eae2b6c3",
+    "incremental_pe_common_import": "b9cd7eed5694bd455cacd92c5b12d517c9c6a12dfca31bff7b5a85c977a3aae3",
+    "incremental_pe_import_guid": "7a4fb49a53a145f99bdaeead16d91af7718344e987499ebf8964598c1d9d92fe",
+    "incremental_pe_mixed_nonsection_import": "22de646663d80e322548c0f00d480b0b1b75704e539494f7cad747bf0d07b131"
+  },
+  "records": [
+    {
+      "package": "bald",
+      "target": "incremental_pe_absolute_import",
+      "name": "absolute_providers_rebind_unchanged_consumers_and_restore_auto_imports",
+      "source": "crates/bald/tests/incremental_pe_absolute_import.rs",
+      "scope": "prior-inventory",
+      "profile": "ci-test",
+      "status": "passed",
+      "returncode": 0,
+      "seconds": 6.8364927350012294,
+      "output": "\nrunning 1 test\ntest absolute_providers_rebind_unchanged_consumers_and_restore_auto_imports ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.83s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "incremental_pe_auto_import",
+      "name": "native_records_preserve_exact_pseudo_sources_and_bound_ownership",
+      "source": "crates/bald/tests/incremental_pe_auto_import.rs",
+      "scope": "prior-inventory",
+      "profile": "ci-test",
+      "status": "passed",
+      "returncode": 0,
+      "seconds": 1.1292897639978037,
+      "output": "\nrunning 1 test\ntest native_records_preserve_exact_pseudo_sources_and_bound_ownership ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 1.13s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "incremental_pe_auto_import",
+      "name": "native_auto_import_rows_grow_shrink_and_replay_table_bound_consumers",
+      "source": "crates/bald/tests/incremental_pe_auto_import.rs",
+      "scope": "prior-inventory",
+      "profile": "ci-test",
+      "status": "failed",
+      "returncode": 101,
+      "seconds": 16.320343411000067,
+      "output": "\nrunning 1 test\ntest native_auto_import_rows_grow_shrink_and_replay_table_bound_consumers ... FAILED\n\nfailures:\n\nfailures:\n    native_auto_import_rows_grow_shrink_and_replay_table_bound_consumers\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 16.32s\n\n\nthread 'native_auto_import_rows_grow_shrink_and_replay_table_bound_consumers' (720058) panicked at /workspace/bald/crates/bald/tests/incremental_pe_auto_import.rs:382:21:\nassertion `left == right` failed: x86_64-w64-windows-gnu derived=false cfg=false step=3: stale or missing PDB publics\n  left: [\"__CTOR_LIST__\", \"__DTOR_LIST__\", \"__RUNTIME_PSEUDO_RELOC_LIST_END__\", \"__RUNTIME_PSEUDO_RELOC_LIST__\", \"___CTOR_LIST__\", \"___DTOR_LIST__\", \"___RUNTIME_PSEUDO_RELOC_LIST_END__\", \"___RUNTIME_PSEUDO_RELOC_LIST__\", \"___crt_xc_end__\", \"___crt_xc_start__\", \"___crt_xi_end__\", \"___crt_xi_start__\", \"___crt_xl_start__\", \"___crt_xp_end__\", \"___crt_xp_start__\", \"___crt_xt_end__\", \"___crt_xt_start__\", \"__bss_end__\", \"__bss_start__\", \"__data_end__\", \"__data_start__\", \"__rt_psrelocs_end\", \"__rt_psrelocs_start\", \"_pei386_runtime_relocator\", \"entry\", \"table_begin\", \"table_end\", \"table_size\"]\n right: [\"__CTOR_LIST__\", \"__DTOR_LIST__\", \"__IAT_end__\", \"__IAT_start__\", \"__RUNTIME_PSEUDO_RELOC_LIST_END__\", \"__RUNTIME_PSEUDO_RELOC_LIST__\", \"___CTOR_LIST__\", \"___DTOR_LIST__\", \"___RUNTIME_PSEUDO_RELOC_LIST_END__\", \"___RUNTIME_PSEUDO_RELOC_LIST__\", \"___crt_xc_end__\", \"___crt_xc_start__\", \"___crt_xi_end__\", \"___crt_xi_start__\", \"___crt_xl_start__\", \"___crt_xp_end__\", \"___crt_xp_start__\", \"___crt_xt_end__\", \"___crt_xt_start__\", \"__bss_end__\", \"__bss_start__\", \"__data_end__\", \"__data_start__\", \"__rt_psrelocs_end\", \"__rt_psrelocs_start\", \"_pei386_runtime_relocator\", \"entry\", \"table_begin\", \"table_end\", \"table_size\"]\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+    },
+    {
+      "package": "bald",
+      "target": "incremental_pe_auto_import",
+      "name": "archived_auto_import_sites_preserve_sources_through_table_changes",
+      "source": "crates/bald/tests/incremental_pe_auto_import.rs",
+      "scope": "prior-inventory",
+      "profile": "ci-test",
+      "status": "failed",
+      "returncode": 101,
+      "seconds": 19.10373939600322,
+      "output": "\nrunning 1 test\ntest archived_auto_import_sites_preserve_sources_through_table_changes ... FAILED\n\nfailures:\n\nfailures:\n    archived_auto_import_sites_preserve_sources_through_table_changes\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 19.10s\n\n\nthread 'archived_auto_import_sites_preserve_sources_through_table_changes' (720061) panicked at /workspace/bald/crates/bald/tests/incremental_pe_auto_import.rs:382:21:\nassertion `left == right` failed: x86_64-w64-windows-gnu derived=false cfg=false step=3: stale or missing PDB publics\n  left: [\"__CTOR_LIST__\", \"__DTOR_LIST__\", \"__RUNTIME_PSEUDO_RELOC_LIST_END__\", \"__RUNTIME_PSEUDO_RELOC_LIST__\", \"___CTOR_LIST__\", \"___DTOR_LIST__\", \"___RUNTIME_PSEUDO_RELOC_LIST_END__\", \"___RUNTIME_PSEUDO_RELOC_LIST__\", \"___crt_xc_end__\", \"___crt_xc_start__\", \"___crt_xi_end__\", \"___crt_xi_start__\", \"___crt_xl_start__\", \"___crt_xp_end__\", \"___crt_xp_start__\", \"___crt_xt_end__\", \"___crt_xt_start__\", \"__bss_end__\", \"__bss_start__\", \"__data_end__\", \"__data_start__\", \"__rt_psrelocs_end\", \"__rt_psrelocs_start\", \"_pei386_runtime_relocator\", \"entry\", \"table_begin\", \"table_end\", \"table_size\"]\n right: [\"__CTOR_LIST__\", \"__DTOR_LIST__\", \"__IAT_end__\", \"__IAT_start__\", \"__RUNTIME_PSEUDO_RELOC_LIST_END__\", \"__RUNTIME_PSEUDO_RELOC_LIST__\", \"___CTOR_LIST__\", \"___DTOR_LIST__\", \"___RUNTIME_PSEUDO_RELOC_LIST_END__\", \"___RUNTIME_PSEUDO_RELOC_LIST__\", \"___crt_xc_end__\", \"___crt_xc_start__\", \"___crt_xi_end__\", \"___crt_xi_start__\", \"___crt_xl_start__\", \"___crt_xp_end__\", \"___crt_xp_start__\", \"___crt_xt_end__\", \"___crt_xt_start__\", \"__bss_end__\", \"__bss_start__\", \"__data_end__\", \"__data_start__\", \"__rt_psrelocs_end\", \"__rt_psrelocs_start\", \"_pei386_runtime_relocator\", \"entry\", \"table_begin\", \"table_end\", \"table_size\"]\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+    },
+    {
+      "package": "bald",
+      "target": "incremental_pe_common_archives",
+      "name": "archive_common_providers_coalesce_grow_align_retire_and_restore_imports",
+      "source": "crates/bald/tests/incremental_pe_common_archives.rs",
+      "scope": "prior-inventory",
+      "profile": "ci-test",
+      "status": "failed",
+      "returncode": 101,
+      "seconds": 8.19922080300239,
+      "output": "\nrunning 1 test\ntest archive_common_providers_coalesce_grow_align_retire_and_restore_imports ... FAILED\n\nfailures:\n\nfailures:\n    archive_common_providers_coalesce_grow_align_retire_and_restore_imports\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.20s\n\n\nthread 'archive_common_providers_coalesce_grow_align_retire_and_restore_imports' (720647) panicked at /workspace/bald/crates/bald/tests/incremental_pe_common_archives.rs:257:33:\nassertion `left == right` failed: x86_64-w64-windows-gnu generation=1: PDB public membership\n  left: [\"__CTOR_LIST__\", \"__DTOR_LIST__\", \"__RUNTIME_PSEUDO_RELOC_LIST_END__\", \"__RUNTIME_PSEUDO_RELOC_LIST__\", \"___CTOR_LIST__\", \"___DTOR_LIST__\", \"___RUNTIME_PSEUDO_RELOC_LIST_END__\", \"___RUNTIME_PSEUDO_RELOC_LIST__\", \"___crt_xc_end__\", \"___crt_xc_start__\", \"___crt_xi_end__\", \"___crt_xi_start__\", \"___crt_xl_start__\", \"___crt_xp_end__\", \"___crt_xp_start__\", \"___crt_xt_end__\", \"___crt_xt_start__\", \"__bss_end__\", \"__bss_start__\", \"__data_end__\", \"__data_start__\", \"__rt_psrelocs_end\", \"__rt_psrelocs_start\", \"_pei386_runtime_relocator\", \"alias\", \"entry\", \"pointer\", \"provider_one\", \"provider_two\", \"sentinel\", \"values\"]\n right: [\"__CTOR_LIST__\", \"__DTOR_LIST__\", \"__IAT_end__\", \"__IAT_start__\", \"__RUNTIME_PSEUDO_RELOC_LIST_END__\", \"__RUNTIME_PSEUDO_RELOC_LIST__\", \"___CTOR_LIST__\", \"___DTOR_LIST__\", \"___RUNTIME_PSEUDO_RELOC_LIST_END__\", \"___RUNTIME_PSEUDO_RELOC_LIST__\", \"___crt_xc_end__\", \"___crt_xc_start__\", \"___crt_xi_end__\", \"___crt_xi_start__\", \"___crt_xl_start__\", \"___crt_xp_end__\", \"___crt_xp_start__\", \"___crt_xt_end__\", \"___crt_xt_start__\", \"__bss_end__\", \"__bss_start__\", \"__data_end__\", \"__data_start__\", \"__rt_psrelocs_end\", \"__rt_psrelocs_start\", \"_pei386_runtime_relocator\", \"alias\", \"entry\", \"pointer\", \"provider_one\", \"provider_two\", \"sentinel\", \"values\"]\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+    },
+    {
+      "package": "bald",
+      "target": "incremental_pe_common_import",
+      "name": "common_providers_coalesce_grow_align_retire_and_restore_imports",
+      "source": "crates/bald/tests/incremental_pe_common_import.rs",
+      "scope": "prior-inventory",
+      "profile": "ci-test",
+      "status": "failed",
+      "returncode": 101,
+      "seconds": 20.41480767900066,
+      "output": "\nrunning 1 test\ntest common_providers_coalesce_grow_align_retire_and_restore_imports ... FAILED\n\nfailures:\n\nfailures:\n    common_providers_coalesce_grow_align_retire_and_restore_imports\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.41s\n\n\nthread 'common_providers_coalesce_grow_align_retire_and_restore_imports' (723830) panicked at /workspace/bald/crates/bald/tests/incremental_pe_common_import.rs:206:29:\nassertion `left == right` failed: x86_64-w64-windows-gnu generation=1: PDB public membership\n  left: [\"__CTOR_LIST__\", \"__DTOR_LIST__\", \"__RUNTIME_PSEUDO_RELOC_LIST_END__\", \"__RUNTIME_PSEUDO_RELOC_LIST__\", \"___CTOR_LIST__\", \"___DTOR_LIST__\", \"___RUNTIME_PSEUDO_RELOC_LIST_END__\", \"___RUNTIME_PSEUDO_RELOC_LIST__\", \"___crt_xc_end__\", \"___crt_xc_start__\", \"___crt_xi_end__\", \"___crt_xi_start__\", \"___crt_xl_start__\", \"___crt_xp_end__\", \"___crt_xp_start__\", \"___crt_xt_end__\", \"___crt_xt_start__\", \"__bss_end__\", \"__bss_start__\", \"__data_end__\", \"__data_start__\", \"__rt_psrelocs_end\", \"__rt_psrelocs_start\", \"_pei386_runtime_relocator\", \"entry\", \"pointer\", \"sentinel\", \"values\"]\n right: [\"__CTOR_LIST__\", \"__DTOR_LIST__\", \"__IAT_end__\", \"__IAT_start__\", \"__RUNTIME_PSEUDO_RELOC_LIST_END__\", \"__RUNTIME_PSEUDO_RELOC_LIST__\", \"___CTOR_LIST__\", \"___DTOR_LIST__\", \"___RUNTIME_PSEUDO_RELOC_LIST_END__\", \"___RUNTIME_PSEUDO_RELOC_LIST__\", \"___crt_xc_end__\", \"___crt_xc_start__\", \"___crt_xi_end__\", \"___crt_xi_start__\", \"___crt_xl_start__\", \"___crt_xp_end__\", \"___crt_xp_start__\", \"___crt_xt_end__\", \"___crt_xt_start__\", \"__bss_end__\", \"__bss_start__\", \"__data_end__\", \"__data_start__\", \"__rt_psrelocs_end\", \"__rt_psrelocs_start\", \"_pei386_runtime_relocator\", \"entry\", \"pointer\", \"sentinel\", \"values\"]\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+    },
+    {
+      "package": "bald",
+      "target": "incremental_pe_import_guid",
+      "name": "reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link",
+      "source": "crates/bald/tests/incremental_pe_import_guid.rs",
+      "scope": "prior-inventory",
+      "profile": "ci-test",
+      "status": "passed",
+      "returncode": 0,
+      "seconds": 1.5220405229993048,
+      "output": "\nrunning 1 test\ntest reordered_import_roots_keep_the_native_guid_equal_to_a_fresh_link ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.52s\n\n"
+    },
+    {
+      "package": "bald",
+      "target": "incremental_pe_mixed_nonsection_import",
+      "name": "mixed_nonsection_providers_coalesce_select_retire_and_restore_imports",
+      "source": "crates/bald/tests/incremental_pe_mixed_nonsection_import.rs",
+      "scope": "prior-inventory",
+      "profile": "ci-test",
+      "status": "failed",
+      "returncode": 101,
+      "seconds": 14.292319878000853,
+      "output": "\nrunning 1 test\ntest mixed_nonsection_providers_coalesce_select_retire_and_restore_imports ... FAILED\n\nfailures:\n\nfailures:\n    mixed_nonsection_providers_coalesce_select_retire_and_restore_imports\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.29s\n\n\nthread 'mixed_nonsection_providers_coalesce_select_retire_and_restore_imports' (725860) panicked at /workspace/bald/crates/bald/tests/incremental_pe_mixed_nonsection_import.rs:226:33:\nassertion `left == right` failed: x86_64-w64-windows-gnu generation=1: PDB public membership\n  left: [\"__CTOR_LIST__\", \"__DTOR_LIST__\", \"__RUNTIME_PSEUDO_RELOC_LIST_END__\", \"__RUNTIME_PSEUDO_RELOC_LIST__\", \"___CTOR_LIST__\", \"___DTOR_LIST__\", \"___RUNTIME_PSEUDO_RELOC_LIST_END__\", \"___RUNTIME_PSEUDO_RELOC_LIST__\", \"___crt_xc_end__\", \"___crt_xc_start__\", \"___crt_xi_end__\", \"___crt_xi_start__\", \"___crt_xl_start__\", \"___crt_xp_end__\", \"___crt_xp_start__\", \"___crt_xt_end__\", \"___crt_xt_start__\", \"__bss_end__\", \"__bss_start__\", \"__data_end__\", \"__data_start__\", \"__rt_psrelocs_end\", \"__rt_psrelocs_start\", \"_pei386_runtime_relocator\", \"entry\", \"pointer\", \"sentinel\", \"values\"]\n right: [\"__CTOR_LIST__\", \"__DTOR_LIST__\", \"__IAT_end__\", \"__IAT_start__\", \"__RUNTIME_PSEUDO_RELOC_LIST_END__\", \"__RUNTIME_PSEUDO_RELOC_LIST__\", \"___CTOR_LIST__\", \"___DTOR_LIST__\", \"___RUNTIME_PSEUDO_RELOC_LIST_END__\", \"___RUNTIME_PSEUDO_RELOC_LIST__\", \"___crt_xc_end__\", \"___crt_xc_start__\", \"___crt_xi_end__\", \"___crt_xi_start__\", \"___crt_xl_start__\", \"___crt_xp_end__\", \"___crt_xp_start__\", \"___crt_xt_end__\", \"___crt_xt_start__\", \"__bss_end__\", \"__bss_start__\", \"__data_end__\", \"__data_start__\", \"__rt_psrelocs_end\", \"__rt_psrelocs_start\", \"_pei386_runtime_relocator\", \"entry\", \"pointer\", \"sentinel\", \"values\"]\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
+    }
+  ]
+}
