@@ -788,3 +788,45 @@ fn gnu_pinned_reference_beside_a_script_versioned_definition_binds_the_library()
         case.readelf(&["--dyn-syms", "-W"], "out")
     );
 }
+
+/// Severity: wrong-output (writable CRT tables and extra sections relative
+/// to GNU ld 2.44).
+///
+/// Regression from commit d02a51250f ("Use GNU PE built-in section order
+/// and writable CRT tables", the A34-PE-05 repair). binutils 2.44's
+/// `ld/scripttempl/pep.sc` (and `pe.sc`) build `.ctors`/`.dtors` (with
+/// `___CTOR_LIST__`) and the whole `.CRT$X*` family (with the
+/// `___crt_x?_start__` markers) inside the read-only `.rdata` output
+/// section after `.rdata_runtime_pseudo_reloc`; 2.42 and earlier had a
+/// separate writable `.CRT`. A34-PE-05 was filed against the host's MinGW
+/// binutils 2.41.90, and its repair stopped merging `.CRT` into `.rdata`
+/// and made it writable, so the 2.44 behaviour bald's GNU PE personality
+/// reports (`MajorLinkerVersion` 2.44) and that
+/// `crates/bald/tests/audit3_pe.rs::gnu_pe_default_script_places_crt_and_ctor_tables_in_rdata`
+/// checks is lost (that test now fails: sections `.text .data .rdata .CRT
+/// .reloc`). Repro: an x86-64 COFF object with `.CRT$XCU` and `.ctors`
+/// words; `ld -m i386pep -e entry a.o`. Offending code:
+/// `crates/bald-pe-write-link/src/lib.rs` `link_output` (`.CRT` dropped
+/// from the GNU default-layout `deferred_merges`, `.CRT` made `0xc0000040`)
+/// and `bald-pe-write-prepare` `order_gnu_sections`.
+#[test]
+fn gnu_pe_crt_tables_stay_in_rdata_as_in_binutils_2_44() {
+    if !tools() || !have("llvm-readobj") {
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-w64-windows-gnu",
+        "crt",
+        ".text\n.globl entry\nentry:\n movl $42, %eax\n retq\ninit:\n retq\n\
+         .section .CRT$XCU,\"dr\"\n.quad init\n.section .ctors,\"dw\"\n.quad init\n.data\n.globl v\nv:\n .long 1\n",
+    );
+    case.ld(&["-m", "i386pep", "-e", "entry", &obj, "-o", "crt.exe"]);
+    let out = Command::new("llvm-readobj").arg("--sections").arg(case.path("crt.exe")).output().unwrap();
+    let names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Name: "))
+        .map(|name| name.split(' ').next().unwrap().to_owned())
+        .collect();
+    assert!(!names.iter().any(|name| name == ".CRT"), "binutils 2.44 builds .CRT inside .rdata: {names:?}");
+}
