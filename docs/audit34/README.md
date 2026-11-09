@@ -165,3 +165,17 @@ guards pass. All 28 performance controls pass the strict 1% instruction budget; 
 largest paired median increase is 0.878%.
 See [the functional record](fixes66-2026-11-09/validation.md) and
 [checks](fixes66-2026-11-09/checks.json) for exact boundaries and receipts.
+
+## Round 8
+
+| Area | Ledger entries | Counted | Fixed | Notes |
+|---|---|---|---|---|
+| AArch64 (AARCH64) | 12 | 10 | 0 | -01 (adrp+add→adr) and -10 (thunk form) are code-byte-only missed optimisations, not counted |
+| LoongArch/m68k/SH-4 (MINORARCH) | 8 | 8 | 1 | -08 LoongArch weak call branches to itself (hang); -06 m68k valid `-fpic` link refused |
+| RISC-V without relaxation (RISCV) | 8 | 7 | 0 | -06 shares A34-RAWFMT-14's root; -08 GNU `-shared` TLSDESC loads past the descriptor |
+| s390x / sparc64 (S390SPARC) | 5 | 5 | 0 | -05 s390x `&weak` is the load base at run time |
+| ARM32 core (ARM32) | 5 | 5 | 2 | -01 `bx pc` kept on ARMv4 (fixed) |
+| Regressions since round 7 + new leads (FIXREGRESS5) | 0 | 0 | 0 | five fix commits checked; no regressions |
+| **Total** | **38** | **35** | **3** | |
+
+Running total: **619 distinct bugs** across eight rounds.
