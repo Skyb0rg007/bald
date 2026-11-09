@@ -822,8 +822,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     self.layout
                         .synthetic
                         .eh_hdr_sec
-                        .map(|section| symbol_section(self.prep.sec_shndx[section.index()]))
-                        .unwrap_or((SHN_ABS, 0))
+                        .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
+                        .map_or((SHN_ABS, 0), symbol_section)
                 } else if self.lld && global.name == b"__global_pointer$" && !explicit {
                     self.symbols
                         .by_name
