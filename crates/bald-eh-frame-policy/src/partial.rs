@@ -7,41 +7,58 @@ use rustc_hash::FxHashMap;
 
 struct Cie {
     range: (u32, u32),
-    encoding: Option<u8>,
+    pointer: Option<u8>,
     live: bool,
     removed: bool,
 }
 
-fn encoding(record: Record<'_>, word: usize) -> Option<u8> {
-    // GNU treats extended-length EH records as opaque in partial links.
+// Cache width and aligned-pointer policy once per CIE. Unsupported formats
+// remain opaque, rather than entering the record loop's fixed-width reader.
+fn pointer_format(record: Record<'_>, word: usize) -> Option<u8> {
     if record.format() != Format::Dwarf32 {
         return None;
     }
-    bald_eh_frame_read::augmentation::parse_cie_fde_enc(record.bytes(), word).ok()
-}
-
-/// Return only a proven zero range's input byte interval. Unknown formats
-/// stay untouched; a relocation in this interval can supply a nonzero range.
-fn zero_range(record: Record<'_>, encoding: u8, word: usize) -> Option<(u64, u64)> {
-    let body = record.body();
-    let pc = record.end() - body.len();
+    let encoding = bald_eh_frame_read::augmentation::parse_cie_fde_enc(record.bytes(), word).ok()?;
     let width = match encoding & 15 {
-        0 | 8 => word,
+        0 | 8 => word as u8,
         2 | 10 => 2,
         3 | 11 => 4,
         4 | 12 => 8,
         _ => return None,
     };
-    let pointer = if encoding & 0x70 == 0x50 { pc.checked_add(word - 1)? & !(word - 1) } else { pc };
-    let range = pointer.checked_sub(pc)?.checked_add(width)?;
-    if !body.get(range..range.checked_add(width)?)?.iter().all(|&byte| byte == 0) {
+    Some(width | if encoding & 0x70 == 0x50 { 0x80 } else { 0 })
+}
+
+/// Return only a proven zero range's input byte interval. Unknown formats
+/// stay untouched; a relocation in this interval can supply a nonzero range.
+#[inline]
+fn zero_range(record: Record<'_>, pointer: u8, word: usize) -> Option<(u64, u64)> {
+    let body = record.body();
+    let width = usize::from(pointer & 15);
+    let padding = if pointer & 0x80 == 0 {
+        0
+    } else {
+        let pc = record.end() - body.len();
+        (word - pc % word) % word
+    };
+    let range = padding + width;
+    let zero = match width {
+        2 => u16::from_ne_bytes(body.get(range..range + 2)?.try_into().ok()?) == 0,
+        4 => u32::from_ne_bytes(body.get(range..range + 4)?.try_into().ok()?) == 0,
+        _ => u64::from_ne_bytes(body.get(range..range + 8)?.try_into().ok()?) == 0,
+    };
+    if !zero {
         return None;
     }
-    let start = (pc + range) as u64;
+    let start = (record.end() - body.len() + range) as u64;
     Some((start, start + width as u64))
 }
 
-fn additions(object: &ObjectFile<'_>, section: usize, old: Option<&SectionDels>) -> Result<Vec<(u32, u32)>> {
+fn additions<const GC: bool>(
+    object: &ObjectFile<'_>,
+    section: usize,
+    old: Option<&SectionDels>,
+) -> Result<Vec<(u32, u32)>> {
     let bytes = object.section_bytes(section)?;
     let relas = object.relas_for(section)?;
     let word = if object.elf32 { 4 } else { 8 };
@@ -66,7 +83,7 @@ fn additions(object: &ObjectFile<'_>, section: usize, old: Option<&SectionDels>)
         if record.is_cie() {
             let cie = Cie {
                 range: (u32::try_from(record.offset())?, u32::try_from(record.total_len())?),
-                encoding: encoding(record, word),
+                pointer: pointer_format(record, word),
                 live: false,
                 removed: false,
             };
@@ -79,15 +96,14 @@ fn additions(object: &ObjectFile<'_>, section: usize, old: Option<&SectionDels>)
         else {
             continue;
         };
-        let cie = if last.as_ref().is_some_and(|(at, _)| *at == offset) {
-            last.as_mut().map(|(_, cie)| cie)
-        } else {
-            earlier.get_mut(&offset)
+        let cie = match &mut last {
+            Some((at, cie)) if *at == offset => Some(cie),
+            _ => earlier.get_mut(&offset),
         };
         let Some(cie) = cie else { continue };
-        let deleted = old.is_some_and(|old| old.erased(record.offset() as u64));
+        let deleted = GC && old.is_some_and(|old| old.erased(record.offset() as u64));
         let empty = !deleted
-            && cie.encoding.and_then(|encoding| zero_range(record, encoding, word)).is_some_and(|(start, end)| {
+            && cie.pointer.and_then(|pointer| zero_range(record, pointer, word)).is_some_and(|(start, end)| {
                 let offsets = relocation_offsets.get_or_insert_with(|| {
                     let mut offsets =
                         relas.iter().filter(|row| row.rtype() != 0).map(|row| row.r_offset).collect::<Vec<_>>();
@@ -122,7 +138,10 @@ pub(super) fn deletions(files: &[FileRef<'_>], deletions: &mut Deletions) -> Res
                 continue;
             }
             let id = InputSectionId::from_usize_unchecked(file, section);
-            let mut ranges = additions(object, section, deletions.section(id))?;
+            let mut ranges = match deletions.section(id) {
+                Some(old) => additions::<true>(object, section, Some(old))?,
+                None => additions::<false>(object, section, None)?,
+            };
             if ranges.is_empty() {
                 continue;
             }
