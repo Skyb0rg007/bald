@@ -246,3 +246,54 @@ fn lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load() {
     let run = Command::new(&tool).arg(&exe).output().unwrap();
     assert_eq!(run.status.code(), Some(42), "the GOT load must yield h");
 }
+
+/// Severity: wrong output (run time; category A).
+/// Reference: GNU ld 2.44 (`elf_i386_relocate_section` resolves a non-PIE
+/// executable's `R_386_32` word naming a shared library's function
+/// to the function's PLT entry once the executable also takes its address
+/// PC-relatively) and LLD 23 (canonical PLT entry: `st_value` = PLT, the
+/// word an `R_386_32` the loader binds to that same entry): in both, the
+/// data word and the `R_386_PC32`-computed address are the same pointer and
+/// the program exits 42. The i386 psABI makes the PLT entry the canonical
+/// address of such a function.
+/// Repro: `lib.so` defines `f`; the executable computes `lea f-1b(%ecx)`
+/// (`R_386_PC32`) and loads `.long f` from `.data`; `ld -m elf_i386`
+/// (GNU personality, non-PIE): bald resolves the PC32 to `f@plt` but
+/// leaves the word as a dynamic `R_386_32` against `f` whose dynamic symbol
+/// has `st_value` 0, so the loader binds it to the library's `f`: the two
+/// addresses of `f` differ (exit 1). x86-64 links the same program correctly.
+/// Offending function: `crates/bald-reloc-scan-i386/src/lib.rs`
+/// `pc32_import` (`Pc32::Plt`: code's PC32 binds to a non-canonical PLT
+/// entry, GNU ld's choice) together with the absolute-word path, which keeps
+/// the `.data` word a symbolic `R_386_32` instead of resolving it to that
+/// PLT entry as GNU ld does (or making the entry canonical as LLD does).
+#[test]
+fn gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address() {
+    if !have("llvm-mc") || !Path::new("/lib/ld-linux.so.2").exists() {
+        return;
+    }
+    let dir = scratch("i386-fnptr");
+    let lib = assemble(
+        &dir,
+        "i386-linux-gnu",
+        &[],
+        "lib",
+        "\t.text\n\t.globl f\n\t.type f,@function\nf:\tmov $1, %eax\n\tret\n\t.size f, .-f\n",
+    );
+    let main = assemble(
+        &dir,
+        "i386-linux-gnu",
+        &[],
+        "main",
+        "\t.text\n\t.globl _start\n_start:\n\tcall 1f\n1:\tpop %ecx\n\tlea f-1b(%ecx), %ecx\n\tmov v, %eax\n\tmov $1, %ebx\n\
+         \tcmp %ecx, %eax\n\tjne 2f\n\tmov $42, %ebx\n2:\tmov $1, %eax\n\tint $0x80\n\t.data\nv:\t.long f\n",
+    );
+    let so = dir.join("libf.so");
+    let out = link(&dir, "ld", &["-m", "elf_i386", "-shared", "-soname", "libf.so"], &[&lib], &so);
+    assert_linked(&out, "ld -shared");
+    let exe = dir.join("a.out");
+    let out = link(&dir, "ld", &["-m", "elf_i386", "-dynamic-linker", "/lib/ld-linux.so.2"], &[&main, &so], &exe);
+    assert_linked(&out, "ld (i386 executable)");
+    let run = Command::new(&exe).env("LD_LIBRARY_PATH", &dir).output().unwrap();
+    assert_eq!(run.status.code(), Some(42), "the data word and the PC-relative address of f must agree");
+}
