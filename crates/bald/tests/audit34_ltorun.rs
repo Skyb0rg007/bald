@@ -121,8 +121,7 @@ fn gnu_lto_partitions_untyped_reference_to_a_tls_variable_links() {
     // Ask the configured compiler for its plugin so relocated LLVM installs
     // exercise the same regression as the conventional system prefix.
     let llvm_gold = Command::new("clang").arg("-print-file-name=LLVMgold.so").output().is_ok_and(|out| {
-        out.status.success()
-            && std::path::Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file()
+        out.status.success() && std::path::Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file()
     });
     if !have("clang") || !llvm_gold {
         eprintln!("skipping: clang or LLVMgold 18 not found");
