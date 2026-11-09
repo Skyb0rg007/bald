@@ -126,6 +126,9 @@ pub struct MachoArgs {
     pub no_uuid: bool,
     /// `-no_function_starts`: leave out LC_FUNCTION_STARTS.
     pub no_function_starts: bool,
+    pub force_function_starts: bool,
+    pub force_data_in_code: bool,
+    pub force_version_load_command: bool,
     pub keep_icf_stabs: bool,
     pub encryptable: Option<bool>,
     /// `-U`: names left for dyld to find by flat lookup if nothing defines
@@ -155,6 +158,7 @@ pub struct MachoArgs {
     pub pagezero_size: Option<u64>,
     /// `-source_version`, packed as LC_SOURCE_VERSION holds it.
     pub source_version: u64,
+    pub add_source_version: Option<bool>,
     /// Set by `-arch`, `-platform_version` or `-macos_version_min`: the
     /// command line is ld64's, so an unknown single-dash option is an error
     /// rather than a GNU option with a joined value.
@@ -293,6 +297,9 @@ impl Default for MachoArgs {
             umbrella: None,
             no_uuid: false,
             no_function_starts: false,
+            force_function_starts: false,
+            force_data_in_code: false,
+            force_version_load_command: false,
             keep_icf_stabs: false,
             encryptable: None,
             dynamic_lookup: Vec::new(),
@@ -308,6 +315,7 @@ impl Default for MachoArgs {
             no_compact_unwind: false,
             pagezero_size: None,
             source_version: 0,
+            add_source_version: None,
             ld64_syntax: false,
             no_pie: false,
             data_const: None,
@@ -556,6 +564,29 @@ impl MachoArgs {
 
 impl MachoArgs {
     pub fn finish_syslibroots(&mut self) {
+        if self.legacy_platform_version
+            && self.sdk_version.is_none()
+            && self.platform_version.0 != 6
+            && let Some(root) = self.syslibroot.first()
+        {
+            let root = root.to_string_lossy();
+            if let Some(last) = root.rfind(|c: char| c.is_ascii_digit()) {
+                let start = root[..=last].rfind(|c: char| !c.is_ascii_digit() && c != '.').map_or(0, |i| i + 1);
+                let mut parts = root[start..=last].split('.');
+                if let (Some(Ok(major)), minor, patch, None) = (
+                    parts.next().map(str::parse::<u32>),
+                    parts.next().map_or(Ok(0), str::parse::<u32>),
+                    parts.next().map_or(Ok(0), str::parse::<u32>),
+                    parts.next(),
+                ) && let (Ok(minor), Ok(patch)) = (minor, patch)
+                    && major <= 65535
+                    && minor <= 255
+                    && patch <= 255
+                {
+                    self.platform_version.2 = major << 16 | minor << 8 | patch;
+                }
+            }
+        }
         if self.syslibroot.last().is_some_and(|root| root == std::path::Path::new("/")) {
             self.syslibroot.clear();
         }
@@ -607,6 +638,9 @@ impl MachoArgs {
             }
         } else {
             anyhow::bail!("zippered outputs are supported only for macos and mac-catalyst");
+        }
+        if self.platform_variant.is_some() && self.sdk_version.is_some() {
+            anyhow::bail!("-sdk_version may not be used for zippered binaries");
         }
         self.explicit_platform_version = true;
         self.legacy_platform_version = false;

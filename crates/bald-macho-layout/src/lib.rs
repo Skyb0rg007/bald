@@ -264,8 +264,10 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
         if opts.init_routine { bald_macho_core::ROUTINES_64_CMD_SIZE } else { 0 },
         if opts.header.encryptable { bald_macho_types::ENCRYPTION_INFO_64_CMD_SIZE } else { 0 },
         SYMTAB_CMD_SIZE,
-        DYSYMTAB_CMD_SIZE,
-        if opts.header.platform_variant.is_some() {
+        if opts.header.no_dysymtab { 0 } else { DYSYMTAB_CMD_SIZE },
+        if opts.header.no_build_version {
+            0
+        } else if opts.header.platform_variant.is_some() {
             2 * BUILD_VERSION_CMD_SIZE
         } else {
             match opts.platform_version {
@@ -273,7 +275,7 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
                 _ => BUILD_VERSION_CMD_SIZE,
             }
         },
-        bald_macho_core::SOURCE_VERSION_CMD_SIZE,
+        if opts.header.no_source_version { 0 } else { bald_macho_core::SOURCE_VERSION_CMD_SIZE },
         if opts.header.no_data_in_code {
             0
         } else {

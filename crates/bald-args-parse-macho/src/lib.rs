@@ -298,6 +298,9 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         // the SDK itself.
         "-sdk_version" => {
             let sdk = parse_deployment_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?;
+            if state.macho.platform_variant.is_some() {
+                bail!("-sdk_version may not be used for zippered binaries");
+            }
             state.macho.sdk_version = Some(sdk);
             if !state.macho.explicit_platform_version || state.macho.legacy_platform_version {
                 state.macho.platform_version.2 = sdk;
@@ -323,6 +326,8 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         "-no_adhoc_codesign" => state.macho.no_adhoc_codesign = Some(true),
         "-pagezero_size" => state.macho.pagezero_size = Some(hex_size(arg, next(arg)?)?),
         // A.B.C.D.E, packed 24.10.10.10.10 bits as LC_SOURCE_VERSION holds it.
+        "-add_source_version" => state.macho.add_source_version = Some(true),
+        "-no_source_version" => state.macho.add_source_version = Some(false),
         "-source_version" => {
             let value = next(arg)?;
             let parts: Vec<&str> = value.split('.').collect();

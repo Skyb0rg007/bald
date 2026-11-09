@@ -266,6 +266,12 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                             output: config.mode,
                             chained: config.chained,
                             arm64e: config.arm64e,
+                            modern_chains: match context.policies.emit.commands.platform_version {
+                                (1, min, _) => min >= 12 << 16,
+                                (2 | 3 | 6 | 7 | 8, min, _) => min >= 15 << 16,
+                                (4 | 9, min, _) => min >= 8 << 16,
+                                _ => true,
+                            },
                             no_pie: context.policies.emit.commands.header.no_pie,
                         },
                     })

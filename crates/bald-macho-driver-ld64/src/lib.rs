@@ -191,6 +191,9 @@ pub fn apply(
         diagnostics.warn(format_args!("{warning}"));
     }
     let executable = matches!(kind, OutputKind::Executable);
+    if executable && args.static_executable && args.fixup_chains == Some(true) {
+        bail!("to use chained fixups with static executables, use -fixup_chains_section");
+    }
     // As lld: ld64 ignores -no_pie for arm64, which is always PIE, and a
     // dylib or bundle is position-independent whatever is asked.
     let no_pie = args.no_pie && executable && arch != Some(Arch::Arm64);
@@ -216,7 +219,7 @@ pub fn apply(
     if args.reexported_symbols.is_some() && !matches!(kind, OutputKind::Dylib) {
         bail!("-reexported_symbols_list can only be used when creating a dynamic library");
     }
-    if !args.dyld_env.is_empty() && !executable {
+    if !args.dyld_env.is_empty() && (!executable || args.static_executable) {
         bail!("-dyld_env can only be used when creating executable output");
     }
     if args.warn_dylib_install_name
@@ -260,6 +263,9 @@ fn image_base(
             arch.is_some_and(|arch| bald_macho_core::chained_fixups_by_default(arch, args.platform_version))
         });
     let executable = matches!(kind, OutputKind::Executable);
+    if executable && args.static_executable && args.fixup_chains == Some(true) {
+        bail!("to use chained fixups with static executables, use -fixup_chains_section");
+    }
     if executable && !no_pie && !args.static_executable {
         diagnostics.warn(format_args!("Linking with PIE, -image_base will be ignored"));
     } else if chained && !args.static_executable {

@@ -50,6 +50,20 @@ pub fn build(
     // DYLD_CHAINED_PTR_64_OFFSET.
     arm64e: bool,
 ) -> DiagnosticResult<Vec<u8>> {
+    build_for_target(image, segments, fixups, imports, page_size, arm64e, 0, true)
+}
+
+/// Select the pointer format understood by the deployment target's dyld.
+pub fn build_for_target(
+    image: &mut [u8],
+    segments: &[SegmentSpan],
+    fixups: &mut [Fixup],
+    imports: &[Import],
+    page_size: u64,
+    arm64e: bool,
+    base: u64,
+    modern: bool,
+) -> DiagnosticResult<Vec<u8>> {
     if page_size == 0 {
         return Err(invariant("chained-fixup page size must be nonzero"));
     }
@@ -133,6 +147,14 @@ pub fn build(
         };
         *bind_record = Some(record);
     }
+    let modern = modern || (arm64e && import_records.len() > 0x10000);
+    let pointer_format: u16 = if modern {
+        if arm64e { DYLD_CHAINED_PTR_ARM64E_USERLAND } else { DYLD_CHAINED_PTR_64_OFFSET }
+    } else if arm64e {
+        1
+    } else {
+        2
+    };
     // --- chain the slots, one chain per page, and write them in ------------
     // Walk sorted non-overlapping segments and sorted fixups together, in one
     // linear pass that also catches fixups no segment covers.
@@ -220,7 +242,16 @@ pub fn build(
                 }
                 let f = &fixups[k];
                 let prepared = match f.kind {
-                    FixupKind::Rebase { target } => PreparedFixupKind::Rebase { target },
+                    FixupKind::Rebase { target } => PreparedFixupKind::Rebase {
+                        target: if modern || (arm64e && f.auth.is_some()) {
+                            target
+                        } else {
+                            (target & 0xff00_0000_0000_0000)
+                                | (target & 0x00ff_ffff_ffff_ffff)
+                                    .checked_add(base)
+                                    .ok_or_else(|| unsupported("absolute chained rebase address overflows"))?
+                        },
+                    },
                     FixupKind::Bind { addend, .. } => {
                         let record =
                             bind_records[k].ok_or_else(|| invariant("missing prepared chained-import record"))?;
@@ -369,9 +400,7 @@ pub fn build(
                     u32::try_from(size).map_err(|_| unsupported("chained segment-info size exceeds u32"))?;
                 seg_infos.extend_from_slice(&encoded_size.to_le_bytes());
                 seg_infos.extend_from_slice(&encoded_page_size.to_le_bytes());
-                seg_infos.extend_from_slice(
-                    &if arm64e { DYLD_CHAINED_PTR_ARM64E_USERLAND } else { DYLD_CHAINED_PTR_64_OFFSET }.to_le_bytes(),
-                );
+                seg_infos.extend_from_slice(&pointer_format.to_le_bytes());
                 seg_infos.extend_from_slice(&segments[si].offset.to_le_bytes());
                 seg_infos.extend_from_slice(&0u32.to_le_bytes()); // max_valid_pointer
                 seg_infos.extend_from_slice(&page_count.to_le_bytes());

@@ -31,7 +31,7 @@ pub fn load<'link>(
     let paths = resolve_input_paths(input_context, &request)?;
     let target = macho_target_cputype(request.options.arch.as_deref(), &paths);
     let target_cputype = target.0;
-    let loaded = load_resolved_inputs(input_context, &paths, target, request.options.objc_load, diagnostics)?;
+    let mut loaded = load_resolved_inputs(input_context, &paths, target, request.options.objc_load, diagnostics)?;
     let mut duplicate_archives = Vec::new();
     if request.options.warn_duplicate_libraries {
         let mut seen = FxHashSet::default();
@@ -44,6 +44,21 @@ pub fn load<'link>(
             if !seen.insert(identity.clone()) && warned.insert(identity) {
                 duplicate_archives.push(path.clone());
             }
+        }
+    }
+    if request.options.static_executable {
+        loaded.retain(|input| {
+            if let LoadedInput::Dylib(path, ..) = input {
+                diagnostics.warn(format_args!("ignoring unexpected dylib file {}", path.display()));
+                false
+            } else {
+                true
+            }
+        });
+    }
+    for input in &loaded {
+        if let LoadedInput::Dylib(path, DylibKind::Binary, _, data) = input {
+            warn_dylib_minimum(path, data, target, request.options.platform_version, diagnostics)?;
         }
     }
     let preceding = dylibs_preceding_members(&loaded);
@@ -659,6 +674,10 @@ fn add_autolinked_libraries<'link>(
             // -force_load_swift_libs: lld loads `-lswift*` archives whole.
             let whole = !framework && request.options.force_load_swift_libs && name.starts_with("swift");
             let loaded = load_resolved_input(input_context, &path, whole, false, target, false, diagnostics)?;
+            if request.options.static_executable && matches!(&loaded, LoadedInput::Dylib(..)) {
+                diagnostics.warn(format_args!("ignoring unexpected dylib file {}", path.display()));
+                continue;
+            }
             if matches!(&loaded, LoadedInput::Dylib(..)) {
                 dylib_options.insert(path, (!framework, name.to_owned()));
             }
@@ -746,4 +765,41 @@ pub fn attach_signature_reuse(context: &InputContext<'_>, objects: &mut [macho_i
     for object in objects {
         object.signature_reuse = reuse.clone();
     }
+}
+
+fn warn_dylib_minimum(
+    path: &Path,
+    data: &[u8],
+    cpu: (i32, Option<i32>),
+    target: (u32, u32, u32),
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> Result<()> {
+    use bald_macho_read::{command_iter, read_at};
+    let name = path.display().to_string();
+    let data = if is_fat(data) { fat_slice_for(&name, data, cpu.0, cpu.1)? } else { data };
+    let header = read_at::<macho::MachHeader64>(data, 0, "dylib header")?;
+    for (_, command, bytes) in command_iter(data, &header)? {
+        let (platform, offset) = match command.cmd {
+            macho::LC_BUILD_VERSION => (read_at::<u32>(bytes, 8, "dylib platform")?, 12),
+            0x24 => (1, 8),
+            0x25 => (2, 8),
+            0x2f => (3, 8),
+            0x30 => (4, 8),
+            _ => continue,
+        };
+        let minimum = read_at::<u32>(bytes, offset, "dylib minimum OS")?;
+        if platform == target.0 && minimum > target.1 {
+            diagnostics.warn(format_args!(
+                "{} has version {}.{}.{}, which is newer than target minimum of {}.{}.{}",
+                name,
+                minimum >> 16,
+                minimum >> 8 & 255,
+                minimum & 255,
+                target.1 >> 16,
+                target.1 >> 8 & 255,
+                target.1 & 255
+            ));
+        }
+    }
+    Ok(())
 }

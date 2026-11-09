@@ -83,9 +83,16 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-no_encryption" => macho.encryptable = Some(false),
         "-data_const" => macho.data_const = Some(true),
         "-no_data_const" => macho.data_const = Some(false),
-        "-function_starts" => macho.no_function_starts = false,
-        "-data_in_code_info" => macho.no_data_in_code = false,
+        "-function_starts" => {
+            macho.no_function_starts = false;
+            macho.force_function_starts = true;
+        }
+        "-data_in_code_info" => {
+            macho.no_data_in_code = false;
+            macho.force_data_in_code = true;
+        }
         "-no_data_in_code_info" => macho.no_data_in_code = true,
+        "-version_load_command" => macho.force_version_load_command = true,
         // Obsolete in ld64; in lld it undoes -all_load.
         "-noall_load" => macho.all_load = false,
         "-Z" => macho.no_default_search = true,

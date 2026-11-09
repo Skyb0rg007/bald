@@ -165,7 +165,7 @@ impl OutputMode {
 pub const SOURCE_VERSION_CMD_SIZE: u32 = 16;
 /// Whether Apple `ld` would use chained fixups for this target by
 /// default: from macOS 12 on arm64 and 13 on x86_64, iOS, tvOS and Mac
-/// Catalyst 15, watchOS 8, and on every newer platform. An older dyld
+/// Catalyst 15, iOS 13.4, tvOS 14, watchOS 7, and on every newer platform. An older dyld
 /// cannot load them.
 pub fn chained_fixups_by_default(arch: Arch, (platform, minos, _): (u32, u32, u32)) -> bool {
     let major = minos >> 16;
@@ -173,9 +173,12 @@ pub fn chained_fixups_by_default(arch: Arch, (platform, minos, _): (u32, u32, u3
         // macOS
         1 => major >= if arch == Arch::X86_64 { 13 } else { 12 },
         // iOS, tvOS, Mac Catalyst and their simulators
-        2 | 3 | 6 | 7 | 8 => major >= 15,
+        2 => minos >= 0x000d_0400,
+        3 => major >= 14,
+        6 | 7 | 8 => major >= 15,
         // watchOS and its simulator
-        4 | 9 => major >= 8,
+        4 => major >= 7,
+        9 => major >= 8,
         _ => true,
     }
 }
@@ -243,6 +246,9 @@ pub struct HeaderOptions {
     pub image_base: u64,
     /// `-source_version`, packed A.B.C.D.E as 24.10.10.10.10 bits.
     pub source_version: u64,
+    pub no_source_version: bool,
+    pub no_build_version: bool,
+    pub no_dysymtab: bool,
     /// `--incremental`: lay the image out with room for a later link to
     /// patch it in place (docs/macho-incremental.md).
     pub incremental: bool,
@@ -277,9 +283,12 @@ impl HeaderOptions {
     /// Load commands these add to the fixed set, less those they remove.
     pub fn command_count_change(&self, mode: OutputMode) -> i32 {
         i32::from(matches!(mode, OutputMode::Dylib) && self.umbrella.is_some())
-            + i32::from(self.platform_variant.is_some())
+            + i32::from(!self.no_build_version && self.platform_variant.is_some())
             + i32::from(self.encryptable)
             + i32::try_from(self.string_commands.len()).unwrap_or(i32::MAX)
+            - i32::from(self.no_source_version)
+            - i32::from(self.no_build_version)
+            - i32::from(self.no_dysymtab)
             - i32::from(self.no_data_in_code)
             - i32::from(self.no_uuid)
             - i32::from(self.no_function_starts)

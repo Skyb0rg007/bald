@@ -132,6 +132,12 @@ fn link_inner(
         incremental,
     } = request;
     bald_macho_driver_ld64::validate_namespace(macho_args, shared)?;
+    if init.is_some() && (!shared || macho_args.bundle) {
+        anyhow::bail!("-init can only be used with -dynamiclib");
+    }
+    if static_executable && !rpaths.is_empty() {
+        anyhow::bail!("-rpath can only be used when creating a dynamic final linked image");
+    }
     let rpaths = &bald_macho_driver_ld64::rpaths(diagnostics, macho_args, rpaths)[..];
     // LLD's LTO options are checked whether or not an input is bitcode.
     let lto = bald_macho_driver_lto::settings::settings(macho_args)?.adapter;
@@ -626,6 +632,9 @@ fn link_inner(
             && macho_args.fixup_chains.unwrap_or_else(|| {
                 Arch::from_cputype(target_cputype)
                     .is_none_or(|arch| bald_macho_core::chained_fixups_by_default(arch, macho_args.platform_version))
+                    && !(matches!(macho_args.platform_version.0, 7 | 8)
+                        && macho_args.platform_version.1 < 16 << 16
+                        && (shared || macho_args.bundle))
             }),
         optimize_hints: !macho_args.ignore_optimization_hints,
         exported_symbols: macho_args.exported_symbols.as_deref(),
@@ -666,18 +675,27 @@ fn link_inner(
             // Only a dylib carries LC_SUB_FRAMEWORK; see `bald_macho_driver_ld64::apply`.
             umbrella: (macho_args.umbrella.clone()).filter(|_| shared && !macho_args.bundle),
             no_uuid: macho_args.no_uuid,
-            no_function_starts: macho_args.no_function_starts,
+            no_function_starts: macho_args.no_function_starts
+                || (static_executable && !macho_args.force_function_starts),
             no_code_signature: macho_args.no_adhoc_codesign.unwrap_or(
-                target_cputype != bald_macho_types::CPU_TYPE_ARM64
+                static_executable
+                    || target_cputype != bald_macho_types::CPU_TYPE_ARM64
                     || !matches!(macho_args.platform_version.0, 1 | 7 | 8 | 9 | 12),
             ),
             pagezero_size,
             image_base: ld64.image_base,
             source_version: macho_args.source_version,
+            no_source_version: !macho_args.add_source_version.unwrap_or(match macho_args.platform_version {
+                (1, min, _) => min >= 0x000a_0800,
+                (2, min, _) => min >= 6 << 16,
+                _ => true,
+            }),
+            no_build_version: static_executable && !macho_args.force_version_load_command,
+            no_dysymtab: static_executable,
             incremental,
             no_pie: ld64.no_pie,
             init_offsets: macho_args.init_offsets,
-            no_data_in_code: macho_args.no_data_in_code,
+            no_data_in_code: macho_args.no_data_in_code || (static_executable && !macho_args.force_data_in_code),
             string_commands: ld64.string_commands,
             segment_protections: macho_args.segprot.clone(),
             data_const: macho_args.data_const,
