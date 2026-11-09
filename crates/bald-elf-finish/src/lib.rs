@@ -479,6 +479,7 @@ pub fn finish_link_expanded<'link>(
                 diagnostics,
                 cache: input_context.cache_recorder(),
                 files: &files,
+                dsos: &dsos,
                 resolution: &resolution,
                 core_options: bald_layout_build_options::bin_options(&opts),
                 finish_options: bald_layout_build_options::bin_finish_options(&opts),
@@ -579,6 +580,9 @@ pub fn finish_link_expanded<'link>(
             storage,
             bald_output_rel::RelocatableOutput {
                 alignment_padding: &alignment_padding,
+                entry: (args.common.entry_explicit || args.common.entry_from_script)
+                    .then_some((args.common.entry_name(), args.common.thumb_entry)),
+                diagnostics,
                 script_data: &script_data,
                 output_machine: opts.target.output_machine,
                 osabi: opts.target.osabi,
@@ -846,6 +850,7 @@ pub fn finish_link_expanded<'link>(
                 cache: input_context.cache_recorder(),
                 path: &args.common.output,
                 files: &files,
+                dsos: &dsos,
                 resolution: &resolution,
                 layout: &layout,
                 strip_all: args.common.strip_all && !(args.elf.optimization.emit_relocs && !args.elf.linking.ld_lld),
@@ -947,13 +952,8 @@ fn native_object_only<'link>(
     tuning: bald_layout_options::Tuning,
     files: Vec<bald_input_types::FileRef<'link>>,
 ) -> Result<Vec<u8>> {
-    let context = bald_input_load::InputContext::new(
-        input.storage(),
-        bald_input_cache_state::CacheRecorder::disabled(),
-        false,
-        false,
-        None,
-    );
+    let cache = bald_input_cache_state::CacheRecorder::disabled();
+    let context = bald_input_load::InputContext::new(input.storage(), cache, false, false, None);
     let diagnostics = bald_args_diagnostics::Diagnostics::default();
     diagnostics.silence();
     let transaction = bald_output_io::OutputTransaction::default();

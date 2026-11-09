@@ -258,6 +258,8 @@ fn layout_output(
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a, 'cache> {
     pub alignment_padding: &'a [bald_elf_partial_align::Padding],
+    pub entry: Option<(&'a [u8], bool)>,
+    pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub cache: bald_input_cache_state::CacheRecorder<'cache>,
     pub stats: bool,
     pub compression_reuse: bool,
@@ -351,6 +353,7 @@ fn write_elf_header(
     layout: &OutputLayout,
     (arch, output_machine, e_flags, osabi): (Arch, u16, u32, u8),
     out: &mut Image,
+    entry: u64,
 ) -> Result<()> {
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
@@ -363,7 +366,7 @@ fn write_elf_header(
         e_type: ET_REL,
         e_machine: output_machine,
         e_version: 1,
-        e_entry: 0,
+        e_entry: entry,
         e_phoff: 0,
         e_shoff: layout.tables.section_headers,
         e_flags,
@@ -686,6 +689,26 @@ pub fn write<'link>(
         (options, alignment_padding, deletions),
         reuse.as_deref(),
     )?;
+    // The plan already contains the final section-relative values, including
+    // script assignments and rebased concatenated inputs. Only explicit
+    // entries apply to a partial link; there is no default entry or fallback.
+    let entry = output.entry.map_or(0, |(name, thumb)| {
+        let value = plan.syms.iter().find_map(|symbol| {
+            let start = symbol.st_name as usize;
+            let tail = plan.strtab.get(start..)?;
+            let end = tail.iter().position(|&byte| byte == 0)?;
+            (symbol.st_shndx != 0 && &tail[..end] == name).then_some(symbol.st_value)
+        });
+        match value {
+            Some(value) if thumb => value | 1,
+            Some(value) => value,
+            None => bald_layout_assign_finish::missing_entry(name, true, options.lld, arch, &[], |what| {
+                output
+                    .diagnostics
+                    .warn(format_args!("cannot find entry symbol {}; {what}", String::from_utf8_lossy(name)));
+            }),
+        }
+    });
     let crel = if options.lld && files.iter().any(|f| f.name_flags.crel()) {
         let mut enabled = vec![false; bin.outsecs.secs.len()];
         for (file, placements) in files.iter().zip(&bin.placements).filter(|(file, _)| file.name_flags.crel()) {
@@ -760,7 +783,7 @@ pub fn write<'link>(
     } else {
         osabi
     };
-    write_elf_header(&layout, (arch, output_machine, e_flags, osabi), &mut output)?;
+    write_elf_header(&layout, (arch, output_machine, e_flags, osabi), &mut output, entry)?;
     write_section_headers(files, bin, &plan, &layout, arch, options.lld, &mut output)?;
     if arch.big_endian() {
         swap_tables(bin, &plan, &layout, &mut output)?;

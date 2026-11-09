@@ -5389,6 +5389,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-decls",
  "bald-script-sections",
+ "bald-symbol-order-warnings",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -11037,6 +11038,7 @@ name = "bald-output-rel"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-arithmetic",
  "bald-elf-abi",
  "bald-elf-byteorder",
@@ -11046,6 +11048,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-assign-finish",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -16331,6 +16334,16 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-symbol-order-warnings"
+version = "1.0.0"
+dependencies = [
+ "bald-args-diagnostics",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-resolve-types",
 ]
 
 [[package]]

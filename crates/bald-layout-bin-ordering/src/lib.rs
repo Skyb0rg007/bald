@@ -181,6 +181,7 @@ pub fn apply_symbol_order(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
     resolution: &Resolution,
+    dsos: &[bald_input_types::SharedObject<'_>],
     relocatable: bool,
     scripted: bool,
     lld: bool,
@@ -194,7 +195,16 @@ pub fn apply_symbol_order(
     incremental: bool,
 ) -> Result<()> {
     if !symbol_order.is_empty() && !relocatable && (!scripted || !plans.is_empty()) {
-        let wanted = symbol_order_sections(diagnostics, files, resolution, lld, symbol_order, folded, warn_missing);
+        let wanted = symbol_order_sections(
+            diagnostics,
+            files,
+            resolution,
+            lld,
+            symbol_order,
+            folded,
+            warn_missing,
+            (dsos, placements),
+        );
         place_ranked(&wanted, plans, files, deletions, &mut placements[..], &mut outsecs.secs, incremental)?;
         if lld && !scripted {
             bald_layout_bin_order::place_arrays(&wanted, files, deletions, placements, &mut outsecs.secs, incremental);
@@ -202,7 +212,7 @@ pub fn apply_symbol_order(
     }
     Ok(())
 }
-
+#[expect(clippy::too_many_arguments, reason = "ordering diagnostics need final placement and provider state")]
 pub fn symbol_order_sections(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
@@ -211,6 +221,7 @@ pub fn symbol_order_sections(
     symbol_order: &[Vec<u8>],
     folded: &FxHashMap<InputSectionId, InputSectionId>,
     warn_missing: bool,
+    providers: (&[bald_input_types::SharedObject<'_>], &[&mut [Placement]]),
 ) -> Vec<InputSectionId> {
     let mut rank: FxHashMap<&[u8], usize> = FxHashMap::default();
     for (at, name) in symbol_order.iter().enumerate().rev() {
@@ -250,9 +261,13 @@ pub fn symbol_order_sections(
     let mut seen = FxHashSet::default();
     let wanted = (ranked.into_iter()).filter_map(|(_, section)| seen.insert(section).then_some(section)).collect();
     if warn_missing {
-        for (name, _) in symbol_order.iter().zip(&found).filter(|(_, found)| !**found) {
-            diagnostics
-                .warn(format_args!("symbol ordering file: no section defines `{}`", String::from_utf8_lossy(name)));
+        for (name, &found) in symbol_order.iter().zip(&found) {
+            bald_symbol_order_warnings::warn(
+                diagnostics,
+                (files, providers.0, providers.1),
+                resolution,
+                (name, found, lld),
+            );
         }
     }
     wanted
@@ -659,9 +674,6 @@ pub fn apply_link_order(
     }
     link_order_targets
 }
-/// A seeded shuffle: the same seed gives the same link, so a program that
-/// misbehaves under one can be relinked exactly. splitmix64 over (seed,
-/// section, position): no state to thread, and deterministic per element.
 fn shuffle<T>(list: &mut [T], seed: u64, output_section: OutputSectionId) {
     for i in (1..list.len()).rev() {
         let j = (splitmix64(seed ^ ((output_section.get() as u64) << 32) ^ (i as u64).wrapping_mul(0x9E37))
@@ -712,8 +724,6 @@ fn place_ranked(
     place_first(&orphans, files, deletions, placements, outsecs, incremental);
     Ok(())
 }
-
-/// Shuffle each unsorted wildcard before profile and symbol priorities are applied.
 pub fn shuffle_plans(files: &[FileRef], plans: &mut [ScriptSecPlan], order: &bald_args_elf::SectionOrder) {
     for plan in plans {
         for group in &plan.order_groups {
@@ -759,7 +769,6 @@ pub fn shuffle_plans(files: &[FileRef], plans: &mut [ScriptSecPlan], order: &bal
         }
     }
 }
-
 pub fn shuffle_before_ordering(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],

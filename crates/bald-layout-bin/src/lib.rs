@@ -63,6 +63,7 @@ pub struct BinInputs<'a, 'link> {
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub cache: bald_input_cache_state::CacheRecorder<'link>,
     pub files: &'a [FileRef<'link>],
+    pub dsos: &'a [bald_input_types::SharedObject<'link>],
     pub resolution: &'a Resolution<'link>,
     pub folds: &'a [bald_input_types::SectionFold],
     pub core_options: bald_layout_bin_types::options::BinOptions<'a>,
@@ -94,6 +95,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         diagnostics,
         cache,
         files,
+        dsos,
         resolution,
         folds,
         core_options,
@@ -198,6 +200,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             diagnostics,
             files,
             resolution,
+            dsos,
             relocatable,
             ordering_scripted,
             opts.lld,
@@ -223,6 +226,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             opts.symbol_order,
             &folded,
             opts.warn_symbol_ordering,
+            (dsos, &placements),
         )
     } else {
         Vec::new()

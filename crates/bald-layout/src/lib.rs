@@ -185,7 +185,6 @@ fn settle<'link>(
     })
 }
 type Reuse<'link> = Option<(Hints, Prepared<'link>)>;
-
 fn compute_inner<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
@@ -683,6 +682,7 @@ fn prepare_base<'link>(
         diagnostics,
         cache,
         files,
+        dsos,
         resolution,
         core_options: bin_core,
         finish_options: bin_finish,

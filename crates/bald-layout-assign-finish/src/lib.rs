@@ -418,7 +418,8 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
 /// ld's answer for an entry symbol nothing defines: a number is the
 /// address itself; otherwise an executable starts at `.text` (`.opd` for ELFv1), and anything
 /// else has no entry. `warn` hears what was chosen, in ld's words.
-fn missing_entry(
+/// Resolve a numeric entry or apply the output kind's missing-symbol policy.
+pub fn missing_entry(
     entry: &[u8],
     shared: bool,
     lld: bool,

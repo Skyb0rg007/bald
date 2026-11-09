@@ -261,7 +261,8 @@ pub struct ClaimedFile<'a> {
 #[derive(Clone, Copy)]
 pub struct ResolutionOptions<'a> {
     pub exports_all: bool,
-    /// A relocatable link keeps every prevailing IR definition visible.
+    /// A relocatable link preserves definitions for later native links; GNU
+    /// still lets the plugin omit discardable IR-only copies.
     pub preserve_all: bool,
     pub allow_multiple_definitions: bool,
     pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,
@@ -586,7 +587,7 @@ fn resolve_one(
                 let exportable = (!excluded || explicit_export)
                     && !matches!(visibility.get(name).copied().unwrap_or(symbol.visibility), 1 | 2)
                     && options.version_script.is_none_or(|script| script.classify(name).is_some());
-                if options.preserve_all
+                if (options.preserve_all && options.lld)
                     || native.references.contains(lookup)
                     || native.definitions.contains_key(lookup)
                     // LLD treats an explicit export as visible to regular
@@ -597,11 +598,14 @@ fn resolve_one(
                             || options.dynamic_list.is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
                 {
                     LDPR_PREVAILING_DEF
-                } else if exportable
-                    && (native.dynamic.contains(name)
-                        || options.exports_all
-                        || (!options.lld
-                            && options.dynamic_list.is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
+                } else if options.preserve_all
+                    || exportable
+                        && (native.dynamic.contains(name)
+                            || options.exports_all
+                            || (!options.lld
+                                && options
+                                    .dynamic_list
+                                    .is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
                 {
                     LDPR_PREVAILING_DEF_IRONLY_EXP
                 } else {
