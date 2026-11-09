@@ -290,8 +290,9 @@ pub fn queue_file_seeds<'link, 'table>(
     let kept: Vec<(Vec<QueueEntry<'table>>, Vec<Cause<'link>>)> =
         file_seeds.par_iter().enumerate().map(|(file_index, file)| filter(file_index, file)).collect();
     let (entries, file_causes): (Vec<_>, Vec<_>) = kept.into_iter().unzip();
-    queue.extend(bald_parallel_write::par_flatten(entries));
-    causes.extend(bald_parallel_write::par_flatten(file_causes));
+    // In place: extending from a flattened copy moved Chrome's 24 MB serially.
+    bald_parallel_write::append_runs(None, queue, entries.iter().map(Vec::as_slice));
+    bald_parallel_write::append_runs(None, causes, file_causes.iter().map(Vec::as_slice));
 }
 
 /// Whether a seed reference still needs a provider once every definition is
