@@ -343,6 +343,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
         }),
     };
     if IFUNCS
+        && context.prep.lld
         && symbol_type == STT_GNU_IFUNC
         && iplt.canonical.contains(&GotTarget::local(
             FileId::from_usize_unchecked(file_index),

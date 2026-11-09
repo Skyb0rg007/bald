@@ -690,6 +690,8 @@ pub fn scan_pre(
     if !opts.prepare.lld_exports {
         if opts.arch == Arch::X86 {
             bald_reloc_scan_i386::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
+        } else if opts.arch.is_aarch64() && opts.prepare.shared {
+            bald_reloc_scan_aarch64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
         } else if opts.arch == Arch::X86_64 && opts.prepare.shared {
             bald_reloc_scan_x86_64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
         }

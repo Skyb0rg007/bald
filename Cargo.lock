@@ -14630,6 +14630,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-apply-aarch64-rare",
+ "bald-rayon",
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",

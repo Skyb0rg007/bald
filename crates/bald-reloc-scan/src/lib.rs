@@ -35,7 +35,7 @@ pub struct ScanResult {
     pub has_auth_data: bool,
     /// GNU x86 PC-relative loader words may settle locally after COPY selection.
     pub has_pc_relative_imports: bool,
-    /// i386 positive initial-exec (bit 0) and dynamic TLS models (bit 1).
+    /// GNU i386/AArch64 initial-exec (bit 0) and dynamic TLS models (bit 1).
     pub i386_tls_models: u8,
     /// ppc64: a Power10 call (`R_PPC64_REL24_NOTOC`) goes through the PLT.
     /// Such a call enters with no TOC pointer in r2, so the loader must not

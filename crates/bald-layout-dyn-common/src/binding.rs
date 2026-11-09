@@ -113,7 +113,8 @@ impl<'a> BindingPolicy<'a> {
                 .then(|| resolution.script_symbol(id).map(|symbol| symbol.sym_type))
                 .flatten()
         });
-        let protected_address = matches!(sym_type, Some(STT_FUNC | STT_OBJECT | STT_GNU_IFUNC));
+        let protected_address =
+            matches!(sym_type, Some(STT_FUNC | STT_OBJECT | STT_GNU_IFUNC | STT_TLS | bald_elf_types::STT_NOTYPE));
         if !self.lld
             && global.visibility() == 3
             && sym_type == Some(STT_OBJECT)

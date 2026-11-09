@@ -154,3 +154,84 @@ mod tests {
         assert_eq!(add_replacing(0xf940_0463, 0x1234), 0x9108_d063);
     }
 }
+
+/// Relax a validated adjacent ADRP/ADD or already slot-free GOT pair to NOP/ADR.
+/// Called for both halves: the second visit recognizes the rewritten pair.
+pub fn adr_pair(dst: &mut [u8], (relas, index): (&Relocations<'_>, usize), target: i64, place: i64) -> bool {
+    use bald_elf_types::{R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_PREL_PG_HI21};
+    let Some(current) = relas.get(index) else {
+        return false;
+    };
+    let high = matches!(current.rtype(), R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_GOT_PAGE);
+    let low = matches!(current.rtype(), R_AARCH64_ADD_ABS_LO12_NC | R_AARCH64_LD64_GOT_LO12_NC);
+    if !high && !(low && index > 0) {
+        return false;
+    }
+    let start = if high { index } else { index - 1 };
+    let (Some(page), Some(lo)) = (relas.get(start), relas.get(start + 1)) else {
+        return false;
+    };
+    if !matches!(
+        (page.rtype(), lo.rtype()),
+        (R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADD_ABS_LO12_NC) | (R_AARCH64_ADR_GOT_PAGE, R_AARCH64_LD64_GOT_LO12_NC)
+    ) || page.sym() != lo.sym()
+        || page.r_addend != lo.r_addend
+        || page.r_offset.checked_add(4) != Some(lo.r_offset)
+    {
+        return false;
+    }
+    let Ok(at) = usize::try_from(page.r_offset) else {
+        return false;
+    };
+    let Some(bytes) = at.checked_add(8).and_then(|end| dst.get_mut(at..end)) else {
+        return false;
+    };
+    let page_word = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+    let low_word = u32::from_le_bytes(bytes[4..].try_into().unwrap());
+    if !high {
+        return page_word == 0xd503_201f && low_word & 0x9f00_0000 == 0x1000_0000;
+    }
+    let register = page_word & 31;
+    let pair = if lo.rtype() == R_AARCH64_ADD_ABS_LO12_NC {
+        low_word & 0xffc0_0000 == 0x9100_0000 && low_word & 31 == register && (low_word >> 5) & 31 == register
+    } else {
+        got_load(page_word, low_word)
+    };
+    let delta = target.wrapping_sub(place.wrapping_add(4));
+    if page_word & 0x9f00_0000 != 0x9000_0000 || !pair || !(-(1 << 20)..(1 << 20)).contains(&delta) {
+        return false;
+    }
+    let adr = 0x1000_0000 | register | ((delta as u32 & 3) << 29) | (((delta as u32 >> 2) & 0x7ffff) << 5);
+    bytes[..4].copy_from_slice(&0xd503_201fu32.to_le_bytes());
+    bytes[4..].copy_from_slice(&adr.to_le_bytes());
+    true
+}
+
+#[cfg(test)]
+mod adr_tests {
+    use super::adr_pair;
+    use bald_elf_abi::Rela;
+    use bald_elf_types::{R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_PREL_PG_HI21};
+    use bald_reloc_records::Relocations;
+    #[test]
+    fn adjacent_pair_uses_the_second_instruction_pc_and_checks_its_shape_and_reach() {
+        let records = [
+            Rela { r_offset: 0, r_info: (7 << 32) | u64::from(R_AARCH64_ADR_PREL_PG_HI21), r_addend: 0 },
+            Rela { r_offset: 4, r_info: (7 << 32) | u64::from(R_AARCH64_ADD_ABS_LO12_NC), r_addend: 0 },
+        ];
+        let relas = Relocations::Full(&records);
+        let pair = |lo: u32| {
+            let mut bytes = [0u8; 8];
+            bytes[..4].copy_from_slice(&0x9000_0003u32.to_le_bytes());
+            bytes[4..].copy_from_slice(&lo.to_le_bytes());
+            bytes
+        };
+        let mut bytes = pair(0x9100_0063);
+        assert!(adr_pair(&mut bytes, (&relas, 0), 0x2008, 0x2000));
+        assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), 0xd503_201f);
+        assert_eq!(u32::from_le_bytes(bytes[4..].try_into().unwrap()), 0x1000_0023);
+        assert!(adr_pair(&mut bytes, (&relas, 1), 0x2008, 0x2004));
+        assert!(!adr_pair(&mut pair(0x9100_0043), (&relas, 0), 0x2008, 0x2000));
+        assert!(!adr_pair(&mut pair(0x9100_0063), (&relas, 0), 0x102004, 0x2000));
+    }
+}

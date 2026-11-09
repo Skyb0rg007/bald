@@ -160,7 +160,7 @@ pub(super) fn configure_dynamic_sections(
     let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini);
     let (dt_flags, dt_flags_1) = configure_dynamic_flags(
         got,
-        (opts.shared, opts.pie, opts.lld),
+        (opts.shared, opts.pie, opts.lld, opts.lld || !opts.arch.is_aarch64()),
         opts.bind_now,
         opts.symbolic,
         opts.dt_flags | (u64::from(plan.counts.first_textrel.is_some() || opts.lld && !opts.text) * DF_TEXTREL),

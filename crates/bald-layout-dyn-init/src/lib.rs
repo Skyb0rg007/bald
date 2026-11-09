@@ -79,7 +79,7 @@ pub fn configure_init_fini(
 /// DT_FLAGS and DT_FLAGS_1.
 pub fn configure_dynamic_flags(
     got: &GotTable,
-    (shared, pie, lld): (bool, bool, bool),
+    (shared, pie, lld, static_tls): (bool, bool, bool, bool),
     bind_now: bool,
     symbolic: bool,
     dt_flags: u64,
@@ -93,6 +93,7 @@ pub fn configure_dynamic_flags(
         flags |= DF_SYMBOLIC;
     }
     if shared
+        && static_tls
         && !got.only_indexed_addresses()
         && got.entries.iter().any(|(entry, _)| matches!(entry, GotEntry::TpOff(_) | GotEntry::NegTpOff(_)))
     {

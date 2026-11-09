@@ -36,6 +36,7 @@ use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 use rustc_hash::FxHashSet;
 use std::cell::Cell;
+pub mod tls_models;
 
 /// Scan one file's allocated relocations. `pie` matters only to refuse
 /// references no dynamic relocation can fix up. `relax` turns GOT-load
@@ -50,25 +51,44 @@ pub fn scan_file_aarch64(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let pic = pie || context.common.shared;
-    scan_file(
-        &mut Aarch64 {
-            pic,
-            lld,
-            no_dynamic_linker,
-            relax,
-            local_ie,
-            far_got,
-            tagged: (memtag && obj.name_flags.memtag()).then(|| bald_aarch64_memtag::symbol_bits(obj)).transpose()?,
-            first_global_info: (obj.first_global as u64) << 32,
-            direct_symbol: Cell::new(u32::MAX),
-            direct_needed: Cell::new(false),
-        },
-        &context.common,
+    scan_with_models(
+        context,
+        (pie, lld, memtag, no_dynamic_linker),
+        (relax, far_got, local_ie),
+        None,
         file_idx,
         obj,
         placements,
     )
+}
+
+fn scan_with_models(
+    context: &ScanInputs<'_>,
+    (pie, lld, memtag, no_dynamic_linker): (bool, bool, bool, bool),
+    (relax, far_got, local_ie): (bool, Option<&FxHashSet<GotTarget>>, bool),
+    initial_exec: Option<&FxHashSet<GotTarget>>,
+    file_idx: FileId,
+    obj: &ObjectFile,
+    placements: &[Placement],
+) -> Result<ScanResult> {
+    let pic = pie || context.common.shared;
+    let mut arch = Aarch64 {
+        initial_exec,
+        tls_models: 0,
+        pic,
+        lld,
+        no_dynamic_linker,
+        relax,
+        local_ie,
+        far_got,
+        tagged: (memtag && obj.name_flags.memtag()).then(|| bald_aarch64_memtag::symbol_bits(obj)).transpose()?,
+        first_global_info: (obj.first_global as u64) << 32,
+        direct_symbol: Cell::new(u32::MAX),
+        direct_needed: Cell::new(false),
+    };
+    let mut result = scan_file(&mut arch, &context.common, file_idx, obj, placements)?;
+    result.i386_tls_models = arch.tls_models;
+    Ok(result)
 }
 
 /// A relocation's name, for the scan's diagnostics.
@@ -86,6 +106,8 @@ fn rtype_name(rtype: u32) -> String {
 /// symbol defined in a shared object becomes an import: a call routes
 /// through the PLT (JUMP_SLOT), a GOT load through a GLOB_DAT slot.
 struct Aarch64<'a> {
+    initial_exec: Option<&'a FxHashSet<GotTarget>>,
+    tls_models: u8,
     /// A PIE or a shared library: the image moves as a whole.
     pic: bool,
     lld: bool,
@@ -130,7 +152,7 @@ impl RelocScan for Aarch64<'_> {
                             self.pic
                                 && (absolute_global(flags)
                                     || flags & (GF_INTERPOSABLE | GF_RELAXABLE) == GF_INTERPOSABLE
-                                        && (cx.shared || flags & GF_DYNAMIC == 0))
+                                        && (!self.lld || cx.shared || flags & GF_DYNAMIC == 0))
                                 || !cx.shared && flags & GF_DYNAMIC != 0
                         } else {
                             self.pic && cx.obj.symbols.get(symbol as usize).is_some_and(|s| s.is_abs())
@@ -274,7 +296,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_LDST64_ABS_LO12_NC
             | R_AARCH64_LDST128_ABS_LO12_NC
                 if self.pic
-                    && (shared || s.dso().is_none())
+                    && (!self.lld || shared || s.dso().is_none())
                     && s.interposable().is_some()
                     && (self.lld
                         || !(target_is_absolute(s.cx.obj, s.cx.common.resolution, s.flags(), s.gidx(), s.si())
@@ -303,7 +325,7 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_PREL16
             | R_AARCH64_MOVW_PREL_G0..=R_AARCH64_MOVW_PREL_G3
                 if self.pic
-                    && ((shared || s.dso().is_none())
+                    && ((!self.lld || shared || s.dso().is_none())
                         && s.interposable().is_some()
                         && s.flags() & GF_RELAXABLE == 0
                         && !(!self.lld
@@ -389,8 +411,8 @@ impl RelocScan for Aarch64<'_> {
             // MOVW (large model) and literal-load (tiny) forms keep the
             // slot too, as in GNU ld.
             R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 => {
+                self.tls_models |= 1;
                 if !(self.local_ie
-                    && (self.lld || self.relax)
                     && s.moves()
                     && s.interposable().is_none()
                     && s.rela.r_addend == 0
@@ -416,7 +438,14 @@ impl RelocScan for Aarch64<'_> {
             // preemptible thread-local needs a dynsym entry in either mode:
             // symbolic R_AARCH64_TLSDESC in a library, or
             // R_AARCH64_TLS_TPREL64 in an executable.
-            R_AARCH64_TLSDESC_ADR_PAGE21 => tls_descriptor(s, out, self.lld),
+            R_AARCH64_TLSDESC_ADR_PAGE21 => {
+                self.tls_models |= 2;
+                if self.initial_exec(s) {
+                    out.tp_offset(s);
+                } else {
+                    tls_descriptor(s, out, self.lld);
+                }
+            }
             R_AARCH64_TLSDESC_LD64_LO12 | R_AARCH64_TLSDESC_ADD_LO12 | R_AARCH64_TLSDESC_CALL => {}
             // GNU ld alone (not lld) takes the tiny and large TLSDESC
             // models and the GOT-offset loads (bald-output-apply-aarch64-rare).
@@ -426,7 +455,12 @@ impl RelocScan for Aarch64<'_> {
             | rare::R_AARCH64_TLSDESC_OFF_G0_NC
                 if !self.lld =>
             {
-                tls_descriptor(s, out, self.lld);
+                self.tls_models |= 2;
+                if self.initial_exec(s) {
+                    out.tp_offset(s);
+                } else {
+                    tls_descriptor(s, out, self.lld);
+                }
             }
             rare::R_AARCH64_TLSDESC_LDR | rare::R_AARCH64_TLSDESC_ADD if !self.lld => {}
             rare::R_AARCH64_MOVW_GOTOFF_G0_NC | rare::R_AARCH64_MOVW_GOTOFF_G1 | rare::R_AARCH64_LD64_GOTOFF_LO15
@@ -445,7 +479,14 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_TLSGD_ADR_PAGE21
             | R_AARCH64_TLSGD_ADD_LO12_NC
             | R_AARCH64_TLSGD_MOVW_G1
-            | R_AARCH64_TLSGD_MOVW_G0_NC => return general_dynamic(*s, out),
+            | R_AARCH64_TLSGD_MOVW_G0_NC => {
+                self.tls_models |= 2;
+                if self.initial_exec(s) {
+                    out.tp_offset(s);
+                    return tlsgd_relaxable(s, rtype);
+                }
+                return general_dynamic(*s, out);
+            }
             // A call to an imported function — or, in a shared library, to
             // a preemptible export of this library — routes through a PLT
             // entry so the loader can bind (and interpose) it; a call to a
@@ -495,6 +536,10 @@ impl RelocScan for Aarch64<'_> {
 }
 
 impl Aarch64<'_> {
+    fn initial_exec(&self, s: &Site<'_>) -> bool {
+        self.initial_exec.is_some_and(|targets| targets.contains(&s.got_target()))
+            && !s.gidx().is_some_and(|id| s.cx.common.resolution.globals[id.index()].is_undefined_weak())
+    }
     /// Whether the scan relaxes this GOT load (bald-aarch64-got-relax).
     fn relaxed(&self, s: &Site<'_>) -> Result<bool> {
         if self.tagged.as_ref().is_some_and(|tagged| tagged[s.si()]) {
@@ -502,9 +547,11 @@ impl Aarch64<'_> {
         }
         let direct = s.gidx().map(|_| {
             s.flags() & (GF_RELAXABLE | GF_BASE_REL | GF_IFUNC | GF_INTERPOSABLE) == GF_RELAXABLE | GF_BASE_REL
+                || self.lld && !self.pic && absolute_global(s.flags())
         });
         let section = s.section_bytes()?;
         let symbol = &s.cx.obj.symbols[s.si()];
+        let direct = if self.lld && !self.pic && symbol.is_abs() { Some(true) } else { direct };
         Ok(bald_aarch64_got_relax::relaxed(s.relas, s.index, section, symbol, direct))
     }
 }

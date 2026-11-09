@@ -283,37 +283,6 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         buckets[slot].push(Rela { r_offset: sec_addr + p.offset + r_offset, r_info: 0, r_addend: 0 });
                         continue;
                     }
-                    // Retained records describe the instructions we actually wrote.
-                    if obj.e_machine == bald_elf_types::EM_AARCH64
-                        && !lld
-                        && x86_relax
-                        && !shared
-                        && matches!(
-                            rtype,
-                            bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
-                                | bald_elf_types::R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
-                        )
-                    {
-                        let global = si.checked_sub(obj.first_global).map(|slot| resolution.file_globals[fi][slot]);
-                        let bound =
-                            global.is_some_and(|g| global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0);
-                        let value = values[fi][si].resolved_value();
-                        let offset = if value == 0
-                            && global.is_some_and(|g| resolution.globals[g.index()].is_undefined_weak())
-                        {
-                            0
-                        } else {
-                            value.wrapping_sub(tp_addr)
-                        }
-                        .wrapping_add_signed(rela.r_addend);
-                        if !bound && u32::try_from(offset).is_ok() {
-                            rtype = if rtype == bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 {
-                                bald_elf_types::R_AARCH64_TLSLE_MOVW_TPREL_G1
-                            } else {
-                                bald_elf_types::R_AARCH64_TLSLE_MOVW_TPREL_G0_NC
-                            };
-                        }
-                    }
                     if obj.e_machine == bald_elf_types::EM_PPC64 && !lld && !shared {
                         let bound = si.checked_sub(obj.first_global).is_some_and(|at| {
                             global_flags[resolution.file_globals[fi][at].index()] & bald_reloc_scan::GF_INTERPOSABLE
