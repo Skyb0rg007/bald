@@ -174,6 +174,7 @@ pub fn classify(
                     | Definition::DiscardedCommon { .. } => return Ok(Outcome::Skip),
                 },
             };
+            let word_only = canonical_function_word && flags.abs_ref() && !flags.direct();
             if canonical_function_word && is_import && symbol_type == STT_FUNC && flags.abs_ref() {
                 flags.set(RefFlags::DIRECT);
             }
@@ -240,9 +241,13 @@ pub fn classify(
                             format!("cannot preempt protected data symbol `{}`", String::from_utf8_lossy(global.name)),
                         )?
                     }
-                    Slot::Plt { canonical: true } => {
-                        canonical_unless_protected(dsos, resolution, effective, (global_index, flags), policy)?
-                    }
+                    Slot::Plt { canonical: true } => canonical_unless_protected(
+                        dsos,
+                        resolution,
+                        effective,
+                        (global_index, flags, word_only),
+                        policy,
+                    )?,
                     slot => slot,
                 }
             } else if flags.size() && is_import {
@@ -433,7 +438,7 @@ fn canonical_unless_protected(
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
-    (global_index, flags): (GlobalId, RefFlags),
+    (global_index, flags, word_only): (GlobalId, RefFlags, bool),
     policy: ImportPolicy<'_>,
 ) -> Result<Slot> {
     let name = resolution.globals[global_index.index()].name;
@@ -447,7 +452,7 @@ fn canonical_unless_protected(
         return Ok(Slot::Plt { canonical: false });
     }
     let backend = protected::gnu(policy.arch);
-    let function_address = if !policy.lld && policy.arch.is_aarch64() && flags.abs_ref() && !flags.direct() {
+    let function_address = if !policy.lld && policy.arch.is_aarch64() && word_only {
         protected::FunctionAddress::Warn
     } else {
         backend.function_address
