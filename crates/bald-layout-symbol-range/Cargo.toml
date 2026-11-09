@@ -18,5 +18,8 @@ bald-script-env = { path = "../bald-script-env" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
 
+[dev-dependencies]
+bald-address-domains = { path = "../bald-address-domains" }
+
 [lints]
 workspace = true

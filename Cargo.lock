@@ -6984,6 +6984,7 @@ dependencies = [
 name = "bald-layout-symbol-range"
 version = "1.0.0"
 dependencies = [
+ "bald-address-domains",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-types",
